@@ -176,3 +176,169 @@ fn a_demo_moved_out_of_a_searched_folder_is_forgotten() {
         "the moved demo's entry is gone"
     );
 }
+
+#[test]
+fn a_folder_missing_at_search_time_keeps_its_cache_and_is_named() {
+    let dir = Scratch::new("player_search_missing_folder");
+    let lib = dir.path().join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("fixture.dem"), crate::test_support::ci_fixture()).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(&lib, recorder_query(), &ALL_KINDS), &cache);
+    // An unplugged drive, or a renamed folder.
+    std::fs::rename(&lib, dir.path().join("lib away")).unwrap();
+
+    let away = run(&request(&lib, recorder_query(), &ALL_KINDS), &cache);
+    std::fs::rename(dir.path().join("lib away"), &lib).unwrap();
+    let back = run(&request(&lib, recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(away.folders_not_found, vec![lib.display().to_string()]);
+    assert_eq!(away.demos_found, 0);
+    assert_eq!(
+        (back.read_now, back.from_cache),
+        (0, 1),
+        "the folder's cache entries were kept"
+    );
+    assert!(back.folders_not_found.is_empty());
+}
+
+#[test]
+fn a_cancelled_search_forgets_nothing() {
+    let dir = library("player_search_cancel_keeps");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    let before = std::fs::read_to_string(&cache).unwrap();
+    // Gone, so only the cancel keeps its entry.
+    std::fs::remove_file(dir.path().join("sub").join("renamed copy.dem")).unwrap();
+    let cancel = AtomicBool::new(false);
+
+    let outcome = search(
+        &request(dir.path(), recorder_query(), &ALL_KINDS),
+        &cache,
+        &cancel,
+        &|p| {
+            if p.step == SearchStep::Listing {
+                cancel.store(true, Ordering::Release);
+            }
+        },
+    );
+
+    assert!(outcome.cancelled);
+    assert_eq!(std::fs::read_to_string(&cache).unwrap(), before);
+}
+
+#[test]
+fn progress_reports_are_throttled() {
+    let count = AtomicUsize::new(0);
+    let on_progress = |_: &SearchProgress| {
+        count.fetch_add(1, Ordering::Relaxed);
+    };
+    let reporter = Reporter::new(&on_progress);
+
+    reporter.begin(SearchStep::Keying, 1000, 0);
+    for _ in 0..1000 {
+        reporter.update(|s| s.done += 1);
+    }
+
+    // begin's report and at most a couple more; a slow test machine gets
+    // some slack, not one report per update.
+    let reports = count.load(Ordering::Relaxed);
+    assert!(reports <= 5, "{reports} reports for 1000 updates");
+}
+
+/// A run over a scratch cache, for testing one stage.
+fn stage_run<'a>(
+    cancel: &'a AtomicBool,
+    on_progress: &'a (dyn Fn(&SearchProgress) + Sync),
+    read_cloud_only: bool,
+    online_only: &'a (dyn Fn(&Path) -> bool + Sync),
+) -> SearchRun<'a> {
+    SearchRun {
+        cache: RosterCache::default(),
+        cancel,
+        reporter: Reporter::new(on_progress),
+        outcome: SearchOutcome::default(),
+        read_cloud_only,
+        online_only,
+    }
+}
+
+#[test]
+fn the_keying_bar_reaches_its_total_when_a_file_cannot_be_read() {
+    let dir = Scratch::new("player_search_keying_total");
+    let reports = Mutex::new(Vec::new());
+    let on_progress = |p: &SearchProgress| lock_or_recover(&reports).push(p.clone());
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &on_progress, false, &|_| false);
+
+    // Listed, then gone before it was keyed.
+    run.key_demos(&[dir.path().join("gone.dem")]);
+
+    assert_eq!(run.outcome.unreadable, 1);
+    let last = lock_or_recover(&reports).last().cloned().unwrap();
+    assert_eq!(
+        (last.step, last.done, last.total),
+        (SearchStep::Keying, 1, 1)
+    );
+}
+
+/// The fixture as a cloud-only copy and `broken.dem` as a local copy of one
+/// demo (same key), so which copy was read shows in `read_now`.
+fn cloud_and_local(dir: &Scratch) -> (Keyed, Keyed) {
+    let cloud = dir.path().join("a cloud.dem");
+    let local = dir.path().join("b local.dem");
+    std::fs::write(&cloud, crate::test_support::ci_fixture()).unwrap();
+    std::fs::write(&local, b"not a demo at all").unwrap();
+    let keyed = |path: PathBuf| Keyed {
+        path,
+        key: "k".to_string(),
+        size: 1,
+    };
+    (keyed(cloud), keyed(local))
+}
+
+fn is_cloud(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.to_string_lossy().contains("cloud"))
+}
+
+#[test]
+fn a_roster_is_read_from_a_local_copy_never_a_cloud_one() {
+    let dir = Scratch::new("player_search_cloud_copy");
+    let (cloud, local) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud, &local])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+
+    run.read_missing_rosters(&groups);
+
+    // The cloud copy, first by path and readable, was left alone; the local
+    // one was tried and isn't a demo.
+    assert_eq!((run.outcome.read_now, run.outcome.unreadable), (0, 1));
+}
+
+#[test]
+fn a_demo_only_in_the_cloud_is_counted_not_read() {
+    let dir = Scratch::new("player_search_all_cloud");
+    let (cloud, _) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+
+    run.read_missing_rosters(&groups);
+
+    assert_eq!((run.outcome.read_now, run.outcome.in_cloud), (0, 1));
+}
+
+#[test]
+fn with_cloud_reading_allowed_the_local_copy_is_still_tried_first() {
+    let dir = Scratch::new("player_search_cloud_allowed");
+    let (cloud, local) = cloud_and_local(&dir);
+    let copies = [&cloud, &local];
+
+    let order = copies_to_read(&copies, true, &is_cloud);
+
+    assert_eq!(order.len(), 2);
+    assert_eq!(order[0].path, local.path);
+    assert!(copies_to_read(&copies, false, &is_cloud).len() == 1);
+}

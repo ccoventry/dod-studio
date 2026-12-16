@@ -4,7 +4,8 @@
 //! A search runs in three steps, each reported as progress:
 //!
 //! 1. **Listing**: the folders are walked for demos (`sys::folder_walk`,
-//!    system folders skipped, junctions never entered).
+//!    system folders skipped, junctions never entered). A folder that isn't
+//!    there (an unplugged drive) is named in the outcome, not walked.
 //! 2. **Keying**: each demo's key (size and the hash of its first 64 KB),
 //!    from the cache when the file is unchanged, else one 64 KB read. Copies
 //!    of one demo share a key and are read once; the search says how many it
@@ -12,7 +13,9 @@
 //!    left out unless the request allows reading those, since reading one
 //!    downloads it.
 //! 3. **Reading**: each key the cache has no roster for is read once
-//!    ([`roster::read_roster`]), a few demos at a time, its bytes counted.
+//!    ([`roster::read_roster`]), a few demos at a time, its bytes counted,
+//!    from a copy on this PC when there is one; a demo whose every copy is
+//!    only in the cloud is left out as in step 2.
 //!
 //! Then each roster is matched ([`matching::find_match`]), and the cache is
 //! saved ([`roster_cache`]). Nothing here writes outside the cache file, and
@@ -120,58 +123,277 @@ pub struct SearchOutcome {
     /// Demos that could not be read, and the first few of them.
     pub unreadable: usize,
     pub unreadable_examples: Vec<String>,
+    /// Search folders that were not there (an unplugged drive, a renamed
+    /// folder): not searched, and their cache entries kept.
+    pub folders_not_found: Vec<String>,
     pub cancelled: bool,
     pub elapsed_ms: u64,
 }
 
 /// Runs a search; see the module doc. `on_progress` is called from several
-/// threads, at most every [`REPORT_EVERY_MS`] and at each step's start.
-/// `cancel` stops it between demos (and between a big demo's chunks); the
-/// outcome then lists what was matched so far. Reads and writes
-/// `cache_file`.
+/// threads, at most every [`REPORT_EVERY_MS`], at each step's start and at
+/// its end. `cancel` stops it between demos (and between a big demo's
+/// chunks); the outcome then lists what was matched so far. Reads and writes
+/// `cache_file`; logs the streaming cloud drives whose demos it met.
 pub fn search(
     request: &SearchRequest,
     cache_file: &Path,
     cancel: &AtomicBool,
     on_progress: &(dyn Fn(&SearchProgress) + Sync),
 ) -> SearchOutcome {
+    let cloud = Mutex::new(crate::sys::cloud_file::CloudCheck::new());
+    let online_only = |path: &Path| lock_or_recover(&cloud).is_online_only(path);
+    let outcome = search_with(request, cache_file, cancel, on_progress, &online_only);
+    lock_or_recover(&cloud).log_drives_met();
+    outcome
+}
+
+/// [`search`] with the "is this file only in the cloud" check given.
+fn search_with(
+    request: &SearchRequest,
+    cache_file: &Path,
+    cancel: &AtomicBool,
+    on_progress: &(dyn Fn(&SearchProgress) + Sync),
+    online_only: &(dyn Fn(&Path) -> bool + Sync),
+) -> SearchOutcome {
     let started = Instant::now();
-    let reporter = Reporter::new(on_progress);
-    let mut cache = RosterCache::load(cache_file);
-    let mut outcome = SearchOutcome::default();
-
-    let (demos, listed_all) = list_demos(&request.folders, cancel, &reporter);
-    outcome.demos_found = demos.len();
-    let keyed = key_demos(
-        &demos,
-        &mut cache,
-        request.read_cloud_only,
+    let mut run = SearchRun {
+        cache: RosterCache::load(cache_file),
         cancel,
-        &reporter,
-        &mut outcome,
-    );
-    let groups = group_by_key(&keyed);
-    outcome.copies_skipped = keyed.len() - groups.len();
-    read_missing_rosters(&groups, &mut cache, cancel, &reporter, &mut outcome);
-    outcome.matches = match_groups(&groups, &cache, request);
+        reporter: Reporter::new(on_progress),
+        outcome: SearchOutcome::default(),
+        read_cloud_only: request.read_cloud_only,
+        online_only,
+    };
 
-    if listed_all && !cancel.load(Ordering::Acquire) {
-        let seen: HashSet<String> = demos
-            .iter()
-            .map(|p| hl_demo_auditor::comparable_path(p))
-            .collect();
-        cache.forget_unseen_under(&request.folders, &seen);
-    }
+    let listing = run.list_demos(&request.folders);
+    let keyed = run.key_demos(&listing.demos);
+    let groups = group_by_key(&keyed);
+    run.outcome.copies_skipped = keyed.len() - groups.len();
+    run.read_missing_rosters(&groups);
+    run.outcome.matches = match_groups(&groups, &run.cache, request);
+    run.forget_moved_demos(&listing);
+
     // Only a cache: a failed save costs the next search time, nothing else.
-    if let Err(e) = cache.save(cache_file) {
+    if let Err(e) = run.cache.save(cache_file) {
         crate::log_markdown(&crate::messages::player_search::cache_not_saved(
             &cache_file.display(),
             &e,
         ));
     }
+    let mut outcome = run.outcome;
     outcome.cancelled = cancel.load(Ordering::Acquire);
     outcome.elapsed_ms = started.elapsed().as_millis() as u64;
     outcome
+}
+
+/// What a search's stages share: the cache they read and fill, the cancel
+/// flag, the progress, the outcome they add to, and the cloud rule.
+struct SearchRun<'a> {
+    cache: RosterCache,
+    cancel: &'a AtomicBool,
+    reporter: Reporter<'a>,
+    outcome: SearchOutcome,
+    read_cloud_only: bool,
+    online_only: &'a (dyn Fn(&Path) -> bool + Sync),
+}
+
+/// What the listing found.
+struct Listing {
+    /// Every demo, each path once, sorted.
+    demos: Vec<PathBuf>,
+    /// The search folders that were there and were walked.
+    listed_roots: Vec<PathBuf>,
+    /// Whether the walk finished (not cancelled).
+    complete: bool,
+}
+
+/// A demo and its key.
+struct Keyed {
+    path: PathBuf,
+    key: String,
+    size: u64,
+}
+
+impl SearchRun<'_> {
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+
+    /// Walks the folders that exist for demos; a folder that isn't there is
+    /// named in the outcome and not walked.
+    fn list_demos(&mut self, folders: &[PathBuf]) -> Listing {
+        self.reporter.begin(SearchStep::Listing, 0, 0);
+        let (listed_roots, missing): (Vec<PathBuf>, Vec<PathBuf>) =
+            folders.iter().cloned().partition(|f| f.is_dir());
+        self.outcome.folders_not_found = missing.iter().map(|f| f.display().to_string()).collect();
+        let mut seen = HashSet::new();
+        let mut demos = Vec::new();
+        let (cancel, reporter) = (self.cancel, &self.reporter);
+        let walk = Walker::new()
+            .skip_system_folders()
+            .walk_roots(&listed_roots, &mut |found| {
+                if cancel.load(Ordering::Acquire) {
+                    return Step::Stop;
+                }
+                if found.is_demo() && seen.insert(hl_demo_auditor::comparable_path(&found.path)) {
+                    demos.push(found.path.clone());
+                    reporter.update(|s| s.demos_found += 1);
+                }
+                Step::Enter
+            });
+        demos.sort();
+        // A protocol-47 original kept beside its converted demo is the same
+        // recording under the converted name (#1553).
+        let (demos, _kept) = crate::patch::protocol47_files::kept::without_kept_originals(demos);
+        self.outcome.demos_found = demos.len();
+        self.reporter.end_step();
+        Listing {
+            demos,
+            listed_roots,
+            complete: walk.complete,
+        }
+    }
+
+    /// Each demo's key: from the cache when unchanged, else read (and cached).
+    /// Cloud-only demos are counted and left out unless `read_cloud_only`;
+    /// unreadable ones are counted.
+    fn key_demos(&mut self, demos: &[PathBuf]) -> Vec<Keyed> {
+        self.reporter.begin(SearchStep::Keying, demos.len(), 0);
+        let mut keyed = Vec::with_capacity(demos.len());
+        let mut to_read = Vec::new();
+        for path in demos {
+            let Some(stamp) = hl_demo_auditor::stamp(path) else {
+                self.note_unreadable(path);
+                self.reporter.update(|s| s.done += 1);
+                continue;
+            };
+            if let Some(key) = self.cache.key_of(path, stamp) {
+                keyed.push(Keyed {
+                    path: path.clone(),
+                    key: key.to_string(),
+                    size: stamp.size,
+                });
+                self.reporter.update(|s| s.done += 1);
+            } else if !self.read_cloud_only && (self.online_only)(path) {
+                self.outcome.in_cloud += 1;
+                self.reporter.update(|s| s.done += 1);
+            } else {
+                to_read.push((path.clone(), stamp));
+            }
+        }
+        let reporter = &self.reporter;
+        let read = for_each_parallel(&to_read, self.cancel, |(path, _)| {
+            let key = hl_demo_auditor::get_file_key(path).map(|k| k.to_text());
+            reporter.update(|s| s.done += 1);
+            key
+        });
+        for ((path, stamp), key) in to_read.into_iter().zip(read) {
+            match key {
+                Some(Ok(key)) => {
+                    self.cache.put_key(&path, stamp, &key);
+                    keyed.push(Keyed {
+                        path,
+                        key,
+                        size: stamp.size,
+                    });
+                }
+                Some(Err(_)) => self.note_unreadable(&path),
+                None => {} // cancelled before it was read
+            }
+        }
+        self.reporter.end_step();
+        keyed
+    }
+
+    fn note_unreadable(&mut self, path: &Path) {
+        self.outcome.unreadable += 1;
+        if self.outcome.unreadable_examples.len() < UNREADABLE_NAMED {
+            self.outcome
+                .unreadable_examples
+                .push(path.display().to_string());
+        }
+    }
+
+    /// Reads the roster of each key the cache lacks, from its first copy that
+    /// reads ([`copies_to_read`]: local copies first), and caches it. A key
+    /// whose every copy is only in the cloud is counted in `in_cloud` and
+    /// not read, unless `read_cloud_only`.
+    fn read_missing_rosters(&mut self, groups: &BTreeMap<&str, Vec<&Keyed>>) {
+        let missing: Vec<(&str, &Vec<&Keyed>)> = groups
+            .iter()
+            .filter(|(key, _)| self.cache.roster(key).is_none())
+            .map(|(key, copies)| (*key, copies))
+            .collect();
+        self.outcome.from_cache = groups.len() - missing.len();
+        let mut to_read: Vec<(&str, Vec<&Keyed>)> = Vec::with_capacity(missing.len());
+        for (key, copies) in missing {
+            let readable = copies_to_read(copies, self.read_cloud_only, self.online_only);
+            if readable.is_empty() {
+                self.outcome.in_cloud += 1;
+            } else {
+                to_read.push((key, readable));
+            }
+        }
+        let bytes_total = to_read.iter().map(|(_, c)| c[0].size).sum();
+        self.reporter
+            .begin(SearchStep::Reading, to_read.len(), bytes_total);
+        let (cancel, reporter) = (self.cancel, &self.reporter);
+        let read = for_each_parallel(&to_read, cancel, |(_, copies)| {
+            let result = read_first_readable(copies, cancel);
+            reporter.update(|s| {
+                s.done += 1;
+                s.bytes_done += copies[0].size;
+            });
+            result
+        });
+        for ((key, copies), result) in to_read.into_iter().zip(read) {
+            match result {
+                Some(Ok(roster)) => {
+                    self.cache.put_roster(key, roster);
+                    self.outcome.read_now += 1;
+                }
+                Some(Err(roster::RosterError::Cancelled)) | None => {}
+                Some(Err(_)) => self.note_unreadable(&copies[0].path),
+            }
+        }
+        self.reporter.end_step();
+    }
+
+    /// Forgets cached files that are gone from the folders this search
+    /// walked. Only after a whole, uncancelled walk, only under the folders
+    /// that were there, and only files that no longer exist: a folder that
+    /// could not be listed (unplugged, access denied) loses nothing.
+    fn forget_moved_demos(&mut self, listing: &Listing) {
+        if !listing.complete || self.is_cancelled() {
+            return;
+        }
+        let seen: HashSet<String> = listing
+            .demos
+            .iter()
+            .map(|p| hl_demo_auditor::comparable_path(p))
+            .collect();
+        self.cache
+            .forget_unseen_under(&listing.listed_roots, &seen, Path::exists);
+    }
+}
+
+/// The copies of one demo worth reading, in the order to try them: the ones
+/// whose data is on this PC first, then (only with `read_cloud_only`) the
+/// cloud-only ones. Empty when every copy is cloud-only and those are not to
+/// be read.
+fn copies_to_read<'a>(
+    copies: &[&'a Keyed],
+    read_cloud_only: bool,
+    online_only: &dyn Fn(&Path) -> bool,
+) -> Vec<&'a Keyed> {
+    let (cloud, local): (Vec<&Keyed>, Vec<&Keyed>) =
+        copies.iter().copied().partition(|c| online_only(&c.path));
+    if read_cloud_only {
+        local.into_iter().chain(cloud).collect()
+    } else {
+        local
+    }
 }
 
 /// Throttles progress reports shared by worker threads.
@@ -208,6 +430,13 @@ impl<'a> Reporter<'a> {
         (self.on_progress)(&snapshot);
     }
 
+    /// Reports the step as it ends, so its bar reaches where it got to
+    /// whatever the throttle dropped.
+    fn end_step(&self) {
+        let snapshot = lock_or_recover(&self.state).clone();
+        (self.on_progress)(&snapshot);
+    }
+
     /// Changes the state with `change`, and reports it when one is due.
     fn update(&self, change: impl FnOnce(&mut SearchProgress)) {
         let snapshot = {
@@ -226,105 +455,6 @@ impl<'a> Reporter<'a> {
     }
 }
 
-/// Every demo under `folders`, each path once, sorted; and whether the walk
-/// finished (not cancelled).
-fn list_demos(
-    folders: &[PathBuf],
-    cancel: &AtomicBool,
-    reporter: &Reporter,
-) -> (Vec<PathBuf>, bool) {
-    reporter.begin(SearchStep::Listing, 0, 0);
-    let mut seen = HashSet::new();
-    let mut demos = Vec::new();
-    let outcome = Walker::new()
-        .skip_system_folders()
-        .walk_roots(folders, &mut |found| {
-            if cancel.load(Ordering::Acquire) {
-                return Step::Stop;
-            }
-            if found.is_demo() && seen.insert(hl_demo_auditor::comparable_path(&found.path)) {
-                demos.push(found.path.clone());
-                reporter.update(|s| s.demos_found += 1);
-            }
-            Step::Enter
-        });
-    demos.sort();
-    // A protocol-47 original kept beside its converted demo is the same
-    // recording under the converted name (#1553).
-    let (demos, _kept) = crate::patch::protocol47_files::kept::without_kept_originals(demos);
-    (demos, outcome.complete)
-}
-
-/// A demo and its key.
-struct Keyed {
-    path: PathBuf,
-    key: String,
-    size: u64,
-}
-
-/// Each demo's key: from the cache when unchanged, else read (and cached).
-/// Cloud-only demos are counted and left out unless `read_cloud_only`;
-/// unreadable ones are counted.
-fn key_demos(
-    demos: &[PathBuf],
-    cache: &mut RosterCache,
-    read_cloud_only: bool,
-    cancel: &AtomicBool,
-    reporter: &Reporter,
-    outcome: &mut SearchOutcome,
-) -> Vec<Keyed> {
-    reporter.begin(SearchStep::Keying, demos.len(), 0);
-    let mut keyed = Vec::with_capacity(demos.len());
-    let mut to_read = Vec::new();
-    let mut cloud = crate::sys::cloud_file::CloudCheck::new();
-    for path in demos {
-        let Some(stamp) = hl_demo_auditor::stamp(path) else {
-            note_unreadable(outcome, path);
-            continue;
-        };
-        if let Some(key) = cache.key_of(path, stamp) {
-            keyed.push(Keyed {
-                path: path.clone(),
-                key: key.to_string(),
-                size: stamp.size,
-            });
-            reporter.update(|s| s.done += 1);
-        } else if !read_cloud_only && cloud.is_online_only(path) {
-            outcome.in_cloud += 1;
-            reporter.update(|s| s.done += 1);
-        } else {
-            to_read.push((path.clone(), stamp));
-        }
-    }
-    let read = for_each_parallel(&to_read, cancel, |(path, _)| {
-        let key = hl_demo_auditor::get_file_key(path).map(|k| k.to_text());
-        reporter.update(|s| s.done += 1);
-        key
-    });
-    for ((path, stamp), key) in to_read.into_iter().zip(read) {
-        match key {
-            Some(Ok(key)) => {
-                cache.put_key(&path, stamp, &key);
-                keyed.push(Keyed {
-                    path,
-                    key,
-                    size: stamp.size,
-                });
-            }
-            Some(Err(_)) => note_unreadable(outcome, &path),
-            None => {} // cancelled before it was read
-        }
-    }
-    keyed
-}
-
-fn note_unreadable(outcome: &mut SearchOutcome, path: &Path) {
-    outcome.unreadable += 1;
-    if outcome.unreadable_examples.len() < UNREADABLE_NAMED {
-        outcome.unreadable_examples.push(path.display().to_string());
-    }
-}
-
 /// The demos by key, each key's paths sorted.
 fn group_by_key(keyed: &[Keyed]) -> BTreeMap<&str, Vec<&Keyed>> {
     let mut groups: BTreeMap<&str, Vec<&Keyed>> = BTreeMap::new();
@@ -335,43 +465,6 @@ fn group_by_key(keyed: &[Keyed]) -> BTreeMap<&str, Vec<&Keyed>> {
         paths.sort_by(|a, b| a.path.cmp(&b.path));
     }
     groups
-}
-
-/// Reads the roster of each key the cache lacks, from its first copy that
-/// reads, and caches it.
-fn read_missing_rosters(
-    groups: &BTreeMap<&str, Vec<&Keyed>>,
-    cache: &mut RosterCache,
-    cancel: &AtomicBool,
-    reporter: &Reporter,
-    outcome: &mut SearchOutcome,
-) {
-    let missing: Vec<(&str, &Vec<&Keyed>)> = groups
-        .iter()
-        .filter(|(key, _)| cache.roster(key).is_none())
-        .map(|(key, copies)| (*key, copies))
-        .collect();
-    outcome.from_cache = groups.len() - missing.len();
-    let bytes_total = missing.iter().map(|(_, c)| c[0].size).sum();
-    reporter.begin(SearchStep::Reading, missing.len(), bytes_total);
-    let read = for_each_parallel(&missing, cancel, |(_, copies)| {
-        let result = read_first_readable(copies, cancel);
-        reporter.update(|s| {
-            s.done += 1;
-            s.bytes_done += copies[0].size;
-        });
-        result
-    });
-    for ((key, copies), result) in missing.into_iter().zip(read) {
-        match result {
-            Some(Ok(roster)) => {
-                cache.put_roster(key, roster);
-                outcome.read_now += 1;
-            }
-            Some(Err(roster::RosterError::Cancelled)) | None => {}
-            Some(Err(_)) => note_unreadable(outcome, &copies[0].path),
-        }
-    }
 }
 
 /// The roster of the first of `copies` that reads.

@@ -148,6 +148,32 @@ test('Cancel asks the backend to stop', async ({ page }) => {
   await expect(page.locator('#find-by-player-search-btn')).toBeEnabled();
 });
 
+test('a search that ends with the window closed says so, and Open shows its results', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.locator('#find-by-player-close-btn').click();
+  await expect(page.locator('#find-by-player-modal')).toBeHidden();
+
+  await page.evaluate(() => window.__finishSearch());
+
+  const toast = page.locator('.toast', { hasText: 'Find by Player is done: 3 demos found.' });
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('#find-by-player-modal')).toBeVisible();
+  await expect(page.locator('#find-by-player-body tr')).toHaveCount(3);
+  await expect(page.locator('#find-by-player-status')).toContainText('3 demos found');
+});
+
+test('a search that ends with the window open shows no toast', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.evaluate(() => window.__finishSearch());
+  await expect(page.locator('#find-by-player-body tr')).toHaveCount(3);
+  await expect(page.locator('.toast', { hasText: 'Find by Player' })).toHaveCount(0);
+});
+
 test('a search with nothing typed, no kind or no folder says what is missing and starts nothing', async ({ page }) => {
   await page.locator('#find-by-player-btn').click();
   await page.locator('#find-by-player-search-btn').click();

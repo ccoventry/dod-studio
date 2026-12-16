@@ -25,6 +25,7 @@ export const FIND_BY_PLAYER_STRINGS = {
     SEARCH_BUTTON: 'Search',
     CANCEL_BUTTON: 'Cancel',
     CLOSE_BUTTON: 'Close',
+    OPEN_BUTTON: 'Open',
     SELECT_NEW_BUTTON: 'Select all not in project',
     HEADER_TYPE: 'Type',
     HEADER_MAP: 'Map',
@@ -52,7 +53,7 @@ export const FIND_BY_PLAYER_STRINGS = {
     /** "+2 copies" after a row's file name. */
     copiesNote: (n) => ` (+${n} cop${n === 1 ? 'y' : 'ies'})`,
     /** The line under the table once a search ends. */
-    summaryLine: ({ matches, notInProject, found, copies, fromCache, readNow, inCloud, unreadable, seconds, cancelled }) => {
+    summaryLine: ({ matches, notInProject, found, copies, fromCache, readNow, inCloud, unreadable, notFound = [], seconds, cancelled }) => {
       const parts = [
         `${cancelled ? 'Cancelled' : 'Done'} in ${seconds}: ${demos(matches)} found, ${notInProject} not in this project`,
         `${demos(found)} searched`,
@@ -61,10 +62,14 @@ export const FIND_BY_PLAYER_STRINGS = {
       parts.push(`${fromCache} known, ${readNow} read now`);
       if (inCloud > 0) parts.push(`${demos(inCloud)} left in the cloud`);
       if (unreadable > 0) parts.push(`${unreadable} unreadable`);
+      if (notFound.length > 0) parts.push(`not found, so not searched: ${notFound.join(', ')}`);
       return `${parts.join(' · ')}.`;
     },
     addButton: (n) => (n > 0 ? `Add ${demos(n)} to Project` : 'Add to Project'),
     failedLine: (err) => `The search failed: ${err}`,
+    /** A search that ended while the window was closed. */
+    endedToast: (n, cancelled) =>
+      `Find by Player ${cancelled ? 'was cancelled' : 'is done'}: ${demos(n)} found.`,
     addedToast: (n) => `Adding ${demos(n)} to the project…`,
     /** Activity log lines (the search's own start and end are logged by the backend). */
     addLog: (n) => `[find by player] adding ${demos(n)} to the project`,

@@ -89,6 +89,13 @@ describe('summaryText', () => {
     const text = summaryText({ cancelled: true, demosFound: 1, fromCache: 0, readNow: 1 }, [], '0.3 s');
     expect(text).toBe('Cancelled in 0.3 s: 0 demos found, 0 not in this project · 1 demo searched · 0 known, 1 read now.');
   });
+
+  it('names a folder that was not there (an unplugged drive)', () => {
+    const outcome = { demosFound: 0, fromCache: 0, readNow: 0, foldersNotFound: ['H:\\demos', 'E:\\old'] };
+    expect(summaryText(outcome, [], '0.1 s')).toBe(
+      'Done in 0.1 s: 0 demos found, 0 not in this project · 0 demos searched · 0 known, 0 read now · not found, so not searched: H:\\demos, E:\\old.',
+    );
+  });
 });
 
 describe('recordedBy', () => {

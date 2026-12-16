@@ -101,16 +101,24 @@ impl RosterCache {
 
     /// Forgets the files under any of `roots` that this search did not find
     /// (`seen`, comparable paths): moved or deleted since. Files elsewhere
-    /// are kept for the next search of their folders.
-    pub fn forget_unseen_under(&mut self, roots: &[PathBuf], seen: &HashSet<String>) {
+    /// are kept for the next search of their folders, and so is a file the
+    /// walk missed that `exists` still finds (a subfolder it could not list).
+    pub fn forget_unseen_under(
+        &mut self,
+        roots: &[PathBuf],
+        seen: &HashSet<String>,
+        exists: impl Fn(&Path) -> bool,
+    ) {
         let roots: Vec<String> = roots
             .iter()
             .map(|r| format!("{}\\", hl_demo_auditor::comparable_path(r)))
             .collect();
         let before = self.disk.files.len();
-        self.disk
-            .files
-            .retain(|path, _| seen.contains(path) || !roots.iter().any(|r| path.starts_with(r)));
+        self.disk.files.retain(|path, _| {
+            seen.contains(path)
+                || !roots.iter().any(|r| path.starts_with(r))
+                || exists(Path::new(path))
+        });
         self.changed |= self.disk.files.len() != before;
     }
 
@@ -224,7 +232,7 @@ mod tests {
         ))]
         .into();
 
-        cache.forget_unseen_under(&[PathBuf::from(r"C:\demos")], &seen);
+        cache.forget_unseen_under(&[PathBuf::from(r"C:\demos")], &seen, |_| false);
 
         assert_eq!(cache.key_of(Path::new(r"C:\demos\gone.dem"), STAMP), None);
         assert!(
@@ -238,6 +246,25 @@ mod tests {
                 .is_some(),
             "demos2 is not under demos"
         );
+    }
+
+    #[test]
+    fn a_file_the_walk_missed_but_still_there_is_kept() {
+        let mut cache = RosterCache::default();
+        cache.put_key(Path::new(r"C:\demos\locked\there.dem"), STAMP, "k1");
+        cache.put_key(Path::new(r"C:\demos\gone.dem"), STAMP, "k2");
+
+        cache.forget_unseen_under(&[PathBuf::from(r"C:\demos")], &HashSet::new(), |p| {
+            p.ends_with("there.dem")
+        });
+
+        assert!(
+            cache
+                .key_of(Path::new(r"C:\demos\locked\there.dem"), STAMP)
+                .is_some(),
+            "a subfolder the walk could not list loses nothing"
+        );
+        assert_eq!(cache.key_of(Path::new(r"C:\demos\gone.dem"), STAMP), None);
     }
 
     #[test]

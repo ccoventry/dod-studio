@@ -183,6 +183,12 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
       setRunning(false);
       renderResults();
       $('#find-by-player-status').textContent = summaryText(outcome, rowsFor(matches, getDemos()), durationTextMs(Date.now() - startedAt));
+      // Closed mid-search: say it ended, since nothing else would.
+      if (modal.style.display === 'none') {
+        showToast(s.endedToast(matches.length, Boolean(outcome.cancelled)), 'info', 10000, {
+          action: { label: s.OPEN_BUTTON, onClick: () => openBtn.click() },
+        });
+      }
     } catch (err) {
       setRunning(false);
       $('#find-by-player-status').textContent = s.failedLine(err);

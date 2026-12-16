@@ -53,10 +53,31 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
             outcome.unreadable_examples.join(", ")
         ));
     }
+    if !outcome.folders_not_found.is_empty() {
+        line.push_str(&format!(
+            ", folder(s) not found: {}",
+            outcome.folders_not_found.join(", ")
+        ));
+    }
     line
 }
 
 /// A search that could not run at all.
 pub fn failed_line(error: &impl Display) -> String {
     format!("[find by player] the search failed: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_end_line_names_a_folder_that_was_not_there() {
+        let outcome = crate::player_search::SearchOutcome {
+            folders_not_found: vec![r"H:\demos".to_string()],
+            ..Default::default()
+        };
+
+        assert!(ended_line(&outcome).ends_with(r", folder(s) not found: H:\demos"));
+    }
 }

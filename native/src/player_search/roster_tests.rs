@@ -120,6 +120,24 @@ fn an_hltv_userinfo_in_the_recording_slot_makes_an_hltv_demo_with_no_recorder() 
 }
 
 #[test]
+fn an_hltv_demo_names_the_proxy_in_the_recording_slot() {
+    let bytes = demo(
+        &[
+            server_info(4),
+            user_info(1, 1, "\\name\\League HLTV\\*hltv\\1"),
+            user_info(4, 2, "\\name\\Broadcast HLTV\\*hltv\\1"),
+        ],
+        0,
+        None,
+    );
+
+    let roster = read(&bytes, CHUNK_BYTES);
+
+    assert_eq!(roster.demo_type, DemoType::Hltv);
+    assert_eq!(roster.hltv_name.as_deref(), Some("Broadcast HLTV"));
+}
+
+#[test]
 fn an_hltv_proxy_on_the_server_of_a_pov_demo_leaves_it_pov() {
     let bytes = demo(
         &[

@@ -90,6 +90,7 @@ export function summaryText(outcome, rows, seconds) {
     readNow: outcome.readNow ?? 0,
     inCloud: outcome.inCloud ?? 0,
     unreadable: outcome.unreadable ?? 0,
+    notFound: outcome.foldersNotFound ?? [],
     seconds,
     cancelled: Boolean(outcome.cancelled),
   });

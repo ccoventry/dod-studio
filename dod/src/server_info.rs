@@ -182,6 +182,17 @@ mod tests {
     }
 
     #[test]
+    fn bytes_not_starting_with_the_server_info_id_are_not_read_as_one() {
+        let start = demo_start(0, 48, 0xe037_4325, 0, 32);
+        let mut message = start[DEMO_HEADER_LEN..].to_vec();
+        assert!(read_server_info(&message).is_some());
+
+        message[0] = SVC_SERVER_INFO + 1;
+
+        assert!(read_server_info(&message).is_none());
+    }
+
+    #[test]
     fn a_stray_id_byte_before_the_server_info_is_skipped() {
         let mut bytes = vec![0u8; DEMO_HEADER_LEN];
         bytes.extend_from_slice(&[SVC_SERVER_INFO, 1, 2, 3]);

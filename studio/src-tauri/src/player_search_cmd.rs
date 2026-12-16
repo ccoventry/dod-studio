@@ -20,6 +20,11 @@ impl Drop for RunningGuard {
     }
 }
 
+/// Marks a search as running; `None` when one already is.
+fn try_start() -> Option<RunningGuard> {
+    (!RUNNING.swap(true, Ordering::AcqRel)).then_some(RunningGuard)
+}
+
 /// Searches `request.folders` for demos the player is in; resolves with the
 /// outcome (a cancelled one too). Progress arrives as `player_search_progress`
 /// events, at most every 33 ms. Logs its start and end to the activity log.
@@ -29,10 +34,9 @@ pub async fn find_demos_by_player(
     app: tauri::AppHandle,
     request: SearchRequest,
 ) -> Result<SearchOutcome, String> {
-    if RUNNING.swap(true, Ordering::AcqRel) {
+    let Some(guard) = try_start() else {
         return Err(native::messages::player_search::ALREADY_RUNNING.to_string());
-    }
-    let guard = RunningGuard;
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     *lock_or_recover(&CANCEL) = Some(cancel.clone());
     native::log_markdown(&native::messages::player_search::started_line(
@@ -63,5 +67,19 @@ pub async fn find_demos_by_player(
 pub fn cancel_player_search() {
     if let Some(cancel) = lock_or_recover(&CANCEL).as_ref() {
         cancel.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_search_is_refused_until_the_first_ends() {
+        let first = try_start().expect("nothing running yet");
+
+        assert!(try_start().is_none(), "one search at a time");
+        drop(first);
+        assert!(try_start().is_some(), "free again once the first ends");
     }
 }

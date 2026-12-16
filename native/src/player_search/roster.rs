@@ -264,11 +264,15 @@ impl Seen {
     fn add(&mut self, info: UserInfo) {
         let own_slot = self.slot == Some(info.slot);
         if info.value("*hltv") == Some("1") {
+            // The recording proxy's name wins over another proxy on the
+            // same server (a league's beside a broadcast's).
             if own_slot {
                 self.hltv = true;
+                self.hltv_name = Some(info.name().to_string());
+            } else {
+                self.hltv_name
+                    .get_or_insert_with(|| info.name().to_string());
             }
-            self.hltv_name
-                .get_or_insert_with(|| info.name().to_string());
             return;
         }
         let steam_id = info.value("*sid").filter(|s| is_steam_id64(s));
