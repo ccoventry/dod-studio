@@ -1,8 +1,9 @@
 //! The app's text catalogs speak about players, recorders and users without a
 //! gender ("the player", "they", "their recording"): women play DoD too (#2062,
 //! CLAUDE.md "Comments & Docs"). This scans the catalogs (`studio/src/strings/`,
-//! `studio/src/strings.js`, `native/src/messages.rs`, `studio/src-tauri/src/messages.rs`
-//! and `studio/src-tauri/src/messages/`) for the words he, his, him and himself,
+//! `studio/src/strings.js`, `native/src/messages.rs` and `native/src/messages/`,
+//! `studio/src-tauri/src/messages.rs` and `studio/src-tauri/src/messages/`,
+//! `hl-demo-auditor/src/messages.rs`) for the words he, his, him and himself,
 //! and fails with `file:line` for each.
 //!
 //! Docs and code comments are not scanned: a doc quotes the game's own text and
@@ -30,11 +31,13 @@ fn is_catalog(rel: &str) -> bool {
         rel.ends_with(".js") || (rel.ends_with(".rs") && !rel.ends_with("_tests.rs"));
     catalog_file
         && (rel.starts_with("studio/src/strings/")
+            || rel.starts_with("native/src/messages/")
             || rel.starts_with("studio/src-tauri/src/messages/")
             || matches!(
                 rel,
                 "studio/src/strings.js"
                     | "native/src/messages.rs"
+                    | "hl-demo-auditor/src/messages.rs"
                     | "studio/src-tauri/src/messages.rs"
             ))
 }
@@ -110,6 +113,8 @@ fn finds_the_words_and_passes_real_text() {
 fn catalog_paths_are_recognised() {
     assert!(is_catalog("studio/src/strings/highlights.js"));
     assert!(is_catalog("native/src/messages.rs"));
+    assert!(is_catalog("native/src/messages/bsp.rs"));
+    assert!(is_catalog("hl-demo-auditor/src/messages.rs"));
     assert!(is_catalog("studio/src-tauri/src/messages/capture.rs"));
     assert!(!is_catalog("studio/src-tauri/src/messages_tests.rs"));
     assert!(!is_catalog("docs/goldsrc_xray.md"));
