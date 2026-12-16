@@ -118,8 +118,14 @@ pub async fn obs_test_connection(
         // Nothing cancels a connection check; it waits out a recording OBS
         // is still finishing like a batch's start does (#2027).
         let never = std::sync::atomic::AtomicBool::new(false);
-        if let Err(e) = client.refuse_if_busy(&never) {
-            return ObsConnectionReport::failed(e);
+        match client.refuse_if_busy(&never) {
+            Ok(Some(waited)) if waited >= native::obs::client::SETTLE_WAIT_WORTH_LOGGING => {
+                native::log_markdown(&native::messages::obs_waited_before_batch(
+                    waited.as_millis(),
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => return ObsConnectionReport::failed(e),
         }
         if let Err(e) = native::obs::provision::ensure_dod_studio_setup(
             &mut client,
