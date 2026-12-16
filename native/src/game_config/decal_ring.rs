@@ -21,10 +21,15 @@ pub fn ring_limit_stated_by_init(config: &PatcherConfig) -> Option<u32> {
 
 /// An `r_decals` value as the game reads it: a number (`300.0` is 300), cut to
 /// a whole one, clamped to `0..=MAX_RENDER_DECALS`. `None` for a value that is
-/// no number, which the pipeline treats as unstated.
+/// no number or is negative, which the pipeline treats as unstated: what the
+/// game draws at a negative ring is unmeasured, so Studio keeps its own
+/// `r_decals` and the flush rather than reading it as no ring.
 fn ring_value(value: &str) -> Option<u32> {
-    let v = value.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
-    // `as` saturates: a negative value is 0.
+    let v = value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.0)?;
     Some((v as u32).min(MAX_RENDER_DECALS))
 }
 
@@ -266,6 +271,19 @@ mod tests {
         config.hook_runs_batch = true;
 
         assert_eq!(ring_limit(&config), 512);
+    }
+
+    #[test]
+    fn a_negative_r_decals_is_unstated_and_studio_keeps_its_own() {
+        let (_root, config) = game_with_exec_cfg("exec_negative", "r_decals -1\n");
+
+        assert_eq!(ring_limit_stated_by_init(&config), None);
+        assert_eq!(ring_limit(&config), 128);
+        let commands = crate::game_config::final_init_commands(&config);
+        assert!(
+            commands.contains(&"r_decals 128".to_string()),
+            "{commands:?}"
+        );
     }
 
     #[test]

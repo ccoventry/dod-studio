@@ -11,45 +11,71 @@ use lock_recover::lock_or_recover;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
 
-/// One followed `exec`: the file it ran, that file's modified time when read,
-/// and the settings found.
-type Followed = (PathBuf, Option<SystemTime>, Arc<Vec<CvarSetting>>);
-
-fn followed_cache() -> &'static Mutex<HashMap<(PathBuf, String), Followed>> {
-    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, String), Followed>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
+/// The followed `exec`s of one game folder while a batch holds it: how many
+/// holds are open, and the settings each `exec` (lowercased) found when the
+/// hold first read it.
+#[derive(Default)]
+struct Held {
+    holds: usize,
+    execs: HashMap<String, Arc<Vec<CvarSetting>>>,
 }
 
-fn modified(file: &Path) -> Option<SystemTime> {
-    std::fs::metadata(file).ok()?.modified().ok()
+fn held_dirs() -> &'static Mutex<HashMap<PathBuf, Held>> {
+    static HELD: OnceLock<Mutex<HashMap<PathBuf, Held>>> = OnceLock::new();
+    HELD.get_or_init(Default::default)
 }
 
-/// Forgets every followed `exec`. A batch calls it as it starts, so its jobs,
-/// flush and recorded settings read each config once and agree even if the
-/// file is edited meanwhile, as `scan_cached` does for start-up configs
-/// (#1975). Outside a batch the file's modified time keeps a report current.
-pub fn forget_followed_execs() {
-    lock_or_recover(followed_cache()).clear();
+/// Keeps what each Initial `exec` read for one game folder until dropped.
+/// A batch holds one while it builds its jobs, flush and recorded settings,
+/// so they all read each config once and agree even when the file is saved
+/// meanwhile, as `scan_cached` does for start-up configs (#1975).
+pub struct FollowedExecsHold(Option<PathBuf>);
+
+/// Starts a hold on the game folder `config` plays from (none when there is
+/// no such folder: nothing is followed then). Outside every hold each call
+/// reads the files fresh, nested ones and the search order included, as the
+/// Show Setting Values window does.
+pub fn hold_followed_execs(config: &PatcherConfig) -> FollowedExecsHold {
+    let dir = game_dir_for(config);
+    if let Some(dir) = &dir {
+        lock_or_recover(held_dirs())
+            .entry(dir.clone())
+            .or_default()
+            .holds += 1;
+    }
+    FollowedExecsHold(dir)
+}
+
+impl Drop for FollowedExecsHold {
+    fn drop(&mut self) {
+        let Some(dir) = &self.0 else { return };
+        let mut held = lock_or_recover(held_dirs());
+        if let Some(entry) = held.get_mut(dir) {
+            entry.holds = entry.holds.saturating_sub(1);
+            if entry.holds == 0 {
+                held.remove(dir);
+            }
+        }
+    }
 }
 
 /// The settings of the config `command` (an `exec`) runs.
 fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
-    let key = (game_dir.to_path_buf(), command.trim().to_lowercase());
-    if let Some((file, seen, hit)) = lock_or_recover(followed_cache()).get(&key)
-        && *seen == modified(file)
+    let key = command.trim().to_lowercase();
+    if let Some(hit) = lock_or_recover(held_dirs())
+        .get(game_dir)
+        .and_then(|held| held.execs.get(&key))
     {
         return Arc::clone(hit);
     }
-    let Some(followed) = follow_initial_exec(game_dir, command) else {
-        return Arc::default();
-    };
-    let settings = Arc::new(followed.settings);
-    // A name that finds no file is not cached: the file may appear.
-    if let Some(file) = followed.file {
-        let seen = modified(&file);
-        lock_or_recover(followed_cache()).insert(key, (file, seen, Arc::clone(&settings)));
+    let settings: Arc<Vec<CvarSetting>> = follow_initial_exec(game_dir, command)
+        .map(|followed| Arc::new(followed.settings))
+        .unwrap_or_default();
+    // Read outside the lock; a hold keeps the first read, even of a name
+    // that finds no file, so the batch's calls agree.
+    if let Some(held) = lock_or_recover(held_dirs()).get_mut(game_dir) {
+        return Arc::clone(held.execs.entry(key).or_insert(settings));
     }
     settings
 }
@@ -165,23 +191,38 @@ mod tests {
         assert_eq!(values(&config), ["64"]);
     }
 
-    #[test]
-    fn a_config_is_read_once_per_batch_and_again_after_the_batch_forgets() {
-        let (root, config) = seeking("once", "r_decals 512\n", &["exec dice.cfg"]);
-        assert_eq!(values(&config), ["512"]);
-        // Edited with the same size and modified time kept: a batch's later
-        // calls still see what its first call read.
-        let path = root.join("dod").join("dice.cfg");
-        let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
-        std::fs::write(&path, "r_decals 100\n").unwrap();
+    /// Saves `body` over `file` with a later modified time, as an editor does.
+    fn save(file: &Path, body: &str) {
+        std::fs::write(file, body).unwrap();
         std::fs::File::options()
             .write(true)
-            .open(&path)
+            .open(file)
             .unwrap()
-            .set_modified(stamp)
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
             .unwrap();
+    }
+
+    #[test]
+    fn a_batch_reads_a_config_once_while_it_holds_it_even_when_saved() {
+        let (root, config) = seeking("once", "r_decals 512\n", &["exec dice.cfg"]);
+        let hold = hold_followed_execs(&config);
         assert_eq!(values(&config), ["512"]);
-        forget_followed_execs();
+        save(&root.join("dod").join("dice.cfg"), "\n");
+        assert_eq!(values(&config), ["512"]);
+        drop(hold);
+        assert!(values(&config).is_empty());
+    }
+
+    #[test]
+    fn a_hold_ends_only_when_its_last_holder_drops_it() {
+        let (root, config) = seeking("two_holds", "r_decals 512\n", &["exec dice.cfg"]);
+        let first = hold_followed_execs(&config);
+        let second = hold_followed_execs(&config);
+        assert_eq!(values(&config), ["512"]);
+        save(&root.join("dod").join("dice.cfg"), "r_decals 100\n");
+        drop(first);
+        assert_eq!(values(&config), ["512"]);
+        drop(second);
         assert_eq!(values(&config), ["100"]);
     }
 
@@ -189,15 +230,29 @@ mod tests {
     fn a_report_outside_a_batch_sees_an_edited_config() {
         let (root, config) = seeking("edited", "r_decals 512\n", &["exec dice.cfg"]);
         assert_eq!(values(&config), ["512"]);
-        let path = root.join("dod").join("dice.cfg");
-        std::fs::write(&path, "r_decals 100\n").unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
-            .unwrap();
+        save(&root.join("dod").join("dice.cfg"), "r_decals 100\n");
         assert_eq!(values(&config), ["100"]);
+    }
+
+    #[test]
+    fn a_report_outside_a_batch_sees_an_edited_nested_config() {
+        let (root, config) = seeking("edited_nested", "exec inner.cfg\n", &["exec dice.cfg"]);
+        let inner = root.join("dod").join("inner.cfg");
+        std::fs::write(&inner, "r_decals 512\n").unwrap();
+        assert_eq!(values(&config), ["512"]);
+        save(&inner, "r_decals 100\n");
+        assert_eq!(values(&config), ["100"]);
+    }
+
+    #[test]
+    fn a_report_outside_a_batch_sees_a_config_that_now_comes_first() {
+        let (root, config) = seeking("now_first", "", &["exec addon.cfg"]);
+        let addon = root.join("dod_addon");
+        std::fs::create_dir_all(&addon).unwrap();
+        std::fs::write(addon.join("addon.cfg"), "r_decals 300\n").unwrap();
+        assert_eq!(values(&config), ["300"]);
+        std::fs::write(root.join("dod").join("addon.cfg"), "r_decals 700\n").unwrap();
+        assert_eq!(values(&config), ["700"]);
     }
 
     #[test]

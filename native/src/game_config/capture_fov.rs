@@ -46,7 +46,7 @@ fn fov_from<'a>(settings: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> O
             .clone()
             .filter(|(cvar, _)| cvar.eq_ignore_ascii_case(name))
             .filter_map(|(_, value)| cfg_scan::unquote(value).parse::<f32>().ok())
-            .filter(|v| *v > 0.0)
+            .filter(|v| v.is_finite() && *v > 0.0)
             .last()
     };
     last_valid("mirv_fov").or_else(|| last_valid("default_fov"))
@@ -183,6 +183,17 @@ mod tests {
         // Last one wins, as at the console.
         config.init_commands.push("mirv_fov 100".to_string());
         assert_eq!(capture_fov(&config), 100.0);
+    }
+
+    #[test]
+    fn an_infinite_mirv_fov_is_unstated() {
+        let config = PatcherConfig {
+            capture_fov: 90.0,
+            init_commands: vec!["mirv_fov 105".to_string(), "mirv_fov inf".to_string()],
+            ..PatcherConfig::default()
+        };
+        assert_eq!(capture_fov_stated_by_init(&config), Some(105.0));
+        assert_eq!(capture_fov(&config), 105.0);
     }
 
     #[test]

@@ -673,19 +673,25 @@ fn applied<'a>(input: &ValueRuleInputs<'a>) -> Applied<'a> {
     // Initial Commands the demo filter drops set nothing either. The
     // pipeline's own additions all get through (pinned by a builder test),
     // so dropping from the whole list keeps the user's count right.
+    // Each line is split into its commands as the console splits it, as the
+    // pipeline's own reading does (`init_stated`, #1975), so `exec x.cfg;
+    // r_decals 64` states the file's values and then 64.
     let passes = |c: &&String| !input.filter.drops(c);
-    let applied_init: Vec<String> = input
-        .effective_commands
-        .iter()
-        .filter(passes)
-        .cloned()
-        .collect();
+    let split = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(passes)
+            .flat_map(|line| crate::game_config::cfg_scan::commands_in(line))
+            .collect()
+    };
+    let applied_init = split(input.effective_commands);
+    let user_count = split(input.init_commands).len();
     let execs = applied_init
         .iter()
         .filter_map(|c| crate::game_config::cfg_scan::follow_initial_exec(input.game_dir, c))
         .collect();
     Applied {
-        user_count: input.init_commands.iter().filter(passes).count(),
+        user_count,
         applied_init,
         scheduled,
         execs,

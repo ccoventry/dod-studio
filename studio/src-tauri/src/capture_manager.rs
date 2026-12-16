@@ -1254,9 +1254,6 @@ pub async fn start_capture_batch_impl(
     // ── Guard: an AGR batch needs its own rate (the UI blocks it too) ─────────
     crate::capture_guards::require_agr_rate(&config_from_payload(&payload))?;
 
-    // Each config an Initial `exec` runs is read once for this batch (#1975).
-    native::game_config::forget_followed_execs();
-
     // ── Guard: separate HUD cannot be captured through mirv_movie_ffmpeg ──────
     // HLAE writes blank frames to the HUD stream on the FFmpeg path — measured
     // both ways against one demo, see docs/direct_to_video_capture.md. Capture
@@ -1301,6 +1298,9 @@ pub async fn start_capture_batch_impl(
         let mut slot = lock_or_recover(&manager.last_config);
         *slot = Some(patcher_config.clone());
     }
+    // Each config an Initial `exec` runs is read once for this batch's jobs,
+    // flush and recorded settings, until its planning ends (#1975).
+    let execs_held = native::game_config::hold_followed_execs(&patcher_config);
 
     let reuse_game_pid = payload.reuse_game_pid;
     // For the manifest (#545): which highlight each payload index is.
@@ -1341,6 +1341,8 @@ pub async fn start_capture_batch_impl(
 
     // ── Offload blocking I/O to a dedicated thread ────────────────────────────
     tokio::task::spawn_blocking(move || {
+        // Released when planning ends, however it ends.
+        let _execs_held = execs_held;
         // The first line at once (#952): the steps before the first count
         // (the unchanged check below, copies beside the game) report none.
         let _ = app_handle_clone.emit(
@@ -1564,11 +1566,19 @@ pub async fn start_capture_batch_impl(
                         &patcher_config,
                     );
                     if let Some(manifest) = lock_or_recover(&manifest_arc).as_mut() {
-                        manifest.settings =
-                            Some(native::hlcr::take_settings::CaptureSettings::from_config(
-                                &patcher_config,
-                                env!("CARGO_PKG_VERSION"),
+                        let settings = native::hlcr::take_settings::CaptureSettings::from_config(
+                            &patcher_config,
+                            env!("CARGO_PKG_VERSION"),
+                        );
+                        // The log and the file on disk said the seeking
+                        // batch's settings; say the ones the takes get.
+                        if manifest.settings.as_ref() != Some(&settings) {
+                            log_markdown(&crate::messages::capture::take_settings_recorded(
+                                &settings,
                             ));
+                            manifest.settings = Some(settings);
+                            crate::manifest_file::write(manifest, "planned", None);
+                        }
                     }
                     None
                 }
