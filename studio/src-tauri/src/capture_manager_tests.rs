@@ -28,6 +28,61 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
     assert_eq!(p["lagging"], true);
     assert_eq!(p["recent_skipped_pct"], 0.0);
 }
+
+/// An OBS clip OBS never recorded (#2027) leaves the `take0000\all`
+/// folder OBS mode made before the start, and its take state file: not
+/// captured, so its highlight stays ticked. The recorded one beside it is.
+#[test]
+fn an_obs_take_with_only_its_empty_folders_is_not_captured() {
+    let scratch = Scratch::new("obs_take_never_recorded");
+    let session = scratch.path().join("session_1");
+    let recorded = session.join("dodstudio_chain_01_b0");
+    let lost = session.join("dodstudio_chain_01_b1");
+    for block in [&recorded, &lost] {
+        std::fs::create_dir_all(block.join("take0000").join("all")).unwrap();
+        std::fs::write(block.join(native::obs::take_state::FILE), b"{}").unwrap();
+    }
+    std::fs::write(
+        recorded.join("take0000").join("all").join("video.mp4"),
+        b"x",
+    )
+    .unwrap();
+
+    let manifest = CaptureManifest {
+        session_id: "session_1".into(),
+        blocks: [&recorded, &lost]
+            .iter()
+            .enumerate()
+            .map(|(block_index, folder)| native::patch::types::CaptureBlock {
+                demo_name: "d".into(),
+                block_index,
+                drive_index: 0,
+                take_folder: folder.to_path_buf(),
+                take_key: String::new(),
+                source_streak_indices: vec![],
+                start_tick: 0,
+                end_tick: 1,
+                record_start_tick: 0,
+                record_stop_tick: 1,
+                ramped_gaps: 0,
+                plan: None,
+                planned_bytes: None,
+                route_link: None,
+            })
+            .collect(),
+        capture_fps: 120,
+        capture_mode: "obs".into(),
+        agr_fps: 0,
+        streak_uids: vec![],
+        streak_sources: vec![],
+        project_path: None,
+        settings: None,
+    };
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured, "the recorded clip");
+    assert!(!verified[1].captured, "the clip OBS never recorded");
+}
+
 /// Render While Capturing (#861) deletes a take once its clip renders,
 /// before the batch ends: the block still counts as captured, isn't one
 /// Render Studio missed, and writing the capture settings keeps its
