@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use crate::log_markdown;
 use crate::patch::ObsConfig;
 
-use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted};
+use super::client::{ObsClient, ObsError, ObsPreflight, RecordStarted, SETTLE_WAIT_WORTH_LOGGING};
 use super::log_tail::{Marker, MarkerKind};
 use super::provision;
 use super::take_state::{self, ObsTakeState};
@@ -154,7 +154,7 @@ impl ObsSession {
         // Before anything below switches profile/scene — see
         // ObsClient::refuse_if_busy's own doc comment for why the ordering
         // matters.
-        client.refuse_if_busy()?;
+        client.refuse_if_busy(&cancel)?;
 
         // Provisioning switches profile before checking the rest of the
         // install, deliberately: a profile bundles Video settings (canvas/
@@ -292,25 +292,29 @@ impl ObsSession {
         // One reconnect and one retry before giving up: OBS being closed or
         // crashing between blocks is survivable, and a batch has minutes of
         // fast-forward in it during which it can plausibly come back.
-        let started = match self.try_begin(&dest) {
+        let begun = match self.try_begin(&dest) {
+            // A retry cancelled is reported as the cancel; any other failed
+            // retry by what went wrong first.
+            Err(e) if e.is_transport() && self.reconnect() => {
+                self.try_begin(&dest).map_err(|retry| match retry {
+                    ObsError::Cancelled => retry,
+                    _ => e,
+                })
+            }
+            first => first,
+        };
+        let started = match begun {
             Ok(started) => started,
             Err(e) => {
-                let retried = if e.is_transport() && self.reconnect() {
-                    self.try_begin(&dest).ok()
-                } else {
-                    None
-                };
-                match retried {
-                    Some(started) => started,
-                    None => {
-                        self.note_failure(format!("OBS failed to start recording: {e}"), &e);
-                        return;
-                    }
-                }
+                self.note_start_failure(&e);
+                return;
             }
         };
 
-        if let Some(waited) = started.waited_for_previous {
+        if let Some(waited) = started
+            .waited_for_previous
+            .filter(|w| *w >= SETTLE_WAIT_WORTH_LOGGING)
+        {
             log_markdown(&crate::messages::obs_waited_for_previous_stop(
                 waited.as_millis(),
             ));
@@ -525,6 +529,16 @@ impl ObsSession {
     /// Why OBS refused to start recording, when that is what ended the batch.
     pub fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
+    }
+
+    /// A start that failed. A cancel is the user's, not OBS failing, so it
+    /// is logged and goes on no list of OBS problems.
+    fn note_start_failure(&mut self, e: &ObsError) {
+        if matches!(e, ObsError::Cancelled) {
+            log_markdown(crate::messages::OBS_START_CANCELLED_LOG);
+            return;
+        }
+        self.note_failure(format!("OBS failed to start recording: {e}"), e);
     }
 
     fn note_failure(&mut self, message: String, e: &ObsError) {
@@ -749,6 +763,50 @@ mod tests {
             recorded: Vec::new(),
             skipped: Vec::new(),
         }
+    }
+
+    /// A start whose wait for OBS's last recording ran out ends the batch,
+    /// with why (#2027): the session ends it only on a refused
+    /// `StartRecord`, so this pins the wait's error to that.
+    #[test]
+    fn a_start_that_waited_out_the_last_recording_ends_the_batch() {
+        let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
+        session.note_start_failure(&super::super::client::still_stopping(
+            std::time::Duration::from_secs(10),
+        ));
+        let refused = session.refused().expect("the batch is told to end");
+        assert!(refused.contains("still recording 10 s"), "got: {refused}");
+        assert_eq!(session.skipped.len(), 1);
+    }
+
+    /// Cancel while a start waits on OBS's last recording ends the start
+    /// quietly: a cancel is not an OBS failure, so nothing goes on the
+    /// batch's list of OBS problems and the batch is not refused.
+    #[test]
+    fn a_start_cancelled_while_waiting_is_not_an_obs_failure() {
+        use super::super::fake_obs::{Reply, serve};
+
+        let root = scratch("cancel_wait");
+        let obs = serve(|kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": true })),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+        let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+        let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
+        session.active = None;
+        session.next_block = 0;
+        session.take_folders = vec![root.join("chain_01_b0")];
+        session.client = Arc::new(Mutex::new(Some(client)));
+        session.cancel = Arc::new(AtomicBool::new(true));
+
+        session.begin_block();
+
+        assert!(session.skipped.is_empty(), "got: {:?}", session.skipped);
+        assert_eq!(session.refused(), None);
+        assert!(!session.is_dead());
+        assert!(session.active.is_none(), "nothing is recording");
+        assert_eq!(obs.sent("StartRecord"), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn start_record_at(at: std::time::Instant) -> Marker {

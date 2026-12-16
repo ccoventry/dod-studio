@@ -1483,22 +1483,35 @@ pub fn obs_started_late(late_ms: impl Display, take_folder: impl Display) -> Str
 pub fn obs_waited_for_previous_stop(waited_ms: u128) -> String {
     format!(
         "**OBS** — waited {waited_ms} ms for OBS to finish the last recording before starting \
-         the next (#2027)"
+         the next"
     )
 }
 
-/// Why a start was given up on when OBS's last recording never finished
-/// stopping (`ObsClient::start_record`).
+/// Why a start was given up on when OBS was still recording long after the
+/// last clip's stop (`ObsClient::start_record`): either OBS is far behind
+/// on encoding, or a recording was never stopped (a lost stop, or one
+/// started in OBS by hand), and the status can't tell which.
 pub fn obs_still_stopping(waited_secs: u64) -> String {
     format!(
-        "OBS was still finishing the last recording after {waited_secs} s, so it would have \
-         ignored the next start. OBS is likely too far behind on encoding (see its own log); \
-         lower the recording quality or resolution and run the batch again"
+        "OBS was still recording {waited_secs} s after the last clip's stop, so it would have \
+         ignored the next start. Either OBS is far behind on encoding (see its own log; lower \
+         the recording quality or resolution), or a recording is running in OBS that the batch \
+         did not stop (stop it in OBS). Then run the batch again"
+    )
+}
+
+pub fn obs_record_status_refused(e: impl Display) -> String {
+    format!(
+        "⚠️ **OBS** — could not ask whether the last recording has finished ({e}); starting \
+         the next anyway"
     )
 }
 
 pub const OBS_START_CANCELLED: &str =
     "cancelled while waiting for OBS to finish the last recording";
+
+pub const OBS_START_CANCELLED_LOG: &str =
+    "**OBS** — batch cancelled while waiting for OBS to finish the last recording; no next start";
 
 pub const OBS_BLOCK_STARTED_WHILE_RECORDING: &str = "⚠️ **OBS** — a new block started while still recording; closing the previous \
      take first. A `STOP_RECORD` marker was missed.";

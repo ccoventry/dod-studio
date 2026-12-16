@@ -265,8 +265,16 @@ silently while the output is still active, and `GetRecordStatus` reads that outp
 `outputActive`. With the encoder behind (28% of frames skipped), the output stayed active 2 s past
 `OUTPUT_STOPPED` (4.5 s after `StopRecord`): a start 0.36 s after the stop was dropped, the status
 check counted the last clip's output as this one's, and the clip's take folder stayed empty; its
-`StopRecord` got code 501 (not recording). So `start_record` first waits, up to 10 s and checking
-Cancel, until `GetRecordStatus` says not recording, and logs how long it waited. The take check
+`StopRecord` got code 501 (not recording). Measured on OBS 33.0.3 with obs-websocket 5.7.6. So
+`start_record` first waits, up to 10 s and checking Cancel before every ask, until
+`GetRecordStatus` says not recording, and logs a wait of 250 ms or more (on a machine keeping up
+every start waits one 50 ms poll). A wait that runs out ends the batch, naming both causes OBS's
+status can't tell apart: an encoder far behind, or a recording nobody stopped. A status request
+OBS refuses lets the start go ahead (its own refusal then ends the batch with OBS's reason). A
+batch's own start gives a recording 3 s to finish before refusing it as "already recording", since
+the last batch's final clip can still be stopping. If a later OBS reports the output inactive
+while a start would still be ignored, the old loss comes back with only the 750 ms resend as a
+net, and the take check below keeps such a clip from being counted captured. The take check
 after a batch counts a take captured only when a file is under its folder, not the empty
 `take0000\all` folder OBS mode makes before a start.
 
@@ -547,8 +555,10 @@ it sends `ds_capture_batch recording` and the demo plays on. The lead-in then pl
 with OBS already recording, however slow the start was. The pause sits at the head of the file as a
 still frame, inside the lead-in.
 
-- **No go-ahead in 20 s** with Studio still there: the clip plays on (Studio's own start gives up
-  after about 16 s, so the answer was lost). **Studio gone** from the events pipe for 10 s: the
+- **No go-ahead in 20 s** with Studio still there: the clip plays on (the answer was lost, or Studio's
+  start is still running: it waits up to 10 s for OBS to finish the last recording, #2027, then
+  gives a start 0.75 s and a retried one 15 s, about 26 s in all; the wait plus a first-try start
+  stays under 20 s, and a later start is caught by the safety net below). **Studio gone** from the events pipe for 10 s: the
   batch ends, keeping its clips, as the space hold does (#885): without Studio nothing starts or
   stops OBS.
 - **The safety net.** Studio holds the arrival of `OUTPUT_STARTED` against the arrival of the
