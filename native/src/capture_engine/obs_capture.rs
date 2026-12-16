@@ -10,20 +10,31 @@ use std::sync::{
     mpsc::{Receiver, Sender},
 };
 
+/// Why `start` gave up.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum StartFailed {
+    /// The batch was cancelled while the start waited on OBS.
+    Cancelled,
+    /// The text the batch aborts with.
+    Problem(String),
+}
+
 /// Connects to OBS and starts its live drop rate, before the game is
 /// spawned, on purpose: every failure here otherwise produces a batch that
 /// runs to completion and captures nothing — the worst outcome this path
 /// has, because it looks exactly like success until someone opens the
-/// folder. The error is the text the batch aborts with.
+/// folder. The error says whether the batch was cancelled or why it aborts.
 pub(super) fn start(
     config: &crate::patch::PatcherConfig,
     obs_take_folders: &[std::path::PathBuf],
     cancel_token: &Arc<AtomicBool>,
     tx: &Sender<EngineEvent>,
     cleanup: &mut CaptureCleanupGuard,
-) -> Result<(crate::obs::ObsSession, Option<crate::obs::DropPoller>), String> {
+) -> Result<(crate::obs::ObsSession, Option<crate::obs::DropPoller>), StartFailed> {
     if obs_take_folders.is_empty() {
-        return Err(crate::messages::OBS_NO_BLOCKS_PLANNED.into());
+        return Err(StartFailed::Problem(
+            crate::messages::OBS_NO_BLOCKS_PLANNED.into(),
+        ));
     }
     match crate::obs::ObsSession::start(
         &config.obs,
@@ -31,6 +42,7 @@ pub(super) fn start(
         config.resolution_width,
         config.resolution_height,
         config.obs_capture_fps,
+        Arc::clone(cancel_token),
     ) {
         Ok((session, preflight)) => {
             log_markdown(&crate::messages::obs_connected(
@@ -61,7 +73,12 @@ pub(super) fn start(
             .ok();
             Ok((session, drop_poller))
         }
-        Err(e) => Err(crate::messages::obs_could_not_start(e)),
+        // Cancel pressed while the start waited on OBS's last recording
+        // (#2027): the user's cancel, not OBS failing.
+        Err(crate::obs::ObsError::Cancelled) => Err(StartFailed::Cancelled),
+        Err(e) => Err(StartFailed::Problem(crate::messages::obs_could_not_start(
+            e,
+        ))),
     }
 }
 

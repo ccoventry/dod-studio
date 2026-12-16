@@ -4,25 +4,25 @@
 an HLTV one: the spectator camera, `spec_mode`, in-eye on any player, and the
 hook's HLTV features (`ds_spec_target`, `ds_spec_lock`, `ds_spec_match_pov`).
 The question here is how good another player's first-person view looks that
-way, and what it would take to make it look like his own POV.
+way, and what it would take to make it look like their own POV.
 
-The case behind it: Caleb ("[H]ard | Tron.bsod") has no demo of his own of an
+The case behind it: Caleb ("[H]ard | Tron.bsod") has no demo of their own of an
 MG42 run on `dod_avalanche`, round 1, 4:54:19 to 5:12:17 on the viewdemo bar
-(Luger kill at 5:06:05), but his teammate Digital*Jedi recorded a POV demo of
+(Luger kill at 5:06:05), but their teammate Digital*Jedi recorded a POV demo of
 that round (`tr2.dem`, a 2004 server build; it parses since #1459).
 
 ## Short answer
 
 - **It works for the stretches where the recorder's client was sent the
-  watched player.** Then the in-eye view follows him well: his aim, his
-  kills in the kill feed, the enemies, blood and impacts, his gunshots (heard
-  and, with `ds_spec_match_pov 1`, the animation fix runs on him).
-- **Where the recorder's client was not sent him, there is nothing to show.**
-  The camera freezes at his last known place. This is the big gap and no
-  hook can fill it: the demo does not hold where he was. For Tron's run,
-  Jedi's demo has him in 52% of the entity packets from 4:50 to 5:14; the
-  first MG42 kill (4:54:19) is not in the demo at all, and of his 23 kills in
-  the half only 6 have him in the demo through the 4 s before the kill.
+  watched player.** Then the in-eye view follows them well: their aim, their
+  kills in the kill feed, the enemies, blood and impacts, their gunshots (heard
+  and, with `ds_spec_match_pov 1`, the animation fix runs on them).
+- **Where the recorder's client was not sent them, there is nothing to show.**
+  The camera freezes at their last known place. This is the big gap and no
+  hook can fill it: the demo does not hold where they were. For Tron's run,
+  Jedi's demo has them in 52% of the entity packets from 4:50 to 5:14; the
+  first MG42 kill (4:54:19) is not in the demo at all, and of their 23 kills in
+  the half only 6 have them in the demo through the 4 s before the kill.
 - **With `ds_spec_match_pov 1` the gun disappears.** In-eye with the switch
   on, no view model in any frame on PRE or POST; with `ds_spec_match_pov 0`
   the MG42 is drawn. That is a hook bug and the first thing to fix (below).
@@ -37,7 +37,7 @@ possible from a POV demo.
 
 For Caleb's run today: play `tr2.dem` with `dem_forcehltv 1`, in-eye on
 Tron.bsod (`spec_mode 4; ds_spec_target 7`) with `ds_spec_match_pov 0` until
-the gun bug is fixed, from 5:02:04. 5:02:04 to 5:12:17 is all there (his
+the gun bug is fixed, from 5:02:04. 5:02:04 to 5:12:17 is all there (their
 kills at 5:02:22, 5:02:53, 5:03:83, the Luger at 5:06:05, 5:11:21, 5:12:17).
 4:50 to 5:02 is not in the demo: for that part, Jedi's own POV or a chase
 camera from Jedi is all there is.
@@ -77,39 +77,39 @@ matches what was seen in the game, the code paths were not re-derived from
   player's own weapon-animation frames through (#1755). None reached the
   hook in a forced load on POST, as the table below expects.
 - The local player becomes slot `maxclients - 1`. If a real player had that
-  slot, the engine would treat him as the local player; HLAE's own fix
+  slot, the engine would treat them as the local player; HLAE's own fix
   (`AfxHookGoldSrc/HltvFix.cpp`, debug cvar `__mirv_fixforcehltv`, on by
-  default) makes `CL_IsThirdPerson` return 1 inside `CL_EmitEntities` so he is
+  default) makes `CL_IsThirdPerson` return 1 inside `CL_EmitEntities` so they are
   still drawn. In `tr2.dem` (maxclients 14) and the two wsod25 halves that
   slot is empty; in the other 6 demos surveyed below (maxclients 13) it is a
   real player.
 - That player also steered the spectator camera: `client.dll`'s
   `HUD_ProcessPlayerState` (`+0x30dc0`) copies the local player's
   `iuser1`/`iuser2` into `g_iUser1`/`g_iUser2` (`+0x31174`, `+0x31180`), so
-  every packet carrying him set the camera mode back to 0 (no spectator mode):
+  every packet carrying them set the camera mode back to 0 (no spectator mode):
   `spec_mode 4` held for one or two frames
   (`solifotw-pb2`, player 13, PRE). The hook keeps the camera while a demo
   plays as HLTV (`goldsrc-hooks/src/forcehltv_camera.rs`, on by default,
   `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off); a real HLTV demo never
   sends its proxy, so nothing changes there.
 - The recorder can start out marked dead. The LOADING segment's sign-on
-  `ScoreInfo` gives him status 1, as a player not yet spawned
-  (`solifotw-pb2`: `[3, 0, 0, 0, 0, 3, 1]`), and the `PStatus 0` of his
-  spawn went out in the gap before `record`, so the client holds him dead
-  until his next death and respawn (88 s into that recording). Played as
-  POV nothing reads it; in-eye on him as HLTV, DoD's dead-target switch
-  moved the camera to the next player four seconds on, while he was alive.
-  The rest of his `PStatus` messages are there: 20-61 per demo over 36
+  `ScoreInfo` gives them status 1, as a player not yet spawned
+  (`solifotw-pb2`: `[3, 0, 0, 0, 0, 3, 1]`), and the `PStatus 0` of their
+  spawn went out in the gap before `record`, so the client holds them dead
+  until their next death and respawn (88 s into that recording). Played as
+  POV nothing reads it; in-eye on them as HLTV, DoD's dead-target switch
+  moved the camera to the next player four seconds on, while they were alive.
+  The rest of their `PStatus` messages are there: 20-61 per demo over 36
   `solifotw-*` and 4 KTP halves (`analysis/examples/pstatus_probe.rs`).
   After a `ds_demo_forcehltv_now` switch the hook clears that mark once, if
-  his entity's health (2-100) says he lives; a real death after it marks
-  him dead again and the switch on it works (his death at 10:47: the
+  their entity's health (2-100) says they live; a real death after it marks
+  them dead again and the switch on it works (their death at 10:47: the
   camera moved 4 s later with `ds_spec_lock 0`, PRE and POST), and so does
-  a switch landing on his body (10:49.5). Health is no rule to keep on
-  every packet: his body read 183, then 1, until his respawn. Anyone
+  a switch landing on their body (10:49.5). Health is no rule to keep on
+  every packet: their body read 183, then 1, until their respawn. Anyone
   else dead when the recorder joined keeps the stale mark.
-- When the recorder himself holds that slot, the HLTV world has no entity
-  of his: in-eye on him is a black screen. 6 of the 36 `solifotw-*` demos
+- When the recorder themselves holds that slot, the HLTV world has no entity
+  of theirs: in-eye on them is a black screen. 6 of the 36 `solifotw-*` demos
   (recorder slot 12, maxclients 13: khoi1/2, m00cat1/2, rolly, teamo), counted
   by `forcehltv_pov_probe`'s `slot`/`max` columns. `ds_demo_forcehltv_now`
   leaves the camera as it is there and says why (`solifotw-rolly`, PRE).
@@ -126,14 +126,14 @@ and `tr2.dem` by Digital*Jedi):
 | --- | --- | --- | --- |
 | type 3 console commands | 1,900-9,100 | the recorder's own commands (`+map`, `+attack`, binds) | yes: nothing the recorder typed runs |
 | type 4 client data | every frame | the recorder's origin, angles, weapon bits, FOV | yes (only the recorder's view needs it) |
-| type 6 events | 100-390, all the recorder's own | his gunshots: sound, muzzle flash, tracer, shell, impact | yes, and the server never sends them (0 `svc_event`s name the recorder) |
+| type 6 events | 100-390, all the recorder's own | their gunshots: sound, muzzle flash, tracer, shell, impact | yes, and the server never sends them (0 `svc_event`s name the recorder) |
 | type 7 weapon anims | 270-76,000 | the recorder's view-model animations | yes |
 | type 8 sounds | 1,400-2,700 | the recorder's footsteps and landings (`pl_step*`, `jumplanding`) | yes |
 | type 9 client.dll buffer | every frame | DoD's own per-frame demo data | yes |
 
 All of it is the recorder's own, so it matters only when watching the
-recorder himself. Watching someone else, nothing of his is in those frames:
-his shots come from `svc_event` and his state from the entity packets, as in
+recorder themselves. Watching someone else, nothing of theirs is in those frames:
+their shots come from `svc_event` and their state from the entity packets, as in
 an HLTV demo. The recorder's lost gunshots come back through
 `missing_shots` (`ds_sound_restore_gunshots`): it logged Jedi's MP44 rounds
 "with no fire event" all through the forcehltv sessions.
@@ -154,7 +154,7 @@ not yet joined counts as missing):
 On the KTP servers teammates are sent most of the time (the overview map
 needs them); enemies about a quarter to a third of the time. The 2004 server
 sent only what was in the PVS, teammates included. Tron.bsod (teammate,
-entity 7) through his run:
+entity 7) through their run:
 
 | viewdemo bar | in Jedi's demo |
 | --- | --- |
@@ -163,7 +163,7 @@ entity 7) through his run:
 | 4:55:31-5:02:04 | no |
 | 5:02:04-5:14:00 | yes |
 
-His kills in the half with the 4 s before each in the demo: 6 of 23 fully,
+Their kills in the half with the 4 s before each in the demo: 6 of 23 fully,
 6 partly, 11 not at all.
 
 ## What the in-eye view looks like (Tron.bsod, PRE and POST)
@@ -178,24 +178,24 @@ Ranked by how much each hurts a clip:
 
 | # | gap | why | fixable? |
 | --- | --- | --- | --- |
-| 1 | camera frozen at his last spot whenever the recorder's client did not have him (4:50-5:02 of the run) | not in the demo | no. Studio can say which stretches exist (the probe's track mode) |
+| 1 | camera frozen at their last spot whenever the recorder's client did not have them (4:50-5:02 of the run) | not in the demo | no. Studio can say which stretches exist (the probe's track mode) |
 | 2 | no gun with `ds_spec_match_pov 1`; the MG42 is drawn with `0` (PRE and POST, 2 s clips each, every frame) | the hook: something under the switch hides the view model in this view. Not the gun lowering: `ds_debug_log_gun_lowered` had the gun up for most of the run and `ds_debug_status` said "the gun is up (lowered 0 of 55)" while it was not drawn. Which part it is was not found | yes, likely small once found: switch the match_pov parts off one at a time in a forcehltv session |
-| 3 | odd shapes at the edges of the view at times (a roof, a camo-textured wedge) | map geometry next to him: at Allied Street (5:02-5:12) the rubble-textured wedge and the brick block are `func_wall`s `*134`-`*136` around the first flag, drawn the same in a normal POV demo standing there (`dodstudio-avalanche-povtest1.dem`, PRE). Elsewhere the in-eye camera (origin + DoD's `V_GetInEyePos` 22 or 18 units) can end up against a roof edge, as in HLTV in-eye | not a fault at Allied Street; elsewhere partly: `ds_spec_match_pov`'s prone/crouch heights apply |
+| 3 | odd shapes at the edges of the view at times (a roof, a camo-textured wedge) | map geometry next to them: at Allied Street (5:02-5:12) the rubble-textured wedge and the brick block are `func_wall`s `*134`-`*136` around the first flag, drawn the same in a normal POV demo standing there (`dodstudio-avalanche-povtest1.dem`, PRE). Elsewhere the in-eye camera (origin + DoD's `V_GetInEyePos` 22 or 18 units) can end up against a roof edge, as in HLTV in-eye | not a fault at Allied Street; elsewhere partly: `ds_spec_match_pov`'s prone/crouch heights apply |
 | 3a | every map model missing: the sandbags on their platforms, banisters, the tank | DoD draws a map's `env_model`s through one temp entity that `CClientEnvModel::Think` makes; `Think` runs from `CHud::Think`, which this session never calls (as for #1462's FOV), so it was never made | fixed: the hook calls `Think` (`goldsrc-hooks/src/env_models.rs`) with `ds_map_fix_forcehltv_models` (on by default, a fault fix, #2042) |
-| 4 | his own footsteps and landing sounds missing | never sent: footsteps are played by each client for itself; a POV demo holds only the recorder's | no (an HLTV demo lacks them too) |
+| 4 | their own footsteps and landing sounds missing | never sent: footsteps are played by each client for itself; a POV demo holds only the recorder's | no (an HLTV demo lacks them too) |
 | 5 | movement a little less smooth than a POV | entity updates at the server's rate, interpolated, vs the recorder's per-frame view | no, same as HLTV |
-| 6 | HUD: no health, ammo or stamina of his | a spectator HUD; the HUD messages in the demo are the recorder's (`Health`, `CurWeapon` go to Jedi only) | no, not his. Same as HLTV |
+| 6 | HUD: no health, ammo or stamina of their | a spectator HUD; the HUD messages in the demo are the recorder's (`Health`, `CurWeapon` go to Jedi only) | no, not theirs. Same as HLTV |
 | 7 | spectator UI: bars, "Press DUCK for Spectator Menu", camera mode name | spectator view | already hidden by `ds_spec_hide_bars`, `ds_spec_hide_text` (on in the user's settings) |
 
-What works as in an HLTV demo: kill feed (his kills, from the demo's
+What works as in an HLTV demo: kill feed (their kills, from the demo's
 `DeathMsg`s), crosshair (spectator crosshair, hidden for an undeployed MG42 as
-in his own POV under `ds_spec_match_pov 1`), other players with their
+in their own POV under `ds_spec_match_pov 1`), other players with their
 weapons, blood, wall impacts, explosions' scorch marks, the gun sounds of
-every shooter, `ds_spec_lock`/`ds_spec_target` keeping the camera on him,
+every shooter, `ds_spec_lock`/`ds_spec_target` keeping the camera on them,
 `anim_fix` (bipod up/down, fire, reload, Luger draw: all logged on Tron).
 
-Watching the recorder himself (Jedi, in-eye) gives the HLTV-style view of
-him, not his POV: it is worse than just playing the demo normally, which
+Watching the recorder themselves (Jedi, in-eye) gives the HLTV-style view of
+them, not their POV: it is worse than just playing the demo normally, which
 draws the recorded view.
 
 ## Screenshots and clips
@@ -206,7 +206,7 @@ Kept out of the repo. In the main checkout's `local\review-images\1452\caleb\`:
   in-eye view of Tron at the same moment, then Tron at the Luger kill
   (5:06:05) and an MG42 kill (5:11:21). PRE.
 - `pre_tron_eye_run.png`, `post_tron_eye_run.png`: frames through the run,
-  frozen until 5:02, then following him.
+  frozen until 5:02, then following them.
 - `post_knobs_matchpov_gun.png`, `pre_knobs_matchpov_gun.png`:
   `ds_spec_match_pov 1` (no gun) next to `0` (MG42 drawn), HLAE's
   `__mirv_fixforcehltv 0` (inconclusive: the camera sat frozen in that

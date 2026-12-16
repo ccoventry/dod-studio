@@ -69,7 +69,7 @@ Caveats:
 - **A POV demo played with `dem_forcehltv 1` never runs `CHud::Think`**
   (measured, PRE, `tr2.dem`, #1462): the recorder's `ResetHUD`, `YouDied` and
   `SetFOV` messages still set the HUD's FOV, and nothing resets it, so from the
-  recorder's spawn to his death it sits at 0 and DoD's `StudioDrawModel` skips
+  recorder's spawn to their death it sits at 0 and DoD's `StudioDrawModel` skips
   the in-eye viewmodel (it does under 90, the scoped-in rule).
   `goldsrc-hooks/src/hltv_fov.rs` puts `Think`'s spectator FOV back each frame.
 
@@ -282,7 +282,7 @@ mostly harmless (the zoom, for one, is in every frame's client payload). In
 an HLTV demo each player's zoom comes only from the `HLTV` user message,
 sent once per change and kept by `client.dll` in a 64-slot table nothing
 else resets (`goldsrc-hooks/src/hltv_fov.rs`): after Review's Replay a sniper
-scoped in at the landing showed unzoomed, because he had unscoped by the old
+scoped in at the landing showed unzoomed, because they had unscoped by the old
 position. Teams, scores and names had the same staleness.
 
 So in an HLTV demo `ds_demo_seek_to`/`_by` take a backward jump as: clear the
