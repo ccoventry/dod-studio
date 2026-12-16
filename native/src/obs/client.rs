@@ -438,7 +438,10 @@ impl ObsClient {
     /// A recording is given `BUSY_SETTLE_TIMEOUT` to finish first: the last
     /// batch's final clip can still be stopping, and `GetRecordStatus` says
     /// "recording" until it has (#2027, `start_record`).
-    pub fn refuse_if_busy(&mut self, cancel: &AtomicBool) -> Result<(), ObsError> {
+    ///
+    /// Returns how long it waited for a recording to finish, when the first
+    /// ask found one, for the caller's log.
+    pub fn refuse_if_busy(&mut self, cancel: &AtomicBool) -> Result<Option<Duration>, ObsError> {
         self.refuse_if_busy_within(cancel, BUSY_SETTLE_TIMEOUT)
     }
 
@@ -446,13 +449,14 @@ impl ObsClient {
         &mut self,
         cancel: &AtomicBool,
         settle: Duration,
-    ) -> Result<(), ObsError> {
-        if self.wait_until_not_recording(cancel, settle)? == Settled::StillRecording {
+    ) -> Result<Option<Duration>, ObsError> {
+        let Settled::NotRecording { waited } = self.wait_until_not_recording(cancel, settle)?
+        else {
             return Err(ObsError::Request {
                 request: "StartRecord".into(),
                 detail: "OBS is already recording. Stop it before starting a batch.".into(),
             });
-        }
+        };
         if self.is_streaming()? {
             return Err(ObsError::Request {
                 request: "StartRecord".into(),
@@ -461,7 +465,7 @@ impl ObsClient {
                     .into(),
             });
         }
-        Ok(())
+        Ok(waited)
     }
 
     /// Where OBS is currently set to write recordings.
@@ -956,7 +960,17 @@ impl ObsClient {
         dir: &str,
         cancel: &AtomicBool,
     ) -> Result<RecordStarted, ObsError> {
-        let waited_for_previous = self.wait_for_previous_stop(cancel, RECORD_SETTLE_TIMEOUT)?;
+        self.start_record_within(dir, cancel, RECORD_SETTLE_TIMEOUT)
+    }
+
+    /// `start_record` with the wait for the last recording given `settle`.
+    fn start_record_within(
+        &mut self,
+        dir: &str,
+        cancel: &AtomicBool,
+        settle: Duration,
+    ) -> Result<RecordStarted, ObsError> {
+        let waited_for_previous = self.wait_for_previous_stop(cancel, settle)?;
         self.set_record_directory(dir)?;
         let started = |at| RecordStarted {
             at,
@@ -1001,10 +1015,12 @@ impl ObsClient {
     /// `timeout` is a refused start, like `START_REFUSED`: OBS would ignore
     /// the start, and every later clip would wait the same way.
     ///
-    /// A status request OBS refuses (rather than the connection failing)
-    /// means the wait can't tell, so the start goes ahead: a `StartRecord`
-    /// OBS then refuses ends the batch with OBS's own reason, where a
-    /// refused status would only have skipped the clip.
+    /// When OBS refuses the very first status request (rather than the
+    /// connection failing), the wait can't tell, so the start goes ahead: a
+    /// `SetRecordDirectory` OBS refuses then skips the clip, as before this
+    /// wait. A refused request after OBS has answered "recording" counts as
+    /// still recording (`wait_until_not_recording`), so the wait runs on to
+    /// its timeout and ends the batch rather than starting into a recording.
     fn wait_for_previous_stop(
         &mut self,
         cancel: &AtomicBool,
@@ -1024,6 +1040,8 @@ impl ObsClient {
     /// Asks OBS every `RECORD_SETTLE_POLL` whether it is recording until it
     /// says not, or `timeout` has passed. Cancel is checked before every
     /// ask, the first included, so a cancelled batch sends nothing more.
+    /// Once an ask has said "recording", a refused ask counts as still
+    /// recording: OBS was recording a moment ago.
     fn wait_until_not_recording(
         &mut self,
         cancel: &AtomicBool,
@@ -1035,7 +1053,12 @@ impl ObsClient {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ObsError::Cancelled);
             }
-            if !self.is_recording()? {
+            let recording = match self.is_recording() {
+                Ok(recording) => recording,
+                Err(ObsError::Request { .. }) if waited => true,
+                Err(e) => return Err(e),
+            };
+            if !recording {
                 return Ok(Settled::NotRecording {
                     waited: waited.then(|| since.elapsed()),
                 });
@@ -1514,9 +1537,42 @@ mod tests {
     fn a_batch_start_waits_out_a_recording_still_finishing() {
         let (obs, _) = obs_still_stopping(Duration::from_millis(300));
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
-        client
+        let waited = client
             .refuse_if_busy(&AtomicBool::new(false))
             .expect("the last recording finished within the settle");
+        assert!(
+            waited.is_some_and(|w| w >= SETTLE_WAIT_WORTH_LOGGING),
+            "says how long it waited, for the log: {waited:?}"
+        );
+    }
+
+    /// A status OBS refuses after it has said "recording" counts as still
+    /// recording: the wait runs to its timeout and ends the batch, rather
+    /// than starting into the recording, where OBS refuses the folder and
+    /// the clip would only be skipped.
+    #[test]
+    fn a_refused_status_after_recording_keeps_waiting_and_ends_the_batch() {
+        use super::super::fake_obs::{Reply, serve};
+
+        let refusing_from = Instant::now() + Duration::from_millis(200);
+        let obs = serve(move |kind, _| match kind {
+            "GetRecordStatus" if Instant::now() < refusing_from => {
+                Reply::ok(json!({ "outputActive": true }))
+            }
+            "GetRecordStatus" => Reply::err("not ready"),
+            "SetRecordDirectory" => Reply::err("recording is active"),
+            _ => Reply::ok(json!({})),
+        });
+        let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+        let err = client
+            .start_record_within(DIR, &AtomicBool::new(false), Duration::from_millis(600))
+            .expect_err("still recording as far as the wait knows");
+        assert!(
+            matches!(&err, ObsError::Request { request, .. } if request == "StartRecord"),
+            "ends the batch: {err}"
+        );
+        assert_eq!(obs.sent("SetRecordDirectory"), 0);
+        assert_eq!(obs.sent("StartRecord"), 0);
     }
 
     /// A recording that keeps running (the user's own) is still refused.

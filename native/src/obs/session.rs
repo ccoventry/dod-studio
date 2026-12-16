@@ -154,7 +154,14 @@ impl ObsSession {
         // Before anything below switches profile/scene — see
         // ObsClient::refuse_if_busy's own doc comment for why the ordering
         // matters.
-        client.refuse_if_busy(&cancel)?;
+        if let Some(waited) = client
+            .refuse_if_busy(&cancel)?
+            .filter(|w| *w >= SETTLE_WAIT_WORTH_LOGGING)
+        {
+            log_markdown(&crate::messages::obs_waited_before_batch(
+                waited.as_millis(),
+            ));
+        }
 
         // Provisioning switches profile before checking the rest of the
         // install, deliberately: a profile bundles Video settings (canvas/

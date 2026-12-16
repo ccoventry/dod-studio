@@ -270,13 +270,16 @@ check counted the last clip's output as this one's, and the clip's take folder s
 `GetRecordStatus` says not recording, and logs a wait of 250 ms or more (on a machine keeping up
 every start waits one 50 ms poll). Only then does it send `SetRecordDirectory`: OBS refuses a new
 folder (code 500) while a recording runs, and with a recording started in OBS by hand between clips
-(seen live, POST, 12-16) that refusal used to skip every later clip with the batch playing on. A
+(seen live on POST, 2026-12-16, PR #2055's step 10) that refusal used to skip every later clip with the batch playing on. A
 wait that runs out ends the batch, naming both causes OBS's status can't tell apart: an encoder far
 behind, or a recording nobody stopped. Seen live on the same run: a `StartRecord` sent 89 ms after
-`Recording Stop`, with the output still active, was answered with success and ignored. A status request
-OBS refuses lets the start go ahead (its own refusal then ends the batch with OBS's reason). A
-batch's own start gives a recording 3 s to finish before refusing it as "already recording", since
-the last batch's final clip can still be stopping. If a later OBS reports the output inactive
+`Recording Stop`, with the output still active, was answered with success and ignored. When OBS
+refuses the very first status request the wait can't tell, and the start goes ahead (a refused
+`SetRecordDirectory` then skips the clip, as before the wait); a refused request after OBS has
+answered "recording" counts as still recording, so the wait runs on to its timeout. A batch's own
+start gives a recording 3 s to finish before refusing it as "already recording", since the last
+batch's final clip can still be stopping, and logs that wait from 250 ms; Cancel pressed during it
+ends the batch as a cancel. If a later OBS reports the output inactive
 while a start would still be ignored, the old loss comes back with only the 750 ms resend as a
 net, and the take check below keeps such a clip from being counted captured. The take check
 after a batch counts a take captured only when a file is under its folder, not the empty

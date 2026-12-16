@@ -82,6 +82,9 @@ struct Run {
     config: crate::patch::PatcherConfig,
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
     cancelled: bool,
+    /// Presses Cancel this long after the batch starts.
+    cancel_after: Option<Duration>,
+    obs_take_folders: Vec<PathBuf>,
 }
 
 impl Run {
@@ -91,6 +94,8 @@ impl Run {
             config: folders.config(),
             drive_headroom: Vec::new(),
             cancelled: false,
+            cancel_after: None,
+            obs_take_folders: Vec::new(),
         }
     }
 
@@ -98,15 +103,23 @@ impl Run {
     /// thread has dropped the sender.
     fn events(self, jobs: Vec<CaptureJob>) -> Vec<String> {
         let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(self.cancelled));
+        if let Some(after) = self.cancel_after {
+            let press = Arc::clone(&cancel);
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                press.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+        }
         spawn_capture_engine(
             jobs,
             Arc::new(self.hl_path),
             tx,
-            Arc::new(AtomicBool::new(self.cancelled)),
+            cancel,
             Arc::new(super::StopCause::default()),
             self.config,
             self.drive_headroom,
-            Vec::new(),
+            self.obs_take_folders,
             None,
             Arc::new(crate::game_handoff::BatchStart::default()),
             Arc::new(AtomicBool::new(false)),
@@ -291,6 +304,37 @@ fn assert_nothing_linked(folders: &Folders) {
     ] {
         assert!(!exists(&folders.game().join(link)), "{link} is left behind");
     }
+}
+
+/// Cancel pressed while the batch's start waits for OBS to finish a
+/// recording (#2027) ends the batch as a cancel, not as OBS failing.
+#[test]
+fn cancel_while_the_start_waits_on_obs_is_a_cancel() {
+    use crate::obs::fake_obs::{Reply, serve};
+
+    let obs = serve(|kind, _| match kind {
+        "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": true })),
+        _ => Reply::ok(serde_json::json!({})),
+    });
+    let folders = Folders::new("obs_cancel_wait");
+    let mut run = Run::new(&folders);
+    run.config.capture_mode = crate::patch::CaptureMode::Obs;
+    let (host, port) = obs
+        .url
+        .trim_start_matches("ws://")
+        .rsplit_once(':')
+        .unwrap();
+    run.config.obs.host = host.to_string();
+    run.config.obs.port = port.parse().unwrap();
+    run.obs_take_folders = vec![folders.capture_dir().join("chain_01_b0")];
+    run.cancel_after = Some(Duration::from_millis(500));
+    let job = folders.demo("clip.dem", 16);
+    assert_eq!(
+        run.events(vec![job]),
+        ["Starting(1)", "Launching(Batch Queue)", "Cancelled"]
+    );
+    assert_eq!(obs.sent("StartRecord"), 0);
+    assert_nothing_linked(&folders);
 }
 
 #[test]

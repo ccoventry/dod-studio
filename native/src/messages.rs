@@ -1487,6 +1487,10 @@ pub fn obs_waited_for_previous_stop(waited_ms: u128) -> String {
     )
 }
 
+pub fn obs_waited_before_batch(waited_ms: u128) -> String {
+    format!("**OBS** — waited {waited_ms} ms for OBS to finish the last recording before the batch")
+}
+
 /// Why a start was given up on when OBS was still recording long after the
 /// last clip's stop (`ObsClient::start_record`): either OBS is far behind
 /// on encoding, or a recording was never stopped (a lost stop, or one
