@@ -1,0 +1,453 @@
+//! Find by Player (#2061): every demo under some folders that a player is
+//! in, as the POV recorder, in an HLTV demo, or in someone else's POV demo.
+//!
+//! A search runs in three steps, each reported as progress:
+//!
+//! 1. **Listing**: the folders are walked for demos (`sys::folder_walk`,
+//!    system folders skipped, junctions never entered).
+//! 2. **Keying**: each demo's key (size and the hash of its first 64 KB),
+//!    from the cache when the file is unchanged, else one 64 KB read. Copies
+//!    of one demo share a key and are read once; the search says how many it
+//!    skipped. A demo whose data is only in the cloud (`sys::cloud_file`) is
+//!    left out unless the request allows reading those, since reading one
+//!    downloads it.
+//! 3. **Reading**: each key the cache has no roster for is read once
+//!    ([`roster::read_roster`]), a few demos at a time, its bytes counted.
+//!
+//! Then each roster is matched ([`matching::find_match`]), and the cache is
+//! saved ([`roster_cache`]). Nothing here writes outside the cache file, and
+//! the Demo Auditor can reuse it all if it becomes the demo-library home.
+
+pub mod matching;
+pub mod roster;
+pub mod roster_cache;
+
+use lock_recover::lock_or_recover;
+use matching::{MatchKind, PlayerQuery};
+use roster::{DemoType, Roster};
+use roster_cache::RosterCache;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::time::Instant;
+
+use crate::sys::folder_walk::{Step, Walker};
+
+/// Progress reports at most this often, as CLAUDE.md asks of every
+/// background job.
+const REPORT_EVERY_MS: u32 = 33;
+/// Demos read at once. Reading is mostly waiting on the disk; a few at a time
+/// keep an SSD busy without thrashing a hard disk much.
+const READ_WORKERS: usize = 4;
+/// Unreadable demos named in the outcome; the rest are only counted.
+const UNREADABLE_NAMED: usize = 5;
+
+/// What to search for, where.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchRequest {
+    pub folders: Vec<PathBuf>,
+    pub query: PlayerQuery,
+    /// The kinds of match to list.
+    pub kinds: Vec<MatchKind>,
+    /// Read demos whose data is only in the cloud (downloads each).
+    #[serde(default)]
+    pub read_cloud_only: bool,
+}
+
+/// The step a search is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchStep {
+    #[default]
+    Listing,
+    Keying,
+    Reading,
+}
+
+/// A progress report. `done` of `total` count demos in Keying and Reading;
+/// Reading also counts bytes, which is what its bar shows.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchProgress {
+    pub step: SearchStep,
+    /// Demos the listing has found so far.
+    pub demos_found: usize,
+    pub done: usize,
+    pub total: usize,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+}
+
+/// One demo the player is in.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DemoMatch {
+    /// The copy shown: the first by path.
+    pub path: String,
+    /// The other copies of the same demo found under the folders.
+    pub copies: Vec<String>,
+    /// The demo key's text, as projects save it (`file_key`).
+    pub key: String,
+    pub kind: MatchKind,
+    pub demo_type: DemoType,
+    pub map: String,
+    pub length_secs: Option<f32>,
+    /// The POV demo's recorder, by their last name in it.
+    pub recorder_name: Option<String>,
+    /// The HLTV demo's proxy name.
+    pub hltv_name: Option<String>,
+    /// The name the player searched for last had in the demo.
+    pub player_name: String,
+}
+
+/// How a search went.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchOutcome {
+    pub matches: Vec<DemoMatch>,
+    /// Demo files the listing found.
+    pub demos_found: usize,
+    /// Files skipped as copies of another found demo (same key).
+    pub copies_skipped: usize,
+    /// Demos whose roster came from the cache.
+    pub from_cache: usize,
+    /// Demos read in this search.
+    pub read_now: usize,
+    /// Demos left out because their data is only in the cloud.
+    pub in_cloud: usize,
+    /// Demos that could not be read, and the first few of them.
+    pub unreadable: usize,
+    pub unreadable_examples: Vec<String>,
+    pub cancelled: bool,
+    pub elapsed_ms: u64,
+}
+
+/// Runs a search; see the module doc. `on_progress` is called from several
+/// threads, at most every [`REPORT_EVERY_MS`] and at each step's start.
+/// `cancel` stops it between demos (and between a big demo's chunks); the
+/// outcome then lists what was matched so far. Reads and writes
+/// `cache_file`.
+pub fn search(
+    request: &SearchRequest,
+    cache_file: &Path,
+    cancel: &AtomicBool,
+    on_progress: &(dyn Fn(&SearchProgress) + Sync),
+) -> SearchOutcome {
+    let started = Instant::now();
+    let reporter = Reporter::new(on_progress);
+    let mut cache = RosterCache::load(cache_file);
+    let mut outcome = SearchOutcome::default();
+
+    let (demos, listed_all) = list_demos(&request.folders, cancel, &reporter);
+    outcome.demos_found = demos.len();
+    let keyed = key_demos(
+        &demos,
+        &mut cache,
+        request.read_cloud_only,
+        cancel,
+        &reporter,
+        &mut outcome,
+    );
+    let groups = group_by_key(&keyed);
+    outcome.copies_skipped = keyed.len() - groups.len();
+    read_missing_rosters(&groups, &mut cache, cancel, &reporter, &mut outcome);
+    outcome.matches = match_groups(&groups, &cache, request);
+
+    if listed_all && !cancel.load(Ordering::Acquire) {
+        let seen: HashSet<String> = demos
+            .iter()
+            .map(|p| hl_demo_auditor::comparable_path(p))
+            .collect();
+        cache.forget_unseen_under(&request.folders, &seen);
+    }
+    // Only a cache: a failed save costs the next search time, nothing else.
+    if let Err(e) = cache.save(cache_file) {
+        crate::log_markdown(&crate::messages::player_search::cache_not_saved(
+            &cache_file.display(),
+            &e,
+        ));
+    }
+    outcome.cancelled = cancel.load(Ordering::Acquire);
+    outcome.elapsed_ms = started.elapsed().as_millis() as u64;
+    outcome
+}
+
+/// Throttles progress reports shared by worker threads.
+struct Reporter<'a> {
+    started: Instant,
+    last_ms: AtomicU32,
+    on_progress: &'a (dyn Fn(&SearchProgress) + Sync),
+    state: Mutex<SearchProgress>,
+}
+
+impl<'a> Reporter<'a> {
+    fn new(on_progress: &'a (dyn Fn(&SearchProgress) + Sync)) -> Self {
+        Self {
+            started: Instant::now(),
+            last_ms: AtomicU32::new(0),
+            on_progress,
+            state: Mutex::new(SearchProgress::default()),
+        }
+    }
+
+    /// Starts `step` over `total` demos and `bytes_total` bytes, and reports it.
+    fn begin(&self, step: SearchStep, total: usize, bytes_total: u64) {
+        let snapshot = {
+            let mut s = lock_or_recover(&self.state);
+            *s = SearchProgress {
+                step,
+                demos_found: s.demos_found,
+                total,
+                bytes_total,
+                ..SearchProgress::default()
+            };
+            s.clone()
+        };
+        (self.on_progress)(&snapshot);
+    }
+
+    /// Changes the state with `change`, and reports it when one is due.
+    fn update(&self, change: impl FnOnce(&mut SearchProgress)) {
+        let snapshot = {
+            let mut s = lock_or_recover(&self.state);
+            change(&mut s);
+            let now = self.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            let due = now.saturating_sub(self.last_ms.load(Ordering::Relaxed)) >= REPORT_EVERY_MS;
+            if due {
+                self.last_ms.store(now, Ordering::Relaxed);
+            }
+            due.then(|| s.clone())
+        };
+        if let Some(snapshot) = snapshot {
+            (self.on_progress)(&snapshot);
+        }
+    }
+}
+
+/// Every demo under `folders`, each path once, sorted; and whether the walk
+/// finished (not cancelled).
+fn list_demos(
+    folders: &[PathBuf],
+    cancel: &AtomicBool,
+    reporter: &Reporter,
+) -> (Vec<PathBuf>, bool) {
+    reporter.begin(SearchStep::Listing, 0, 0);
+    let mut seen = HashSet::new();
+    let mut demos = Vec::new();
+    let outcome = Walker::new()
+        .skip_system_folders()
+        .walk_roots(folders, &mut |found| {
+            if cancel.load(Ordering::Acquire) {
+                return Step::Stop;
+            }
+            if found.is_demo() && seen.insert(hl_demo_auditor::comparable_path(&found.path)) {
+                demos.push(found.path.clone());
+                reporter.update(|s| s.demos_found += 1);
+            }
+            Step::Enter
+        });
+    demos.sort();
+    // A protocol-47 original kept beside its converted demo is the same
+    // recording under the converted name (#1553).
+    let (demos, _kept) = crate::patch::protocol47_files::kept::without_kept_originals(demos);
+    (demos, outcome.complete)
+}
+
+/// A demo and its key.
+struct Keyed {
+    path: PathBuf,
+    key: String,
+    size: u64,
+}
+
+/// Each demo's key: from the cache when unchanged, else read (and cached).
+/// Cloud-only demos are counted and left out unless `read_cloud_only`;
+/// unreadable ones are counted.
+fn key_demos(
+    demos: &[PathBuf],
+    cache: &mut RosterCache,
+    read_cloud_only: bool,
+    cancel: &AtomicBool,
+    reporter: &Reporter,
+    outcome: &mut SearchOutcome,
+) -> Vec<Keyed> {
+    reporter.begin(SearchStep::Keying, demos.len(), 0);
+    let mut keyed = Vec::with_capacity(demos.len());
+    let mut to_read = Vec::new();
+    let mut cloud = crate::sys::cloud_file::CloudCheck::new();
+    for path in demos {
+        let Some(stamp) = hl_demo_auditor::stamp(path) else {
+            note_unreadable(outcome, path);
+            continue;
+        };
+        if let Some(key) = cache.key_of(path, stamp) {
+            keyed.push(Keyed {
+                path: path.clone(),
+                key: key.to_string(),
+                size: stamp.size,
+            });
+            reporter.update(|s| s.done += 1);
+        } else if !read_cloud_only && cloud.is_online_only(path) {
+            outcome.in_cloud += 1;
+            reporter.update(|s| s.done += 1);
+        } else {
+            to_read.push((path.clone(), stamp));
+        }
+    }
+    let read = for_each_parallel(&to_read, cancel, |(path, _)| {
+        let key = hl_demo_auditor::get_file_key(path).map(|k| k.to_text());
+        reporter.update(|s| s.done += 1);
+        key
+    });
+    for ((path, stamp), key) in to_read.into_iter().zip(read) {
+        match key {
+            Some(Ok(key)) => {
+                cache.put_key(&path, stamp, &key);
+                keyed.push(Keyed {
+                    path,
+                    key,
+                    size: stamp.size,
+                });
+            }
+            Some(Err(_)) => note_unreadable(outcome, &path),
+            None => {} // cancelled before it was read
+        }
+    }
+    keyed
+}
+
+fn note_unreadable(outcome: &mut SearchOutcome, path: &Path) {
+    outcome.unreadable += 1;
+    if outcome.unreadable_examples.len() < UNREADABLE_NAMED {
+        outcome.unreadable_examples.push(path.display().to_string());
+    }
+}
+
+/// The demos by key, each key's paths sorted.
+fn group_by_key(keyed: &[Keyed]) -> BTreeMap<&str, Vec<&Keyed>> {
+    let mut groups: BTreeMap<&str, Vec<&Keyed>> = BTreeMap::new();
+    for k in keyed {
+        groups.entry(k.key.as_str()).or_default().push(k);
+    }
+    for paths in groups.values_mut() {
+        paths.sort_by(|a, b| a.path.cmp(&b.path));
+    }
+    groups
+}
+
+/// Reads the roster of each key the cache lacks, from its first copy that
+/// reads, and caches it.
+fn read_missing_rosters(
+    groups: &BTreeMap<&str, Vec<&Keyed>>,
+    cache: &mut RosterCache,
+    cancel: &AtomicBool,
+    reporter: &Reporter,
+    outcome: &mut SearchOutcome,
+) {
+    let missing: Vec<(&str, &Vec<&Keyed>)> = groups
+        .iter()
+        .filter(|(key, _)| cache.roster(key).is_none())
+        .map(|(key, copies)| (*key, copies))
+        .collect();
+    outcome.from_cache = groups.len() - missing.len();
+    let bytes_total = missing.iter().map(|(_, c)| c[0].size).sum();
+    reporter.begin(SearchStep::Reading, missing.len(), bytes_total);
+    let read = for_each_parallel(&missing, cancel, |(_, copies)| {
+        let result = read_first_readable(copies, cancel);
+        reporter.update(|s| {
+            s.done += 1;
+            s.bytes_done += copies[0].size;
+        });
+        result
+    });
+    for ((key, copies), result) in missing.into_iter().zip(read) {
+        match result {
+            Some(Ok(roster)) => {
+                cache.put_roster(key, roster);
+                outcome.read_now += 1;
+            }
+            Some(Err(roster::RosterError::Cancelled)) | None => {}
+            Some(Err(_)) => note_unreadable(outcome, &copies[0].path),
+        }
+    }
+}
+
+/// The roster of the first of `copies` that reads.
+fn read_first_readable(
+    copies: &[&Keyed],
+    cancel: &AtomicBool,
+) -> Result<Roster, roster::RosterError> {
+    let mut last = Err(roster::RosterError::NotADemo);
+    for copy in copies {
+        last = roster::read_roster(&copy.path, cancel);
+        if matches!(last, Ok(_) | Err(roster::RosterError::Cancelled)) {
+            break;
+        }
+    }
+    last
+}
+
+/// Each key whose roster holds the player in one of the request's kinds.
+fn match_groups(
+    groups: &BTreeMap<&str, Vec<&Keyed>>,
+    cache: &RosterCache,
+    request: &SearchRequest,
+) -> Vec<DemoMatch> {
+    let mut matches: Vec<DemoMatch> = groups
+        .iter()
+        .filter_map(|(key, copies)| {
+            let roster = cache.roster(key)?;
+            let (kind, player) = matching::find_match(roster, &request.query)?;
+            request.kinds.contains(&kind).then(|| DemoMatch {
+                path: copies[0].path.display().to_string(),
+                copies: copies[1..]
+                    .iter()
+                    .map(|c| c.path.display().to_string())
+                    .collect(),
+                key: key.to_string(),
+                kind,
+                demo_type: roster.demo_type,
+                map: roster.map.clone(),
+                length_secs: roster.length_secs,
+                recorder_name: roster.recorder().and_then(|r| r.names.last().cloned()),
+                hltv_name: roster.hltv_name.clone(),
+                player_name: player.names.last().cloned().unwrap_or_default(),
+            })
+        })
+        .collect();
+    matches.sort_by(|a, b| a.path.cmp(&b.path));
+    matches
+}
+
+/// `work` over `items`, [`READ_WORKERS`] at a time, results in `items`' order;
+/// `None` for an item `cancel` stopped before it started.
+fn for_each_parallel<T: Sync, R: Send>(
+    items: &[T],
+    cancel: &AtomicBool,
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<Option<R>> {
+    let results: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..READ_WORKERS.min(items.len()) {
+            scope.spawn(|| {
+                while !cancel.load(Ordering::Acquire) {
+                    let i = next.fetch_add(1, Ordering::AcqRel);
+                    let Some(item) = items.get(i) else { break };
+                    let result = work(item);
+                    *lock_or_recover(&results[i]) = Some(result);
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;

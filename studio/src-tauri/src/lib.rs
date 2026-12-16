@@ -59,6 +59,7 @@ mod overview_manager;
 mod packet_limit_manager;
 mod pick_paths;
 mod player_index_cmd;
+mod player_search_cmd;
 mod players_tab;
 mod preview_in_place;
 mod project_convert;
@@ -283,6 +284,8 @@ pub fn run() {
             demo_cache_cmd::cache_demos,
             drop_paths::sort_dropped_paths,
             demo_cache_cmd::cancel_demo_cache,
+            player_search_cmd::find_demos_by_player,
+            player_search_cmd::cancel_player_search,
             activity_log_cmd::log_frontend_event,
             activity_log_cmd::get_activity_log_path,
             executable_paths_cmd::validate_paths,

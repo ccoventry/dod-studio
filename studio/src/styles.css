@@ -980,6 +980,70 @@ button.danger-btn {
   line-height: 1.2;
 }
 
+/* Find by Player (#2061) */
+.find-by-player-grid {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.find-by-player-grid input {
+  flex: 1;
+}
+
+.find-by-player-kinds,
+.find-by-player-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.find-by-player-footer {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.find-by-player-folders {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.find-by-player-folders li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 1px 0;
+}
+
+.find-by-player-folders li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-by-player-remove {
+  padding: 0 6px;
+  line-height: 1.2;
+}
+
+.find-by-player-cloud {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#find-by-player-table tr.find-by-player-held td {
+  color: var(--text-muted);
+}
+
 /* Configuration Tabs */
 .config-tabs-nav {
   display: flex;

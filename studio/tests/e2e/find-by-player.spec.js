@@ -1,0 +1,167 @@
+// Find by Player (#2061): the Capture queue's + Find by Player button and its
+// window, booted in the real app shell (index.html + main.js) so the wiring
+// to the queue and the pinned folders is covered too.
+import { test, expect, waitForBoot } from './fixtures.js';
+
+const MB = 1024 * 1024;
+
+const MATCHES = [
+  {
+    path: 'E:\\new\\mine_pov.dem', copies: ['F:\\copies\\mine_pov.dem'], key: '300-aaa', kind: 'recorded',
+    demoType: 'POV', map: 'dod_anzio', lengthSecs: 1500, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat',
+  },
+  {
+    path: 'E:\\new\\match_hltv.dem', copies: [], key: '400-bbb', kind: 'inHltv',
+    demoType: 'HLTV', map: 'dod_avalanche', lengthSecs: null, recorderName: null, hltvName: 'Philly HLTV', playerName: 'dicE m00cat',
+  },
+  {
+    // Held by the project under another name: same key as its queued demo.
+    path: 'E:\\new\\renamed.dem', copies: [], key: '500-ccc', kind: 'recorded',
+    demoType: 'POV', map: 'dod_flash', lengthSecs: 600, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat',
+  },
+];
+
+const OUTCOME = {
+  matches: MATCHES, demosFound: 40, copiesSkipped: 1, fromCache: 30, readNow: 8, inCloud: 0,
+  unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 900,
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(({ outcome }) => {
+    window.__mockInvokeHandlers = {
+      get_settings: () => ({ setup_dismissed: true, pinned_folders_reviewed: true, pinned_folders: ['D:\\pinned'] }),
+      // The search waits for the test to finish it.
+      find_demos_by_player: () => new Promise((resolve) => { window.__finishSearch = () => resolve(outcome); }),
+      scan_directory: () => ({ demos: [], unchanged: 0, copies: [], cancelled: false }),
+      queue_match_groups: () => ({ demos: [], matches: [] }),
+      'plugin:dialog|open': () => 'G:\\more demos',
+    };
+  }, { outcome: OUTCOME });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+});
+
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c), cmd);
+
+test('the button sits beside + Add Folder and opens with the pinned folders', async ({ page }) => {
+  const button = page.locator('#find-by-player-btn');
+  await expect(button).toHaveText('+ Find by Player');
+  // Beside + Add Folder in the queue's scan panel.
+  expect(await page.evaluate(() => document.querySelector('#add-folder-btn').nextElementSibling.id)).toBe('find-by-player-btn');
+
+  await button.click();
+  await expect(page.locator('#find-by-player-modal')).toBeVisible();
+  await expect(page.locator('#find-by-player-folders li')).toHaveText(['×D:\\pinned']);
+});
+
+test('a search sends the SteamID64, the kinds and the folders, shows progress, then lists what it found', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-add-folder-btn').click();
+  await expect(page.locator('#find-by-player-folders li')).toHaveCount(2);
+  await page.locator('#find-by-player-query').fill('STEAM_0:1:6155141');
+  await page.locator('#find-by-player-search-btn').click();
+
+  const [call] = await calls(page, 'find_demos_by_player');
+  expect(call.args.request).toEqual({
+    folders: ['D:\\pinned', 'G:\\more demos'],
+    query: { kind: 'steamId', value: '76561197972576011' },
+    kinds: ['recorded', 'inHltv'],
+    readCloudOnly: false,
+  });
+  await expect(page.locator('#find-by-player-search-btn')).toBeDisabled();
+  await expect(page.locator('#find-by-player-cancel-btn')).toBeEnabled();
+  await expect(page.locator('#find-by-player-progress')).toBeVisible();
+
+  await page.evaluate((mb) => window.__mockEmit('player_search_progress', {
+    step: 'reading', demosFound: 40, done: 2, total: 8, bytesDone: 100 * mb, bytesTotal: 400 * mb,
+  }), MB);
+  await expect(page.locator('#find-by-player-status')).toHaveText('Reading demos 2 / 8 (100 of 400 MB)');
+  await expect(page.locator('#find-by-player-progress .progress-bar-fill')).toHaveAttribute('style', /width: 25%/);
+
+  await page.evaluate(() => window.__finishSearch());
+  const rows = page.locator('#find-by-player-body tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('mine_pov.dem (+1 copy)');
+  await expect(rows.nth(0)).toContainText('25:00');
+  await expect(rows.nth(1)).toContainText('Philly HLTV');
+  await expect(rows.nth(1)).toContainText('?');
+  await expect(page.locator('#find-by-player-progress')).toBeHidden();
+  await expect(page.locator('#find-by-player-status')).toContainText('3 demos found, 3 not in this project · 40 demos searched · 1 copy of the same demo skipped');
+  // What the project lacks starts ticked.
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 3 demos to Project');
+});
+
+test('a demo the project holds under another name is marked and cannot be ticked', async ({ page }) => {
+  await page.evaluate(() => {
+    // The queue is main.js's; a scan is how a project's demos arrive.
+    window.__mockInvokeHandlers.scan_directory = () => ({
+      demos: [{
+        name: 'old_name.dem', path: 'D:\\project\\old_name.dem', file_key: '500-ccc', map_name: 'dod_flash',
+        is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'm00cat', local_player_index: 1, tickrate: 100, streaks: [],
+      }],
+      unchanged: 0, copies: [], cancelled: false,
+    });
+  });
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await expect(page.locator('#master-demo-table-body')).toContainText('old_name');
+
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.evaluate(() => window.__finishSearch());
+
+  const held = page.locator('#find-by-player-body tr', { hasText: 'renamed.dem' });
+  await expect(held).toContainText('Yes');
+  await expect(held.locator('input')).toBeDisabled();
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 2 demos to Project');
+  const [call] = await calls(page, 'find_demos_by_player');
+  expect(call.args.request.query).toEqual({ kind: 'name', value: 'm00cat' });
+});
+
+test('Add to Project scans the ticked demos into the queue and closes the window', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.evaluate(() => window.__finishSearch());
+  // Untick the HLTV demo, keep the two POV demos.
+  await page.locator('#find-by-player-body tr', { hasText: 'match_hltv.dem' }).locator('input').uncheck();
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 2 demos to Project');
+
+  await page.locator('#find-by-player-add-btn').click();
+
+  await expect(page.locator('#find-by-player-modal')).toBeHidden();
+  await expect.poll(async () => (await calls(page, 'scan_directory')).length).toBe(1);
+  const [scan] = await calls(page, 'scan_directory');
+  expect(JSON.stringify(scan.args)).toContain('mine_pov.dem');
+  expect(JSON.stringify(scan.args)).toContain('renamed.dem');
+  expect(JSON.stringify(scan.args)).not.toContain('match_hltv.dem');
+});
+
+test('Cancel asks the backend to stop', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.locator('#find-by-player-cancel-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Cancelling…');
+  expect(await calls(page, 'cancel_player_search')).toHaveLength(1);
+  await page.evaluate(() => window.__finishSearch());
+  await expect(page.locator('#find-by-player-search-btn')).toBeEnabled();
+});
+
+test('a search with nothing typed, no kind or no folder says what is missing and starts nothing', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Type a SteamID or part of a name first.');
+
+  await page.locator('#find-by-player-query').fill('m00cat');
+  for (const box of await page.locator('.find-by-player-kind').all()) await box.uncheck();
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Tick at least one kind of demo.');
+
+  await page.locator('.find-by-player-kind[value="recorded"]').check();
+  await page.locator('#find-by-player-folders .find-by-player-remove').click();
+  await expect(page.locator('#find-by-player-folders li')).toHaveText(['No folders yet: add one.']);
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Add at least one folder to search.');
+  expect(await calls(page, 'find_demos_by_player')).toHaveLength(0);
+});

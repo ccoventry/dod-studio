@@ -83,8 +83,14 @@ pub fn find_server_info(file_start: &[u8]) -> Option<ServerInfoStamp> {
         .find_map(|(at, _)| read_server_info(&body[at..]))
 }
 
-/// The stamp at the start of `bytes`, when it reads as a `svc_serverinfo`.
-fn read_server_info(bytes: &[u8]) -> Option<ServerInfoStamp> {
+/// The stamp at the start of `bytes`, when it reads as a `svc_serverinfo`:
+/// `bytes[0]` is the message id, and the fields after it pass the checks
+/// [`find_server_info`] lists. A caller walking a whole demo for every map's
+/// server info (#2061's player search) tests each candidate with it.
+pub fn read_server_info(bytes: &[u8]) -> Option<ServerInfoStamp> {
+    if bytes.first() != Some(&SVC_SERVER_INFO) {
+        return None;
+    }
     let protocol = i32::from_le_bytes(bytes.get(1..5)?.try_into().ok()?);
     if !KNOWN_PROTOCOLS.contains(&protocol) {
         return None;

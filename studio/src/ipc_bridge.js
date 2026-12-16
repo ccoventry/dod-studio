@@ -1516,6 +1516,26 @@ export async function cancelDemoCache() {
     });
 }
 
+/** Find by Player (#2061): searches `request` ({ folders, query, kinds,
+ *  readCloudOnly }) for demos a player is in. Resolves with the outcome
+ *  (native::player_search::SearchOutcome); progress comes as
+ *  `player_search_progress` events. Rejects when one is already running. */
+export async function findDemosByPlayer(request) {
+  return invoke("find_demos_by_player", { request })
+    .catch((err) => {
+      console.error("IPC Execution Error (find_demos_by_player):", err);
+      throw err;
+    });
+}
+
+/** Stops the running Find by Player search. */
+export async function cancelPlayerSearch() {
+  return invoke("cancel_player_search")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_player_search):", err);
+    });
+}
+
 export async function browseDirectory(path) {
   return invoke("browse_directory", { path: path ?? null })
     .catch((err) => {
