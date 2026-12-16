@@ -114,8 +114,8 @@ pub(super) struct NewJobSettings {
     pub fps: u32,
 }
 
-/// What a scan changed, for the toast and the log, and the Clear Queue count
-/// Render While Capturing's Start compares against (#2011).
+/// What a scan changed, for the toast and the log, and the counts Render
+/// While Capturing's Start compares against (#2011, #2024).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanMergeSummary {
     /// Take streams the scan found.
@@ -138,6 +138,17 @@ pub struct ScanMergeSummary {
     /// The Clear Queues honoured when these rows went in, so Render While
     /// Capturing's Start can tell that one since took its clip (#2011).
     pub clears: usize,
+    /// Rows this scan found that are Queued or Rendering after it: the rows
+    /// a running batch can take.
+    pub pending: usize,
+    /// The batches ended when these rows went in, so Render While
+    /// Capturing's Start can tell that one since took its clip (#2024);
+    /// `None` when `pending` is 0, as a batch takes only those rows.
+    pub batches_ended: Option<usize>,
+    /// The cancels and Queued rows taken out (the manager's `cancels`) when
+    /// these rows went in: one since may have been the clip's row, which no
+    /// batch then took (#2024).
+    pub cancels: usize,
 }
 
 /// A row's identity across scans: its take folder and the stream of that
@@ -216,6 +227,9 @@ pub(super) fn merge_scan(
         let found = slot.and_then(|i| slots[i].take());
         let gone = found.is_none() && gone_folders.contains(&job.clip.take_folder);
 
+        if (job.status == "Rendering" || job.status == "Queued") && found.is_some() {
+            summary.pending += 1;
+        }
         if job.status == "Rendering" {
             summary.kept += 1;
             merged.push(job);
@@ -264,6 +278,7 @@ pub(super) fn merge_scan(
             Some((path, size)) => ("Finished", 100u32, path, size),
             None => ("Queued", 0u32, String::new(), None),
         };
+        summary.pending += usize::from(status == "Queued");
         merged.push(RenderJobRuntime {
             id: next_id.to_string(),
             clip: take.clip,
@@ -339,6 +354,13 @@ impl RenderManager {
             &mut next_id,
         );
         summary.clears = self.clears.load(Ordering::SeqCst);
+        summary.batches_ended =
+            (summary.pending > 0).then(|| self.batches_ended.load(Ordering::SeqCst));
+        // A Queued row dropped because its take is gone is withdrawn, as a
+        // removed one is; counted before the read, so not against this scan.
+        self.cancels
+            .fetch_add(summary.gone_queued, Ordering::SeqCst);
+        summary.cancels = self.cancels.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
         if !guard.is_empty() {
@@ -428,6 +450,32 @@ mod tests {
         let gone: HashSet<String> = gone.iter().map(|s| s.to_string()).collect();
         let mut next_id = 0;
         merge_scan(existing, scan, &gone, &|_| false, &defaults(), &mut next_id)
+    }
+
+    /// #2024: `pending` counts the rows a running batch can still take: a
+    /// found row already listed Queued or Rendering, and a new Queued one;
+    /// not a found Finished or Cancelled row, nor a Queued row it did not find.
+    #[test]
+    fn pending_counts_the_found_rows_a_batch_can_still_take() {
+        let existing = vec![
+            row("0", "T:/queued", "Queued"),
+            row("1", "T:/rendering", "Rendering"),
+            row("2", "T:/finished", "Finished"),
+            row("3", "T:/cancelled", "Cancelled"),
+            row("4", "T:/not-scanned", "Queued"),
+        ];
+        let scan = [
+            "T:/queued",
+            "T:/rendering",
+            "T:/finished",
+            "T:/cancelled",
+            "T:/new",
+        ]
+        .iter()
+        .map(|f| scanned(f, 300))
+        .collect();
+        let (_, summary) = merge(existing, scan, &[]);
+        assert_eq!(summary.pending, 3, "queued, rendering and the new row");
     }
 
     #[test]

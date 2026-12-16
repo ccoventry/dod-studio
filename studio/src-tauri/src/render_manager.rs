@@ -368,6 +368,16 @@ pub struct RenderManager {
     /// at a Start's commit or refusal), counted under `jobs`, so a hand-off
     /// that waited says why its row is gone (`render_start.rs`).
     clears: Arc<AtomicUsize>,
+    /// Every batch that ended (`end_batch_if_idle`), counted under `jobs`, so
+    /// a hand-off that finds nothing queued can tell that a batch which has
+    /// since ended took its clip (#2024).
+    batches_ended: Arc<AtomicUsize>,
+    /// Every cancel request that caught a Queued or Rendering row, and every
+    /// Queued row taken out of the list (Remove, Delete Take, a scan that
+    /// finds its take gone), counted under `jobs`: such a row since a
+    /// hand-off's queue may be its clip's, so a batch that ended since did
+    /// not take that clip (#2024). Clear Queue is counted by `clears`.
+    cancels: AtomicUsize,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     /// Persisted so Start can run the existing job list again (after a
@@ -422,6 +432,7 @@ struct SchedulerHandles {
     is_rendering: Arc<AtomicBool>,
     clearing: Arc<AtomicBool>,
     clears: Arc<AtomicUsize>,
+    batches_ended: Arc<AtomicUsize>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     export_reservations: Arc<Mutex<HashMap<PathBuf, u64>>>,
@@ -485,6 +496,8 @@ impl RenderManager {
             starting: AtomicBool::new(false),
             clearing: Arc::new(AtomicBool::new(false)),
             clears: Arc::new(AtomicUsize::new(0)),
+            batches_ended: Arc::new(AtomicUsize::new(0)),
+            cancels: AtomicUsize::new(0),
             wake_lock: Arc::new(Mutex::new(None)),
             render_session: Arc::new(Mutex::new(None)),
             last_config: Arc::new(Mutex::new(None)),
@@ -671,7 +684,7 @@ impl RenderManager {
                     return Err(refusal);
                 }
             }
-            jobs.retain(|j| !take_folders.contains(&j.clip.take_folder));
+            self.remove_rows(&mut jobs, |j| take_folders.contains(&j.clip.take_folder));
         }
         settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
@@ -746,6 +759,7 @@ impl RenderManager {
             is_rendering: self.is_rendering.clone(),
             clearing: self.clearing.clone(),
             clears: self.clears.clone(),
+            batches_ended: self.batches_ended.clone(),
             wake_lock: self.wake_lock.clone(),
             render_session: self.render_session.clone(),
             export_reservations: self.export_reservations.clone(),
@@ -1337,6 +1351,7 @@ impl SchedulerHandles {
             log_markdown(crate::messages::render::CLEAR_QUEUE_EMPTIED);
         }
         self.is_rendering.store(false, Ordering::SeqCst);
+        self.batches_ended.fetch_add(1, Ordering::SeqCst);
         lock_or_recover(&STREAM_TAG_FAILURES).clear();
         true
     }
@@ -1616,17 +1631,22 @@ fn first_wave_pieces(
 /// a batch runs is refused. `clears_seen` is the `clears` of the queue's
 /// summary, so a Clear Queue that took the clip just before this Start is
 /// refused in its own words too (#2011, `cleared_since_queue`); "Finish clips
-/// automatically" sends it too, with `handoff` off (#2023).
+/// automatically" sends it too, with `handoff` off (#2023). A hand-off's
+/// `ends_seen` and `cancels_seen` are the summary's `batches_ended` and
+/// `cancels`, so a batch that took the clip and ended before this Start is
+/// no failure (#2024, `taken_by_ended_batch`).
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
     handoff: Option<bool>,
     clears_seen: Option<usize>,
+    ends_seen: Option<usize>,
+    cancels_seen: Option<usize>,
 ) -> Result<(), String> {
     let autosave = autosave_path();
     let send_list = || emit_jobs_snapshot(&app, &state.jobs);
-    let by = start::StartBy::from_command(handoff, clears_seen);
+    let by = start::StartBy::from_command(handoff, clears_seen, ends_seen, cancels_seen);
     let Some((claim, config, starting)) =
         state.claim_start_settled(by, &autosave, &send_list).await?
     else {
@@ -1718,6 +1738,43 @@ pub async fn set_render_job_codec(
     Ok(())
 }
 
+impl RenderManager {
+    /// Cancels one row, under the jobs lock its caller holds: a Rendering
+    /// row is told to stop and a Queued one becomes Cancelled, and either is
+    /// counted in `cancels` for the hand-off's check (#2024). `None` for a
+    /// row that is neither, left alone; else whether its status changed.
+    fn cancel_row(&self, job: &mut RenderJobRuntime) -> Option<bool> {
+        if job.status != "Queued" && job.status != "Rendering" {
+            return None;
+        }
+        job.cancel_flag.store(true, Ordering::Relaxed);
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+        let queued = job.status == "Queued";
+        if queued {
+            job.status = "Cancelled".to_string();
+        }
+        Some(queued)
+    }
+
+    /// Takes the rows `remove` picks out of the list, under the jobs lock
+    /// its caller holds, counting each Queued one in `cancels` as a cancel
+    /// is counted (#2024). Returns how many went.
+    fn remove_rows(
+        &self,
+        jobs: &mut Vec<RenderJobRuntime>,
+        remove: impl Fn(&RenderJobRuntime) -> bool,
+    ) -> usize {
+        let before = jobs.len();
+        let queued = jobs
+            .iter()
+            .filter(|j| j.status == "Queued" && remove(j))
+            .count();
+        self.cancels.fetch_add(queued, Ordering::SeqCst);
+        jobs.retain(|j| !remove(j));
+        before - jobs.len()
+    }
+}
+
 #[tauri::command]
 pub async fn cancel_render_job(
     app: AppHandle,
@@ -1726,17 +1783,11 @@ pub async fn cancel_render_job(
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
     let mut jobs = lock_or_recover(&state.jobs);
-    let mutated = if let Some(job) = jobs.iter_mut().find(|j| j.id == job_id) {
-        job.cancel_flag.store(true, Ordering::Relaxed);
-        if job.status == "Queued" {
-            job.status = "Cancelled".to_string();
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
+    let mutated = jobs
+        .iter_mut()
+        .find(|j| j.id == job_id)
+        .and_then(|job| state.cancel_row(job))
+        .unwrap_or(false);
     drop(jobs);
     if mutated {
         state.sync_idle_autosave();
@@ -1795,7 +1846,7 @@ pub async fn remove_render_job(
     if jobs[idx].status == "Rendering" {
         return Err(crate::messages::job_still_rendering(&job_id));
     }
-    jobs.remove(idx);
+    state.remove_rows(&mut jobs, |j| j.id == job_id);
     drop(jobs);
     log_markdown(&crate::messages::render::job_removed(&job_id));
     settle_batch_state(&state);
@@ -1862,13 +1913,9 @@ pub async fn cancel_render_jobs(
     {
         let mut jobs = lock_or_recover(&state.jobs);
         for job in jobs.iter_mut().filter(|j| job_ids.contains(&j.id)) {
-            if job.status == "Rendering" || job.status == "Queued" {
-                job.cancel_flag.store(true, Ordering::Relaxed);
+            if let Some(changed) = state.cancel_row(job) {
                 cancelled += 1;
-            }
-            if job.status == "Queued" {
-                job.status = "Cancelled".to_string();
-                mutated = true;
+                mutated |= changed;
             }
         }
     }
@@ -1897,8 +1944,7 @@ pub async fn cancel_queued_render_jobs(
     {
         let mut jobs = lock_or_recover(&state.jobs);
         for job in jobs.iter_mut().filter(|j| j.status == "Queued") {
-            job.cancel_flag.store(true, Ordering::Relaxed);
-            job.status = "Cancelled".to_string();
+            state.cancel_row(job);
             cancelled += 1;
         }
     }
@@ -1945,9 +1991,9 @@ pub async fn remove_render_jobs(
 ) -> Result<usize, String> {
     let removed_count = {
         let mut jobs = lock_or_recover(&state.jobs);
-        let before = jobs.len();
-        jobs.retain(|j| j.status == "Rendering" || !job_ids.contains(&j.id));
-        before - jobs.len()
+        state.remove_rows(&mut jobs, |j| {
+            j.status != "Rendering" && job_ids.contains(&j.id)
+        })
     };
     if removed_count == 0 {
         return Ok(0);
