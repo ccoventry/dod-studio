@@ -64,17 +64,20 @@ export function resultsOf(payload, dispatch) {
   const rows = blocks.map((b) => ({
     label: takeLabel(b, dispatch),
     // cut_short: a partial take the batch's end left on disk (#1081), not a
-    // clip, with what ended it (`cut_by`); short: one FFmpeg stopped writing
-    // mid-clip (#1105).
+    // clip, with what ended it (`cut_by`); short: one its own files show
+    // partial, with why in `short_take.cause` (#1105, #2014).
     // late: OBS started recording after the clip did (#1109).
     // failed / short_plan: what the game reported about the clip (#1401).
     // not_reached: the batch ended before it got to the clip (#1434).
     // skipped: the game skipped the clip's demo, and said why (#2025).
+    // rendered: Render While Capturing rendered the take and deleted it
+    // before the take check looked (#861, #2014): nothing left to render.
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
-          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.renderable ? 'ok' : 'unrenderable',
+          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.renderable ? 'ok'
+            : b.rendered ? 'rendered' : 'unrenderable',
     short: b.short_take || null,
     verdict: b.clip_verdict || null,
     lateMs: b.started_late_ms || null,
@@ -84,12 +87,20 @@ export function resultsOf(payload, dispatch) {
     bytes: b.bytes || 0,
     folder: b.take_folder,
   }));
+  // The take check's own counts (`capture_manager::renderable_count`) when
+  // the payload carries them; a catch-up's payload doesn't, so the same
+  // rule is read off its blocks: a take rendered and deleted while
+  // capturing is one Render Studio could use, while still captured.
+  const captured = payload?.captured_count ?? blocks.filter((b) => b.captured).length;
+  const renderable = payload?.renderable_count
+    ?? blocks.filter((b) => b.renderable || (b.rendered && b.captured)).length;
   return {
     rows,
     totals: {
       takes: blocks.length,
-      captured: blocks.filter((b) => b.captured).length,
-      renderable: blocks.filter((b) => b.renderable).length,
+      captured,
+      renderable,
+      unusable: Math.max(0, captured - renderable),
       bytes: rows.reduce((n, r) => n + r.bytes, 0),
     },
   };
@@ -132,7 +143,7 @@ function render() {
   summary.className = `batch-results-summary batch-results-${state.kind}`;
   const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
   const totals = state.totals
-    ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
+    ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.unusable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
   const obs = obsForRows(state.rows || [], obsClips);
   const obsMeasured = obs.filter(Boolean);
@@ -154,7 +165,7 @@ function render() {
       status.textContent = row.lateMs
         ? S.startedLate(row.lateMs)
         : row.short
-        ? S.shortTake(row.short.video_secs, row.short.audio_secs)
+        ? S.partialTake(row.short)
         : row.status === 'cut_short' ? S.cutShortBy(row.cutBy)
           : row.status === 'not_reached' ? S.notReachedBy(row.endedBy)
           : row.status === 'skipped' ? S.skippedByGame(row.skippedWhy)
@@ -165,8 +176,9 @@ function render() {
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
-      // No take to size or open: nothing was written.
-      const noTake = row.status === 'missing' || row.status === 'not_reached' || row.status === 'skipped';
+      // No take to size or open: nothing was written, or it was rendered
+      // and deleted.
+      const noTake = ['missing', 'not_reached', 'skipped', 'rendered'].includes(row.status);
       size.textContent = noTake ? '—' : gbOrMbText(row.bytes);
       const open = document.createElement('td');
       if (!noTake && row.folder) {
@@ -206,7 +218,7 @@ export function batchStarted() {
   render();
 }
 
-/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop' or 'error'.
+/** How the batch ended: `kind` is 'completed', 'cancelled', 'room_stop', 'drive_stop' or 'error'.
  *  `noTakeCheck`: no take check follows (it ended before the game started, or
  *  nothing was left to check, #1899), so the panel shows the footer's line
  *  instead of waiting for one. */

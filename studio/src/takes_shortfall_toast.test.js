@@ -5,6 +5,10 @@ const taken = (n) => Array.from({ length: n }, () => ({ captured: true }));
 const unreached = (n) => Array.from({ length: n }, () => ({ captured: false, not_reached: true }));
 const missing = (n) => Array.from({ length: n }, () => ({ captured: false }));
 const cut = (cutBy = 'cancel') => ({ captured: false, cut_short: true, cut_by: cutBy });
+/** A take its own files show partial, for `cause` (#2014). */
+const partialTake = (cause) => ({
+  captured: false, cut_short: true, short_take: { cause, video_secs: 3, audio_secs: 3 },
+});
 
 /** A verified payload of `blocks`, ended by `endedBy`. */
 function payload(blocks, endedBy = 'cancel') {
@@ -64,6 +68,51 @@ describe('takesShortfallToast (#1434)', () => {
     });
     expect(takesShortfallToast(payload([...taken(1), ...missing(1), ...unreached(1)], 'room'), 1, 3).type).toBe('error');
     expect(takesShortfallToast(payload([...taken(1), cut('stopped'), ...unreached(1)], 'stopped'), 1, 3).type).toBe('error');
+  });
+
+  // #2014: a stop for an unplugged capture drive is a warning too, and says the drive.
+  it('is a warning naming the drive when the batch stopped for a gone capture drive', () => {
+    const p = payload([...taken(1), ...unreached(1)], 'drive_gone');
+    expect(takesShortfallToast(p, 1, 2)).toEqual({
+      text: '1/2 takes found on disk — 1 not reached (the batch stopped because a capture drive was unplugged).',
+      type: 'warning',
+    });
+  });
+
+  it('stays a warning when that stop cut a clip short', () => {
+    const p = payload([...taken(1), cut('drive_gone'), ...unreached(1)], 'drive_gone');
+    expect(takesShortfallToast(p, 1, 3)).toEqual({
+      text: '1/3 takes found on disk — 1 not reached (the batch stopped because a capture drive was unplugged), 1 cut short when the batch stopped because a capture drive was unplugged (partial take, not captured).',
+      type: 'warning',
+    });
+  });
+
+  // #2014: a take cut by a drive that went is named so, not
+  // as video that stops early.
+  it('names a take whose capture drive went away, as an error', () => {
+    const p = payload([...taken(1), partialTake('drive_went')], 'complete');
+    expect(takesShortfallToast(p, 1, 2)).toEqual({
+      text: '1/2 takes found on disk — 1 whose capture drive went away before the take was finished (partial take, not captured).',
+      type: 'error',
+    });
+  });
+
+  it('names a take cut off mid-recording, as an error', () => {
+    const p = payload([...taken(1), partialTake('cut_off')], 'complete');
+    expect(takesShortfallToast(p, 1, 2)).toEqual({
+      text: '1/2 takes found on disk — 1 cut off mid-recording (partial take, not captured).',
+      type: 'error',
+    });
+  });
+
+  it('counts a take with no frames as video that stops early', () => {
+    const p = payload([...taken(1), partialTake('no_frames')], 'complete');
+    expect(takeShortfall(p, 1, 2)).toMatchObject({ stoppedEarly: 1, cutOff: 0, driveWent: 0, missing: 0 });
+  });
+
+  it('counts a partial take without a cause as video that stops early', () => {
+    const p = payload([...taken(1), partialTake(undefined)], 'complete');
+    expect(takeShortfall(p, 1, 2)).toMatchObject({ stoppedEarly: 1, cutOff: 0, driveWent: 0, missing: 0 });
   });
 
   it('is an error for a complete batch missing a take, as before', () => {

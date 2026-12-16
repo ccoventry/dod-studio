@@ -111,13 +111,31 @@ mod win_volume {
         ) -> i32;
     }
 
-    pub fn volume_name(path: &std::path::Path) -> Option<String> {
+    /// The mount point `path` is under (`GetVolumePathNameW`, a drive's
+    /// root or the folder a disk is mounted at), nul-terminated.
+    fn volume_path(path: &std::path::Path) -> Option<Vec<u16>> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut mount = vec![0u16; wide.len().max(4) + 1];
         if unsafe { GetVolumePathNameW(wide.as_ptr(), mount.as_mut_ptr(), mount.len() as u32) } == 0
         {
             return None;
         }
+        Some(mount)
+    }
+
+    /// The folder `path`'s volume is mounted at: `H:\`, or `D:\Captures\`
+    /// for a disk mounted in a folder. Windows names the mount folder from
+    /// what is written on the drive holding it, so it answers for a disk
+    /// that has gone too.
+    pub fn mount_folder(path: &std::path::Path) -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mount = volume_path(path)?;
+        let len = mount.iter().position(|&c| c == 0).unwrap_or(mount.len());
+        Some(std::ffi::OsString::from_wide(&mount[..len]).into())
+    }
+
+    pub fn volume_name(path: &std::path::Path) -> Option<String> {
+        let mount = volume_path(path)?;
         // A volume name is `\\?\Volume{GUID}\`: 49 characters and the nul.
         let mut name = [0u16; 64];
         if unsafe {
@@ -297,6 +315,10 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     // time — "doesn't exist yet" alone isn't disqualifying.
     let result = match diagnose_path(path) {
         PathStatus::Malformed | PathStatus::NotAbsolute | PathStatus::NotADirectory => None,
+        // A folder under a disk mounted in a folder that went: the mount
+        // match below would fall through to the free space of the drive
+        // holding the mount folder (#2014, the owner's step 26).
+        PathStatus::NotFound if !drive_is_there(path) => None,
         PathStatus::Ok | PathStatus::NotFound => {
             let disks_mutex = DISKS.get_or_init(|| {
                 Mutex::new((Disks::new_with_refreshed_list(), Instant::now(), epoch))
@@ -375,6 +397,52 @@ pub enum PathStatus {
     NotADirectory,
 }
 
+/// Whether the drive `path` is on is there: its root (`H:\`, or a share's
+/// `\\server\share\`) is a folder. False for a drive letter that was
+/// unplugged or `subst`ed away, or a share that went (#2014); `path` itself
+/// need not exist. A relative path names no drive and counts as there. Asks
+/// the drive, not the free-space cache, so it may wait on one that is asleep.
+///
+/// A disk mounted in a folder (`D:\Captures`) that went leaves that folder
+/// on `D:`, still naming its volume: the root reads and [`volume_key`]
+/// answers the same as before it went (#2014, the owner's step 26). So the
+/// folder its volume is mounted at must read too ([`mount_folder_reads`]).
+pub fn drive_is_there(path: &std::path::Path) -> bool {
+    if !path.is_absolute() {
+        return true;
+    }
+    path.ancestors().last().is_some_and(std::path::Path::is_dir) && mount_folder_reads(path)
+}
+
+/// Whether the folder `path`'s volume is mounted at can be read: a drive's
+/// root, or the folder a disk is mounted in, which can't once that disk has
+/// gone. True when Windows names no such folder (a share, a `subst` letter
+/// it can't follow): only a drive letter is asked, as in [`volume_key`].
+fn mount_folder_reads(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+        && let Some(mount) = win_volume::mount_folder(path)
+    {
+        return listing_says_there(std::fs::read_dir(mount).map(drop));
+    }
+    true
+}
+
+/// Whether a mount folder's listing says its volume is there: it listed, or
+/// listing was refused. A user may be denied "List folder" on a drive's
+/// root and still write to a capture folder below it, so a refusal is no
+/// sign the drive went; anything else (not found, the device gone) is.
+fn listing_says_there(listed: std::io::Result<()>) -> bool {
+    match listed {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::PermissionDenied,
+    }
+}
+
 pub fn diagnose_path(path: &std::path::Path) -> PathStatus {
     if !path.is_absolute() {
         return PathStatus::NotAbsolute;
@@ -399,6 +467,62 @@ pub fn diagnose_path(path: &std::path::Path) -> PathStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder on a drive that is there counts, whether or not the folder
+    /// exists; one on a drive letter nothing is mounted at doesn't (#2014).
+    #[test]
+    fn only_a_folder_on_a_missing_drive_is_on_no_drive() {
+        let dir = crate::test_support::Scratch::new("drive_is_there");
+        assert!(drive_is_there(&dir));
+        assert!(drive_is_there(&dir.join("not made yet").join("b1")));
+        assert!(drive_is_there(std::path::Path::new("relative/folder")));
+        #[cfg(windows)]
+        {
+            let missing = (b'D'..=b'Z')
+                .map(|letter| format!("{}:\\", letter as char))
+                .find(|root| !std::path::Path::new(root).exists())
+                .expect("a drive letter nothing is mounted at");
+            let folder = std::path::Path::new(&missing).join("capture").join("s");
+            assert!(!drive_is_there(&folder), "{}", folder.display());
+        }
+    }
+
+    /// #2014, the owner's step 26: a disk mounted in a folder that was
+    /// unplugged leaves the folder naming its volume, so the root reads and
+    /// the volume key is the same as before. The drive is gone all the same,
+    /// and its free space is unknown, not the space of the drive holding the
+    /// folder. A volume that isn't there stands in for the unplugged disk.
+    #[cfg(windows)]
+    #[test]
+    fn a_disk_mounted_in_a_folder_that_went_is_not_there() {
+        let dir = crate::test_support::Scratch::new("drive_is_there_mount");
+        let volume = r"\\?\Volume{00000000-2014-2014-2014-000000000026}\";
+        let mount = dir.join("mnt");
+        crate::sys::junction::create_volume_mount(&mount, volume).unwrap();
+        let folder = mount.join("cap");
+        assert_eq!(volume_key(&folder), Some(volume.to_lowercase()));
+        assert!(!drive_is_there(&folder), "{}", folder.display());
+        assert!(!drive_is_there(&mount));
+        assert_eq!(get_available_bytes(&folder), None);
+        // The drive holding the mount folder is there, with its own space.
+        assert!(drive_is_there(&dir.join("cap")));
+        assert!(get_available_bytes(&dir.join("cap")).is_some());
+        crate::sys::junction::remove(&mount).unwrap();
+    }
+
+    /// #2014: a root the user may not list is there; a
+    /// mount folder whose volume is missing is not.
+    #[test]
+    fn a_mount_folder_refused_a_listing_is_there() {
+        use std::io::{Error, ErrorKind};
+        assert!(listing_says_there(Ok(())));
+        assert!(listing_says_there(Err(Error::from(
+            ErrorKind::PermissionDenied
+        ))));
+        assert!(!listing_says_there(Err(Error::from(ErrorKind::NotFound))));
+        // ERROR_PATH_NOT_FOUND, what the stand-in for an unplugged disk gives.
+        assert!(!listing_says_there(Err(Error::from_raw_os_error(3))));
+    }
 
     /// A real, existing folder resolves to its drive's free space; a path that
     /// can never be written to reports "unknown" (`None`) instead of the

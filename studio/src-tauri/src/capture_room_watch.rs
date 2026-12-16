@@ -15,6 +15,12 @@ use std::time::{Duration, Instant};
 /// The stop counts only looks on which the batch may stop ([`Measured`]).
 const IDLE_HOLD_LIMIT: Duration = Duration::from_secs(60);
 
+/// How long a held batch waits for a clip's capture drive to be readable
+/// again (plugged back in) before it stops (#2014). Counted only on looks on
+/// which the batch may stop, as [`IDLE_HOLD_LIMIT`] is. The log lines say
+/// it in words from this (`messages::capture::room_holding_drive_gone`).
+pub(super) const DRIVE_GONE_LIMIT: Duration = Duration::from_secs(60);
+
 /// How often a hold asks take clean-up again when nothing it plans by has
 /// changed: no take newly finished and free space didn't move (#1684).
 pub(super) const REASK_EVERY: Duration = Duration::from_secs(10);
@@ -118,6 +124,14 @@ pub(super) struct Look {
     pub settling: bool,
     /// `None`: the drive can't be read, or no clip is left to hold for.
     pub check: Option<Check>,
+    /// The clip's drive isn't there (unplugged) and no other capture drive
+    /// took it (`check` is `None`): going on would record it into nothing
+    /// (#2014).
+    pub drive_gone: bool,
+    /// The look sent the clip to another capture drive (#1489): a drive
+    /// that was gone is not its drive any more, so it is never said to be
+    /// back (#2014).
+    pub moved: bool,
 }
 
 /// Why a hold that can't end on its own stops the batch.
@@ -212,11 +226,33 @@ pub(super) trait WatchEnv {
     /// Clips started meanwhile (the blocks in `slipped`) and moved the watch
     /// from block `from` on to block `next`. `last` is the last look at
     /// `from`'s boundary, if any: what block `from`'s clip had to record
-    /// with (#1613).
-    fn send_moved(&self, from: usize, slipped: &[usize], next: usize, last: Option<&Check>);
+    /// with (#1613). `drive_gone`: the hold waited for `from`'s gone drive
+    /// (#2014), so that clip may have recorded into nothing.
+    fn send_moved(
+        &self,
+        from: usize,
+        slipped: &[usize],
+        next: usize,
+        last: Option<&Check>,
+        drive_gone: bool,
+    );
     /// The first look at block `next`'s boundary after a move: what it
     /// needs (#1613). Once per move; the first hold's is said when it starts.
     fn send_boundary(&self, next: usize, check: &Check);
+    /// The first look at block `next`'s boundary after a move found its
+    /// drive gone too (#2014).
+    fn send_boundary_drive_gone(&self, next: usize);
+    /// A look found block `next`'s drive again after looks that found it
+    /// gone (#2014): says so, and puts the renders on it first.
+    fn send_drive_back(&self, next: usize);
+    /// The status line of a hold for block `next`'s gone drive (#2014):
+    /// whether the game holds, and how long until the batch stops (`None`
+    /// before that count starts).
+    fn send_drive_gone_status(&self, next: usize, held: bool, stops_in: Option<Duration>);
+    /// Drops every drive's cached free space, so the next look reads them as
+    /// they are now: a drive plugged back in a moment ago is in the disk
+    /// list only once it is read again (#2014).
+    fn forget_free_space(&self);
     /// Measures the drive for block `next` (and learns from finished
     /// renders on the way). A clip that can't go on where it is may also be
     /// sent to another capture drive here: this re-points the clip's link
@@ -248,11 +284,15 @@ pub(super) trait WatchEnv {
     /// rendering to free it (#1684).
     fn send_going_on_without_spare(&self, next: usize, free_bytes: u64, waited: Duration);
     /// The hold on block `next` ended after `waited` with nothing measured:
-    /// its drive can't be read, or no clip is left to hold for (#1613).
+    /// its drive's free space can't be read (the drive is there), or no clip
+    /// is left to hold for (#1613).
     fn send_released_unmeasured(&self, next: usize, waited: Duration);
     /// Cancels the batch before block `next`, saying why, with the figures
     /// and drive of `check`, the last look.
     fn stop_batch(&self, next: usize, check: &Check, why: Stuck);
+    /// Cancels the batch before block `next`: its capture drive can't be
+    /// read, and no other capture drive can take the clip (#2014).
+    fn stop_batch_drive_gone(&self, next: usize);
     /// Updates the hold's status line: `short_bytes` still to free before it
     /// goes on (the clip to spare included), and about how long until renders
     /// free it (`None` before a rate is known).
@@ -277,11 +317,22 @@ struct Measured {
     /// the batch just before the render it waits for (#1489).
     idle_stop: StopDebounce,
     cannot_fit: StopDebounce,
+    /// The clip's drive can't be read, on looks the batch may stop (#2014).
+    drive_gone: StopDebounce,
+    /// The last look found the clip's drive gone (or the hold began for
+    /// that): the next look that finds it says it is back (#2014).
+    saw_gone: bool,
+    /// A look with the drive there and its free space unknown has been
+    /// looked at again with the cache dropped ([`run_watch`], #2014).
+    relooked: bool,
     first_free: Option<(Instant, u64)>,
     /// The last look that could measure the drive.
     last_check: Option<Check>,
     /// The watch moved here and hasn't said yet what this boundary needs.
     unannounced: bool,
+    /// The drive was said to be back since the last time it was said gone:
+    /// a drive that goes again says so again (#2014).
+    said_back: bool,
     /// The last time this boundary asked take clean-up for room.
     asked: Option<RoomAsk>,
     /// The last shortfall this boundary said (no deletion makes room).
@@ -296,9 +347,13 @@ impl Default for Measured {
             idle_since: None,
             idle_stop: StopDebounce::lasting(IDLE_HOLD_LIMIT),
             cannot_fit: StopDebounce::default(),
+            drive_gone: StopDebounce::lasting(DRIVE_GONE_LIMIT),
+            saw_gone: false,
+            relooked: false,
             first_free: None,
             last_check: None,
             unannounced: false,
+            said_back: false,
             asked: None,
             short_said: None,
             waiting_on: None,
@@ -316,6 +371,8 @@ pub(super) struct WatchStart {
     pub announced: bool,
     /// The other drive whose renders the hold put first as it began.
     pub waiting_on: Option<OtherDrive>,
+    /// The hold began because the clip's drive isn't there (#2014).
+    pub drive_gone: bool,
 }
 
 /// Watches a held batch until it may go on, has to stop, or ends. Waits for
@@ -328,6 +385,7 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
     let mut measured = Measured {
         unannounced: !start.announced,
         waiting_on: start.waiting_on,
+        saw_gone: start.drive_gone,
         ..Measured::default()
     };
     let mut watched = Some(start.next);
@@ -342,7 +400,13 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         if watched != Some(next) {
             if let Some(from) = watched {
                 let slipped = env.take_slipped();
-                env.send_moved(from, &slipped, next, measured.last_check.as_ref());
+                env.send_moved(
+                    from,
+                    &slipped,
+                    next,
+                    measured.last_check.as_ref(),
+                    measured.saw_gone,
+                );
                 measured = Measured {
                     unannounced: true,
                     ..Measured::default()
@@ -359,9 +423,56 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             // (#1613).
             continue;
         }
+        // Not while the clip before still records or its take settles: a
+        // stop then cuts that clip, or leaves its take unhanded.
+        let may_give_up = look.held && !look.settling;
+        // A clip whose drive is gone, with no other drive to take it, would
+        // record into nothing: the hold stays until the drive can be read
+        // again, and stops the batch once it has stayed gone for
+        // `DRIVE_GONE_LIMIT` with the game held (#2014).
+        let gone_too_long =
+            measured
+                .drive_gone
+                .should_stop(look.drive_gone && may_give_up, 0, env.now());
+        if gone_too_long {
+            env.stop_batch_drive_gone(next);
+            break;
+        }
+        if look.drive_gone {
+            measured.saw_gone = true;
+            // A run of looks is only "every look for that long" if nothing
+            // came between: the next look at the drive starts them over, and
+            // a drive that comes back unmeasured is looked at again (#2014).
+            measured.relooked = false;
+            measured.cannot_fit.should_stop(false, 0, env.now());
+            measured.idle_stop.should_stop(false, 0, env.now());
+            let said_back = std::mem::take(&mut measured.said_back);
+            if std::mem::take(&mut measured.unannounced) || said_back {
+                env.send_boundary_drive_gone(next);
+            }
+            env.send_drive_gone_status(next, look.held, measured.drive_gone.left(env.now()));
+            env.pause();
+            continue;
+        }
+        if look.moved {
+            measured.saw_gone = false;
+        } else if measured.saw_gone && look.check.as_ref().is_none_or(|c| c.waiting_on.is_none()) {
+            // Only a look at the clip's own drive finds it back: one for
+            // another drive it waits for says nothing about it (#2014).
+            measured.saw_gone = false;
+            measured.said_back = true;
+            env.send_drive_back(next);
+        }
         let Some(check) = look.check else {
-            // Can't read the drive, or the clip recording is the last:
-            // don't hold on a guess.
+            // The drive is there with its free space unknown: once per run
+            // of such looks, look again with the cache dropped, since a
+            // drive just plugged back in reads so until the disk list is
+            // read again (#2014). Still unknown (a share), or the clip
+            // recording is the last: don't hold on a guess (#1613).
+            if !std::mem::replace(&mut measured.relooked, true) {
+                env.forget_free_space();
+                continue;
+            }
             if env.release(next) {
                 env.send_released_unmeasured(next, env.now().duration_since(started));
                 released = true;
@@ -369,12 +480,16 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
             }
             continue;
         };
+        measured.relooked = false;
         if check.waiting_on != measured.waiting_on {
             // Another drive's figures: how fast it frees, when clean-up was
-            // asked and how long nothing rendered start over.
+            // asked and how long nothing rendered start over. Whether the
+            // clip's own drive was gone is about that drive, and stays.
             env.send_drive_changed(next, &check);
             measured = Measured {
                 unannounced: measured.unannounced,
+                said_back: measured.said_back,
+                saw_gone: measured.saw_gone,
                 waiting_on: check.waiting_on.clone(),
                 ..Measured::default()
             };
@@ -419,7 +534,6 @@ pub(super) fn run_watch(env: &impl WatchEnv, start: WatchStart) {
         // its rows and its files, or a render that just errored, can say so
         // for a moment.
         let now = env.now();
-        let may_give_up = look.held && !look.settling;
         let gave_up = measured.cannot_fit.should_stop(
             may_give_up && matches!(check.decision, RoomDecision::CannotFit { .. }),
             free,

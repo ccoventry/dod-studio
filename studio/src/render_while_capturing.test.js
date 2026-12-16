@@ -7,7 +7,8 @@ vi.mock('./capture_pane.js', () => ({ markClipCaptured: vi.fn(), showCaptureRoom
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
-  settingHint, scanBusy, createClipRenderQueue, roomStatusLine, holdsForRoom,
+  settingHint, scanBusy, createClipRenderQueue, roomStatusLine, roomLineView, holdsForRoom, driveGoneToast,
+  initRenderWhileCapturing,
   rendersAtOnceFrom, cpuSharePercent, rendersAtOnceLabel, showClipRenderFailure,
 } = await import('./render_while_capturing.js');
 const { STRINGS } = await import('./strings.js');
@@ -166,6 +167,74 @@ describe('roomStatusLine', () => {
       .toBe(STRINGS.RENDER_WHILE_CAPTURING.heldLine('4 GB', 3));
     expect(roomStatusLine({ state: 'held', short_bytes: 4e9, eta_seconds: null }, size))
       .toBe(STRINGS.RENDER_WHILE_CAPTURING.heldLine('4 GB', null));
+  });
+  it('says a hold for an unplugged drive names the drive, not room (#2014)', () => {
+    const waiting = roomStatusLine({ state: 'drive_gone', held: false, clip: 3, drive: 'H:', stops_in_seconds: null }, size);
+    expect(waiting).toBe(STRINGS.RENDER_WHILE_CAPTURING.driveGoneHoldingLine(3, 'H:'));
+    expect(waiting).toContain('H:');
+    expect(waiting).not.toContain('room');
+    expect(roomStatusLine({ state: 'drive_gone', held: true, clip: 3, drive: 'H:', stops_in_seconds: 42 }, size))
+      .toBe(STRINGS.RENDER_WHILE_CAPTURING.driveGoneHeldLine('H:', 42));
+    expect(STRINGS.RENDER_WHILE_CAPTURING.driveGoneHeldLine('H:', 42)).toContain('42 s');
+    expect(STRINGS.RENDER_WHILE_CAPTURING.driveGoneHeldLine('H:', 0)).toContain('0 s');
+    expect(roomStatusLine({ state: 'drive_gone', held: true, clip: 3, drive: 'H:', stops_in_seconds: null }, size))
+      .toBe(STRINGS.RENDER_WHILE_CAPTURING.driveGoneHeldLine('H:', null));
+  });
+});
+
+describe('roomLineView', () => {
+  const size = (b) => `${b / 1e9} GB`;
+  const gone = { state: 'drive_gone', clip: 3, drive: 'H:', stops_in_seconds: null };
+  it('replaces "Capturing clip N" only once the game holds (#2014)', () => {
+    expect(roomLineView({ ...gone, held: false }, size).replaces).toBe(false);
+    expect(roomLineView({ ...gone, held: true }, size).replaces).toBe(true);
+    expect(roomLineView({ state: 'held', short_bytes: 4e9 }, size).replaces).toBe(true);
+    expect(roomLineView({ state: 'holding', short_bytes: 4e9 }, size).replaces).toBe(false);
+  });
+  it('carries the status line, and clears it for no status', () => {
+    expect(roomLineView({ ...gone, held: false }, size).text)
+      .toBe(STRINGS.RENDER_WHILE_CAPTURING.driveGoneHoldingLine(3, 'H:'));
+    expect(roomLineView(null, size)).toBeNull();
+  });
+});
+
+describe('the capture_room_status listener', () => {
+  it('warns once per hold for a gone drive, for 10 s, and again for a later hold (#2014)', async () => {
+    const { listen } = await import('@tauri-apps/api/event');
+    const { showToast } = await import('./toast.js');
+    const { showCaptureRoomLine } = await import('./capture_pane.js');
+    listen.mockClear();
+    showToast.mockClear();
+    showCaptureRoomLine.mockClear();
+    // No page: the settings controls it wires are absent.
+    vi.stubGlobal('document', { querySelector: () => null });
+    try {
+      initRenderWhileCapturing();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const handler = listen.mock.calls.find(([name]) => name === 'capture_room_status')[1];
+    const gone = { state: 'drive_gone', held: false, clip: 2, drive: 'X:', stops_in_seconds: null };
+    handler({ payload: gone });
+    handler({ payload: { ...gone, held: true, stops_in_seconds: 59 } });
+    handler({ payload: null });
+    handler({ payload: gone });
+    const warned = STRINGS.RENDER_WHILE_CAPTURING.driveGoneToast(2, 'X:');
+    expect(showToast.mock.calls).toEqual([[warned, 'warning', 10000], [warned, 'warning', 10000]]);
+    expect(showCaptureRoomLine.mock.calls.map(([v]) => v && v.replaces)).toEqual([false, true, null, false]);
+  });
+});
+
+describe('driveGoneToast', () => {
+  const gone = { state: 'drive_gone', held: false, clip: 3, drive: 'H:' };
+  it('warns once, as a hold for an unplugged drive begins', () => {
+    expect(driveGoneToast(null, gone)).toBe(STRINGS.RENDER_WHILE_CAPTURING.driveGoneToast(3, 'H:'));
+    expect(driveGoneToast({ state: 'holding' }, gone)).not.toBeNull();
+    expect(driveGoneToast(gone, { ...gone, held: true })).toBeNull();
+  });
+  it('says nothing for a room hold or a cleared line', () => {
+    expect(driveGoneToast(null, { state: 'held', short_bytes: 1 })).toBeNull();
+    expect(driveGoneToast(gone, null)).toBeNull();
   });
 });
 

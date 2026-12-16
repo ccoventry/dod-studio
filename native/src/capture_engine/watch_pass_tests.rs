@@ -293,6 +293,15 @@ fn the_cancel_line_tells_a_room_stop_from_the_users_cancel() {
         cancel_line(None, "6 min"),
         "[HLAE] Cancelled by user after 6 min"
     );
+    // #2014: an unplugged capture drive is named as that, not as room.
+    let gone = StopReason::DriveGone {
+        clip: 4,
+        why: "x".into(),
+    };
+    assert_eq!(
+        cancel_line(Some(&gone), "6 min"),
+        "[HLAE] Stopped before clip 4 after 6 min: its capture drive can't be read (unplugged?)"
+    );
 }
 
 /// A batch that never saw its game (cancelled while HLAE was starting it)

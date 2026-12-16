@@ -250,6 +250,9 @@ fn stall_texts(stalled_for: Duration, never_started: bool) -> (String, &'static 
 fn cancel_line(stop: Option<&super::StopReason>, after: impl std::fmt::Display) -> String {
     match stop {
         Some(super::StopReason::Room { clip, .. }) => messages::stopped_for_room(after, *clip),
+        Some(super::StopReason::DriveGone { clip, .. }) => {
+            messages::stopped_drive_gone(after, *clip)
+        }
         None => messages::cancelled_by_user(after),
     }
 }
@@ -329,16 +332,26 @@ fn game_went_away(
     hl_seen_alive && !hl_alive && !folders.done_marker() && !folders.exit_trigger() && !markers.pipe
 }
 
-/// Whether the hold the user wants still has to reach the game: only a
-/// batch the hook runs can hold, and a send that failed waits
-/// [`HOLD_RETRY_AFTER`] before the next try.
+/// A batch that can take a hold now: one the hook runs, once it runs in the
+/// game (`start`: its `ds_capture_batch start` was sent, or it starts from
+/// the launch line).
+fn batch_can_hold(hook_runs_batch: bool, start: crate::game_handoff::StartState) -> bool {
+    use crate::game_handoff::StartState;
+    hook_runs_batch && matches!(start, StartState::Sent | StartState::NotNeeded)
+}
+
+/// Whether the hold the user wants still has to reach the game:
+/// `can_hold`, only a batch the hook runs, and only once it runs in the game
+/// (a hold sent before `ds_capture_batch start` is dropped by the start, and
+/// a hold raised for clip 1 during the launch never held the game, #2014);
+/// a send that failed waits [`HOLD_RETRY_AFTER`] before the next try.
 fn hold_send_due(
-    hook_runs_batch: bool,
+    can_hold: bool,
     want_hold: bool,
     hold_sent: bool,
     hold_retry_at: Option<Instant>,
 ) -> bool {
-    hook_runs_batch && want_hold != hold_sent && is_due(hold_retry_at, HOLD_RETRY_AFTER)
+    can_hold && want_hold != hold_sent && is_due(hold_retry_at, HOLD_RETRY_AFTER)
 }
 
 /// What the loop is given, besides the game's processes it finds itself.
@@ -550,7 +563,7 @@ impl<'a> BatchWatch<'a> {
     fn send_hold(&mut self) {
         let want_hold = self.io.hold.load(Ordering::Relaxed);
         if !hold_send_due(
-            self.io.hook_runs_batch,
+            batch_can_hold(self.io.hook_runs_batch, self.io.batch_start.get()),
             want_hold,
             self.hold_sent,
             self.hold_retry_at,

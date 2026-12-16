@@ -92,7 +92,10 @@ fn catch_up_one(
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
     apply_console_log(&manifest, &mut blocks, log, log_path);
+    // Before the short check: a take HLAE never finished is named by why it
+    // ended, even when its video also reads no frames (#2014's step 47).
     apply_unfinished_takes(&manifest, &mut blocks);
+    crate::partial_takes::mark_short_takes(&manifest, &mut blocks);
     apply_obs_take_states(&manifest, &mut blocks);
     let captured = blocks.iter().filter(|b| b.captured).count();
     log_markdown(&crate::messages::catch_up::session_ran_while_closed(
@@ -348,6 +351,33 @@ mod tests {
         assert_eq!(beside.settings, Some(settings));
     }
 
+    /// #1105: a caught-up take whose video stops well before its sound is
+    /// a partial take, as after a batch Studio watched end.
+    #[test]
+    fn a_take_that_stopped_writing_early_is_not_captured() {
+        use crate::test_support::{TakeSound, hlae_take};
+        let manifests = Scratch::new("catch_up_short");
+        let takes = Scratch::new("catch_up_short_takes");
+        let (whole, short) = (takes.path().join("b0"), takes.path().join("b1"));
+        hlae_take(&whole, 30, 3, TakeSound::Finished);
+        hlae_take(&short, 5, 3, TakeSound::Finished);
+        let mut m = manifest(
+            "session_a",
+            vec![block(&whole, 0, vec![0]), block(&short, 1, vec![1])],
+            &["u0", "u1"],
+        );
+        m.capture_fps = 10;
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let b = &batches[0].blocks;
+        assert_eq!(
+            b.iter().map(|v| v.captured).collect::<Vec<_>>(),
+            vec![true, false]
+        );
+        assert!(b[1].short_take.is_some());
+    }
+
     #[test]
     fn a_take_hlae_never_finished_is_not_captured() {
         let manifests = Scratch::new("catch_up_unfinished");
@@ -358,7 +388,11 @@ mod tests {
             let take = folder.join("take0000");
             std::fs::create_dir_all(take.join("all")).unwrap();
             std::fs::write(take.join("all").join("00000.tga"), b"x").unwrap();
-            std::fs::write(take.join("sound.wav"), wav(data_size, 8)).unwrap();
+            std::fs::write(
+                take.join("sound.wav"),
+                crate::test_support::wav_bytes(data_size, 8),
+            )
+            .unwrap();
         }
         let m = manifest(
             "session_a",
@@ -378,21 +412,25 @@ mod tests {
         assert!(cut.join("take0000").join("sound.wav").exists());
     }
 
-    /// A 16-bit stereo wav header saying `data_size` bytes, followed by
-    /// `bytes` bytes of silence.
-    fn wav(data_size: u32, bytes: usize) -> Vec<u8> {
-        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-        w.extend_from_slice(&16u32.to_le_bytes());
-        w.extend_from_slice(&1u16.to_le_bytes());
-        w.extend_from_slice(&2u16.to_le_bytes());
-        w.extend_from_slice(&22050u32.to_le_bytes());
-        w.extend_from_slice(&(22050u32 * 4).to_le_bytes());
-        w.extend_from_slice(&4u16.to_le_bytes());
-        w.extend_from_slice(&16u16.to_le_bytes());
-        w.extend_from_slice(b"data");
-        w.extend_from_slice(&data_size.to_le_bytes());
-        w.resize(w.len() + bytes, 0);
-        w
+    /// #2020's step 47 take (an AVI header never finished, so no frames,
+    /// beside a wav with sound whose size was never filled in) in a batch
+    /// caught up on after a restart: named cut short when the game closed,
+    /// as a watched batch names it cut off, not "no video frames".
+    #[test]
+    fn a_caught_up_take_with_no_frames_and_unfinished_sound_is_cut_short_by_the_game_closing() {
+        let manifests = Scratch::new("catch_up_cut_no_frames_2014");
+        let takes = Scratch::new("catch_up_cut_no_frames_2014_takes");
+        let cut = takes.path().join("b0");
+        crate::test_support::unfinished_avi_take(&cut, crate::test_support::wav_bytes(0, 1530));
+        let mut m = manifest("session_a", vec![block(&cut, 0, vec![0])], &["u0"]);
+        m.capture_fps = 10;
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let b = &batches[0].blocks[0];
+        assert!(!b.captured && b.cut_short);
+        assert_eq!(b.cut_by, Some(CutBy::GameClosed));
+        assert_eq!(b.short_take, None);
     }
 
     #[test]

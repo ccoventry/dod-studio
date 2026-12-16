@@ -73,7 +73,6 @@ const KNOWN: &[(&str, usize)] = &[
     ("native/tests/map_builds_exit.rs", 2),
     ("studio/src-tauri/src/audit_manager_tests.rs", 2),
     ("studio/src-tauri/src/capture_history_manager.rs", 1),
-    ("studio/src-tauri/src/capture_room_manager_tests.rs", 1),
     ("studio/src-tauri/src/demo_repair_manager.rs", 1),
     ("studio/src-tauri/src/dir_browser.rs", 3),
     ("studio/src-tauri/src/file_replace.rs", 1),
