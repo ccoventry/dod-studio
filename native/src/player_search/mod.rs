@@ -118,13 +118,16 @@ pub struct SearchOutcome {
     pub from_cache: usize,
     /// Demos read in this search.
     pub read_now: usize,
-    /// Demos left out because their data is only in the cloud.
+    /// Demo files left out because their data is only in the cloud. Files,
+    /// not demos: copies of a cloud file nobody keyed can't be told apart
+    /// without downloading them.
     pub in_cloud: usize,
     /// Demos that could not be read, and the first few of them.
     pub unreadable: usize,
     pub unreadable_examples: Vec<String>,
     /// Search folders that were not there (an unplugged drive, a renamed
-    /// folder): not searched, and their cache entries kept.
+    /// folder) or could not be opened (access denied): not searched, and
+    /// their cache entries kept.
     pub folders_not_found: Vec<String>,
     pub cancelled: bool,
     pub elapsed_ms: u64,
@@ -220,12 +223,11 @@ impl SearchRun<'_> {
         self.cancel.load(Ordering::Acquire)
     }
 
-    /// Walks the folders that exist for demos; a folder that isn't there is
-    /// named in the outcome and not walked.
+    /// Walks the folders that can be listed for demos; one that isn't there
+    /// or can't be opened is named in the outcome and not walked.
     fn list_demos(&mut self, folders: &[PathBuf]) -> Listing {
         self.reporter.begin(SearchStep::Listing, 0, 0);
-        let (listed_roots, missing): (Vec<PathBuf>, Vec<PathBuf>) =
-            folders.iter().cloned().partition(|f| f.is_dir());
+        let (listed_roots, missing) = usable_roots(folders, |f| std::fs::read_dir(f).is_ok());
         self.outcome.folders_not_found = missing.iter().map(|f| f.display().to_string()).collect();
         let mut seen = HashSet::new();
         let mut demos = Vec::new();
@@ -330,7 +332,7 @@ impl SearchRun<'_> {
         for (key, copies) in missing {
             let readable = copies_to_read(copies, self.read_cloud_only, self.online_only);
             if readable.is_empty() {
-                self.outcome.in_cloud += 1;
+                self.outcome.in_cloud += copies.len();
             } else {
                 to_read.push((key, readable));
             }
@@ -376,6 +378,15 @@ impl SearchRun<'_> {
         self.cache
             .forget_unseen_under(&listing.listed_roots, &seen, Path::exists);
     }
+}
+
+/// `folders` split into those `can_list` lists (walked) and the rest (named
+/// as not searched): a folder that isn't there, can't be opened, or is a file.
+fn usable_roots(
+    folders: &[PathBuf],
+    can_list: impl Fn(&Path) -> bool,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    folders.iter().cloned().partition(|f| can_list(f))
 }
 
 /// The copies of one demo worth reading, in the order to try them: the ones

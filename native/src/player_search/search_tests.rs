@@ -321,13 +321,19 @@ fn a_roster_is_read_from_a_local_copy_never_a_cloud_one() {
 fn a_demo_only_in_the_cloud_is_counted_not_read() {
     let dir = Scratch::new("player_search_all_cloud");
     let (cloud, _) = cloud_and_local(&dir);
-    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud])].into();
+    let other_cloud = Keyed {
+        path: dir.path().join("c cloud copy.dem"),
+        key: "k".to_string(),
+        size: 1,
+    };
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud, &other_cloud])].into();
     let cancel = AtomicBool::new(false);
     let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
 
     run.read_missing_rosters(&groups);
 
-    assert_eq!((run.outcome.read_now, run.outcome.in_cloud), (0, 1));
+    // Files, as Keying counts them, so one demo is never counted twice.
+    assert_eq!((run.outcome.read_now, run.outcome.in_cloud), (0, 2));
 }
 
 #[test]
@@ -341,4 +347,21 @@ fn with_cloud_reading_allowed_the_local_copy_is_still_tried_first() {
     assert_eq!(order.len(), 2);
     assert_eq!(order[0].path, local.path);
     assert!(copies_to_read(&copies, false, &is_cloud).len() == 1);
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_or_is_a_file_is_not_searched() {
+    let folders = [
+        PathBuf::from(r"C:\demos"),
+        PathBuf::from(r"C:\locked"),
+        PathBuf::from(r"C:\a file.dem"),
+    ];
+
+    let (walked, not_searched) = usable_roots(&folders, |f| f.ends_with("demos"));
+
+    assert_eq!(walked, vec![PathBuf::from(r"C:\demos")]);
+    assert_eq!(
+        not_searched,
+        vec![PathBuf::from(r"C:\locked"), PathBuf::from(r"C:\a file.dem")]
+    );
 }

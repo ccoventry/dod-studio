@@ -60,9 +60,9 @@ export const FIND_BY_PLAYER_STRINGS = {
       ];
       if (copies > 0) parts.push(`${copies} cop${copies === 1 ? 'y' : 'ies'} of the same demo skipped`);
       parts.push(`${fromCache} known, ${readNow} read now`);
-      if (inCloud > 0) parts.push(`${demos(inCloud)} left in the cloud`);
+      if (inCloud > 0) parts.push(`${inCloud} demo file${inCloud === 1 ? '' : 's'} left in the cloud`);
       if (unreadable > 0) parts.push(`${unreadable} unreadable`);
-      if (notFound.length > 0) parts.push(`not found, so not searched: ${notFound.join(', ')}`);
+      if (notFound.length > 0) parts.push(`not found or could not be opened, so not searched: ${notFound.join(', ')}`);
       return `${parts.join(' · ')}.`;
     },
     addButton: (n) => (n > 0 ? `Add ${demos(n)} to Project` : 'Add to Project'),

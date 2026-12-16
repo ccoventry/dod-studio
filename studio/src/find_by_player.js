@@ -192,6 +192,11 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     } catch (err) {
       setRunning(false);
       $('#find-by-player-status').textContent = s.failedLine(err);
+      if (modal.style.display === 'none') {
+        showToast(s.failedLine(err), 'error', 10000, {
+          action: { label: s.OPEN_BUTTON, onClick: () => openBtn.click() },
+        });
+      }
     }
   }
 

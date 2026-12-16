@@ -165,6 +165,24 @@ test('a search that ends with the window closed says so, and Open shows its resu
   await expect(page.locator('#find-by-player-status')).toContainText('3 demos found');
 });
 
+test('a search that fails with the window closed says so, and Open shows why', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.find_demos_by_player = () => new Promise((_, reject) => { window.__failSearch = () => reject('disk gone'); });
+  });
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.locator('#find-by-player-close-btn').click();
+
+  await page.evaluate(() => window.__failSearch());
+
+  const toast = page.locator('.toast', { hasText: 'The search failed: disk gone' });
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('#find-by-player-modal')).toBeVisible();
+  await expect(page.locator('#find-by-player-status')).toHaveText('The search failed: disk gone');
+});
+
 test('a search that ends with the window open shows no toast', async ({ page }) => {
   await page.locator('#find-by-player-btn').click();
   await page.locator('#find-by-player-query').fill('m00cat');

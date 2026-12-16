@@ -81,7 +81,7 @@ describe('summaryText', () => {
     const outcome = { demosFound: 30, copiesSkipped: 4, fromCache: 20, readNow: 6, inCloud: 2, unreadable: 1 };
     const rows = [{ inProject: true }, { inProject: false }, { inProject: false }];
     expect(summaryText(outcome, rows, '1.2 s')).toBe(
-      'Done in 1.2 s: 3 demos found, 2 not in this project · 30 demos searched · 4 copies of the same demo skipped · 20 known, 6 read now · 2 demos left in the cloud · 1 unreadable.',
+      'Done in 1.2 s: 3 demos found, 2 not in this project · 30 demos searched · 4 copies of the same demo skipped · 20 known, 6 read now · 2 demo files left in the cloud · 1 unreadable.',
     );
   });
 
@@ -93,7 +93,7 @@ describe('summaryText', () => {
   it('names a folder that was not there (an unplugged drive)', () => {
     const outcome = { demosFound: 0, fromCache: 0, readNow: 0, foldersNotFound: ['H:\\demos', 'E:\\old'] };
     expect(summaryText(outcome, [], '0.1 s')).toBe(
-      'Done in 0.1 s: 0 demos found, 0 not in this project · 0 demos searched · 0 known, 0 read now · not found, so not searched: H:\\demos, E:\\old.',
+      'Done in 0.1 s: 0 demos found, 0 not in this project · 0 demos searched · 0 known, 0 read now · not found or could not be opened, so not searched: H:\\demos, E:\\old.',
     );
   });
 });

@@ -44,7 +44,10 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
         outcome.matches.len(),
     );
     if outcome.in_cloud > 0 {
-        line.push_str(&format!(", {} left in the cloud", outcome.in_cloud));
+        line.push_str(&format!(
+            ", {} demo file(s) left in the cloud",
+            outcome.in_cloud
+        ));
     }
     if outcome.unreadable > 0 {
         line.push_str(&format!(
@@ -55,7 +58,7 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
     }
     if !outcome.folders_not_found.is_empty() {
         line.push_str(&format!(
-            ", folder(s) not found: {}",
+            ", folder(s) not found or could not be opened: {}",
             outcome.folders_not_found.join(", ")
         ));
     }
@@ -78,6 +81,9 @@ mod tests {
             ..Default::default()
         };
 
-        assert!(ended_line(&outcome).ends_with(r", folder(s) not found: H:\demos"));
+        assert!(
+            ended_line(&outcome)
+                .ends_with(r", folder(s) not found or could not be opened: H:\demos")
+        );
     }
 }
