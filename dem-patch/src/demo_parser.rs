@@ -504,6 +504,13 @@ pub fn parse_directory<'a>(
     aux: AuxRefCell,
 ) -> Result<'a, Directory> {
     let (i, entry_count) = le_u32(i)?;
+    // As the game: a directory of no entries (zeros where a copy stopped,
+    // #2059) or of a count no demo has plays nothing.
+    if !(1..=MAX_DIRECTORY_ENTRIES).contains(&entry_count) {
+        return nom_fail(format!(
+            "the directory holds {entry_count} entries, not 1 to {MAX_DIRECTORY_ENTRIES}"
+        ));
+    }
 
     let local_parse_directory_entry =
         |i| parse_directory_entry(i, file_start, netmsg_parse_mode, aux.clone());

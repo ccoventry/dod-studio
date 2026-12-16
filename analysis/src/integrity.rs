@@ -416,6 +416,18 @@ mod tests {
         assert!(err.starts_with("cannot parse the demo: "), "{err}");
     }
 
+    /// A copy that stopped after the file got its full size has zeros for a
+    /// directory: no entries, which the game plays nothing of. It read as an
+    /// empty demo, and the integrity check called it OK (#2059).
+    #[test]
+    fn a_directory_of_zeros_does_not_read() {
+        let mut bytes = crate::tests_fixture::fixture();
+        let len = bytes.len();
+        bytes[len * 2 / 3..].fill(0);
+        let err = check_demo_bytes(&bytes).unwrap_err();
+        assert!(err.contains("the directory holds 0 entries"), "{err}");
+    }
+
     fn fixture_demo() -> Demo {
         dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("ci_fixture.dem parses")
     }
