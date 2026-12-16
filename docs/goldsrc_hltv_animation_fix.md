@@ -255,7 +255,7 @@ pre-Anniversary, 25th Anniversary and 2017 7561 builds;
 points both at `anim_fix/recorded_resets.rs`, which, while
 `ds_spec_match_pov` drives the view (no POV demo playing), drops every
 replayed reset to sequence 0, body and all (`ds_spec_skip_recorded_gun_resets`,
-on by default, #1768). Every such frame seen is a stale reset: the recorder's
+`1` by default and read only here, so Match POV switches it, #1768, #2042). Every such frame seen is a stale reset: the recorder's
 camera may not even be on the player being watched, and 40 of the 49 in the
 owner's demo land on the exact frame the recorder's target changed weapon
 model, so watching anyone else they snapped the gun to idle in the middle of
