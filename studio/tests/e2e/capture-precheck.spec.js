@@ -96,22 +96,22 @@ test('a demo cut off before its end: Start anyway goes on without repairing', as
   expect(await page.evaluate(() => window.__repairs)).toEqual([]);
 });
 
-test('a demo cut off before its end: Repair first repairs it with the line saying so, then goes on', async ({ page }) => {
+test('a demo cut off before its end: Repair first repairs it with the line saying so, then starts on the repaired copy', async ({ page }) => {
   await askAboutCutOff(page);
-  // The queue is read again after the repair, before the paths are checked.
-  const readsBefore = await page.evaluate(() => {
+  await page.evaluate(() => {
     window.__holdRepair = true;
-    window.__mockInvokeHandlers.validate_paths = () => { window.__readsAtPaths = window.__stateReads; return null; };
-    return window.__stateReads;
+    window.__mockInvokeHandlers.steam_state = () => 'ready';
   });
   await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
   await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
   await expect(page.locator('#start-capture-btn')).toBeDisabled();
   expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'validate_paths'))).toBe(false);
   await page.evaluate(() => window.__repairDone());
-  await pathsChecked(page);
+  // The batch reads the queue again, so it plays the repaired copy.
+  await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
+  const sent = await page.evaluate(() => JSON.stringify(window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args));
+  expect(sent).toContain('anzio_repaired.dem');
   expect(await page.evaluate(() => window.__repairs)).toEqual(['C:\\demos\\anzio.dem']);
-  expect(await page.evaluate(() => window.__readsAtPaths)).toBeGreaterThan(readsBefore);
 });
 
 // #1097: a batch the backend refuses once it plans the queue shows one plain

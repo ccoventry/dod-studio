@@ -58,9 +58,8 @@
       currentScannedDemos: [{ path: 'C:\\demos\\anzio.dem', streaks: [{ selected: true, start_index: 0, end_index: 0, kills: [], viewdemo_times: [10] }] }],
     };
     window.__demosCalls = 0;
-    window.__stateReads = 0;
     initCaptureUI(
-      () => { window.__stateReads += 1; return window.__state; },
+      () => window.__state,
       () => {},
       () => {},
       () => null,
