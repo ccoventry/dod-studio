@@ -1488,7 +1488,7 @@ pub fn obs_waited_for_previous_stop(waited_ms: u128) -> String {
 }
 
 pub fn obs_waited_before_batch(waited_ms: u128) -> String {
-    format!("**OBS** — waited {waited_ms} ms for OBS to finish the last recording before the batch")
+    format!("**OBS** — waited {waited_ms} ms for OBS to finish its last recording")
 }
 
 /// Why a start was given up on when OBS was still recording long after the
