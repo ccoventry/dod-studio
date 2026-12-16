@@ -71,7 +71,10 @@ export function showClipRenderFailure(err, show = showToast) {
  *   queue(payload) -> Promise       queue_render_batch, resolving to its summary
  *   start(summary) -> Promise       start_queued_render, told the summary's
  *                                   `clears` so a Clear Queue in between is
- *                                   refused in its own words (#2011)
+ *                                   refused in its own words (#2011), and its
+ *                                   `batches_ended` and `cancels` so a batch
+ *                                   that took the clip and ended first is no
+ *                                   failure (#2024)
  *   payloadFor(clip) -> { payload } | { skip }
  *   wait(ms) -> Promise             a pause before trying again
  *   onSkip(reason), onError(err)
@@ -256,7 +259,12 @@ export function initRenderWhileCapturing({ onSettingsChange } = {}) {
 
   const renders = createClipRenderQueue({
     queue: queueRenderBatch,
-    start: (queued) => startQueuedRender({ handoff: true, clearsSeen: queued?.clears }),
+    start: (queued) => startQueuedRender({
+      handoff: true,
+      clearsSeen: queued?.clears,
+      endsSeen: queued?.batches_ended,
+      cancelsSeen: queued?.cancels,
+    }),
     payloadFor: (clip) => renderPayloadFor([clip.take_folder], clip.capture_fps, clip.capture_mode),
     wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     onSkip: (reason) => showToast(

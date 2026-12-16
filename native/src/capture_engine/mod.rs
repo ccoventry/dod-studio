@@ -423,7 +423,11 @@ fn start_marker_feed(
                 obs_session = Some(session);
                 drop_poller = poller;
             }
-            Err(problem) => {
+            Err(obs_capture::StartFailed::Cancelled) => {
+                let _ = tx.send(EngineEvent::Cancelled);
+                return None;
+            }
+            Err(obs_capture::StartFailed::Problem(problem)) => {
                 abort(tx, &problem);
                 return None;
             }

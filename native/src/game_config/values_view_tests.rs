@@ -124,6 +124,32 @@ fn from_files_every_stated_setting_shows_the_value_a_highlight_records_at() {
     assert_eq!(names, sorted);
 }
 
+/// One Initial Commands line holding several commands states each, the
+/// `exec`'s file where it stands, as the pipeline reads it (#1975).
+#[test]
+fn from_files_a_line_with_several_commands_states_each_in_order() {
+    let (root, exe) = fake_game("split_line");
+    std::fs::write(root.join("dod").join("dice.cfg"), "r_decals 512\n").unwrap();
+    let mut request = request(&exe);
+    request.init_commands = vec![
+        "exec dice.cfg; r_decals 64".to_string(),
+        "fps_max 200; cl_bob 0.02".to_string(),
+    ];
+    let view = stated_for_view(&request).expect("game folder");
+    let rows = rows_from_files(&view);
+    let decals = row(&rows, "r_decals");
+    let stated: Vec<(&str, &str)> = decals
+        .stated
+        .iter()
+        .map(|s| (s.kind.as_str(), s.value.as_str()))
+        .collect();
+    assert_eq!(stated, [("exec", "512"), ("initial", "64")]);
+    assert_eq!(decals.value.as_deref(), Some("64"));
+    let fps = row(&rows, "fps_max");
+    assert_eq!(fps.value.as_deref(), Some("200"));
+    assert_eq!(kind(fps.applies.as_ref()), Some("initial"));
+}
+
 #[test]
 fn from_files_a_quoted_value_with_spaces_is_one_setting() {
     let (_root, exe) = fake_game("quoted");

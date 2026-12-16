@@ -49,15 +49,28 @@
 //! does it again: one extra build, only at that load, and the guard keeps
 //! the display lists single.
 //!
+//! With `ds_map_fix_dark_first_load` at `0`, the first gamma check after a
+//! map's lightmaps were built (before a screen is drawn) is left as the
+//! stock engine leaves it: that check is the dark-first-load fault itself,
+//! and relighting there would fix it behind that switch's back (#2043
+//! review: a demo named at launch came out lit, mean luma 85.0, where stock
+//! gives 95.7). A later change relights. `lightmap_gamma` notes the build
+//! from its detour and `HUD_Redraw` the drawn screen, so with
+//! `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` nothing is noted and the relight acts on
+//! the first check too.
+//!
 //! Textures are not rebuilt: a `texgamma` change still needs a map reload, on
 //! both builds.
 //!
-//! Its own switch, [`NAME`], off by default: it changes how the map looks
-//! after a gamma change, and every change to a demo's picture is opt-in
-//! (#1822). [`install`] only finds both calls (before `lightmap_gamma`'s
+//! Its own switch, [`NAME`], on by default: a gamma change that leaves the
+//! map lit at the old gamma until the next map is a fault nobody would
+//! choose, and the Anniversary engine already relights (#2042, CLAUDE.md
+//! "Stock look by default"). [`install`] only finds both calls (before `lightmap_gamma`'s
 //! detour changes the bytes the signature starts with); [`poll`] writes them,
-//! guard first, on the engine's thread the first time the cvar is on, so a
-//! session that never turns it on runs the stock engine. Once in they stay:
+//! guard first, on the engine's thread the first time the cvar is on. The
+//! cvar is registered at its saved value (`studio_panel::READ_AT_START`), so
+//! with a saved `0` the engine stays stock until the player turns it on.
+//! Once in they stay:
 //! [`rebuild_lightmaps`] reads the cvar each time the flush runs and does
 //! nothing while it is off, as the stock `ret` did, so it can be switched
 //! mid-demo and takes effect at the next `brightness`, `gamma` or
@@ -78,8 +91,8 @@ use crate::setting::Setting;
 /// The switch: 1 rebuilds the map's lightmaps on a gamma change.
 pub const NAME: &str = console_name!("map_relight_on_gamma");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static SETTING: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// `V_CheckGamma`'s call to the empty flush, after it stores the cvar values
 /// it compares against next time; then `mov eax, 1` and the store before its
@@ -134,6 +147,11 @@ static BUILD_DISPLAY_LIST: AtomicUsize = AtomicUsize::new(0);
 /// Gamma changes that rebuilt the lightmaps, and those that found no map.
 static REBUILT: AtomicU32 = AtomicU32::new(0);
 static NO_MAP: AtomicU32 = AtomicU32::new(0);
+/// First gamma checks after a map load left as the stock engine does, with
+/// `ds_map_fix_dark_first_load` at `0`.
+static LEFT_STOCK: AtomicU32 = AtomicU32::new(0);
+/// The last [`LEFT_STOCK`] count written to the log.
+static LOGGED_LEFT: AtomicU32 = AtomicU32::new(0);
 /// The last [`REBUILT`] count written to the log.
 static LOGGED: AtomicU32 = AtomicU32::new(0);
 
@@ -228,7 +246,13 @@ impl WriteState {
 /// the new table while a map is loaded; off, does nothing, as the stock flush.
 /// Runs on the engine's thread, from the screen update.
 unsafe extern "C" fn rebuild_lightmaps() {
-    if !SETTING.on() {
+    if !relights(
+        SETTING.on(),
+        crate::lightmap_gamma::first_check_left_stock(),
+    ) {
+        if SETTING.on() {
+            LEFT_STOCK.fetch_add(1, Ordering::Relaxed);
+        }
         return;
     }
     if !world_loaded() {
@@ -243,6 +267,13 @@ unsafe extern "C" fn rebuild_lightmaps() {
     // Safety: `GL_BuildLightmaps`, found by its unique signature; cdecl with
     // no arguments (its callers push none, checked by the verify script).
     unsafe { std::mem::transmute::<usize, BuildLightmapsFn>(build)() };
+}
+
+/// Whether a gamma check's flush relights the map: [`NAME`] on, and not the
+/// first check after a build that `ds_map_fix_dark_first_load 0` leaves as
+/// the stock engine does (`lightmap_gamma::first_check_left_stock`).
+fn relights(on: bool, left_stock: bool) -> bool {
+    on && !left_stock
 }
 
 /// `BuildSurfaceDisplayList`, for a surface that has no display list yet.
@@ -304,6 +335,15 @@ pub fn poll() {
             }
         }
     }
+    let left = LEFT_STOCK.load(Ordering::Relaxed);
+    if LOGGED_LEFT.swap(left, Ordering::Relaxed) != left {
+        unsafe {
+            crate::debug::report(&format!(
+                "lightmap_rebuild: the first gamma check after a map load left the map as built ({} 0, as the stock engine does; {left} time(s) so far)",
+                crate::lightmap_gamma::NAME
+            ))
+        };
+    }
     let now = REBUILT.load(Ordering::Relaxed);
     let logged = LOGGED.load(Ordering::Relaxed);
     if now == logged || !crate::tempent_fix::worth_logging(logged, now) {
@@ -321,7 +361,7 @@ pub fn poll() {
 pub fn status_line() -> Option<String> {
     PREPARED.load(Ordering::Relaxed).then(|| {
         format!(
-            "gamma relights the map ({NAME}): {}{}, {} rebuild(s), {} change(s) with no map loaded",
+            "gamma relights the map ({NAME}): {}{}, {} rebuild(s), {} change(s) with no map loaded, {} first check(s) after a map load left stock ({} 0)",
             if SETTING.on() { "on" } else { "off" },
             if INSTALLED.load(Ordering::Relaxed) {
                 ""
@@ -329,7 +369,9 @@ pub fn status_line() -> Option<String> {
                 " (calls not written yet: stock engine)"
             },
             REBUILT.load(Ordering::Relaxed),
-            NO_MAP.load(Ordering::Relaxed)
+            NO_MAP.load(Ordering::Relaxed),
+            LEFT_STOCK.load(Ordering::Relaxed),
+            crate::lightmap_gamma::NAME
         )
     })
 }
@@ -338,10 +380,10 @@ pub fn status_line() -> Option<String> {
 mod tests {
     use super::*;
 
-    /// #1822.
+    /// A fault fix, on by default (#2042).
     #[test]
-    fn off_by_default() {
-        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
     }
 
     /// The engine stays stock until the cvar is first on (#1837 review).
@@ -390,6 +432,18 @@ mod tests {
             }
             .time_to_write()
         );
+    }
+
+    /// With `ds_map_fix_dark_first_load 0`, the first gamma check after a
+    /// map load leaves the map as built, as the stock engine does; a later
+    /// change relights it, and with the first-load fix on so does the first
+    /// (#2043 review: at `0` the relight lit the first map anyway).
+    #[test]
+    fn the_first_check_after_a_load_stays_stock_when_the_first_load_fix_is_off() {
+        assert!(!relights(true, true), "the first check, first-load fix off");
+        assert!(relights(true, false), "a later change");
+        assert!(!relights(false, false), "switched off");
+        assert!(!relights(false, true));
     }
 
     #[test]

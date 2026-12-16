@@ -24,6 +24,7 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_delete_manager::{capture_dirs, session_in_use};
+use crate::take_leaving::leave_then;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
@@ -443,13 +444,18 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
                 ));
                 continue;
             }
-            if let Err(e) = take_out_of_list(&app, &render, path) {
-                log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
-                    path.display(),
-                    e,
-                ));
-                continue;
-            }
+            // Marked leaving only now, right before its rows go: a take still
+            // waiting its turn keeps its rows, and a scan lists it (#2022).
+            let _leaving = match leave_then([path], || take_out_of_list(&app, &render, path)) {
+                Ok((marks, ())) => marks,
+                Err(e) => {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_stays(
+                        path.display(),
+                        e,
+                    ));
+                    continue;
+                }
+            };
             stop_take_readers(&app, path);
             let outcome = match method {
                 AfterFinish::Recycle => plan_take_deletion(path, &dirs)
@@ -571,15 +577,17 @@ fn end_report(short: bool, shown: bool, say_short: bool) -> EndReport {
     }
 }
 
-/// Deletes the takes [`make_room`] chose, in order, each on [`DELETING`] while
-/// it goes; returns the ones that could not be deleted. `go_on(i)` is asked
+/// Deletes the takes [`make_room`] chose, in order, each on [`DELETING`] (room
+/// coming back) and leaving (`take_leaving`: a scan leaves it out, #2022) from
+/// before its rows go until its delete returns; returns the ones that could
+/// not be deleted. `go_on(i)` is asked
 /// before take `i`: false stops there. `take_out` takes its rows out of the
-/// Render tab: false keeps the take (queued again meanwhile). `delete` deletes
-/// it: false when it couldn't.
+/// Render tab: an `Err` keeps the take (queued again meanwhile), unmarked, so
+/// an open scan still lists it. `delete` deletes it: false when it couldn't.
 fn delete_chosen(
     chosen: &[TakeDeletion],
     mut go_on: impl FnMut(usize) -> bool,
-    mut take_out: impl FnMut(&Path) -> bool,
+    mut take_out: impl FnMut(&Path) -> Result<(), String>,
     mut delete: impl FnMut(&Path) -> bool,
 ) -> Vec<PathBuf> {
     let mut failed = Vec::new();
@@ -589,7 +597,10 @@ fn delete_chosen(
         }
         let folder = &plan.take_folder;
         let _deleting = Deleting::start(folder);
-        if take_out(folder) && !delete(folder) {
+        let Ok((_leaving, ())) = leave_then([folder.as_path()], || take_out(folder)) else {
+            continue;
+        };
+        if !delete(folder) {
             failed.push(folder.clone());
         }
     }
@@ -727,7 +738,7 @@ pub(crate) fn make_room(
                     e,
                 ));
             }
-            out.is_ok()
+            out
         },
         |folder| {
             stop_take_readers(app, folder);
@@ -757,6 +768,7 @@ pub(crate) fn make_room(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::take_leaving::{leaving, take_leaving};
 
     /// #1438: from just before its rows leave the list until its delete
     /// returns, a take reads as being deleted, from its block folder too.
@@ -774,6 +786,27 @@ mod tests {
             assert!(!deleting_under(&block.with_file_name("clip_b1")));
         }
         assert!(!deleting_under(&block));
+    }
+
+    /// #2022: a take waiting its turn behind a cleanup delete (on `DELETING`
+    /// through `all_deleting`) is not leaving, so a scan lists it, and a
+    /// leaving take is not counted as room coming back.
+    #[test]
+    fn a_take_waiting_its_turn_is_not_leaving() {
+        let take = PathBuf::from("dod_test_going_2022")
+            .join("clip_b0")
+            .join("take0000");
+        let name = take.to_string_lossy().into_owned();
+        let waiting = all_deleting(vec![name.clone()]);
+        assert!(!take_leaving(&name), "waiting its turn: rows still there");
+        assert!(deleting_under(&take));
+        drop(waiting);
+        {
+            let _leaving = leaving(&take);
+            assert!(take_leaving(&name));
+            assert!(!deleting_under(&take), "leaving frees no room by itself");
+        }
+        assert!(!take_leaving(&name));
     }
 
     /// #1489: a take waiting its turn behind a slow delete reads as deleting
@@ -813,12 +846,22 @@ mod tests {
     fn only_a_take_whose_delete_failed_is_reported_failed() {
         let takes = chosen(&["gone", "queued", "locked"]);
         let mut tried = Vec::new();
+        let scan = crate::take_leaving::scan_window();
         let failed = delete_chosen(
             &takes,
             |_| true,
-            |folder| !folder.ends_with("queued"),
+            |folder| {
+                // Marked before its rows go (#2022, review 2 finding 11).
+                assert!(take_leaving(&folder.to_string_lossy()));
+                if folder.ends_with("queued") {
+                    Err("queued again".to_string())
+                } else {
+                    Ok(())
+                }
+            },
             |folder| {
                 assert!(deleting_under(folder));
+                assert!(take_leaving(&folder.to_string_lossy()));
                 tried.push(folder.to_path_buf());
                 !folder.ends_with("locked")
             },
@@ -829,6 +872,15 @@ mod tests {
             vec![takes[0].take_folder.clone(), takes[2].take_folder.clone()]
         );
         assert!(!deleting_under(&takes[2].take_folder));
+        for take in &takes {
+            assert!(!take_leaving(&take.take_folder.to_string_lossy()));
+        }
+        // #2022 (review 3, finding 18): a refused take-out kept its rows, so
+        // an open scan still lists it; a failed delete's rows left, so that
+        // scan leaves it out and the next one lists it.
+        let name = |i: usize| takes[i].take_folder.to_string_lossy().into_owned();
+        assert!(!scan.leaves_out(&name(1)));
+        assert!(scan.leaves_out(&name(2)));
     }
 
     /// A cancel stops before the next take: the ones not tried aren't failed.
@@ -839,7 +891,7 @@ mod tests {
         let failed = delete_chosen(
             &takes,
             |i| i < 1,
-            |_| true,
+            |_| Ok(()),
             |_| {
                 tried += 1;
                 false

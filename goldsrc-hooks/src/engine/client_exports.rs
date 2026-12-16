@@ -308,6 +308,8 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
 /// Runs `client.dll`'s own `HUD_Redraw`, then draws the players' name
 /// plates (#1130) and the review's panel over the HUD (#660).
 pub(super) unsafe extern "C" fn tramp_hud_redraw(time: f32, intermission: i32) -> i32 {
+    // This screen update's gamma check has run: the map has met its first.
+    crate::lightmap_gamma::screen_drawn();
     let real = REAL_HUD_REDRAW.load(Ordering::Acquire);
     let result = if real.is_null() {
         1
