@@ -98,7 +98,9 @@ pub struct CaptureSettings {
 
 impl CaptureSettings {
     /// The settings `config` captures with, hash filled in. Reads the game's
-    /// configs (cached) when Initial Commands don't state the field of view.
+    /// configs when Initial Commands don't state the field of view (the
+    /// start-up configs cached; a config an Initial `exec` runs read once
+    /// while a batch holds it, else fresh: `hold_followed_execs`).
     pub fn from_config(config: &PatcherConfig, app_version: &str) -> Self {
         let mut settings = Self {
             hash: String::new(),
