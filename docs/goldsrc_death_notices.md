@@ -800,7 +800,7 @@ carries six variants, the killer's rifle by the victim's head
 laid out for `d_garandbutt`. While `layout even` is asked for, the hook's
 `DeathMsg` handler notes each butt stroke the game adds
 (`goldsrc-hooks/src/deathmsg/butt.rs`): the rifle from the killer's
-`entity_state_t::weaponmodel` (`p_k43.mdl` or `p_garand.mdl`), else his team
+`entity_state_t::weaponmodel` (`p_k43.mdl` or `p_garand.mdl`), else their team
 (Axis: K43); the head from the victim's `g_PlayerExtraInfo` team, an Allied
 head British when the map's Allies are (`gHUD.m_bBritish`, `client+0x108226`:
 the `GameRules` message's first byte `& 4`, stored at `+0x2c69a` and read
