@@ -1,7 +1,7 @@
 # X-ray: players through walls (#1297)
 
 `ds_spec_xray_show 1` draws every player behind a wall as a soft silhouette in
-his team's colour while a demo plays, like the X-ray of CS:GO's and CS2's GOTV.
+their team's colour while a demo plays, like the X-ray of CS:GO's and CS2's GOTV.
 
 ## What CS:GO and CS2 do
 
@@ -11,13 +11,13 @@ his team's colour while a demo plays, like the X-ray of CS:GO's and CS2's GOTV.
   own help text). A live spectator toggles it with a key (X by default).
   CS2 adds `spec_xray_dropped_defusekits` and `spec_xray_dropped_unoccluded`
   for the bomb and defuse kits.
-- **What is drawn.** A glow in the player's team colour around his whole
+- **What is drawn.** A glow in the player's team colour around their whole
   body: the Source glow, a soft, blurred outline with a faint fill. CT blue,
   T yellow-orange. The player's name shows through the wall too.
 - **Only where hidden.** The glow is drawn where the player is occluded,
-  not where he is in plain view: a player in the open looks normal, one
+  not where they are in plain view: a player in the open looks normal, one
   behind a wall glows through it, one half behind a box glows only where the
-  box hides him.
+  box hides them.
 - **Who.** Every living player, both teams, for a spectator or a demo.
   The player the camera looks out of (first person) is not drawn at all, so
   has no glow; in the free and fixed cameras the selected player's glow
@@ -43,20 +43,20 @@ the Counter-Strike wiki's
 `ds_spec_xray_show` (off by default; the Settings tab of the DoD Studio window
 has it under Spectating):
 
-- `1`: every living player on a team shows through whatever hides him as
-  a soft silhouette in his team's colour, shaded by the game's own light on
-  him so arms, gear and legs read apart, a little see-through, with no
+- `1`: every living player on a team shows through whatever hides them as
+  a soft silhouette in their team's colour, shaded by the game's own light on
+  them so arms, gear and legs read apart, a little see-through, with no
   outline: Allies
   green (60 190 60), Axis red (205 50 50) (the kill feed's hues, bright
   enough to read on a dark wall; before #1742 they were dimmer, for the lit
   shell; set your own with
   `ds_spec_xray_allies_color` / `ds_spec_xray_axis_color`, "R G B" 0-255
   like the game's `con_color`, console only). A player in plain view looks
-  as he always does, one half behind a crate shows only where the crate
-  hides him. As in CS:GO.
+  as they always do, one half behind a crate shows only where the crate
+  hides them. As in CS:GO.
 - `2`: the same, and the players in view get a thin outline in their
   team's colour too.
-- The player the in-eye camera looks out of has none (he isn't drawn).
+- The player the in-eye camera looks out of has none (they aren't drawn).
   In the chase cameras the watched player shows through a wall like anyone
   else.
 - Never in a live game, where it would be a wallhack: demo playback only.
@@ -68,8 +68,8 @@ highlight, nothing for dropped items.
 ### How it is drawn
 
 Before the renderer draws each player (`StudioDrawPlayer`, wrapped in
-`strafe_twitch.rs`), `spec_xray.rs` draws him once more as a silhouette
-(#1742): his own model through the engine's plain model path (render mode
+`strafe_twitch.rs`), `spec_xray.rs` draws them once more as a silhouette
+(#1742): their own model through the engine's plain model path (render mode
 and render fx normal for the pass), so nothing is pushed out and the gun,
 arms and pose read as they are. The old look was the game's glow shell
 (`kRenderFxGlowShell`: the model pushed out along its normals by `renderamt`
@@ -143,7 +143,7 @@ The silhouette is drawn with:
 
 - the depth test turned round (`GL_GREATER`), so it only lands where
   something already drawn is in front of the player; drawn before the
-  player himself, so his own body never hides his other limbs;
+  player themselves, so their own body never hides their other limbs;
 - after every solid entity (#1603). The engine draws the solid entities in
   one pass over its visible list (`R_DrawEntitiesOnList`, PRE `hw+0x44860`,
   inlined at POST `hw+0x244354`, 7561 `hw+0x43750`), brush entities and
@@ -170,7 +170,7 @@ The silhouette is drawn with:
   rest of the session; `ds_debug_status` shows `GAVE UP`.
   `tools/verify_xray_draw_order.py [--build-7561 <folder>]` checks the
   engine facts this rests on. A player in a transparent render mode is drawn
-  with the transparent entities, after every solid one, so he needs no
+  with the transparent entities, after every solid one, so they need no
   holding back;
 - no depth writes, so nothing drawn later sees the silhouette, and a later
   step simply paints over an earlier one. The engine's `StudioDrawPoints`
@@ -179,7 +179,7 @@ The silhouette is drawn with:
   `glBegin`, PRE `hw+0x86d97`, POST `hw+0x1f5653`, left on for the rest of
   the part) and after one with an additive texture (`STUDIO_NF_ADDITIVE`,
   which also turns blending on). With depth written behind the wall, the
-  player's own draw then put his real, textured weapon through the wall on
+  player's own draw then put their real, textured weapon through the wall on
   top of the silhouette: stock DoD's `p_luger.mdl`, `p_pschreck.mdl` and
   `p_pschreck_l.mdl` have a masked texture. So for each silhouette draw
   those two flags are cleared in the model's texture table and put back
@@ -193,23 +193,23 @@ The silhouette is drawn with:
   `hw+0x88370`, POST `hw+0x1f3e60`) draws each part's shadow blob with its
   own depth test and no fog call, so with the pass's fog on it came out in
   the team colour, on the floor in plain view, under every x-rayed player.
-  The player's own draw keeps his shadow;
+  The player's own draw keeps their shadow;
 - fog and blending as above, their state back afterwards with
   `glPushAttrib(GL_FOG_BIT | GL_COLOR_BUFFER_BIT)`. Models are drawn with
   the fixed-function pipeline on both builds (the Anniversary engine's
   shaders draw the world only; #1629 saw fog fade the old shell on both), so
-  the same calls work on both. The player himself keeps his fog.
+  the same calls work on both. The player themselves keeps their fog.
 
 With `2` another step comes first: the model as lines
 (`glPolygonMode(GL_LINE)`, 3 px wide at 1080 lines, `height / 360`, 2 to
 8 px) in the flat team colour (total fog: linear fog that ends before the
 eye, so every fragment is the fog colour; texture and blending off), with
-the frame's own depth test, so only where he is in view. The player, drawn
-next, covers their inner half, which leaves a crisp outline in his team's
-colour. Where he is hidden the lines fail the depth test, so none show
-inside his see-through silhouette; before the silhouette was see-through
+the frame's own depth test, so only where they are in view. The player, drawn
+next, covers their inner half, which leaves a crisp outline in their team's
+colour. Where they are hidden the lines fail the depth test, so none show
+inside their see-through silhouette; before the silhouette was see-through
 they were drawn whatever the depth and the opaque fill covered them. A crate
-or door in front of him hides the outline as it hides him. The old outline
+or door in front of them hides the outline as it hides them. The old outline
 was the shell drawn whatever the depth with the player over its middle: on a
 player standing in a dark spot that ring was a faint, dark red, which read as
 a "ghost" beside the bright glow of players behind walls (#1743).
@@ -225,7 +225,7 @@ from the next entity on, and before `V_CalcRefdef` at the latest, so
 nothing is drawn with it set. Only the value is written, never the string,
 and only when it is 0. No `hw.dll` code or address is touched: the same on
 both builds. A POV demo carries only the players the recorder's server sent
-him (his own PVS), so those are all it can show.
+them (their own PVS), so those are all it can show.
 
 ### Limits
 
@@ -238,12 +238,12 @@ him (his own PVS), so those are all it can show.
   brush entities are on 226 of the 251 maps in the PRE install.
 - **A player behind another x-rayed player** (#1643): players are drawn
   silhouette then body, one after the other, so the one behind shows through
-  the one in front only when the engine draws him second.
+  the one in front only when the engine draws them second.
 - **Parts paint in draw order** (#1742): no step writes depth, so each part
   is laid over the parts drawn before it whatever is nearer; a gun or pack
   behind the body still shows over it, in its own shade, and a silhouette
   from behind reads much like one from the front. The shading follows the
-  light, not which way he faces.
+  light, not which way they face.
 - **Edges are the frame's own** (#1742): no anti-aliasing of their own, see
   Edges above.
 - **HLAE 2.153.1's split streams** (#1654): that build files a draw under
@@ -351,7 +351,7 @@ about 130-147 of 255 in red there, and keyed over the world stream the
 silhouette is a darker, solid shape where the main picture shows the wall
 a little through it. With the alpha matte
 (`mirv_matte_method 2`) they keep their team colour in the entity stream
-where the player himself comes out white: HLAE whitens an entity through its
+where the player themselves comes out white: HLAE whitens an entity through its
 texture, and the silhouette's colour comes from fog and blending, which HLAE
 leaves alone. They
 should be white there, like any entity; #1759 is the change that does it.

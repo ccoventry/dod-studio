@@ -265,12 +265,12 @@ again) has no sound, flash or fire animation. That is 0.26% of the
 recorder's shots (163 of 61,514 over the same 361 demos, 18 of 27
 recorders; #1029's own survey: 94 of 33,807).
 
-The body can't tell those apart from his predicted events, so
-`ds_sound_restore_gunshots` reads the clip count the server sends him after
+The body can't tell those apart from their predicted events, so
+`ds_sound_restore_gunshots` reads the clip count the server sends them after
 every round (`CurWeapon`) instead (`goldsrc-hooks/src/pov_recorder_shots.rs`):
 a one-round drop in the held weapon's clip is a round fired, paired with the
-oldest of his recorded shot sounds in the half second before it; a drop with
-none plays the weapon's own fire handler for him. Over #1029's 153 demos that
+oldest of their recorded shot sounds in the half second before it; a drop with
+none plays the weapon's own fire handler for them. Over #1029's 153 demos that
 plays a little over half the unrecorded shots and leaves the rest silent
 rather than risk doubling one. A real empty-gun press drops no clip and is
 left alone: nothing restores the empty click (#1036 chose not to).

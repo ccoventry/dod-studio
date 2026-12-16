@@ -260,6 +260,15 @@ pub fn queue_batch_found(
     )
 }
 
+/// A scan found takes that take cleanup or Delete Take is deleting now, or
+/// whose delete ended (done, failed or cancelled) while the scan ran, and left
+/// them out of the list (#2022).
+pub fn scan_left_out_leaving(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {count} take(s) left out: being deleted, or a delete ended during the scan (the next scan lists any still on disk)"
+    )
+}
+
 /// Configuration › Render's "Resumable renders" was turned on or off (#1451).
 pub fn resumable_turned(on: bool) -> String {
     format!(
@@ -411,6 +420,15 @@ pub fn scan_refused_while_clearing(found: usize) -> String {
 /// Render While Capturing's Start found the list empty because a Clear Queue
 /// took its clip's row after it was queued (#2011).
 pub const HANDOFF_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Render While Capturing queued its clip; the take is kept";
+
+/// Render While Capturing's Start found nothing queued because a batch that
+/// has ended since its queue took the clip's row (#2024). Whether that render
+/// worked is the row's own to say.
+pub const HANDOFF_TAKEN_BY_ENDED_BATCH: &str = "[render] start_queued_render: nothing left to start; a batch that has ended since Render While Capturing queued its clip took the clip's row";
+
+/// "Finish clips automatically" found the list empty at its Start because a
+/// Clear Queue took the rows it had just queued (#2023).
+pub const FINISH_START_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Finish clips automatically queued its takes; the takes are kept";
 
 /// Render While Capturing's Start while Clear Queue stopped the batch: the
 /// clip's row goes with the rest, and the user is told (#1881).
