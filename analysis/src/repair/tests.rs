@@ -391,6 +391,51 @@ fn the_first_hole_is_found_where_the_frames_stop_reading() {
     assert!(hole.after_secs > 60.0, "{hole:?}");
 }
 
+/// The fixture with the first frame of its signon and the first of its
+/// playback stamped a little below zero, as an HLTV proxy stamps them.
+fn fixture_starting_below_zero() -> Vec<u8> {
+    let mut bytes = crate::tests_fixture::fixture();
+    let e0 = frame_walk::entry0_end(&bytes, frame_walk::frames_end(&bytes)).expect("signon");
+    for (at, time) in [(frame_walk::DEMO_HEADER_SIZE, -0.0128f32), (e0, -0.0021)] {
+        bytes[at + 1..at + 5].copy_from_slice(&time.to_le_bytes());
+    }
+    bytes
+}
+
+/// A healthy HLTV demo whose first frames are stamped a little below zero
+/// read as damaged at its first byte, so the Demo Auditor listed it (#2058).
+#[test]
+fn a_demo_whose_first_frames_are_stamped_below_zero_is_not_damaged() {
+    let bytes = fixture_starting_below_zero();
+    assert_eq!(find_first_hole(&bytes), None);
+    assert_eq!(repair(&bytes).expect("repairs"), RepairOutcome::NotDamaged);
+}
+
+/// Such a demo cut off part-way through a network frame repairs to its last
+/// whole frame; before #2058 its signon did not read (`NoSignon`).
+#[test]
+fn a_cut_off_demo_whose_first_frames_are_stamped_below_zero_repairs() {
+    let whole = fixture_starting_below_zero();
+    let end = frame_walk::frames_end(&whole);
+    let (starts, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, end);
+    // A network frame past two thirds, cut 100 bytes in: more than
+    // `END_SLACK_BYTES` left after the last whole frame.
+    let at = *starts
+        .iter()
+        .find(|&&s| s > whole.len() * 2 / 3 && matches!(whole[s], 0 | 1))
+        .expect("a network frame past two thirds");
+    let cut = &whole[..at + 100];
+    assert!(find_first_hole(cut).is_some());
+    let outcome = repair(cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(report.ends_at_last_hole, "{report:?}");
+    assert_eq!(report.checks.parse_error, None);
+    assert_eq!(find_first_hole(&bytes), None);
+    assert!(playback_frames(&bytes).first().is_some_and(|f| f.0 < 0.0));
+}
+
 /// The fixture with one mid-file network frame's messages overwritten, its
 /// frame header (and so its length) left intact.
 fn message_damaged_fixture() -> Vec<u8> {
