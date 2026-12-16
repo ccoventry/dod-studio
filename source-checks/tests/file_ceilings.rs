@@ -21,13 +21,13 @@ const CEILINGS: &[(&str, usize)] = &[
     ("studio/src-tauri/src/capture_manager.rs", 2250),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
-    // Raised from 2102 to 2149 by #2024, over dev's 2097 lines: the
-    // batches-ended counter beside `clears`, which the batch's end counts
-    // under the jobs lock and the Start command takes (11 lines), the cancel
-    // counter with `cancel_row` (15), and `remove_rows`, which counts a
-    // Queued row the remove commands and Delete Take take out (20), with room
-    // for #2022's scan line for takes being deleted (6, #2048).
-    ("studio/src-tauri/src/render_manager.rs", 2149),
+    // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
+    // moved the scan's disk reads out: the batches-ended counter beside
+    // `clears`, which the batch's end counts under the jobs lock and the Start
+    // command takes (11 lines), the cancel counter with `cancel_row` (15), and
+    // `remove_rows`, which counts a Queued row the remove commands and Delete
+    // Take take out (20).
+    ("studio/src-tauri/src/render_manager.rs", 2118),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's

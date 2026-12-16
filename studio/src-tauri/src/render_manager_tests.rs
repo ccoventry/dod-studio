@@ -1155,6 +1155,7 @@ fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSumma
             path,
             vec![new_take("Z:/new-take-c")],
             &HashSet::new(),
+            &crate::take_leaving::scan_window(),
             &settings,
             &RenderConfig::default(),
         )
@@ -2120,6 +2121,7 @@ fn a_scan_that_drops_a_gone_queued_row_counts_it() {
             &path,
             vec![new_take("Z:/new-take-c")],
             &HashSet::from([gone_folder]),
+            &crate::take_leaving::scan_window(),
             &settings,
             &RenderConfig::default(),
         )
@@ -2127,4 +2129,63 @@ fn a_scan_that_drops_a_gone_queued_row_counts_it() {
     assert_eq!(summary.gone_queued, 1);
     assert_eq!(summary.cancels, before + 1);
     assert_eq!(manager.cancels.load(Ordering::SeqCst), before + 1);
+}
+
+/// #2022: a scan merged through its `ScanWindow`, as `scan_and_merge` does,
+/// adds no row for a take that is leaving (its delete marked it before its rows
+/// went), nor once its delete ended during the scan with the folder still
+/// there (review 2, findings 8 and 9); a scan opened after the delete lists it.
+#[test]
+fn a_scan_adds_no_row_for_a_leaving_take_until_its_delete_is_over() {
+    let (manager, dir, path) = recovered_manager("rm_2022_scan_leaving");
+    let take = dir.path().join("leaving_take");
+    std::fs::create_dir_all(&take).expect("make take");
+    let folder = take.to_string_lossy().into_owned();
+    let settings = NewJobSettings {
+        codec: RenderCodec::from_str_id("prores"),
+        custom_codec_args: String::new(),
+        fps: 60,
+    };
+    let merge = |scan: &crate::take_leaving::ScanWindow| {
+        manager
+            .merge_into_list(
+                &path,
+                vec![new_take(&folder)],
+                &HashSet::new(),
+                scan,
+                &settings,
+                &RenderConfig::default(),
+            )
+            .map(|(summary, _)| summary)
+            .expect("merged")
+    };
+    let scan = crate::take_leaving::scan_window();
+    let leaving = crate::take_leaving::leaving(&take);
+    let during = merge(&scan);
+    assert_eq!((during.added, during.leaving), (0, 1));
+    drop(leaving);
+    let after = merge(&scan);
+    assert_eq!(
+        (after.added, after.leaving),
+        (0, 1),
+        "left during this scan"
+    );
+    drop(scan);
+    assert_eq!(merge(&crate::take_leaving::scan_window()).added, 1);
+}
+
+/// #2022 (review 3, finding 16): Scan for Takes opens its window on the takes
+/// leaving before its walk starts, so a delete that ends during the walk is
+/// left out of the merge. `scan_and_merge` needs an `AppHandle`, so its order
+/// is checked in the source.
+#[test]
+fn scan_window_opens_before_the_walk() {
+    let source = include_str!("render_manager.rs");
+    let body = &source[source
+        .find("async fn scan_and_merge(")
+        .expect("scan_and_merge")..];
+    let window = body.find("take_leaving::scan_window()").expect("window");
+    let walk = body.find("spawn_blocking").expect("walk");
+    assert!(window < walk, "the window must open before the walk");
+    assert!(body.find("read_scanned(").expect("read") > walk);
 }
