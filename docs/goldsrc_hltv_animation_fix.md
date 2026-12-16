@@ -259,7 +259,7 @@ on by default, #1768). Every such frame seen is a stale reset: the recorder's
 camera may not even be on the player being watched, and 40 of the 49 in the
 owner's demo land on the exact frame the recorder's target changed weapon
 model, so watching anyone else they snapped the gun to idle in the middle of
-his own draw, shot or reload. The live client's own `V_CalcRefdef` puts the
+their own draw, shot or reload. The live client's own `V_CalcRefdef` puts the
 gun on idle, with the sleeves of the player on screen, when that player
 switches. Nothing is timed, so a seek or a restart needs no handling. In a
 POV demo the same frames are the recorder's real animations and pass
@@ -280,7 +280,7 @@ could not be tried (#1783). So until the file is read, or if it can't be,
 every spectated load drops its resets, `dem_forcehltv 1` or not: a
 spectator's recording left forced gets the fix from its first reset, and the
 recorder rule covers any build where a forced POV demo's frames do arrive,
-once the file names him. A file that reads as a POV demo whose `viewdemo` ran
+once the file names them. A file that reads as a POV demo whose `viewdemo` ran
 with `dem_forcehltv 0`, yet plays as HLTV, is a spectator's recording whose
 `svc_hltv` the reader missed, and is treated as one. Each play of a demo logs
 one hook-log line saying what the rule decided and why ("the file is not read
@@ -469,7 +469,7 @@ has 17 `grenthrow.wav` throws and no world grenade beside any of them. The
 fix used to read a grenade never seen by 0.2 s as caught before the next
 update, so every throw there played as primed, plain throws too. The catch's
 own sound is the sign it reads now: the server plays `items/weaponpickup.wav`
-on the thrower in the update he catches the grenade.
+on the thrower in the update they catch the grenade.
 `grenade_prime_probe --list` over 29 distinct proxy recordings (8,413 throws,
 15 matches) found it within 1.5 s of the throw, on the
 catch's own update, for 7,436 of the 7,442 catches seen in the world and for
@@ -485,7 +485,7 @@ nothing in the message tells them apart. So:
 - a grenade never seen, with the thrower's pickup sound no sooner than the
   throw's own `grenthrow.wav` (or the booked throw, when that sound is not
   heard) and no later than 1.5 s after it, is a catch, played when the sound
-  comes, which is when he caught it. It waits until the grenade would have
+  comes, which is when they caught it. It waits until the grenade would have
   shown: the throw's sound, or 0.1 s after the booked throw, which can run a
   few updates ahead of the real one. A pickup during the wind-up, the last
   throw's catch among them, is never this throw's;
@@ -497,8 +497,8 @@ nothing in the message tells them apart. So:
   any throw. That is the spectator client's recording.
 
 On `rolyat5k` 16 of 17 are catches, each at its sound (0.05-1.29 s). Entity
-10's at 50.8 s has no sound, but it was his last grenade: the Garand came up
-at the throw and the grenade came back into his hand 0.70 s later, which reads
+10's at 50.8 s has no sound, but it was their last grenade: the Garand came up
+at the throw and the grenade came back into their hand 0.70 s later, which reads
 as a catch on its own (the row above), so a sound can be missing from a catch.
 No plain throw with its grenade left out was found there, and no other
 spectator client's recording is known (#1746's survey of 494 demos). One POV
@@ -535,7 +535,7 @@ mistaken for theirs.
 rifleman priming two hand grenades. First: thrown, world grenade found the
 same frame, gone 0.067 s later, `exploding_idle`, wind-up 1.13 s after the
 catch, rifle up 2.23 s after the catch (the file says the primed throw was
-2.236 s after it). Second, his last: rifle up at the throw, the grenade back in
+2.236 s after it). Second, their last: rifle up at the throw, the grenade back in
 hand 0.70 s later (the file: caught after 0.656 s), `exploding_idle`, wind-up,
 rifle up 3.17 s after the catch (the file: 3.170 s). Frame by frame it reads
 as the POV recordings do: pin pull, a grenade back in the hand, the arm drawn

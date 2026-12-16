@@ -4,8 +4,8 @@ Five fixes to where the camera sits while watching a player from an HLTV
 demo, all part of the `ds_spec_match_pov` / `spec_lock` / `spec_target`
 family in the hook DLL: which player the camera is on (#206, first section),
 how high the in-eye camera is when that player goes prone (#329, second) and
-as he crouches (#1144, third), which way it looks while he crawls prone
-(#1892, fourth), and what it shows when he dies (#709, fifth). The first two
+as they crouch (#1144, third), which way it looks while they crawl prone
+(#1892, fourth), and what it shows when they die (#709, fifth). The first two
 were `goldsrc_spectator_follow.md` and `goldsrc_spectator_eye_height.md`.
 Another,
 `ds_spec_fix_chase_culling` (off by default, #1822), makes the chase cameras
@@ -21,7 +21,7 @@ Two settings in the hook DLL (`goldsrc-hooks/src/spectator_follow.rs`):
 
 | | |
 | --- | --- |
-| `ds_spec_lock 1` | the camera stays on the player being watched when he dies, instead of moving to the next player four seconds later. A cvar, off by default. |
+| `ds_spec_lock 1` | the camera stays on the player being watched when they die, instead of moving to the next player four seconds later. A cvar, off by default. |
 | `ds_spec_target <player>` | puts the camera on a player, by number. `ds_hud_deathmsg players` lists the numbers. With no number it says who the camera is on. A command. |
 
 Both act on HLTV demo playback only. A first-person demo's view is the
@@ -38,7 +38,7 @@ and one routine that runs on its own.
 
 That routine is `CHudDoDCommon::Draw` (`client+0x2c6f0`; it draws nothing).
 Each frame it looks up whether the watched player is dead, and four seconds
-after he dies it issues the keypress a viewer would:
+after they die it issues the keypress a viewer would:
 
 ```text
 +0x2c762  mov eax, [g_iUser2]
@@ -68,8 +68,8 @@ the wrong player. The viewer's own `+attack` and the dropdown still change
 player.
 
 With the lock on, the same stretch of the demo has no `ClientCmd` line and
-`g_iUser2` stays 2. While he is dead the view is the game's own for a dead
-target (near the ground where he fell); it is his view again when he respawns,
+`g_iUser2` stays 2. While they are dead the view is the game's own for a dead
+target (near the ground where they fell); it is their view again when they respawn,
 6.6 seconds later in that stretch.
 
 ### The viewer's buttons during a review
@@ -128,7 +128,7 @@ pre-Anniversary and 25th Anniversary builds, and both were tested.
   as if the player were still dead. Not reproduced here; with the lock on the
   death switch cannot fire, which is the only unprompted writer found.
 - The view while the player is dead is the game's own for a dead target
-  unless `ds_spec_deathcam` is on, which gives it his recording's death
+  unless `ds_spec_deathcam` is on, which gives it their recording's death
   cam first (third section).
 
 ---
@@ -136,7 +136,7 @@ pre-Anniversary and 25th Anniversary builds, and both were tested.
 ## The in-eye camera and a prone player (#329)
 
 Watching a player in first person from an HLTV demo, the camera stays at
-crouch height when he goes prone. His own view drops to the ground.
+crouch height when they go prone. Their own view drops to the ground.
 `ds_spec_match_pov 1` makes the spectated view do the same. The code is
 `goldsrc-hooks/src/spectator_eye.rs`.
 
@@ -151,8 +151,8 @@ else if curstate.usehull == 1    z += 18              (small hull)
 else                             z += 22
 ```
 
-A prone player is in the small hull, the same one as a crouched player. His
-own client knows he is prone because the server sends it `view_ofs` and
+A prone player is in the small hull, the same one as a crouched player. Their
+own client knows they are prone because the server sends it `view_ofs` and
 `iuser3` in `clientdata`; neither is sent for other players
 (`dod/delta.lst`).
 
@@ -203,8 +203,8 @@ looks over the wall from crouch height.
 ## The in-eye camera through a crouch (#1144)
 
 Watching a player crouch in first person from an HLTV demo, the camera drops
-about four times faster than his own view does. `ds_spec_match_pov 1` eases
-it at his own view's speed. The code is
+about four times faster than their own view does. `ds_spec_match_pov 1` eases
+it at their own view's speed. The code is
 `goldsrc-hooks/src/spectator_eye/crouch.rs`.
 
 ### The survey
@@ -400,7 +400,7 @@ ground crouch, which #1900's test no longer does. With the look-ahead the
 `shown` counts are the same to within 4 frames.
 
 With the look-ahead the replay also checks the frames where the snapshots
-say the player stands (from 0.2 s after his last flip), against its own
+say the player stands (from 0.2 s after their last flip), against its own
 read of the next flip into the small hull, which knows what comes after it:
 a ground crouch drops the origin at least 12 units at the flip and doesn't
 fall more than 15 below that over the next 0.3 s. A frame is **sunk for
@@ -472,8 +472,8 @@ The look-ahead lists only the flips the crouch ease reads as on the ground,
 with the same test, so a duck-tap's duck (`docs/goldsrc_dod_quirks.md`) is
 not eased toward. Before #1900 it was: of the 15,670 crouches the file
 listed over 17 HLTV demos, 1,479 (9.4%) were such ducks, and the camera
-eased toward each one he had stood still before, sinking the full 22 units
-over the 0.4 s before the duck while he still stood (28 more were a
+eased toward each one they had stood still before, sinking the full 22 units
+over the 0.4 s before the duck while they still stood (28 more were a
 crouched player going small again one snapshot after standing up, with no
 step, which is not a crouch either). Rejecting a listed crouch whose origin
 then falls more than 15 units within 0.3 s, which the look-ahead could see,
@@ -493,19 +493,19 @@ the look-ahead has read, or why it has none.
 ## The in-eye camera while a prone player crawls (#1892)
 
 Watching a prone player crawl in first person from an HLTV demo, the camera
-levels out while he moves and snaps back to where he was looking when he
-stops. His own view keeps looking where he looks. The fix is part of
+levels out while they move and snaps back to where they were looking when they
+stops. Their own view keeps looking where they look. The fix is part of
 `ds_spec_match_pov`, in `goldsrc-hooks/src/spectator_eye/prone_pitch.rs`.
 
 ### Why the game gets it wrong
 
 `V_GetInEyePos` (`client.dll+0x50c90`, one file on both builds) takes the
 watched player's drawn angles (`cl_entity_t::angles`, `+0xb54`) and turns
-his body pitch into a view pitch by multiplying it by -3. While a player is
-prone and moving (gait `prone_forward`, or body sequence `get_down` while he
-still moves), the server sends his body `angles[0]` as exactly 0.0 (and
-`blending[1]` as 127, the middle). His real pitch comes back on the first
-snapshot after his speed reaches 0. So the camera goes level for the whole
+their body pitch into a view pitch by multiplying it by -3. While a player is
+prone and moving (gait `prone_forward`, or body sequence `get_down` while they
+still moves), the server sends their body `angles[0]` as exactly 0.0 (and
+`blending[1]` as 127, the middle). Their real pitch comes back on the first
+snapshot after their speed reaches 0. So the camera goes level for the whole
 crawl, the engine's interpolation sliding it there and back over
 `ex_interp` at each end. A standing or crouched player's 0.0 is left alone.
 
@@ -514,13 +514,13 @@ from the crawl in the survey below (125 frames in its kept demos). 89 are
 the first snapshots of a `get_down` from a standstill: the player's own
 view is off level there (median 3.54 degrees, p90 7.88), and the straight
 line below brings them to 0.21 (p90 0.93), so they count as sent as 0. 36
-have him lying still in a prone aim (`prone_idle`): his own view is level
+have them lying still in a prone aim (`prone_idle`): their own view is level
 there to within the game's own (median 0.03, p90 0.44), so they are left as
 sent. HLTV demos have long ones of those: player 10 in
 `wsod25_ply2_m1_h1_hltv` goes prone on the spot at 6:04:79 and lies still
-at 0 with his mouse untouched (yaw 182.263 on all 376 snapshots) until he
+at 0 with their mouse untouched (yaw 182.263 on all 376 snapshots) until they
 crawls at 6:17:22; filled in, the camera drifted about 1.9 degrees toward
-the crawl's end pitch while he lay there.
+the crawl's end pitch while they lay there.
 
 The yaw sways too, about ±3 degrees per crawl cycle, but that is DoD
 swaying the player's own `cl_viewangles`: POV shows the same sway, and the
@@ -533,21 +533,21 @@ units/s at most). Neither is a difference.
 `analysis/examples/prone_crawl_probe.rs` prints every frame's recorded view
 and every player entity's replicated fields. A POV demo's recorder's own
 entity rows carry the same body angles an HLTV demo gets, so one POV demo
-holds both the reference (his recorded view) and what an HLTV camera would
+holds both the reference (their recorded view) and what an HLTV camera would
 be built from, with no lining up of two demos. The rule, run over the
 probe's rows:
 
 - **Frames scored:** a recorded view at prone eye height (`view_ofs[2]`
   -6) whose newest own-entity snapshot is prone (the hook's `is_prone` on
-  the model's labels) with its body pitch exactly 0 and him moving (his
-  origin moved across the ground since his last snapshot, or gait
+  the model's labels) with its body pitch exactly 0 and them moving (their
+  origin moved across the ground since their last snapshot, or gait
   `prone_forward`). The frames of a player not moving at 0 are scored apart
   (above).
 - **Error:** the recorded view pitch against the camera pitch each way
   gives (-3 x the body pitch it fills in), taken at that newest snapshot's
   time, without the engine's interpolation.
 - **Demos kept:** only those whose own entity follows the recorded view
-  while he lies still (median under 0.5 degrees over prone frames at under
+  while they lie still (median under 0.5 degrees over prone frames at under
   1 unit/s with a real pitch): some POV demos' own rows are stale.
 
 81 POV demos tried (the WSOD25 group and player POVs of six dicE players
@@ -566,7 +566,7 @@ degrees:
 
 The hook's own way (the end only from up to 8 s ahead, the line kept for
 the run) gives the same numbers here: no surveyed run's end was out of
-reach. A crawling player still turns his view, and the straight line
+reach. A crawling player still turns their view, and the straight line
 follows a slow turn where the hold doesn't. Against the game, the line wins
 on the pooled median, p90 and p99 and in 32 of the 34 demos (median); the
 hold wins on the pooled median and p90 only, and loses at p99 and in 7
@@ -576,7 +576,7 @@ demos.
 
 The next real pitch is ahead of playback, so the look-ahead read of the
 `.dem` (#1154, above) keeps each player's resumes: the `svc_time` and pitch
-of every snapshot that ends a run sent as 0 in the small hull while his
+of every snapshot that ends a run sent as 0 in the small hull while their
 origin moves (it has no labels, so many of them are a crouched player's
 level crossings, which are never asked for; in `wsod25_grp2_h1_hltv` 164 of
 the 229 ends a probe dump counts, the reader's 225 less a few runs it
@@ -588,7 +588,7 @@ its own hull, body, gait and origin) gets a straight line from the last
 real pitch to the resume, by time, and the line stays for the run: when the
 resume only comes into view part way (a run over 8 s, the look-ahead
 landing mid-crawl, a lookup that misses once), or the end it had passed
-over 0.1 s ago with him still crawling (the lookup runs up to a snapshot
+over 0.1 s ago with them still crawling (the lookup runs up to a snapshot
 behind, so after a one-snapshot pause it can give the pause itself), the
 line starts there, from the pitch the camera showed, so it never jumps. An
 end not after the snapshot is never taken.
@@ -598,7 +598,7 @@ own clock: `CL_UpdatePositions` pushes an entry with the snapshot's
 `curstate.animtime`, not `msg_time` (0.007 s earlier at the median, up to
 0.041), and none when the animtime did not change (to 1 ms; 100 of 1,712
 logged snapshots). The fix finds the two entries either side of the time
-the engine draws him (the clock minus `ex_interp`) and shows the pitch part
+the engine draws them (the clock minus `ex_interp`) and shows the pitch part
 way between their filled-in ones. Where the two were sent with different
 pitches (a crawl's first or last snapshot), how far along is read off the
 engine's own drawn pitch; two sent alike hold a drawn pitch equal to what
@@ -633,16 +633,16 @@ player's `curstate.angles[PITCH]` by -3 (PRE `hw.dll+0x1207c`..`+0x1208b`,
 an x87 `fdiv` by -3.0; POST `+0x19feb0`..`+0x19fec9`, `divsd`), so a sent
 359.10 reads back from `curstate` as 0.30 and from the history as 359.10.
 The pitch is written into `+0xb54`
-for `client.dll`'s `V_CalcRefdef` and put back right after it, before his
+for `client.dll`'s `V_CalcRefdef` and put back right after it, before their
 body draws: nothing in `client.dll` is patched, and the body still lies as
 the server sent it.
 
 Without a resume (no look-ahead for this demo, or none yet) a zeroed
-snapshot holds the last real pitch; coming onto him mid-crawl (a switch of
+snapshot holds the last real pitch; coming onto them mid-crawl (a switch of
 player, a seek) it takes the resume's pitch, and with neither it is left as
 sent. A seek starts over: under `viewdemo` every `msg_time` runs on through
 one, so it is told by the demo player's clock moving against the game's
-(more than 0.25 s), by a frame more than 0.25 s from the last, or by his
+(more than 0.25 s), by a frame more than 0.25 s from the last, or by their
 drawn origin moving more than 64 units in a frame (the crouch ease's rule).
 A clock that goes back (a new load) starts over too; a switch of player
 starts over without counting as a seek. Under `playdemo` the demo player's
@@ -669,9 +669,9 @@ and the one put in its place.
 
 ## The death cam when the watched player dies (#709)
 
-Watching a player in first person from an HLTV demo, the camera stays in his
-eyes when he dies: the game rolls it 80° and drops it 8 units, and the clip
-shows the ground and his dropped weapon. His own recording shows something
+Watching a player in first person from an HLTV demo, the camera stays in their
+eyes when they die: the game rolls it 80° and drops it 8 units, and the clip
+shows the ground and their dropped weapon. Their own recording shows something
 else. `ds_spec_deathcam 1` gives the spectated view the same, for 2.4 s.
 A switch of its own rather than part of `ds_spec_match_pov`: a movie
 wants it, a shoutcast following the fight does not. The code
@@ -686,8 +686,8 @@ Measured from the recorded `ref_params` of two POV demos (`wsod25_grp2_h1_m00cat
   17 above the body's origin, along its own view direction, pulling back to at
   most 168 (shorter where a wall is close).
 - No roll, no gun (`viewmodel` 0 on every dead frame).
-- The angles turn smoothly from where he was looking toward the killer.
-- It lasts until the server respawns him or gives him an observer view of a
+- The angles turn smoothly from where they were looking toward the killer.
+- It lasts until the server respawns them or gives them an observer view of a
   teammate: 2.43 s on every death in one demo, 1.81 s in the other.
 
 ### Why the spectated view differs
@@ -714,26 +714,26 @@ for players, so the in-eye camera takes its own dead branch instead
 ### What the fix does
 
 After the game's `V_CalcRefdef` each frame, while the camera is in a dead
-player's eyes (`solid` 0, or his body playing a `die_*`/`dead_*` sequence,
+player's eyes (`solid` 0, or their body playing a `die_*`/`dead_*` sequence,
 since an HLTV demo can be late with `solid`):
 
 - On the first dead frame, `v_resetCamera` is set so the pull-back starts at
-  64, and `v_lastAngles` is put back to his last living view angles (the
+  64, and `v_lastAngles` is put back to their last living view angles (the
   frame's own `V_CalcNormalRefdef` has just stored the rolled dead-eye angles
   there).
 - `V_GetDeathCam(body, killer, angles, origin)` is called once per frame time
   (the picture-in-picture inset calls `V_CalcRefdef` twice a frame and reuses
   the result), the view is overwritten with its answer, and `v_resetCamera`
   cleared as `V_GetChasePos` does. The killer is the last `DeathMsg` naming
-  him as the victim; the world or himself means NULL, the game's look-down
+  them as the victim; the world or themselves means NULL, the game's look-down
   case. `deathmsg`'s handler stays installed while the switch is on for that.
 - The viewmodel is moved 4096 units below the camera for the frame.
 - After 2.4 s (what the measured recordings held it for, see below; the
-  pull-back itself takes 1.1 s) nothing is touched until he respawns: the view is the
-  game's own for the dead player, from his eyes, as without the switch. With
+  pull-back itself takes 1.1 s) nothing is touched until they respawn: the view is the
+  game's own for the dead player, from their eyes, as without the switch. With
   `ds_spec_lock 1` a long reinforcement wait is spent there, not
   circling the body. A seek back across the death ends it too.
-- Once he is solid again nothing is touched: the game's in-eye view is his.
+- Once they are solid again nothing is touched: the game's in-eye view is theirs.
 
 No code is written. `V_GetDeathCam` is found by its first 30 bytes, and the
 two globals come from its own `mov eax, [v_resetCamera]` and the `push
@@ -751,9 +751,9 @@ v_lastAngles` before its `V_SmoothInterpolateAngles` call, checked against the
   server rule then, not the client's 4 s spectator switch (which is
   `CHudDoDCommon::Draw`'s, first section); why the two players differ is not
   explained. After it the recording shows a respawn or an observer view of a
-  teammate; this one shows his dead eyes.
+  teammate; this one shows their dead eyes.
 - Switching the camera to a player who is already dead starts a death cam
-  from 64 behind his body.
+  from 64 behind their body.
 - POV-only effects are not reproduced: the red screen of a head hit (#606)
   and the "killed by" centre text have no HLTV messages.
 
@@ -804,7 +804,7 @@ Checked on PRE and POST (2026-10-22): `wsod25-po_r4_up_ko_f-soul_under_harr_h2`
 (`dod_harrington`) from first person into locked chase, two target switches
 and free chase, and `ktps9qf-dice_clinic_m1_armory_h1_hltv` (PRE) and
 `hltv-2508021304-dod_solitude_b2` (POST) through free roaming into both chase
-modes: the watched player and the players near him draw in every chase shot
+modes: the watched player and the players near them draw in every chase shot
 but one, a target switch on `dod_solitude` after which the spectator bar named
 no player either.
 
@@ -813,7 +813,7 @@ no player either.
 ## The in-eye view stuck level after a POV demo (#1958)
 
 Watching a player in first person from an HLTV demo, the camera turned left
-and right but never up or down, while his gun still tilted. It came and went
+and right but never up or down, while their gun still tilted. It came and went
 with no pattern anyone saw, because the cause is the demo played before it.
 `ds_spec_fix_stuck_pitch` (on by default) keeps it out. The code is
 `goldsrc-hooks/src/spectator_stuck_pitch.rs`.
@@ -822,12 +822,12 @@ with no pattern anyone saw, because the cause is the demo played before it.
 
 `g_iUser3` (`client+0xe88dc`) has three meanings: a living player's stance (1
 prone, 2 prone with the bipod down, 3 a deployed mortar), a dead player's
-killer for about 2 s (the death cam turns to him), and the auto-director's
+killer for about 2 s (the death cam turns to them), and the auto-director's
 second target in an HLTV view. Three places write it:
 
 | writer | when |
 | --- | --- |
-| `HUD_ProcessPlayerState` `+0x311bc` | every packet that carries the local player: POV demos and live play. An HLTV demo's local player is the proxy, which is never sent. In a POV demo under `dem_forcehltv 1` a player can hold that slot; his packets write 0, since the client data is empty there |
+| `HUD_ProcessPlayerState` `+0x311bc` | every packet that carries the local player: POV demos and live play. An HLTV demo's local player is the proxy, which is never sent. In a POV demo under `dem_forcehltv 1` a player can hold that slot; their packets write 0, since the client data is empty there |
 | `CHudSpectator::DirectorMessage` `+0x3810c` | a director EVENT, with `spec_autodirector` on |
 | `CHudSpectator::SetModes` `+0x38947` | a mode change with no target yet, from the last EVENT's pair |
 
@@ -864,7 +864,7 @@ factor is huge:
 | --- | --- |
 | `IsInMortarDeploy` `+0x22bf9`, from `V_CalcNormalRefdef` `+0x4ffc1` | **3: the in-eye view is level** |
 | the same from `V_CalcNormalRefdef` `+0x4f8b6` and `StudioDrawModel` `+0x49f50` | 3: the viewmodel's `curstate` angles; the second only with the mortar in hand |
-| `IsInMGDeploy` `+0x22ba0`, from the fire events of the MG42, MG34, .30 cal, FG42, Bren and BAR | **2: the watched player's gun plays its deployed firing animations**, whatever he is doing |
+| `IsInMGDeploy` `+0x22ba0`, from the fire events of the MG42, MG34, .30 cal, FG42, Bren and BAR | **2: the watched player's gun plays its deployed firing animations**, whatever they are doing |
 | `IsProne` `+0x22bc0`, and `IsInMGDeploy` again, from `GetWeaponRecoilAmount` | nothing: only `CL_AdjustAngles` uses the recoil, and not while spectating |
 | `GetViewAngles` `+0x4ce97`, which turns DoD's own particles to the camera | **any value above 0: they face where a death cam from the watched player to that entity would look**, and the death cam's remembered angles and distance move with each particle |
 | `V_GetChasePos` `+0x50b96` | any value, with `spec_autodirector` on: a chase camera frames that entity beside the watched player. This is the director's own use |
