@@ -270,7 +270,7 @@ window.addEventListener("DOMContentLoaded", () => {
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
       const parts = liveParts();
-      const previewDemo = previewPartOf(parts) || currentDemo;
+      let previewDemo = previewPartOf(parts) || currentDemo;
       if (parts.length > 1) {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
@@ -279,13 +279,16 @@ window.addEventListener("DOMContentLoaded", () => {
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
       const present = await currentEnsureDemoFiles([previewDemo]);
+      // A demo cut off before its end plays up to the cut; Repair first
+      // swaps its repaired copy into the queue, which is previewed instead
+      // (#1983). Still disabled while it repairs.
+      const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
       updatePreviewButtonStates();
-      if (!present) return;
+      if (!cut.go) return;
+      if (cut.repaired.get(previewDemo.path)) lastPreviewDemo = previewDemo = cut.repaired.get(previewDemo.path);
       const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;
-      // A demo cut off before its end plays none of it unless repaired (#1983).
-      if (!(await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }))) return;
       // A map missing a WAD file stops the game as it loads (#1592).
       if (!(await confirmMissingWads([previewDemo.path], hlPath))) return;
       // A game started with other launch settings is never sent the preview

@@ -242,7 +242,7 @@ mod damaged {
     }
 
     /// Cut right after a whole frame, every frame reads, but the directory is
-    /// gone with the end of the file, and the game plays none of it (#1983):
+    /// gone with the end of the file, so `playdemo` refuses it (#1983):
     /// damaged all the same, at the end, with nothing unread.
     #[test]
     fn a_file_cut_on_a_frame_edge_is_damaged_at_its_end() {
@@ -360,7 +360,7 @@ mod damaged {
     }
 
     #[test]
-    fn a_cut_off_files_summary_says_the_game_cant_play_it() {
+    fn a_cut_off_files_summary_says_it_plays_up_to_the_cut_and_playdemo_refuses_it() {
         let bytes = fixture();
         let damage = Analysis::try_from_bytes(&bytes[..bytes.len() / 2])
             .unwrap()
@@ -374,7 +374,7 @@ mod damaged {
         };
         assert_eq!(
             cut.summary(),
-            "Damaged demo: cut off at 6:50 and its directory is missing, so the game can't play it."
+            "Damaged demo: cut off at 6:50 and its directory is missing: it plays up to there, but the console's playdemo refuses it until it is repaired."
         );
     }
 

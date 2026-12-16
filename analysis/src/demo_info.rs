@@ -68,7 +68,7 @@ pub struct DemoInfo {
 }
 
 /// [`DemoDamage::cut_off`]'s reason.
-const CUT_OFF_REASON: &str = "the file was cut off before its end and its directory is missing, so the game plays none of it";
+const CUT_OFF_REASON: &str = "the file was cut off before its end and its directory is missing: viewdemo plays it up to the cut, the console's playdemo refuses it until it is repaired";
 
 /// Whether the tolerant parse's `reason` for stopping is the file's end
 /// coming partway through a frame (`dem-patch`'s words), not a gap before it.
@@ -126,8 +126,9 @@ impl DemoDamage {
     }
 
     /// This damage, for a file that has also lost its directory (#1983): a
-    /// file cut off partway through a frame. Its reason says the game plays
-    /// none of it, not only where the frames stop reading.
+    /// file cut off partway through a frame. Its reason says the directory
+    /// is gone (`playdemo` refuses the file), not only where the frames stop
+    /// reading.
     pub(crate) fn of_a_cut_off_file(self) -> Self {
         Self {
             reason: CUT_OFF_REASON.to_string(),
@@ -136,7 +137,7 @@ impl DemoDamage {
     }
 
     /// Whether the file was cut off before its end and lost its directory
-    /// (#1983), so the game plays none of it.
+    /// (#1983): `viewdemo` plays it up to the cut, `playdemo` refuses it.
     pub fn is_cut_off(&self) -> bool {
         self.reason == CUT_OFF_REASON
     }
@@ -148,12 +149,13 @@ impl DemoDamage {
 
     /// One line for a person: "Damaged demo: read up to 2:05, the rest
     /// (14.2 MB) does not parse.", or for a file cut off before its end
-    /// "Damaged demo: cut off at 2:05 and its directory is missing, so the
-    /// game can't play it."
+    /// "Damaged demo: cut off at 2:05 and its directory is missing: it plays
+    /// up to there, but the console's playdemo refuses it until it is
+    /// repaired."
     pub fn summary(&self) -> String {
         if self.is_cut_off() {
             return format!(
-                "Damaged demo: cut off at {} and its directory is missing, so the game can't play it.",
+                "Damaged demo: cut off at {} and its directory is missing: it plays up to there, but the console's playdemo refuses it until it is repaired.",
                 integrity::clock(self.read_up_to_secs)
             );
         }

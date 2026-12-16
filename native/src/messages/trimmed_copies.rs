@@ -32,11 +32,13 @@ pub fn damaged_demo_plays(
 }
 
 /// A demo cut off before its end that a batch was started with anyway
-/// (#1983): it has no directory, so the game plays none of it.
-pub fn cut_off_demo_plays_nothing(demo: impl Display) -> String {
+/// (#1983): it has no directory, which the batch's `viewdemo` plays without,
+/// up to the cut; only the console's `playdemo` refuses it.
+pub fn cut_off_demo_plays_to_cut(demo: impl Display, read_up_to: impl Display) -> String {
     format!(
-        "⚠️ **Cut-off demo** — `{demo}` was cut off before its end and has no directory, so the game plays none of it: \
-         its clips will have no frames. Repair it first, or copy it again from where it came from if Repair can't."
+        "⚠️ **Cut-off demo** — `{demo}` was cut off before its end ({read_up_to}) and has no directory. \
+         The batch plays it up to the cut; a clip past it has nothing to capture. \
+         The console's playdemo refuses it until it is repaired."
     )
 }
 
@@ -67,10 +69,11 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_off_demos_line_says_the_game_plays_none_of_it() {
-        let line = cut_off_demo_plays_nothing("a.dem");
-        assert!(line.contains("`a.dem` was cut off before its end"));
-        assert!(line.contains("the game plays none of it"));
-        assert!(!line.contains("plays as it is"));
+    fn a_cut_off_demos_line_says_it_plays_up_to_the_cut() {
+        let line = cut_off_demo_plays_to_cut("a.dem", "read up to 6:50");
+        assert!(line.contains("`a.dem` was cut off before its end (read up to 6:50)"));
+        assert!(line.contains("plays it up to the cut"));
+        assert!(line.contains("playdemo refuses it"));
+        assert!(!line.contains("none of it"));
     }
 }

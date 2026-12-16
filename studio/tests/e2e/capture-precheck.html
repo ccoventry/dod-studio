@@ -39,7 +39,18 @@
   <script type="module">
     import { initCaptureUI } from '/src/capture_pane.js';
     import { initThemedConfirm } from '/src/themed_confirm.js';
+    import { setCutOffRepair } from '/src/cut_off_demos.js';
     initThemedConfirm(); // the asks before a batch (#1983's cut-off demos)
+    // Repair first (#1983): records the demo and swaps a repaired copy into
+    // the queue; window.__holdRepair holds it until window.__repairDone().
+    window.__repairs = [];
+    setCutOffRepair(async (demo) => {
+      window.__repairs.push(demo.path);
+      if (window.__holdRepair) await new Promise((resolve) => { window.__repairDone = resolve; });
+      const copy = { ...demo, path: demo.path.replace('.dem', '_repaired.dem') };
+      window.__state = { ...window.__state, currentScannedDemos: [copy] };
+      return copy;
+    });
 
     window.__state = {
       scanPaths: [],
@@ -47,8 +58,9 @@
       currentScannedDemos: [{ path: 'C:\\demos\\anzio.dem', streaks: [{ selected: true, start_index: 0, end_index: 0, kills: [], viewdemo_times: [10] }] }],
     };
     window.__demosCalls = 0;
+    window.__stateReads = 0;
     initCaptureUI(
-      () => window.__state,
+      () => { window.__stateReads += 1; return window.__state; },
       () => {},
       () => {},
       () => null,

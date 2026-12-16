@@ -486,8 +486,8 @@ impl Analysis {
         process_event(&mut state, &AnalyzerEvent::Finalization);
 
         let mut info = DemoInfo::from(&demo);
-        // A file cut off before its end has lost its directory, so the game
-        // plays none of it (#1983). Cut partway through a frame, its damage
+        // A file cut off before its end has lost its directory: `viewdemo`
+        // plays it up to the cut, `playdemo` refuses it (#1983). Cut partway through a frame, its damage
         // says so (a gap before the cut keeps its own reason); cut right
         // after a whole frame, it reads to its end and is damaged where its
         // frames stop all the same.

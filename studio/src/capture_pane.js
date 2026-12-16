@@ -1209,7 +1209,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     // A check that stops the batch calls precheck.stop() with the reason its
     // toast gives; one that passes everything hands over to the batch.
     const runChecksAndStart = async () => {
-      const state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
+      let state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
       // Shows `text` as a toast and on the line, and brings Start back.
       const stopWith = (text) => {
         showToast(text, 'error');
@@ -1291,7 +1291,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // data captures a frozen view (#920).
       const picked = (state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true));
       if (!(await confirmNoCameraData(picked))) return;
-      if (!(await confirmCutOffDemos(pickedPaths, { demos: picked }))) return; // no directory: the game plays none of it (#1983)
+      // Cut off before its end: plays up to the cut; Repair first swaps the repaired copies into the queue, which is read again (#1983).
+      const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair: (done, total) => precheck.step('repair', done, total) });
+      if (!cut.go) return;
+      if (cut.repaired.size > 0 && getState) state = getState();
 
       precheck.step('paths');
       const activePayload = buildCapturePayload(state);

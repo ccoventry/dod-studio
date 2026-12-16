@@ -22,6 +22,7 @@ import { initSplitPane } from './split_pane.js';
 import { createRepairPane } from './repair_pane.js';
 import { createP47ConvertPane } from './p47_convert_pane.js';
 import { createQueueRepair } from './queue_repair.js';
+import { setCutOffRepair } from './cut_off_demos.js';
 import { initCombineClips } from './combine_clips.js';
 import { initDemoRenamePane } from './demo_rename_ui.js';
 import { initThemedConfirm } from './themed_confirm.js';
@@ -327,6 +328,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
   };
   setRepairDemoHandlers(repairHandlers);
+  setCutOffRepair((demo) => repairQueuedDemo(demo)); // Repair first, before a batch or a preview (#1983)
   setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected() })); // Highlight Details' warning (#1668)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.

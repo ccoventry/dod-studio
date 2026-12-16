@@ -255,6 +255,8 @@ export const CAPTURE_STRINGS = {
     DEMOS: 'Checking the picked demos are where they were…',
     demosCounted: (done, total) => `Checking the picked demos are where they were (${done} of ${total})…`,
     MAPS: 'Checking the maps and demos for known problems…',
+    // Repair first, before the batch, on demos cut off before their end (#1983).
+    repairing: (done, total) => `Repairing the demos cut off before their end (${done} of ${total})…`,
     PATHS: 'Checking the game and HLAE paths…',
     GAME: 'Checking whether the game is already open…',
     STEAM: 'Checking Steam…',

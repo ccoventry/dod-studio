@@ -50,7 +50,7 @@ export function repairProgressBar() {
 /**
  * The Damaged Demos tab's "Breaks at" cell for a demo's first hole: `{ text,
  * title }`. A file cut off before its end (`no_directory`, #1983) says so,
- * since the game plays none of it, not just the part after the break.
+ * since the console's playdemo refuses it until it is repaired.
  * `size(bytes)` words the bytes left unread.
  */
 export function breaksAtCell(hole, size) {

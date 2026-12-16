@@ -367,7 +367,8 @@ pub struct FirstHole {
     /// From there to the end of the frames.
     pub bytes_unread: u64,
     /// The file has no directory ([`lost_directory`]): it was cut off before
-    /// its end, and the game plays none of it unless it is repaired (#1983).
+    /// its end: `viewdemo` plays it up to the cut, and the console's
+    /// `playdemo` refuses it until it is repaired (#1983).
     pub no_directory: bool,
 }
 

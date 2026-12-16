@@ -26,8 +26,8 @@ export const sizeText = mbOrKbText;
 /** The notice for a damaged demo's report, or null for one that read to the
  *  end (and for an older cache entry, which has no `damage`). A file cut off
  *  before its end (#1983: `cutOff`, the repair check's answer, or nothing
- *  left unread, which only such a file has) gets its own notice: the game
- *  plays none of it, not just the part after the damage. */
+ *  left unread, which only such a file has) gets its own notice: it has
+ *  lost its directory, which the console's playdemo needs. */
 export function damageNotice(report, { cutOff = false } = {}) {
   const damage = report?.demo_info?.damage;
   if (!damage) return null;

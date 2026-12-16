@@ -164,7 +164,8 @@ pub fn is_repairable(bytes: &[u8]) -> bool {
 
 /// Whether the demo at `path` has lost its directory
 /// ([`analysis::repair::lost_directory`]): a file cut off before its end,
-/// which the game plays none of unless it is repaired (#1983). Reads the
+/// which the console's `playdemo` refuses until it is repaired, while
+/// `viewdemo` plays it up to the cut (#1983). Reads the
 /// header and the directory only, a few hundred bytes, so a batch can ask it
 /// of every demo it plays.
 ///

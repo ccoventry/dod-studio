@@ -143,8 +143,10 @@ pub struct RepairCheck {
     /// damaged before its level change has more maps here, and its repair has
     /// more than one to split.
     pub maps: Vec<String>,
-    /// The file has no directory: it was cut off before its end, and the game
-    /// plays none of it unless it is repaired (#1983). Offered Repair then, which can still fail.
+    /// The file has no directory: it was cut off before its end, so the
+    /// console's `playdemo` refuses it until it is repaired, while `viewdemo`
+    /// plays it up to the cut (#1983). Offered Repair then, which can still
+    /// fail.
     pub no_directory: bool,
 }
 
@@ -266,8 +268,9 @@ pub async fn demo_repairable(path: String) -> Result<RepairCheck, String> {
 }
 
 /// Of `paths`, the demos cut off before their end: their directory doesn't
-/// read, so the game plays none of them unless they are repaired (#1983).
-/// Asked before a batch, a preview or a review. Reads each file's header and
+/// read, so the console's `playdemo` refuses them until they are repaired,
+/// while `viewdemo` plays each up to its cut (#1983). Asked before a batch
+/// and a preview, which offer to repair them first. Reads each file's header and
 /// directory only, off the main thread; logs how many it found, and each
 /// demo it could not read.
 #[tauri::command]

@@ -1105,6 +1105,21 @@ the file's frames, which stops on the same frame). `goldsrc-hooks/src/demo_damag
 hooks both functions (`Host_EndGame` PRE `+0x55ea0` / Anniversary `+0x1d26e0`,
 `Host_Error` `+0x55f60` / `+0x1d27c0`).
 
+*Measured in the stock game, PRE and POST (2026-12-16, #1983):* `hl.exe -game
+dod` with no HLAE, no hook and no Studio, on a real POV recording cut at two
+thirds (no directory, its header's directory offset past the end) and on its
+repaired copy. `viewdemo` plays the cut file to its last whole frame on both
+builds: the console says `WARNING! Demo had bogus number of directory
+entries!` and `Demo file completely loaded.`, and the kill feed shows 218
+kills, the last one the same as the repaired copy's last. `playdemo` refuses
+the cut file on both (`Error: Corrupt demo file.`) and plays the repaired copy
+to its end (218 kills, same last kill). The game's own Load Demo window (a
+bare `viewdemo`, then the demo bar's Load) runs `viewdemo`: `GameUI.dll` holds
+`viewdemo %s` and no `playdemo` string in either install, so it plays a cut
+file too. So a demo cut off before its end plays up to the cut wherever
+`viewdemo` reads it (Studio's capture, preview and review, both Load Demo
+lists); only the console's `playdemo` needs it repaired.
+
 ### 14.3 The clock: `playdemo`'s speed, `host_framerate` and `timedemo`
 
 The reader's clock is **`realtime × replayspeed`**, measured from the last

@@ -18,9 +18,10 @@ export function damagedParts(parts) {
 
 /** Whether the warning's after-roll note tells the user to repair first, for
  *  what the Repair buttons offer (queue_repair_hint.js's `onOffer`): a repair
- *  offered for a gap, or for a file cut off before its end (#1983). Pure. */
+ *  offered for a gap, which brings back what comes after it. Not for a file
+ *  cut off before its end (#1983): its repair ends at the same cut. Pure. */
 export function tellsToRepairFirst(offer) {
-  return offer === 'offered' || offer === 'cut_off';
+  return offer === 'offered';
 }
 
 /** Seconds a highlight's capture runs past its last kill: Stop Trail (the

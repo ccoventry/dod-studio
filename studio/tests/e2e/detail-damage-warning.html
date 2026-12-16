@@ -43,7 +43,7 @@
       half1: { name: 'half1.dem', path: 'C:/demos/half1.dem', is_pov: true, damage: null, signon_maps: ['dod_anzio'], streaks: [streak(30)] },
       half2: { name: 'half2.dem', path: 'C:/demos/half2.dem', is_pov: true, damage: damage(125), signon_maps: ['dod_anzio'], streaks: [streak(40)] },
       multi: { name: 'multi.dem', path: 'C:/demos/multi.dem', is_pov: true, damage: damage(200), signon_maps: ['dod_anzio', 'dod_kalt'], streaks: [] },
-      // Cut off before its end (#1983): no directory, so the game plays none of it.
+      // Cut off before its end (#1983): no directory, so playdemo refuses it.
       cut: { name: 'cut.dem', path: 'C:/demos/cut.dem', is_pov: true, damage: damage(410.2), signon_maps: ['dod_anzio'], streaks: [streak(60)] },
     };
     window.__demos = demos;

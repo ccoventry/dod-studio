@@ -1,7 +1,7 @@
 // queue_repair.js
 // Repairing a Master Demo Queue demo damaged partway (#15). One with a gap
 // plays, and its scan covers it, up to that gap; one cut off before its end
-// has lost its directory and plays none of it (#1983). Its row's buttons
+// has lost its directory, which the console's playdemo needs (#1983). Its row's buttons
 // (queue_repair_hint.js) run these. Repair saves <name>_repaired.dem next to it
 // (demo_repair_manager.rs), swaps the repaired demo into the queue in its
 // place, scans it, and carries the highlights' work over by their kills, as a
@@ -67,7 +67,8 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
   }
 
   // The original file is kept; its row goes, and its highlights' work moves
-  // to the repaired demo. Resolves whether it was repaired.
+  // to the repaired demo. Resolves to the repaired demo's queue entry (true
+  // when its scan did not add it), or false when it was not repaired.
   async function repairQueuedDemo(demo, { update } = {}) {
     const name = fileNameOf(demo.path);
     const line = R.queueHead(name);
@@ -112,7 +113,7 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
       progress.end(job, R.queueDoneLine(elapsed));
       logFrontendEvent(R.queueEndLog(name, elapsed));
     }
-    return true;
+    return getDemos().find((d) => samePath(d.path, result.written)) || true;
   }
 
   // Repair & Split for a demo both damaged and multi-map: the repair, then a

@@ -13,7 +13,7 @@
 //! would read it (a directory offset inside the file, an entry count the game
 //! takes, 1 to 1024, and the whole table inside the file) and, past what the
 //! hook checks, every entry's frames lie inside the file: an entry the game
-//! seeks past the end of plays nothing either. Only the header and the
+//! would seek past the end of is as good as none. Only the header and the
 //! directory are read, so a caller with a file reads a few hundred bytes, not
 //! the demo. A file without a demo's header is not a demo, and has lost
 //! nothing.

@@ -8,10 +8,11 @@
 //! read each time it is about to play. The engine may get further than our
 //! reader does, where nothing was counted.
 //!
-//! A file cut off before its end has lost its directory, and the game plays
-//! none of it (#1983). Studio asks before a batch starts on one; when the
-//! user goes ahead anyway, it is passed on as it is and the activity log says
-//! the game plays none of it, never that it plays up to its damage.
+//! A file cut off before its end has lost its directory (#1983): the batch's
+//! `viewdemo` plays it up to the cut, and only the console's `playdemo`
+//! refuses it. Studio offers to repair it before a batch starts; when the
+//! user starts anyway, it is passed on as it is and the activity log says it
+//! plays up to the cut and has no directory.
 //!
 //! A demo still being copied reads as damaged too, and is whole by the time
 //! the game opens it, so a file that changed or that another program has open
@@ -53,9 +54,9 @@ pub fn check_playable_part(
 /// The activity-log line for the demo in `bytes`, read tolerantly as `info`,
 /// that the batch passes on as it is, or why it is refused (`strict`, the
 /// strict read's error, when there is nothing to judge). A file cut off
-/// before its end that passes is logged as one the game plays none of
-/// (#1983): the user chose to start the batch with it, and refusing it here
-/// would end the whole batch.
+/// before its end that passes is logged as one that plays up to the cut
+/// (#1983): `viewdemo` plays it without its directory; only `playdemo`
+/// refuses it.
 fn passed_line(
     name: &str,
     info: &analysis::DemoInfo,
@@ -65,7 +66,7 @@ fn passed_line(
 ) -> Result<String, TrimError> {
     let (read_up_to, count) = judge(info, bytes, limit).unwrap_or(Err(strict))?;
     Ok(if analysis::repair::lost_directory(bytes) {
-        messages::cut_off_demo_plays_nothing(name)
+        messages::cut_off_demo_plays_to_cut(name, read_up_to)
     } else {
         messages::damaged_demo_plays(name, read_up_to, count, limit)
     })
@@ -107,8 +108,8 @@ mod tests {
         assert_eq!(judge(&read(&whole), &whole, 256), None);
     }
 
-    /// Cut off at half (#1983): the game plays none of it, so the line the
-    /// batch logs never says it plays as it is.
+    /// Cut off at half (#1983): the line the batch logs says it plays up to
+    /// the cut, not that it plays as it is.
     #[test]
     fn a_cut_off_demo_is_not_said_to_play() {
         let whole = crate::test_support::ci_fixture();
@@ -121,7 +122,13 @@ mod tests {
             TrimError::Unreadable("strict".into()),
         )
         .expect("passed on as the user chose");
-        assert_eq!(line, messages::cut_off_demo_plays_nothing("cut.dem"));
+        assert_eq!(
+            line,
+            messages::cut_off_demo_plays_to_cut(
+                "cut.dem",
+                read(cut).damage.unwrap().read_up_to_text()
+            )
+        );
         assert!(!line.contains("plays as it is"), "{line}");
     }
 }

@@ -5,14 +5,13 @@ import { STRINGS } from './strings.js';
 const damage = (secs) => ({ read_up_to_secs: secs });
 
 describe('tellsToRepairFirst', () => {
-  it('tells to repair first when Repair is offered, for a gap or a cut-off file (#1983)', () => {
+  it('tells to repair first only for a gap, whose repair brings back what follows it, not for a cut-off file (#1983)', () => {
     expect(tellsToRepairFirst('offered')).toBe(true);
-    expect(tellsToRepairFirst('cut_off')).toBe(true);
-    for (const offer of ['cannot', 'split', 'running', 'none']) expect(tellsToRepairFirst(offer)).toBe(false);
+    for (const offer of ['cut_off', 'cannot', 'split', 'running', 'none']) expect(tellsToRepairFirst(offer)).toBe(false);
   });
 
-  it("words a cut-off file's damage line as one the game can't play", () => {
-    expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory, so the game can't play any of it unless it is repaired. If Repair can't, only a whole copy of the demo will play.");
+  it("words a cut-off file's damage line as one that plays up to the cut, which playdemo refuses (#1983)", () => {
+    expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory: it plays up to there in Studio and in the game's Load Demo window, but the console's playdemo refuses it until it is repaired.");
   });
 });
 // A highlight whose last kill is at `end` on the playback clock.

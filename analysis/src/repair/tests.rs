@@ -407,7 +407,7 @@ fn cut_fixture(extra: usize) -> (Vec<u8>, usize) {
 
 /// A file cut off with 64 bytes or fewer after its last whole frame
 /// (`END_SLACK_BYTES`), or right on a frame's edge: its frames walk to the
-/// end, but it has no directory, so the game plays none of it. It is a hole
+/// end, but it has no directory, so `playdemo` refuses it. It is a hole
 /// all the same, and the repair writes a directory after the last whole frame
 /// that every frame before the cut is played from.
 #[test]
@@ -458,25 +458,31 @@ fn a_demo_cut_off_well_into_a_frame_says_it_has_no_directory() {
     assert!(!gap.no_directory, "{gap:?}");
 }
 
-/// An HLTV proxy stamps its first frames a little below zero. Cut off, such a
-/// demo is a hole with no directory all the same, so it is offered Repair;
-/// the repair can't read its start today (#2058) and fails with an error,
-/// writing nothing, which is why the texts that offer Repair never promise
-/// it works. #2058's fix turns this into a repair.
+/// An HLTV proxy stamps its first frames a little below zero. Cut off right
+/// on a frame's edge, such a demo is a hole with no directory all the same,
+/// and since #2058 its start reads, so it repairs to its last whole frame
+/// (`a_cut_off_demo_whose_first_frames_are_stamped_below_zero_repairs` covers
+/// a cut part-way into a frame).
 #[test]
-fn a_cut_off_demo_whose_first_frames_have_a_negative_time_fails_to_repair_and_writes_nothing() {
+fn a_demo_stamped_below_zero_and_cut_on_a_frame_edge_repairs() {
     let (mut cut, _) = cut_fixture(0);
-    cut[545..549].copy_from_slice(&(-0.0128f32).to_le_bytes());
+    cut[frame_walk::DEMO_HEADER_SIZE + 1..frame_walk::DEMO_HEADER_SIZE + 5]
+        .copy_from_slice(&(-0.0128f32).to_le_bytes());
     let hole = find_first_hole(&cut).expect("a hole");
     assert!(hole.no_directory, "{hole:?}");
-    assert_eq!(repair(&cut), Err(RepairError::NoSignon));
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(!lost_directory(&bytes));
+    assert_eq!(find_first_hole(&bytes), None);
 }
 
 /// Every demo in `DOD_ANALYSIS_DEMOS` (or the PRE install's `dod` folder)
 /// with only its directory taken away, as a copy cut off right at the end
 /// leaves it: each is a hole with no directory, and a repair either writes a
 /// demo whose directory reads or fails with an error, never a demo that
-/// still can't play. Prints how many repaired; the failures are #2058 and
+/// still has no directory. Prints how many repaired; the failures are
 /// #2008's.
 #[test]
 #[ignore = "needs a folder of demos (DOD_ANALYSIS_DEMOS or the PRE install)"]

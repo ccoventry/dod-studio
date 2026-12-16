@@ -20,9 +20,9 @@ describe('damageNotice', () => {
     );
   });
 
-  it('says a file cut off before its end plays none of it, from the check or from nothing left unread (#1983)', () => {
+  it('says a file cut off before its end plays up to the cut and playdemo refuses it, from the check or from nothing left unread (#1983)', () => {
     const damage = { read_up_to_secs: 410.2, bytes_unread: 20, reason: 'the file ends partway through a frame' };
-    const expected = "Damaged demo: cut off at 6:50, before its end, and its directory is missing, so the game can't play any of it unless it is repaired. Everything here stops at 6:50.";
+    const expected = "Damaged demo: cut off at 6:50, before its end, and its directory is missing: it plays up to there, but the console's playdemo refuses it until it is repaired. Everything here stops at 6:50.";
     expect(damageNotice({ demo_info: { damage } }, { cutOff: true })).toBe(expected);
     expect(damageNotice({ demo_info: { damage: { ...damage, bytes_unread: 0 } } })).toBe(expected);
     expect(damageNotice({ demo_info: { damage } })).not.toContain('cut off at');

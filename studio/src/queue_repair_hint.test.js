@@ -30,7 +30,7 @@ function hint(path, cutOff) {
 }
 
 describe('damagedRepairHint', () => {
-  it("titles a cut-off demo's Repair as one the game can't play, and tells the text around it (#1983)", () => {
+  it("titles a cut-off demo's Repair as one that plays up to the cut, which playdemo refuses, and tells the text around it (#1983)", () => {
     const { el, offers } = hint('C:/demos/cut.dem', true);
     expect(el.hidden).toBe(false);
     expect(el.children[0].title).toBe(R.queueButtonTitleCutOff('6:50'));

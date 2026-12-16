@@ -9,9 +9,10 @@
 // at the damage too); only its reason follows the answer. A file cut off
 // before its end has lost its directory and is offered Repair whatever is
 // left over after its last whole frame; the answer says so (`no_directory`,
-// #1983), since the game plays none of such a file, not just the part after
-// the damage. Offered is not promised: the repair can still fail (#2058,
-// #2008), so no text says it will work.
+// #1983), since the console's playdemo refuses such a file until it is
+// repaired, though viewdemo plays it up to the cut. Offered is not
+// promised: the repair can still fail (#2008, #2059), so no text says it
+// will work.
 //
 // The same read lists every map the demo recorded, by the byte scan the
 // Demo Auditor's Damaged Demos tab uses: the analyzer's own list stops at the
@@ -119,8 +120,8 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
       cutOff: repairable !== false && inner.last(path)?.cutOff === true,
     }),
     lastMaps: (path) => inner.last(path)?.maps ?? null,
-    // Cut off before its end, with no directory (#1983): the game plays
-    // none of it unless it is repaired. False while unknown.
+    // Cut off before its end, with no directory (#1983): the console's
+    // playdemo refuses it until it is repaired. False while unknown.
     lastCutOff: (path) => inner.last(path)?.cutOff === true,
     checkMaps: (path, own = []) => inner.check(path).then((answer) => {
       const maps = answer?.maps ?? null;

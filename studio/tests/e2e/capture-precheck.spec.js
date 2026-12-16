@@ -66,22 +66,52 @@ test('a question answered no says it was not started', async ({ page }) => {
   await expect(page.locator('#start-capture-btn')).toBeEnabled();
 });
 
-// #1983: a demo cut off before its end has no directory, and the game plays
-// none of it. The harness's demo has no `damage` (as one scanned before
-// #1983 and cut right on a frame edge), so the ask names Damaged Demos only.
-test('a demo cut off before its end asks before the batch, and Cancel stops it', async ({ page }) => {
+// #1983: a demo cut off before its end has no directory. It plays up to the
+// cut, so Start offers Repair first or Start anyway, and Cancel stops.
+async function askAboutCutOff(page) {
   await loadHarness(page);
   await page.evaluate(() => { window.__mockInvokeHandlers.demos_without_directory = ({ paths }) => paths; });
   await page.click('#start-capture-btn');
   await page.waitForFunction(() => window.__demosCalls === 1);
   await page.evaluate(() => window.__demosDone(true));
   await expect(page.locator('#themed-confirm-title')).toHaveText('1 demo was cut off before its end');
+  await expect(page.locator('#themed-confirm-message')).toContainText('It plays up to the cut');
   await expect(page.locator('#themed-confirm-details')).toContainText('anzio.dem');
-  await expect(page.locator('#themed-confirm-details')).toContainText('Damaged Demos in the Demo Auditor');
-  await expect(page.locator('#themed-confirm-ok-btn')).toHaveText('Start anyway');
+  await expect(page.locator('#themed-confirm-choices button')).toHaveText(['Repair first', 'Start anyway']);
+}
+const pathsChecked = (page) => page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'validate_paths'));
+
+test('a demo cut off before its end: Cancel stops the batch', async ({ page }) => {
+  await askAboutCutOff(page);
   await page.click('#themed-confirm-cancel-btn');
   await expect(page.locator('#start-capture-btn')).toBeEnabled();
-  expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'))).toBe(false);
+  expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'validate_paths'))).toBe(false);
+  expect(await page.evaluate(() => window.__repairs)).toEqual([]);
+});
+
+test('a demo cut off before its end: Start anyway goes on without repairing', async ({ page }) => {
+  await askAboutCutOff(page);
+  await page.locator('#themed-confirm-choices button', { hasText: 'Start anyway' }).click();
+  await pathsChecked(page);
+  expect(await page.evaluate(() => window.__repairs)).toEqual([]);
+});
+
+test('a demo cut off before its end: Repair first repairs it with the line saying so, then goes on', async ({ page }) => {
+  await askAboutCutOff(page);
+  // The queue is read again after the repair, before the paths are checked.
+  const readsBefore = await page.evaluate(() => {
+    window.__holdRepair = true;
+    window.__mockInvokeHandlers.validate_paths = () => { window.__readsAtPaths = window.__stateReads; return null; };
+    return window.__stateReads;
+  });
+  await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
+  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#start-capture-btn')).toBeDisabled();
+  expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'validate_paths'))).toBe(false);
+  await page.evaluate(() => window.__repairDone());
+  await pathsChecked(page);
+  expect(await page.evaluate(() => window.__repairs)).toEqual(['C:\\demos\\anzio.dem']);
+  expect(await page.evaluate(() => window.__readsAtPaths)).toBeGreaterThan(readsBefore);
 });
 
 // #1097: a batch the backend refuses once it plans the queue shows one plain
