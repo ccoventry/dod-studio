@@ -51,6 +51,7 @@ mod map_wads_manager;
 mod match_group_cmd;
 mod menu_scale_manager;
 mod messages;
+mod missing_drive_takes;
 mod movie_copy_manager;
 mod obs_manager;
 mod obs_test_manager;

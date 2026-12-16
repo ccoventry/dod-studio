@@ -1124,7 +1124,7 @@ fn only_a_missing_take_on_a_missing_drive_is_named_so() {
         block.captured = captured;
         block.not_reached = not_reached;
     }
-    let named: Vec<usize> = takes_on_missing_drives(&blocks)
+    let named: Vec<usize> = crate::missing_drive_takes::takes_on_missing_drives(&blocks)
         .iter()
         .map(|b| b.block_index)
         .collect();
