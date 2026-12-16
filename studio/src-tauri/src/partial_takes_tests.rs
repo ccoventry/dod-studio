@@ -314,6 +314,36 @@ fn the_take_check_marks_an_unfinished_take_cut_off() {
     );
 }
 
+/// #2020's step 47: the batch's last clip, its stick pulled while it
+/// recorded, left an AVI whose header was never finished (no frames) beside
+/// a wav with sound whose size was never filled in. The take check calls it
+/// cut off, as Render While Capturing's line does, not "no video frames".
+#[test]
+fn the_take_check_calls_a_take_with_no_frames_and_unfinished_sound_cut_off() {
+    let scratch = Scratch::new("ended_cut_off_no_frames_2014");
+    let cut = scratch.join("chain_01_b1");
+    crate::test_support::unfinished_avi_take(&cut, crate::test_support::wav_bytes(0, 1530));
+    let manifest = manifest_of(&[&cut]);
+    let mut verified = checked(&manifest);
+    mark_ended_batch_takes(
+        &manifest,
+        &mut verified,
+        Vec::new,
+        Records::default(),
+        CutBy::Cancel,
+        None,
+    );
+    assert!(!verified[0].captured && !verified[0].renderable);
+    assert_eq!(
+        verified[0].short_take,
+        Some(PartialTake {
+            cause: PartialCause::CutOff,
+            video_secs: Some(0.0),
+            audio_secs: Some(1.53)
+        })
+    );
+}
+
 /// The same take with a clip still recording when Cancel ended the batch is
 /// named by the Cancel: its sound is unfinished because the batch ended.
 #[test]

@@ -70,11 +70,14 @@ export function resultsOf(payload, dispatch) {
     // failed / short_plan: what the game reported about the clip (#1401).
     // not_reached: the batch ended before it got to the clip (#1434).
     // skipped: the game skipped the clip's demo, and said why (#2025).
+    // rendered: Render While Capturing rendered the take and deleted it
+    // before the take check looked (#861, #2014): nothing left to render.
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
-          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.renderable ? 'ok' : 'unrenderable',
+          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.renderable ? 'ok'
+            : b.rendered ? 'rendered' : 'unrenderable',
     short: b.short_take || null,
     verdict: b.clip_verdict || null,
     lateMs: b.started_late_ms || null,
@@ -89,7 +92,9 @@ export function resultsOf(payload, dispatch) {
     totals: {
       takes: blocks.length,
       captured: blocks.filter((b) => b.captured).length,
-      renderable: blocks.filter((b) => b.renderable).length,
+      // A take already rendered and deleted is not one Render Studio can't
+      // use, as the take check counts it.
+      renderable: blocks.filter((b) => b.renderable || b.rendered).length,
       bytes: rows.reduce((n, r) => n + r.bytes, 0),
     },
   };
@@ -165,8 +170,9 @@ function render() {
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
-      // No take to size or open: nothing was written.
-      const noTake = row.status === 'missing' || row.status === 'not_reached' || row.status === 'skipped';
+      // No take to size or open: nothing was written, or it was rendered
+      // and deleted.
+      const noTake = ['missing', 'not_reached', 'skipped', 'rendered'].includes(row.status);
       size.textContent = noTake ? '—' : gbOrMbText(row.bytes);
       const open = document.createElement('td');
       if (!noTake && row.folder) {

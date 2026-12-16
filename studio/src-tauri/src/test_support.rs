@@ -142,6 +142,19 @@ pub(crate) fn hlae_take(block: &Path, frames: usize, secs: u32, sound: TakeSound
     std::fs::write(take.join("sound.wav"), wav_bytes(size, bytes as usize)).unwrap();
 }
 
+/// A take as a capture drive pulled mid-clip leaves it under `block`
+/// (#2014): a `take0000/all/video.avi` whose header HLAE's FFmpeg never
+/// finished (it reads no frames) and `sound` as its `sound.wav`.
+pub(crate) fn unfinished_avi_take(block: &Path, sound: Vec<u8>) {
+    let take = block.join("take0000");
+    let stream = take.join("all");
+    std::fs::create_dir_all(&stream).unwrap();
+    let mut avi = b"RIFF\xff\xff\xff\xffAVI ".to_vec();
+    avi.extend_from_slice(&[0u8; 64]);
+    std::fs::write(stream.join("video.avi"), avi).unwrap();
+    std::fs::write(take.join("sound.wav"), sound).unwrap();
+}
+
 /// A demo `a.dem`, on the list of those checked as it is now.
 pub(crate) struct CheckedDemo {
     pub(crate) path: PathBuf,

@@ -166,18 +166,26 @@ fn partial_of(cause: PartialCause, takes: &[TakeFiles], capture_fps: i32) -> Par
 }
 
 /// The take under `block_folder` judged by its own files, read once
-/// (#1105, #2014): [`short_take`]'s causes first, then [`cut_off_take`]'s,
+/// (#1105, #2014): [`cut_off_take`]'s cause first, then [`short_take`]'s,
 /// then, when its capture drive was seen gone while it was written
 /// (`drive_went`), [`unconfirmed_take`]'s. `None` when none applies. The
 /// settle verdict and the take check both judge a take by this.
+///
+/// A sound file HLAE never finished comes first because it says why the
+/// take is partial: the recording was cut off, and its video was cut with
+/// it, often before HLAE's FFmpeg wrote the AVI's frame count, which then
+/// reads 0 (the owner's step 47 on #2020: a stick pulled during the last
+/// clip left a wav whose `data` size is 0 beside a 56.9 MB AVI reading no
+/// frames). "No frames" and "stopped early" are for a take whose sound file
+/// HLAE did finish.
 pub fn partial_take(
     block_folder: &Path,
     capture_fps: i32,
     drive_went: bool,
 ) -> Option<PartialTake> {
     let takes = read_takes(block_folder);
-    short_in(&takes, capture_fps)
-        .or_else(|| cut_off_in(&takes, capture_fps))
+    cut_off_in(&takes, capture_fps)
+        .or_else(|| short_in(&takes, capture_fps))
         .or_else(|| {
             drive_went
                 .then(|| unconfirmed_in(&takes, capture_fps))
@@ -729,16 +737,88 @@ mod tests {
         );
     }
 
-    /// A video short of its sound is named so even when that sound was
-    /// never finished: the short check comes first.
+    /// A sound file HLAE never finished says why the take is partial, so it
+    /// is named before a video short of that sound.
     #[test]
-    fn a_short_take_is_short_before_it_is_cut_off() {
+    fn a_cut_off_take_is_cut_off_before_it_is_short() {
         let short = Scratch::new("take_length_judge_short");
         // 5 frames at 10 fps against 3 s of unfinished sound.
         cut_off_bmp_take(&short.path().join("take0000"), 5, 3.0);
         assert_eq!(
             partial_take(short.path(), 10, true).map(|p| p.cause),
+            Some(PartialCause::CutOff)
+        );
+        // The same video against finished sound stopped early.
+        bmp_take(&short.path().join("take0000"), 5, 3.0);
+        assert_eq!(
+            partial_take(short.path(), 10, true).map(|p| p.cause),
             Some(PartialCause::StoppedEarly)
+        );
+    }
+
+    /// The first 256 bytes of the AVI the owner's step 47 on #2020 left
+    /// (56,885,248 bytes, 2560x1440): HLAE's FFmpeg never came back to fill
+    /// in its RIFF size (all ones), `avih`'s total frames or `strh`'s
+    /// length, so it reads no frames.
+    const STEP_47_AVI_HEAD: &str = concat!(
+        "52494646ffffffff415649204c495354481200006864726c6176696838000000",
+        "1a410000a8610000000000001009000000000000000000000100000000001000",
+        "000a0000a0050000000000000000000000000000000000004c495354f0100000",
+        "7374726c737472683800000076696473554c5247000000000000000000000000",
+        "010000003c000000000000000000000000001000ffffffff0000000000000000",
+        "000aa005737472663800000038000000000a0000a005000001001800554c5247",
+        "00c0a80000000000000000000000000000000000f00000010000011804000000",
+        "0100000b4a554e4b181000000400000000000000303064630000000000000000",
+    );
+
+    fn hex_bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// The take the owner's step 47 on #2020 left: a stick pulled 2 s into
+    /// the batch's last clip and back 1 s after it stopped left a 135,168-byte
+    /// `sound.wav` whose `data` size is 0 (1.53 s of sound after its header)
+    /// beside an AVI whose header was never finished. It was named "holds no
+    /// video frames"; the unfinished sound file is why, so it is cut off.
+    #[test]
+    fn the_step_47_take_is_cut_off_not_without_frames() {
+        let block = Scratch::new("take_length_step_47");
+        let take = block.path().join("take0000");
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        let head = hex_bytes(STEP_47_AVI_HEAD);
+        assert_eq!(head.len(), 256);
+        std::fs::write(take.join("all").join("video.avi"), &head).unwrap();
+        let mut w = wav_header(0);
+        w.resize(135_168, 0);
+        std::fs::write(take.join("sound.wav"), w).unwrap();
+
+        let p = partial_take(block.path(), 60, false).unwrap();
+        assert_eq!(p.cause, PartialCause::CutOff);
+        assert_eq!(p.video_secs, Some(0.0));
+        assert_eq!(
+            p.audio_secs.map(|s| (s * 100.0).round() / 100.0),
+            Some(1.53)
+        );
+    }
+
+    /// No frames stays the name for a take whose sound file HLAE did finish.
+    #[test]
+    fn a_take_with_finished_sound_and_no_frames_has_no_frames() {
+        let block = Scratch::new("take_length_no_frames_finished");
+        let take = block.path().join("take0000");
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(
+            take.join("all").join("video.avi"),
+            hex_bytes(STEP_47_AVI_HEAD),
+        )
+        .unwrap();
+        std::fs::write(take.join("sound.wav"), wav(1.5)).unwrap();
+        assert_eq!(
+            partial_take(block.path(), 60, false).map(|p| p.cause),
+            Some(PartialCause::NoFrames)
         );
     }
 

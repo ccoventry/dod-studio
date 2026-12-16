@@ -198,6 +198,8 @@ export const CAPTURE_STRINGS = {
     STATUS: {
       ok: 'Captured',
       unrenderable: "Captured, can't render yet",
+      // Rendered while capturing, its take deleted after (#861).
+      rendered: 'Captured and rendered (take deleted)',
       missing: 'Missing',
       cut_short: 'Cut short by Cancel (partial take, not captured)',
       short: 'Video stops early (partial take, not captured)',

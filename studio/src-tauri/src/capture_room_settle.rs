@@ -95,9 +95,9 @@ pub(super) enum Verdict {
 /// [`Verdict`] for the settled take at `folder`, captured at `capture_fps`.
 /// `started_late`: OBS said so; `drive_went`: its drive was seen gone
 /// between its clip's start and its settling. The files decide first, read
-/// once (`take_length::partial_take`): a video short of its sound or with
-/// no frames, then a sound file HLAE never finished, which a drive that went
-/// and came back leaves whether or not a look saw it go (#2014); an AGR
+/// once (`take_length::partial_take`): a sound file HLAE never finished,
+/// which a drive that went and came back leaves whether or not a look saw
+/// it go (#2014), then a video short of its sound or with no frames; an AGR
 /// take's sound is judged so too, before the batch's end moves it. Only a
 /// take they prove nothing about (OBS, no sound) needs `drive_went`, and
 /// is then partial unless they show it whole.

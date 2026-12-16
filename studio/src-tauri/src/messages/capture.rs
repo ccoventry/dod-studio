@@ -925,6 +925,22 @@ mod tests {
         );
     }
 
+    /// #2020's step 47: the last clip's take, its AVI header never finished
+    /// and its sound file never finished, is named cut off in both lines.
+    #[test]
+    fn the_step_47_take_is_named_cut_off_in_both_lines() {
+        use native::hlcr::take_length::PartialCause;
+        let cut_off = partial(PartialCause::CutOff, Some(0.0), Some(1.53));
+        assert_eq!(
+            room_clip_partial(2, "L:/s/b1", &cut_off),
+            "[render-while-capturing] Clip 2 at L:/s/b1 was cut off mid-recording (0.00 s of video, 1.53 s of audio): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended); not rendering a partial take"
+        );
+        assert_eq!(
+            take_verify_cut_short("s/b1", partial_take_why(&cut_off), "L:/s/b1"),
+            "[take-verify] s/b1 was cut off mid-recording (0.00 s of video, 1.53 s of audio): its sound file was never finished (its capture drive went away while it recorded, or the game or HLAE ended): not counted as captured. Its partial take is left at L:/s/b1."
+        );
+    }
+
     /// #1613: one clip or several, with a planned figure to borrow or none.
     #[test]
     fn unplanned_clips_are_counted_in_words() {

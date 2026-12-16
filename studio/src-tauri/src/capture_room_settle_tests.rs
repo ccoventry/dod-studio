@@ -111,6 +111,18 @@ fn a_take_with_no_frames_is_never_whole() {
     assert_eq!(cause(&empty, false), Some(PartialCause::NoFrames));
 }
 
+/// #2014, the owner's step 47 on #2020: the same unfinished AVI beside a
+/// wav with sound whose size HLAE never filled in is cut off, not "no
+/// frames": the unfinished sound file is why.
+#[test]
+fn a_take_with_no_frames_and_unfinished_sound_is_cut_off() {
+    let dir = Scratch::new("settle_judge_no_frames_cut_off_2014");
+    let cut = dir.join("b1");
+    crate::test_support::unfinished_avi_take(&cut, crate::test_support::wav_bytes(0, 1530));
+    assert_eq!(cause(&cut, false), Some(PartialCause::CutOff));
+    assert_eq!(cause(&cut, true), Some(PartialCause::CutOff));
+}
+
 /// #2014: frames and sound that agree, the wav never
 /// finished: cut off by its files alone, with no look having seen its drive
 /// go (the last clip, a hold, a gap between looks).

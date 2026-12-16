@@ -11,8 +11,8 @@ use native::hlcr::take_length::{self, PartialTake};
 
 /// What the take check does with a watched batch's takes once it has found
 /// them on disk, in order: every captured, unrendered take judged by its own
-/// files ([`mark_files_partial`]: short or no frames, then a sound file HLAE
-/// never finished, then, for a take on `drive_went`, whether its files show
+/// files ([`mark_files_partial`]: a sound file HLAE never finished, then
+/// short or no frames, then, for a take on `drive_went`, whether its files show
 /// it whole), then the clip the batch's end cut ([`mark_cut_short`]), whose
 /// reason replaces whatever its files said: the cut clip's sound is
 /// unfinished too, and Cancel or the game closing is why. `drive_went`:
@@ -49,11 +49,11 @@ pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [Verif
 }
 
 /// Marks each captured, unrendered take its own files show partial, each
-/// read once (`take_length::partial_take`): short or with no frames, then
-/// a sound file HLAE never finished, which a drive that went and came back
-/// while the clip recorded leaves whether or not anything saw it go (the
-/// batch's last clip, a hold, a gap between two looks, a batch without
-/// Render While Capturing), an AGR take's included; then, for a take on
+/// read once (`take_length::partial_take`): a sound file HLAE never
+/// finished, which a drive that went and came back while the clip recorded
+/// leaves whether or not anything saw it go (the batch's last clip, a hold,
+/// a gap between two looks, a batch without Render While Capturing), an AGR
+/// take's included; then short or with no frames; then, for a take on
 /// `drive_went` at that look, one whose files can't show it whole (OBS, no
 /// sound, AGR). Such a take was never handed to the Render tab, so it is
 /// still on disk.

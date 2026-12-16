@@ -66,6 +66,28 @@ describe('resultsOf', () => {
     expect(rows[1].skippedWhy).toBe(why);
     expect(STRINGS.BATCH_RESULTS.skippedByGame(why)).toContain(why);
   });
+
+  // #2020's step 47: clip 1 was rendered and its take deleted before the
+  // take check looked, which reads it captured, not renderable, rendered.
+  it("shows a take rendered and deleted while capturing as rendered, not \"can't render yet\"", () => {
+    const { rows, totals } = resultsOf({
+      blocks: [
+        block({ captured: true, renderable: false, rendered: true, bytes: 0 }),
+        block({ captured: false, cut_short: true, short_take: { cause: 'cut_off', video_secs: 0, audio_secs: 1.53 } }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['rendered', 'short']);
+    expect(STRINGS.BATCH_RESULTS.STATUS.rendered).toBe('Captured and rendered (take deleted)');
+    expect(totals.captured - totals.renderable).toBe(0);
+    expect(STRINGS.BATCH_RESULTS.totals(totals.captured, totals.takes, '0 MB', totals.captured - totals.renderable))
+      .not.toContain("can't use");
+  });
+
+  it("still says can't render yet for a captured take Render Studio doesn't admit", () => {
+    const { rows, totals } = resultsOf({ blocks: [block({ captured: true, renderable: false })] }, dispatch());
+    expect(rows[0].status).toBe('unrenderable');
+    expect(totals.captured - totals.renderable).toBe(1);
+  });
 });
 
 // #2014: a partial take's row says why, not "Video stops
