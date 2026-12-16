@@ -90,9 +90,11 @@ pub(crate) fn frame_type(bytes: &[u8], at: usize) -> Option<u8> {
 }
 
 /// The end of the frame starting at `at`, or `None` when no frame starts
-/// there or it runs past `end`.
+/// there or it runs past `end`. A header of nine zero bytes is no frame: it
+/// is where a copy stopped after the file was given its full size, and read
+/// as frames the zeros ran to the end of the file (#2059).
 pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
-    if at + FRAME_HEADER_SIZE > end {
+    if at + FRAME_HEADER_SIZE > end || dem::demo_parser::is_zero_frame_header(bytes.get(at..)?) {
         return None;
     }
     let t = frame_type(bytes, at)?;
@@ -174,10 +176,26 @@ pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize
 
 /// Where the frames end: at the directory when the header names one inside
 /// the file, else at the end of the file (an unfinalised demo, or a directory
-/// lost with the end of the file).
+/// lost with the end of the file). A copy that stopped after the file was
+/// given its full size has zeros from where it stopped to the end, its
+/// directory among them (#2059): its frames end where the zeros start, as if
+/// the file had been cut off there. Otherwise the frame the copy stopped in
+/// keeps its header and reads with a body of zeros, which the repair took for
+/// a join.
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
     match u32_at(bytes, DIRECTORY_OFFSET_POS) {
-        Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => dir as usize,
+        Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => {
+            let dir = dir as usize;
+            let zeros_from = bytes
+                .iter()
+                .rposition(|&b| b != 0)
+                .map_or(0, |last| last + 1);
+            if zeros_from <= dir && dir < bytes.len() {
+                zeros_from.max(DEMO_HEADER_SIZE)
+            } else {
+                dir
+            }
+        }
         _ => bytes.len(),
     }
 }
@@ -265,5 +283,16 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
         let bytes = client_data(-3.0);
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+    }
+
+    /// Zeros where a copy stopped read as a network frame at 0 s with an
+    /// empty body (#2059).
+    #[test]
+    fn a_header_of_zeros_is_not_a_frame() {
+        let mut bytes = client_data(1.0);
+        let good = bytes.len();
+        bytes.resize(good + 4096, 0);
+        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
+        assert_eq!((run.frames, run.cut), (1, good));
     }
 }

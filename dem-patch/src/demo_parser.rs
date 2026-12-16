@@ -173,15 +173,25 @@ pub fn parse_demo_tolerant(
     ))
 }
 
+/// More directory entries than this is not a directory: the hook's
+/// `demo_file::read_directory` takes 1 to this many, as the game does.
+const MAX_DIRECTORY_ENTRIES: u32 = 1024;
+
 /// A finalised demo's directory entries, frames not yet read, or `None` when
 /// the directory is not in the file or does not parse. Each entry's frame
-/// offset is checked against the file, as `parse_directory_entry` does.
+/// offset is checked against the file, as `parse_directory_entry` does. An
+/// entry count of 0 is no directory either: a copy that stopped after Windows
+/// gave the file its full size holds zeros where its directory should be, and
+/// reading that as an empty one left nothing to analyse (#2059).
 fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntry>> {
     if offset <= 0 || offset as usize > file_start.len() {
         return None;
     }
     let (mut i, entry_count) =
         le_u32::<_, nom::error::Error<&[u8]>>(&file_start[offset as usize..]).ok()?;
+    if !(1..=MAX_DIRECTORY_ENTRIES).contains(&entry_count) {
+        return None;
+    }
     let mut entries = Vec::new();
     for _ in 0..entry_count {
         let (
@@ -227,6 +237,22 @@ fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntr
     Some(entries)
 }
 
+/// The bytes of a frame header: type, time, ordinal.
+const FRAME_HEADER_LEN: usize = 9;
+
+/// [`ParseDamage::reason`] for a frame header that is all zeros.
+pub const ZEROS_REASON: &str = "the file holds zeros where the recording should go on, as a copy that stopped before its end leaves it";
+
+/// Whether `i` starts with a frame header of nine zero bytes. Such a header
+/// parses (a network message at 0 s, frame 0, with an empty body), so zeros
+/// where a copy stopped read as recording that runs to the end of the file.
+/// No real frame has one: none in the 492 demos of the PRE install's `dod`
+/// folder, 2026-12-16 (#2059).
+pub fn is_zero_frame_header(i: &[u8]) -> bool {
+    i.get(..FRAME_HEADER_LEN)
+        .is_some_and(|header| header.iter().all(|&b| b == 0))
+}
+
 /// What [`parse_demo_tolerant`] reads frames with.
 struct TolerantWalk<'a> {
     file_start: &'a [u8],
@@ -260,6 +286,15 @@ impl<'a> TolerantWalk<'a> {
         loop {
             if self.offset_of(i) >= bound && !to_next_section {
                 return (i, RunEnd::Clean);
+            }
+            if is_zero_frame_header(i) {
+                return (
+                    i,
+                    RunEnd::Broken {
+                        left: i.len(),
+                        reason: ZEROS_REASON.to_string(),
+                    },
+                );
             }
             match parse_frame(i, self.netmsg_parse_mode, self.aux.clone()) {
                 Ok((rest, frame)) => {

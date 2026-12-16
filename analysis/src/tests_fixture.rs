@@ -291,6 +291,32 @@ mod damaged {
         assert_eq!(back.demo_info.damage, damaged.demo_info.damage);
     }
 
+    /// A copy that stopped after Windows gave the file its full size: its
+    /// first two thirds, then zeros, its directory among them. The zeros read
+    /// as an empty directory, and the analysis was empty (#2059); it is the
+    /// recording up to where the copy stopped, as for a file cut short there.
+    #[test]
+    fn a_copy_cut_off_at_full_size_is_read_up_to_the_cut() {
+        let bytes = fixture();
+        let keep = bytes.len() * 2 / 3;
+        let mut padded = bytes[..keep].to_vec();
+        padded.resize(bytes.len(), 0);
+        let damaged = Analysis::try_from_bytes(&padded).expect("the frames before it read");
+        assert_partial(&damaged);
+        let damage = damaged.demo_info.damage.as_ref().unwrap();
+        assert_eq!(damage.reason, dem::demo_parser::ZEROS_REASON);
+        // As much as the same cut without the zeros.
+        let cut = Analysis::try_from_bytes(&bytes[..keep]).unwrap();
+        assert_eq!(total_kills(&damaged), total_kills(&cut));
+        assert_eq!(
+            damaged.state.current_time.viewdemo_offset,
+            cut.state.current_time.viewdemo_offset
+        );
+        let listed = crate::highlights::highlights(&damaged).all;
+        assert!(!listed.is_empty());
+        assert_eq!(listed, crate::highlights::highlights(&cut).all);
+    }
+
     #[test]
     fn summary_reads_in_words() {
         let damage = DemoDamage {
