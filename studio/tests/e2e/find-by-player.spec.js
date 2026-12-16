@@ -228,6 +228,9 @@ test('Other POV names the recorder in a tooltip', async ({ page }) => {
   const type = page.locator('#find-by-player-body tr').first().locator('td').nth(1);
   await expect(type).toHaveText('Other POV');
   await expect(type).toHaveAttribute('title', 'Recorded by Gorilla');
+  await expect(type).toHaveAttribute('tabindex', '0');
+  await expect(type).toHaveAttribute('aria-label', 'Recorded by Gorilla');
+  await expect(page.locator('#find-by-player-body input[type=checkbox]').first()).toHaveAccessibleName('Add gorilla_pov.dem to the project');
 });
 
 test('the header stays put, the buttons stay in view, and nothing scrolls sideways at 980 x 700', async ({ page }) => {
@@ -235,7 +238,7 @@ test('the header stays put, the buttons stay in view, and nothing scrolls sidewa
   const longName = 'a_very_long_demo_file_name_with_no_breaks_at_all_just_to_see_what_happens_in_the_file_column_2026_12_16_final_v2.dem';
   await page.evaluate((name) => {
     const many = Array.from({ length: 60 }, (_, i) => ({
-      path: `E:\\new\\${i}_${name}`, copies: ['F:\\a.dem', 'F:\\b.dem'], key: `k${i}`, kind: 'recorded',
+      path: `E:\\new\\${i}_${name}`, copies: ['F:\\a.dem', 'F:\\b.dem'], key: `k${i}`, kind: i % 2 ? 'inPov' : 'recorded',
       demoType: 'POV', map: 'dod_some_very_long_map_name_b12', lengthSecs: 1500, recorderName: 'x', hltvName: null,
       playerName: "Allen's Angels //m00cat[^n]",
     }));
@@ -260,6 +263,10 @@ test('the header stays put, the buttons stay in view, and nothing scrolls sidewa
     };
   });
   expect(sizes).toEqual({ modalScrolls: false, wrapScrollsY: true, wrapScrollsX: false });
+
+  // Every Type cell (Other POV is the widest) fits without clipping.
+  const clipped = await page.evaluate(() => [...document.querySelectorAll('#find-by-player-body tr td:nth-child(2)')].filter((td) => td.scrollWidth > td.clientWidth).length);
+  expect(clipped).toBe(0);
 
   // The three buttons are inside the viewport without scrolling the window.
   for (const id of ['select-new', 'add', 'close']) {

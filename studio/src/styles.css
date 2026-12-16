@@ -1032,7 +1032,7 @@ button.danger-btn {
 /* The checkbox, Type, Map, Length, Their name and In project columns have
    fixed widths; the File column takes the rest and wraps long names. */
 #find-by-player-table th:nth-child(1) { width: 32px; }
-#find-by-player-table th:nth-child(2) { width: 76px; }
+#find-by-player-table th:nth-child(2) { width: 84px; }
 #find-by-player-table th:nth-child(3) { width: 120px; }
 #find-by-player-table th:nth-child(4) { width: 62px; }
 #find-by-player-table th:nth-child(5) { width: 150px; }

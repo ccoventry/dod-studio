@@ -75,7 +75,19 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     return td;
   }
 
+  // An Other POV cell is focusable and named, so its recorder shows on focus too.
+  function typeCell(row) {
+    const title = typeTitle(row);
+    const td = cell(typeLabel(row), title);
+    if (title) {
+      td.tabIndex = 0;
+      td.setAttribute('aria-label', title);
+    }
+    return td;
+  }
+
   function renderResults() {
+    $('#find-by-player-table thead th').setAttribute('aria-label', s.TICK_HEADER_LABEL);
     const body = $('#find-by-player-body');
     const rows = rowsFor(matches, getDemos());
     body.replaceChildren();
@@ -100,13 +112,14 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
         updateAddButton();
       });
       const tick = document.createElement('td');
+      box.setAttribute('aria-label', s.tickRowLabel(fileNameOf(row.path)));
       tick.append(box);
       const copies = row.copies || [];
       const file = cell(fileNameOf(row.path) + (copies.length ? s.copiesNote(copies.length) : ''),
         [shownPath(row.path), ...(copies.length ? [s.copiesTitle(copies.map(shownPath))] : [])].join('\n'));
       tr.append(
         tick,
-        cell(typeLabel(row), typeTitle(row)),
+        typeCell(row),
         cell(row.map, row.map),
         cell(row.lengthSecs == null ? s.LENGTH_UNKNOWN : clockLong(row.lengthSecs)),
         cell(row.playerName, row.playerName),

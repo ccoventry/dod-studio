@@ -39,6 +39,9 @@ export const FIND_BY_PLAYER_STRINGS = {
     TYPE_HLTV: 'HLTV',
     /** The tooltip on an Other POV cell. */
     recordedByTitle: (name) => `Recorded by ${name}`,
+    /** Screen-reader names for the tick column header and each row's checkbox. */
+    TICK_HEADER_LABEL: 'Add to project',
+    tickRowLabel: (file) => `Add ${file} to the project`,
     IN_PROJECT_YES: 'Yes',
     LENGTH_UNKNOWN: '?',
     NO_RESULTS_ROW: 'No demos found yet.',
