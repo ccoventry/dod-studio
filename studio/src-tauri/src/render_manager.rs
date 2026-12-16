@@ -372,9 +372,11 @@ pub struct RenderManager {
     /// a hand-off that finds nothing queued can tell that a batch which has
     /// since ended took its clip (#2024).
     batches_ended: Arc<AtomicUsize>,
-    /// Every cancel request that caught a Queued or Rendering row, counted
-    /// under `jobs`: a row cancelled since a hand-off's queue may be its
-    /// clip's, so a batch that ended since did not take that clip (#2024).
+    /// Every cancel request that caught a Queued or Rendering row, and every
+    /// Queued row taken out of the list (Remove, Delete Take, a scan that
+    /// finds its take gone), counted under `jobs`: such a row since a
+    /// hand-off's queue may be its clip's, so a batch that ended since did
+    /// not take that clip (#2024). Clear Queue is counted by `clears`.
     cancels: AtomicUsize,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
@@ -682,7 +684,7 @@ impl RenderManager {
                     return Err(refusal);
                 }
             }
-            jobs.retain(|j| !take_folders.contains(&j.clip.take_folder));
+            self.remove_rows(&mut jobs, |j| take_folders.contains(&j.clip.take_folder));
         }
         settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
@@ -1780,6 +1782,24 @@ impl RenderManager {
         }
         Some(queued)
     }
+
+    /// Takes the rows `remove` picks out of the list, under the jobs lock
+    /// its caller holds, counting each Queued one in `cancels` as a cancel
+    /// is counted (#2024). Returns how many went.
+    fn remove_rows(
+        &self,
+        jobs: &mut Vec<RenderJobRuntime>,
+        remove: impl Fn(&RenderJobRuntime) -> bool,
+    ) -> usize {
+        let before = jobs.len();
+        let queued = jobs
+            .iter()
+            .filter(|j| j.status == "Queued" && remove(j))
+            .count();
+        self.cancels.fetch_add(queued, Ordering::SeqCst);
+        jobs.retain(|j| !remove(j));
+        before - jobs.len()
+    }
 }
 
 #[tauri::command]
@@ -1853,7 +1873,7 @@ pub async fn remove_render_job(
     if jobs[idx].status == "Rendering" {
         return Err(crate::messages::job_still_rendering(&job_id));
     }
-    jobs.remove(idx);
+    state.remove_rows(&mut jobs, |j| j.id == job_id);
     drop(jobs);
     log_markdown(&crate::messages::render::job_removed(&job_id));
     settle_batch_state(&state);
@@ -1998,9 +2018,9 @@ pub async fn remove_render_jobs(
 ) -> Result<usize, String> {
     let removed_count = {
         let mut jobs = lock_or_recover(&state.jobs);
-        let before = jobs.len();
-        jobs.retain(|j| j.status == "Rendering" || !job_ids.contains(&j.id));
-        before - jobs.len()
+        state.remove_rows(&mut jobs, |j| {
+            j.status != "Rendering" && job_ids.contains(&j.id)
+        })
     };
     if removed_count == 0 {
         return Ok(0);

@@ -72,8 +72,9 @@ pub struct ScanMergeSummary {
     /// Capturing's Start can tell that one since took its clip (#2024);
     /// `None` when `pending` is 0, as a batch takes only those rows.
     pub batches_ended: Option<usize>,
-    /// The cancels made when these rows went in: one since may have been
-    /// the clip's row, which no batch then took (#2024).
+    /// The cancels and Queued rows taken out (the manager's `cancels`) when
+    /// these rows went in: one since may have been the clip's row, which no
+    /// batch then took (#2024).
     pub cancels: usize,
 }
 
@@ -260,6 +261,10 @@ impl RenderManager {
         summary.clears = self.clears.load(Ordering::SeqCst);
         summary.batches_ended =
             (summary.pending > 0).then(|| self.batches_ended.load(Ordering::SeqCst));
+        // A Queued row dropped because its take is gone is withdrawn, as a
+        // removed one is; counted before the read, so not against this scan.
+        self.cancels
+            .fetch_add(summary.gone_queued, Ordering::SeqCst);
         summary.cancels = self.cancels.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
@@ -341,6 +346,32 @@ mod tests {
         let gone: HashSet<String> = gone.iter().map(|s| s.to_string()).collect();
         let mut next_id = 0;
         merge_scan(existing, scan, &gone, &defaults(), &mut next_id)
+    }
+
+    /// #2024: `pending` counts the rows a running batch can still take: a
+    /// found row already listed Queued or Rendering, and a new Queued one;
+    /// not a found Finished or Cancelled row, nor a Queued row it did not find.
+    #[test]
+    fn pending_counts_the_found_rows_a_batch_can_still_take() {
+        let existing = vec![
+            row("0", "T:/queued", "Queued"),
+            row("1", "T:/rendering", "Rendering"),
+            row("2", "T:/finished", "Finished"),
+            row("3", "T:/cancelled", "Cancelled"),
+            row("4", "T:/not-scanned", "Queued"),
+        ];
+        let scan = [
+            "T:/queued",
+            "T:/rendering",
+            "T:/finished",
+            "T:/cancelled",
+            "T:/new",
+        ]
+        .iter()
+        .map(|f| scanned(f, 300))
+        .collect();
+        let (_, summary) = merge(existing, scan, &[]);
+        assert_eq!(summary.pending, 3, "queued, rendering and the new row");
     }
 
     #[test]

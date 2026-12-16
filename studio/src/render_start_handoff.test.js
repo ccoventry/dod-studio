@@ -6,7 +6,8 @@ import { describe, it, expect, vi } from 'vitest';
 
 const handlers = {};
 // The queue's summary says how many Clear Queues and batch ends it had seen.
-const invoke = vi.fn((cmd) => Promise.resolve(cmd === 'queue_render_batch' ? { added: 1, clears: 3, batches_ended: 5, cancels: 2 } : undefined));
+let summary = { added: 1, clears: 3, batches_ended: 5, cancels: 2 };
+const invoke = vi.fn((cmd) => Promise.resolve(cmd === 'queue_render_batch' ? summary : undefined));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn((name, handler) => { handlers[name] = handler; return Promise.resolve(() => {}); }),
@@ -34,6 +35,17 @@ describe('start_queued_render hand-off flag (#1868)', () => {
     await handlers.capture_clip_ready({ payload: { take_folder: 'T:/take_a' } });
     await vi.waitFor(() => {
       expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: true, clearsSeen: 3, endsSeen: 5, cancelsSeen: 2 });
+    });
+  });
+
+  // #2024: a queue that left none of its takes Queued names no batches-ended
+  // count, and the Start passes that null on, not undefined or 0.
+  it('a queue with no batches-ended count starts with endsSeen null', async () => {
+    invoke.mockClear();
+    summary = { added: 0, clears: 3, batches_ended: null, cancels: 2 };
+    await handlers.capture_clip_ready({ payload: { take_folder: 'T:/take_b' } });
+    await vi.waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: true, clearsSeen: 3, endsSeen: null, cancelsSeen: 2 });
     });
   });
 });

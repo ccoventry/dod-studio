@@ -2049,3 +2049,82 @@ fn cancel_row_counts_only_the_rows_it_catches() {
     );
     assert_eq!(manager.cancels.load(Ordering::SeqCst), before + 2);
 }
+
+/// #2024 round 2: the clip's Queued row is taken out (Remove, Delete Take's
+/// rows) after its queue and the batch then ends: no batch took the clip, so
+/// the refusal stays.
+#[tokio::test]
+async fn a_handoff_whose_clip_was_removed_since_its_queue_keeps_its_refusal() {
+    let (manager, _dir, path) = recovered_manager("rm_2024_removed");
+    start(&manager, &path).expect("starts");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        let removed = manager.remove_rows(&mut jobs, |j| j.clip.take_folder.ends_with('c'));
+        assert_eq!(removed, 1);
+    }
+    set_status(&manager, 'b', "Finished");
+    end_batch(&manager, &path);
+    let handoff = StartBy::Handoff {
+        clears_seen: Some(queued.clears),
+        ends_seen: queued.batches_ended,
+        cancels_seen: Some(queued.cancels),
+    };
+    assert_eq!(
+        manager
+            .claim_start_settled(handoff, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::NOTHING_QUEUED_TO_RENDER
+    );
+}
+
+/// #2024 round 2: only a Queued row taken out counts; a Finished one does
+/// not, and nor does a row left in.
+#[test]
+fn removing_rows_counts_only_the_queued_ones() {
+    let (manager, _dir, _path) = recovered_manager("rm_2024_remove_rows");
+    let mut jobs = lock_or_recover(&manager.jobs);
+    let before = manager.cancels.load(Ordering::SeqCst);
+    jobs[0].status = "Finished".to_string();
+    jobs[1].status = "Queued".to_string();
+    let first = jobs[0].id.clone();
+    assert_eq!(manager.remove_rows(&mut jobs, |j| j.id == first), 1);
+    assert_eq!(manager.cancels.load(Ordering::SeqCst), before);
+    assert_eq!(manager.remove_rows(&mut jobs, |_| true), 1);
+    assert_eq!(manager.cancels.load(Ordering::SeqCst), before + 1);
+}
+
+/// #2024 round 2: a scan that drops a Queued row whose take is gone counts
+/// it, before the summary reads the count, so it does not count against the
+/// scan's own clip.
+#[test]
+fn a_scan_that_drops_a_gone_queued_row_counts_it() {
+    let (manager, _dir, path) = recovered_manager("rm_2024_gone_queued");
+    let gone_folder = lock_or_recover(&manager.jobs)
+        .iter()
+        .find(|j| j.status == "Queued")
+        .expect("a queued row")
+        .clip
+        .take_folder
+        .clone();
+    let before = manager.cancels.load(Ordering::SeqCst);
+    let settings = NewJobSettings {
+        codec: RenderCodec::from_str_id("prores"),
+        custom_codec_args: String::new(),
+        fps: 60,
+    };
+    let (summary, _) = manager
+        .merge_into_list(
+            &path,
+            vec![new_take("Z:/new-take-c")],
+            &HashSet::from([gone_folder]),
+            &settings,
+            &RenderConfig::default(),
+        )
+        .expect("merged");
+    assert_eq!(summary.gone_queued, 1);
+    assert_eq!(summary.cancels, before + 1);
+    assert_eq!(manager.cancels.load(Ordering::SeqCst), before + 1);
+}

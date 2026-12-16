@@ -334,8 +334,8 @@ impl RenderManager {
     /// hand-off to a running batch is, not "the render didn't start" (#2024).
     /// Taken is not rendered: a render that failed says so on its own row.
     /// A Clear Queue since the queue (`clears_seen`) took the row instead,
-    /// and keeps its own refusal; so does a cancel since it (`cancels_seen`),
-    /// which may have been the clip's own row.
+    /// and keeps its own refusal; so does a cancel or a Queued row taken out
+    /// since it (`cancels_seen`), which may have been the clip's own row.
     pub(super) fn taken_by_ended_batch(
         &self,
         error: &str,
