@@ -96,7 +96,16 @@ export function summaryText(outcome, rows, seconds) {
   });
 }
 
-/** What a row's "Recorded by" cell says: the POV recorder, or the HLTV name. */
-export function recordedBy(row) {
-  return (row.demoType === 'HLTV' ? row.hltvName : row.recorderName) || '';
+/** What a row's Type cell says: `POV` when the player recorded the demo,
+ *  `Other POV` when it is someone else's POV demo they are in, else `HLTV`. */
+export function typeLabel(row) {
+  const s = STRINGS.FIND_BY_PLAYER;
+  if (row.kind === 'recorded') return s.TYPE_POV;
+  if (row.kind === 'inPov') return s.TYPE_OTHER_POV;
+  return s.TYPE_HLTV;
+}
+
+/** The tooltip on a row's Type cell: who recorded an Other POV demo, else none. */
+export function typeTitle(row) {
+  return row.kind === 'inPov' && row.recorderName ? STRINGS.FIND_BY_PLAYER.recordedByTitle(row.recorderName) : '';
 }

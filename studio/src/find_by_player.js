@@ -10,7 +10,7 @@ import { pickPath } from './pick_path.js';
 import { showToast } from './toast.js';
 import { clockLong, durationTextMs } from './time_format.js';
 import { fileNameOf, pathKey, shownPath } from './path_display.js';
-import { KINDS, playerQuery, defaultFolders, withoutNested, rowsFor, progressView, summaryText, recordedBy } from './find_by_player_logic.js';
+import { KINDS, playerQuery, defaultFolders, withoutNested, rowsFor, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -82,7 +82,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     if (rows.length === 0) {
       const tr = document.createElement('tr');
       const td = cell(s.NO_RESULTS_ROW);
-      td.colSpan = 8;
+      td.colSpan = 7;
       td.className = 'table-empty';
       tr.append(td);
       body.append(tr);
@@ -106,11 +106,10 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
         [shownPath(row.path), ...(copies.length ? [s.copiesTitle(copies.map(shownPath))] : [])].join('\n'));
       tr.append(
         tick,
-        cell(row.demoType),
-        cell(row.map),
+        cell(typeLabel(row), typeTitle(row)),
+        cell(row.map, row.map),
         cell(row.lengthSecs == null ? s.LENGTH_UNKNOWN : clockLong(row.lengthSecs)),
-        cell(recordedBy(row)),
-        cell(row.playerName),
+        cell(row.playerName, row.playerName),
         file,
         cell(row.inProject ? s.IN_PROJECT_YES : ''),
       );

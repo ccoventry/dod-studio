@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { playerQuery, defaultFolders, withoutNested, rowsFor, progressView, summaryText, recordedBy } from './find_by_player_logic.js';
+import { playerQuery, defaultFolders, withoutNested, rowsFor, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
 
 describe('playerQuery', () => {
   it('turns a SteamID in any form into its SteamID64', () => {
@@ -98,9 +98,17 @@ describe('summaryText', () => {
   });
 });
 
-describe('recordedBy', () => {
-  it('names the POV recorder or the HLTV proxy', () => {
-    expect(recordedBy({ demoType: 'POV', recorderName: 'm00cat', hltvName: null })).toBe('m00cat');
-    expect(recordedBy({ demoType: 'HLTV', recorderName: null, hltvName: 'Philly HLTV' })).toBe('Philly HLTV');
+describe('typeLabel and typeTitle', () => {
+  it('says POV for their own recording, Other POV for someone else, HLTV for a proxy', () => {
+    expect(typeLabel({ kind: 'recorded', demoType: 'POV' })).toBe('POV');
+    expect(typeLabel({ kind: 'inPov', demoType: 'POV' })).toBe('Other POV');
+    expect(typeLabel({ kind: 'inHltv', demoType: 'HLTV' })).toBe('HLTV');
+  });
+
+  it('names the recorder in a tooltip on Other POV only', () => {
+    expect(typeTitle({ kind: 'inPov', recorderName: 'Gorilla' })).toBe('Recorded by Gorilla');
+    expect(typeTitle({ kind: 'inPov', recorderName: null })).toBe('');
+    expect(typeTitle({ kind: 'recorded', recorderName: 'm00cat' })).toBe('');
+    expect(typeTitle({ kind: 'inHltv', recorderName: null, hltvName: 'Philly HLTV' })).toBe('');
   });
 });

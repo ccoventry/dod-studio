@@ -30,10 +30,15 @@ export const FIND_BY_PLAYER_STRINGS = {
     HEADER_TYPE: 'Type',
     HEADER_MAP: 'Map',
     HEADER_LENGTH: 'Length',
-    HEADER_RECORDED_BY: 'Recorded by',
     HEADER_AS: 'Their name',
     HEADER_FILE: 'File',
     HEADER_IN_PROJECT: 'In project',
+    /** The Type cell: the searched player's own POV demo, someone else's POV demo they are in, an HLTV demo. */
+    TYPE_POV: 'POV',
+    TYPE_OTHER_POV: 'Other POV',
+    TYPE_HLTV: 'HLTV',
+    /** The tooltip on an Other POV cell. */
+    recordedByTitle: (name) => `Recorded by ${name}`,
     IN_PROJECT_YES: 'Yes',
     LENGTH_UNKNOWN: '?',
     NO_RESULTS_ROW: 'No demos found yet.',

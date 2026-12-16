@@ -83,7 +83,9 @@ test('a search sends the SteamID64, the kinds and the folders, shows progress, t
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('mine_pov.dem (+1 copy)');
   await expect(rows.nth(0)).toContainText('25:00');
-  await expect(rows.nth(1)).toContainText('Philly HLTV');
+  await expect(rows.nth(0).locator('td').nth(1)).toHaveText('POV');
+  await expect(rows.nth(1).locator('td').nth(1)).toHaveText('HLTV');
+  await expect(page.locator('#find-by-player-table th')).toHaveText(['', 'Type', 'Map', 'Length', 'Their name', 'File', 'In project']);
   await expect(rows.nth(1)).toContainText('?');
   await expect(page.locator('#find-by-player-progress')).toBeHidden();
   await expect(page.locator('#find-by-player-status')).toContainText('3 demos found, 3 not in this project · 40 demos searched · 1 copy of the same demo skipped');
@@ -208,4 +210,72 @@ test('a search with nothing typed, no kind or no folder says what is missing and
   await page.locator('#find-by-player-search-btn').click();
   await expect(page.locator('#find-by-player-status')).toHaveText('Add at least one folder to search.');
   expect(await calls(page, 'find_demos_by_player')).toHaveLength(0);
+});
+
+test('Other POV names the recorder in a tooltip', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.find_demos_by_player = async () => ({
+      matches: [{
+        path: 'E:\\new\\gorilla_pov.dem', copies: [], key: '600-ddd', kind: 'inPov',
+        demoType: 'POV', map: 'dod_anzio', lengthSecs: 900, recorderName: 'Gorilla', hltvName: null, playerName: 'm00cat',
+      }],
+      demosFound: 1, copiesSkipped: 0, fromCache: 1, readNow: 0, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 5,
+    });
+  });
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  const type = page.locator('#find-by-player-body tr').first().locator('td').nth(1);
+  await expect(type).toHaveText('Other POV');
+  await expect(type).toHaveAttribute('title', 'Recorded by Gorilla');
+});
+
+test('the header stays put, the buttons stay in view, and nothing scrolls sideways at 980 x 700', async ({ page }) => {
+  await page.setViewportSize({ width: 980, height: 700 });
+  const longName = 'a_very_long_demo_file_name_with_no_breaks_at_all_just_to_see_what_happens_in_the_file_column_2026_12_16_final_v2.dem';
+  await page.evaluate((name) => {
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      path: `E:\\new\\${i}_${name}`, copies: ['F:\\a.dem', 'F:\\b.dem'], key: `k${i}`, kind: 'recorded',
+      demoType: 'POV', map: 'dod_some_very_long_map_name_b12', lengthSecs: 1500, recorderName: 'x', hltvName: null,
+      playerName: "Allen's Angels //m00cat[^n]",
+    }));
+    window.__mockInvokeHandlers.find_demos_by_player = async () => ({
+      matches: many, demosFound: 60, copiesSkipped: 0, fromCache: 60, readNow: 0, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 5,
+    });
+  }, longName);
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-body tr')).toHaveCount(60);
+
+  const wrap = page.locator('.find-by-player-table-wrap');
+  // Only the table area scrolls: the window itself has no scroll bar, and no sideways one either.
+  const sizes = await page.evaluate(() => {
+    const modal = document.querySelector('.modal-content.find-by-player');
+    const w = document.querySelector('.find-by-player-table-wrap');
+    return {
+      modalScrolls: modal.scrollHeight > modal.clientHeight + 1,
+      wrapScrollsY: w.scrollHeight > w.clientHeight + 1,
+      wrapScrollsX: w.scrollWidth > w.clientWidth + 1,
+    };
+  });
+  expect(sizes).toEqual({ modalScrolls: false, wrapScrollsY: true, wrapScrollsX: false });
+
+  // The three buttons are inside the viewport without scrolling the window.
+  for (const id of ['select-new', 'add', 'close']) {
+    const box = await page.locator(`#find-by-player-${id}-btn`).boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(700);
+  }
+  // In project is visible inside the table's own box.
+  const head = page.locator('#find-by-player-table th', { hasText: 'In project' });
+  const headBox = await head.boundingBox();
+  const wrapBox = await wrap.boundingBox();
+  expect(headBox.x + headBox.width).toBeLessThanOrEqual(wrapBox.x + wrapBox.width + 1);
+
+  // Scroll the rows: the header stays at the top of the table area.
+  expect(await head.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+  await wrap.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const after = await head.boundingBox();
+  const wrapAfter = await wrap.boundingBox();
+  expect(Math.abs(after.y - wrapAfter.y)).toBeLessThanOrEqual(3);
 });

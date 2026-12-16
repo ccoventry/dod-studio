@@ -980,7 +980,73 @@ button.danger-btn {
   line-height: 1.2;
 }
 
-/* Find by Player (#2061) */
+/* Find by Player (#2061): the window is a flex column, so only the results
+   table scrolls (its header stays put) and the buttons below it stay on
+   screen at any window height. */
+.modal-content.find-by-player {
+  display: flex;
+  flex-direction: column;
+  width: 92%;
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+}
+
+.find-by-player > * {
+  flex: 0 0 auto;
+}
+
+.find-by-player > .find-by-player-table-wrap {
+  flex: 1 1 auto;
+  min-height: 100px;
+  overflow: auto;
+}
+
+#find-by-player-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+
+#find-by-player-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-control);
+  color: var(--text-subtle);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#find-by-player-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The checkbox, Type, Map, Length, Their name and In project columns have
+   fixed widths; the File column takes the rest and wraps long names. */
+#find-by-player-table th:nth-child(1) { width: 32px; }
+#find-by-player-table th:nth-child(2) { width: 76px; }
+#find-by-player-table th:nth-child(3) { width: 120px; }
+#find-by-player-table th:nth-child(4) { width: 62px; }
+#find-by-player-table th:nth-child(5) { width: 150px; }
+#find-by-player-table th:nth-child(7) { width: 82px; }
+
+#find-by-player-table td:nth-child(6) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#find-by-player-table td.table-empty {
+  white-space: normal;
+}
+
 .find-by-player-grid {
   display: flex;
   gap: 8px;
@@ -1011,7 +1077,7 @@ button.danger-btn {
   list-style: none;
   margin: 4px 0;
   padding: 0;
-  max-height: 120px;
+  max-height: 72px;
   overflow-y: auto;
   font-size: 12px;
 }
