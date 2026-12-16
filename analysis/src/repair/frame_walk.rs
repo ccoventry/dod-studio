@@ -179,22 +179,15 @@ pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize
 /// lost with the end of the file). A copy that stopped after the file was
 /// given its full size has zeros from where it stopped to the end, its
 /// directory among them (#2059): its frames end where the zeros start, as if
-/// the file had been cut off there. Otherwise the frame the copy stopped in
-/// keeps its header and reads with a body of zeros, which the repair took for
-/// a join.
+/// the file had been cut off there, as the analyzer's tolerant parse reads
+/// it. Otherwise the frame the copy stopped in keeps its header and reads
+/// with a body of zeros, which the repair took for a join.
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
     match u32_at(bytes, DIRECTORY_OFFSET_POS) {
         Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => {
             let dir = dir as usize;
-            let zeros_from = bytes
-                .iter()
-                .rposition(|&b| b != 0)
-                .map_or(0, |last| last + 1);
-            if zeros_from <= dir && dir < bytes.len() {
-                zeros_from.max(DEMO_HEADER_SIZE)
-            } else {
-                dir
-            }
+            dem::demo_parser::zeros_from_a_stopped_copy(bytes, dir)
+                .map_or(dir, |zeros_from| zeros_from.max(DEMO_HEADER_SIZE))
         }
         _ => bytes.len(),
     }

@@ -425,7 +425,28 @@ mod tests {
         let len = bytes.len();
         bytes[len * 2 / 3..].fill(0);
         let err = check_demo_bytes(&bytes).unwrap_err();
-        assert!(err.contains("the directory holds 0 entries"), "{err}");
+        assert!(
+            err.contains(dem::demo_parser::EMPTY_DIRECTORY_REASON),
+            "{err}"
+        );
+    }
+
+    /// A count past what any demo has does not read either, with the count
+    /// named; the analyzer reads such a demo by walking its frames.
+    #[test]
+    fn a_directory_of_too_many_entries_does_not_read() {
+        let mut bytes = crate::tests_fixture::fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        bytes[directory..directory + 4].copy_from_slice(&1025u32.to_le_bytes());
+        let err = check_demo_bytes(&bytes).unwrap_err();
+        assert!(err.contains("1025 entries"), "{err}");
+        let read = crate::Analysis::try_from_bytes(&bytes).expect("read by its frames");
+        let whole = crate::tests_fixture::analysis();
+        assert_eq!(read.demo_info.damage, None);
+        assert_eq!(
+            read.state.current_time.viewdemo_offset,
+            whole.state.current_time.viewdemo_offset
+        );
     }
 
     fn fixture_demo() -> Demo {
