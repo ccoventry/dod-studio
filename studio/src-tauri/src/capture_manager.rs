@@ -997,6 +997,13 @@ struct TakeReport {
     short: usize,
 }
 
+/// Takes Render Studio can use: renderable, or rendered and deleted while
+/// capturing (#861) and still captured, so never more than are captured.
+fn renderable_count(blocks: &[VerifiedBlock]) -> usize {
+    let usable = |b: &&VerifiedBlock| b.renderable || (b.rendered && b.captured);
+    blocks.iter().filter(usable).count()
+}
+
 /// Runs verification for the batch that just ended, with "Checking the
 /// takes: N of M" on the status line while it runs (#952, throttled to
 /// ~33 ms like the patch line). `end.outcome` goes into the manifest file
@@ -1046,10 +1053,12 @@ fn check_takes(
             emit_checking(done);
         }
     });
+    let went = room.map(|room| move || room.drive_went_blocks());
+    let drive_went = went.as_ref().map(|w| w as &dyn Fn() -> Vec<usize>);
     mark_ended_batch_takes(
         &manifest,
         &mut blocks,
-        || room.map_or_else(Vec::new, |room| room.drive_went_blocks()),
+        drive_went,
         end.records,
         end.cut_by,
         Some(TAKE_SETTLE),
@@ -1080,9 +1089,7 @@ fn check_takes(
         ));
     }
     let captured_count = blocks.iter().filter(|b| b.captured).count();
-    // A take already rendered and deleted (#861) isn't one Render Studio
-    // missed.
-    let renderable_count = blocks.iter().filter(|b| b.renderable || b.rendered).count();
+    let renderable_count = renderable_count(&blocks);
 
     log_markdown(&crate::messages::capture::take_verify_session_summary(
         &manifest.session_id,

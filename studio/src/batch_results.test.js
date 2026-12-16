@@ -87,6 +87,32 @@ describe('resultsOf', () => {
     const { rows, totals } = resultsOf({ blocks: [block({ captured: true, renderable: false })] }, dispatch());
     expect(rows[0].status).toBe('unrenderable');
     expect(totals.captured - totals.renderable).toBe(1);
+    expect(totals.unusable).toBe(1);
+  });
+
+  // #2020 round 8: a rendered take the game then reported failed is not
+  // captured, so it is not one Render Studio can't use either.
+  it('never counts a rendered take that is not captured as one Render Studio can use', () => {
+    const { totals } = resultsOf({
+      blocks: [block({ captured: false, rendered: true, clip_verdict: { failed: 'no_stop' } })],
+    }, dispatch());
+    expect(totals.captured - totals.renderable).toBe(0);
+    expect(totals.unusable).toBe(0);
+  });
+
+  it("takes the take check's own counts when the payload carries them", () => {
+    const { totals } = resultsOf({
+      blocks: [block({ captured: true, renderable: true }), block({ captured: true, renderable: false })],
+      captured_count: 2,
+      renderable_count: 2,
+    }, dispatch());
+    expect(totals.renderable).toBe(2);
+    expect(totals.unusable).toBe(0);
+  });
+
+  it("never reads a negative count of takes Render Studio can't use", () => {
+    const { totals } = resultsOf({ blocks: [], captured_count: 0, renderable_count: 1 }, dispatch());
+    expect(totals.unusable).toBe(0);
   });
 });
 

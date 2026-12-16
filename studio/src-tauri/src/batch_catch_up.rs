@@ -91,9 +91,11 @@ fn catch_up_one(
     follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
-    crate::partial_takes::mark_short_takes(&manifest, &mut blocks);
     apply_console_log(&manifest, &mut blocks, log, log_path);
+    // Before the short check: a take HLAE never finished is named by why it
+    // ended, even when its video also reads no frames (#2014's step 47).
     apply_unfinished_takes(&manifest, &mut blocks);
+    crate::partial_takes::mark_short_takes(&manifest, &mut blocks);
     apply_obs_take_states(&manifest, &mut blocks);
     let captured = blocks.iter().filter(|b| b.captured).count();
     log_markdown(&crate::messages::catch_up::session_ran_while_closed(
@@ -408,6 +410,27 @@ mod tests {
         assert!(b[1].cut_short);
         assert_eq!(b[1].cut_by, Some(CutBy::GameClosed));
         assert!(cut.join("take0000").join("sound.wav").exists());
+    }
+
+    /// #2020's step 47 take (an AVI header never finished, so no frames,
+    /// beside a wav with sound whose size was never filled in) in a batch
+    /// caught up on after a restart: named cut short when the game closed,
+    /// as a watched batch names it cut off, not "no video frames".
+    #[test]
+    fn a_caught_up_take_with_no_frames_and_unfinished_sound_is_cut_short_by_the_game_closing() {
+        let manifests = Scratch::new("catch_up_cut_no_frames_2014");
+        let takes = Scratch::new("catch_up_cut_no_frames_2014_takes");
+        let cut = takes.path().join("b0");
+        crate::test_support::unfinished_avi_take(&cut, crate::test_support::wav_bytes(0, 1530));
+        let mut m = manifest("session_a", vec![block(&cut, 0, vec![0])], &["u0"]);
+        m.capture_fps = 10;
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let b = &batches[0].blocks[0];
+        assert!(!b.captured && b.cut_short);
+        assert_eq!(b.cut_by, Some(CutBy::GameClosed));
+        assert_eq!(b.short_take, None);
     }
 
     #[test]

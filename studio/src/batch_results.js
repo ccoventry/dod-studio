@@ -87,14 +87,20 @@ export function resultsOf(payload, dispatch) {
     bytes: b.bytes || 0,
     folder: b.take_folder,
   }));
+  // The take check's own counts (`capture_manager::renderable_count`) when
+  // the payload carries them; a catch-up's payload doesn't, so the same
+  // rule is read off its blocks: a take rendered and deleted while
+  // capturing is one Render Studio could use, while still captured.
+  const captured = payload?.captured_count ?? blocks.filter((b) => b.captured).length;
+  const renderable = payload?.renderable_count
+    ?? blocks.filter((b) => b.renderable || (b.rendered && b.captured)).length;
   return {
     rows,
     totals: {
       takes: blocks.length,
-      captured: blocks.filter((b) => b.captured).length,
-      // A take already rendered and deleted is not one Render Studio can't
-      // use, as the take check counts it.
-      renderable: blocks.filter((b) => b.renderable || b.rendered).length,
+      captured,
+      renderable,
+      unusable: Math.max(0, captured - renderable),
       bytes: rows.reduce((n, r) => n + r.bytes, 0),
     },
   };
@@ -137,7 +143,7 @@ function render() {
   summary.className = `batch-results-summary batch-results-${state.kind}`;
   const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
   const totals = state.totals
-    ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
+    ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.unusable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
   const obs = obsForRows(state.rows || [], obsClips);
   const obsMeasured = obs.filter(Boolean);

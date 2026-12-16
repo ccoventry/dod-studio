@@ -18,11 +18,11 @@ use native::hlcr::take_length::{self, PartialTake};
 /// unfinished too, and Cancel or the game closing is why. `drive_went`:
 /// the block indexes Render While Capturing has seen their capture drive go
 /// under so far, asked at each look at the takes (a settle's look during
-/// the take check counts).
+/// the take check counts); `None` when it didn't run.
 pub(crate) fn mark_ended_batch_takes(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
-    drive_went: impl Fn() -> Vec<usize>,
+    drive_went: Option<&dyn Fn() -> Vec<usize>>,
     records: Records,
     cut_by: CutBy,
     settle: Option<std::time::Duration>,
@@ -31,20 +31,18 @@ pub(crate) fn mark_ended_batch_takes(
     mark_cut_short(manifest, verified, records, cut_by);
 }
 
-/// Marks every take whose video stops well before its audio, or holds no
-/// frames, as partial (#1105, `take_length::short_take`), for a batch
-/// caught up on after a restart, whose unfinished takes are named by why
-/// they ended instead (`catch_up_takes::apply_unfinished_takes`). Takes with
-/// nothing on disk, or whose frames can't be counted (OBS, AGR: no video
-/// frames), are left as they are.
+/// Marks every take still captured whose video stops well before its
+/// audio, or holds no frames, as partial (#1105, `take_length::short_take`),
+/// for a batch caught up on after a restart. It runs after
+/// `catch_up_takes::apply_unfinished_takes` has named each take HLAE never
+/// finished by why it ended, so such a take keeps that cause even when its
+/// video also reads no frames (#2014's step 47). Takes with nothing on disk,
+/// or whose frames can't be counted (OBS, AGR: no video frames), are left
+/// as they are.
 pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [VerifiedBlock]) {
-    let judged = judge_takes(
-        manifest,
-        verified,
-        None,
-        Vec::new,
-        |block_folder, fps, _| take_length::short_take(block_folder, fps),
-    );
+    let judged = judge_takes(manifest, verified, None, None, |block_folder, fps, _| {
+        take_length::short_take(block_folder, fps)
+    });
     mark_all(verified, judged);
 }
 
@@ -61,12 +59,15 @@ pub(crate) fn mark_short_takes(manifest: &CaptureManifest, verified: &mut [Verif
 /// With `settle`, a take found partial is looked at once more after it:
 /// the game is killed the moment the batch ends, and HLAE may still be
 /// finishing the last take (an AVI header that reads 0 frames, a sound
-/// file whose size it fills in at the stop). `drive_went` is asked again
-/// for that look, and a take newly on it is looked at too.
+/// file whose size it fills in at the stop). The wait is also taken when
+/// `drive_went` is given and a take not on it can't show itself whole (no
+/// sound, AGR, OBS): a settling take's look may yet see its drive gone.
+/// `drive_went` is asked again for that look, and a take newly on it is
+/// looked at too.
 fn mark_files_partial(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
-    drive_went: impl Fn() -> Vec<usize>,
+    drive_went: Option<&dyn Fn() -> Vec<usize>>,
     settle: Option<std::time::Duration>,
 ) {
     let judged = judge_takes(
@@ -81,15 +82,18 @@ fn mark_files_partial(
 
 /// Each captured, unrendered take `judge` (take folder, capture rate,
 /// whether the block is on `drive_went`) finds partial. With `settle`, the
-/// takes it found partial are looked at again after waiting `settle` (no
-/// wait when it found none), and so is any take `drive_went`, asked again,
-/// newly lists. A take already marked partial is no longer captured, so it
-/// keeps its first cause.
+/// takes it found partial are looked at again after waiting `settle`, and
+/// so is any take `drive_went`, asked again, newly lists. The wait is taken
+/// when a take was found partial, or when `drive_went` is given and a take
+/// not on it would be partial were it listed (its files can't show it
+/// whole), since only such a take can be turned partial by a late look; no
+/// wait otherwise. A take already marked partial is no longer captured, so
+/// it keeps its first cause.
 fn judge_takes(
     manifest: &CaptureManifest,
     verified: &[VerifiedBlock],
     settle: Option<std::time::Duration>,
-    drive_went: impl Fn() -> Vec<usize>,
+    drive_went: Option<&dyn Fn() -> Vec<usize>>,
     judge: impl Fn(&std::path::Path, i32, bool) -> Option<PartialTake>,
 ) -> Vec<(usize, PartialTake)> {
     let judge_block = |i: usize, went: &[usize]| {
@@ -104,7 +108,8 @@ fn judge_takes(
         .filter(|(_, v)| v.captured && !v.rendered)
         .map(|(i, _)| i)
         .collect();
-    let first_went = drive_went();
+    let ask_went = || drive_went.map_or_else(Vec::new, |went| went());
+    let first_went = ask_went();
     let partial: Vec<(usize, PartialTake)> = unrendered
         .iter()
         .filter_map(|&i| judge_block(i, &first_went).map(|p| (i, p)))
@@ -112,10 +117,16 @@ fn judge_takes(
     let Some(settle) = settle else {
         return partial;
     };
-    if !partial.is_empty() {
+    let a_late_look_counts = || {
+        drive_went.is_some()
+            && unrendered
+                .iter()
+                .any(|&i| !first_went.contains(&i) && judge_block(i, &[i]).is_some())
+    };
+    if !partial.is_empty() || a_late_look_counts() {
         std::thread::sleep(settle);
     }
-    let went = drive_went();
+    let went = ask_went();
     let newly_went = |i: usize| went.contains(&i) && !first_went.contains(&i);
     let again: Vec<usize> = unrendered
         .into_iter()

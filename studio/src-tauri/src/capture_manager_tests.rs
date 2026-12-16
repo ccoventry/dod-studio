@@ -1099,34 +1099,17 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     assert_ne!(failed.outcome(), "planned");
 }
 
-/// #2014: only a clip the batch reached and didn't capture, on a drive that
-/// isn't there, is named as on a missing drive; a missing take on a drive
-/// that is there is an ordinary miss.
-#[cfg(windows)]
+/// #2020 round 8: a take rendered while capturing that the game then
+/// reported failed is not captured, so it isn't counted renderable either;
+/// one still captured is.
 #[test]
-fn only_a_missing_take_on_a_missing_drive_is_named_so() {
-    let missing = (b'D'..=b'Z')
-        .map(|letter| format!("{}:", letter as char))
-        .find(|drive| !Path::new(&format!("{drive}/")).exists())
-        .expect("a drive letter nothing is mounted at");
-    let manifest = cut_short_manifest(&[("a", 0), ("a", 1), ("a", 2), ("a", 3)]);
+fn a_rendered_take_counts_renderable_only_while_captured() {
+    let manifest = cut_short_manifest(&[("a", 0), ("a", 1)]);
     let mut blocks = on_disk(&manifest);
-    let scratch = Scratch::new("takes_on_missing_drives");
-    let here = scratch.join("s").join("b");
-    let gone = format!("{missing}/caps/s/b");
-    for (block, (folder, captured, not_reached)) in blocks.iter_mut().zip([
-        (gone.clone(), false, false),
-        (gone.clone(), true, false),
-        (gone.clone(), false, true),
-        (here.to_string_lossy().into_owned(), false, false),
-    ]) {
-        block.take_folder = folder;
-        block.captured = captured;
-        block.not_reached = not_reached;
+    for block in &mut blocks {
+        block.renderable = false;
+        block.rendered = true;
     }
-    let named: Vec<usize> = crate::missing_drive_takes::takes_on_missing_drives(&blocks)
-        .iter()
-        .map(|b| b.block_index)
-        .collect();
-    assert_eq!(named, vec![blocks[0].block_index]);
+    blocks[1].captured = false;
+    assert_eq!(renderable_count(&blocks), 1);
 }

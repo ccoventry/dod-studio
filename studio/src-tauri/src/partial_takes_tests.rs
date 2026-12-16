@@ -72,7 +72,7 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
     obs_take(&obs);
     let manifest = manifest_of(&[&whole, &short, &obs]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, Vec::new, None);
+    mark_files_partial(&manifest, &mut verified, None, None);
     assert!(verified[0].captured && verified[0].renderable && !verified[0].cut_short);
     assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
     assert_eq!(
@@ -106,7 +106,7 @@ fn a_take_finished_during_the_settle_is_not_short() {
     mark_files_partial(
         &manifest,
         &mut verified,
-        Vec::new,
+        None,
         Some(std::time::Duration::from_millis(500)),
     );
     writer.join().unwrap();
@@ -125,7 +125,7 @@ fn a_take_hlae_never_finished_is_not_captured_with_no_drive_seen_gone() {
     hlae_take(&cut, 30, 3, TakeSound::Unfinished);
     let manifest = manifest_of(&[&cut]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, Vec::new, None);
+    mark_files_partial(&manifest, &mut verified, None, None);
     assert!(!verified[0].captured && !verified[0].renderable && verified[0].cut_short);
     assert_eq!(
         verified[0].short_take,
@@ -147,7 +147,7 @@ fn a_whole_or_soundless_take_is_never_cut_off() {
     obs_take(&obs);
     let manifest = manifest_of(&[&whole, &obs]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, Vec::new, None);
+    mark_files_partial(&manifest, &mut verified, None, None);
     assert!(
         verified
             .iter()
@@ -173,7 +173,7 @@ fn an_agr_take_hlae_never_finished_is_not_captured() {
     agr_take(&cut, TakeSound::Unfinished);
     let manifest = manifest_of(&[&cut]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, Vec::new, None);
+    mark_files_partial(&manifest, &mut verified, None, None);
     assert!(!verified[0].captured);
     assert_eq!(
         verified[0].short_take,
@@ -193,7 +193,7 @@ fn a_whole_agr_take_is_captured() {
     agr_take(&whole, TakeSound::Finished);
     let manifest = manifest_of(&[&whole]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, Vec::new, None);
+    mark_files_partial(&manifest, &mut verified, None, None);
     assert!(verified[0].captured && verified[0].short_take.is_none());
 }
 
@@ -214,7 +214,7 @@ fn a_take_finished_during_the_settle_is_not_cut_off() {
     mark_files_partial(
         &manifest,
         &mut verified,
-        Vec::new,
+        None,
         Some(std::time::Duration::from_millis(500)),
     );
     writer.join().unwrap();
@@ -231,7 +231,7 @@ fn a_take_whose_drive_went_is_captured_only_when_its_files_show_it_whole() {
     obs_take(&obs);
     let manifest = manifest_of(&[&whole, &obs]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, || vec![0, 1, 7], None);
+    mark_files_partial(&manifest, &mut verified, Some(&|| vec![0, 1, 7]), None);
     assert!(verified[0].captured && !verified[0].cut_short);
     // Nothing in an OBS take can show it whole.
     assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
@@ -249,7 +249,7 @@ fn a_take_not_on_the_drive_went_list_is_not_marked_for_it() {
     obs_take(&obs);
     let manifest = manifest_of(&[&obs]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, Vec::new, None);
+    mark_files_partial(&manifest, &mut verified, None, None);
     assert!(verified[0].captured && verified[0].short_take.is_none());
 }
 
@@ -262,7 +262,7 @@ fn a_cut_off_take_keeps_its_cause_when_its_drive_went_too() {
     hlae_take(&cut, 30, 3, TakeSound::Unfinished);
     let manifest = manifest_of(&[&cut]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, || vec![0], None);
+    mark_files_partial(&manifest, &mut verified, Some(&|| vec![0]), None);
     assert_eq!(
         verified[0].short_take.map(|p| p.cause),
         Some(PartialCause::CutOff)
@@ -302,7 +302,7 @@ fn the_take_check_marks_an_unfinished_take_cut_off() {
     mark_ended_batch_takes(
         &manifest,
         &mut verified,
-        Vec::new,
+        None,
         Records::default(),
         CutBy::Cancel,
         None,
@@ -328,7 +328,7 @@ fn the_take_check_calls_a_take_with_no_frames_and_unfinished_sound_cut_off() {
     mark_ended_batch_takes(
         &manifest,
         &mut verified,
-        Vec::new,
+        None,
         Records::default(),
         CutBy::Cancel,
         None,
@@ -356,7 +356,7 @@ fn the_take_check_names_a_take_the_batchs_end_cut_by_that_end() {
     mark_ended_batch_takes(
         &manifest,
         &mut verified,
-        Vec::new,
+        None,
         one_clip_recording(),
         CutBy::Cancel,
         None,
@@ -378,7 +378,7 @@ fn the_take_check_marks_an_obs_take_whose_drive_went() {
     mark_ended_batch_takes(
         &manifest,
         &mut verified,
-        || vec![0],
+        Some(&|| vec![0]),
         Records::default(),
         CutBy::Cancel,
         None,
@@ -409,7 +409,7 @@ fn the_take_check_asks_for_the_drive_went_list_again_after_the_settle() {
     mark_ended_batch_takes(
         &manifest,
         &mut verified,
-        drive_went,
+        Some(&drive_went),
         Records::default(),
         CutBy::Cancel,
         Some(std::time::Duration::from_millis(10)),
@@ -425,6 +425,64 @@ fn the_take_check_asks_for_the_drive_went_list_again_after_the_settle() {
     );
 }
 
+/// The settle wait is taken for a take that can't show itself whole even
+/// when no take looked partial: an OBS take alone, its drive seen gone only
+/// by a look that lands during the wait (here 50 ms after the first ask),
+/// is still made partial.
+#[test]
+fn the_take_check_asks_for_the_drive_went_list_again_without_another_partial_take() {
+    let scratch = Scratch::new("ended_drive_went_late_alone_2014");
+    let obs = scratch.join("chain_01_b0");
+    obs_take(&obs);
+    let manifest = manifest_of(&[&obs]);
+    let mut verified = checked(&manifest);
+    let first_ask = std::cell::Cell::new(None::<std::time::Instant>);
+    let drive_went = || {
+        let first = *first_ask.get().get_or_insert_with(std::time::Instant::now);
+        first_ask.set(Some(first));
+        if first.elapsed() >= std::time::Duration::from_millis(50) {
+            vec![0]
+        } else {
+            vec![]
+        }
+    };
+    mark_ended_batch_takes(
+        &manifest,
+        &mut verified,
+        Some(&drive_went),
+        Records::default(),
+        CutBy::Cancel,
+        Some(std::time::Duration::from_millis(200)),
+    );
+    assert!(!verified[0].captured);
+    assert_eq!(
+        verified[0].short_take.map(|p| p.cause),
+        Some(PartialCause::DriveWent)
+    );
+}
+
+/// Without Render While Capturing there is no drive-went list to change,
+/// so an OBS take alone is captured and the take check doesn't wait.
+#[test]
+fn the_take_check_skips_the_settle_wait_without_a_drive_went_list() {
+    let scratch = Scratch::new("ended_no_room_obs_2014");
+    let obs = scratch.join("chain_01_b0");
+    obs_take(&obs);
+    let manifest = manifest_of(&[&obs]);
+    let mut verified = checked(&manifest);
+    let started = std::time::Instant::now();
+    mark_ended_batch_takes(
+        &manifest,
+        &mut verified,
+        None,
+        Records::default(),
+        CutBy::Cancel,
+        Some(std::time::Duration::from_secs(5)),
+    );
+    assert!(verified[0].captured && verified[0].short_take.is_none());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
 /// The take check leaves a whole take captured.
 #[test]
 fn the_take_check_keeps_a_whole_take_captured() {
@@ -436,7 +494,7 @@ fn the_take_check_keeps_a_whole_take_captured() {
     mark_ended_batch_takes(
         &manifest,
         &mut verified,
-        || vec![0],
+        Some(&|| vec![0]),
         Records::default(),
         CutBy::Cancel,
         None,
@@ -453,7 +511,7 @@ fn a_partial_takes_cause_is_written_to_the_manifest_file() {
     hlae_take(&cut, 30, 3, TakeSound::Unfinished);
     let manifest = manifest_of(&[&cut]);
     let mut verified = checked(&manifest);
-    mark_files_partial(&manifest, &mut verified, Vec::new, None);
+    mark_files_partial(&manifest, &mut verified, None, None);
     let dir = scratch.join("manifests");
     let file =
         crate::manifest_file::write_in(&dir, &manifest, "complete", Some(&verified)).unwrap();
