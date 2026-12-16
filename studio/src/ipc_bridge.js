@@ -935,8 +935,9 @@ export async function queueRenderBatch(payload) {
   // payload must match RenderBatchPayload:
   //   { render_directories, codec, custom_codec_args?, fps, ffmpeg_path? (a fallback only: Settings' is read at Start, #1658), export_directories, max_concurrent_renders }
   // Merges the scan into the queue (#772) and resolves to what changed:
-  //   { total, added, refreshed, kept, gone, gone_queued, clears, batches_ended } (ScanMergeSummary);
-  //   `clears` and `batches_ended` are for Render While Capturing's Start (#2011, #2024).
+  //   { total, added, refreshed, kept, gone, gone_queued, clears, pending, batches_ended, cancels } (ScanMergeSummary);
+  //   `clears`, `batches_ended` and `cancels` are for Render While Capturing's Start (#2011, #2024);
+  //   `batches_ended` is null when the scan left none of its takes Queued or Rendering.
   return invoke("queue_render_batch", { payload: payload })
     .catch((err) => {
       console.error("IPC Execution Error (queue_render_batch):", err);
@@ -948,11 +949,11 @@ export async function queueRenderBatch(payload) {
  *  Render While Capturing's: a batch that already runs takes the clip, which
  *  is no error; any other Start while one runs is refused. `clearsSeen` is
  *  the `clears` of the queue's summary the hand-off just made, so a Clear
- *  Queue since then is refused in its own words (#2011); `endsSeen` is its
- *  `batches_ended`, so a batch that rendered the clip and ended before this
- *  Start is no failure (#2024). */
-export async function startQueuedRender({ handoff = false, clearsSeen = null, endsSeen = null } = {}) {
-  return invoke("start_queued_render", { handoff, clearsSeen, endsSeen })
+ *  Queue since then is refused in its own words (#2011); `endsSeen` and
+ *  `cancelsSeen` are its `batches_ended` and `cancels`, so a batch that took
+ *  the clip and ended before this Start is no failure (#2024). */
+export async function startQueuedRender({ handoff = false, clearsSeen = null, endsSeen = null, cancelsSeen = null } = {}) {
+  return invoke("start_queued_render", { handoff, clearsSeen, endsSeen, cancelsSeen })
     .catch((err) => {
       console.error("IPC Execution Error (start_queued_render):", err);
       throw err;

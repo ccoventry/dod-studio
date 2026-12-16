@@ -6,9 +6,19 @@ use super::start::{StartBy, StartClaim};
 const HANDOFF: StartBy = StartBy::Handoff {
     clears_seen: None,
     ends_seen: None,
+    cancels_seen: None,
 };
 use super::*;
 use native::hlcr::autosave::{RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus};
+
+/// A hand-off's refusal as the user reads it (#2011).
+fn handoff_refusal(manager: &RenderManager, error: String, clears_seen: Option<usize>) -> String {
+    manager.cleared_since_queue(
+        error,
+        clears_seen,
+        crate::messages::render::HANDOFF_EMPTIED_BY_CLEAR,
+    )
+}
 
 #[test]
 fn the_scan_count_is_sent_at_most_every_33_ms_and_once_at_the_end() {
@@ -1172,7 +1182,7 @@ fn a_handoff_whose_clip_a_clear_took_before_its_start_is_refused_as_cleared() {
     manager.clear_or_defer(&path);
     let refused = manager.claim_start(true).unwrap_err();
     assert_eq!(
-        manager.handoff_refusal(refused, Some(queued.clears)),
+        handoff_refusal(&manager, refused, Some(queued.clears)),
         crate::messages::RENDER_START_EMPTIED_BY_CLEAR
     );
 }
@@ -1185,10 +1195,10 @@ fn a_handoff_finding_nothing_queued_without_a_clear_keeps_its_refusal() {
     let nothing = crate::messages::NOTHING_QUEUED_TO_RENDER.to_string();
     let clears = manager.clears.load(Ordering::SeqCst);
     assert_eq!(
-        manager.handoff_refusal(nothing.clone(), Some(clears)),
+        handoff_refusal(&manager, nothing.clone(), Some(clears)),
         nothing
     );
-    assert_eq!(manager.handoff_refusal(nothing.clone(), None), nothing);
+    assert_eq!(handoff_refusal(&manager, nothing.clone(), None), nothing);
 }
 
 /// Another refusal after a clear (FFmpeg's check, say) is left as it is.
@@ -1198,7 +1208,7 @@ fn a_handoff_refused_for_another_reason_after_a_clear_keeps_its_refusal() {
     let queued = merge_new_take(&manager, &path).expect("queued");
     manager.clear_or_defer(&path);
     assert_eq!(
-        manager.handoff_refusal("disk gone".to_string(), Some(queued.clears)),
+        handoff_refusal(&manager, "disk gone".to_string(), Some(queued.clears)),
         "disk gone"
     );
 }
@@ -1213,7 +1223,7 @@ fn a_queue_after_a_clear_carries_its_count_and_keeps_a_later_refusal() {
     assert_eq!(queued.clears, 1);
     let nothing = crate::messages::NOTHING_QUEUED_TO_RENDER.to_string();
     assert_eq!(
-        manager.handoff_refusal(nothing.clone(), Some(queued.clears)),
+        handoff_refusal(&manager, nothing.clone(), Some(queued.clears)),
         nothing
     );
 }
@@ -1230,7 +1240,7 @@ fn a_handoff_whose_clip_went_with_a_cleared_batch_is_refused_as_cleared() {
     end_batch(&manager, &path);
     let refused = manager.claim_start(true).unwrap_err();
     assert_eq!(
-        manager.handoff_refusal(refused, Some(queued.clears)),
+        handoff_refusal(&manager, refused, Some(queued.clears)),
         crate::messages::RENDER_START_EMPTIED_BY_CLEAR
     );
 }
@@ -1244,7 +1254,8 @@ async fn a_settled_handoff_start_after_a_clear_is_refused_as_cleared_and_a_plain
     manager.clear_or_defer(&path);
     let handoff = StartBy::Handoff {
         clears_seen: Some(queued.clears),
-        ends_seen: Some(queued.batches_ended),
+        ends_seen: queued.batches_ended,
+        cancels_seen: Some(queued.cancels),
     };
     assert_eq!(
         manager
@@ -1264,21 +1275,72 @@ async fn a_settled_handoff_start_after_a_clear_is_refused_as_cleared_and_a_plain
     );
 }
 
+/// #2023: "Finish clips automatically" queues its takes, a Clear Queue
+/// empties the list, then its Start (no hand-off) comes: refused as cleared,
+/// not "scan for takes first".
+#[tokio::test]
+async fn a_finish_start_after_a_clear_is_refused_as_cleared() {
+    let (manager, _dir, path) = recovered_manager("rm_2023_finish_cleared");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    manager.clear_or_defer(&path);
+    let finish = StartBy::from_command(None, Some(queued.clears), None, None);
+    assert_eq!(
+        manager
+            .claim_start_settled(finish, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::RENDER_START_EMPTIED_BY_CLEAR
+    );
+}
+
+/// #2023: with no Clear Queue since its queue, a finish Start that finds
+/// nothing queued keeps the plain refusal.
+#[tokio::test]
+async fn a_finish_start_with_no_clear_since_its_queue_keeps_the_plain_refusal() {
+    let (manager, _dir, path) = recovered_manager("rm_2023_finish_not_cleared");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    manager.clear_or_defer(&path);
+    let finish = StartBy::from_command(None, Some(queued.clears + 1), None, None);
+    assert_eq!(
+        manager
+            .claim_start_settled(finish, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::NOTHING_QUEUED_TO_RENDER
+    );
+}
+
 #[test]
-fn only_a_handoff_start_carries_the_queue_s_clear_count() {
+fn a_start_carries_the_queue_s_clear_count_only_when_given_one() {
     assert_eq!(
-        StartBy::from_command(None, Some(3), Some(1)),
+        StartBy::from_command(None, None, None, None),
         StartBy::Plain
     );
     assert_eq!(
-        StartBy::from_command(Some(false), Some(3), Some(1)),
+        StartBy::from_command(Some(false), None, None, None),
         StartBy::Plain
     );
     assert_eq!(
-        StartBy::from_command(Some(true), Some(3), Some(1)),
+        StartBy::from_command(None, Some(3), None, None),
+        StartBy::AfterQueue { clears_seen: 3 }
+    );
+    assert_eq!(
+        StartBy::from_command(Some(false), Some(3), Some(1), Some(2)),
+        StartBy::AfterQueue { clears_seen: 3 }
+    );
+    // The batches-ended and cancel counts are a hand-off's only (#2024).
+    assert_eq!(
+        StartBy::from_command(None, None, Some(1), Some(2)),
+        StartBy::Plain
+    );
+    assert_eq!(
+        StartBy::from_command(Some(true), Some(3), Some(1), Some(2)),
         StartBy::Handoff {
             clears_seen: Some(3),
-            ends_seen: Some(1)
+            ends_seen: Some(1),
+            cancels_seen: Some(2),
         }
     );
 }
@@ -1848,7 +1910,8 @@ async fn a_handoff_whose_clip_an_ended_batch_rendered_is_no_failure() {
     end_batch(&manager, &path);
     let handoff = StartBy::Handoff {
         clears_seen: Some(queued.clears),
-        ends_seen: Some(queued.batches_ended),
+        ends_seen: queued.batches_ended,
+        cancels_seen: Some(queued.cancels),
     };
     let claimed = manager
         .claim_start_settled(handoff, &path, &|| {})
@@ -1869,7 +1932,8 @@ async fn a_handoff_with_no_batch_ended_since_its_queue_keeps_its_refusal() {
     set_status(&manager, 'c', "Cancelled");
     let handoff = StartBy::Handoff {
         clears_seen: Some(queued.clears),
-        ends_seen: Some(queued.batches_ended),
+        ends_seen: queued.batches_ended,
+        cancels_seen: Some(queued.cancels),
     };
     assert_eq!(
         manager
@@ -1889,7 +1953,8 @@ async fn a_handoff_with_no_batch_ended_since_its_queue_keeps_its_refusal() {
     end_batch(&manager, &path);
     let handoff = StartBy::Handoff {
         clears_seen: Some(queued.clears),
-        ends_seen: Some(queued.batches_ended),
+        ends_seen: queued.batches_ended,
+        cancels_seen: Some(queued.cancels),
     };
     assert_eq!(
         manager
@@ -1899,4 +1964,88 @@ async fn a_handoff_with_no_batch_ended_since_its_queue_keeps_its_refusal() {
             .unwrap_err(),
         crate::messages::RENDER_START_EMPTIED_BY_CLEAR
     );
+}
+
+/// #2024 review: a hand-off whose queue left no row of its clip Queued (the
+/// take's row was Finished from before) gets no batches-ended count, so a
+/// batch that ends before its Start does not make "nothing queued" a success.
+#[tokio::test]
+async fn a_handoff_whose_queue_added_nothing_keeps_its_refusal_when_a_batch_ended() {
+    let (manager, _dir, path) = recovered_manager("rm_2024_added_nothing");
+    start(&manager, &path).expect("starts");
+    merge_new_take(&manager, &path).expect("queued");
+    set_status(&manager, 'c', "Finished");
+    let queued = merge_new_take(&manager, &path).expect("queued again");
+    assert_eq!((queued.pending, queued.batches_ended), (0, None));
+    set_status(&manager, 'b', "Finished");
+    end_batch(&manager, &path);
+    let handoff = StartBy::Handoff {
+        clears_seen: Some(queued.clears),
+        ends_seen: queued.batches_ended,
+        cancels_seen: Some(queued.cancels),
+    };
+    assert_eq!(
+        manager
+            .claim_start_settled(handoff, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::NOTHING_QUEUED_TO_RENDER
+    );
+}
+
+/// #2024 review: the user cancels the clip's row after its queue and the
+/// batch then ends: no batch took the clip, so the refusal stays.
+#[tokio::test]
+async fn a_handoff_whose_clip_was_cancelled_since_its_queue_keeps_its_refusal() {
+    let (manager, _dir, path) = recovered_manager("rm_2024_cancelled");
+    start(&manager, &path).expect("starts");
+    let queued = merge_new_take(&manager, &path).expect("queued");
+    assert_eq!(queued.pending, 1);
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        let clip = jobs
+            .iter_mut()
+            .find(|j| j.clip.take_folder.ends_with('c'))
+            .expect("the clip's row");
+        assert_eq!(manager.cancel_row(clip), Some(true));
+    }
+    set_status(&manager, 'b', "Finished");
+    end_batch(&manager, &path);
+    let handoff = StartBy::Handoff {
+        clears_seen: Some(queued.clears),
+        ends_seen: queued.batches_ended,
+        cancels_seen: Some(queued.cancels),
+    };
+    assert_eq!(
+        manager
+            .claim_start_settled(handoff, &path, &|| {})
+            .await
+            .map(|claimed| claimed.is_some())
+            .unwrap_err(),
+        crate::messages::NOTHING_QUEUED_TO_RENDER
+    );
+}
+
+/// #2024 review: every cancel command goes through `cancel_row`, which
+/// counts a Queued or Rendering row it catches and leaves any other alone.
+#[test]
+fn cancel_row_counts_only_the_rows_it_catches() {
+    let (manager, _dir, _path) = recovered_manager("rm_2024_cancel_row");
+    let mut jobs = lock_or_recover(&manager.jobs);
+    let before = manager.cancels.load(Ordering::SeqCst);
+    let statuses = ["Queued", "Rendering", "Finished", "Error", "Cancelled"];
+    let caught: Vec<Option<bool>> = statuses
+        .iter()
+        .map(|status| {
+            jobs[0].status = status.to_string();
+            manager.cancel_row(&mut jobs[0])
+        })
+        .collect();
+    assert_eq!(
+        caught,
+        vec![Some(true), Some(false), None, None, None],
+        "Queued becomes Cancelled, Rendering is told to stop"
+    );
+    assert_eq!(manager.cancels.load(Ordering::SeqCst), before + 2);
 }

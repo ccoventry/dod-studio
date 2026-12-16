@@ -1,12 +1,12 @@
 // The wiring of #1868: only Render While Capturing's Start says `handoff`, so
 // a running batch takes its clip while any other Start is still refused. It
-// also passes on the Clear Queue count (#2011) and the batches-ended count
-// (#2024) its queue saw.
+// also passes on the Clear Queue count (#2011) and the batches-ended and
+// cancel counts (#2024) its queue saw.
 import { describe, it, expect, vi } from 'vitest';
 
 const handlers = {};
 // The queue's summary says how many Clear Queues and batch ends it had seen.
-const invoke = vi.fn((cmd) => Promise.resolve(cmd === 'queue_render_batch' ? { added: 1, clears: 3, batches_ended: 5 } : undefined));
+const invoke = vi.fn((cmd) => Promise.resolve(cmd === 'queue_render_batch' ? { added: 1, clears: 3, batches_ended: 5, cancels: 2 } : undefined));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }));
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn((name, handler) => { handlers[name] = handler; return Promise.resolve(() => {}); }),
@@ -25,7 +25,7 @@ describe('start_queued_render hand-off flag (#1868)', () => {
   it('a plain Start sends handoff false', async () => {
     invoke.mockClear();
     await startQueuedRender();
-    expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: false, clearsSeen: null, endsSeen: null });
+    expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: false, clearsSeen: null, endsSeen: null, cancelsSeen: null });
   });
 
   it("a clip Render While Capturing queues starts with handoff true and its queue's counts", async () => {
@@ -33,7 +33,7 @@ describe('start_queued_render hand-off flag (#1868)', () => {
     initRenderWhileCapturing();
     await handlers.capture_clip_ready({ payload: { take_folder: 'T:/take_a' } });
     await vi.waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: true, clearsSeen: 3, endsSeen: 5 });
+      expect(invoke).toHaveBeenCalledWith('start_queued_render', { handoff: true, clearsSeen: 3, endsSeen: 5, cancelsSeen: 2 });
     });
   });
 });

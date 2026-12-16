@@ -372,6 +372,10 @@ pub struct RenderManager {
     /// a hand-off that finds nothing queued can tell that a batch which has
     /// since ended took its clip (#2024).
     batches_ended: Arc<AtomicUsize>,
+    /// Every cancel request that caught a Queued or Rendering row, counted
+    /// under `jobs`: a row cancelled since a hand-off's queue may be its
+    /// clip's, so a batch that ended since did not take that clip (#2024).
+    cancels: AtomicUsize,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     /// Persisted so Start can run the existing job list again (after a
@@ -491,6 +495,7 @@ impl RenderManager {
             clearing: Arc::new(AtomicBool::new(false)),
             clears: Arc::new(AtomicUsize::new(0)),
             batches_ended: Arc::new(AtomicUsize::new(0)),
+            cancels: AtomicUsize::new(0),
             wake_lock: Arc::new(Mutex::new(None)),
             render_session: Arc::new(Mutex::new(None)),
             last_config: Arc::new(Mutex::new(None)),
@@ -1650,9 +1655,11 @@ fn first_wave_pieces(
 /// Clear Queue stops the batch (#1881, `claim_start`). Any other Start while
 /// a batch runs is refused. `clears_seen` is the `clears` of the queue's
 /// summary, so a Clear Queue that took the clip just before this Start is
-/// refused in its own words too (#2011, `handoff_refusal`). `ends_seen` is
-/// its `batches_ended`, so a batch that took the clip and ended before this
-/// Start is no failure (#2024).
+/// refused in its own words too (#2011, `cleared_since_queue`); "Finish clips
+/// automatically" sends it too, with `handoff` off (#2023). A hand-off's
+/// `ends_seen` and `cancels_seen` are the summary's `batches_ended` and
+/// `cancels`, so a batch that took the clip and ended before this Start is
+/// no failure (#2024, `taken_by_ended_batch`).
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
@@ -1660,10 +1667,11 @@ pub async fn start_queued_render(
     handoff: Option<bool>,
     clears_seen: Option<usize>,
     ends_seen: Option<usize>,
+    cancels_seen: Option<usize>,
 ) -> Result<(), String> {
     let autosave = autosave_path();
     let send_list = || emit_jobs_snapshot(&app, &state.jobs);
-    let by = start::StartBy::from_command(handoff, clears_seen, ends_seen);
+    let by = start::StartBy::from_command(handoff, clears_seen, ends_seen, cancels_seen);
     let Some((claim, config, starting)) =
         state.claim_start_settled(by, &autosave, &send_list).await?
     else {
@@ -1755,6 +1763,25 @@ pub async fn set_render_job_codec(
     Ok(())
 }
 
+impl RenderManager {
+    /// Cancels one row, under the jobs lock its caller holds: a Rendering
+    /// row is told to stop and a Queued one becomes Cancelled, and either is
+    /// counted in `cancels` for the hand-off's check (#2024). `None` for a
+    /// row that is neither, left alone; else whether its status changed.
+    fn cancel_row(&self, job: &mut RenderJobRuntime) -> Option<bool> {
+        if job.status != "Queued" && job.status != "Rendering" {
+            return None;
+        }
+        job.cancel_flag.store(true, Ordering::Relaxed);
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+        let queued = job.status == "Queued";
+        if queued {
+            job.status = "Cancelled".to_string();
+        }
+        Some(queued)
+    }
+}
+
 #[tauri::command]
 pub async fn cancel_render_job(
     app: AppHandle,
@@ -1763,17 +1790,11 @@ pub async fn cancel_render_job(
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
     let mut jobs = lock_or_recover(&state.jobs);
-    let mutated = if let Some(job) = jobs.iter_mut().find(|j| j.id == job_id) {
-        job.cancel_flag.store(true, Ordering::Relaxed);
-        if job.status == "Queued" {
-            job.status = "Cancelled".to_string();
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
+    let mutated = jobs
+        .iter_mut()
+        .find(|j| j.id == job_id)
+        .and_then(|job| state.cancel_row(job))
+        .unwrap_or(false);
     drop(jobs);
     if mutated {
         state.sync_idle_autosave();
@@ -1899,13 +1920,9 @@ pub async fn cancel_render_jobs(
     {
         let mut jobs = lock_or_recover(&state.jobs);
         for job in jobs.iter_mut().filter(|j| job_ids.contains(&j.id)) {
-            if job.status == "Rendering" || job.status == "Queued" {
-                job.cancel_flag.store(true, Ordering::Relaxed);
+            if let Some(changed) = state.cancel_row(job) {
                 cancelled += 1;
-            }
-            if job.status == "Queued" {
-                job.status = "Cancelled".to_string();
-                mutated = true;
+                mutated |= changed;
             }
         }
     }
@@ -1934,8 +1951,7 @@ pub async fn cancel_queued_render_jobs(
     {
         let mut jobs = lock_or_recover(&state.jobs);
         for job in jobs.iter_mut().filter(|j| j.status == "Queued") {
-            job.cancel_flag.store(true, Ordering::Relaxed);
-            job.status = "Cancelled".to_string();
+            state.cancel_row(job);
             cancelled += 1;
         }
     }
