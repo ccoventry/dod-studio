@@ -260,11 +260,11 @@ pub fn queue_batch_found(
     )
 }
 
-/// A scan found takes that take cleanup or Delete Take is deleting now and
-/// left them out of the list (#2022).
-pub fn scan_left_out_going(count: usize) -> String {
+/// A scan found takes that take cleanup or Delete Take is deleting now, or
+/// deleted while the scan ran, and left them out of the list (#2022).
+pub fn scan_left_out_leaving(count: usize) -> String {
     format!(
-        "[render] queue_render_batch: {count} take(s) left out: being deleted now or already gone"
+        "[render] queue_render_batch: {count} take(s) left out: being deleted now or deleted during the scan"
     )
 }
 

@@ -1151,7 +1151,7 @@ fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSumma
             path,
             vec![new_take("Z:/new-take-c")],
             &HashSet::new(),
-            &|_| false,
+            &crate::take_leaving::scan_window(),
             &settings,
             &RenderConfig::default(),
         )
@@ -1877,9 +1877,10 @@ fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
     assert_eq!(rows[0].take_fps, Some(120));
 }
 
-/// #2022: a scan merged through `left_out_of_scan`, as `scan_and_merge` does,
+/// #2022: a scan merged through its `ScanWindow`, as `scan_and_merge` does,
 /// adds no row for a take that is leaving (its delete marked it before its rows
-/// went), and adds it once the delete is over and the folder is still there.
+/// went), nor once its delete ended during the scan with the folder still
+/// there (review 2, findings 8 and 9); a scan opened after the delete lists it.
 #[test]
 fn a_scan_adds_no_row_for_a_leaving_take_until_its_delete_is_over() {
     let (manager, dir, path) = recovered_manager("rm_2022_scan_leaving");
@@ -1891,22 +1892,30 @@ fn a_scan_adds_no_row_for_a_leaving_take_until_its_delete_is_over() {
         custom_codec_args: String::new(),
         fps: 60,
     };
-    let merge = || {
+    let merge = |scan: &crate::take_leaving::ScanWindow| {
         manager
             .merge_into_list(
                 &path,
                 vec![new_take(&folder)],
                 &HashSet::new(),
-                &left_out_of_scan,
+                scan,
                 &settings,
                 &RenderConfig::default(),
             )
             .map(|(summary, _)| summary)
             .expect("merged")
     };
-    let leaving = crate::take_cleanup_manager::leaving(&take);
-    let during = merge();
-    assert_eq!((during.added, during.going), (0, 1));
+    let scan = crate::take_leaving::scan_window();
+    let leaving = crate::take_leaving::leaving(&take);
+    let during = merge(&scan);
+    assert_eq!((during.added, during.leaving), (0, 1));
     drop(leaving);
-    assert_eq!(merge().added, 1);
+    let after = merge(&scan);
+    assert_eq!(
+        (after.added, after.leaving),
+        (0, 1),
+        "left during this scan"
+    );
+    drop(scan);
+    assert_eq!(merge(&crate::take_leaving::scan_window()).added, 1);
 }

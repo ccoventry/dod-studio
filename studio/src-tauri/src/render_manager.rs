@@ -40,7 +40,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, left_out_of_scan, take_rate};
+use scan_merge::{NewJobSettings, ScannedTake, still_on_disk, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -1412,6 +1412,9 @@ async fn scan_and_merge(
         payload.max_concurrent_renders,
     ));
 
+    // Open before the walk: a take whose delete ends from here on is left out
+    // of this scan's merge, whatever its folder holds then (#2022).
+    let scan = crate::take_leaving::scan_window();
     // The folders of the rows already listed, to tell a take that is gone
     // from one this scan just didn't reach. Checked with the walk below, off
     // the jobs lock.
@@ -1494,7 +1497,7 @@ async fn scan_and_merge(
                     .into_iter()
                     .filter(|f| !std::path::Path::new(f).is_dir())
                     .collect();
-                (scanned, gone)
+                (still_on_disk(scanned), gone)
             }
         }))
         .await?;
@@ -1532,7 +1535,7 @@ async fn scan_and_merge(
         &autosave_path(),
         scanned,
         &gone_folders,
-        &left_out_of_scan,
+        &scan,
         &new_job_settings,
         &config,
     )?;
@@ -1544,9 +1547,6 @@ async fn scan_and_merge(
         summary.gone,
         summary.gone_queued,
     ));
-    if summary.going > 0 {
-        log_markdown(&crate::messages::render::scan_left_out_going(summary.going));
-    }
 
     if empty {
         settle_batch_state(state);
@@ -2025,7 +2025,9 @@ pub async fn clear_render_queue(
 /// for real-vs-estimated size ratios observed live (~70-160x for
 /// h264_nvenc). The frontend's label says so explicitly rather than implying
 /// a number this loose is a real prediction.
-#[tauri::command]
+/// Async so the main thread never waits on the jobs lock, which a scan's merge
+/// holds (#2022).
+#[tauri::command(async)]
 pub fn get_render_required_estimate_gb(state: tauri::State<'_, RenderManager>) -> f64 {
     let total: u64 = lock_or_recover(&state.jobs)
         .iter()
