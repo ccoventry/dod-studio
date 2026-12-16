@@ -40,7 +40,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, take_rate};
+use scan_merge::{NewJobSettings, ScannedTake, read_scanned, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -1412,6 +1412,9 @@ async fn scan_and_merge(
         payload.max_concurrent_renders,
     ));
 
+    // Open before the walk: a take whose delete ends from here on is left out
+    // of this scan's merge, whatever its folder holds then (#2022).
+    let scan = crate::take_leaving::scan_window();
     // The folders of the rows already listed, to tell a take that is gone
     // from one this scan just didn't reach. Checked with the walk below, off
     // the jobs lock.
@@ -1463,38 +1466,7 @@ async fn scan_and_merge(
                 while let Ok(clip) = clip_rx.try_recv() {
                     clips.push(clip);
                 }
-                // Each take's history and surviving output are read here too,
-                // so the merge below only moves rows around under the lock.
-                let scanned: Vec<ScannedTake> = clips
-                    .into_iter()
-                    .map(|mut clip| {
-                        clip.clip_name = take_key(std::path::Path::new(&clip.take_folder))
-                            .and_then(|key| clip_names.get(&key).cloned());
-                        let history = history_for(&clip.take_folder);
-                        // A stream rendered before, with the file still
-                        // there, comes in as Finished (#70): Start renders
-                        // what has no render yet, and Retry queues it again.
-                        let finished_output =
-                            last_finished_output(&history, &attempt_stream(&clip));
-                        let take_fps = take_rate(
-                            native::hlcr::take_meta::recorded_fps(std::path::Path::new(
-                                &clip.take_folder,
-                            )),
-                            batch_capture_fps,
-                        );
-                        ScannedTake {
-                            clip,
-                            history,
-                            finished_output,
-                            take_fps,
-                        }
-                    })
-                    .collect();
-                let gone: HashSet<String> = known_folders
-                    .into_iter()
-                    .filter(|f| !std::path::Path::new(f).is_dir())
-                    .collect();
-                (scanned, gone)
+                read_scanned(clips, known_folders, &clip_names, batch_capture_fps)
             }
         }))
         .await?;
@@ -1532,6 +1504,7 @@ async fn scan_and_merge(
         &autosave_path(),
         scanned,
         &gone_folders,
+        &scan,
         &new_job_settings,
         &config,
     )?;
@@ -2021,7 +1994,9 @@ pub async fn clear_render_queue(
 /// for real-vs-estimated size ratios observed live (~70-160x for
 /// h264_nvenc). The frontend's label says so explicitly rather than implying
 /// a number this loose is a real prediction.
-#[tauri::command]
+/// Async so the main thread never waits on the jobs lock, which a scan's merge
+/// holds (#2022).
+#[tauri::command(async)]
 pub fn get_render_required_estimate_gb(state: tauri::State<'_, RenderManager>) -> f64 {
     let total: u64 = lock_or_recover(&state.jobs)
         .iter()
