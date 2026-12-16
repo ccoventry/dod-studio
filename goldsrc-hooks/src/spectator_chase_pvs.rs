@@ -47,8 +47,9 @@
 //! POV demo or a game joined as a player is not spectate-only, so all of
 //! those are left alone.
 //!
-//! Its own switch, [`NAME`], off by default: it changes what a chase camera
-//! draws, and every change to a demo's picture is opt-in (#1822). Read every
+//! Its own switch, [`NAME`], on by default: players vanishing around a chase
+//! camera because the game culls from the map's origin are a fault nobody
+//! would choose, not a look (#2042, CLAUDE.md "Stock look by default"). Read every
 //! frame, so it can be switched mid-demo. `GOLDSRC_HOOKS_CHASE_PVS=0` turns it
 //! off for a session, whatever the cvar says.
 
@@ -61,8 +62,8 @@ use crate::setting::Setting;
 /// The switch: 1 culls a chase camera's entities from the camera.
 pub const NAME: &str = console_name!("spec_fix_chase_culling");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static SETTING: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// Whether to act at all -- `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the
 /// session, whatever [`SETTING`] says.
@@ -118,10 +119,10 @@ pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial, main_view: bool)
 mod tests {
     use super::*;
 
-    /// #1822.
+    /// A fault fix, on by default (#2042).
     #[test]
-    fn off_by_default() {
-        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
     }
 
     #[test]

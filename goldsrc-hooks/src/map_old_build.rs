@@ -1,4 +1,4 @@
-//! `ds_map_fix_old_build` (off by default, #1822): a demo recorded on an older build
+//! `ds_map_fix_old_build` (on by default, a fault fix, #2042): a demo recorded on an older build
 //! of its map draws its brush entities with the pieces they were spawned
 //! with, so it shows no black boxes or solid water where the map changed
 //! (#1540).
@@ -65,10 +65,11 @@ use world::{Fingerprint, NotRead};
 
 pub const NAME: &str = console_name!("map_fix_old_build");
 
-/// The switch, or its default (off) when the cvar could not be registered:
-/// it changes what an older build's demo draws, and every change to a demo's
-/// picture is opt-in (#1822).
-pub static SETTING: Setting = Setting::new(NAME, false);
+/// The switch, or its default (on) when the cvar could not be registered:
+/// black boxes and solid water where the map changed are a fault nobody
+/// would choose, not a look, and a demo on the map's own build is left as it
+/// is (#2042, CLAUDE.md "Stock look by default").
+pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// How often [`poll`] reads the playing demo's name: a new demo's line comes
 /// at most this late, and its decisions are already right when its world or
@@ -571,8 +572,7 @@ mod tests {
     /// other test sees either change.
     #[test]
     fn live_play_is_never_changed() {
-        assert!(!SETTING.on(), "off by default (#1822)");
-        SETTING.fallback.store(true, Ordering::Relaxed);
+        assert!(SETTING.on(), "on by default, a fault fix (#2042)");
         // No demo playing (what `poll` reads in live play): inactive, the
         // entity is drawn as the engine set it up, and nothing is decided.
         PLAYING.store(false, Ordering::Relaxed);
@@ -586,9 +586,10 @@ mod tests {
         // A demo playing, with the setting on: active.
         PLAYING.store(true, Ordering::Relaxed);
         assert!(is_active());
-        // The setting at its default, off: inactive.
+        // The setting turned off: inactive.
         SETTING.fallback.store(false, Ordering::Relaxed);
         assert!(!is_active());
+        SETTING.fallback.store(true, Ordering::Relaxed);
         PLAYING.store(false, Ordering::Relaxed);
     }
 
