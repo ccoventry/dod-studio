@@ -33,7 +33,7 @@ function job(id, block, status, extra = {}) {
 async function gotoHarness(page) {
   await page.addInitScript(() => {
     window.__mockInvokeHandlers = {
-      queue_render_batch: (args) => ({ total: args.payload.render_directories.length, added: args.payload.render_directories.length }),
+      queue_render_batch: (args) => ({ total: args.payload.render_directories.length, added: args.payload.render_directories.length, clears: 4 }),
       get_export_pool_free_gb: () => 100,
       get_render_required_estimate_gb: () => 0,
     };
@@ -62,6 +62,9 @@ test('queues and starts the batch\'s own takes, then reports progress and the en
   await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
 
   await expect.poll(() => invocations(page, 'start_queued_render')).toHaveLength(1);
+  // #2023: the Start carries the queue's Clear Queue count, so a Clear Queue in between is a warning.
+  const [started] = await invocations(page, 'start_queued_render');
+  expect(started).toEqual({ handoff: false, clearsSeen: 4, endsSeen: null, cancelsSeen: null });
   const [queued] = await invocations(page, 'queue_render_batch');
   expect(queued.payload).toMatchObject({
     render_directories: [BLOCK_A, BLOCK_B],

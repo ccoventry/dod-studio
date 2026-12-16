@@ -619,6 +619,9 @@ pub struct VerifiedBlock {
     /// The batch ended before it got to this clip (#1434): no take, but
     /// nothing went wrong with it, so it isn't missing.
     pub not_reached: bool,
+    /// The game's batch skipped this clip's demo (#2025): why, in the hook's
+    /// words. No take, and Last Batch says why rather than only "Missing".
+    pub skipped_by_game: Option<String>,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -850,16 +853,24 @@ fn folder_bytes(path: &Path) -> u64 {
         .sum()
 }
 
+/// Whether a file anywhere under `path` is captured output. Stops at the
+/// first one, so a take of thousands of frames costs a few reads.
 fn take_folder_has_content(path: &Path) -> bool {
     // Our own metadata does not count as captured output. It is written into
     // this folder after verification, so it cannot affect the batch that made
     // it — but a re-verification of an older session would otherwise report a
     // capture that never happened.
+    //
+    // Folders don't count either: OBS mode makes `take0000\all` before it
+    // starts recording, so a clip OBS never recorded left only empty folders
+    // and was counted captured, its highlight unticked (#2027).
     std::fs::read_dir(path)
         .map(|entries| {
-            entries
-                .flatten()
-                .any(|e| !native::hlcr::take_meta::is_metadata(&e.file_name()))
+            entries.flatten().any(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => take_folder_has_content(&e.path()),
+                Ok(_) => !native::hlcr::take_meta::is_metadata(&e.file_name()),
+                Err(_) => false,
+            })
         })
         .unwrap_or(false)
 }
@@ -923,6 +934,7 @@ pub(crate) fn verify_capture_takes_settling(
                 clip_verdict: None,
                 ramped_gaps: block.ramped_gaps,
                 not_reached: false,
+                skipped_by_game: None,
             }
         })
         .collect();
@@ -961,7 +973,7 @@ pub(crate) fn verify_capture_takes_settling(
 /// Runs **after** verification and only for blocks that actually landed. A
 /// metadata file in a block that produced nothing would be misleading on its
 /// own, and `take_folder_has_content` decides a take was captured by asking
-/// whether its folder is non-empty — that check now skips our own file, so the
+/// whether its folder holds a file — that check now skips our own file, so the
 /// ordering here is belt-and-braces rather than the only thing holding it up.
 ///
 /// Best-effort throughout: a capture that succeeded must never be reported as
@@ -1294,6 +1306,9 @@ pub async fn start_capture_batch_impl(
         let mut slot = lock_or_recover(&manager.last_config);
         *slot = Some(patcher_config.clone());
     }
+    // Each config an Initial `exec` runs is read once for this batch's jobs,
+    // flush and recorded settings, until its planning ends (#1975).
+    let execs_held = native::game_config::hold_followed_execs(&patcher_config);
 
     let reuse_game_pid = payload.reuse_game_pid;
     // For the manifest (#545): which highlight each payload index is.
@@ -1334,6 +1349,8 @@ pub async fn start_capture_batch_impl(
 
     // ── Offload blocking I/O to a dedicated thread ────────────────────────────
     tokio::task::spawn_blocking(move || {
+        // Released when planning ends, however it ends.
+        let _execs_held = execs_held;
         // The first line at once (#952): the steps before the first count
         // (the unchanged check below, copies beside the game) report none.
         let _ = app_handle_clone.emit(
@@ -1545,6 +1562,31 @@ pub async fn start_capture_batch_impl(
                         &native::game_config::cfg_scan::demo_filtered_commands(&commands),
                     ) {
                         log_markdown(&line);
+                    }
+                    // The jobs and the recorded settings were planned for a
+                    // seeking batch, which counts what a config an Initial
+                    // `exec` sets; patched, the filter drops that `exec`, so
+                    // the ring, the flush and the FOV go by the patched rule
+                    // (#1975).
+                    patcher_config.hook_runs_batch = false;
+                    native::game_config::pin_decals_for_patched_batch(
+                        &mut patch_jobs,
+                        &patcher_config,
+                    );
+                    if let Some(manifest) = lock_or_recover(&manifest_arc).as_mut() {
+                        let settings = native::hlcr::take_settings::CaptureSettings::from_config(
+                            &patcher_config,
+                            env!("CARGO_PKG_VERSION"),
+                        );
+                        // The log and the file on disk said the seeking
+                        // batch's settings; say the ones the takes get.
+                        if manifest.settings.as_ref() != Some(&settings) {
+                            log_markdown(&crate::messages::capture::take_settings_recorded(
+                                &settings,
+                            ));
+                            manifest.settings = Some(settings);
+                            crate::manifest_file::write(manifest, "planned", None);
+                        }
                     }
                     None
                 }
@@ -2010,6 +2052,12 @@ pub async fn start_capture_batch_impl(
                             clip_evidence.late_starts.push(late);
                         }
                         EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
+                        // Once per skipped demo (#2025): no throttle. The
+                        // activity log's line is native's (markers.rs).
+                        EngineEvent::BatchProblem(problem) => {
+                            let payload = clip_evidence.note_skipped(&problem, &demo_names);
+                            let _ = app_emitter.emit("capture_demo_skipped", payload);
+                        }
                         // Once, before the game starts (#1547): each line a
                         // warning toast (map_builds.js).
                         EngineEvent::MapBuildWarnings(warnings) => {
