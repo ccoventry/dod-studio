@@ -84,7 +84,12 @@ impl Run {
 /// a #1134 test build, stamps every frame -0.000001 s. A walk that took only
 /// 0 and up stopped at the first frame of such a demo, which then read as
 /// damaged at 0:00 and never repaired (#2058). A second below zero is far
-/// below any of them and still turns away most times garbage reads as.
+/// below any of them. Floats bunch up near zero, so this time check passes
+/// about half of random 32-bit time fields (from 0 s it passed about a
+/// quarter): damage is turned away by the type and length checks, the parse
+/// checks, and the resume search, which never resumes before the time the
+/// recording had reached ahead of the hole (`bridge::next_resume`). The four
+/// multi-hole Monday demos of #15 repair byte for byte as they did from 0 s.
 const EARLIEST_FRAME_SECS: f32 = -1.0;
 /// The latest: more than a day of recording.
 const LATEST_FRAME_SECS: f32 = 100_000.0;

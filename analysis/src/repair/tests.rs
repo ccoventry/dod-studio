@@ -469,3 +469,39 @@ fn a_cut_off_demo_whose_first_frames_are_stamped_below_zero_repairs() {
     assert_eq!(find_first_hole(&bytes), None);
     assert!(playback_frames(&bytes).first().is_some_and(|f| f.0 < 0.0));
 }
+
+/// The wider floor lets frames stamped a little below zero through the walk,
+/// so a damaged stretch stamped -0.5 s right where the recording resumes
+/// must not be where the repair resumes: the search never resumes before the
+/// time the recording had reached ahead of the hole (#2058).
+#[test]
+fn a_resume_point_is_never_taken_at_a_negative_time() {
+    const STAMPED: usize = 8;
+    let original = crate::tests_fixture::fixture();
+    let mut bytes = damaged_fixture(original.len() / 2, 300_000);
+    let cuts_of = |bytes: &[u8]| {
+        bridge::bridge(
+            bytes,
+            bridge::BridgeHooks {
+                progress: &mut |_| {},
+                is_cancelled: &|| false,
+            },
+        )
+        .expect("bridges")
+        .cuts
+    };
+    let resume = cuts_of(&bytes)[0].resume;
+    let end = frame_walk::frames_end(&bytes);
+    let (starts, _) = frame_walk::frame_starts(&bytes, resume, end);
+    for &at in &starts[..STAMPED] {
+        bytes[at + 1..at + 5].copy_from_slice(&(-0.5f32).to_le_bytes());
+    }
+    let cuts = cuts_of(&bytes);
+    assert_eq!(cuts.len(), 1, "{cuts:?}");
+    assert!(cuts[0].resume >= starts[STAMPED], "{cuts:?}");
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(find_first_hole(&bytes), None);
+}
