@@ -270,6 +270,17 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), Some(bytes.len()));
     }
 
+    /// Zeros where a copy stopped read as a network frame at 0 s with an
+    /// empty body (#2059).
+    #[test]
+    fn a_header_of_zeros_is_not_a_frame() {
+        let mut bytes = client_data(1.0);
+        let good = bytes.len();
+        bytes.resize(good + 4096, 0);
+        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
+        assert_eq!((run.frames, run.cut), (1, good));
+    }
+
     #[test]
     fn a_time_that_steps_back_is_counted() {
         let mut bytes = client_data(2.0);
@@ -283,16 +294,5 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
         let bytes = client_data(-3.0);
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
-    }
-
-    /// Zeros where a copy stopped read as a network frame at 0 s with an
-    /// empty body (#2059).
-    #[test]
-    fn a_header_of_zeros_is_not_a_frame() {
-        let mut bytes = client_data(1.0);
-        let good = bytes.len();
-        bytes.resize(good + 4096, 0);
-        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
-        assert_eq!((run.frames, run.cut), (1, good));
     }
 }

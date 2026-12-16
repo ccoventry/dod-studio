@@ -256,6 +256,49 @@ fn a_demo_damaged_to_its_end_is_repaired_up_to_the_break() {
     assert_eq!(find_first_hole(&bytes), None);
 }
 
+/// A copy that stopped after Windows gave the file its full size: zeros from
+/// two thirds in to the end, the directory among them. The zeros read as
+/// frames (type 0, 0 s, empty) to the end of the file, so the repair found
+/// nothing to cut, or with a cut-off check refused the result (#2059). It
+/// ends at the last whole frame before the zeros.
+#[test]
+fn a_copy_cut_off_at_full_size_repairs_to_its_last_whole_frame() {
+    let whole = crate::tests_fixture::fixture();
+    let keep = whole.len() * 2 / 3;
+    let mut padded = whole[..keep].to_vec();
+    padded.resize(whole.len(), 0);
+    // The frames that end before the cut.
+    let (before, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, keep);
+    // The frame the copy stopped in keeps its header, so the walk can take
+    // it, and stops at the zeros after it at the latest.
+    let (all, _) = frame_walk::frame_starts(
+        &whole,
+        frame_walk::DEMO_HEADER_SIZE,
+        frame_walk::frames_end(&whole),
+    );
+    let after_cut = all[before.len() + 1];
+    let hole = find_first_hole(&padded).expect("a hole");
+    assert!(hole.byte_offset as usize <= after_cut, "{hole:?}");
+    let outcome = repair(&padded).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(report.ends_at_last_hole, "{report:?}");
+    assert!(report.holes.is_empty(), "{report:?}");
+    assert_eq!(report.checks.parse_error, None);
+    assert_eq!(find_first_hole(&bytes), None);
+    // The frames before the cut and no zeros: a few may be trimmed off the
+    // end for not parsing, and the repair adds the closing section end.
+    let end = frame_walk::frames_end(&bytes);
+    let (kept, _) = frame_walk::frame_starts(&bytes, frame_walk::DEMO_HEADER_SIZE, end);
+    assert!(
+        kept.len() + 64 >= before.len() && kept.len() <= before.len() + 1,
+        "{} of {}",
+        kept.len(),
+        before.len()
+    );
+}
+
 /// Damage right where playback starts, behind an intact signon. The signon's
 /// last frames sit next to the hole, and their times spread over the map's
 /// loading (17 to 22.7 s in the fixture): judged as edge frames, three were
@@ -389,49 +432,6 @@ fn the_first_hole_is_found_where_the_frames_stop_reading() {
         "{hole:?}"
     );
     assert!(hole.after_secs > 60.0, "{hole:?}");
-}
-
-/// A copy that stopped after Windows gave the file its full size: zeros from
-/// two thirds in to the end, the directory among them. The zeros read as
-/// frames (type 0, 0 s, empty) to the end of the file, so the repair found
-/// nothing to cut, or with a cut-off check refused the result (#2059). It
-/// ends at the last whole frame before the zeros.
-#[test]
-fn a_copy_cut_off_at_full_size_repairs_to_its_last_whole_frame() {
-    let whole = crate::tests_fixture::fixture();
-    let keep = whole.len() * 2 / 3;
-    let mut padded = whole[..keep].to_vec();
-    padded.resize(whole.len(), 0);
-    // The frames that end before the cut.
-    let (before, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, keep);
-    // The frame the copy stopped in keeps its header, so the walk can take
-    // it, and stops at the zeros after it at the latest.
-    let (all, _) = frame_walk::frame_starts(
-        &whole,
-        frame_walk::DEMO_HEADER_SIZE,
-        frame_walk::frames_end(&whole),
-    );
-    let after_cut = all[before.len() + 1];
-    let hole = find_first_hole(&padded).expect("a hole");
-    assert!(hole.byte_offset as usize <= after_cut, "{hole:?}");
-    let outcome = repair(&padded).expect("repairs");
-    let RepairOutcome::Repaired { bytes, report } = outcome else {
-        panic!("not repaired: {outcome:?}");
-    };
-    assert!(report.ends_at_last_hole, "{report:?}");
-    assert!(report.holes.is_empty(), "{report:?}");
-    assert_eq!(report.checks.parse_error, None);
-    assert_eq!(find_first_hole(&bytes), None);
-    // The frames before the cut and no zeros: a few may be trimmed off the
-    // end for not parsing, and the repair adds the closing section end.
-    let end = frame_walk::frames_end(&bytes);
-    let (kept, _) = frame_walk::frame_starts(&bytes, frame_walk::DEMO_HEADER_SIZE, end);
-    assert!(
-        kept.len() + 64 >= before.len() && kept.len() <= before.len() + 1,
-        "{} of {}",
-        kept.len(),
-        before.len()
-    );
 }
 
 /// The fixture with one mid-file network frame's messages overwritten, its
