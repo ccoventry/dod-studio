@@ -214,9 +214,11 @@ fn read_length<R: Read + Seek>(reader: &mut R, header: &[u8]) -> Option<f32> {
     let mut entries = vec![0u8; count * DIRECTORY_ENTRY_BYTES];
     reader.read_exact(&mut entries).ok()?;
     let total: f32 = entries
-        .chunks_exact(DIRECTORY_ENTRY_BYTES)
-        .filter(|e| dod::le::i32_at(e, 0) != Some(LOADING_ENTRY))
-        .filter_map(|e| dod::le::f32_at(e, ENTRY_TRACK_TIME_AT))
+        .as_chunks::<DIRECTORY_ENTRY_BYTES>()
+        .0
+        .iter()
+        .filter(|e| dod::le::i32_at(&e[..], 0) != Some(LOADING_ENTRY))
+        .filter_map(|e| dod::le::f32_at(&e[..], ENTRY_TRACK_TIME_AT))
         .filter(|t| t.is_finite() && *t > 0.0)
         .sum();
     (total > 0.0).then_some(total)
@@ -367,12 +369,14 @@ impl UserInfo {
         }
         let text = String::from_utf8_lossy(text);
         let fields: Vec<&str> = text.trim_matches('\\').split('\\').collect();
-        if fields.len() % 2 != 0 {
+        if !fields.len().is_multiple_of(2) {
             return None;
         }
         let pairs: Vec<(String, String)> = fields
-            .chunks_exact(2)
-            .map(|kv| (kv[0].to_string(), kv[1].to_string()))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[key, value]| (key.to_string(), value.to_string()))
             .collect();
         pairs.iter().any(|(k, _)| k == "name").then_some(Self {
             slot,
