@@ -18,7 +18,10 @@ use source_tree::{non_test_lines, read, relative, workspace_root};
 const CEILINGS: &[(&str, usize)] = &[
     // The Tauri managers: each wraps `native` for the UI; decisions belong in
     // `native` (docs/coding_standards.md, section 1).
-    ("studio/src-tauri/src/capture_manager.rs", 2250),
+    // Raised from 2250 to 2254 by #2055: take_folder_has_content looks inside a
+    // take's subfolders (OBS mode's empty `take0000\all` is not a capture), on
+    // top of #2045's batch hold of exec'd configs.
+    ("studio/src-tauri/src/capture_manager.rs", 2254),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     ("studio/src-tauri/src/render_manager.rs", 2102),
