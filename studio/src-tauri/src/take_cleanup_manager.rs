@@ -24,7 +24,7 @@
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use crate::take_delete_manager::{capture_dirs, session_in_use};
-use crate::take_leaving::{leave_then, leaving};
+use crate::take_leaving::leave_then;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
@@ -582,12 +582,12 @@ fn end_report(short: bool, shown: bool, say_short: bool) -> EndReport {
 /// before its rows go until its delete returns; returns the ones that could
 /// not be deleted. `go_on(i)` is asked
 /// before take `i`: false stops there. `take_out` takes its rows out of the
-/// Render tab: false keeps the take (queued again meanwhile). `delete` deletes
-/// it: false when it couldn't.
+/// Render tab: an `Err` keeps the take (queued again meanwhile), unmarked, so
+/// an open scan still lists it. `delete` deletes it: false when it couldn't.
 fn delete_chosen(
     chosen: &[TakeDeletion],
     mut go_on: impl FnMut(usize) -> bool,
-    mut take_out: impl FnMut(&Path) -> bool,
+    mut take_out: impl FnMut(&Path) -> Result<(), String>,
     mut delete: impl FnMut(&Path) -> bool,
 ) -> Vec<PathBuf> {
     let mut failed = Vec::new();
@@ -597,8 +597,10 @@ fn delete_chosen(
         }
         let folder = &plan.take_folder;
         let _deleting = Deleting::start(folder);
-        let _leaving = leaving(folder);
-        if take_out(folder) && !delete(folder) {
+        let Ok((_leaving, ())) = leave_then([folder.as_path()], || take_out(folder)) else {
+            continue;
+        };
+        if !delete(folder) {
             failed.push(folder.clone());
         }
     }
@@ -736,7 +738,7 @@ pub(crate) fn make_room(
                     e,
                 ));
             }
-            out.is_ok()
+            out
         },
         |folder| {
             stop_take_readers(app, folder);
@@ -766,7 +768,7 @@ pub(crate) fn make_room(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::take_leaving::take_leaving;
+    use crate::take_leaving::{leaving, take_leaving};
 
     /// #1438: from just before its rows leave the list until its delete
     /// returns, a take reads as being deleted, from its block folder too.
@@ -844,13 +846,18 @@ mod tests {
     fn only_a_take_whose_delete_failed_is_reported_failed() {
         let takes = chosen(&["gone", "queued", "locked"]);
         let mut tried = Vec::new();
+        let scan = crate::take_leaving::scan_window();
         let failed = delete_chosen(
             &takes,
             |_| true,
             |folder| {
                 // Marked before its rows go (#2022, review 2 finding 11).
                 assert!(take_leaving(&folder.to_string_lossy()));
-                !folder.ends_with("queued")
+                if folder.ends_with("queued") {
+                    Err("queued again".to_string())
+                } else {
+                    Ok(())
+                }
             },
             |folder| {
                 assert!(deleting_under(folder));
@@ -868,6 +875,12 @@ mod tests {
         for take in &takes {
             assert!(!take_leaving(&take.take_folder.to_string_lossy()));
         }
+        // #2022 (review 3, finding 18): a refused take-out kept its rows, so
+        // an open scan still lists it; a failed delete's rows left, so that
+        // scan leaves it out and the next one lists it.
+        let name = |i: usize| takes[i].take_folder.to_string_lossy().into_owned();
+        assert!(!scan.leaves_out(&name(1)));
+        assert!(scan.leaves_out(&name(2)));
     }
 
     /// A cancel stops before the next take: the ones not tried aren't failed.
@@ -878,7 +891,7 @@ mod tests {
         let failed = delete_chosen(
             &takes,
             |i| i < 1,
-            |_| true,
+            |_| Ok(()),
             |_| {
                 tried += 1;
                 false

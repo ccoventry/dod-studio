@@ -9,12 +9,16 @@
 // it to the list.
 
 use super::autosave::write_autosave_to;
-use super::{HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream};
+use super::{
+    HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream, history_for,
+    last_finished_output,
+};
 use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
 use native::log_markdown;
+use native::shared::paths::take_key;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -39,16 +43,68 @@ pub(super) fn take_rate(recorded: Option<u32>, batch: Option<u32>) -> Option<u32
     recorded.or(batch.filter(|&fps| fps > 0))
 }
 
-/// The takes whose folder is still there once the walk is done, checked off
-/// the jobs lock. Reading every take's history takes a while, and a take the
-/// walk found can be deleted outside the app meanwhile; its row would point at
-/// a folder that is gone (#2022). A take deleted by the app is left out by the
-/// scan's [`ScanWindow`] instead, whatever is on disk.
-pub(super) fn still_on_disk(scanned: Vec<ScannedTake>) -> Vec<ScannedTake> {
-    scanned
+/// What the walk found, read off the jobs lock: each take's history and
+/// surviving output, and which listed folders (`known_folders`, the rows'
+/// take folders when the scan started) are gone. The merge then only moves
+/// rows around under the lock.
+pub(super) fn read_scanned(
+    clips: Vec<ClipData>,
+    known_folders: Vec<String>,
+    clip_names: &HashMap<String, String>,
+    batch_capture_fps: Option<u32>,
+) -> (Vec<ScannedTake>, HashSet<String>) {
+    let scanned: Vec<ScannedTake> = clips
         .into_iter()
-        .filter(|take| Path::new(&take.clip.take_folder).is_dir())
-        .collect()
+        .map(|mut clip| {
+            clip.clip_name = take_key(Path::new(&clip.take_folder))
+                .and_then(|key| clip_names.get(&key).cloned());
+            let history = history_for(&clip.take_folder);
+            // A stream rendered before, with the file still there, comes in
+            // as Finished (#70): Start renders what has no render yet, and
+            // Retry queues it again.
+            let finished_output = last_finished_output(&history, &attempt_stream(&clip));
+            let take_fps = take_rate(
+                native::hlcr::take_meta::recorded_fps(Path::new(&clip.take_folder)),
+                batch_capture_fps,
+            );
+            ScannedTake {
+                clip,
+                history,
+                finished_output,
+                take_fps,
+            }
+        })
+        .collect();
+    let mut gone: HashSet<String> = known_folders
+        .iter()
+        .filter(|f| !Path::new(f).is_dir())
+        .cloned()
+        .collect();
+    let scanned = still_on_disk(scanned, &known_folders, &mut gone);
+    (scanned, gone)
+}
+
+/// The takes whose folder is still there once the histories are read.
+/// Reading them takes a while, and a take the walk found can be deleted
+/// outside the app meanwhile; its row would point at a folder that is gone
+/// (#2022). A listed take dropped here goes into `gone` too, so the merge
+/// drops its row: one answer per folder, whichever check saw it go first. A
+/// take deleted by the app is left out by the scan's [`ScanWindow`] instead,
+/// whatever is on disk.
+fn still_on_disk(
+    scanned: Vec<ScannedTake>,
+    known_folders: &[String],
+    gone: &mut HashSet<String>,
+) -> Vec<ScannedTake> {
+    let (kept, dropped): (Vec<ScannedTake>, Vec<ScannedTake>) = scanned
+        .into_iter()
+        .partition(|take| Path::new(&take.clip.take_folder).is_dir());
+    for take in dropped {
+        if known_folders.contains(&take.clip.take_folder) {
+            gone.insert(take.clip.take_folder);
+        }
+    }
+    kept
 }
 
 /// What a new row is queued with: the panel's settings at scan time.
@@ -76,8 +132,8 @@ pub struct ScanMergeSummary {
     /// How many of `gone` were Queued: a render that will no longer happen.
     pub gone_queued: usize,
     /// Take folders found but left out because take cleanup or Delete Take is
-    /// deleting them now, or has since the walk started (#2022); a HUD pair
-    /// counts once.
+    /// deleting them now, or a delete of them ended since the walk started
+    /// (#2022); a HUD pair counts once.
     pub leaving: usize,
     /// The Clear Queues honoured when these rows went in, so Render While
     /// Capturing's Start can tell that one since took its clip (#2011).
@@ -283,17 +339,21 @@ impl RenderManager {
             &mut next_id,
         );
         summary.clears = self.clears.load(Ordering::SeqCst);
-        if summary.leaving > 0 {
-            log_markdown(&crate::messages::render::scan_left_out_leaving(
-                summary.leaving,
-            ));
-        }
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
         if !guard.is_empty() {
             write_autosave_to(autosave, &self.render_session, &guard, config);
         }
-        Ok((summary, guard.is_empty()))
+        let empty = guard.is_empty();
+        // Logged once the lock is let go: the log write syncs the file, and
+        // the deletes that cause this line wait on the jobs lock (#2022).
+        drop(guard);
+        if summary.leaving > 0 {
+            log_markdown(&crate::messages::render::scan_left_out_leaving(
+                summary.leaving,
+            ));
+        }
+        Ok((summary, empty))
     }
 }
 
@@ -604,12 +664,72 @@ mod tests {
         let kept = dir.path().join("take0000");
         std::fs::create_dir_all(&kept).expect("make take");
         let deleted = dir.path().join("take0001");
-        let left = still_on_disk(vec![
-            scanned(&kept.to_string_lossy(), 1),
-            scanned(&deleted.to_string_lossy(), 1),
-        ]);
+        let mut gone = HashSet::new();
+        let left = still_on_disk(
+            vec![
+                scanned(&kept.to_string_lossy(), 1),
+                scanned(&deleted.to_string_lossy(), 1),
+            ],
+            &[],
+            &mut gone,
+        );
         let folders: Vec<String> = left.into_iter().map(|t| t.clip.take_folder).collect();
         assert_eq!(folders, [kept.to_string_lossy().into_owned()]);
+        assert!(gone.is_empty(), "not listed, so no row to drop");
+    }
+
+    /// #2022 (review 3, finding 16): the scan's read drops a take whose folder
+    /// went, keeps one on disk, and names a listed folder that went as gone.
+    #[test]
+    fn read_scanned_drops_a_take_whose_folder_went() {
+        let dir = crate::test_support::Scratch::new("read_scanned_2022");
+        let kept = dir.path().join("take0000");
+        std::fs::create_dir_all(&kept).expect("make take");
+        let kept = kept.to_string_lossy().into_owned();
+        let went = dir.path().join("take0001").to_string_lossy().into_owned();
+        let (scanned, gone) = read_scanned(
+            vec![clip(&kept, "all"), clip(&went, "all")],
+            vec![went.clone()],
+            &HashMap::new(),
+            None,
+        );
+        let folders: Vec<&str> = scanned
+            .iter()
+            .map(|t| t.clip.take_folder.as_str())
+            .collect();
+        assert_eq!(folders, [kept.as_str()]);
+        assert_eq!(gone, [went].into_iter().collect());
+    }
+
+    /// #2022 (review 3, finding 17): a listed take whose folder goes after
+    /// the gone check but before the disk filter is gone for the merge too,
+    /// so its row is dropped rather than kept for a missing folder.
+    #[test]
+    fn a_listed_take_dropped_from_the_scan_is_gone() {
+        let dir = crate::test_support::Scratch::new("dropped_gone_2022");
+        let take = dir.path().join("take0000");
+        std::fs::create_dir_all(&take).expect("make take");
+        let folder = take.to_string_lossy().into_owned();
+        let known = vec![folder.clone()];
+        let mut gone: HashSet<String> = known
+            .iter()
+            .filter(|f| !Path::new(f).is_dir())
+            .cloned()
+            .collect();
+        assert!(gone.is_empty(), "still there at the gone check");
+        std::fs::remove_dir_all(&take).expect("remove take");
+        let left = still_on_disk(vec![scanned(&folder, 300)], &known, &mut gone);
+        let mut next_id = 0;
+        let (rows, summary) = merge_scan(
+            vec![row("1", &folder, "Queued")],
+            left,
+            &gone,
+            &|_| false,
+            &defaults(),
+            &mut next_id,
+        );
+        assert!(rows.is_empty());
+        assert_eq!((summary.gone, summary.gone_queued), (1, 1));
     }
 
     /// #2022 (review 2, finding 10): a listed take whose folder went while
@@ -623,7 +743,7 @@ mod tests {
         let mut next_id = 0;
         let (rows, summary) = merge_scan(
             vec![row("1", &folder, "Finished")],
-            still_on_disk(vec![scanned(&folder, 300)]),
+            still_on_disk(vec![scanned(&folder, 300)], &[], &mut HashSet::new()),
             &gone,
             &|_| false,
             &defaults(),

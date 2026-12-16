@@ -1919,3 +1919,19 @@ fn a_scan_adds_no_row_for_a_leaving_take_until_its_delete_is_over() {
     drop(scan);
     assert_eq!(merge(&crate::take_leaving::scan_window()).added, 1);
 }
+
+/// #2022 (review 3, finding 16): Scan for Takes opens its window on the takes
+/// leaving before its walk starts, so a delete that ends during the walk is
+/// left out of the merge. `scan_and_merge` needs an `AppHandle`, so its order
+/// is checked in the source.
+#[test]
+fn scan_window_opens_before_the_walk() {
+    let source = include_str!("render_manager.rs");
+    let body = &source[source
+        .find("async fn scan_and_merge(")
+        .expect("scan_and_merge")..];
+    let window = body.find("take_leaving::scan_window()").expect("window");
+    let walk = body.find("spawn_blocking").expect("walk");
+    assert!(window < walk, "the window must open before the walk");
+    assert!(body.find("read_scanned(").expect("read") > walk);
+}

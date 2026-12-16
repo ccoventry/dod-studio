@@ -40,7 +40,7 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, still_on_disk, take_rate};
+use scan_merge::{NewJobSettings, ScannedTake, read_scanned, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
@@ -1466,38 +1466,7 @@ async fn scan_and_merge(
                 while let Ok(clip) = clip_rx.try_recv() {
                     clips.push(clip);
                 }
-                // Each take's history and surviving output are read here too,
-                // so the merge below only moves rows around under the lock.
-                let scanned: Vec<ScannedTake> = clips
-                    .into_iter()
-                    .map(|mut clip| {
-                        clip.clip_name = take_key(std::path::Path::new(&clip.take_folder))
-                            .and_then(|key| clip_names.get(&key).cloned());
-                        let history = history_for(&clip.take_folder);
-                        // A stream rendered before, with the file still
-                        // there, comes in as Finished (#70): Start renders
-                        // what has no render yet, and Retry queues it again.
-                        let finished_output =
-                            last_finished_output(&history, &attempt_stream(&clip));
-                        let take_fps = take_rate(
-                            native::hlcr::take_meta::recorded_fps(std::path::Path::new(
-                                &clip.take_folder,
-                            )),
-                            batch_capture_fps,
-                        );
-                        ScannedTake {
-                            clip,
-                            history,
-                            finished_output,
-                            take_fps,
-                        }
-                    })
-                    .collect();
-                let gone: HashSet<String> = known_folders
-                    .into_iter()
-                    .filter(|f| !std::path::Path::new(f).is_dir())
-                    .collect();
-                (still_on_disk(scanned), gone)
+                read_scanned(clips, known_folders, &clip_names, batch_capture_fps)
             }
         }))
         .await?;

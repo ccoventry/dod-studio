@@ -20,12 +20,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // `native` (docs/coding_standards.md, section 1).
     ("studio/src-tauri/src/capture_manager.rs", 2250),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
-    // codec's argument hash line (the logic is in render_custom_args_log). Raised
-    // to 2103 by #2022: Scan for Takes opens its window on the takes leaving
-    // before its walk and drops takes gone from disk off the jobs lock (the
-    // logic is in take_leaving.rs and render_scan_merge.rs), and the
-    // required-space estimate runs off the main thread.
-    ("studio/src-tauri/src/render_manager.rs", 2103),
+    // codec's argument hash line (the logic is in render_custom_args_log).
+    ("studio/src-tauri/src/render_manager.rs", 2102),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
