@@ -21,6 +21,7 @@ import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { nvencSessionWarning } from './nvenc_sessions.js';
+import { isClearRefusal } from './render_clear_refusals.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -147,14 +148,19 @@ export function finishSkipReason({ enabled, outcome, folders, exportDirs, render
  * moment a jobs snapshot shows the queue idle.
  *
  * deps:
- *   queue(payload) -> Promise<number>   queue_render_batch
- *   start() -> Promise<void>            start_queued_render
+ *   queue(payload) -> Promise<summary> queue_render_batch's summary
+ *                                       ({ total, clears, ... })
+ *   start(summary) -> Promise<void>     start_queued_render, told the
+ *                                       summary's `clears` so a Clear Queue
+ *                                       in between is refused in its own
+ *                                       words (#2023)
  *   onWaiting(request)                  a request is waiting on a busy Render tab
  *   onScanning(request)                 a request is looking for its takes (#954)
  *   onStarted(total)                    a request's jobs are queued and started
  *   onProgress(counts)                  an active finish's counts changed
  *   onDone(counts, jobs)                every job of the active finish ended
  *   onFailed(err)                       queueing or starting failed
+ *                                       (a Clear Queue in between included)
  *   onNothingFound()                    the scan found no takes after all
  */
 export function createFinishController(deps) {
@@ -167,15 +173,16 @@ export function createFinishController(deps) {
   async function launch(request) {
     launching = true;
     deps.onScanning?.(request);
-    let count = 0;
+    let queued = null;
     try {
-      count = await deps.queue(request.payload);
+      queued = await deps.queue(request.payload);
     } catch (err) {
       launching = false;
       deps.onFailed(err);
       pump();
       return;
     }
+    const count = queued?.total ?? 0;
     if (!count) {
       launching = false;
       deps.onNothingFound();
@@ -186,7 +193,7 @@ export function createFinishController(deps) {
     // before start's reply comes back, and its snapshots must count.
     active = { folders: request.payload.render_directories, seen: false };
     try {
-      await deps.start();
+      await deps.start(queued);
     } catch (err) {
       // The jobs stay Queued in the Render tab, where Start still works.
       active = null;
@@ -257,6 +264,23 @@ export function createFinishController(deps) {
       return !!active || launching || pending.length > 0;
     },
   };
+}
+
+/**
+ * The footer line and toast for a finish that didn't start. Clear Queue
+ * taking its takes between the queue and the Start is a warning, since
+ * nothing is wrong and the takes are kept (#2023), whichever side of the
+ * Start the clear landed on; any other error is an error. `setStatus` writes
+ * the footer line, `show` is `showToast`.
+ */
+export function showFinishFailure(err, setStatus, show = showToast) {
+  if (isClearRefusal(err)) {
+    setStatus(STRINGS.FINISH.CLEARED_STATUS);
+    show(STRINGS.FINISH.CLEARED_TOAST, 'warning', 8000);
+    return;
+  }
+  setStatus(STRINGS.FINISH.FAILED_STATUS);
+  show(STRINGS.FINISH.failedToast(err), 'error', 8000);
 }
 
 // ── Page wiring ──────────────────────────────────────────────────────────────
@@ -433,9 +457,9 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
 
   controller = createFinishController({
     // The scan merges into the queue (#772); the controller wants how many
-    // takes it found.
-    queue: (payload) => queueRenderBatch(payload).then((summary) => summary?.total ?? 0),
-    start: () => startQueuedRender(),
+    // takes it found, and its Start the Clear Queue count (#2023).
+    queue: queueRenderBatch,
+    start: (queued) => startQueuedRender({ clearsSeen: queued?.clears ?? null }),
     onWaiting: () => setFooter(STRINGS.FINISH.WAITING_STATUS, null, { indeterminate: true }),
     onScanning: () => setFooter(STRINGS.FINISH.SCANNING_STATUS, null, { indeterminate: true }),
     onStarted: (total) => {
@@ -457,9 +481,8 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
       else if (level === 'success') notify('renders_done', STRINGS.FINISH.NOTIFY_TITLE, summary);
     },
     onFailed: (err) => {
-      setFooter(STRINGS.FINISH.FAILED_STATUS, null);
+      showFinishFailure(err, (line) => setFooter(line, null));
       hideFooterBar();
-      showToast(STRINGS.FINISH.failedToast(err), 'error', 8000);
     },
     onNothingFound: () => {
       setFooter(STRINGS.FINISH.NOTHING_FOUND, null);

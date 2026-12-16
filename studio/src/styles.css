@@ -1246,6 +1246,20 @@ button.danger-btn {
   display: none;
 }
 
+/* Demos the game's batch skipped, and why (#2025), one line each. */
+#skipped-demos-warning {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+#skipped-demos-warning[hidden] {
+  display: none;
+}
+
 #export-pool-free-indicator,
 #render-footer-pool-free,
 #footer-audit-summary {
@@ -1833,6 +1847,7 @@ button.danger-btn {
 }
 
 .batch-results-row-missing td:first-child,
+.batch-results-row-skipped td:first-child,
 .batch-results-row-failed td:first-child {
   color: var(--danger-light);
 }
