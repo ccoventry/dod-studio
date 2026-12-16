@@ -1259,7 +1259,7 @@ fn read_config(
 
 /// Split one config line into the commands the engine would run: comments
 /// stripped, `;` separating commands, and semicolons inside quotes left alone.
-fn commands_in(line: &str) -> Vec<String> {
+pub(crate) fn commands_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
