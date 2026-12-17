@@ -100,6 +100,7 @@ Clippy is pinned the same way; your default toolchain misses lints CI catches:
 
 ### Terminal & Shell Rules
 - **Diagnostics:** Never output raw compiler logs. Provide concise, single-sentence failure summaries and direct mechanical fixes.
+- **Long output goes to a file, not into context:** send build and test output (`cargo`, `npm`, `game_probe.py`, CI logs) to a log file in the test folder and read back only its end or its failures (`tail -40`, a search for `error`/`FAILED`/`panicked`). Every later step of an agent re-reads what is already in its context, so one 20k-character log is paid for hundreds of times; the 2026-12 usage review counted 524 such results in four days. The owner's machine caps a command's inline output at 10,000 characters and saves the rest to a file; read that file by searching it, not whole.
 
 ### GitHub Issues & PRs
 - **Every PR targets `dev`** — always pass `gh pr create -B dev`. `main` is the default branch, so omitting `-B` opens the PR against `main`, which is how #325 skipped `dev`. The only PR into `main` is a `dev` → `main` release; the `Main only from dev` check refuses anything else. When syncing `main` back into `dev`, use a merge commit, never squash (#340 → #341).
