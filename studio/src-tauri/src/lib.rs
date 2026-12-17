@@ -52,6 +52,7 @@ mod match_group_cmd;
 mod menu_scale_manager;
 mod messages;
 mod movie_copy_manager;
+mod no_video_takes;
 mod obs_manager;
 mod obs_test_manager;
 mod open_files;
