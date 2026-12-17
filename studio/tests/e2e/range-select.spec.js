@@ -164,6 +164,39 @@ test.describe('Queue ticks leave the list as it is (#2064, #2063)', () => {
   });
 });
 
+test.describe('Queue ticks when the list changes between clicks', () => {
+  test('rows added between two clicks are in the range; a removed anchor makes a plain tick', async ({ page }) => {
+    await gotoQueue(page);
+    // Queue order: h2_pov, other, h1_hltv, h1_pov.
+    await rowCb(page, 'h2_pov.dem').check();
+    await page.evaluate(() => {
+      window.__demos.splice(1, 0, { ...window.__demos[0], name: 'added.dem', path: 'C:\\demos\\added.dem' });
+      window.__render();
+    });
+    await rowCb(page, 'h1_hltv.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([true, true, true, true, false]);
+    // The anchor demo goes: the next shift-click is one plain tick.
+    await page.evaluate(() => {
+      window.__demos.splice(window.__demos.findIndex((d) => d.name === 'h1_hltv.dem'), 1);
+      window.__render();
+    });
+    await rowCb(page, 'h1_pov.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([true, true, true, true]);
+    await rowCb(page, 'h1_pov.dem').click({ modifiers: ['Shift'] });
+    await rowCb(page, 'h2_pov.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([false, false, false, false]);
+  });
+
+  test('Shift+Space on a focused box makes the range and keeps focus there', async ({ page }) => {
+    await gotoQueue(page);
+    await rowCb(page, 'h2_pov.dem').check();
+    await rowCb(page, 'h1_hltv.dem').focus();
+    await page.keyboard.press('Shift+Space');
+    expect(await ticked(page)).toEqual([true, true, true, false]);
+    await expect(rowCb(page, 'h1_hltv.dem')).toBeFocused();
+  });
+});
+
 test.describe('Queue ticks with a demo group', () => {
   const D = (name) => `C:\\demos\\${name}`;
   const GROUPED = {
@@ -206,6 +239,18 @@ test.describe('Queue ticks with a demo group', () => {
     await partCbs(page).nth(0).click({ modifiers: ['Shift'] });
     expect(await partCbs(page).evaluateAll((b) => b.map((x) => x.checked))).toEqual([false, false, false, false]);
     expect(await groupCb(page).evaluate((b) => [b.checked, b.indeterminate])).toEqual([false, false]);
+  });
+
+  test('with a filter hiding one part, the group box is mixed and that part is untouched', async ({ page }) => {
+    await gotoGrouped(page);
+    await page.locator('.demo-group-toggle').click();
+    await page.locator('#demo-search-input').fill('h1_p');
+    await page.locator('#demo-search-input').dispatchEvent('input');
+    await partCbs(page).nth(0).check();
+    await partCbs(page).nth(2).click({ modifiers: ['Shift'] });
+    await page.locator('#demo-search-input').fill('');
+    await page.locator('#demo-search-input').dispatchEvent('input');
+    expect(await partCbs(page).evaluateAll((b) => b.map((x) => x.checked))).toEqual([true, true, true, false]);
   });
 
   test('ticking a group box or opening it keeps the row that was clicked highlighted', async ({ page }) => {
@@ -272,6 +317,18 @@ test.describe('Highlight Details shift-click', () => {
     await cbs.nth(2).click({ modifiers: ['Shift'] });
     expect(await page.evaluate(() => window.__demos[0].streaks.map((s) => s.selected))).toEqual([true, false, true]);
     expect((await page.evaluate(() => window.__logged())).filter((m) => m.includes('Shift-click'))).toHaveLength(0);
+  });
+
+  test('with the Player filter on one player, a range ticks only that player\'s rows', async ({ page }) => {
+    await gotoDetail(page);
+    await page.selectOption('#detail-player-filter', 'Ann');
+    await expect(boxes(page)).toHaveCount(3);
+    await boxes(page).nth(0).check();
+    await boxes(page).nth(2).click({ modifiers: ['Shift'] });
+    expect(await selected(page)).toEqual([true, false, false, false, true]);
+    await page.selectOption('#detail-player-filter', '');
+    await expect(boxes(page)).toHaveCount(5);
+    expect(await selected(page)).toEqual([true, false, false, false, true]);
   });
 
   test('the highlight boxes say that Shift-click ranges', async ({ page }) => {

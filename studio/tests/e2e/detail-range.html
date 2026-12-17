@@ -2,7 +2,7 @@
 <!--
   Harness for shift-click range selection in Highlight Details (#2064,
   range-select.spec.js): one demo with five highlights, the third a Skip
-  row. window.__dirty counts onDirty calls.
+  row, alternately Ann's and Bob's (the Player filter). window.__dirty counts onDirty calls.
 -->
 <html lang="en">
 <head>
@@ -24,7 +24,7 @@
     });
     const demo = {
       name: 'test.dem', path: 'C:\\demos\\test.dem', is_pov: true,
-      streaks: [streak(60), streak(120), streak(180, { curation: 'Skip' }), streak(240), streak(300)],
+      streaks: [streak(60, { target_player: 'Ann' }), streak(120, { target_player: 'Bob' }), streak(180, { curation: 'Skip', target_player: 'Ann' }), streak(240, { target_player: 'Bob' }), streak(300, { target_player: 'Ann' })],
     };
     window.__demo = demo;
     window.__dirty = 0;
