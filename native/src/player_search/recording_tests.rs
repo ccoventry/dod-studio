@@ -221,6 +221,26 @@ fn the_roster_carries_the_key() {
     assert!(roster.recording_read);
     assert_eq!(roster.recording, key_of(&fixture));
     assert!(roster.recording.is_some());
+    // And the server its first server info names, with its spawn count.
+    let (_, start) = fixture_start();
+    let info_at = start.server_info_at as usize;
+    let server = roster.server.expect("the fixture's start names its server");
+    assert_eq!(
+        server.spawn_count,
+        dod::le::i32_at(&fixture, info_at + 5).unwrap()
+    );
+    let host_at = info_at + super::super::roster::GAME_DIR_AT;
+    let game_dir_end = host_at + fixture[host_at..].iter().position(|&b| b == 0).unwrap() + 1;
+    let host_end = game_dir_end
+        + fixture[game_dir_end..]
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap();
+    assert_eq!(
+        server.name,
+        String::from_utf8_lossy(&fixture[game_dir_end..host_end]).trim()
+    );
+    assert!(!server.name.is_empty());
 }
 
 /// A network frame carrying `message`.

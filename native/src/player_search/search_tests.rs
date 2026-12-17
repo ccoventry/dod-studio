@@ -665,3 +665,86 @@ fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
         "{line}"
     );
 }
+
+#[test]
+fn a_version_3_roster_has_its_start_read_again_for_the_server() {
+    let dir = trims("player_search_v3");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    // Rewrite the cache as version 3 wrote it: a recording key, no server.
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    disk["version"] = 3.into();
+    for roster in disk["rosters"].as_object_mut().unwrap().values_mut() {
+        roster.as_object_mut().unwrap().remove("server");
+    }
+    std::fs::write(&cache, serde_json::to_vec(&disk).unwrap()).unwrap();
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!((outcome.read_now, outcome.starts_read), (0, 2));
+    let saved = RosterCache::load(&cache);
+    let server = saved
+        .roster(&outcome.matches[0].key)
+        .and_then(|r| r.server.clone())
+        .expect("the start read gave the server");
+    assert_eq!(server, fixture_roster().server.unwrap());
+    let again = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    assert_eq!((again.read_now, again.starts_read), (0, 0));
+}
+
+#[test]
+fn the_rows_of_one_match_are_listed_together_and_numbered() {
+    // Three demos the player is in, by path a, b, c: a and c record one half
+    // on one server, b another game.
+    let keyed: Vec<Keyed> = ["a.dem", "b.dem", "c.dem"]
+        .iter()
+        .map(|name| Keyed {
+            path: PathBuf::from(format!(r"C:\demos\{name}")),
+            key: name.to_string(),
+            size: 1,
+        })
+        .collect();
+    let groups = group_by_key(&keyed);
+    let me = fixture_roster().recorder().unwrap().clone();
+    let others: Vec<roster::RosterPlayer> = (0..5)
+        .map(|n| roster::RosterPlayer {
+            steam_id: Some(format!("7656119790000000{n}")),
+            names: vec![format!("p{n}")],
+            recorder: false,
+        })
+        .collect();
+    let with = |map: &str, server: &str| {
+        let mut r = fixture_roster();
+        r.map = map.into();
+        // Each its own recording, so none folds into another as a trim.
+        r.recording = Some(format!("{map} {server}"));
+        r.server = Some(recording::ServerStart {
+            name: server.into(),
+            spawn_count: 5,
+        });
+        r.players = std::iter::once(me.clone()).chain(others.clone()).collect();
+        r
+    };
+    let mut cache = RosterCache::default();
+    cache.put_roster("a.dem", with("dod_armory_b6", "Philly Lan Server 1"));
+    cache.put_roster("b.dem", with("dod_anzio", "Philly Lan Server 1"));
+    cache.put_roster("c.dem", with("dod_armory_b6", "Philly Lan Server 1:0"));
+    let req = SearchRequest {
+        folders: Vec::new(),
+        query: recorder_query(),
+        kinds: ALL_KINDS.to_vec(),
+        read_cloud_only: false,
+    };
+
+    let rows = match_groups(&groups, &cache, &req);
+
+    let shown: Vec<(&str, Option<usize>)> = rows
+        .iter()
+        .map(|m| (m.path.rsplit('\\').next().unwrap(), m.same_match))
+        .collect();
+    assert_eq!(
+        shown,
+        [("a.dem", Some(1)), ("c.dem", Some(1)), ("b.dem", None)]
+    );
+}

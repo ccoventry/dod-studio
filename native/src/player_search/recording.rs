@@ -88,11 +88,57 @@ pub const CONTENT_BYTES: usize = 64;
 /// frame can't be walked: that demo has no key. An error reading the file
 /// (a drive gone, a file locked) is returned, so the caller can try again.
 pub fn recording_key<R: Read + Seek>(reader: &mut R) -> std::io::Result<Option<String>> {
+    Ok(read_start(reader)?.map(|start| start.key))
+}
+
+/// The server a recording was made on, from its first server info (#2119):
+/// what Find by Player's same-match test compares
+/// (`super::same_match`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ServerStart {
+    /// The server's name as the recording's server info gives it. An HLTV
+    /// demo carries the proxy's view of it (`Philly Lan Server 1:0`,
+    /// `KTP - Denver 2 - HLTV`).
+    pub name: String,
+    /// The server's spawn count: map loads since it started. Every recording
+    /// of one map load carries the same, HLTV demos too.
+    pub spawn_count: i32,
+}
+
+/// A recording's key and its server, read from its start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordingStart {
+    pub key: String,
+    pub server: Option<ServerStart>,
+}
+
+/// [`recording_key`]'s read, with the server the start names.
+pub fn read_start<R: Read + Seek>(reader: &mut R) -> std::io::Result<Option<RecordingStart>> {
     match find_start(reader) {
-        Ok(start) => Ok(Some(key_text(&start.server_info, &start.messages))),
+        Ok(start) => Ok(Some(RecordingStart {
+            key: key_text(&start.server_info, &start.messages),
+            server: server_of(&start.server_info),
+        })),
         Err(Stop::NoKey) => Ok(None),
         Err(Stop::Io(e)) => Err(e),
     }
+}
+
+/// Where the spawn count sits in a server info, after its id and protocol.
+const SPAWN_COUNT_AT: usize = 5;
+
+/// The server name and spawn count of a server info's bytes (from its id
+/// through its map's file name, as [`find_start`] keeps them).
+fn server_of(server_info: &[u8]) -> Option<ServerStart> {
+    let spawn_count = dod::le::i32_at(server_info, SPAWN_COUNT_AT)?;
+    let mut fields = server_info
+        .get(super::roster::GAME_DIR_AT..)?
+        .split(|&b| b == 0);
+    let (_game_dir, host) = (fields.next()?, fields.next()?);
+    Some(ServerStart {
+        name: String::from_utf8_lossy(host).trim().to_string(),
+        spawn_count,
+    })
 }
 
 /// What the key is made of, and where each part sits in the file (the

@@ -36,7 +36,7 @@ const USER_INFO_STRING_AT: usize = 6;
 /// The engine's `MAX_INFO_STRING`: no userinfo is longer.
 const MAX_USER_INFO: usize = 256;
 /// From `svc_serverinfo`'s id to its game folder string.
-const GAME_DIR_AT: usize = 32;
+pub(super) const GAME_DIR_AT: usize = 32;
 /// The longest map file name a server info is believed to carry.
 const MAX_MAP_FILE: usize = 128;
 /// GoldSrc's `MAX_CLIENTS`.
@@ -103,6 +103,11 @@ pub struct Roster {
     /// 2 cache saved, whose demo is read again for it, from its start only.
     #[serde(default)]
     pub recording_read: bool,
+    /// The server it was recorded on, from the same start read as
+    /// `recording` (#2119); `None` when that start has no key, and in a
+    /// roster a version 3 cache saved until its start is read again.
+    #[serde(default)]
+    pub server: Option<super::recording::ServerStart>,
     /// The playback length from the directory; `None` when the demo has no
     /// directory (never finished recording) or it gives no time.
     pub length_secs: Option<f32>,
@@ -188,12 +193,15 @@ fn scan<R: Read + Seek>(
     }
     // A read error leaves the key unread, so the next search tries its
     // start again; a start with no key is read for good.
-    let recording = super::recording::recording_key(reader);
+    let start = super::recording::read_start(reader);
+    let recording_read = start.is_ok();
+    let start = start.ok().flatten();
     Ok(Roster {
         map: header_map(&header),
         length_secs: read_length(reader, &header),
-        recording_read: recording.is_ok(),
-        recording: recording.ok().flatten(),
+        recording_read,
+        server: start.as_ref().and_then(|s| s.server.clone()),
+        recording: start.map(|s| s.key),
         ..seen.into_roster()
     })
 }
@@ -339,6 +347,7 @@ impl Seen {
             maps_read: true,
             recording: None,
             recording_read: false,
+            server: None,
             length_secs: None,
             hltv_name: if hltv { self.hltv_name } else { None },
             players: self
