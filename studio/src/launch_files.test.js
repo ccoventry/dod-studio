@@ -35,6 +35,16 @@ describe('normalizeDemTarget', () => {
   });
 });
 
+// The popup, answered by the test: `question.choose(choice)`.
+function fakeQuestion(demos) {
+  const shown = [...demos];
+  let choose;
+  const answer = new Promise((resolve) => { choose = resolve; });
+  const question = { answer, add: (more) => shown.push(...more), list: () => [...shown], choose };
+  fakeQuestion.last = question;
+  return question;
+}
+
 function harness({ files, target = 'analyzer', scanning = false }) {
   const batches = [...files];
   const app = {
@@ -49,6 +59,8 @@ function harness({ files, target = 'analyzer', scanning = false }) {
     listenFor: vi.fn(async (event, cb) => { app.fire = cb; }),
     showQueue: vi.fn(),
     showAnalyzerTab: vi.fn(),
+    setDemTarget: vi.fn(),
+    askDemo: vi.fn((demos) => fakeQuestion(demos)),
   };
   return { app, launch: createLaunchFiles(app) };
 }
@@ -62,27 +74,88 @@ describe('createLaunchFiles', () => {
     expect(app.addDemosToQueue).not.toHaveBeenCalled();
   });
 
-  it('sends a demo to the Demo Analyzer by default', async () => {
-    const { app, launch } = harness({ files: [['D:\\demos\\a.dem', 'D:\\demos\\b.dem']] });
+  it('sends one demo to the Demo Analyzer by default, without a question', async () => {
+    const { app, launch } = harness({ files: [['D:\\demos\\a.dem']] });
     await launch.start();
-    expect(app.openDemoInAnalyzer).toHaveBeenCalledTimes(1);
-    expect(app.openDemoInAnalyzer).toHaveBeenCalledWith('D:\\demos\\b.dem');
+    expect(app.askDemo).not.toHaveBeenCalled();
+    expect(app.openDemoInAnalyzer).toHaveBeenCalledWith('D:\\demos\\a.dem');
     expect(app.showAnalyzerTab).toHaveBeenCalledTimes(1);
     expect(app.addDemosToQueue).not.toHaveBeenCalled();
     expect(app.showQueue).not.toHaveBeenCalled();
   });
 
-  // A batch never leaves a file out without saying so (#2079's review).
-  it('names the demos the Demo Analyzer did not open, and logs how many', async () => {
-    const { app, launch } = harness({ files: [['D:\\demos\\a.dem', 'D:\\demos\\b.dem', 'D:\\demos\\c.dem']] });
-    await launch.start();
-    expect(app.openDemoInAnalyzer).toHaveBeenCalledWith('D:\\demos\\c.dem');
-    expect(app.toast).toHaveBeenCalledTimes(1);
-    const [text, kind] = app.toast.mock.calls[0];
-    expect(text).toContain('c.dem was opened');
-    expect(text).toContain('a.dem, b.dem were not');
-    expect(kind).toBe('warning');
-    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('0 project(s) and 2 demo(s)'));
+  // The Demo Analyzer opens one demo (#2051, #1936): several ask which.
+  describe('several demos and the Demo Analyzer', () => {
+    const three = ['D:\\demos\\a.dem', 'D:\\demos\\b.dem', 'D:\\demos\\c.dem'];
+
+    async function asked(files = [three]) {
+      const h = harness({ files });
+      const started = h.launch.start();
+      await vi.waitFor(() => expect(h.app.askDemo).toHaveBeenCalled());
+      return { ...h, started, question: fakeQuestion.last };
+    }
+
+    it('asks with every demo and opens nothing until answered', async () => {
+      const { app, question, started } = await asked();
+      expect(app.askDemo).toHaveBeenCalledWith(three);
+      expect(app.openDemoInAnalyzer).not.toHaveBeenCalled();
+      expect(app.addDemosToQueue).not.toHaveBeenCalled();
+      expect(app.log).toHaveBeenCalledWith(expect.stringContaining('3 demos selected'));
+      question.choose({ kind: 'cancel' });
+      await started;
+    });
+
+    it('opening one picked demo shows just that one', async () => {
+      const { app, question, started } = await asked();
+      question.choose({ kind: 'pick', path: three[1] });
+      await started;
+      expect(app.openDemoInAnalyzer).toHaveBeenCalledTimes(1);
+      expect(app.openDemoInAnalyzer).toHaveBeenCalledWith(three[1]);
+      expect(app.showAnalyzerTab).toHaveBeenCalledTimes(1);
+      expect(app.addDemosToQueue).not.toHaveBeenCalled();
+      expect(app.setDemTarget).not.toHaveBeenCalled();
+    });
+
+    it('"open all in Studio" queues them all and makes Studio the setting', async () => {
+      const { app, question, started } = await asked();
+      question.choose({ kind: 'studio' });
+      await started;
+      expect(app.setDemTarget).toHaveBeenCalledWith('queue');
+      expect(app.showQueue).toHaveBeenCalledTimes(1);
+      expect(app.addDemosToQueue).toHaveBeenCalledWith(three);
+      expect(app.openDemoInAnalyzer).not.toHaveBeenCalled();
+      expect(app.log).toHaveBeenCalledWith(expect.stringContaining('now Studio'));
+    });
+
+    it('cancel opens none and leaves the setting alone', async () => {
+      const { app, question, started } = await asked();
+      question.choose({ kind: 'cancel' });
+      await started;
+      expect(app.openDemoInAnalyzer).not.toHaveBeenCalled();
+      expect(app.addDemosToQueue).not.toHaveBeenCalled();
+      expect(app.setDemTarget).not.toHaveBeenCalled();
+      expect(app.showAnalyzerTab).not.toHaveBeenCalled();
+      expect(app.toast).not.toHaveBeenCalled();
+      expect(app.log).toHaveBeenCalledWith(expect.stringContaining('cancelled'));
+    });
+
+    it('demos that arrive while the question is open join its list, with no second question', async () => {
+      const { app, question, started, launch } = await asked([three, ['D:\\demos\\d.dem']]);
+      await launch.drain();
+      expect(app.askDemo).toHaveBeenCalledTimes(1);
+      expect(question.list()).toEqual([...three, 'D:\\demos\\d.dem']);
+      question.choose({ kind: 'studio' });
+      await started;
+      expect(app.addDemosToQueue).toHaveBeenCalledWith([...three, 'D:\\demos\\d.dem']);
+    });
+
+    it('the Studio queue target never asks', async () => {
+      const { app, launch } = harness({ files: [three], target: 'queue' });
+      await launch.start();
+      expect(app.askDemo).not.toHaveBeenCalled();
+      expect(app.addDemosToQueue).toHaveBeenCalledWith(three);
+      expect(app.setDemTarget).not.toHaveBeenCalled();
+    });
   });
 
   it('a batch of two projects opens the first and names the second', async () => {
@@ -92,7 +165,7 @@ describe('createLaunchFiles', () => {
     expect(app.openProject).toHaveBeenCalledWith('D:\\p\\one.dodstudio');
     expect(app.toast).toHaveBeenCalledWith(
       expect.stringMatching(/one\.dodstudio was opened and two\.dodstudio was not/), 'warning', expect.any(Number));
-    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('1 project(s) and 0 demo(s)'));
+    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('1 project(s)'));
   });
 
   it('says nothing when every file was opened', async () => {
@@ -184,6 +257,8 @@ function liveHarness() {
     listenFor: vi.fn(async (event, cb) => { app.fire = cb; }),
     showQueue: vi.fn(),
     showAnalyzerTab: vi.fn(),
+    setDemTarget: vi.fn(),
+    askDemo: vi.fn((demos) => fakeQuestion(demos)),
   };
   const handOver = (files) => { handedOver.push(...files); app.fire(); };
   return { app, handOver, launch: createLaunchFiles(app) };
@@ -205,11 +280,9 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     await vi.advanceTimersByTimeAsync(50);
     h.handOver(['D:\\demos\\b.dem', 'D:\\demos\\c.dem']);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.app.openDemoInAnalyzer).toHaveBeenCalledTimes(1);
-    expect(h.app.openDemoInAnalyzer).toHaveBeenCalledWith('D:\\demos\\c.dem');
-    expect(h.app.toast).toHaveBeenCalledTimes(1);
-    expect(h.app.toast.mock.calls[0][0]).toContain('a.dem, b.dem were not');
-    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('0 project(s) and 2 demo(s)'));
+    expect(h.app.askDemo).toHaveBeenCalledTimes(1);
+    expect(h.app.askDemo).toHaveBeenCalledWith(['D:\\demos\\a.dem', 'D:\\demos\\b.dem', 'D:\\demos\\c.dem']);
+    fakeQuestion.last.choose({ kind: 'cancel' });
   });
 
   it('two projects handed over close together open the first and name the second', async () => {
@@ -228,7 +301,7 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
 
   // A copy slower than the quiet spell still splits the burst: the demo the
   // first batch showed is named with the rest, and its project stays open.
-  it('a batch split past the quiet spell names the demo it replaced', async () => {
+  it('a batch split past the quiet spell asks about the demo the first showed too', async () => {
     vi.useFakeTimers();
     const h = liveHarness();
     await startedLongAgo(h);
@@ -236,10 +309,8 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     await vi.advanceTimersByTimeAsync(500);
     h.handOver(['D:\\demos\\b.dem', 'D:\\demos\\c.dem']);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(h.app.openDemoInAnalyzer).toHaveBeenLastCalledWith('D:\\demos\\c.dem');
-    expect(h.app.toast).toHaveBeenCalledTimes(1);
-    expect(h.app.toast.mock.calls[0][0]).toContain('a.dem, b.dem were not');
-    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('0 project(s) and 2 demo(s)'));
+    expect(h.app.askDemo).toHaveBeenCalledWith(['D:\\demos\\a.dem', 'D:\\demos\\b.dem', 'D:\\demos\\c.dem']);
+    fakeQuestion.last.choose({ kind: 'cancel' });
   });
 
   it('a batch split past the quiet spell does not replace the project the first opened', async () => {
@@ -277,21 +348,14 @@ describe('what the toast says was opened, was (#2079 review round 2)', () => {
     const [text] = app.toast.mock.calls[0];
     expect(text).toContain('one.dodstudio, two.dodstudio were not opened');
     expect(text).not.toContain('was opened');
-    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('2 project(s) and 0 demo(s)'));
+    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('2 project(s)'));
   });
 
-  it('names the Analyzer demo as opened only once it has opened', async () => {
-    const { app, launch } = harness({ files: [['D:\\demos\\a.dem', 'D:\\demos\\b.dem']] });
-    await launch.start();
-    expect(app.toast.mock.invocationCallOrder[0]).toBeGreaterThan(app.openDemoInAnalyzer.mock.invocationCallOrder[0]);
-  });
 });
 
 describe('toast grammar (#2079 review round 2)', () => {
   it('says "was not" for one name and "were not" for several', () => {
     const S = STRINGS.OPENED_FILES;
-    expect(S.demosNotOpenedToast('c.dem', ['a.dem'])).toContain('a.dem was not');
-    expect(S.demosNotOpenedToast('c.dem', ['a.dem', 'b.dem'])).toContain('a.dem, b.dem were not');
     expect(S.projectsNotOpenedToast('one', ['two', 'three'])).toContain('two, three were not');
     expect(S.noProjectOpenedToast(['one'])).toBe('one was not opened.');
   });

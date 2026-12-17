@@ -292,9 +292,24 @@ export const SHELL_STRINGS = {
     // openProject said no (the unsaved-changes prompt cancelled, or Load
     // Session's dialog up): none of the batch's projects opened.
     noProjectOpenedToast: (names) => `${listNames(names)} ${wasOrWere(names)} not opened.`,
-    demosNotOpenedToast: (opened, names) =>
-      `The Demo Analyzer shows one demo, so ${opened} was opened and ${listNames(names)} ${wasOrWere(names)} not.`,
-    notOpenedLog: (projects, demos) =>
-      `Open from Explorer: ${projects} project(s) and ${demos} demo(s) of the batch were not opened (one project per window, one demo in the Demo Analyzer)`,
+    // The Demo Analyzer opens one demo at a time: asked when several arrive
+    // from Explorer and Settings sends them there (analyzer_demo_choice.js).
+    analyzerChoice: {
+      TITLE: 'Open in the Demo Analyzer',
+      message: (n) => `The Demo Analyzer opens one demo at a time, and ${n} were selected. Pick the one to view.`,
+      OPEN_ONE_TITLE: 'Open this demo in the Demo Analyzer',
+      OPEN_IN_STUDIO: 'Open all in Studio instead',
+      OPEN_IN_STUDIO_NOTE: 'Adds them all to the queue, and sets "Open .dem Files In" to Studio\'s Queue from now on.',
+      CANCEL: 'Cancel',
+    },
+    analyzerChoiceLog: {
+      asked: (n) => `Open from Explorer: ${n} demos selected and the Demo Analyzer opens one; asked which to open`,
+      added: (n) => `Open from Explorer: ${n} more demo(s) joined the open question`,
+      picked: (n) => `Open from Explorer: the Demo Analyzer was picked for one of ${n} demos`,
+      studio: (n) => `Open from Explorer: ${n} demos opened in Studio's queue; "Open .dem Files In" is now Studio's Queue`,
+      cancelled: (n) => `Open from Explorer: cancelled, none of the ${n} demos opened`,
+    },
+    notOpenedLog: (projects) =>
+      `Open from Explorer: ${projects} project(s) of the batch were not opened (one project per window)`,
   },
 };

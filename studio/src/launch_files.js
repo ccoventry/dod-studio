@@ -15,6 +15,8 @@ import { fileNameOf } from './path_display.js';
 import { showToast } from './toast.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { STRINGS } from './strings.js';
+import { needsAnalyzerChoice, joinDemoList, resolveAnalyzerChoice } from './analyzer_demo_choice.js';
+import { askAnalyzerDemo } from './analyzer_demo_choice_dialog.js';
 
 const DEM_TARGETS = ['analyzer', 'queue'];
 // How long the page waits after the last "files handed over" event before
@@ -69,6 +71,8 @@ export function createLaunchFiles({
   openDemoInAnalyzer,
   addDemosToQueue,
   getDemTarget,
+  setDemTarget = () => {},
+  askDemo = askAnalyzerDemo,
   isScanning = () => false,
   take = takeOpenFiles,
   listenFor = listen,
@@ -87,69 +91,111 @@ export function createLaunchFiles({
   let previous = { at: -Infinity, project: null, demo: null };
   // The quiet spell being waited out before the next take (drainWhenQuiet).
   let settling = null;
+  // The open question of which demo the Analyzer shows, while there is one.
+  let picker = null;
 
   // A file the window can't take is named in a toast and counted in the
   // log, never left out silently (#2079's review).
-  function sayNotOpened(text, projects, demos) {
+  function sayNotOpened(text, projects) {
     toast(text, 'warning', 8000);
-    log(STRINGS.OPENED_FILES.notOpenedLog(projects, demos));
+    log(STRINGS.OPENED_FILES.notOpenedLog(projects));
+  }
+
+  async function addToQueue(demos) {
+    // A second scan beside a running one is refused, as a drop's is
+    // (demo_drop.js): both would write the queue at once.
+    if (isScanning()) {
+      toast(STRINGS.DROP.openedWhileScanningToast(demos.map(nameOf)), 'warning', 8000);
+      return;
+    }
+    showQueue();
+    await addDemosToQueue(demos);
   }
 
   // `arrivedAt` is when the event that started this batch came, or null for
   // a batch nobody handed over (Studio's own start-up files, a test).
-  async function openBatch(arrivedAt) {
+  async function openBatch(arrivedAt, taken = null) {
     const sameBurst = arrivedAt !== null && arrivedAt - previous.at < SAME_BURST_MS;
     const earlier = sameBurst ? previous : { project: null, demo: null };
     previous = { at: now(), project: earlier.project, demo: earlier.demo };
-    const { project, otherProjects, demos } = routeOpenedFiles(await take());
+    const { project, otherProjects, demos } = taken || routeOpenedFiles(await take());
     if (project && earlier.project) {
       // The burst's first project is open: a window holds one, so this
       // batch's don't replace it.
       const names = [project, ...otherProjects].map(nameOf);
-      sayNotOpened(STRINGS.OPENED_FILES.projectsNotOpenedToast(nameOf(earlier.project), names), names.length, 0);
+      sayNotOpened(STRINGS.OPENED_FILES.projectsNotOpenedToast(nameOf(earlier.project), names), names.length);
       previous.project = earlier.project;
     } else if (project) {
       if (await openProject(project)) {
         previous.project = project;
         if (otherProjects.length) {
           const text = STRINGS.OPENED_FILES.projectsNotOpenedToast(nameOf(project), otherProjects.map(nameOf));
-          sayNotOpened(text, otherProjects.length, 0);
+          sayNotOpened(text, otherProjects.length);
         }
       } else {
         // Cancelled at the unsaved-changes prompt, or Load Session's dialog
         // was up: none of them opened.
         const names = [project, ...otherProjects].map(nameOf);
-        sayNotOpened(STRINGS.OPENED_FILES.noProjectOpenedToast(names), names.length, 0);
+        sayNotOpened(STRINGS.OPENED_FILES.noProjectOpenedToast(names), names.length);
       }
     }
     if (demos.length === 0) return;
     if (normalizeDemTarget(getDemTarget()) === 'queue') {
-      // A second scan beside a running one is refused, as a drop's is
-      // (demo_drop.js): both would write the queue at once.
-      if (isScanning()) {
-        toast(STRINGS.DROP.openedWhileScanningToast(demos.map((p) => fileNameOf(p) || p)), 'warning', 8000);
-        return;
-      }
-      showQueue();
-      await addDemosToQueue(demos);
+      await addToQueue(demos);
     } else {
-      // The Analyzer shows one demo: the last one opened. The one an
-      // earlier batch of the same burst showed is replaced, so it is named
-      // with the rest.
-      const opened = demos[demos.length - 1];
-      const otherDemos = [...(earlier.demo ? [earlier.demo] : []), ...demos.slice(0, -1)];
-      showAnalyzerTab();
-      await openDemoInAnalyzer(opened);
-      previous.demo = opened;
-      // Said once the demo is open, not before (#2079's review).
-      if (otherDemos.length) {
-        const text = STRINGS.OPENED_FILES.demosNotOpenedToast(nameOf(opened), otherDemos.map(nameOf));
-        sayNotOpened(text, 0, otherDemos.length);
-      }
+      await openInAnalyzer(demos, earlier);
     }
   }
 
+  // The Analyzer shows one demo, so more than one asks which (#2051). The
+  // demo an earlier batch of the same burst showed is in the list too.
+  async function openInAnalyzer(demos, earlier) {
+    const all = joinDemoList(earlier.demo ? [earlier.demo] : [], demos);
+    if (!needsAnalyzerChoice(all, 'analyzer')) {
+      showAnalyzerTab();
+      await openDemoInAnalyzer(demos[0]);
+      previous.demo = demos[0];
+      return;
+    }
+    log(STRINGS.OPENED_FILES.analyzerChoiceLog.asked(all.length));
+    picker = askDemo(all);
+    const open = picker;
+    const choice = await open.answer;
+    picker = null;
+    const list = open.list();
+    const result = resolveAnalyzerChoice(choice, list);
+    if (result.action === 'analyzer') {
+      log(STRINGS.OPENED_FILES.analyzerChoiceLog.picked(list.length));
+      showAnalyzerTab();
+      await openDemoInAnalyzer(result.path);
+      previous.demo = result.path;
+    } else if (result.action === 'queue') {
+      log(STRINGS.OPENED_FILES.analyzerChoiceLog.studio(result.demos.length));
+      setDemTarget(result.setTarget);
+      await addToQueue(result.demos);
+    } else {
+      log(STRINGS.OPENED_FILES.analyzerChoiceLog.cancelled(list.length));
+    }
+  }
+
+  async function joinOpenQuestion(arrivedAt) {
+    const open = picker;
+    const taken = routeOpenedFiles(await take());
+    if (taken.demos.length && picker === open) {
+      open.add(taken.demos);
+      log(STRINGS.OPENED_FILES.analyzerChoiceLog.added(taken.demos.length));
+      taken.demos = [];
+    }
+    if (!taken.project && !taken.demos.length) return;
+    chain = chain.then(() => openBatch(arrivedAt, taken))
+      .catch((err) => console.error('Opening files from Explorer failed:', err));
+    return chain;
+  }
+
   function drain(arrivedAt = null) {
+    // A question about which demo to open is up: demos that arrive now join
+    // its list instead of waiting behind it for a second question.
+    if (picker) return joinOpenQuestion(arrivedAt);
     chain = chain.then(() => openBatch(arrivedAt))
       .catch((err) => console.error('Opening files from Explorer failed:', err));
     return chain;
