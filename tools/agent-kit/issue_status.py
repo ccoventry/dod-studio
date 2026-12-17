@@ -23,7 +23,7 @@ prefix other than [R&D] / [Spec], a `[Chore]` prefix (the Task type replaces it,
 with no issue type (an `[R&D]` one is exempt: no custom type on a user-owned repo), old console prefixes (`dodtools_`,
 `dodstudio_hide_`) in the title. Exit 1 when it finds any.
 
-Needs `gh`, signed in, and git. Fetches origin/dev first (--no-fetch to skip). Only
+Needs `gh`, signed in, and git (`--lint` also asks for the `issueType` field, which an old `gh` may not know). Fetches origin/dev first (--no-fetch to skip). Only
 reads GitHub; the full PR list is cached 10 minutes (--refresh to re-read).
 """
 import argparse
@@ -36,7 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_util  # noqa: E402
 import pr_files  # noqa: E402
 
-ISSUE_FIELDS = "number,title,state,labels,body,comments,url,closedByPullRequestsReferences,issueType"
+ISSUE_FIELDS = "number,title,state,labels,body,comments,url,closedByPullRequestsReferences"
+# Only --lint asks for the type, so an older `gh` that lacks the field still runs the audit.
+LINT_FIELDS = ISSUE_FIELDS + ",issueType"
 PR_FIELDS = "number,title,body,state,headRefName,baseRefName,mergedAt,closingIssuesReferences"
 ALLOWED_PREFIXES = {"[R&D]", "[Spec]"}
 OLD_CONSOLE_PREFIXES = ("dodtools_", "dodstudio_hide_")
@@ -124,7 +126,10 @@ def lint(issue, merged_evidence):
     elif prefix and prefix.group(1) not in ALLOWED_PREFIXES:
         problems.append(f"title prefix {prefix.group(1)} (only [R&D], [Spec]; the area is a label)")
     # Data fetched without the field has no "issueType" key at all: nothing to check then.
-    if "issueType" in issue and not issue["issueType"] and not (prefix and prefix.group(1) == "[R&D]"):
+    # Closed issues and PRs are not typed by the bulk run and need no type.
+    is_open_issue = issue.get("state") == "OPEN" and "/pull/" not in (issue.get("url") or "")
+    if is_open_issue and "issueType" in issue and not issue["issueType"] \
+            and not (prefix and prefix.group(1) == "[R&D]"):
         problems.append("no issue type (Bug, Feature or Task)")
     for old in OLD_CONSOLE_PREFIXES:
         if old in title:
@@ -254,11 +259,11 @@ TABLE_HEAD = ["| issue | state | title | PRs citing | its commits merged under a
 
 # ── Fetching ─────────────────────────────────────────────────────────────────
 
-def fetch_issues(numbers, all_open):
+def fetch_issues(numbers, all_open, fields=ISSUE_FIELDS):
     if all_open:
-        return gh_util.gh_json(["issue", "list", "--state", "open", "--limit", "1000", "--json", ISSUE_FIELDS.replace(
+        return gh_util.gh_json(["issue", "list", "--state", "open", "--limit", "1000", "--json", fields.replace(
             ",closedByPullRequestsReferences", "")])
-    return [gh_util.gh_json(["issue", "view", str(n), "--json", ISSUE_FIELDS]) for n in numbers]
+    return [gh_util.gh_json(["issue", "view", str(n), "--json", fields]) for n in numbers]
 
 
 def all_prs(refresh):
@@ -314,7 +319,7 @@ def main(argv=None):
     try:
         if not args.no_fetch:
             gh_util.git(["fetch", "-q", "origin", "dev"])
-        issues = fetch_issues(args.numbers, args.all_open)
+        issues = fetch_issues(args.numbers, args.all_open, LINT_FIELDS if args.lint else ISSUE_FIELDS)
         prs = all_prs(args.refresh)
         branches = remote_branches()
         commits = dev_commits()

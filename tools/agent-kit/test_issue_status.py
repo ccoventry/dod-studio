@@ -114,6 +114,10 @@ class LintTests(unittest.TestCase):
         self.assertEqual(st.lint(dict(issue(), issueType={"name": "Task"}), set()), [])
         self.assertEqual(st.lint(dict(issue(title="[R&D] x"), issueType=None), set()), [])
 
+    def test_a_closed_issue_or_a_pr_without_a_type_is_not_flagged(self):
+        self.assertEqual(st.lint(dict(issue(), state="CLOSED", issueType=None), set()), [])
+        self.assertEqual(st.lint(dict(issue(), url="https://github.com/o/r/pull/5", issueType=None), set()), [])
+
 
 class ForTests(unittest.TestCase):
     def test_a_pr_is_for_its_closing_refs_and_title_numbers(self):
