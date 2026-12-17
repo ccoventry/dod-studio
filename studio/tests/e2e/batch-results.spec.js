@@ -181,3 +181,16 @@ test('a take that stopped writing early shows as a partial take with its length 
   await expect(row).toHaveClass(/batch-results-row-short/);
   await expect(row.getByRole('button', { name: 'Open folder' })).toHaveCount(1);
 });
+
+test('a take rendered and deleted while capturing reads captured and rendered, with no size or folder (#2111)', async ({ page }) => {
+  await loadHarness(page);
+  const [a] = PAYLOAD.blocks;
+  const payload = { ...PAYLOAD, captured_count: 1, renderable_count: 1, blocks: [{ ...a, renderable: false, rendered: true, bytes: 2048 }] };
+  await page.evaluate(([p, d]) => { window.__ended('error', 'OBS lost'); window.__verified(p, d); }, [payload, DISPATCH]);
+  const row = page.locator('#batch-results tbody tr').first();
+  await expect(row).toHaveClass(/batch-results-row-rendered/);
+  await expect(row).toContainText('Captured and rendered');
+  await expect(row.locator('td').nth(2)).toHaveText('—');
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await expect(page.locator('.batch-results-summary')).not.toContainText("can't use yet");
+});
