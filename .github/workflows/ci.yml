@@ -92,7 +92,10 @@ jobs:
       matrix:
         include:
           - part: native
-            packages: -p native
+            # opt-level 0 for native's test build only (Cargo.toml keeps 3 for
+            # the app): compile 4-5 min -> ~80 s, tests slower (#2097, #2103,
+            # docs/dev_workflow.md).
+            packages: -p native --config profile.test.package.native.opt-level=0
           - part: studio
             packages: -p desktop-studio
           - part: rest
@@ -239,9 +242,9 @@ jobs:
       - name: cargo clippy -D warnings
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # The e2e suite in two shards on two runners: 561 tests took ~250 s on one
+  # The e2e suite in three shards on three runners: 561 tests took ~250 s on one
   # 4-core runner with 2 workers, ~200 s with 4 (the browsers and the Vite
-  # server share the cores), and about half that per shard. The check the
+  # server share the cores), and about a third of that per shard. The check the
   # rulesets require by the old name is the job below it.
   frontend-tests-shard:
     name: Frontend e2e shard ${{ matrix.shard }}
@@ -251,7 +254,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: studio
@@ -272,9 +275,9 @@ jobs:
       # doesn't need that feature to run these tests.
       - run: npx playwright install chromium
 
-      - run: npx playwright test --shard=${{ matrix.shard }}/2
+      - run: npx playwright test --shard=${{ matrix.shard }}/3
 
-  # The check the rulesets require by this name: green only when both shards
+  # The check the rulesets require by this name: green only when every shard
   # passed, or were skipped with no frontend change (the same pattern as
   # `rust-tests`).
   frontend-tests:
