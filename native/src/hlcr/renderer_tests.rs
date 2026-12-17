@@ -20,6 +20,7 @@ fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: ClipType) 
         video_file: None,
         alpha_folder: None,
         clip_name: None,
+        partial: None,
     }
 }
 
@@ -345,6 +346,7 @@ async fn prores_choices_render_with_their_profile() {
             date: "-".to_string(),
             video_file: Some("video.avi".to_string()),
             alpha_folder: None,
+            partial: None,
         };
         let config = RenderConfig {
             ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
@@ -462,6 +464,7 @@ async fn skip_copies_the_source_video_into_the_export_pool() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -516,6 +519,7 @@ async fn a_render_with_no_export_folder_is_refused() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
     let mut config = source_copy_config(&root);
     config.export_directories.clear();
@@ -571,6 +575,7 @@ async fn a_clip_name_names_the_file_and_never_overwrites() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     for _ in 0..2 {
@@ -694,6 +699,7 @@ async fn skip_is_refused_for_a_hud_clip() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: Some("hudalpha".to_string()),
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -738,6 +744,7 @@ async fn a_clip_with_no_audio_source_at_all_is_refused() {
         date: "-".to_string(),
         video_file: None,
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -784,6 +791,7 @@ async fn skip_is_refused_when_the_source_video_is_missing() {
         // Claims a video that was never written.
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -833,6 +841,7 @@ async fn skip_is_refused_when_the_clip_still_has_a_separate_wav() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -929,6 +938,7 @@ fn take_clip(take_folder: &Path) -> ClipData {
         date: "-".to_string(),
         video_file: None,
         alpha_folder: None,
+        partial: None,
     }
 }
 

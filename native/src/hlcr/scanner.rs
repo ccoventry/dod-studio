@@ -102,6 +102,14 @@ pub struct ClipData {
     /// no loaded project knows, which keeps the `<demo>_<take>` name.
     #[serde(default)]
     pub clip_name: Option<String>,
+    /// Why the take is not the whole clip, from the OBS state beside it
+    /// (`obs::take_state::PartialTake`, #2110): a late start, a failed stop,
+    /// a recording Studio never saw stop, or a state file that can't be read.
+    /// The Render tab marks the row, and take cleanup never deletes the take
+    /// by itself. Read by the scan; `None` for a whole take and every other
+    /// mode's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<crate::obs::take_state::PartialTake>,
 }
 
 /// Whether a clip is eligible for "Skip (keep original)" — no FFmpeg pass at
@@ -450,6 +458,8 @@ pub fn scan_folder_background(
             } else {
                 wav_files.first().cloned()
             };
+            // An OBS take Studio saw start late or fail to stop (#2110).
+            let partial = crate::obs::take_state::partial_take(&take_folder);
 
             let take_name = take_folder
                 .file_name()
@@ -557,6 +567,7 @@ pub fn scan_folder_background(
                         date: date.clone(),
                         video_file: stream_video(all_folder),
                         alpha_folder: None,
+                        partial,
                     };
                     accumulated_clips.push(clip_all);
 
@@ -580,6 +591,7 @@ pub fn scan_folder_background(
                             date: date.clone(),
                             video_file: stream_video(hud_color_folder),
                             alpha_folder: Some(on_disk_name(hud_alpha_folder)),
+                            partial,
                         };
                         accumulated_clips.push(clip_hud);
                     }
@@ -634,6 +646,7 @@ pub fn scan_folder_background(
                     date,
                     video_file: stream_video(&img_folder),
                     alpha_folder: None,
+                    partial,
                 };
                 accumulated_clips.push(clip);
             }
