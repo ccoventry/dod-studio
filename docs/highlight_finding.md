@@ -35,10 +35,10 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
 - **How many rows:** over 1,600 demos (1,365 POV, 235 HLTV, 167 recorders) a demo lists a median of
   15 highlights, 161 at the 90th percentile (HLTV demos list everyone's). 55% of them are one-kill
   lives.
-- **How the owner picks:** 2,511 marked highlights over 226 demos and 33 players (284 Keep). The keep
-  rate rises with kills: 3% of 1-kill lives, 10% of 2, 18% of 3, 47% of 4, 62% of 5, 76% of 6 or
-  more. Ordering by kill count puts 186 of the 284 Keeps in the top quarter; adding the pace between
-  kills does not improve that, though within one kill count fast lives are kept more often (3 kills:
+- **How the owner picks:** 2,511 marked highlights over 226 demos, under 33 player names but 7
+  SteamIDs: almost all the owner's own lives (284 Keep). The keep rate rises with kills: 3% of
+  1-kill lives, 10% of 2, 18% of 3, 47% of 4, 62% of 5, 76% of 6 or more. Ordering by kill count puts
+  186 of the 284 Keeps in the top quarter; adding the pace between kills does not improve that, though within one kill count fast lives are kept more often (3 kills:
   32% fast, 7% slow). 109 Keeps (38%) are 1-2 kill lives; the owner's notes on them name a lucky
   first bullet, a headshot, a prefire, a wall shot, a flick, a noscope or a knife.
 
@@ -49,7 +49,7 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
 | Another GoldSrc demo parser | Keep ours | Parses every real demo measured, about a second each |
 | Analyse every map of a multi-map demo | Not now | First-map-only matches what `viewdemo` plays (#217), and only a few demos are affected; a note pointing to Split is the cheaper fix (#1938) |
 | Rank by kill count, or kill count and pace | Already enough for ordering | Measured on the owner's marks above; pace adds nothing to the top quarter |
-| #621's tags and a "Worth a look" filter | Spike proposed | The rows the owner keeps but kill count ranks low are 1-2 kill lives with a reason a tag could find; #621's tags: noscope, cap, prefire and wall reached 79-97% recall against the WSOD25 notes; nade, jump, double and flick 59-68%, long shot 40% (#621); never scored against the owner's Keep/Skip marks |
+| #621's tags and a "Worth a look" filter | Spike failed (#2095, below) | The rows the owner keeps but kill count ranks low are 1-2 kill lives with a reason a tag could find; #621's tags: noscope, cap, prefire and wall reached 79-97% recall against the WSOD25 notes; nade, jump, double and flick 59-68%, long shot 40% (#621); scored against the owner's marks they hide 38% of rows where the bar was 50% (#2095) |
 | Commercial auto-clippers (CS2) | Nothing to adopt | They key on kill events, multi-kills and clutches, the signals Studio already reads, and none reads GoldSrc demos |
 
 ## The spike as proposed
@@ -60,3 +60,67 @@ life only when it has a tag". It passes if it hides at least half of the marked 
 least 90% of the Keeps (hiding every 1-2 kill life hides 80% and loses 38%). A pass leads to tag chips
 and the filter on the Highlights page (#621's options 1 and 2); a fail keeps today's list and records
 here which tags fell short.
+
+## Spike result (#2095): fail
+
+The rule as proposed keeps the Keeps but hides too little, because the headshot tag lets most
+small lives through. Measured 2026-12-17, no game.
+
+**Data.** `highlight_probe` from #621's branch, merged with `dev` and changed to tag the Highlights
+page's own rows (`analysis::highlights`, keyed by slot and first and last kill frame, as the review
+library keys them), so each mark meets its exact row. It ran over 188 of the 226 marked demos; the
+other 38 (24 Keeps) were not on a drive the spike read. 17 of the 188 are a copy of another marked demo (16
+`_split` copies, one renamed copy) with the same lives marked again, so a life (same SteamID, kill
+frames and weapons) counts once, from the whole demo (its mark too): 1,798 rows over 171 demos
+(163 POV, 8 HLTV), 233 Keep, 87 Maybe, 1,478 Skip.
+The rows carry 31 player names but 7 SteamIDs: the owner's two (1,760 rows, 208 Keeps) and five
+teammates (38 rows, 25 Keeps, hand-picked and too few to score alone). So this measures one player's
+play and one reviewer's taste. 79% of the rows are 1-2 kill lives.
+
+| Filter (a 1-2 kill life shows only when...) | Rows hidden | Keeps kept | Maybes kept |
+|---|---|---|---|
+| never (hide every 1-2 kill life) | 78.7% | 61.4% (143/233) | 51.7% |
+| **it has one of the 8 tags (the rule under test)** | **37.6%** | **96.6% (225/233)** | **88.5%** |
+| the same, an unknown headshot counted as one | 35.9% | 97.4% | 88.5% |
+| the same, without the headshot tag | 56.2% | 86.3% | 77.0% |
+| the same, headshot counted only on 2-kill lives | 49.0% | 92.3% | 85.1% |
+| it has any tag the probe makes | 13.3% | 100% | 97.7% |
+| always for 2 kills; 1 kill needs one of the 8 tags | 30.0% | 98.3% | 93.1% |
+
+The bar was at least 50% hidden and at least 90% of Keeps kept.
+
+**Per tag, on 1-2 kill rows** (keep rate = Keeps among the marked rows that carry the tag; with no
+rule tag at all it is 1%: 8 Keeps in 676 rows):
+
+| Tag | Rows | Keeps | Keeps no other rule tag saves | Keep rate |
+|---|---|---|---|---|
+| headshot | 493 | 58 | 24 | 12% |
+| wall | 165 | 28 | 7 | 17% |
+| prefire | 66 | 11 | 0 | 17% |
+| jump (airborne, crouch-hop; POV only) | 125 | 9 | 0 | 7% |
+| double (multi, quick-double) | 45 | 4 | 0 | 9% |
+| flick (POV only) | 31 | 8 | 1 | 26% |
+| melee | 14 | 12 | 6 | 86% |
+| noscope (POV only) | 4 | 3 | 2 | 75% |
+| long-range (not in the rule) | 49 | 13 | - | 27% |
+
+- **Headshot is the problem:** it is on a third of all small lives and only 12% of those are kept,
+  yet 24 small Keeps have no other rule tag. Without it the filter hides enough but loses Keeps.
+- **Melee and noscope are near-certain keeps**, flick and long-range about one in four, jump and
+  double no better than the average 2-kill life (12%; a 2-kill life with no rule tag is kept 3%).
+- **HLTV rows:** on the 8 HLTV demos (81 rows) the headshot is unknown for 74 rows, and no HLTV row
+  can carry the POV-only tags.
+- **Fitting a tag set to these marks does not pass either:** the best set of up to three tags
+  (headshot, melee, noscope) hides 50.6% and keeps 90.6% on the same marks, but fitted on half the
+  demos and scored on the other half it passed in 2 of 20 random splits (Keeps kept 79-95%, median
+  87.8%; hidden median 50.6%). The split kept a demo with its `_h1`/`_h2` partner on one side (8 such
+  pairs); the allies and axis recordings of one match could fall on either side, but no life is on
+  both. A larger greedy set (11 tags, 50.0% / 93.6% on the same marks) does no better: 5 of 20
+  (median 88.6%). Not a rule to ship.
+- **The 8 Keeps the rule loses** are what its tags cannot see: a blooper, a "randy" (lucky) shot
+  while running, a bar shot across a long bridge, kills worth it for a cap or an edit idea, and two
+  HLTV lives whose headshot is unknown.
+
+**Decision:** keep today's list; no "Worth a look" filter. Tag chips that say why a life is worth a
+look (#621's option 1) remain possible on their own, without hiding anything: melee and noscope earn
+one, headshot and the jump and double tags do not set a small life apart.

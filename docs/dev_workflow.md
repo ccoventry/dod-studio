@@ -5,7 +5,7 @@ How work gets from an issue into `dev`: CI, the agents that build and review PRs
 ## The path of a PR
 
 1. An agent builds the change in its own worktree and opens a PR into `dev` (`.github/pull_request_template.md`).
-2. CI runs (`ci.yml`): a `changes` job picks the areas the PR touches, then Rust tests in three parts (`native`, `studio`, `rest`), Clippy, Hooks 32-bit, two Playwright e2e shards, Web analyzer and Python, Source checks and Frontend lint, side by side.
+2. CI runs (`ci.yml`): a `changes` job picks the areas the PR touches, then Rust tests in three parts (`native`, `studio`, `rest`), Clippy, Hooks 32-bit, three Playwright e2e shards, Web analyzer and Python, Source checks and Frontend lint, side by side.
 3. One full review, then reviews of only what changed (CLAUDE.md, "One full review per PR"); each finding gets an outcome in a `## Review findings` comment, and every test step runs before merge, the ones that need the owner or the game in front through #1909's in-front list.
 4. `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge.
 
@@ -27,10 +27,11 @@ Commands: `gh run list` / `gh api .../actions/runs/<id>/jobs` for CI, `gh pr lis
 | Web analyzer and Python | 1.0 (1.2) | 0.9 (1.1) |
 | Whole run, first job start to last job end | 6.7 | 6.3 |
 
-- `Rust tests (native)` is the whole run's critical path. The figures measured on 2026-11-29 (5 dev runs) were 3.4-5.5 min for it and 2.3-3.5 min per e2e shard; both have grown since, and CLAUDE.md's "Changing CI" now carries the table's.
+- Before #2103, `Rust tests (native)` was the whole run's critical path. The figures measured on 2026-11-29 (5 dev runs) were 3.4-5.5 min for it and 2.3-3.5 min per e2e shard; both have grown since, and CLAUDE.md's "Changing CI" now carries the table's.
+- **After #2103** (native test build at opt-level 0, e2e in 3 shards; three runs of PR #2105, 2026-12-17; whole run = first job start to last job end): `Rust tests (native)` 3.3-4.2 min (cargo finished compiling at 1.5-2 min, the lib test run took 69-80 s), `Rust tests (studio)` 3.6-4.0, e2e shards 2.5-3.7 min (Playwright 1.8-3.0 min), whole run 4.5, 6.2 and 4.6. The critical path is now studio and native tied, then the slowest e2e shard. One shard took 5.9 min in the second run: 2.5 min of it was set-up (setup-node 78 s, Chromium download 73 s), Playwright itself ran 3.0 min. Measured on PR runs, whose Rust cache comes from dev.
 - **Where native's time goes** (dev push of 2026-12-17, Rust cache fully restored): restoring the cache 19 s, `cargo test -p native --lib --bins --tests` compiling for 5 min 22 s, the 2,621 tests running in 48 s. About 4 min 48 s of the compile is `native` itself; the crates.io index update and the other workspace crates take the 34 s before it. Swatinem/rust-cache keeps dependencies only, so `native` compiles from scratch on every run.
-- **Why it compiles slowly:** `native` builds at `opt-level = 3` in the dev and test profiles (`Cargo.toml`, since 2026-10-03, for the Overviews page in `npm run tauri dev`), and `cargo test --lib --bins --tests` compiles it twice, once as a library for the bins and once as its own test harness, plus 7 bins. Its source grew from about 110,800 lines (2026-11-29) to 125,700 (12-08) and 141,600 (12-17): 28 % in 18 days.
-- The e2e shards spend about 30 s on set-up (checkout, Node, `npm ci`, Chromium) and 3-3.5 min in Playwright.
+- **Why it compiles slowly:** `native` builds at `opt-level = 3` in the dev and test profiles (`Cargo.toml`, since 2026-10-03, for the Overviews page in `npm run tauri dev`; CI's native test job overrides it to 0, #2103), and `cargo test --lib --bins --tests` compiles it twice, once as a library for the bins and once as its own test harness, plus 7 bins. Its source grew from about 110,800 lines (2026-11-29) to 125,700 (12-08) and 141,600 (12-17): 28 % in 18 days.
+- The e2e shards spend about 30 s on set-up (checkout, Node, `npm ci`, Chromium) and 3-3.5 min in Playwright (1.8-3.0 min per shard since #2103's third shard).
 
 **CI runs and failures, 2026-12-03 to 12-17 (runs and PRs counted up to 07:00 UTC on 12-17, the cut-off of every figure below):** 821 runs (155 pushes to dev, 666 on PRs, while 155 PRs merged). 48 failed: 6 on dev pushes and 42 on PRs. The 42 are the PRs' own failing checks, a run counting under each job that failed: Source checks 19, e2e 11, Clippy 8, Frontend lint 6, Rust tests 6, Hooks 32-bit 4, Web analyzer and Python 2. All 6 failures on dev pushes were single e2e tests, a different one each time, that passed on their PRs (2 in `no-page-scrollbar.spec.js`, one each in `same-highlight.spec.js`, `app-boot.spec.js`, `layout-splits-more.spec.js`, `overviews.spec.js`): about 4 % of dev runs. `playwright.config.js` sets no retries, so a flaky test fails the run. 10 runs were re-run (attempt 2 or later). None of the six e2e flakes has an issue of its own (the open #1801 covers the boot wait only); #2053 (a Rust render-manager test) and #2083 (a web-analyzer download test) were the two other flaky tests filed in this period.
 
@@ -53,6 +54,33 @@ Recommendation: a timed spike on the native test build (below). Checked and kept
 - **Larger GitHub runners:** not tried. They are billed per minute, while the 4-core Windows runners are free for a public repo.
 - **sccache or a shared compile cache:** not tried. It would only save `native`'s compile on runs that do not change `native` or the crates under it, and how many PRs those are was not measured.
 
-## Open spike
+## Spike: native's tests at a lower opt-level, three e2e shards (#2097, 2026-12-17)
 
-Compile `native`'s test harness at a lower optimisation level in CI (opt-level 1, then 0), keeping opt-level 3 for the library the bins and Studio use, and add a third e2e shard. Measured over three runs each against today's setup: the job times, the test run time (48 s today) and any test that slows past its timeout. Passes if the whole run drops below 5 min with no test slower than 3x. Its result goes here.
+Tried in PR #2099 by changing only `ci.yml`: the `native` part ran `cargo test -p native --config profile.test.package.native.opt-level=N`, and the e2e suite ran in 3 shards instead of 2. Bar: the whole run under 5 min, with no test more than 3x slower. **Result: the whole-run target is met at opt-level 0 but the per-test bar is not, so the setup stayed as it was until the owner decided** (decision below). Opt-level 1 misses both.
+
+**CI, minutes (native compile and test run in seconds, from the job log's `Finished` line and its last `test result` line; "Whole" is the run's start to its last job's end, runner queue time included):**
+
+| Run | Whole | Native job | Native compile | Native tests | e2e shards |
+|---|---|---|---|---|---|
+| Control: 5 dev pushes, 12-16/17 | 4.97-7.12 (median 6.13) | 4.72-6.85 | 210-322 (median 258) | 42-72 (median 49) | 3.68-5.03, 2 shards |
+| opt-level 1, run 1 | 5.33 | 5.05 | 204 | 60 | 2.63 / 2.90 / 3.37 |
+| opt-level 1, run 2 | 4.85 | 4.55 | 177 | 65 | 2.17 / 2.80 / 2.18 |
+| opt-level 1, run 3 | 6.13 | 5.50 | 227 | 62 | 2.15 / 3.75 / 3.30 |
+| opt-level 0, run 1 | 3.75 | 2.98 | 82 | 58 | 3.47 / 3.02 / 3.20 |
+| opt-level 0, run 2 | 3.92 | 2.95 | 82 | 60 | 2.92 / 3.43 / 2.60 |
+| opt-level 0, run 3 | 5.32 | 2.73 | 74 | 57 | 3.30 / 3.57 / 2.10 |
+
+- Opt-level 0 run 3 went over 5 min only because the Rust test jobs waited 76-92 s for a runner (jobs created 08:18:01, started 08:19:17-08:19:33); its longest job took 3.6 min.
+- `profile.test` covers every `native` unit `cargo test` builds, the library the bins and integration tests link included: `Compiling native` (from its log line to `Finished`) took 46-54 s at opt-level 0 (3 runs), 2 min 26 s-3 min 13 s at 1 (3 runs) and 3 min 3 s-4 min 48 s at 3 (the 5 control runs, median 3 min 49 s). Opt-level 1 still runs most of LLVM's passes, which is why it saves only about a quarter.
+- At opt-level 0 the critical path moves to the e2e shards (2.1-3.6 min), then `Rust tests (native)` (2.7-3.0 min) and `Rust tests (studio)` (2.5-3.4 min), so a fourth shard would gain little until those are cut too.
+- The test run itself goes from about 49 s to 57-60 s in CI (1.2x); no test timed out or failed.
+
+**Per-test times** (libtest's `--report-time` JSON on native's lib harness, 2,621 tests, on a local Windows PC: opt-level 3 and 0 twice each, opt-level 1 once; CI prints only each test binary's total). Tests that took 0.1 s or more at opt-level 3 never differed by 3x between the two opt-level 3 runs, so at that floor a 3x change is real. "Over 3x slower" below means 0.1 s or more at opt-level 3 and over 3x slower than that run:
+
+- Opt-level 1 (one run, set against each opt-level 3 run): 7 and 14 tests over 3x slower, 3.0-4.0x, the worst `patch::protocol47_files::tests::a_record_that_cannot_be_saved_stops_the_batch` (0.37-0.43 -> 1.46 s); none takes 1.5 s, and all are protocol-47 tests but one player-search test.
+- Opt-level 0: 43 tests over 3x slower in both repeats (39 `patch` tests (37 of them protocol-47), 3 problem-report bundle tests, 1 player-search test), 3.0-9.3x. The largest growth is `problem_report::fuzz_tests::the_mask_never_panics_and_keeps_the_length`, 1.2-1.3 s -> 4.9-5.2 s (about 4x, +3.7 s); three more pass 2 s in at least one repeat (`a_batch_converts_each_demo_records_it_and_undo_puts_them_all_back` 0.6 -> 2.2 s, `a_demo_only_named_p47_with_no_converted_partner_is_offered` 0.3 -> 1.4-2.2 s, `a_record_that_cannot_be_saved_stops_the_batch` 0.4 -> 1.8-2.0 s), and 19 of the 43 take 1 s or more in at least one repeat. Outside the 43, `patch::protocol47_files::tests::undo_of_a_batch_marks_every_entry` goes 1.2-1.4 -> 3.5-3.7 s (2.7-3.0x), and the worst ratio of any test is `overview::image::tests::many_colours_come_down_to_the_palette`, 0.08-0.10 -> 1.8-2.8 s (22-29x), which sits just under the 0.1 s floor.
+- The longest tests (the `hlcr::take_frames` stall tests, 4.3-5.5 s at opt-level 3) wait on timers: unchanged in one opt-level 0 repeat, 1.4-1.8x (7.8-8.0 s) in the other, so under load they are the ones most likely to flake.
+- The sum of all test times went from 128-136 s to 186-221 s (opt-level 0) and 158 s (opt-level 1).
+- On the CI runner (a throwaway run of `cargo test -p native --lib` at opt-level 0, 2,626 tests): the slowest test was the same fuzz test at 5.8 s (1.3 s locally at opt-level 3), `undo_of_a_batch_marks_every_entry` took 4.4 s, the two stall tests 4.2 and 5.2 s, and no test passed 10 s; the whole lib run's test times summed to 186 s.
+
+**Decision** (owner, on #1936, 2026-12-17): switch to opt-level 0 with 3 e2e shards, accepting 43 tests that run 3-9x slower (the slowest 1.3 -> 5.2 s locally and 5.8 s on a runner, four over 2 s, none near a timeout), for runs of about 4 min instead of 6. The work is #2103.
