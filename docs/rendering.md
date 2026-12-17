@@ -44,7 +44,7 @@ Quality on the same clip (first 900 frames, every 2nd scored, #1816's `libvmaf` 
 | More renders at once | Nothing to change | No faster in total for ProRes or NVENC on this PC |
 | HEVC NVENC as the default | Not proposed | The owner kept ProRes 422 (#1917) |
 | Skip the render (capture straight to NVENC) | On #1863 | Measured there; the owner decides after its follow-up run |
-| BT.709 conversion and colour tags | The recommendation: spike #1862, 2 h | Costs no render time, and VMAF cannot see a matrix mismatch; #1862 then measured that VEGAS 21 needs it for every codec |
+| BT.709 conversion and colour tags | Measured (#1862); the Render tab fix is next | Costs no render time, and VMAF cannot see a matrix mismatch; #1862 measured that VEGAS 21 needs it for every codec, and that its own renders keep the shift |
 
 What real use showed (the owner's activity logs, 2026-11-09 to 2026-12-15): 371 of 378 render batches were ProRes 422 at 300 fps, most of them rendered while capturing; no render failed except by cancel; one 10 s clip alone after #1914 rendered in 2.5-2.6x from an NVMe drive, about 27 GB a minute. Most render issues closed in the month before were about the render queue (Clear Queue, Render While Capturing, crash recovery, resumed segments), not about encoding.
 
