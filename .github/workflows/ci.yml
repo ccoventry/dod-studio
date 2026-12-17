@@ -92,7 +92,7 @@ jobs:
       matrix:
         include:
           - part: native
-            packages: -p native --config profile.test.package.native.opt-level=1
+            packages: -p native --config profile.test.package.native.opt-level=0
           - part: studio
             packages: -p desktop-studio
           - part: rest
