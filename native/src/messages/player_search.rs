@@ -43,6 +43,12 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
         outcome.read_now,
         outcome.matches.len(),
     );
+    let other_lengths: usize = outcome.matches.iter().map(|m| m.other_lengths.len()).sum();
+    if other_lengths > 0 {
+        line.push_str(&format!(
+            ", {other_lengths} other length(s) of a listed recording folded into its row"
+        ));
+    }
     if outcome.in_cloud > 0 {
         line.push_str(&format!(
             ", {} demo file(s) left in the cloud",

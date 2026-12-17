@@ -489,6 +489,11 @@ fn a_trim_of_a_found_demo_is_listed_as_its_other_length_not_a_row() {
     assert!(other.copies[0].ends_with("c trim copy.dem"));
     assert_eq!(other.length_secs, None, "a cut has no directory");
     assert_ne!(other.key, found.key);
+    assert!(
+        crate::messages::player_search::ended_line(&outcome)
+            .contains(", 1 other length(s) of a listed recording folded into its row"),
+        "the activity log counts them"
+    );
 }
 
 #[test]
