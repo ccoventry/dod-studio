@@ -42,7 +42,7 @@ import { startObsDropRate } from './obs_drop_rate.js';
 import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
 import { startSkippedDemosLine } from './skipped_demos_line.js';
 import { refreshAfterTyping } from './input_refresh.js';
-import { isObsTestBatch } from './obs_test_flag.js';
+import { isTestBatch } from './obs_test_flag.js';
 import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
@@ -960,9 +960,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   if (!unlistenCaptureStatus) {
     listen('capture_status', (event) => {
       const payload = event.payload || {};
-      // An OBS capture test's clip (#646): progress only. The test's own
-      // panel says how it ended, and Last Batch keeps the user's last batch.
-      const testBatch = isObsTestBatch();
+      // An OBS capture test's clip (#646) or a Test Capture (#2113):
+      // progress only. The test says how it ended, and Last Batch keeps the
+      // user's last batch.
+      const testBatch = isTestBatch();
       if (payload.running) {
         // The first running report of a batch: the last one's results go.
         // A Cancel clears capturingInFlight before the takes are checked,
@@ -1017,7 +1018,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // The upcoming "fast-forwarding to clip 1" toast carries the same
       // title plus more detail — skip this one so they don't double up,
       // when that notification is actually on to cover it.
-      if (isNotificationEnabled('between_clips') || isObsTestBatch()) return;
+      if (isNotificationEnabled('between_clips') || isTestBatch()) return;
       notify(
         'demo_loading',
         STRINGS.NOTIFICATIONS.demoLoadingTitle(payload.index, payload.total),
@@ -1035,7 +1036,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // clip 1 too (see the demo-loading listener's own suppression above).
   if (!unlistenFastForwardToClip) {
     listen('capture_fast_forward_to_clip', (event) => {
-      if (isObsTestBatch()) return;
+      if (isTestBatch()) return;
       const payload = event.payload || {};
       notify(
         'between_clips',

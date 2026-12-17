@@ -56,6 +56,7 @@ pub mod take_delete;
 pub mod take_tidy;
 pub mod update;
 pub mod vegas;
+pub mod watch_in_game;
 
 use std::fmt::Display;
 use std::path::Path;

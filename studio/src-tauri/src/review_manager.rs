@@ -295,6 +295,9 @@ pub async fn start_highlight_review(
         }
     };
     crate::review_copies::sent(copies);
+    // The review reads the game's events pipe, which takes one reader: Watch
+    // in Game's follow lets go of it (#2113).
+    crate::watch_in_game::let_go_of_the_game();
     native::log_markdown(&crate::messages::review::highlights_sent(
         count, pid, launched,
     ));

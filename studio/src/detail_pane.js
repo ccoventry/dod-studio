@@ -29,6 +29,7 @@ import { updateStreakVisuals } from './streak_visuals.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
+import { TRY_EVENT, isTryBusy, tryButtonHint } from './watch_in_game_logic.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -450,6 +451,10 @@ export function renderDetailView(demo, selectedDemoIdx) {
     return;
   }
 
+  // What the rows' Try buttons say (#2113): the Capture tab's commands that
+  // show only in a recording, and whether OBS mode is on.
+  const tryHint = tryButtonHint();
+
   // A demo with no single recorder (an HLTV demo) lists every player's
   // highlights, so each row says whose it is (#247, D18).
   const showPlayer = currentParts.some(listsEveryPlayer);
@@ -464,6 +469,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
         <th>${STRINGS.HIGHLIGHTS.COL_ROW_NUM}</th>
         <th>${STRINGS.HIGHLIGHTS.COL_SEL} <input type="checkbox" id="detail-select-all-cb" title="${STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE}" /></th>
         <th>${STRINGS.HIGHLIGHTS.COL_KILL_RANGE}</th>
+        <th class="col-try" title="${escapeHtml(STRINGS.WATCH_IN_GAME.COL_TRY_TITLE)}">${STRINGS.WATCH_IN_GAME.COL_TRY}</th>
         <th>${STRINGS.HIGHLIGHTS.COL_KILLS}</th>
         <th title="${STRINGS.HIGHLIGHTS.COL_HEADSHOTS_TITLE}">${STRINGS.HIGHLIGHTS.COL_HEADSHOTS}</th>
         ${showPlayer ? `<th class="col-wide" title="${STRINGS.HIGHLIGHTS.COL_PLAYER_TITLE}">${STRINGS.HIGHLIGHTS.COL_PLAYER}</th>` : ''}
@@ -577,6 +583,10 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
+      <td class="streak-try col-try">
+        <button type="button" class="streak-try-btn streak-watch-btn" data-try="watch" ${isTryBusy() ? 'disabled' : ''} title="${escapeHtml(STRINGS.WATCH_IN_GAME.watchTitle(tryHint.recordingOnly, tryHint.obsMode))}">${STRINGS.WATCH_IN_GAME.WATCH_BUTTON}</button>
+        <button type="button" class="streak-try-btn streak-test-capture-btn" data-try="test" ${isTryBusy() ? 'disabled' : ''} title="${escapeHtml(STRINGS.WATCH_IN_GAME.testTitle(tryHint.obsMode))}">${STRINGS.WATCH_IN_GAME.TEST_BUTTON}</button>
+      </td>
       <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}<div class="same-highlight-slot">${repeatBadge}</div>${partChip}</td>
       <td class="streak-headshots">${headshotsCell(streak)}</td>
       ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
@@ -610,6 +620,11 @@ export function renderDetailView(demo, selectedDemoIdx) {
       </td>
       <td class="details-cell col-details" title="${escapeHtml(timelineText)}">${escapeHtml(timelineText)}</td>
     `;
+
+    // Watch in Game and Test Capture (#2113): watch_in_game.js takes it from here.
+    tr.querySelectorAll('.streak-try-btn').forEach((btn) => btn.addEventListener('click', () => {
+      btn.dispatchEvent(new CustomEvent(TRY_EVENT, { bubbles: true, detail: { action: btn.dataset.try, demo: part, streak } }));
+    }));
 
     const cb = tr.querySelector('.streak-select-cb');
     cb.addEventListener('change', (e) => {
