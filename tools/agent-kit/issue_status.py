@@ -19,7 +19,7 @@ Output: markdown per issue (stdout, one file per issue with --out, or one file w
 
 --lint lists label and title problems: `on-dev` with no merged PR citing it (by PR text
 or by dev commits), `ready` with `needs-decision`, no `area:` label, an `[Area]` title
-prefix other than [R&D] / [Chore] / [Spec], old console prefixes (`dodtools_`,
+prefix other than [R&D] / [Spec] (`[Chore]` is still accepted until issue_types.py has run, #2087), old console prefixes (`dodtools_`,
 `dodstudio_hide_`) in the title. Exit 1 when it finds any.
 
 Needs `gh`, signed in, and git. Fetches origin/dev first (--no-fetch to skip). Only
