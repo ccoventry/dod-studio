@@ -17,11 +17,14 @@
 //!    from a copy on this PC when there is one; a demo whose every copy is
 //!    only in the cloud is left out as in step 2.
 //!
-//! Then each roster is matched ([`matching::find_match`]), and the cache is
-//! saved ([`roster_cache`]). Nothing here writes outside the cache file, and
+//! Then each roster is matched ([`matching::find_match`]), the matches of one
+//! recording at other lengths become one ([`other_lengths`], #2075), and the
+//! cache is saved ([`roster_cache`]). Nothing here writes outside the cache file, and
 //! the Demo Auditor can reuse it all if it becomes the demo-library home.
 
 pub mod matching;
+pub mod other_lengths;
+pub mod recording;
 pub mod roster;
 pub mod roster_cache;
 
@@ -111,6 +114,21 @@ pub struct DemoMatch {
     pub hltv_name: Option<String>,
     /// The name the player searched for last had in the demo.
     pub player_name: String,
+    /// Other files of the same recording at another length (a trim, a cut, a
+    /// repaired copy, a Split Maps first piece), longest first (#2075).
+    pub other_lengths: Vec<OtherLength>,
+}
+
+/// A file of a listed recording at another length than the one shown.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherLength {
+    pub path: String,
+    /// Its own exact copies.
+    pub copies: Vec<String>,
+    /// Its demo key's text, as projects save it (`file_key`).
+    pub key: String,
+    pub length_secs: Option<f32>,
 }
 
 /// How a search went.
@@ -326,55 +344,80 @@ impl SearchRun<'_> {
     }
 
     /// Reads the roster of each key the cache lacks, from its first copy that
-    /// reads ([`copies_to_read`]: local copies first), and caches it. A key
-    /// whose every copy is only in the cloud is counted in `in_cloud` and
-    /// not read, unless `read_cloud_only`.
+    /// reads ([`copies_to_read`]: local copies first), and caches it; a key
+    /// whose roster lacks only its recording key (a version 2 cache) has just
+    /// its start read for it ([`recording`]). A key whose every copy is only
+    /// in the cloud is counted in `in_cloud` and not read, unless
+    /// `read_cloud_only`.
     fn read_missing_rosters(&mut self, groups: &BTreeMap<&str, Vec<&Keyed>>) {
-        let missing: Vec<(&str, &Vec<&Keyed>)> = groups
+        let missing: Vec<(&str, &Vec<&Keyed>, Read)> = groups
             .iter()
-            .filter(|(key, _)| self.cache.needs_read(key))
-            .map(|(key, copies)| (*key, copies))
+            .filter_map(|(key, copies)| {
+                let read = if self.cache.needs_read(key) {
+                    Read::Whole
+                } else if self.cache.needs_recording(key) {
+                    Read::Start
+                } else {
+                    return None;
+                };
+                Some((*key, copies, read))
+            })
             .collect();
         self.outcome.from_cache = groups.len() - missing.len();
-        let mut to_read: Vec<(&str, Vec<&Keyed>)> = Vec::with_capacity(missing.len());
-        for (key, copies) in missing {
+        let mut to_read: Vec<(&str, Vec<&Keyed>, Read)> = Vec::with_capacity(missing.len());
+        for (key, copies, read) in missing {
             let readable = copies_to_read(copies, self.read_cloud_only, self.online_only);
             if readable.is_empty() {
                 if self.cache.roster(key).is_some() {
-                    // A version 1 roster with every copy in the cloud: kept
-                    // as it was, without its map list.
+                    // An older roster with every copy in the cloud: kept as
+                    // it was, without what it lacks.
                     self.outcome.from_cache += 1;
                 } else {
                     self.outcome.in_cloud += copies.len();
                 }
             } else {
-                to_read.push((key, readable));
+                to_read.push((key, readable, read));
             }
         }
-        let bytes_total = to_read.iter().map(|(_, c)| c[0].size).sum();
+        let bytes_total = to_read
+            .iter()
+            .map(|(_, c, read)| read.bytes(c[0].size))
+            .sum();
         self.reporter
             .begin(SearchStep::Reading, to_read.len(), bytes_total);
         let (cancel, reporter) = (self.cancel, &self.reporter);
-        let read = for_each_parallel(&to_read, cancel, |(_, copies)| {
-            let result = read_first_readable(copies, cancel);
+        let results = for_each_parallel(&to_read, cancel, |(_, copies, read)| {
+            let result = match read {
+                Read::Whole => ReadResult::Whole(read_first_readable(copies, cancel)),
+                Read::Start => ReadResult::Start(read_first_start(copies)),
+            };
             reporter.update(|s| {
                 s.done += 1;
-                s.bytes_done += copies[0].size;
+                s.bytes_done += read.bytes(copies[0].size);
             });
             result
         });
-        for ((key, copies), result) in to_read.into_iter().zip(read) {
+        for ((key, copies, _), result) in to_read.into_iter().zip(results) {
             match result {
-                Some(Ok(roster)) => {
+                Some(ReadResult::Whole(Ok(roster))) => {
                     self.cache.put_roster(key, roster);
                     self.outcome.read_now += 1;
                 }
-                Some(Err(roster::RosterError::Cancelled)) | None => {}
-                // A version 1 roster stays in place when its re-read fails (a
+                Some(ReadResult::Whole(Err(roster::RosterError::Cancelled))) | None => {}
+                // An older roster stays in place when its re-read fails (a
                 // copy locked or cut off since): the demo is still listed, as
-                // before its map list, so it counts as known, not unreadable.
-                Some(Err(_)) if self.cache.roster(key).is_some() => self.outcome.from_cache += 1,
-                Some(Err(_)) => self.note_unreadable(&copies[0].path),
+                // before, so it counts as known, not unreadable.
+                Some(ReadResult::Whole(Err(_))) if self.cache.roster(key).is_some() => {
+                    self.outcome.from_cache += 1
+                }
+                Some(ReadResult::Whole(Err(_))) => self.note_unreadable(&copies[0].path),
+                Some(ReadResult::Start(Some(recording))) => {
+                    self.cache.put_recording(key, recording);
+                    self.outcome.read_now += 1;
+                }
+                // No copy opened: the roster stays as it was, without a
+                // recording key, and its start is tried again next search.
+                Some(ReadResult::Start(None)) => self.outcome.from_cache += 1,
             }
         }
         self.reporter.end_step();
@@ -511,18 +554,58 @@ fn read_first_readable(
     last
 }
 
-/// Each key whose roster holds the player in one of the request's kinds.
+/// How much of a demo the Reading step reads.
+#[derive(Clone, Copy)]
+enum Read {
+    /// The whole file: the roster.
+    Whole,
+    /// Only its start, for the recording key a version 2 roster lacks.
+    Start,
+}
+
+/// What a start read is counted as on the Reading bar: about where the first
+/// playback frame sits in most demos (`recording`'s survey), so a library
+/// whose old rosters only need their recording key shows a short bar.
+const START_READ_BYTES: u64 = 128 * 1024;
+
+impl Read {
+    /// The bytes this read counts for a demo of `size` bytes.
+    fn bytes(self, size: u64) -> u64 {
+        match self {
+            Self::Whole => size,
+            Self::Start => size.min(START_READ_BYTES),
+        }
+    }
+}
+
+/// A Reading step result: the roster, or the recording key (`None` from a
+/// start with none) of the first copy that opened, `None` when none did.
+enum ReadResult {
+    Whole(Result<Roster, roster::RosterError>),
+    Start(Option<Option<String>>),
+}
+
+/// The recording key of the first of `copies` that opens.
+fn read_first_start(copies: &[&Keyed]) -> Option<Option<String>> {
+    copies.iter().find_map(|copy| {
+        let mut file = std::fs::File::open(&copy.path).ok()?;
+        Some(recording::recording_key(&mut file))
+    })
+}
+
+/// Each key whose roster holds the player in one of the request's kinds,
+/// one recording's files at other lengths folded into its longest.
 fn match_groups(
     groups: &BTreeMap<&str, Vec<&Keyed>>,
     cache: &RosterCache,
     request: &SearchRequest,
 ) -> Vec<DemoMatch> {
-    let mut matches: Vec<DemoMatch> = groups
+    let matches: Vec<(Option<String>, DemoMatch)> = groups
         .iter()
         .filter_map(|(key, copies)| {
             let roster = cache.roster(key)?;
             let (kind, player) = matching::find_match(roster, &request.query)?;
-            request.kinds.contains(&kind).then(|| DemoMatch {
+            let found = request.kinds.contains(&kind).then(|| DemoMatch {
                 path: copies[0].path.display().to_string(),
                 copies: copies[1..]
                     .iter()
@@ -542,9 +625,12 @@ fn match_groups(
                     .unwrap_or_default(),
                 hltv_name: roster.hltv_name.clone(),
                 player_name: player.names.last().cloned().unwrap_or_default(),
-            })
+                other_lengths: Vec::new(),
+            })?;
+            Some((roster.recording.clone(), found))
         })
         .collect();
+    let mut matches = other_lengths::fold(matches);
     matches.sort_by(|a, b| a.path.cmp(&b.path));
     matches
 }

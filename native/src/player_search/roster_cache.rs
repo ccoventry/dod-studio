@@ -19,12 +19,14 @@ use std::path::{Path, PathBuf};
 
 /// Bumped when what a roster holds, or how it is read, changes: an older
 /// file is dropped and every demo read again, except as [`COMPATIBLE`] says.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
-/// An older file still read: version 1's keys are as good as ever and its
-/// rosters only lack the map list (`Roster::maps_read` false), so the demos
-/// stored only in the cloud stay listed and the rest are read again for it.
-const COMPATIBLE: u32 = 1;
+/// Older files still read: their keys are as good as ever. Version 1's
+/// rosters lack the map list (`Roster::maps_read` false) and are read again
+/// whole; version 2's lack only the recording key (`Roster::recording_read`
+/// false, #2075) and are read again from their start only. Either way the
+/// demos stored only in the cloud stay listed as they were.
+const COMPATIBLE: [u32; 2] = [1, 2];
 
 /// The cache's file in the app data folder.
 pub fn cache_file() -> PathBuf {
@@ -62,7 +64,7 @@ impl RosterCache {
         let disk = std::fs::read(file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<OnDisk>(&bytes).ok())
-            .filter(|d| d.version == VERSION || d.version == COMPATIBLE)
+            .filter(|d| d.version == VERSION || COMPATIBLE.contains(&d.version))
             .unwrap_or_default();
         Self {
             disk,
@@ -98,9 +100,27 @@ impl RosterCache {
         self.disk.rosters.get(key)
     }
 
-    /// Whether the roster for `key` is missing or lacks the map list.
+    /// Whether the roster for `key` is missing or lacks the map list: the
+    /// demo is read whole.
     pub fn needs_read(&self, key: &str) -> bool {
         self.roster(key).is_none_or(|r| !r.maps_read)
+    }
+
+    /// Whether the roster for `key` has all but the recording key: the demo's
+    /// start is read for it.
+    pub fn needs_recording(&self, key: &str) -> bool {
+        self.roster(key)
+            .is_some_and(|r| r.maps_read && !r.recording_read)
+    }
+
+    /// Remembers the recording key read for the demo with `key`, when its
+    /// roster is cached.
+    pub fn put_recording(&mut self, key: &str, recording: Option<String>) {
+        if let Some(roster) = self.disk.rosters.get_mut(key) {
+            roster.recording = recording;
+            roster.recording_read = true;
+            self.changed = true;
+        }
     }
 
     /// Remembers the roster of the demo with `key`.
@@ -167,6 +187,8 @@ mod tests {
             map: "dod_anzio".into(),
             maps: vec!["dod_anzio".into()],
             maps_read: true,
+            recording: None,
+            recording_read: true,
             length_secs: Some(12.5),
             hltv_name: None,
             players: vec![RosterPlayer {

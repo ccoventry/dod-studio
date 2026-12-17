@@ -459,3 +459,122 @@ fn a_version_1_roster_that_cannot_be_read_again_is_still_listed_and_not_unreadab
     );
     assert!(run.cache.roster("k").is_some_and(|r| !r.maps_read));
 }
+
+/// A folder holding `ci_fixture.dem`, an end trim of it (its first third, as
+/// a cut or a trim leaves it) and a copy of that trim.
+fn trims(tag: &str) -> Scratch {
+    let dir = Scratch::new(tag);
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("a whole.dem"), &fixture).unwrap();
+    let trim = &fixture[..fixture.len() / 3];
+    std::fs::write(dir.path().join("b trim.dem"), trim).unwrap();
+    std::fs::write(dir.path().join("c trim copy.dem"), trim).unwrap();
+    dir
+}
+
+#[test]
+fn a_trim_of_a_found_demo_is_listed_as_its_other_length_not_a_row() {
+    let dir = trims("player_search_trims");
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.matches.len(), 1, "one row for the recording");
+    let found = &outcome.matches[0];
+    assert!(found.path.ends_with("a whole.dem"), "the longest is shown");
+    assert_eq!(found.other_lengths.len(), 1);
+    let other = &found.other_lengths[0];
+    assert!(other.path.ends_with("b trim.dem"));
+    assert_eq!(other.copies.len(), 1);
+    assert!(other.copies[0].ends_with("c trim copy.dem"));
+    assert_eq!(other.length_secs, None, "a cut has no directory");
+    assert_ne!(other.key, found.key);
+}
+
+#[test]
+fn a_demo_of_another_recording_on_the_same_map_stays_its_own_row() {
+    let dir = Scratch::new("player_search_other_recording");
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("a.dem"), &fixture).unwrap();
+    // The same recorder, map and server, recording from another server
+    // time: the first playback message's svc_time is moved on.
+    let mut other = fixture.clone();
+    let start = super::recording::find_start(&mut std::io::Cursor::new(&fixture)).unwrap();
+    let time_at = start.message_at as usize;
+    other[time_at + 1] ^= 0x01;
+    std::fs::write(dir.path().join("b.dem"), &other).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.matches.len(), 2);
+    assert!(outcome.matches.iter().all(|m| m.other_lengths.is_empty()));
+}
+
+#[test]
+fn a_version_2_roster_has_only_its_start_read_for_the_recording_key() {
+    let dir = trims("player_search_v2");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    // Rewrite the cache as version 2 wrote it: no recording key.
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    disk["version"] = 2.into();
+    for roster in disk["rosters"].as_object_mut().unwrap().values_mut() {
+        let fields = roster.as_object_mut().unwrap();
+        fields.remove("recording");
+        fields.remove("recording_read");
+    }
+    std::fs::write(&cache, serde_json::to_vec(&disk).unwrap()).unwrap();
+    let progress = Mutex::new(Vec::new());
+
+    let outcome = search(
+        &request(dir.path(), recorder_query(), &ALL_KINDS),
+        &cache,
+        &AtomicBool::new(false),
+        &|p| lock_or_recover(&progress).push(p.clone()),
+    );
+
+    assert_eq!(outcome.read_now, 2, "both rosters had their start read");
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].other_lengths.len(), 1);
+    let reading = lock_or_recover(&progress)
+        .iter()
+        .rev()
+        .find(|p| p.step == SearchStep::Reading)
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        reading.bytes_total,
+        2 * START_READ_BYTES,
+        "only the starts are counted"
+    );
+    let again = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    assert_eq!(again.read_now, 0);
+    assert_eq!(again.matches[0].other_lengths.len(), 1);
+}
+
+#[test]
+fn a_cloud_only_version_2_roster_is_still_listed_without_a_recording_key() {
+    let dir = Scratch::new("player_search_v2_cloud");
+    let (cloud, _) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+    let mut old = fixture_roster();
+    old.recording = None;
+    old.recording_read = false;
+    run.cache.put_roster("k", old);
+
+    run.read_missing_rosters(&groups);
+
+    assert_eq!(
+        (
+            run.outcome.read_now,
+            run.outcome.in_cloud,
+            run.outcome.from_cache
+        ),
+        (0, 0, 1)
+    );
+    assert!(run.cache.needs_recording("k"));
+}
