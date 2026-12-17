@@ -602,3 +602,38 @@ fn clip_types_sort_hud_only_before_single_like_their_text() {
         ClipType::HudOnly.cmp(&ClipType::Single)
     );
 }
+
+/// #2082: a direct-to-video take whose FFmpeg never started holds HLAE's
+/// sound and no picture; one with a video or a frame anywhere under it
+/// holds one, and an empty or absent folder is missing, not picture-less.
+#[test]
+fn a_take_with_only_its_sound_holds_no_picture() {
+    let block = scratch_dir("no_picture_sound_only");
+    let take = block.join("take0000");
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+    assert!(holds_no_picture(&block));
+
+    let video = scratch_dir("no_picture_video");
+    std::fs::create_dir_all(video.join("take0000").join("all")).unwrap();
+    std::fs::write(video.join("take0000").join("sound.wav"), b"wav").unwrap();
+    std::fs::write(video.join("take0000").join("all").join("video.AVI"), b"avi").unwrap();
+    assert!(!holds_no_picture(&video));
+
+    // A picture in a layout the scanner doesn't know still counts.
+    let odd = scratch_dir("no_picture_odd_layout");
+    std::fs::create_dir_all(odd.join("x").join("y")).unwrap();
+    std::fs::write(odd.join("sound.wav"), b"wav").unwrap();
+    std::fs::write(odd.join("x").join("y").join("clip.mkv"), b"mkv").unwrap();
+    assert!(!holds_no_picture(&odd));
+
+    let frames = scratch_dir("no_picture_frames");
+    std::fs::write(frames.join("sound.wav"), b"wav").unwrap();
+    write_frames(&frames, "all");
+    assert!(!holds_no_picture(&frames));
+
+    let empty = scratch_dir("no_picture_empty");
+    std::fs::create_dir_all(empty.join("take0000").join("all")).unwrap();
+    assert!(!holds_no_picture(&empty));
+    assert!(!holds_no_picture(&empty.join("not_there")));
+}

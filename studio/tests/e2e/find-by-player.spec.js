@@ -286,3 +286,66 @@ test('the header stays put, the buttons stay in view, and nothing scrolls sidewa
   const wrapAfter = await wrap.boundingBox();
   expect(Math.abs(after.y - wrapAfter.y)).toBeLessThanOrEqual(3);
 });
+
+test('a demo whose Split Maps pieces are in the project says so; with only some in, it stays tickable (#2076)', async ({ page }) => {
+  const piece = (name, map) => ({
+    name: `${name}.dem`, path: `D:\\project\\${name}.dem`, file_key: `9-${name}`, map_name: map, signon_maps: [map],
+    is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'm00cat', local_player_index: 1, tickrate: 100, streaks: [],
+  });
+  const split = (stem, maps, path) => ({
+    path, copies: [], key: `k-${stem}`, kind: 'recorded', demoType: 'POV', map: maps[0], maps,
+    lengthSecs: 900, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat',
+  });
+  await page.evaluate((demos) => {
+    // The first scan is the project's pieces; Add to Project's scan brings the demo itself.
+    let scans = 0;
+    window.__mockInvokeHandlers.scan_directory = () => {
+      scans += 1;
+      const some = {
+        name: 'some.dem', path: 'E:\\new\\some.dem', file_key: 'k-some', map_name: 'dod_anzio', signon_maps: ['dod_anzio', 'dod_flash'],
+        is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'm00cat', local_player_index: 1, tickrate: 100, streaks: [],
+      };
+      return { demos: scans === 1 ? demos : [some], unchanged: 0, copies: [], cancelled: false };
+    };
+    window.__mockInvokeHandlers.find_demos_by_player = () => ({
+      matches: [
+        { path: 'E:\\new\\all.dem', copies: [], key: 'k-all', kind: 'recorded', demoType: 'POV', map: 'dod_anzio', maps: ['dod_anzio', 'dod_flash'], lengthSecs: 900, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat' },
+        { path: 'E:\\new\\some.dem', copies: [], key: 'k-some', kind: 'recorded', demoType: 'POV', map: 'dod_anzio', maps: ['dod_anzio', 'dod_flash'], lengthSecs: 900, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat' },
+        { path: 'E:\\new\\none.dem', copies: [], key: 'k-none', kind: 'recorded', demoType: 'POV', map: 'dod_anzio', maps: ['dod_anzio', 'dod_flash'], lengthSecs: 900, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat' },
+      ],
+      demosFound: 3, copiesSkipped: 0, fromCache: 0, readNow: 3, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 10,
+    });
+  }, [piece('all_split1_anzio', 'dod_anzio'), piece('all_split2_flash', 'dod_flash'), piece('some_split2_flash', 'dod_flash')]);
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await expect(page.locator('#master-demo-table-body')).toContainText('all_split1_anzio');
+
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+
+  const row = (name) => page.locator('#find-by-player-body tr', { hasText: name });
+  await expect(row('all.dem').locator('td').nth(6)).toHaveText('Split pieces in project');
+  await expect(row('all.dem').locator('input')).toBeDisabled();
+  await expect(row('some.dem').locator('td').nth(6)).toHaveText('Split pieces in project (1 of 2 maps)');
+  await expect(row('some.dem').locator('input')).toBeEnabled();
+  await expect(row('some.dem').locator('input')).not.toBeChecked();
+  await expect(row('none.dem').locator('input')).toBeChecked();
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 1 demo to Project');
+  // Select all not in project leaves the partly held one for the player to tick.
+  await expect(page.locator('#find-by-player-select-new-btn')).toHaveAttribute('title', /only some of their Split Maps pieces/);
+  await page.locator('#find-by-player-select-new-btn').click();
+  await expect(row('some.dem').locator('input')).not.toBeChecked();
+  await row('some.dem').locator('input').check();
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 2 demos to Project');
+  // Add the partly held demo with the one that has none: the whole of it goes into the queue beside its piece.
+  await page.locator('#find-by-player-add-btn').click();
+  await expect(page.locator('#master-demo-table-body')).toContainText('some_split2_flash');
+  await expect.poll(async () => (await calls(page, 'scan_directory')).length).toBe(2);
+  const [, add] = await calls(page, 'scan_directory');
+  expect(JSON.stringify(add.args)).toContain('some.dem');
+  expect(JSON.stringify(add.args)).toContain('none.dem');
+  expect(JSON.stringify(add.args)).not.toContain('all.dem');
+  // The queue lists the whole demo beside its piece, and says nothing was left out.
+  await expect(page.locator('#master-demo-table-body')).toContainText('some.dem');
+  await expect(page.locator('#toast-container')).not.toContainText(/wasn't added|weren't added/);
+});
