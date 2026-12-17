@@ -748,6 +748,16 @@ Two smaller ones found on the way:
 - **A salvaged block's reported duration is wall-clock, not file length.** 11.0s reported against a
   4.2s file, because the seconds between the failure happening and being noticed are counted but not
   recorded. `RecordedBlock::salvaged` marks these; anything comparing a duration must check it.
+- **A salvaged take is a partial take (#2066).** Whenever `StopRecord` fails at a clip's end, the
+  session writes `salvaged` into the take's `dodstudio_obs_take.json`, whether or not a file was
+  found to fold, and tells the batch watching (`EngineEvent::ObsSalvaged`), since the fault that
+  failed the stop (a full or vanished capture drive) can fail that write too. Until the stop has
+  answered, the file still says `recording`, so a Studio that closes mid-stop leaves a take the
+  catch-up names partial. The take check (`salvaged_obs_takes.rs`, for a watched batch and a caught-up one)
+  then counts it neither captured nor renderable and leaves it on disk; Last Batch shows "OBS's stop
+  failed at the clip's end: may be cut off", the end toast counts it, and Render While Capturing
+  never renders (or deletes) it. A take OBS also started late is named by the late start, and the
+  clip the batch's end cut by the end.
 - **Automatic file splitting silently truncates a block.** `StopRecord` reports only the last piece,
   so everything before it is stranded under a name nothing downstream resolves. Preflight warns.
 

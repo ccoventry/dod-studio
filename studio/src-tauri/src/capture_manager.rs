@@ -626,6 +626,10 @@ pub struct VerifiedBlock {
     /// FFmpeg never started (#2082, `no_video_takes`). Not captured, not
     /// renderable, and Last Batch and the toasts say why.
     pub no_video: bool,
+    /// An OBS take salvaged after OBS's stop failed (#2066,
+    /// `salvaged_obs_takes`): cut off where OBS's recording ended. Not
+    /// captured, not renderable, and Last Batch and the toasts say why.
+    pub obs_salvaged: bool,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -801,9 +805,11 @@ pub(crate) fn mark_cut_short(
     };
     let block = &mut verified[i];
     // A cut clip's take is short too: the batch's end is the reason it gives,
-    // also for a take with no video yet (#2082): the end, not FFmpeg, is why.
-    block.cut_short = block.captured || block.cut_short || block.no_video;
+    // also for a take with no video yet (#2082) or one salvaged after OBS's
+    // stop failed (#2066): the end is why.
+    block.cut_short = block.captured || block.cut_short || block.no_video || block.obs_salvaged;
     block.no_video = false;
+    block.obs_salvaged = false;
     if block.cut_short {
         block.cut_by = Some(cut_by);
     }
@@ -942,6 +948,7 @@ pub(crate) fn verify_capture_takes_settling(
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                obs_salvaged: false,
             }
         })
         .collect();
@@ -963,6 +970,7 @@ pub(crate) fn verify_capture_takes_settling(
     }
     mark_short_takes(manifest, &mut verified, settle);
     crate::no_video_takes::mark_no_video_takes(manifest, &mut verified);
+    crate::salvaged_obs_takes::mark_salvaged_obs_takes(manifest, &mut verified);
     for (i, (v, block)) in verified.iter_mut().zip(manifest.blocks.iter()).enumerate() {
         v.bytes = folder_bytes(&block.take_folder);
         on_checked(i + 1);
@@ -2058,6 +2066,12 @@ pub async fn start_capture_batch_impl(
                                 room.clip_started_late(&late.take_folder);
                             }
                             clip_evidence.late_starts.push(late);
+                        }
+                        EngineEvent::ObsSalvaged(folder) => {
+                            if let Some(room) = &room {
+                                room.clip_salvaged(&folder);
+                            }
+                            clip_evidence.salvaged.push(folder);
                         }
                         EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
                         // Once per skipped demo (#2025): no throttle. The

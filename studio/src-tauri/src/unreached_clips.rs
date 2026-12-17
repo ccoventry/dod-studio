@@ -36,6 +36,7 @@ pub(crate) fn shows_it_was_reached(block: &VerifiedBlock) -> bool {
         || block.clip_verdict.is_some()
         || block.skipped_by_game.is_some()
         || block.no_video
+        || block.obs_salvaged
 }
 
 /// The first position in recording order the batch did not reach, from its
@@ -166,6 +167,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                obs_salvaged: false,
             })
             .collect()
     }

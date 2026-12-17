@@ -726,6 +726,7 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             not_reached: false,
             skipped_by_game: None,
             no_video: false,
+            obs_salvaged: false,
         })
         .collect()
 }

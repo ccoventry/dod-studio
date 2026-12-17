@@ -344,6 +344,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                obs_salvaged: false,
             })
             .collect()
     }
@@ -484,6 +485,7 @@ mod tests {
             ObsTakeState {
                 recording: false,
                 started_late_ms: Some(605),
+                salvaged: false,
             },
         );
         take_state::save(
@@ -491,6 +493,7 @@ mod tests {
             ObsTakeState {
                 recording: true,
                 started_late_ms: None,
+                salvaged: false,
             },
         );
         let mut blocks = verified(&m);

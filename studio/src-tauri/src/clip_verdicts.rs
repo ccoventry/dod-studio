@@ -28,6 +28,8 @@ use crate::capture_manager::{CaptureManifest, VerifiedBlock};
 pub(crate) struct ClipEvidence {
     /// The clips OBS started recording late (#1109).
     pub late_starts: Vec<native::obs::LateStart>,
+    /// The OBS takes salvaged after their stop failed (#2066), by take folder.
+    pub salvaged: Vec<std::path::PathBuf>,
     /// The hook's summary of each clip it recorded (#1221).
     pub reports: Vec<ClipSummary>,
     /// The demos the hook's batch skipped, and why (#2025).
@@ -116,7 +118,7 @@ fn mark_verdicts(
     let mut short = 0;
     for (block, verdict) in verified.iter_mut().zip(verdicts) {
         let Some(verdict) = verdict else { continue };
-        if block.cut_short || block.started_late_ms.is_some() {
+        if block.cut_short || block.started_late_ms.is_some() || block.obs_salvaged {
             continue;
         }
         block.clip_verdict = Some(verdict);
@@ -182,6 +184,7 @@ pub(crate) fn apply(
     evidence: &ClipEvidence,
 ) -> usize {
     mark_started_late(verified, &evidence.late_starts);
+    crate::salvaged_obs_takes::mark_reported_salvaged(verified, &evidence.salvaged);
     let short = mark_verdicts(manifest, verified, &evidence.reports);
     mark_skipped_demos(manifest, verified, &evidence.skipped_demos);
     short
@@ -253,6 +256,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                obs_salvaged: false,
             })
             .collect()
     }
@@ -296,6 +300,7 @@ mod tests {
                 file: "a.dem".into(),
                 why: "the demo stopped playing".into(),
             }],
+            salvaged: vec![],
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -368,6 +373,7 @@ mod tests {
             }],
             reports: vec![],
             skipped_demos: vec![],
+            salvaged: vec![],
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -376,6 +382,36 @@ mod tests {
             .collect();
         assert_eq!(got, [(true, true, None), (false, false, Some(240))]);
         assert!(blocks.iter().all(|b| !b.cut_short));
+    }
+
+    /// #2066, review of #2109: a salvage the session reported marks the
+    /// take though no state file says so; a late start wins over it.
+    #[test]
+    fn a_take_obs_reported_salvaged_is_not_captured() {
+        let m = manifest("obs", &[None, None, None]);
+        let mut blocks = on_disk(&m);
+        let evidence = ClipEvidence {
+            late_starts: vec![native::obs::LateStart {
+                take_folder: "a_b2".into(),
+                late: std::time::Duration::from_millis(240),
+            }],
+            reports: vec![],
+            skipped_demos: vec![],
+            salvaged: vec!["a_b1".into(), "a_b2".into()],
+        };
+        apply(&m, &mut blocks, &evidence);
+        let got: Vec<_> = blocks
+            .iter()
+            .map(|b| (b.captured, b.obs_salvaged, b.started_late_ms))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (true, false, None),
+                (false, true, None),
+                (false, false, Some(240))
+            ]
+        );
     }
 
     /// #1398's case S: the game's clip had no start, the take folder held
@@ -398,6 +434,7 @@ mod tests {
                 report(2, "stop=30 markers=AUDIO_SYNC,STOP_RECORD"),
             ],
             skipped_demos: vec![],
+            salvaged: vec![],
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 0);
         assert!(blocks[0].captured && blocks[0].clip_verdict.is_none());
@@ -419,6 +456,7 @@ mod tests {
                 "start=0 stop=12 frames=720 markers=START_RECORD,STOP_RECORD",
             )],
             skipped_demos: vec![],
+            salvaged: vec![],
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 1);
         assert!(blocks[0].captured);
@@ -443,6 +481,7 @@ mod tests {
             late_starts: vec![],
             reports: vec![report(1, "start=0 frames=300 markers=START_RECORD")],
             skipped_demos: vec![],
+            salvaged: vec![],
         };
         apply(&m, &mut blocks, &evidence);
         assert_eq!(blocks[0].clip_verdict, None);
