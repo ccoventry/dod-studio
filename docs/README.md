@@ -22,6 +22,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [vegas_relink.md](vegas_relink.md) — relinking a VEGAS project you are already editing after its clips were renamed or moved, keeping the edit: the relink list Studio saves, the VEGAS script, and its format (#1514).
 
 ## Demo analysis
+- [highlight_finding.md](highlight_finding.md) — how a demo becomes a list of highlights (lives, D18, the scan), parse speed and failures across the library, how the owner picks, and what the step-back review of this area checked.
 - [demo_analyzer_load_performance.md](demo_analyzer_load_performance.md) — making the Demo Analyzer open demos fast.
 - [position_data_in_demos.md](position_data_in_demos.md) — what player position data demos carry (fields, rates, POV vs HLTV coverage) and what stats it allows (#448).
 - [demo_stats_feasibility.md](demo_stats_feasibility.md) — which league stats a demo can and cannot give (#192).
