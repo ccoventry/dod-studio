@@ -572,6 +572,24 @@ pub(crate) fn style_generation() -> u32 {
     STYLE_GENERATION.load(Ordering::Relaxed)
 }
 
+/// Whether the sprite folders, as this session indexed them for the style in
+/// force (overrides included), hold an HD file for the sprite frame uploaded
+/// as `sprites/<sprite>.spr_<frame>` with these pixels: what that frame's
+/// upload will find. The index is read once per style per session, so a file
+/// written since is not in it. `deathmsg::even` asks before it hands the
+/// engine a kill-feed atlas (#2086); a load-time call, never per frame.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill-feed atlas asks")
+)]
+pub(crate) fn sprite_frame_listed(sprite: &str, frame: usize, indices: &[u8], pal: &[u8]) -> bool {
+    let stem = file_stem_name(&format!("{sprite}_{frame}"));
+    SPRITE_INDEX
+        .get(build_sprite_index)
+        .files
+        .contains_key(&(stem, fnv1a32(&[indices, pal])))
+}
+
 /// `ds_hd_enabled`: HD replacements on (1) or off (0). Same timing as the
 /// style: a change applies to what loads next.
 pub const HD_NAME: &str = console_name!("hd_enabled");

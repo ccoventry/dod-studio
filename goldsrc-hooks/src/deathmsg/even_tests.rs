@@ -334,6 +334,103 @@ fn each_atlas_name_keeps_its_own_first_upload() {
 }
 
 #[test]
+fn each_frame_s_pixels_and_the_palette_are_what_the_hd_key_hashes() {
+    let mut spr = sprite(&[(2, 2), (3, 1)]);
+    spr[0x2a] = 7; // the palette's first byte
+    let first = 0x2a + 768 + 20;
+    spr[first] = 1; // frame 0's first pixel
+    let second = first + 4 + 20;
+    spr[second + 2] = 9; // frame 1's last pixel
+    let info = parse_sprite(&spr).unwrap();
+    let (palette, pixels) = frame_pixels(&spr, &info);
+    assert_eq!(palette.len(), 768);
+    assert_eq!(palette[0], 7);
+    assert_eq!(pixels, [&[1u8, 255, 255, 255][..], &[255u8, 255, 9][..]]);
+}
+
+fn found(name: &str, on_disk: bool, hd_frames: bool) -> Found {
+    Found {
+        name: name.to_string(),
+        on_disk,
+        hd_frames,
+    }
+}
+
+#[test]
+fn an_atlas_whose_hd_frames_this_session_can_t_see_is_passed_over() {
+    // #2086's review, finding 2: built while the game was open, or its
+    // frames deleted, an atlas would go up stock where the next one draws.
+    let none: Vec<(String, u64)> = Vec::new();
+    let over = "dodstudio_killfeed_overrides";
+    let own = "dodstudio_killfeed_ultrasharp";
+    let shared = "dodstudio_killfeed";
+    // The own atlas without frames: the shared one, the own one passed over.
+    let f = [
+        found(over, false, false),
+        found(own, true, false),
+        found(shared, true, true),
+    ];
+    assert_eq!(choose(&f, &none), Some((2, vec![1])));
+    // The overrides atlas without frames: the style's own.
+    let f = [
+        found(over, true, false),
+        found(own, true, true),
+        found(shared, true, true),
+    ];
+    assert_eq!(choose(&f, &none), Some((1, vec![0])));
+    // All with frames: overrides wins.
+    let f = [
+        found(over, true, true),
+        found(own, true, true),
+        found(shared, false, false),
+    ];
+    assert_eq!(choose(&f, &none), Some((0, vec![])));
+    // None with frames: the first on disk, which then waits for HD files.
+    let f = [
+        found(over, false, false),
+        found(own, true, false),
+        found(shared, true, false),
+    ];
+    assert_eq!(choose(&f, &none), Some((1, vec![])));
+    // Nothing on disk.
+    let f = [found(over, false, false), found(shared, false, false)];
+    assert_eq!(choose(&f, &none), None);
+    // Already handed to the engine this session: it keeps its place, as its
+    // frames stay as they went up.
+    let uploaded = vec![(own.to_string(), 5)];
+    let f = [
+        found(over, false, false),
+        found(own, true, false),
+        found(shared, true, true),
+    ];
+    assert_eq!(choose(&f, &uploaded), Some((1, vec![])));
+}
+
+#[test]
+fn a_rule_naming_the_shared_atlas_hides_every_atlas() {
+    assert_eq!(SHARED_PATH, format!("sprites/{ATLAS_NAME}.spr"));
+    let rules = [SHARED_PATH];
+    let hidden = |p: &str| rules.iter().any(|r| r.eq_ignore_ascii_case(p));
+    assert!(atlas_hidden(
+        "sprites/dodstudio_killfeed_ultrasharp.spr",
+        hidden
+    ));
+    assert!(atlas_hidden(
+        "sprites/dodstudio_killfeed_overrides.spr",
+        hidden
+    ));
+    assert!(atlas_hidden(SHARED_PATH, hidden));
+    let rules = ["sprites/dodstudio_killfeed_anime.spr"];
+    let hidden = |p: &str| rules.iter().any(|r| r.eq_ignore_ascii_case(p));
+    assert!(atlas_hidden("sprites/dodstudio_killfeed_anime.spr", hidden));
+    assert!(!atlas_hidden(
+        "sprites/dodstudio_killfeed_ultrasharp.spr",
+        hidden
+    ));
+    assert!(!atlas_hidden(SHARED_PATH, hidden));
+}
+
+#[test]
 fn a_24_byte_name_has_no_terminator() {
     let full = [b'd'; SPRITE_NAME_LEN];
     assert_eq!(entry_name(&full).len(), SPRITE_NAME_LEN);
@@ -422,13 +519,14 @@ fn each_reason_reaches_studio_by_its_word() {
         (Wait::NoHd, "no_hd"),
         (Wait::NoNames, "no_names"),
         (Wait::NoHooks, "no_hooks"),
+        (Wait::Slots, "slots"),
     ] {
         let state = report_state(true, wait);
         assert!(state >= WAITING, "{wait:?}");
         assert_eq!(Wait::from_u8(state - WAITING), wait);
         assert_eq!(wait.code(), code);
         assert!(
-            label(state, wait.code(), "ultrasharp", "why")
+            label(state, wait.code(), "ultrasharp", "why", "")
                 .starts_with(&format!("KILLFEED_LAYOUT\twaiting\treason={code}\t"))
         );
     }

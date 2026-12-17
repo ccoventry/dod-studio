@@ -58,7 +58,7 @@
 )]
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::hud_sprites::{HudIcon, Wrect};
 
@@ -174,9 +174,25 @@ pub fn atlas_frame_of(name: &str) -> Option<(&str, u32)> {
         .map(|n| (sprite, n))
 }
 
+/// Set once an atlas found no free slot: its HD frames go unnoted, and the
+/// even layout says why ([`atlas_untracked`]) rather than blame the files.
+static ATLAS_FULL: AtomicBool = AtomicBool::new(false);
+
 /// The slot of atlas `key`, claiming a free one when `claim`.
 fn atlas_slot(key: u32, claim: bool) -> Option<usize> {
-    for (i, slot) in ATLAS_KEYS.iter().enumerate() {
+    slot_in(&ATLAS_KEYS, key, claim)
+}
+
+/// Whether atlas `key` went up after every slot was taken, so whether its
+/// frames went up with their HD files is not known.
+pub fn atlas_untracked(key: u32) -> bool {
+    ATLAS_FULL.load(Ordering::Relaxed) && atlas_slot(key, false).is_none()
+}
+
+/// The slot of `key` in `keys` (0 is a free slot), claiming a free one when
+/// `claim`.
+fn slot_in(keys: &[AtomicU32], key: u32, claim: bool) -> Option<usize> {
+    for (i, slot) in keys.iter().enumerate() {
         match slot.load(Ordering::Acquire) {
             k if k == key => return Some(i),
             0 if claim => {
@@ -195,10 +211,24 @@ fn atlas_slot(key: u32, claim: bool) -> Option<usize> {
 
 /// Notes that frame `frame` of atlas `sprite` went up with its HD file.
 pub fn mark_atlas_soft(sprite: &str, frame: u32) {
-    if frame < ATLAS_MAX_FRAMES
-        && let Some(i) = atlas_slot(atlas_key(sprite), true)
-    {
-        ATLAS_SOFT[i].fetch_or(1 << frame, Ordering::Relaxed);
+    if frame >= ATLAS_MAX_FRAMES {
+        return;
+    }
+    match atlas_slot(atlas_key(sprite), true) {
+        Some(i) => {
+            ATLAS_SOFT[i].fetch_or(1 << frame, Ordering::Relaxed);
+        }
+        None if !ATLAS_FULL.swap(true, Ordering::Relaxed) => {
+            #[cfg(target_arch = "x86")]
+            unsafe {
+                crate::debug::report(&format!(
+                    "hud_sprite_edges: {sprite} is the {}th kill-feed atlas this session, past what is tracked; \
+                     its HD frames go unnoted until the game restarts",
+                    ATLAS_SLOTS + 1
+                ))
+            };
+        }
+        None => {}
     }
 }
 
@@ -597,6 +627,25 @@ mod tests {
         assert!(!atlas_all_soft(key, 2));
         mark_atlas_soft("DODSTUDIO_KILLFEED_TEST_A", 1);
         assert!(atlas_all_soft(key, 2), "the name's case doesn't matter");
+    }
+
+    /// Past [`ATLAS_SLOTS`] atlases in a session, the next finds no slot:
+    /// `atlas_untracked` then gives the even layout its own reason.
+    #[test]
+    fn the_17th_atlas_finds_no_slot() {
+        let keys: [AtomicU32; ATLAS_SLOTS] = [const { AtomicU32::new(0) }; ATLAS_SLOTS];
+        for n in 0..ATLAS_SLOTS {
+            let key = atlas_key(&format!("dodstudio_killfeed_style{n}"));
+            assert_eq!(slot_in(&keys, key, true), Some(n));
+            assert_eq!(slot_in(&keys, key, true), Some(n), "found again");
+        }
+        let past = atlas_key("dodstudio_killfeed_style16");
+        assert_eq!(slot_in(&keys, past, true), None);
+        assert_eq!(slot_in(&keys, past, false), None);
+        assert_eq!(
+            slot_in(&keys, atlas_key("dodstudio_killfeed_style3"), false),
+            Some(3)
+        );
     }
 
     #[test]

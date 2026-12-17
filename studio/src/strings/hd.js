@@ -117,6 +117,10 @@ export const HD_STRINGS = {
     GL_MAX_SIZE_FIX_INITIAL: 'Raise it in Initial Commands (Configuration), or take that line out and set it in movie.cfg.',
     // #1155: a style built with an older version of the app's scripts (native::hd::outdated).
     outdatedSteps: { killfeed_icons: 'the new kill-feed icons (about 5 minutes)' },
+    // #2086: a style built before it draws the shared kill-feed atlas; its rebuild gives it its own, with new icons.
+    outdatedNotes: {
+      killfeed_icons: (style) => `The even kill feed (ds_hud_deathmsg layout even) changes to the new icons with that build: to keep today's look for a project you are capturing, freeze it first with killfeed_icons.py --to-overrides ${style} --from-shared (HD tools README, overrides).`,
+    },
     outdatedStyle: (style, what) => `${style} was built with an older version: build it again to get ${what}.`,
     hdRootFound: (path) => `HD folder: ${path}`,
     hdRootMissing: (path) => `No HD folder yet. The build creates ${path}.`,

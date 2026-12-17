@@ -7,8 +7,10 @@
 //! ## The line
 //!
 //! `[dod-studio] KILLFEED_LAYOUT` then tab-separated fields: the state
-//! (`default`, `even` while it draws, or `waiting`), then for `waiting`
-//! `reason=` (`files`, `hd_off`, `no_hd`, `no_names`, `no_hooks`), `style=`
+//! (`default`, `even` while it draws, or `waiting`), then for `even` and
+//! `waiting` `atlas=` (the sprite the even layout draws or tried, #2086),
+//! and for `waiting` `reason=` (`files`, `hd_off`, `no_hd`, `no_names`, `no_hooks`,
+//! `slots`), `style=`
 //! (the HD style in force) and `why=` (the hook's own words, as
 //! `ds_hud_deathmsg status` prints them). Studio skips fields it does not
 //! know, so either side can add one.
@@ -21,7 +23,9 @@
 //! Studio. Before the first level the layout can't draw at all, which is no
 //! news. A batch's start ([`report_again`]) sends the state again, for the
 //! next batch's Studio in a game left open (#725), which reads the pipe only
-//! from its own start.
+//! from its own start, and so does a change of atlas ([`atlas_moved`]): a
+//! style switch from one atlas that draws to another changes no state, but
+//! the clips after it have another kill feed.
 //!
 //! Everything here runs on the engine's thread from `deathmsg::poll`, with
 //! atomics only; the line is built only on a change.
@@ -50,6 +54,8 @@ const AGAIN: u8 = 0xff;
 static SEEN: AtomicU8 = AtomicU8::new(DEFAULT);
 static STEADY: AtomicU32 = AtomicU32::new(0);
 static SENT: AtomicU8 = AtomicU8::new(DEFAULT);
+/// The atlas key (`hud_sprite_edges::atlas_key`) seen last frame.
+static ATLAS_SEEN: AtomicU32 = AtomicU32::new(0);
 
 /// What a frame does about the report.
 #[derive(Debug, PartialEq, Eq)]
@@ -89,13 +95,32 @@ pub(super) fn settle(
     (steady, Step::Send(now))
 }
 
-/// Follows the layout's state, every frame. `why` gives a `waiting` state's
-/// reason word and the hook's own words; it runs only on a change.
+/// What was last sent, given a change of atlas from `seen` to `atlas` (0:
+/// none loaded): [`AGAIN`] when another atlas was loaded, so the state is
+/// sent again with its name, else `sent` as it was.
+pub(super) fn atlas_moved(sent: u8, seen: u32, atlas: u32) -> u8 {
+    if atlas != 0 && seen != 0 && atlas != seen {
+        AGAIN
+    } else {
+        sent
+    }
+}
+
+/// Follows the layout's state, every frame. `atlas` is the loaded atlas's
+/// key, `why` gives a `waiting` state's reason word and the hook's own words,
+/// and `atlas_name` the atlas's sprite name; both run only on a change.
 pub(super) fn follow(
     now: u8,
+    atlas: u32,
     level: impl FnOnce() -> bool,
     why: impl FnOnce() -> (&'static str, String),
+    atlas_name: impl FnOnce() -> String,
 ) {
+    let seen_atlas = ATLAS_SEEN.swap(atlas, Ordering::Relaxed);
+    if seen_atlas != atlas {
+        let sent = SENT.load(Ordering::Relaxed);
+        SENT.store(atlas_moved(sent, seen_atlas, atlas), Ordering::Relaxed);
+    }
     let seen = SEEN.swap(now, Ordering::Relaxed);
     let (steady, step) = settle(
         seen,
@@ -115,11 +140,17 @@ pub(super) fn follow(
             } else {
                 ("", String::new())
             };
+            let atlas = if state == DEFAULT {
+                String::new()
+            } else {
+                atlas_name()
+            };
             let label = label(
                 state,
                 reason,
                 &crate::texture_hires::style_in_force(),
                 &words,
+                &atlas,
             );
             crate::events::send(&label);
             #[cfg(target_arch = "x86")]
@@ -147,13 +178,18 @@ fn field(value: &str) -> String {
 }
 
 /// The line's label for `state`; `reason`, `style` and `why` only count for
-/// a `waiting` one.
-pub(super) fn label(state: u8, reason: &str, style: &str, why: &str) -> String {
+/// a `waiting` one, `atlas` (left out when empty) for `even` and `waiting`.
+pub(super) fn label(state: u8, reason: &str, style: &str, why: &str, atlas: &str) -> String {
+    let atlas = if atlas.is_empty() {
+        String::new()
+    } else {
+        format!("\tatlas={}", field(atlas))
+    };
     match state {
         DEFAULT => format!("{LABEL}\tdefault"),
-        DRAWING => format!("{LABEL}\teven"),
+        DRAWING => format!("{LABEL}\teven{atlas}"),
         _ => format!(
-            "{LABEL}\twaiting\treason={}\tstyle={}\twhy={}",
+            "{LABEL}\twaiting\treason={}\tstyle={}{atlas}\twhy={}",
             field(reason),
             field(style),
             field(why)
@@ -260,16 +296,48 @@ mod tests {
     #[test]
     fn the_line_names_the_reason_style_and_the_hooks_words() {
         assert_eq!(
-            label(DEFAULT, "", "ultrasharp", ""),
+            label(DEFAULT, "", "ultrasharp", "", "dodstudio_killfeed"),
             "KILLFEED_LAYOUT\tdefault"
         );
         assert_eq!(
-            label(DRAWING, "", "ultrasharp", ""),
+            label(DRAWING, "", "ultrasharp", "", ""),
             "KILLFEED_LAYOUT\teven"
         );
         assert_eq!(
-            label(NO_HD, "no_hd", "ultrasharp", "none\tfor\nthis style"),
-            "KILLFEED_LAYOUT\twaiting\treason=no_hd\tstyle=ultrasharp\twhy=none for this style"
+            label(
+                DRAWING,
+                "",
+                "ultrasharp",
+                "",
+                "dodstudio_killfeed_ultrasharp"
+            ),
+            "KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed_ultrasharp"
         );
+        assert_eq!(
+            label(
+                NO_HD,
+                "no_hd",
+                "ultrasharp",
+                "none\tfor\nthis style",
+                "dodstudio_killfeed_overrides"
+            ),
+            "KILLFEED_LAYOUT\twaiting\treason=no_hd\tstyle=ultrasharp\tatlas=dodstudio_killfeed_overrides\twhy=none for this style"
+        );
+    }
+
+    /// A style switch from one drawing atlas to another changes no state,
+    /// but the clips after it have another kill feed: sent again (#2086).
+    #[test]
+    fn another_atlas_is_sent_again() {
+        let mut s = (DRAWING, 10_000, DRAWING);
+        assert!(run(&mut s, DRAWING, true, SETTLE_FRAMES * 2).is_empty());
+        s.2 = atlas_moved(s.2, 0x10, 0x20);
+        assert_eq!(
+            run(&mut s, DRAWING, true, SETTLE_FRAMES),
+            vec![Step::Send(DRAWING)]
+        );
+        assert_eq!(atlas_moved(DRAWING, 0x20, 0x20), DRAWING, "the same atlas");
+        assert_eq!(atlas_moved(DRAWING, 0, 0x20), DRAWING, "the first load");
+        assert_eq!(atlas_moved(DRAWING, 0x20, 0), DRAWING, "unloaded");
     }
 }

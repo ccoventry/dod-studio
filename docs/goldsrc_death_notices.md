@@ -767,14 +767,35 @@ the icon below. So the icons go into an atlas of our own, built by
   `dodstudio_hd\sprites\<style>\dodstudio_killfeed_<style>_<n>_<hash>.tga`,
   keyed like every HD sprite frame.
 
-The hook draws the first of these it finds (`even::sprite_names`):
-`dodstudio_killfeed_overrides` (its frames in `dodstudio_hd\sprites\overrides`),
-then `dodstudio_killfeed_<ds_hd_style>`, then `dodstudio_killfeed`, the one
-sprite older builds shared between every style. `overrides` wins over every
-style here as it does for every HD type: to freeze a kill feed (a movie's
-look while the styles are rebuilt), `killfeed_icons.py <dodstudio_hd\sprites>
+The hook draws the first of these whose sprite is on disk and whose every
+frame has its HD file as the session sees the sprite folders
+(`even::sprite_names`, `even::choose`): `dodstudio_killfeed_overrides` (its
+frames in `dodstudio_hd\sprites\overrides`), then
+`dodstudio_killfeed_<ds_hd_style>`, then `dodstudio_killfeed`, the one sprite
+older builds shared between every style. The HD sprite folders are listed
+once per style per session, so an atlas built while the game is open, or
+one whose frames were deleted, would go up stock and stay so until the game
+exits: it is passed over for the next one, with one line in the hook log,
+and shows after a restart. One the engine was already handed this session
+keeps its place. `overrides` wins over every style here as it does for every
+HD type: to freeze a kill feed (a movie's look while the styles are
+rebuilt), `killfeed_icons.py <dod_addon>\dodstudio_hd\sprites
 --to-overrides <style>` copies a built style's pair and frames under the
-overrides name. Delete them to go back to the style's own.
+overrides name, into the same install's `sprites` folder, and refuses when a
+frame the sprite asks for is missing. Delete the pair and the frames to go
+back to the style's own.
+
+Before rebuilding a style built before #2086: such a style draws the shared
+`dodstudio_killfeed.spr` today, and its rebuild gives it an atlas of its own
+with the new icons, which wins from the next game start. To keep today's
+look (a movie mid-capture), freeze it first:
+`killfeed_icons.py <dod_addon>\dodstudio_hd\sprites --to-overrides <style>
+--from-shared` copies the shared pair and that style's frames for it (four
+new files for a two-frame atlas, nothing overwritten). It refuses a style
+whose frames belong to another shared sprite (keyed to other placeholder
+pixels), naming the missing file. Studio's HD page says this beside the
+rebuild it offers, and the first own build beside a shared atlas says it in
+its log.
 
 Why one atlas per style (#2086): the placeholder depends on the boxes alone,
 so one shared sprite looked enough, but a build for one style that changed
@@ -785,8 +806,15 @@ sprite a style switched to in a session kept the first style's frames. A
 `ds_hd_style` change now loads that style's own sprite (a new name, so new
 frames from that style's folder) at the next frame; the shared and
 overrides sprites, once uploaded, stay as they went up. A style name longer
-than 29 characters has no atlas of its own: the engine names a sprite's
-frames `"<path>_<n>"` in 64 bytes.
+than 29 characters has no even layout of its own: the engine names a
+sprite's frames `"<path>_<n>"` in 64 bytes, so `killfeed_icons.py --even`
+refuses to build one (shorten the name); only the overrides atlas, or an old
+shared one, draws for such a style.
+
+`ds_map_hide_asset add sprites/dodstudio_killfeed.spr` hides the even feed's
+icons whatever atlas draws them (the style's own, the overrides one or the
+shared one), so a saved rule keeps working after a rebuild; a rule naming one
+style's atlas hides only that one.
 
 `goldsrc-hooks/src/deathmsg/even.rs` checks both files (bounds, frame count,
 format) before the engine is handed the sprite, loads it with the engine's
