@@ -82,13 +82,30 @@ pub(super) fn start(
     }
 }
 
+/// Feeds one marker to the OBS session and sends what it reports: a late
+/// start (#1109), then each take salvaged after its stop failed (#2066).
+/// Called before the marker's own event is sent, so a clip's salvage
+/// reaches the listener ahead of its `ClipRecorded`, whether the marker
+/// came while the batch ran or late, after its loop ended.
+pub(super) fn feed_marker(
+    session: &mut crate::obs::ObsSession,
+    marker: &crate::obs::Marker,
+    tx: &Sender<EngineEvent>,
+) {
+    if let Some(late) = session.on_marker(marker) {
+        let _ = tx.send(EngineEvent::ObsStartedLate(late));
+    }
+    for folder in session.take_salvaged() {
+        let _ = tx.send(EngineEvent::ObsSalvaged(folder));
+    }
+}
+
 /// Stops anything still recording and puts the scene back before the
 /// teardown starts removing junctions. The readers are stopped first, so
-/// the markers still queued are the last; with `late` they reach the
-/// session before it finishes.
+/// the markers still queued are the last; they reach the session before it
+/// finishes. The late markers already did (`feed_marker`).
 pub(super) fn finish(
     mut session: crate::obs::ObsSession,
-    late: &[crate::obs::Marker],
     marker_rx: &Receiver<crate::obs::Marker>,
     tail_cancel: &AtomicBool,
     drop_poller: Option<crate::obs::DropPoller>,
@@ -96,10 +113,8 @@ pub(super) fn finish(
 ) {
     tail_cancel.store(true, Ordering::Relaxed);
     let rest: Vec<_> = marker_rx.try_iter().collect();
-    for marker in late.iter().chain(&rest) {
-        if let Some(late) = session.on_marker(marker) {
-            let _ = tx.send(EngineEvent::ObsStartedLate(late));
-        }
+    for marker in &rest {
+        feed_marker(&mut session, marker, tx);
     }
     session.finish();
     for folder in session.take_salvaged() {

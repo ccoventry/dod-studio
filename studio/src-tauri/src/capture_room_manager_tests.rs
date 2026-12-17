@@ -884,3 +884,22 @@ fn the_stop_text_says_a_new_plan_helps_only_for_a_clip_without_a_link() {
         crate::messages::capture::ROOM_NO_DRIVE_HINT
     );
 }
+
+/// Review of #2109: a salvage the batch reported (`clip_salvaged`) and a
+/// late start (`clip_started_late`) are found by the take's folder when it
+/// settles, each on its own folder only.
+#[test]
+fn a_salvage_the_room_heard_of_is_found_by_its_folder() {
+    let mut state = State::default();
+    let (salvaged, late, other) = (
+        PathBuf::from("s/b0"),
+        PathBuf::from("s/b1"),
+        PathBuf::from("s/b2"),
+    );
+    assert_eq!(state.heard(&salvaged), (false, false));
+    state.note_salvaged(&salvaged);
+    state.note_started_late(&late);
+    assert_eq!(state.heard(&salvaged), (false, true));
+    assert_eq!(state.heard(&late), (true, false));
+    assert_eq!(state.heard(&other), (false, false));
+}

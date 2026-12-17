@@ -641,6 +641,33 @@ impl ObsSession {
     }
 }
 
+#[cfg(test)]
+impl ObsSession {
+    /// A session recording into `dest` since `obs_started`, with no OBS
+    /// connection: its stop fails, as it does once OBS's recording ended.
+    pub(crate) fn recording_for_test(dest: &Path, obs_started: std::time::Instant) -> Self {
+        ObsSession {
+            client: Arc::new(Mutex::new(None)),
+            cfg: ObsConfig::default(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            dead: false,
+            refused: None,
+            take_folders: Vec::new(),
+            next_block: 1,
+            active: Some(dest.to_path_buf()),
+            active_since: Some(obs_started),
+            obs_started: Some(obs_started),
+            active_late_ms: None,
+            previous_scene: None,
+            previous_profile: None,
+            frame_stats_baseline: None,
+            recorded: Vec::new(),
+            skipped: Vec::new(),
+            salvaged: Vec::new(),
+        }
+    }
+}
+
 /// The take folder two levels above a `<take>/take0000/all` stream folder.
 fn take_folder_of(dest: &Path) -> PathBuf {
     dest.parent()
@@ -790,25 +817,7 @@ mod tests {
     }
 
     fn session_recording(dest: &Path, obs_started: std::time::Instant) -> ObsSession {
-        ObsSession {
-            client: Arc::new(Mutex::new(None)),
-            cfg: ObsConfig::default(),
-            cancel: Arc::new(AtomicBool::new(false)),
-            dead: false,
-            refused: None,
-            take_folders: Vec::new(),
-            next_block: 1,
-            active: Some(dest.to_path_buf()),
-            active_since: Some(obs_started),
-            obs_started: Some(obs_started),
-            active_late_ms: None,
-            previous_scene: None,
-            previous_profile: None,
-            frame_stats_baseline: None,
-            recorded: Vec::new(),
-            skipped: Vec::new(),
-            salvaged: Vec::new(),
-        }
+        ObsSession::recording_for_test(dest, obs_started)
     }
 
     /// A start whose wait for OBS's last recording ran out ends the batch,

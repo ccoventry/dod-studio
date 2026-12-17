@@ -467,23 +467,35 @@ fn stop_markers(
     drop_poller: Option<crate::obs::DropPoller>,
 ) {
     let late = markers::late_markers(&feed.marker_rx, markers::LATE_MARKERS);
-    for event in late.iter().filter_map(markers::marker_event) {
-        let _ = tx.send(event);
-    }
+    let mut session = watch.obs_session.take();
+    send_late_markers(tx, session.as_mut(), &late);
     if watch.game_closed {
         let _ = tx.send(EngineEvent::GameClosed);
     }
-    if let Some(session) = watch.obs_session.take() {
-        obs_capture::finish(
-            session,
-            &late,
-            &feed.marker_rx,
-            &feed.tail_cancel,
-            drop_poller,
-            tx,
-        );
+    if let Some(session) = session {
+        obs_capture::finish(session, &feed.marker_rx, &feed.tail_cancel, drop_poller, tx);
     }
     feed.tail_cancel.store(true, Ordering::Relaxed);
+}
+
+/// Sends each late marker's event, in order. In OBS mode the session is fed
+/// each marker first, so a clip whose `STOP_RECORD` came late and whose
+/// stop failed reports its salvage before its `ClipRecorded`: Render While
+/// Capturing never starts settling a take it doesn't yet know is cut off
+/// (#2066).
+fn send_late_markers(
+    tx: &Sender<EngineEvent>,
+    mut session: Option<&mut crate::obs::ObsSession>,
+    late: &[crate::obs::Marker],
+) {
+    for marker in late {
+        if let Some(session) = session.as_deref_mut() {
+            obs_capture::feed_marker(session, marker, tx);
+        }
+        if let Some(event) = markers::marker_event(marker) {
+            let _ = tx.send(event);
+        }
+    }
 }
 
 /// Removes what the launched batch left and sends its last event: a failure
@@ -678,5 +690,36 @@ mod tests {
         // The cancel flag must be up: a reason left from a batch that
         // finished does not turn its clean end into a stop.
         assert_eq!(batch_end(None, || false, Some(reason)), BatchEnd::Finished);
+    }
+
+    /// Review of #2109: a clip whose `STOP_RECORD` came late, after the
+    /// batch's loop ended, and whose stop failed reports its salvage before
+    /// its `ClipRecorded`, as a clip mid-batch does; the late markers' events
+    /// still go out in order without a session.
+    #[test]
+    fn a_late_stop_marker_reports_its_salvage_before_the_clip_recorded() {
+        let root = crate::test_support::Scratch::new("engine_late_salvage");
+        let block = root.join("chain_01_b0");
+        let dest = block.join("take0000").join("all");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
+        let mut session =
+            crate::obs::ObsSession::recording_for_test(&dest, std::time::Instant::now());
+        let stop =
+            crate::obs::log_tail::parse_marker("[dod-studio] STOP_RECORD - Tick 900").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        send_late_markers(&tx, Some(&mut session), std::slice::from_ref(&stop));
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(
+            events,
+            [
+                format!("ObsSalvaged({block:?})"),
+                "ClipRecorded(Some(900))".to_string()
+            ]
+        );
+
+        send_late_markers(&tx, None, std::slice::from_ref(&stop));
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(events, ["ClipRecorded(Some(900))"]);
     }
 }

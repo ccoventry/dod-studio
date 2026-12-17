@@ -192,6 +192,24 @@ enum HoldStart {
 }
 
 impl State {
+    /// What the batch said of the take at `folder` before it settled: OBS
+    /// started it late (#1109), and OBS's stop failed and it was salvaged
+    /// (#2066).
+    fn note_started_late(&mut self, folder: &Path) {
+        self.started_late.push(folder.to_path_buf());
+    }
+
+    fn note_salvaged(&mut self, folder: &Path) {
+        self.salvaged.push(folder.to_path_buf());
+    }
+
+    fn heard(&self, folder: &Path) -> (bool, bool) {
+        (
+            self.started_late.iter().any(|f| f == folder),
+            self.salvaged.iter().any(|f| f == folder),
+        )
+    }
+
     /// A `START_RECORD` naming `tick`: the block that started, when the
     /// caller is to start the room-check worker; `None` when the batch can't
     /// hold, a watcher runs, or the worker already runs (it checks the
@@ -710,13 +728,7 @@ impl CaptureRoom {
             let short = settled.and_then(|_| {
                 native::hlcr::take_length::short_take(&block.folder, room.capture_fps)
             });
-            let (started_late, salvaged) = {
-                let state = room.lock();
-                (
-                    state.started_late.contains(&block.folder),
-                    state.salvaged.contains(&block.folder),
-                )
-            };
+            let (started_late, salvaged) = room.lock().heard(&block.folder);
             let held = crate::capture_room_partial::held_back(
                 &room.capture_mode,
                 started_late,
@@ -764,14 +776,14 @@ impl CaptureRoom {
     /// (#1109): its take is partial, so it is never rendered from here.
     /// Comes at the clip's `START_RECORD`, before its take settles.
     pub(crate) fn clip_started_late(&self, folder: &Path) {
-        self.lock().started_late.push(folder.to_path_buf());
+        self.lock().note_started_late(folder);
     }
 
     /// OBS's stop failed at the end of the clip at `folder` and its take was
     /// salvaged (#2066): partial, so it is never rendered from here. Comes
     /// before the clip's `STOP_RECORD` reaches the room.
     pub(crate) fn clip_salvaged(&self, folder: &Path) {
-        self.lock().salvaged.push(folder.to_path_buf());
+        self.lock().note_salvaged(folder);
     }
 
     /// The game held (`BATCH_HELD`) or went on (`BATCH_GOING`). The hook
