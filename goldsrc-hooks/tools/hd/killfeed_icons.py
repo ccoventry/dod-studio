@@ -77,7 +77,9 @@ which version of the icons, so a finished sheet is skipped.
 each long gun's barrel top on one row, nothing cut, each box only as wide as
 its icon's visible columns (trim_box), so the names sit as far from a stick
 grenade's art as from a rifle's. It leaves the sheets
-alone, and so the default layout.
+alone, and so the default layout. The atlas's sprite is shared by every
+style, so when it changes, the atlas is built again for every other
+installed style too (rebuild_other_styles, #2086).
 
 usage: python killfeed_icons.py <sprites out_dir> [--only d_kar,d_mp40]
                                 [--review DIR] [--force]
@@ -89,7 +91,9 @@ usage: python killfeed_icons.py <sprites out_dir> [--only d_kar,d_mp40]
             kill-feed scale 1, 2 and 3 on dark and bright) to DIR
   --force   repaint even if the record says the sheet is current
   --even    build the even layout's atlas: its HD frames into out_dir, its
-            sprite and rect table into --sprite-dir
+            sprite and rect table into --sprite-dir; then the atlas of
+            every other style in out_dir's parent that no longer matches
+            that sprite
   --sheets  with --even: read the HD model skins next to this
             dodstudio_hd/sprites/<style> instead of out_dir's
   --sprite-dir  with --even: where sprites/dodstudio_killfeed.spr and .txt
@@ -2083,23 +2087,105 @@ def write_whole(path, data):
     os.replace(part, path)
 
 
-def build_even(out_dir, sprite_dir=None, sheets_dir=None, force=False, log=print):
-    """The even layout's atlas for the style in force: every kill-feed icon of
-    the game in its box (even_layout; the composed ones, killfeed_composites,
-    in their hud.txt rect fitted to the height, plus the butt stroke's extra
-    variants in one shared box), packed into ATLAS_SIZE frames. Writes the HD frames
-    (`<ATLAS_NAME>_<n>_<hash>.tga`) into `out_dir` (dodstudio_hd/sprites/
-    <style>), and the sprite and rect table into `sprite_dir` (default
-    <game>_addon/sprites). Returns how many icons the atlas holds."""
+def build_even(out_dir, sprite_dir=None, sheets_dir=None, force=False, log=print, style=None, others=True):
+    """The even layout's atlas for `style` (default: the style in force):
+    every kill-feed icon of the game in its box (even_layout; the composed
+    ones, killfeed_composites, in their hud.txt rect fitted to the height,
+    plus the butt stroke's extra variants in one shared box), packed into
+    ATLAS_SIZE frames. Writes the HD frames (`<ATLAS_NAME>_<n>_<hash>.tga`)
+    into `out_dir` (dodstudio_hd/sprites/<style>), and the sprite and rect
+    table into `sprite_dir` (default <game>_addon/sprites). The sprite is
+    shared by every style, so with `others` the atlas is then built again for
+    each other installed style it no longer matches (rebuild_other_styles,
+    #2086). Returns how many icons the atlas holds."""
     import hdcommon as C
     import styles as S
-    style = S.style_from_env()
-    dod = C.dod_dir()
-    sheets_dir = sheets_dir or out_dir
-    hd = os.path.dirname(os.path.dirname(os.path.abspath(sheets_dir)))
-    models_dir = os.path.join(hd, "models", style)
+    style = style or S.style_from_env()
     if sprite_dir is None:
         sprite_dir = os.path.join(C.game_root(), C.game_folder() + "_addon", "sprites")
+    n = build_even_style(out_dir, sprite_dir, sheets_dir or out_dir, force, log, style)
+    if others:
+        rebuild_other_styles(out_dir, sprite_dir, sheets_dir or out_dir, style, log)
+    return n
+
+
+def styles_to_rebuild(record, sprites_root, spr_sha, skip=None):
+    """The installed styles, other than `skip`, whose even atlas no longer
+    matches the shared sprite whose sha256 is `spr_sha`: built for another
+    one (their HD frames are keyed to its placeholder pixels, so the hook
+    finds none and draws the game's layout), or with frames missing.
+    Installed: the style has a folder in `sprites_root`
+    (dodstudio_hd/sprites) and either the record (`killfeed_icons.json`, as
+    loaded) holds its atlas or the folder holds atlas frames. Sorted."""
+    installed = {s for s, e in record.items() if isinstance(e, dict) and isinstance(e.get(ATLAS_NAME), dict)}
+    if os.path.isdir(sprites_root):
+        installed |= {s for s in os.listdir(sprites_root)
+                      if glob.glob(os.path.join(glob.escape(os.path.join(sprites_root, s)), ATLAS_NAME + "_*.tga"))}
+    out = []
+    for s in sorted(installed - {skip, "overrides"}):  # overrides: hand-picked files, no build writes them
+        folder = os.path.join(sprites_root, s)
+        if not os.path.isdir(folder):  # its HD sprites were deleted: nothing of it to draw
+            continue
+        entry = record.get(s)
+        entry = (entry.get(ATLAS_NAME) if isinstance(entry, dict) else None) or {}
+        frames = entry.get("frames") or []
+        if entry.get("spr_sha") == spr_sha and frames \
+                and all(os.path.exists(os.path.join(folder, t)) for t in frames):
+            continue
+        out.append(s)
+    return out
+
+
+def rebuild_other_styles(out_dir, sprite_dir, sheets_dir, style, log=print, build=None, known=None):
+    """After `style`'s atlas went into `out_dir`: builds the atlas again for
+    every other installed style (styles_to_rebuild) that no longer matches
+    the shared sprite in `sprite_dir`, so a rebuild for one style never
+    leaves another drawing the game's layout (#2086). Each style's frames go
+    into its sibling of `out_dir`, its model skins come from beside the
+    sibling of `sheets_dir`. One style's failure is logged and the rest
+    still build; any style still out of step at the end (its icons needed
+    other boxes, a style this install doesn't know, a failure) is named.
+    `build` and `known` (the style names) are for the tests. Returns the
+    styles built."""
+    build = build or build_even
+    if known is None:
+        import styles as S
+        known = S.defs()
+    sprites_root = os.path.dirname(os.path.abspath(out_dir))
+    record_path = os.path.join(os.path.dirname(sprites_root), RECORD)
+    spr_path = os.path.join(sprite_dir, ATLAS_NAME + ".spr")
+    if not os.path.exists(spr_path):
+        return []
+    todo = styles_to_rebuild(load_record(record_path), sprites_root, file_sha(spr_path), skip=style)
+    if not todo:
+        return []
+    log(f"{ATLAS_NAME}.spr is shared by every style: building the atlas again for the other installed "
+        f"styles, so their kill feed keeps the even layout: {', '.join(todo)}")
+    sheets_root = os.path.dirname(os.path.abspath(sheets_dir))
+    done = []
+    for s in todo:
+        if s not in known:
+            log(f"{ATLAS_NAME}: {s} is not a style this install knows (my_styles.txt), so its atlas can't be built")
+            continue
+        try:
+            build(os.path.join(sprites_root, s), sprite_dir=sprite_dir, sheets_dir=os.path.join(sheets_root, s),
+                  log=log, style=s, others=False)
+            done.append(s)
+        except Exception as e:  # noqa: BLE001 -- one style's failure leaves the others to build
+            log(f"{ATLAS_NAME}: building the atlas for {s} failed: {type(e).__name__}: {e}")
+    off = styles_to_rebuild(load_record(record_path), sprites_root, file_sha(spr_path))
+    if off:
+        log(f"{ATLAS_NAME}: still out of step with the shared .spr, so `layout even` draws the game's layout "
+            f"with: {', '.join(off)}")
+    return done
+
+
+def build_even_style(out_dir, sprite_dir, sheets_dir, force, log, style):
+    """build_even for one style alone, `sprite_dir` and `sheets_dir` given."""
+    import hdcommon as C
+    dod = C.dod_dir()
+    hd = os.path.dirname(os.path.dirname(os.path.abspath(sheets_dir)))
+    models_dir = os.path.join(hd, "models", style)
     record_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(out_dir))), RECORD)
     record = load_record(record_path)
     spr_path = os.path.join(sprite_dir, ATLAS_NAME + ".spr")
@@ -2182,14 +2268,11 @@ def build_even(out_dir, sprite_dir=None, sheets_dir=None, force=False, log=print
         if os.path.basename(old) not in tgas:  # an older geometry's frames: their key matches nothing now
             os.remove(old)
     spr = spr_bytes(stock, pal)
-    new_sha = hashlib.sha256(spr).hexdigest()
-    if os.path.exists(spr_path) and file_sha(spr_path) != new_sha:
+    if os.path.exists(spr_path) and file_sha(spr_path) != hashlib.sha256(spr).hexdigest():
         # Each style's HD frames are keyed to the shared .spr, so the styles
-        # built for the old one draw the game's layout until built again (#1339).
-        stale = sorted(s for s, e in record.items() if s != style and isinstance(e, dict)
-                       and (e.get(ATLAS_NAME) or {}).get("spr_sha") not in (None, new_sha))
-        log(f"{ATLAS_NAME}.spr: the rects changed, so atlases built for other styles need building again"
-            + (f": {', '.join(stale)}" if stale else ""))
+        # built for the old one draw the game's layout until built again
+        # (#1339): build_even builds them next (rebuild_other_styles, #2086).
+        log(f"{ATLAS_NAME}.spr: the rects changed")
     write_whole(spr_path, spr)
     write_whole(txt_path, table_text(rects, count).encode("ascii"))
     record.setdefault(style, {})[ATLAS_NAME] = {"version": [VERSION, EVEN_VERSION], "spr_sha": file_sha(spr_path),
