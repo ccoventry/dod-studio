@@ -895,154 +895,114 @@ class EvenLayoutTest(unittest.TestCase):
         self.assertEqual((rows.min(), rows.max() + 1), (12, 92), "20 rows centred in 26, at 4x")
 
 
-class RebuildAllStylesTest(unittest.TestCase):
-    """Every style's atlas frames are keyed to the one shared .spr, so a
-    build for one style builds the other installed styles' atlases again
-    (#2086): a rebuild for five styles once left the sixth drawing the game's
-    layout."""
+class OwnAtlasTest(unittest.TestCase):
+    """Each HD style's atlas is its own sprite, table and frames (#2086): one
+    shared by every style went out of step with the other styles' frames
+    whenever a build for one style changed the boxes."""
 
-    def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.hd = os.path.join(self._tmp.name, "dodstudio_hd")
-        self.sprites = os.path.join(self.hd, "sprites")
-        self.spr_dir = os.path.join(self._tmp.name, "addon_sprites")
-        os.makedirs(self.spr_dir)
-        self.spr = os.path.join(self.spr_dir, K.ATLAS_NAME + ".spr")
-        self.write_spr(b"new rects")
-        self.record = {}
+    def test_the_sprite_name_carries_the_style_and_fits_the_engine(self):
+        self.assertEqual(K.own_sprite_name("ultrasharp"), "dodstudio_killfeed_ultrasharp")
+        longest = "a" * K.OWN_STYLE_MAX
+        # The engine's frame name: "sprites/<sprite>.spr_<n>" in 64 bytes, two-digit frames included.
+        self.assertEqual(len(f"sprites/{K.own_sprite_name(longest)}.spr_31"), 63)
+        for bad in ("a" * (K.OWN_STYLE_MAX + 1), "", "Ultra", "../x", "a b"):
+            with self.assertRaises(ValueError, msg=bad):
+                K.own_sprite_name(bad)
 
-    def tearDown(self):
-        self._tmp.cleanup()
+    def test_own_frames_are_only_that_sprites(self):
+        with tempfile.TemporaryDirectory() as d:
+            names = ["dodstudio_killfeed_plain_0_0123abcd.tga", "dodstudio_killfeed_plain_1_89abcdef.tga",
+                     "dodstudio_killfeed_0_413d0de8.tga",  # the old shared atlas's: kept
+                     "dodstudio_killfeed_plain_x_0_413d0de8.tga",  # style plain_x's
+                     "dodstudio_killfeed_plain_0_0123abcd.tga.bak", "weapons1_0_12345678.tga"]
+            for n in names:
+                open(os.path.join(d, n), "wb").close()
+            self.assertEqual(K.own_frames(d, "dodstudio_killfeed_plain"), names[:2])
+            self.assertEqual(K.own_frames(os.path.join(d, "none"), "dodstudio_killfeed_plain"), [])
 
-    def write_spr(self, data):
-        with open(self.spr, "wb") as f:
-            f.write(data)
-        return K.file_sha(self.spr)
-
-    def install(self, style, sha, frames=("dodstudio_killfeed_0_aaaaaaaa.tga",), record=True, write=True):
-        """`style`'s atlas: its frame files in its folder, its record entry
-        naming the .spr it was built for."""
-        folder = os.path.join(self.sprites, style)
-        os.makedirs(folder, exist_ok=True)
-        if write:
-            for t in frames:
-                with open(os.path.join(folder, t), "wb") as f:
-                    f.write(b"tga")
-        if record:
-            self.record.setdefault(style, {})[K.ATLAS_NAME] = {
-                "version": [K.VERSION, K.EVEN_VERSION], "spr_sha": sha, "frames": list(frames), "icons": []}
-
-    def save_record(self):
-        with open(os.path.join(self.hd, K.RECORD), "w", encoding="utf-8") as f:
-            json.dump(self.record, f)
-
-    def test_the_list_is_every_installed_style_out_of_step_with_the_sprite(self):
-        now = K.file_sha(self.spr)
-        self.install("ultrasharp", now)  # the one just built
-        self.install("plain", now)  # already matches: left alone
-        self.install("remacri", "an older sprite")  # the 12-12 case
-        self.install("siax", now, write=False)  # its frames were deleted
-        self.install("anime", "an older sprite", record=False)  # frames, no record (a copied folder)
-        self.install("gone", "an older sprite", write=False)
-        os.rmdir(os.path.join(self.sprites, "gone"))  # its HD sprites deleted: nothing to rebuild
-        os.makedirs(os.path.join(self.sprites, "generalv3"))  # sheets only, never an atlas: not installed
-        self.install("overrides", "an older sprite", record=False)  # hand-picked files: never built
-        self.record["weapons"] = "junk"
-        got = K.styles_to_rebuild(self.record, self.sprites, now, skip="ultrasharp")
-        self.assertEqual(got, ["anime", "remacri", "siax"])
-        self.assertEqual(K.styles_to_rebuild(self.record, self.sprites, now), ["anime", "remacri", "siax"])
-        self.assertEqual(K.styles_to_rebuild(self.record, self.sprites, "another"),
-                         ["anime", "plain", "remacri", "siax", "ultrasharp"])
-        self.assertEqual(K.styles_to_rebuild({}, os.path.join(self._tmp.name, "none"), now), [])
-
-    def fake_build(self, calls, fail=(), new_spr=None):
-        """A build_even that records its call and writes its style's record
-        entry for the sprite as it then is (`new_spr`: rewrites the sprite
-        first, as a style whose icons need other boxes would)."""
-        def build(out_dir, sprite_dir, sheets_dir, log, style, others):
-            calls.append((out_dir, sprite_dir, sheets_dir, style, others))
-            if style in fail:
-                raise ValueError("no models")
-            sha = self.write_spr(new_spr) if new_spr else K.file_sha(self.spr)
-            record = K.load_record(os.path.join(self.hd, K.RECORD))
-            record.setdefault(style, {})[K.ATLAS_NAME] = {"spr_sha": sha, "frames": ["f.tga"]}
-            with open(os.path.join(out_dir, "f.tga"), "wb") as f:
-                f.write(b"tga")
-            with open(os.path.join(self.hd, K.RECORD), "w", encoding="utf-8") as f:
-                json.dump(record, f)
-            return 1
-        return build
-
-    def test_a_build_for_one_style_builds_every_stale_one_into_its_own_folder(self):
-        now = K.file_sha(self.spr)
-        self.install("ultrasharp", now)
-        self.install("plain", now)
-        for s in ("remacri", "siax", "anime"):
-            self.install(s, "an older sprite")
-        self.save_record()
-        calls, logs = [], []
-        out = os.path.join(self.sprites, "ultrasharp")
-        done = K.rebuild_other_styles(out, self.spr_dir, out, "ultrasharp", log=logs.append,
-                                      build=self.fake_build(calls, fail={"siax"}),
-                                      known={"ultrasharp", "plain", "remacri", "siax"})
-        self.assertEqual(done, ["remacri"])
-        self.assertEqual([c[3] for c in calls], ["remacri", "siax"], "anime is unknown here; plain matches")
-        for out_dir, sprite_dir, sheets_dir, style, others in calls:
-            self.assertEqual(out_dir, os.path.join(self.sprites, style))
-            self.assertEqual(sheets_dir, os.path.join(self.sprites, style), "its own skins, not ultrasharp's")
-            self.assertEqual(sprite_dir, self.spr_dir)
-            self.assertFalse(others, "a nested build never starts another round")
-        text = "\n".join(logs)
-        self.assertIn("anime, remacri, siax", text)
-        self.assertIn("anime is not a style this install knows", text)
-        self.assertIn("building the atlas for siax failed: ValueError: no models", text)
-        self.assertTrue(logs[-1].endswith("with: anime, siax"), logs[-1])
-        self.assertEqual(K.styles_to_rebuild(K.load_record(os.path.join(self.hd, K.RECORD)), self.sprites,
-                                             now), ["anime", "siax"])
-
-    def test_nothing_is_built_when_every_style_matches(self):
-        now = K.file_sha(self.spr)
-        self.install("ultrasharp", now)
-        self.install("plain", now)
-        self.save_record()
-        calls, logs = [], []
-        out = os.path.join(self.sprites, "ultrasharp")
-        self.assertEqual(K.rebuild_other_styles(out, self.spr_dir, out, "ultrasharp", log=logs.append,
-                                                build=self.fake_build(calls), known={"ultrasharp", "plain"}), [])
-        self.assertEqual((calls, logs), ([], []))
-        os.remove(self.spr)  # no sprite yet: nothing to match
-        self.assertEqual(K.rebuild_other_styles(out, self.spr_dir, out, "ultrasharp", log=logs.append,
-                                                build=self.fake_build(calls), known={"ultrasharp", "plain"}), [])
-        self.assertEqual(calls, [])
-
-    def test_a_style_whose_boxes_differ_is_named_not_built_in_a_loop(self):
-        # If a style's icons ever needed other boxes, its build rewrites the
-        # sprite and the first style goes out of step: said, and no endless
-        # round of rebuilds.
-        now = K.file_sha(self.spr)
-        self.install("ultrasharp", now)
-        self.install("plain", "an older sprite")
-        self.save_record()
-        calls, logs = [], []
-        out = os.path.join(self.sprites, "ultrasharp")
-        K.rebuild_other_styles(out, self.spr_dir, out, "ultrasharp", log=logs.append,
-                               build=self.fake_build(calls, new_spr=b"other rects"), known={"ultrasharp", "plain"})
-        self.assertEqual(len(calls), 1)
-        self.assertTrue(logs[-1].endswith("with: ultrasharp"), logs[-1])
-
-    def test_build_even_rebuilds_the_others_only_when_asked(self):
-        seen = []
-        saved = K.build_even_style, K.rebuild_other_styles
+    def build(self, root, style, width):
+        """build_even for `style` with the game and the renders stubbed: one
+        icon `width` stock px wide."""
+        import hdcommon as C
+        import styles as S
+        kc = type("KC", (), {"NAMES": (), "BUTT_RECT": "d_garandbutt", "BUTT_VARIANTS": ()})
+        icon = np.zeros((26 * 4, width * 4, 4))
+        icon[8:90, 4:width * 4 - 4, 3] = 1.0
+        stubs = {(K, "hud_entries"): lambda dod: {}, (K, "killfeed_names"): lambda e: ["d_colt"],
+                 (K, "composites"): lambda: kc, (C, "dod_dir"): lambda: root,
+                 (S, "style_from_env"): lambda: style,
+                 (K, "render_icon"): lambda *a, **k: (icon, {"rect": (width, 26), "k": 1, "k_valve": 1})}
+        saved = {key: getattr(*key) for key in stubs}
         try:
-            K.build_even_style = lambda out, spr, sheets, force, log, style: seen.append(("one", style, sheets)) or 7
-            K.rebuild_other_styles = lambda out, spr, sheets, style, log: seen.append(("others", style, sheets))
-            self.assertEqual(K.build_even("o", sprite_dir="s", style="plain"), 7)
-            self.assertEqual(seen, [("one", "plain", "o"), ("others", "plain", "o")])
-            seen.clear()
-            K.build_even("o", sprite_dir="s", sheets_dir="k", style="siax", others=False)
-            self.assertEqual(seen, [("one", "siax", "k")])
+            for (mod, name), fn in stubs.items():
+                setattr(mod, name, fn)
+            out = os.path.join(root, "dodstudio_hd", "sprites", style)
+            return K.build_even(out, sprite_dir=os.path.join(root, "sprites"), log=lambda m: None)
         finally:
-            K.build_even_style, K.rebuild_other_styles = saved
+            for (mod, name), fn in saved.items():
+                setattr(mod, name, fn)
+
+    def test_a_build_writes_only_its_own_style_s_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            sprites = os.path.join(root, "sprites")
+            os.makedirs(sprites)
+            shared = os.path.join(sprites, K.ATLAS_NAME + ".spr")
+            with open(shared, "wb") as f:
+                f.write(b"an old install's shared atlas")
+            self.assertEqual(self.build(root, "ultrasharp", 40), 1)
+            ultra = os.path.join(root, "dodstudio_hd", "sprites", "ultrasharp")
+            before = {n: K.file_sha(os.path.join(ultra, n)) for n in os.listdir(ultra)}
+            ultra_spr = K.file_sha(os.path.join(sprites, "dodstudio_killfeed_ultrasharp.spr"))
+            # plain's icon needs another box: before #2086 this rewrote the
+            # one sprite ultrasharp's frames are keyed to.
+            self.assertEqual(self.build(root, "plain", 60), 1)
+            self.assertEqual({n: K.file_sha(os.path.join(ultra, n)) for n in os.listdir(ultra)}, before)
+            self.assertEqual(K.file_sha(os.path.join(sprites, "dodstudio_killfeed_ultrasharp.spr")), ultra_spr)
+            with open(shared, "rb") as f:
+                self.assertEqual(f.read(), b"an old install's shared atlas", "the shared atlas is left alone")
+            self.assertEqual(sorted(os.listdir(sprites)), sorted([
+                K.ATLAS_NAME + ".spr", "dodstudio_killfeed_plain.spr", "dodstudio_killfeed_plain.txt",
+                "dodstudio_killfeed_ultrasharp.spr", "dodstudio_killfeed_ultrasharp.txt"]))
+            for style in ("ultrasharp", "plain"):
+                self.assertEqual(sorted(os.listdir(os.path.join(root, "dodstudio_hd", "sprites", style))),
+                                 self.keys(sprites, f"dodstudio_killfeed_{style}"))
+            record = K.load_record(os.path.join(root, "dodstudio_hd", K.RECORD))
+            self.assertEqual({s: e[K.ATLAS_NAME]["sprite"] for s, e in record.items()},
+                             {"ultrasharp": "dodstudio_killfeed_ultrasharp", "plain": "dodstudio_killfeed_plain"})
+
+    @staticmethod
+    def keys(sprites, sprite):
+        """The frame names the hook looks for: `<sprite>_<n>_<hash of the
+        frame's indices and palette>.tga`."""
+        import hdcommon as C
+        from goldsrc import Sprite
+        spr = Sprite(os.path.join(sprites, sprite + ".spr"))
+        return [f"{sprite}_{i}_{C.fnv1a32(f[3], spr.palette):08x}.tga" for i, f in enumerate(spr.frames)]
+
+    def test_to_overrides_copies_a_style_s_atlas_under_the_overrides_name(self):
+        with tempfile.TemporaryDirectory() as root:
+            sprites = os.path.join(root, "sprites")
+            self.build(root, "ultrasharp", 40)
+            hd_sprites = os.path.join(root, "dodstudio_hd", "sprites")
+            logs = []
+            K.to_overrides(hd_sprites, sprites, "ultrasharp", log=logs.append)
+            over = "dodstudio_killfeed_overrides"
+            self.assertEqual(sorted(os.listdir(os.path.join(hd_sprites, "overrides"))), self.keys(sprites, over))
+            with open(os.path.join(sprites, over + ".txt"), "rb") as a, \
+                    open(os.path.join(sprites, "dodstudio_killfeed_ultrasharp.txt"), "rb") as b:
+                self.assertEqual(a.read(), b.read())
+            self.assertIn("ultrasharp", logs[-1])
+            # A style rebuilt later leaves the frozen copy as it was.
+            frozen = {n: K.file_sha(os.path.join(hd_sprites, "overrides", n))
+                      for n in os.listdir(os.path.join(hd_sprites, "overrides"))}
+            self.build(root, "ultrasharp", 70)
+            self.assertEqual({n: K.file_sha(os.path.join(hd_sprites, "overrides", n))
+                              for n in os.listdir(os.path.join(hd_sprites, "overrides"))}, frozen)
+            # Another freeze replaces the old one's frames, never keeps a mix.
+            K.to_overrides(hd_sprites, sprites, "ultrasharp", log=logs.append)
+            self.assertEqual(sorted(os.listdir(os.path.join(hd_sprites, "overrides"))), self.keys(sprites, over))
+            with self.assertRaises(ValueError):
+                K.to_overrides(hd_sprites, sprites, "plain", log=logs.append)  # no atlas built for plain
 
 
 if __name__ == "__main__":
