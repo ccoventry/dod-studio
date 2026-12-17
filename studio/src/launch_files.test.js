@@ -9,15 +9,19 @@ vi.mock('./nav.js', () => ({ switchNavTab: vi.fn(), setCaptureDetailSubtab: vi.f
 // demo goes where Settings → Open .dem Files In says.
 
 describe('routeOpenedFiles', () => {
-  it('opens the first project and keeps every demo', () => {
+  it('opens the first project, lists the others, and keeps every demo', () => {
     expect(routeOpenedFiles([
       'D:\\demos\\a.dem', 'D:\\p\\one.dodstudio', 'D:\\p\\two.json', 'D:\\demos\\b.dem', 'D:\\notes.txt',
-    ])).toEqual({ project: 'D:\\p\\one.dodstudio', demos: ['D:\\demos\\a.dem', 'D:\\demos\\b.dem'] });
+    ])).toEqual({
+      project: 'D:\\p\\one.dodstudio',
+      otherProjects: ['D:\\p\\two.json'],
+      demos: ['D:\\demos\\a.dem', 'D:\\demos\\b.dem'],
+    });
   });
 
   it('opens nothing for nothing', () => {
-    expect(routeOpenedFiles([])).toEqual({ project: null, demos: [] });
-    expect(routeOpenedFiles(undefined)).toEqual({ project: null, demos: [] });
+    expect(routeOpenedFiles([])).toEqual({ project: null, otherProjects: [], demos: [] });
+    expect(routeOpenedFiles(undefined)).toEqual({ project: null, otherProjects: [], demos: [] });
   });
 });
 
@@ -39,6 +43,7 @@ function harness({ files, target = 'analyzer', scanning = false }) {
     getDemTarget: () => target,
     isScanning: () => scanning,
     toast: vi.fn(),
+    log: vi.fn(),
     take: vi.fn(async () => batches.shift() || []),
     listenFor: vi.fn(async (event, cb) => { app.fire = cb; }),
     showQueue: vi.fn(),
@@ -64,6 +69,36 @@ describe('createLaunchFiles', () => {
     expect(app.showAnalyzerTab).toHaveBeenCalledTimes(1);
     expect(app.addDemosToQueue).not.toHaveBeenCalled();
     expect(app.showQueue).not.toHaveBeenCalled();
+  });
+
+  // A batch never leaves a file out without saying so (#2079's review).
+  it('names the demos the Demo Analyzer did not open, and logs how many', async () => {
+    const { app, launch } = harness({ files: [['D:\\demos\\a.dem', 'D:\\demos\\b.dem', 'D:\\demos\\c.dem']] });
+    await launch.start();
+    expect(app.openDemoInAnalyzer).toHaveBeenCalledWith('D:\\demos\\c.dem');
+    expect(app.toast).toHaveBeenCalledTimes(1);
+    const [text, kind] = app.toast.mock.calls[0];
+    expect(text).toContain('c.dem was opened');
+    expect(text).toContain('a.dem, b.dem was not');
+    expect(kind).toBe('warning');
+    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('0 project(s) and 2 demo(s)'));
+  });
+
+  it('a batch of two projects opens the first and names the second', async () => {
+    const { app, launch } = harness({ files: [['D:\\p\\one.dodstudio', 'D:\\p\\two.dodstudio']] });
+    await launch.start();
+    expect(app.openProject).toHaveBeenCalledTimes(1);
+    expect(app.openProject).toHaveBeenCalledWith('D:\\p\\one.dodstudio');
+    expect(app.toast).toHaveBeenCalledWith(
+      expect.stringMatching(/one\.dodstudio was opened and two\.dodstudio was not/), 'warning', expect.any(Number));
+    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('1 project(s) and 0 demo(s)'));
+  });
+
+  it('says nothing when every file was opened', async () => {
+    const { app, launch } = harness({ files: [['D:\\p\\one.dodstudio', 'D:\\demos\\a.dem']] });
+    await launch.start();
+    expect(app.toast).not.toHaveBeenCalled();
+    expect(app.log).not.toHaveBeenCalled();
   });
 
   it("adds demos to Studio's queue when Settings says so", async () => {

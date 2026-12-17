@@ -279,4 +279,20 @@ export const SHELL_STRINGS = {
       return `A scan is running, so ${shown}${more} was not added. Open it again when the scan has finished.`;
     },
   },
+  // Files opened from Explorer together that one window can't take
+  // (launch_files.js, #2079's review): never left out without saying so.
+  OPENED_FILES: {
+    projectsNotOpenedToast: (opened, names) => {
+      const shown = names.slice(0, 3).join(', ');
+      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
+      return `A window holds one project, so ${opened} was opened and ${shown}${more} was not.`;
+    },
+    demosNotOpenedToast: (opened, names) => {
+      const shown = names.slice(0, 3).join(', ');
+      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
+      return `The Demo Analyzer shows one demo, so ${opened} was opened and ${shown}${more} was not.`;
+    },
+    notOpenedLog: (projects, demos) =>
+      `Open from Explorer: ${projects} project(s) and ${demos} demo(s) of the batch were not opened (one project per window, one demo in the Demo Analyzer)`,
+  },
 };

@@ -33,17 +33,70 @@ pub fn open_with_changed(enabled: bool, exe: impl Display) -> String {
     )
 }
 
-/// A second copy handed files to this one (`open_files.rs`, #1989).
-pub fn files_handed_over(count: usize) -> String {
-    format!("Open from Explorer: {count} file(s) handed over by another copy")
+/// Other copies handed files to this one: one line per burst, with `copies`
+/// requests in it (`open_files.rs`, #1989, #2079's review).
+pub fn files_handed_over(files: usize, copies: usize) -> String {
+    let by = if copies == 1 {
+        "another copy".to_string()
+    } else {
+        format!("{copies} other copies")
+    };
+    format!("Open from Explorer: {files} file(s) handed over by {by}")
 }
 
-/// A copy started with files could neither hand them to the running copy nor
-/// take the pipe (`code` is why the pipe was refused), so it opens them in a
-/// window of its own (#2051).
-pub fn first_pipe_refused(code: u32) -> String {
+/// Why a handover failed: every pipe instance stayed busy for `waited_secs`.
+pub fn handover_timed_out(waited_secs: f64) -> String {
+    format!("the running copy kept the pipe busy for {waited_secs:.1} s")
+}
+
+/// Why a handover failed: opening or writing the pipe gave `code`.
+pub fn handover_error(code: u32) -> String {
+    format!("error {code}")
+}
+
+/// A copy started with files could neither hand them to the running copy
+/// (`reason`) nor take the pipe (`code` is why the pipe was refused), so it
+/// opens them in a window of its own (#2051).
+pub fn first_pipe_refused(reason: impl Display, code: u32) -> String {
     format!(
-        "Open from Explorer: could not hand the files to the running copy or take the pipe (error {code}); opening them in a new window, which takes the pipe once it is free"
+        "Open from Explorer: could not hand the files to the running copy ({reason}) or take the pipe (error {code}); opening them in a new window, which takes the pipe once it is free"
+    )
+}
+
+/// A copy started with files could not hand them over (`reason`), but the
+/// copy holding the pipe had gone, so this one took it (#2051).
+pub fn took_pipe_after_failed_handover(reason: impl Display) -> String {
+    format!(
+        "Open from Explorer: could not hand the files to the running copy ({reason}); it has closed, so this copy took the pipe and opens them"
+    )
+}
+
+/// A copy that found the pipe taken took it once the other copy closed,
+/// `secs` later: files opened from Explorer now come to this window.
+pub fn took_pipe_once_free(secs: u64) -> String {
+    format!(
+        "Open from Explorer: took the pipe after the earlier copy closed, after {secs} s; files opened from Explorer now come to this window"
+    )
+}
+
+/// A client connected but sent no request within `secs`: dropped, so later
+/// copies still get through.
+pub fn silent_client_dropped(secs: u64) -> String {
+    format!("Open from Explorer: a client connected but sent nothing for {secs} s; dropped it")
+}
+
+/// The thread that receives other copies' files could not start: every later
+/// copy opens a window of its own.
+pub fn server_thread_failed(err: impl Display) -> String {
+    format!(
+        "Open from Explorer: could not start the thread that receives files from other copies ({err}); files opened later open in windows of their own"
+    )
+}
+
+/// The thread that logs handed-over files could not start: they still open.
+pub fn log_thread_failed(err: impl Display) -> String {
+    format!(
+        "Open from Explorer: could not start the thread that logs handed-over files ({err}); they still open, unlogged"
     )
 }
 
@@ -83,10 +136,21 @@ mod tests {
     #[test]
     fn open_from_explorer_text_names_the_count_and_the_error() {
         assert_eq!(
-            files_handed_over(3),
-            "Open from Explorer: 3 file(s) handed over by another copy"
+            files_handed_over(1, 1),
+            "Open from Explorer: 1 file(s) handed over by another copy"
         );
-        assert!(first_pipe_refused(5).contains("error 5"));
+        assert_eq!(
+            files_handed_over(14, 14),
+            "Open from Explorer: 14 file(s) handed over by 14 other copies"
+        );
+        let refused = first_pipe_refused(handover_timed_out(10.02), 5);
+        assert!(refused.contains("busy for 10.0 s"), "{refused}");
+        assert!(refused.contains("error 5"), "{refused}");
+        assert!(took_pipe_after_failed_handover(handover_error(2)).contains("(error 2)"));
+        assert!(took_pipe_once_free(3).contains("after 3 s"));
+        assert!(silent_client_dropped(2).contains("nothing for 2 s"));
+        assert!(server_thread_failed("no memory").contains("(no memory)"));
+        assert!(log_thread_failed("no memory").contains("(no memory)"));
         assert!(pipe_create_failed(6).contains("error 6"));
         assert!(pipe_wait_failed(7).contains("error 7"));
     }

@@ -25,6 +25,7 @@ use std::sync::{Arc, RwLock};
 #[cfg(windows)]
 use crate::messages;
 use analysis::fnv1a::fnv1a_hash;
+use lock_recover::write_or_recover;
 
 /// Emitted to the page when the running copy is handed files: it then calls
 /// `take_open_files`.
@@ -49,6 +50,18 @@ const FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 #[cfg(windows)]
 const TAKE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// How long the running copy waits for one request to arrive in full. A
+/// sender writes its request as soon as it connects, so only a client that
+/// connected and went silent runs this out; it is then dropped, so it cannot
+/// hold up every later sender (#2079's review).
+#[cfg(windows)]
+const READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long the pipe stays quiet before the files handed over since the last
+/// quiet spell are logged, as one line per burst rather than one per copy.
+#[cfg(windows)]
+const BURST_QUIET: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Files waiting for the page to open them, oldest first. Clones share one
 /// list: the pipe server fills it before the app exists (#2051).
 #[derive(Default, Clone)]
@@ -61,19 +74,15 @@ impl PendingOpenFiles {
         pending
     }
 
+    // A list of paths is still whole after a panic mid-push, so a poisoned
+    // lock keeps the files rather than dropping them.
     pub fn push(&self, paths: &[PathBuf]) {
-        let Ok(mut list) = self.0.write() else {
-            return;
-        };
         // A path that isn't valid UTF-16 can't reach the page as a string.
-        list.extend(paths.iter().filter_map(|p| p.to_str()).map(String::from));
+        write_or_recover(&self.0).extend(paths.iter().filter_map(|p| p.to_str()).map(String::from));
     }
 
     pub fn take(&self) -> Vec<String> {
-        self.0
-            .write()
-            .map(|mut list| std::mem::take(&mut *list))
-            .unwrap_or_default()
+        std::mem::take(&mut *write_or_recover(&self.0))
     }
 }
 
@@ -156,8 +165,22 @@ pub enum Launch {
     /// This copy opens a window of its own: another copy serves the pipe but
     /// this one has no files for it (a bare launch), or could not reach it,
     /// or the pipe could not be made. It serves the pipe once it can take it,
-    /// so a Studio restarted before the old copy has gone still gets files.
+    /// so a Studio closed and opened again while the old copy is still
+    /// closing, or a second window opened beside it, gets files once the
+    /// other copy has gone.
     Alone(PipeServer),
+}
+
+/// Why [`forward_to_running`] could not hand the files over.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandoverFailed {
+    /// Every pipe instance stayed taken for `waited`: the running copy has
+    /// stopped serving (#2052).
+    TimedOut { waited: std::time::Duration },
+    /// The pipe could not be opened or written, with this error code (2: no
+    /// copy serves it).
+    Failed(u32),
 }
 
 /// The pipe, served by this copy once [`PipeServer::serve`] runs.
@@ -174,8 +197,8 @@ pub struct PipeServer {
 /// of several copies started together only one can get it, and the others
 /// find its instance already there, even before the winner's window exists
 /// (#2051). A copy that loses but cannot reach the winner (it was closing)
-/// tries once more to take the name, then opens its own window. Logs when
-/// this copy ends up [`Launch::Alone`] with files.
+/// tries once more to take the name, then opens its own window. Logs why the
+/// handover failed whenever it does.
 #[cfg(windows)]
 pub fn claim_or_forward(pipe: &str, paths: &[PathBuf]) -> Launch {
     let wide_name: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
@@ -186,24 +209,53 @@ pub fn claim_or_forward(pipe: &str, paths: &[PathBuf]) -> Launch {
     if paths.is_empty() {
         return Launch::Alone(PipeServer::not_taken(wide_name));
     }
-    if forward_to_running(pipe, paths) {
-        return Launch::Forwarded;
-    }
+    let failed = match forward_to_running(pipe, paths) {
+        Ok(()) => return Launch::Forwarded,
+        Err(failed) => failed,
+    };
     if let Ok(first) = make_pipe(&wide_name, PipeInstance::First) {
+        native::log_markdown(&messages::open_with::took_pipe_after_failed_handover(
+            handover_reason(failed),
+        ));
         return Launch::Serving(PipeServer::taken(wide_name, first));
     }
-    native::log_markdown(&messages::open_with::first_pipe_refused(refused));
+    native::log_markdown(&messages::open_with::first_pipe_refused(
+        handover_reason(failed),
+        refused,
+    ));
     Launch::Alone(PipeServer::not_taken(wide_name))
 }
 
-/// Hands `paths` to the copy of Studio serving `pipe`. False when none is
-/// running (or it couldn't be reached within [`FORWARD_TIMEOUT`]): this copy
+/// The log's words for why a handover failed.
+#[cfg(windows)]
+fn handover_reason(failed: HandoverFailed) -> String {
+    match failed {
+        HandoverFailed::TimedOut { waited } => {
+            messages::open_with::handover_timed_out(waited.as_secs_f64())
+        }
+        HandoverFailed::Failed(code) => messages::open_with::handover_error(code),
+    }
+}
+
+/// Hands `paths` to the copy of Studio serving `pipe`. An error when none is
+/// running, or it couldn't be reached within [`FORWARD_TIMEOUT`]: this copy
 /// then opens them itself.
 #[cfg(windows)]
-pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> bool {
+pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> Result<(), HandoverFailed> {
+    forward_within(pipe, paths, FORWARD_TIMEOUT)
+}
+
+/// [`forward_to_running`], giving up on a pipe that stays busy for `timeout`.
+#[cfg(windows)]
+fn forward_within(
+    pipe: &str,
+    paths: &[PathBuf],
+    timeout: std::time::Duration,
+) -> Result<(), HandoverFailed> {
     use std::io::Write;
     let wide_name: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
-    let deadline = std::time::Instant::now() + FORWARD_TIMEOUT;
+    let started = std::time::Instant::now();
+    let deadline = started + timeout;
     loop {
         match std::fs::OpenOptions::new().write(true).open(pipe) {
             Ok(mut client) => {
@@ -215,7 +267,7 @@ pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> bool {
                 return client
                     .write_all(request_text(paths).as_bytes())
                     .and_then(|()| client.flush())
-                    .is_ok();
+                    .map_err(|e| HandoverFailed::Failed(os_code(&e)));
             }
             // Every instance is taken (a burst of senders): wait until the
             // running copy offers the next one, however long the queue,
@@ -223,7 +275,9 @@ pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> bool {
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
                 let left = deadline.saturating_duration_since(std::time::Instant::now());
                 if left.is_zero() {
-                    return false;
+                    return Err(HandoverFailed::TimedOut {
+                        waited: started.elapsed(),
+                    });
                 }
                 let wait_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
                 // Safety: a NUL-terminated name; no other pointers.
@@ -235,9 +289,17 @@ pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> bool {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
             }
-            Err(_) => return false,
+            Err(e) => return Err(HandoverFailed::Failed(os_code(&e))),
         }
     }
+}
+
+/// The Windows error code behind `e`, or 0 when it has none.
+#[cfg(windows)]
+fn os_code(e: &std::io::Error) -> u32 {
+    e.raw_os_error()
+        .and_then(|code| u32::try_from(code).ok())
+        .unwrap_or(0)
 }
 
 #[cfg(windows)]
@@ -257,14 +319,30 @@ impl PipeServer {
     }
 
     /// Serves the pipe on a thread of its own, calling `on_files` with each
-    /// request's files.
+    /// request's files, and logs the handed-over files once per burst from
+    /// another thread ([`log_bursts`]).
     pub fn serve<F>(self, on_files: F)
     where
         F: Fn(Vec<PathBuf>) + Send + 'static,
     {
-        let _ = std::thread::Builder::new()
+        let (tally, requests) = std::sync::mpsc::channel();
+        // Without it the files still open; only their log line is lost.
+        if let Err(err) = std::thread::Builder::new()
+            .name("open-files-log".into())
+            .spawn(move || {
+                log_bursts(&requests, BURST_QUIET, |line| native::log_markdown(&line));
+            })
+        {
+            native::log_markdown(&messages::open_with::log_thread_failed(err));
+        }
+        // Without it this copy serves nothing for its whole life, and every
+        // later copy opens a window of its own: say so.
+        if let Err(err) = std::thread::Builder::new()
             .name("open-files-server".into())
-            .spawn(move || serve_loop(self, on_files));
+            .spawn(move || serve_loop(self, on_files, &tally))
+        {
+            native::log_markdown(&messages::open_with::server_thread_failed(err));
+        }
     }
 
     /// Serves the pipe into `pending`. Once `app` holds the app (its `setup`
@@ -358,16 +436,60 @@ fn wait_for_client(pipe: &std::os::windows::io::OwnedHandle) -> Result<(), u32> 
     }
 }
 
-/// Reads `pipe`'s client until it lets go, then closes the pipe.
+/// Reads `pipe`'s client until it lets go, then closes the pipe. `None` when
+/// the client is still connected at `deadline` (it connected and went
+/// silent): it is dropped, so it cannot hold up every later sender.
+///
+/// Reads only what has arrived (`PeekNamedPipe`), so the thread never sits
+/// in a read that only the client could end.
 #[cfg(windows)]
-fn read_request(pipe: std::os::windows::io::OwnedHandle) -> Vec<u8> {
+fn read_request(
+    pipe: std::os::windows::io::OwnedHandle,
+    deadline: std::time::Duration,
+) -> Option<Vec<u8>> {
     use std::io::Read;
+    use std::os::windows::io::AsRawHandle;
+    let give_up = std::time::Instant::now() + deadline;
+    let mut file = std::fs::File::from(pipe);
     let mut bytes = Vec::new();
-    // The client closes its end once it has written; that ends the read.
-    let _ = std::fs::File::from(pipe)
-        .take(MAX_REQUEST)
-        .read_to_end(&mut bytes);
-    bytes
+    loop {
+        let mut available: u32 = 0;
+        // Safety: a pipe handle `file` owns; only `available` is written.
+        let peeked = unsafe {
+            PeekNamedPipe(
+                file.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                std::ptr::null_mut(),
+            )
+        } != 0;
+        // A peek fails once the client has closed its end and all it wrote
+        // has been read (broken pipe), or when the pipe itself fails: either
+        // way nothing more will come, so the request is what was read.
+        let room = usize::try_from(MAX_REQUEST).unwrap_or(usize::MAX) - bytes.len();
+        if !peeked || room == 0 {
+            return Some(bytes);
+        }
+        if available > 0 {
+            let start = bytes.len();
+            let want = room.min(usize::try_from(available).unwrap_or(room));
+            bytes.resize(start + want, 0);
+            match file.read(&mut bytes[start..]) {
+                Ok(read) => bytes.truncate(start + read),
+                Err(_) => {
+                    bytes.truncate(start);
+                    return Some(bytes);
+                }
+            }
+            continue;
+        }
+        if std::time::Instant::now() >= give_up {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 /// The name's first instance, once the copy holding it has gone: tries every
@@ -382,15 +504,45 @@ fn take_when_free(wide_name: &[u16]) -> std::os::windows::io::OwnedHandle {
     }
 }
 
+/// Logs the files handed over, one line per burst: requests (each a count of
+/// files) that come less than `quiet` apart are one burst, logged once the
+/// pipe has been quiet that long. Ends when `requests` has no sender left.
 #[cfg(windows)]
-fn serve_loop<F: Fn(Vec<PathBuf>)>(server: PipeServer, on_files: F) {
+fn log_bursts(
+    requests: &std::sync::mpsc::Receiver<usize>,
+    quiet: std::time::Duration,
+    log: impl Fn(String),
+) {
+    while let Ok(first) = requests.recv() {
+        let (mut files, mut copies) = (first, 1);
+        while let Ok(more) = requests.recv_timeout(quiet) {
+            files += more;
+            copies += 1;
+        }
+        log(messages::open_with::files_handed_over(files, copies));
+    }
+}
+
+#[cfg(windows)]
+fn serve_loop<F: Fn(Vec<PathBuf>)>(
+    server: PipeServer,
+    on_files: F,
+    tally: &std::sync::mpsc::Sender<usize>,
+) {
     let PipeServer {
         wide_name: wide,
         first,
     } = server;
     let mut next = match first {
         Some(pipe) => pipe,
-        None => take_when_free(&wide),
+        None => {
+            let waiting = std::time::Instant::now();
+            let pipe = take_when_free(&wide);
+            native::log_markdown(&messages::open_with::took_pipe_once_free(
+                waiting.elapsed().as_secs(),
+            ));
+            pipe
+        }
     };
     let mut logged_failure = false;
     loop {
@@ -417,9 +569,17 @@ fn serve_loop<F: Fn(Vec<PathBuf>)>(server: PipeServer, on_files: F) {
             std::thread::sleep(std::time::Duration::from_millis(100));
             continue;
         }
-        let files = parse_request(&String::from_utf8_lossy(&read_request(current)));
+        let Some(request) = read_request(current, READ_DEADLINE) else {
+            native::log_markdown(&messages::open_with::silent_client_dropped(
+                READ_DEADLINE.as_secs(),
+            ));
+            continue;
+        };
+        let files = parse_request(&String::from_utf8_lossy(&request));
         if !files.is_empty() {
-            native::log_markdown(&messages::open_with::files_handed_over(files.len()));
+            // The log thread may be gone (it could not start): the files
+            // still open.
+            let _ = tally.send(files.len());
             on_files(files);
         }
     }
@@ -465,6 +625,14 @@ unsafe extern "system" {
     ) -> *mut std::ffi::c_void;
     fn ConnectNamedPipe(pipe: *mut std::ffi::c_void, overlapped: *mut std::ffi::c_void) -> i32;
     fn WaitNamedPipeW(name: *const u16, timeout_ms: u32) -> i32;
+    fn PeekNamedPipe(
+        pipe: *mut std::ffi::c_void,
+        buffer: *mut std::ffi::c_void,
+        buffer_size: u32,
+        bytes_read: *mut u32,
+        total_available: *mut u32,
+        bytes_left_this_message: *mut u32,
+    ) -> i32;
     fn GetLastError() -> u32;
 }
 
@@ -588,7 +756,7 @@ mod tests {
         let files = [PathBuf::from(r"D:\Movies\a.dodstudio")];
         let mut sent = false;
         for _ in 0..50 {
-            if forward_to_running(&pipe, &files) {
+            if forward_to_running(&pipe, &files).is_ok() {
                 sent = true;
                 break;
             }
@@ -600,10 +768,7 @@ mod tests {
             .expect("the server never passed the files on");
         assert_eq!(got, files);
         // Nothing serves this name: the copy opens its files itself.
-        assert!(!forward_to_running(
-            r"\\.\pipe\dodstudio-open-nobody-serves-this",
-            &files
-        ));
+        assert!(forward_to_running(r"\\.\pipe\dodstudio-open-nobody-serves-this", &files).is_err());
     }
 
     /// The real pipe, with a client that has written and gone before the
@@ -622,7 +787,10 @@ mod tests {
         client.write_all(b"open D:\\a.dem\n").unwrap();
         drop(client);
         assert_eq!(wait_for_client(&pipe), Ok(()));
-        assert_eq!(read_request(pipe), b"open D:\\a.dem\n");
+        assert_eq!(
+            read_request(pipe, READ_DEADLINE).as_deref(),
+            Some(&b"open D:\\a.dem\n"[..])
+        );
     }
 
     /// A wait that fails reports its error code instead of passing as a
@@ -727,13 +895,13 @@ mod tests {
             }
             let _ = tx.send(files);
         });
-        assert!(forward_to_running(&pipe, &[PathBuf::from(r"D:\first.dem")]));
+        assert!(forward_to_running(&pipe, &[PathBuf::from(r"D:\first.dem")]).is_ok());
         // One sender takes the instance kept ahead; the others find none.
         let senders: Vec<_> = (0..3)
             .map(|n| {
                 let pipe = pipe.clone();
                 std::thread::spawn(move || {
-                    forward_to_running(&pipe, &[PathBuf::from(format!(r"D:\later{n}.dem"))])
+                    forward_to_running(&pipe, &[PathBuf::from(format!(r"D:\later{n}.dem"))]).is_ok()
                 })
             })
             .collect();
@@ -766,7 +934,7 @@ mod tests {
                 let (pipe, start) = (pipe.clone(), Arc::clone(&start));
                 std::thread::spawn(move || {
                     start.wait();
-                    forward_to_running(&pipe, &[PathBuf::from(format!(r"D:\{n}.dem"))])
+                    forward_to_running(&pipe, &[PathBuf::from(format!(r"D:\{n}.dem"))]).is_ok()
                 })
             })
             .collect();
@@ -805,7 +973,7 @@ mod tests {
         let file = [PathBuf::from(r"D:\later.dem")];
         let mut sent = false;
         for _ in 0..50 {
-            if forward_to_running(&pipe, &file) {
+            if forward_to_running(&pipe, &file).is_ok() {
                 sent = true;
                 break;
             }
@@ -879,7 +1047,7 @@ mod tests {
         // The server thread needs a moment to make its first instance.
         let mut accepted = 0;
         for _ in 0..50 {
-            if forward_to_running(&pipe, &file) {
+            if forward_to_running(&pipe, &file).is_ok() {
                 accepted = 1;
                 break;
             }
@@ -887,7 +1055,7 @@ mod tests {
         }
         assert_eq!(accepted, 1, "the server never opened its pipe");
         for _ in 0..SENDS {
-            if forward_to_running(&pipe, &file) {
+            if forward_to_running(&pipe, &file).is_ok() {
                 accepted += 1;
             }
         }
@@ -896,5 +1064,168 @@ mod tests {
             rx.recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap_or_else(|_| panic!("request {n} of {accepted} never arrived"));
         }
+    }
+
+    /// A list a panicking thread left poisoned still keeps and hands out the
+    /// files pushed to it (#2079's review).
+    #[test]
+    fn a_poisoned_list_still_keeps_its_files() {
+        let pending = PendingOpenFiles::new(&[PathBuf::from(r"D:\a.dem")]);
+        let shared = pending.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = shared.0.write().unwrap();
+            panic!("poisons the list on purpose");
+        })
+        .join();
+        assert!(pending.0.is_poisoned());
+        pending.push(&[PathBuf::from(r"D:\b.dem")]);
+        assert_eq!(pending.take(), [r"D:\a.dem", r"D:\b.dem"]);
+    }
+
+    /// The name's first instance, held busy by a client of its own: the pipe
+    /// exists but has no instance free and no server making another.
+    #[cfg(windows)]
+    fn busy_pipe(name: &str) -> (std::os::windows::io::OwnedHandle, std::fs::File) {
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let holder = make_pipe(&wide, PipeInstance::First).unwrap();
+        let client = open_client(name);
+        (holder, client)
+    }
+
+    /// A client that connects and never writes is dropped after
+    /// [`READ_DEADLINE`], and the senders after it still reach `on_files`,
+    /// rather than one being lost and the next waiting out the timeout
+    /// (#2079's review).
+    #[cfg(windows)]
+    #[test]
+    fn a_silent_client_is_dropped_and_later_senders_get_through() {
+        use std::io::Write;
+        let pipe = pipe_name(
+            Path::new(&format!("silent-{}", std::process::id())),
+            "open-files-test",
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        serve(pipe.clone(), move |files| {
+            let _ = tx.send(files);
+        });
+        let mut silent = open_client(&pipe);
+        let started = std::time::Instant::now();
+        let senders: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|n| {
+                let pipe = pipe.clone();
+                let sender = std::thread::spawn(move || {
+                    forward_to_running(&pipe, &[PathBuf::from(format!(r"D:\{n}.dem"))])
+                });
+                // In order: the first takes the instance kept ahead, the
+                // second finds every instance taken.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                sender
+            })
+            .collect();
+        let mut got: Vec<PathBuf> = (0..2)
+            .flat_map(|_| {
+                let left = std::time::Duration::from_secs(3).saturating_sub(started.elapsed());
+                rx.recv_timeout(left)
+                    .expect("a sender's file never arrived within 3 s")
+            })
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [PathBuf::from(r"D:\a.dem"), PathBuf::from(r"D:\b.dem")]
+        );
+        for sender in senders {
+            assert_eq!(sender.join().unwrap(), Ok(()));
+        }
+        // The server let the silent client go: its write finds the pipe closed.
+        assert!(silent.write_all(b"open D:\\late.dem\n").is_err());
+    }
+
+    /// A handover that fails says why: a pipe that stays busy times out after
+    /// the wait it was given, and a pipe nobody serves fails at once with
+    /// error 2 (#2079's review).
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_handover_says_whether_it_timed_out_or_failed() {
+        let pipe = pipe_name(
+            Path::new(&format!("busy-{}", std::process::id())),
+            "open-files-test",
+        );
+        let _busy = busy_pipe(&pipe);
+        let files = [PathBuf::from(r"D:\a.dem")];
+        let wait = std::time::Duration::from_millis(200);
+        match forward_within(&pipe, &files, wait) {
+            Err(HandoverFailed::TimedOut { waited }) => {
+                assert!(waited >= wait, "gave up after {waited:?}");
+                assert!(waited < std::time::Duration::from_secs(2), "{waited:?}");
+            }
+            other => panic!("a busy pipe gave {other:?}"),
+        }
+        assert_eq!(
+            forward_within(r"\\.\pipe\dodstudio-open-nobody-serves-this", &files, wait),
+            Err(HandoverFailed::Failed(2))
+        );
+    }
+
+    /// A copy whose handover fails because the copy holding the pipe closed
+    /// mid-handover takes the pipe itself, rather than opening a window that
+    /// later files never reach (#2079's review).
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_whose_holder_closes_during_the_handover_takes_the_pipe() {
+        let pipe = pipe_name(
+            Path::new(&format!("closing-{}", std::process::id())),
+            "open-files-test",
+        );
+        let holder = busy_pipe(&pipe);
+        let started = std::time::Instant::now();
+        let copy = {
+            let pipe = pipe.clone();
+            std::thread::spawn(move || {
+                match claim_or_forward(&pipe, &[PathBuf::from(r"D:\a.dem")]) {
+                    Launch::Serving(_) => "serving",
+                    Launch::Forwarded => "forwarded",
+                    Launch::Alone(_) => "alone",
+                }
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(holder);
+        assert_eq!(copy.join().unwrap(), "serving");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Requests that come close together are logged as one line with their
+    /// counts once the pipe goes quiet, not one line each (#2079's review).
+    #[cfg(windows)]
+    #[test]
+    fn handed_over_files_are_logged_once_per_burst() {
+        let (tally, requests) = std::sync::mpsc::channel();
+        let (line_tx, lines) = std::sync::mpsc::channel();
+        let logger = std::thread::spawn(move || {
+            log_bursts(&requests, std::time::Duration::from_millis(150), |line| {
+                let _ = line_tx.send(line);
+            });
+        });
+        for files in [1, 1, 2] {
+            tally.send(files).unwrap();
+        }
+        let wait = std::time::Duration::from_secs(2);
+        assert_eq!(
+            lines.recv_timeout(wait).unwrap(),
+            messages::open_with::files_handed_over(4, 3)
+        );
+        tally.send(1).unwrap();
+        drop(tally);
+        logger.join().unwrap();
+        assert_eq!(
+            lines.try_iter().collect::<Vec<_>>(),
+            [messages::open_with::files_handed_over(1, 1)]
+        );
     }
 }
