@@ -13,7 +13,8 @@
 #
 # Two cases get the `on-dev` label instead of a close, for a human to judge:
 #
-#  1. `[R&D]` issues. A probe PR routinely says "close #NN" while the
+#  1. `[R&D]` issues (a title prefix, not an issue type: a user-owned repo cannot
+#     add a custom "R&D" type, #2087). A probe PR routinely says "close #NN" while the
 #     question it probes stays open (#221 / #206).
 #  2. Issue numbers found only as "(#NN)" in a commit subject, with no native
 #     link. That is this repo's commit convention, but it marks partial work
