@@ -10,9 +10,11 @@
 //! texture coordinates `(rect +- 0.5) / frame size`), and Valve's 256x256
 //! `weapons<N>` sheets are packed too tight for that: 27 of the 35 modelled
 //! icons can't grow to 26 rows without reading the icon below. So
-//! `killfeed_icons.py --even` draws every icon into a box of its own in
-//! `sprites/dodstudio_killfeed.spr` and writes a rect table beside it
-//! (`dodstudio_killfeed.txt`, `name frame x y w h`). This module loads both,
+//! `killfeed_icons.py --even` draws every icon into a box of its own in an
+//! atlas of each HD style's own, `sprites/dodstudio_killfeed_<style>.spr`,
+//! and writes a rect table beside it (`dodstudio_killfeed_<style>.txt`,
+//! `name frame x y w h`). This module loads the pair [`sprite_names`] finds
+//! first for the style in force,
 //! gives each `hud.txt` sprite index its box by name (`gHUD.m_rgszSpriteNames`,
 //! [`super::scale::sprite_names`]), and `scale`'s icon draw then draws that
 //! box of the atlas where the game drew its own rect (`hud_sprites::
@@ -32,8 +34,25 @@
 //!   no atlas built for the style, nothing of it shows;
 //! - the atlas loaded since the HUD last loaded its sheets (a level load can
 //!   hand the same handle to another sprite);
-//! - the same files the engine was first handed this session: it keeps that
-//!   upload until it exits, so a rebuilt atlas needs a restart.
+//! - the same files the engine was first handed this session under that
+//!   sprite's name: it keeps that upload until it exits, so a rebuilt atlas
+//!   needs a restart.
+//!
+//! ## Which atlas (#2086)
+//!
+//! In [`sprite_names`]' order, the first whose sprite is on disk:
+//! `dodstudio_killfeed_overrides` (a style's atlas frozen with
+//! `killfeed_icons.py --to-overrides`: `overrides` wins over every style, as
+//! for every HD type), then the style's own `dodstudio_killfeed_<style>`, then
+//! `dodstudio_killfeed`, the one atlas shared by every style that builds
+//! before #2086 wrote. One sprite for every style went out of step with each
+//! other style's frames whenever a build changed the boxes, and since the
+//! engine keeps a sprite's first upload per name, a style switched to in a
+//! session kept the first style's frames. With a sprite per style, a
+//! `ds_hd_style` change loads that style's own sprite (followed through
+//! `texture_hires::style_generation`), whose frames go up with that style's
+//! HD files; the shared or overrides sprite, once uploaded, stays as it went
+//! up.
 //!
 //! It is followed every frame from `deathmsg::poll`, on the engine's thread:
 //! `ds_hd_enabled 0` gives the game's layout from the next frame. The files
@@ -60,14 +79,21 @@
 
 use std::sync::RwLock;
 use std::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering,
+    AtomicBool, AtomicI32, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering,
 };
 
 use super::scale::WRect;
 use crate::hud_sprite_edges::{ATLAS_MAX_FRAMES, ATLAS_NAME};
 
-/// The sprite as the engine is asked for it.
-const SPRITE_PATH: &str = "sprites/dodstudio_killfeed.spr";
+/// The overrides atlas's style part: `dodstudio_hd\<type>\overrides` wins
+/// over every style (`texture_hires`), and so does this atlas.
+const OVERRIDES: &str = "overrides";
+/// The longest style name with an atlas of its own: the engine names the
+/// sprite's frames `"<path>_<n>"` in a 64-byte buffer, so
+/// `sprites/dodstudio_killfeed_<style>.spr_31` must stay under 64
+/// characters (`killfeed_icons.py`'s `OWN_STYLE_MAX`). A longer style uses
+/// the shared atlas.
+pub(super) const OWN_STYLE_MAX: usize = 64 - 1 - "sprites/_.spr_".len() - ATLAS_NAME.len() - 2;
 /// The table's header word and the one version this reads.
 const TABLE_VERSION: u32 = 1;
 /// `MAX_SPRITE_NAME_LENGTH`: each `m_rgszSpriteNames` entry is this many
@@ -287,6 +313,33 @@ pub(super) fn check_fit(table: &Table, sprite: &SpriteInfo) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// The atlases `layout even` may draw for style `style`, most wanted
+/// first: the overrides one, the style's own (a style name the engine can't
+/// name a sprite after has none), then the shared one (#2086).
+pub(super) fn sprite_names(style: &str) -> Vec<String> {
+    let mut names = vec![format!("{ATLAS_NAME}_{OVERRIDES}")];
+    let own = !style.is_empty()
+        && style.len() <= OWN_STYLE_MAX
+        && !style.eq_ignore_ascii_case(OVERRIDES)
+        && style
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    if own {
+        names.push(format!("{ATLAS_NAME}_{style}"));
+    }
+    names.push(ATLAS_NAME.to_string());
+    names
+}
+
+/// The [`files_key`] the engine was first handed for sprite `name` this
+/// session, from [`UPLOADED`]'s list; 0 for none yet.
+pub(super) fn first_key(uploaded: &[(String, u64)], name: &str) -> u64 {
+    uploaded
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map_or(0, |(_, k)| *k)
 }
 
 /// What a load read, as [`UPLOADED`] keeps it: FNV-1a 64 over the sprite's
@@ -519,11 +572,24 @@ static TABLE: RwLock<Option<Table>> = RwLock::new(None);
 static TABLE_LOADS: AtomicU32 = AtomicU32::new(0);
 /// What went wrong at the last load, for `status`.
 static LOAD_ERROR: RwLock<String> = RwLock::new(String::new());
-/// [`files_key`] of the sprite and table the engine was first handed this
-/// session; 0 before. The engine keeps a sprite's first upload, HD frames
-/// included, until it exits, so files rebuilt since would lay the old
-/// pixels out by the new boxes: a load that finds other files is refused.
-static UPLOADED: AtomicU64 = AtomicU64::new(0);
+/// Per sprite name, [`files_key`] of the sprite and table the engine was
+/// first handed this session. The engine keeps a sprite's first upload, HD
+/// frames included, until it exits, so files rebuilt since would lay the
+/// old pixels out by the new boxes: a load that finds other files is
+/// refused. Read and written at a load only.
+static UPLOADED: RwLock<Vec<(String, u64)>> = RwLock::new(Vec::new());
+/// The loaded atlas's path as the engine was given it, a leaked `String`
+/// (null before the first load: the shared atlas's). Read per icon drawn.
+static SPRITE: AtomicPtr<String> = AtomicPtr::new(std::ptr::null_mut());
+/// The paths leaked for [`SPRITE`], so a path loaded again reuses its own.
+static SPRITE_PATHS: RwLock<Vec<&'static String>> = RwLock::new(Vec::new());
+/// The loaded atlas's [`crate::hud_sprite_edges::atlas_key`], for
+/// [`waiting`]'s HD check.
+static LOADED_KEY: AtomicU32 = AtomicU32::new(0);
+/// `texture_hires::style_generation` when the style was last checked
+/// (`u32::MAX`: never), and the style the atlas was last loaded for.
+static STYLE_SEEN: AtomicU32 = AtomicU32::new(u32::MAX);
+static LOADED_FOR: RwLock<String> = RwLock::new(String::new());
 
 /// Whether the even layout draws this frame.
 pub(super) fn ready() -> bool {
@@ -624,9 +690,32 @@ pub(super) fn handle() -> i32 {
     HANDLE.load(Ordering::Relaxed)
 }
 
-/// The sprite's path as the engine is given it, for `ds_map_hide_asset`.
+/// The loaded atlas's path as the engine is given it, for the draw and
+/// `ds_map_hide_asset`.
 pub(super) fn sprite_path() -> &'static str {
-    SPRITE_PATH
+    let p = SPRITE.load(Ordering::Acquire);
+    if p.is_null() {
+        return "sprites/dodstudio_killfeed.spr";
+    }
+    // Safety: a leaked `String`, never freed or changed.
+    unsafe { (*p).as_str() }
+}
+
+/// [`SPRITE`] set to `path`, leaking it once per distinct path.
+#[cfg(target_arch = "x86")]
+fn set_sprite_path(path: &str) {
+    let found = SPRITE_PATHS
+        .read()
+        .ok()
+        .and_then(|v| v.iter().find(|p| p.as_str() == path).copied());
+    let leaked: &'static String = found.unwrap_or_else(|| {
+        let p: &'static String = Box::leak(Box::new(path.to_string()));
+        if let Ok(mut v) = SPRITE_PATHS.write() {
+            v.push(p);
+        }
+        p
+    });
+    SPRITE.store(leaked as *const String as *mut String, Ordering::Release);
 }
 
 /// What `status` says about the layout.
@@ -636,8 +725,9 @@ pub(super) fn describe() -> String {
     }
     if ready() {
         return format!(
-            "layout = even ({} icons from {SPRITE_PATH})",
-            MATCHED.load(Ordering::Relaxed)
+            "layout = even ({} icons from {})",
+            MATCHED.load(Ordering::Relaxed),
+            sprite_path()
         );
     }
     format!(
@@ -654,8 +744,13 @@ fn why_waiting() -> String {
             .map(|e| e.clone())
             .unwrap_or_else(|_| "the atlas didn't load".to_string()),
         Wait::HdOff => "HD is off (ds_hd_enabled 0)".to_string(),
-        Wait::NoHd => "the atlas went up without its HD files: none for this ds_hd_style in dodstudio_hd\\sprites (run killfeed_icons.py --even), or HD was off when it first loaded (restart the game)".to_string(),
-        Wait::NoNames => "no kill-feed icon of the game's hud.txt is in the atlas's table".to_string(),
+        Wait::NoHd => format!(
+            "the atlas ({}) went up without its HD files: none for this ds_hd_style in dodstudio_hd\\sprites (run killfeed_icons.py --even), or HD was off when it first loaded (restart the game)",
+            sprite_path()
+        ),
+        Wait::NoNames => {
+            "no kill-feed icon of the game's hud.txt is in the atlas's table".to_string()
+        }
         Wait::NoHooks => "the kill feed's icon draw isn't hooked".to_string(),
     }
 }
@@ -718,7 +813,7 @@ pub(super) fn poll() {
     #[cfg(target_arch = "x86")]
     {
         let generation = crate::hud_sprites::hud_generation();
-        if LOADED_IN.load(Ordering::Relaxed) != generation {
+        if LOADED_IN.load(Ordering::Relaxed) != generation || style_changed() {
             LOADED_IN.store(generation, Ordering::Relaxed);
             load();
         }
@@ -738,7 +833,10 @@ fn waiting() -> Wait {
     if !crate::texture_hires::enabled() {
         return Wait::HdOff;
     }
-    if !crate::hud_sprite_edges::atlas_all_soft(FRAMES.load(Ordering::Relaxed)) {
+    if !crate::hud_sprite_edges::atlas_all_soft(
+        LOADED_KEY.load(Ordering::Relaxed),
+        FRAMES.load(Ordering::Relaxed),
+    ) {
         return Wait::NoHd;
     }
     if !crate::hud_sprites::installed() || !super::scale::installed() {
@@ -755,12 +853,27 @@ fn report(message: &str) {
     unsafe { crate::debug::report(&format!("deathmsg layout: {message}")) };
 }
 
-/// Where the engine finds the sprite: the `-addons` folder first when the
-/// game runs with it, then the game folder. The table is read from beside
-/// the sprite the engine loads.
+/// Whether the style in force changed since the atlas was loaded for it: a
+/// generation read per frame, the style itself only when that moved.
 #[cfg(target_arch = "x86")]
-fn locate() -> Result<std::path::PathBuf, String> {
-    let file = format!("{ATLAS_NAME}.spr");
+fn style_changed() -> bool {
+    let generation = crate::texture_hires::style_generation();
+    if STYLE_SEEN.swap(generation, Ordering::Relaxed) == generation {
+        return false;
+    }
+    let style = crate::texture_hires::style_in_force();
+    LOADED_FOR
+        .read()
+        .is_ok_and(|s| !s.is_empty() && *s != style)
+}
+
+/// Where the engine finds the atlas for `style`: the first of
+/// [`sprite_names`] on disk, each looked for in the `-addons` folder first
+/// when the game runs with it, then the game folder. The table is read from
+/// beside the sprite the engine loads. (the sprite's file, its name)
+#[cfg(target_arch = "x86")]
+fn locate(style: &str) -> Result<(std::path::PathBuf, String), String> {
+    let names = sprite_names(style);
     let mut dirs = Vec::new();
     if crate::texture_hires::addons_on() {
         dirs.push(
@@ -770,12 +883,19 @@ fn locate() -> Result<std::path::PathBuf, String> {
         );
     }
     dirs.push(crate::game_folder::mod_dir().join("sprites"));
-    dirs.iter()
-        .map(|d| d.join(&file))
-        .find(|p| p.is_file())
+    names
+        .iter()
+        .flat_map(|n| dirs.iter().map(move |d| (d.join(format!("{n}.spr")), n)))
+        .find(|(p, _)| p.is_file())
+        .map(|(p, n)| (p, n.clone()))
         .ok_or_else(|| {
             format!(
-                "no sprites\\{file} in {} (build it with killfeed_icons.py --even)",
+                "no kill-feed atlas for the {style} HD style (sprites\\{}) in {} (build it with killfeed_icons.py --even)",
+                names
+                    .iter()
+                    .map(|n| format!("{n}.spr"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 dirs.iter()
                     .map(|d| d.display().to_string())
                     .collect::<Vec<_>>()
@@ -804,11 +924,16 @@ fn read_capped(path: &std::path::Path, max: u64) -> Result<Vec<u8>, String> {
 #[cfg(target_arch = "x86")]
 fn load() {
     HANDLE.store(0, Ordering::Relaxed);
-    let result = (|| -> Result<(i32, Table, u32), String> {
+    let result = (|| -> Result<(i32, Table, u32, String), String> {
         if !crate::hud_sprites::installed() {
             return Err("the HUD's sprite hooks aren't in".to_string());
         }
-        let spr = locate()?;
+        let style = crate::texture_hires::style_in_force();
+        if let Ok(mut s) = LOADED_FOR.write() {
+            *s = style.clone();
+        }
+        let (spr, name) = locate(&style)?;
+        let path = format!("sprites/{name}.spr");
         let txt = spr.with_extension("txt");
         let spr_bytes = read_capped(&spr, MAX_SPRITE_BYTES)?;
         let sprite = parse_sprite(&spr_bytes).map_err(|why| format!("{}: {why}", spr.display()))?;
@@ -818,20 +943,26 @@ fn load() {
         let table = parse_table(text).map_err(|why| format!("{}: {why}", txt.display()))?;
         check_fit(&table, &sprite).map_err(|why| format!("{}: {why}", txt.display()))?;
         let key = files_key(&spr_bytes, &bytes);
-        check_unchanged(UPLOADED.load(Ordering::Relaxed), key)?;
-        let handle = crate::hud_sprites::load_sprite(SPRITE_PATH);
+        let first = UPLOADED.read().map_or(0, |u| first_key(&u, &name));
+        check_unchanged(first, key)?;
+        let handle = crate::hud_sprites::load_sprite(&path);
         if handle == 0 {
-            return Err(format!("the engine did not load {SPRITE_PATH}"));
+            return Err(format!("the engine did not load {path}"));
         }
-        if UPLOADED.load(Ordering::Relaxed) == 0 {
-            UPLOADED.store(key, Ordering::Relaxed);
+        if first == 0
+            && let Ok(mut u) = UPLOADED.write()
+        {
+            u.push((name.clone(), key));
         }
-        Ok((handle, table, sprite.frames.len() as u32))
+        set_sprite_path(&path);
+        LOADED_KEY.store(crate::hud_sprite_edges::atlas_key(&name), Ordering::Relaxed);
+        Ok((handle, table, sprite.frames.len() as u32, style))
     })();
     match result {
-        Ok((handle, table, frames)) => {
+        Ok((handle, table, frames, style)) => {
             report(&format!(
-                "{SPRITE_PATH} loaded as handle {handle}: {} box(es) in {frames} frame(s)",
+                "{} loaded as handle {handle} for the {style} HD style: {} box(es) in {frames} frame(s)",
+                sprite_path(),
                 table.boxes.len()
             ));
             if let Ok(mut t) = TABLE.write() {

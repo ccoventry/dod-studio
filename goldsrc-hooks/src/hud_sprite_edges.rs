@@ -114,38 +114,97 @@ pub fn mark_soft(sheet: u32) {
     }
 }
 
-/// `sprites/<ATLAS_NAME>.spr`: the kill feed's even-layout atlas, written by
-/// `killfeed_icons.py --even` (#1022, `deathmsg::even`). Its frames go up
-/// with soft edges as the `weapons<N>` sheets do, and draw blended.
+/// `sprites/<ATLAS_NAME>_<style>.spr`: the kill feed's even-layout atlas of
+/// one HD style, written by `killfeed_icons.py --even` (#1022, #2086,
+/// `deathmsg::even`); `sprites/<ATLAS_NAME>.spr` is the one shared by every
+/// style that builds before #2086 wrote. Their frames go up with soft edges
+/// as the `weapons<N>` sheets do, and draw blended.
 pub const ATLAS_NAME: &str = "dodstudio_killfeed";
 
-/// The most frames the atlas may have: one bit each in [`ATLAS_SOFT`].
+/// The most frames an atlas may have: one bit each in its [`ATLAS_SOFT`] slot.
 pub const ATLAS_MAX_FRAMES: u32 = 32;
 
-/// Bit N set: frame N of the atlas went up with its HD file (soft edges)
-/// this session. The engine keeps an uploaded sprite until the process
-/// exits, so a frame that went up stock stays stock.
-static ATLAS_SOFT: AtomicU32 = AtomicU32::new(0);
+/// How many atlases' frames are followed in a session: the shared one, the
+/// overrides one and one per style switched to. Past that a new atlas
+/// never counts as HD and the game's layout shows.
+const ATLAS_SLOTS: usize = 16;
 
-/// The atlas frame a `texture_hires` sprite frame name (`dodstudio_killfeed_1`)
-/// is, for frames below [`ATLAS_MAX_FRAMES`].
-pub fn atlas_frame_of(name: &str) -> Option<u32> {
-    let rest = strip_prefix_ignore_case(name, ATLAS_NAME)?.strip_prefix('_')?;
-    if rest.is_empty() || rest.len() > 2 || !rest.bytes().all(|b| b.is_ascii_digit()) {
+/// Per atlas (its key, [`atlas_key`]; 0 is a free slot), bit N set: frame
+/// N went up with its HD file (soft edges) this session. The engine keeps
+/// an uploaded sprite until the process exits, so a frame that went up
+/// stock stays stock. Atomics, as [`atlas_all_soft`] runs every frame.
+static ATLAS_KEYS: [AtomicU32; ATLAS_SLOTS] = [const { AtomicU32::new(0) }; ATLAS_SLOTS];
+static ATLAS_SOFT: [AtomicU32; ATLAS_SLOTS] = [const { AtomicU32::new(0) }; ATLAS_SLOTS];
+
+/// An atlas's key: FNV-1a of its sprite name (`dodstudio_killfeed_plain`),
+/// lowercased, never 0.
+pub fn atlas_key(sprite: &str) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for b in sprite.bytes() {
+        hash ^= b.to_ascii_lowercase() as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash | 1
+}
+
+/// The atlas and frame a `texture_hires` sprite frame name is: the sprite's
+/// name and the frame number after its last `_` (`dodstudio_killfeed_1`,
+/// `dodstudio_killfeed_ultrasharp_1`), for frames below
+/// [`ATLAS_MAX_FRAMES`]. The style part is a style name's characters.
+pub fn atlas_frame_of(name: &str) -> Option<(&str, u32)> {
+    strip_prefix_ignore_case(name, ATLAS_NAME)?.strip_prefix('_')?;
+    let (sprite, frame) = name.rsplit_once('_')?;
+    if frame.is_empty() || frame.len() > 2 || !frame.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    rest.parse().ok().filter(|n| *n < ATLAS_MAX_FRAMES)
+    let style = &sprite[ATLAS_NAME.len()..];
+    if !(style.is_empty()
+        || style.len() > 1
+            && style.starts_with('_')
+            && style[1..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+    {
+        return None;
+    }
+    frame
+        .parse()
+        .ok()
+        .filter(|n| *n < ATLAS_MAX_FRAMES)
+        .map(|n| (sprite, n))
 }
 
-/// Notes that atlas frame `frame` went up with its HD file.
-pub fn mark_atlas_soft(frame: u32) {
-    if frame < ATLAS_MAX_FRAMES {
-        ATLAS_SOFT.fetch_or(1 << frame, Ordering::Relaxed);
+/// The slot of atlas `key`, claiming a free one when `claim`.
+fn atlas_slot(key: u32, claim: bool) -> Option<usize> {
+    for (i, slot) in ATLAS_KEYS.iter().enumerate() {
+        match slot.load(Ordering::Acquire) {
+            k if k == key => return Some(i),
+            0 if claim => {
+                match slot.compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => return Some(i),
+                    Err(k) if k == key => return Some(i),
+                    Err(_) => {}
+                }
+            }
+            0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Notes that frame `frame` of atlas `sprite` went up with its HD file.
+pub fn mark_atlas_soft(sprite: &str, frame: u32) {
+    if frame < ATLAS_MAX_FRAMES
+        && let Some(i) = atlas_slot(atlas_key(sprite), true)
+    {
+        ATLAS_SOFT[i].fetch_or(1 << frame, Ordering::Relaxed);
     }
 }
 
-/// Whether frames `0..frames` of the atlas all went up with their HD files.
-pub fn atlas_all_soft(frames: u32) -> bool {
+/// Whether frames `0..frames` of the atlas whose key is `key` all went up
+/// with their HD files.
+pub fn atlas_all_soft(key: u32, frames: u32) -> bool {
     if frames == 0 || frames > ATLAS_MAX_FRAMES {
         return false;
     }
@@ -154,7 +213,7 @@ pub fn atlas_all_soft(frames: u32) -> bool {
     } else {
         (1u32 << frames) - 1
     };
-    ATLAS_SOFT.load(Ordering::Relaxed) & want == want
+    atlas_slot(key, false).is_some_and(|i| ATLAS_SOFT[i].load(Ordering::Relaxed) & want == want)
 }
 
 /// The sheet number of the sheet at `path` when it went up with soft edges,
@@ -481,9 +540,31 @@ mod tests {
 
     #[test]
     fn the_atlas_frames_are_known_by_name() {
-        assert_eq!(atlas_frame_of("dodstudio_killfeed_0"), Some(0));
-        assert_eq!(atlas_frame_of("DODSTUDIO_KILLFEED_1"), Some(1));
-        assert_eq!(atlas_frame_of("dodstudio_killfeed_31"), Some(31));
+        assert_eq!(
+            atlas_frame_of("dodstudio_killfeed_0"),
+            Some(("dodstudio_killfeed", 0))
+        );
+        assert_eq!(
+            atlas_frame_of("DODSTUDIO_KILLFEED_1"),
+            Some(("DODSTUDIO_KILLFEED", 1))
+        );
+        assert_eq!(
+            atlas_frame_of("dodstudio_killfeed_31"),
+            Some(("dodstudio_killfeed", 31))
+        );
+        // A style's own atlas (#2086), style names with `_` and `-` too.
+        assert_eq!(
+            atlas_frame_of("dodstudio_killfeed_ultrasharp_1"),
+            Some(("dodstudio_killfeed_ultrasharp", 1))
+        );
+        assert_eq!(
+            atlas_frame_of("dodstudio_killfeed_my_style-2_0"),
+            Some(("dodstudio_killfeed_my_style-2", 0))
+        );
+        assert_eq!(
+            atlas_frame_of("dodstudio_killfeed_overrides_0"),
+            Some(("dodstudio_killfeed_overrides", 0))
+        );
         for name in [
             "dodstudio_killfeed_32",
             "dodstudio_killfeed_",
@@ -491,6 +572,9 @@ mod tests {
             "dodstudio_killfeed_x",
             "dodstudio_killfeed_100",
             "dodstudio_killfeedx_0",
+            "dodstudio_killfeed__0",
+            "dodstudio_killfeed_a.b_0",
+            "dodstudio_killfeed_plain_32",
             "weapons2_0",
         ] {
             assert_eq!(atlas_frame_of(name), None, "{name}");
@@ -502,15 +586,31 @@ mod tests {
 
     #[test]
     fn the_atlas_counts_as_soft_only_with_every_frame() {
-        assert!(!atlas_all_soft(0));
-        assert!(!atlas_all_soft(33));
-        mark_atlas_soft(0);
-        mark_atlas_soft(40);
-        assert!(atlas_all_soft(1));
+        let key = atlas_key("dodstudio_killfeed_test_a");
+        assert!(!atlas_all_soft(key, 0));
+        assert!(!atlas_all_soft(key, 33));
+        assert!(!atlas_all_soft(key, 1), "nothing of it went up yet");
+        mark_atlas_soft("dodstudio_killfeed_test_a", 0);
+        mark_atlas_soft("dodstudio_killfeed_test_a", 40);
+        assert!(atlas_all_soft(key, 1));
         // Frame 1 never went up with its HD file, so a two-frame atlas isn't.
-        assert!(!atlas_all_soft(2));
-        mark_atlas_soft(1);
-        assert!(atlas_all_soft(2));
+        assert!(!atlas_all_soft(key, 2));
+        mark_atlas_soft("DODSTUDIO_KILLFEED_TEST_A", 1);
+        assert!(atlas_all_soft(key, 2), "the name's case doesn't matter");
+    }
+
+    #[test]
+    fn each_atlas_counts_its_own_frames() {
+        // A style switched to in a session (#2086): the first style's
+        // frames going up says nothing about the second's.
+        mark_atlas_soft("dodstudio_killfeed_test_b", 0);
+        mark_atlas_soft("dodstudio_killfeed_test_b", 1);
+        assert!(atlas_all_soft(atlas_key("dodstudio_killfeed_test_b"), 2));
+        assert!(!atlas_all_soft(atlas_key("dodstudio_killfeed_test_c"), 1));
+        mark_atlas_soft("dodstudio_killfeed_test_c", 0);
+        assert!(atlas_all_soft(atlas_key("dodstudio_killfeed_test_c"), 1));
+        assert!(!atlas_all_soft(atlas_key("dodstudio_killfeed_test_c"), 2));
+        assert_ne!(atlas_key("dodstudio_killfeed"), 0);
     }
 
     #[test]

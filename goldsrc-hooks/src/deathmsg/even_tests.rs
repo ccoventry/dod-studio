@@ -265,6 +265,75 @@ fn an_atlas_rebuilt_after_the_engine_uploaded_it_is_refused() {
 }
 
 #[test]
+fn overrides_then_the_style_s_own_atlas_then_the_shared_one() {
+    // #2086: each style its own atlas; overrides wins over every style, as
+    // for every HD type; the shared atlas older builds wrote stays last.
+    assert_eq!(
+        sprite_names("ultrasharp"),
+        [
+            "dodstudio_killfeed_overrides",
+            "dodstudio_killfeed_ultrasharp",
+            "dodstudio_killfeed"
+        ]
+    );
+    assert_eq!(
+        sprite_names("my_style-2"),
+        [
+            "dodstudio_killfeed_overrides",
+            "dodstudio_killfeed_my_style-2",
+            "dodstudio_killfeed"
+        ]
+    );
+    // No own atlas for `overrides` itself, a name too long for the engine's
+    // frame names, or anything that isn't a style name.
+    let longest = "a".repeat(OWN_STYLE_MAX);
+    assert_eq!(sprite_names(&longest).len(), 3);
+    for style in [
+        "overrides",
+        "".to_string().as_str(),
+        &"a".repeat(OWN_STYLE_MAX + 1),
+        "Ultra",
+        "../x",
+    ] {
+        assert_eq!(
+            sprite_names(style),
+            ["dodstudio_killfeed_overrides", "dodstudio_killfeed"],
+            "{style}"
+        );
+    }
+}
+
+#[test]
+fn the_longest_own_atlas_s_frame_names_fit_the_engine_s_buffer() {
+    // `Mod_LoadSpriteFrame` names frame n `"<path>_<n>"` in 64 bytes; the
+    // tool refuses longer styles at the same length (OWN_STYLE_MAX = 29).
+    assert_eq!(OWN_STYLE_MAX, 29);
+    let path = format!(
+        "sprites/{}.spr_31",
+        sprite_names(&"a".repeat(OWN_STYLE_MAX))[1]
+    );
+    assert_eq!(path.len(), 63);
+}
+
+#[test]
+fn each_atlas_name_keeps_its_own_first_upload() {
+    let uploaded = vec![
+        ("dodstudio_killfeed_plain".to_string(), 7),
+        ("dodstudio_killfeed".to_string(), 9),
+    ];
+    assert_eq!(first_key(&uploaded, "dodstudio_killfeed_plain"), 7);
+    assert_eq!(first_key(&uploaded, "DODSTUDIO_KILLFEED"), 9);
+    // A style switched to in the session: nothing of it uploaded yet, so
+    // its files load whatever the other styles' were.
+    assert_eq!(first_key(&uploaded, "dodstudio_killfeed_ultrasharp"), 0);
+    assert_eq!(
+        check_unchanged(first_key(&uploaded, "dodstudio_killfeed_ultrasharp"), 5),
+        Ok(())
+    );
+    assert!(check_unchanged(first_key(&uploaded, "dodstudio_killfeed_plain"), 5).is_err());
+}
+
+#[test]
 fn a_24_byte_name_has_no_terminator() {
     let full = [b'd'; SPRITE_NAME_LEN];
     assert_eq!(entry_name(&full).len(), SPRITE_NAME_LEN);

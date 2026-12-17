@@ -558,6 +558,19 @@ static ACTIVE_STYLE: RwLock<String> = RwLock::new(String::new());
 /// Hash of the style cvar's text as last seen by [`poll_hd`], so a frame
 /// where it hasn't changed costs a hash and nothing else.
 static STYLE_SEEN: AtomicU32 = AtomicU32::new(0);
+/// Moves each time the style cvar's text changes, so what loads files of
+/// the style can check whether [`style_in_force`] changed (`deathmsg::even`
+/// loads the new style's kill-feed atlas, #2086).
+static STYLE_GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// A number that moves each time the style cvar's text changes.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill-feed atlas follows it")
+)]
+pub(crate) fn style_generation() -> u32 {
+    STYLE_GENERATION.load(Ordering::Relaxed)
+}
 
 /// `ds_hd_enabled`: HD replacements on (1) or off (0). Same timing as the
 /// style: a change applies to what loads next.
@@ -749,6 +762,9 @@ pub fn poll_hd() {
         let hash = fnv1a32(&[bytes]);
         if STYLE_SEEN.swap(hash, Ordering::AcqRel) != hash {
             let chosen = chosen_style();
+            // Also before any HD file loaded: what follows the style
+            // compares the name it loaded for.
+            STYLE_GENERATION.fetch_add(1, Ordering::Relaxed);
             let changed = ACTIVE_STYLE.write().ok().is_some_and(|mut s| {
                 let was = std::mem::replace(&mut *s, chosen.clone());
                 !was.is_empty() && was != chosen
@@ -2785,8 +2801,8 @@ unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const Atomi
     if let Some(sheet) = soft_sheet {
         crate::hud_sprite_edges::mark_soft(sheet);
     }
-    if let Some(frame) = atlas_frame {
-        crate::hud_sprite_edges::mark_atlas_soft(frame);
+    if let Some((sprite, frame)) = atlas_frame {
+        crate::hud_sprite_edges::mark_atlas_soft(sprite, frame);
     }
 
     replaced.fetch_add(1, Ordering::Relaxed);
