@@ -434,3 +434,28 @@ fn a_cloud_only_version_1_roster_is_still_listed_and_not_counted_as_in_the_cloud
     );
     assert!(run.cache.roster("k").is_some());
 }
+
+#[test]
+fn a_version_1_roster_that_cannot_be_read_again_is_still_listed_and_not_unreadable() {
+    let dir = Scratch::new("player_search_v1_unreadable");
+    let (_, local) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&local])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+    let mut old = fixture_roster();
+    old.maps.clear();
+    old.maps_read = false;
+    run.cache.put_roster("k", old);
+
+    run.read_missing_rosters(&groups);
+
+    assert_eq!(
+        (
+            run.outcome.read_now,
+            run.outcome.unreadable,
+            run.outcome.from_cache
+        ),
+        (0, 0, 1)
+    );
+    assert!(run.cache.roster("k").is_some_and(|r| !r.maps_read));
+}

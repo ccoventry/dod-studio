@@ -345,4 +345,7 @@ test('a demo whose Split Maps pieces are in the project says so; with only some 
   expect(JSON.stringify(add.args)).toContain('some.dem');
   expect(JSON.stringify(add.args)).toContain('none.dem');
   expect(JSON.stringify(add.args)).not.toContain('all.dem');
+  // The queue lists the whole demo beside its piece, and says nothing was left out.
+  await expect(page.locator('#master-demo-table-body')).toContainText('some.dem');
+  await expect(page.locator('#toast-container')).not.toContainText(/wasn't added|weren't added/);
 });

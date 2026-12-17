@@ -387,7 +387,7 @@ describe('the pieces of a demo in a queue (#2076)', () => {
   });
   it('mapsWithPieces counts the maps that have a piece, and is null for a one-map demo', () => {
     const table = splitPieceTable([queued('m_split2_flash', 'dod_flash')]);
-    expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: maps }, table)).toEqual({ have: 1, of: 2 });
+    expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: maps }, table)).toEqual({ have: 1, of: 2, held: [1] });
     expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: ['dod_flash'] }, table)).toBe(null);
   });
 });

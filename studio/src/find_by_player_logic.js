@@ -64,17 +64,20 @@ function sameRecording(m, piece) {
   return names.length === 0 || !own || names.includes(own);
 }
 
-/** How many of the demo's maps have a piece in the queue, trying the file
- *  name of the copy listed and of each other copy (a row is listed under one
- *  copy's name, and the pieces carry the name Split Maps was given), the best
- *  of them. */
+/** How many of the demo's maps have a piece in the queue, as `{ have, of }`,
+ *  trying the file name of the copy listed and of each other copy (a row is
+ *  listed under one copy's name, and the pieces carry the name Split Maps was
+ *  given): a map counts when any copy's name has its piece. */
 function piecesOf(m, table) {
-  let best = null;
+  const held = new Set();
+  let of = 0;
   for (const path of [m.path, ...(m.copies || [])]) {
     const found = mapsWithPieces({ path, signon_maps: m.maps }, table, (piece) => sameRecording(m, piece));
-    if (found && (!best || found.have > best.have)) best = found;
+    if (!found) continue;
+    of = found.of;
+    found.held.forEach((i) => held.add(i));
   }
-  return best;
+  return of ? { have: held.size, of } : null;
 }
 
 /** The search's matches as table rows: each with `inProject`, true when a

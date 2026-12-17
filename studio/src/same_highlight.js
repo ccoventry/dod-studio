@@ -153,7 +153,8 @@ export function splitPieceTable(demos) {
 
 /**
  * How many of `original`'s maps have their Split Maps piece in the queue:
- * `{ have, of }`, or null when `original` plays fewer than two maps. A piece
+ * `{ have, of, held }` (`held` the indexes of the maps with a piece), or null
+ * when `original` plays fewer than two maps. A piece
  * counts for map `i` when its file name is a name Split Maps gives map `i`
  * (`isPieceNameOfMap`, also for a repaired copy's pieces), it plays that map,
  * it is neither damaged nor missing (a locked row is one the player cannot
@@ -166,7 +167,7 @@ export function mapsWithPieces(original, table, sameRecording = () => true) {
   const maps = original?.signon_maps || [];
   if (maps.length < 2) return null;
   const stem = fileStem(original.path);
-  let have = 0;
+  const heldIndexes = [];
   maps.forEach((map, i) => {
     const wanted = String(map || '').toLowerCase();
     const names = pieceNamesOfMap(stem, maps, i, { repaired: true });
@@ -174,9 +175,9 @@ export function mapsWithPieces(original, table, sameRecording = () => true) {
       const played = String(p.signon_maps?.[0] ?? p.map_name ?? '').toLowerCase();
       return wanted !== '' && played === wanted && !p.damage && !p.missing && sameRecording(p);
     }));
-    if (held) have += 1;
+    if (held) heldIndexes.push(i);
   });
-  return { have, of: maps.length };
+  return { have: heldIndexes.length, of: maps.length, held: heldIndexes };
 }
 
 /** The player a highlight belongs to: SteamID, else name, else null. */

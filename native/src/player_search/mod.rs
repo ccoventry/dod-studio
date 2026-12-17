@@ -370,6 +370,10 @@ impl SearchRun<'_> {
                     self.outcome.read_now += 1;
                 }
                 Some(Err(roster::RosterError::Cancelled)) | None => {}
+                // A version 1 roster stays in place when its re-read fails (a
+                // copy locked or cut off since): the demo is still listed, as
+                // before its map list, so it counts as known, not unreadable.
+                Some(Err(_)) if self.cache.roster(key).is_some() => self.outcome.from_cache += 1,
                 Some(Err(_)) => self.note_unreadable(&copies[0].path),
             }
         }

@@ -169,13 +169,22 @@ describe('split pieces in the project (#2076)', () => {
     expect(row.splitPieces).toBe(null);
     expect(inProjectCell(row).text).toBe('Yes');
   });
-  it('walks the queue once for all the matches, not once for each', () => {
-    const matches = Array.from({ length: 300 }, (_, i) => ({ ...uncut, path: `E:\\x\\m${i}.dem`, key: `k${i}` }));
+  it('reads the queue the same number of times for 10 matches as for 1000', () => {
     const queue = Array.from({ length: 200 }, (_, i) => piece(`other${i}`, 'dod_flash'));
-    let walks = 0;
-    const demos = new Proxy(queue, { get(target, key) { if (key === Symbol.iterator) walks += 1; return Reflect.get(target, key); } });
-    rowsFor(matches, demos);
-    expect(walks).toBe(1);
+    const reads = (count) => {
+      const matches = Array.from({ length: count }, (_, i) => ({ ...uncut, path: `E:\\x\\m${i}.dem`, key: `k${i}` }));
+      let n = 0;
+      const demos = new Proxy(queue, { get(target, key) { if (key === Symbol.iterator || /^\d+$/.test(String(key))) n += 1; return Reflect.get(target, key); } });
+      rowsFor(matches, demos);
+      return n;
+    };
+    expect(reads(1000)).toBe(reads(10));
+  });
+  it('pieces named after two copies count together', () => {
+    const listed = { ...uncut, path: 'E:\\a\\match.dem', copies: ['E:\\b\\other.dem'] };
+    const [row] = rowsFor([listed], [piece('match_split1_charlie', 'dod_charlie'), piece('other_split2_flash', 'dod_flash')]);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toEqual({ have: 2, of: 2 });
   });
   it('finds the pieces under a copy\'s file name (a row is listed under one copy)', () => {
     const listed = { ...uncut, path: 'E:\\backup\\match (copy).dem', copies: ['E:\\demos\\match.dem'] };
