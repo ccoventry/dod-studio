@@ -21,13 +21,16 @@ const TAB_TEXT = {
 
 const test = base.extend({
   // Fails a test whose page threw, logged an error or had a request fail.
+  // A test that causes some on purpose lists them in `problems.expected`
+  // (predicates); they are dropped at the check, whenever they arrive.
   problems: [async ({ page }, use) => {
     const problems = [];
+    problems.expected = [];
     page.on('pageerror', (err) => problems.push(`uncaught: ${err.message}`));
     page.on('console', (msg) => { if (msg.type() === 'error') problems.push(`console: ${msg.text()}`); });
     page.on('requestfailed', (req) => problems.push(`request failed: ${req.url()}`));
     await use(problems);
-    expect(problems).toEqual([]);
+    expect(problems.filter((p) => !problems.expected.some((isExpected) => isExpected(p)))).toEqual([]);
   }, { auto: true }],
 });
 
@@ -102,8 +105,19 @@ test('an analyzer file that fails to download says to reload, and a later drop w
   const demo = demoFile('ci_fixture.dem', readFileSync(FIXTURE));
   await page.setInputFiles('#file-input', demo);
   await expect(report(page)).toHaveText(/could not load\. Reload the page and try again\.$/);
-  // The browser and the page both log the failed file; that is the point here.
-  problems.length = 0;
+  // The worker and the page log the failed file; that is the point here.
+  const expectedLogs = ['console: The analyzer did not load', 'console: Failed to analyze'];
+  await expect.poll(() => expectedLogs.filter((prefix) => !problems.some((p) => p.startsWith(prefix))))
+    .toEqual([]);
+  // These reports reach the test on separate channels, which ones come varies
+  // by run (Chromium may end the 404'd file as failed or as finished), and each
+  // may be late, so no moment in the test is safe to clear them (#2083). They
+  // are expected instead; one from the second drop would mean it failed, which
+  // the summary check below catches.
+  problems.expected.push(
+    (p) => p.startsWith('request failed: ') && p.endsWith('.wasm'),
+    (p) => expectedLogs.some((prefix) => p.startsWith(prefix)),
+  );
 
   await page.unroute('**/*.wasm');
   await page.setInputFiles('#file-input', demo);

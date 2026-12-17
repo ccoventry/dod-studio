@@ -307,6 +307,39 @@ pub fn take_wav(folder: &Path) -> Option<PathBuf> {
         .map(|name| folder.join(name))
 }
 
+/// Whether nothing under `block_folder` is a picture: no video file in any
+/// container [`stream_video_path`] knows and no `.bmp` frame, at any depth
+/// (#2082). HLAE writes a direct-to-video take's `sound.wav` itself, so a
+/// take whose FFmpeg never started (HLAE's `ffmpeg.ini` names a path that
+/// isn't there) still holds that sound and passes the loose "captured"
+/// check. Looks everywhere rather than only where Render Studio does, so a
+/// picture in a layout the scanner doesn't know still counts as one. `false`
+/// for a folder that can't be read or holds nothing: that take is missing,
+/// not one without a picture.
+pub fn holds_no_picture(block_folder: &Path) -> bool {
+    let is_picture = |path: &Path| {
+        path.extension().is_some_and(|ext| {
+            let ext = ext.to_string_lossy().to_lowercase();
+            ext == "bmp" || VIDEO_EXTENSIONS.contains(&ext.as_str())
+        })
+    };
+    use crate::sys::folder_walk::{Kind, Step, Walker};
+    let mut files = 0usize;
+    let mut found = false;
+    Walker::new().max_depth(4).walk(block_folder, &mut |entry| {
+        if entry.kind != Kind::File {
+            return Step::Enter;
+        }
+        files += 1;
+        if is_picture(&entry.path) {
+            found = true;
+            return Step::Stop;
+        }
+        Step::Enter
+    });
+    files > 0 && !found
+}
+
 /// The two admissible shapes, checked against one specific folder.
 ///
 /// 1. **Audio beside a stream folder.** How HLAE writes a take, whether that
