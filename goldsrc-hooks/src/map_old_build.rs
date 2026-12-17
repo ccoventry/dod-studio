@@ -68,7 +68,7 @@ pub const NAME: &str = console_name!("map_fix_old_build");
 /// The switch, or its default (on) when the cvar could not be registered:
 /// black boxes and solid water where the map changed are a fault nobody
 /// would choose, not a look, and a demo on the map's own build is left as it
-/// is (#2042, CLAUDE.md "Stock look by default").
+/// is (#2042, docs/hook_setting_rules.md "Stock look by default").
 pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// How often [`poll`] reads the playing demo's name: a new demo's line comes
