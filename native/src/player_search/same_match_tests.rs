@@ -426,6 +426,174 @@ fn server_names_agree_across_recorders_and_differ_between_servers() {
         "KTP - Denver 1 - KTP - PENDING",
         "KTP - Denver 1 - HLTV"
     ));
+    // A one-part name of several words, with parts a match plugin adds (the
+    // WSOD26 LAN servers).
+    assert!(agree("KTP LAN 4", "KTP LAN 4 - KTP - PENDING"));
+    assert!(agree("KTP LAN 1", "KTP LAN 1 - PRACTICE"));
+    assert!(agree("KTP LAN 1", "KTP LAN 1 - DRAFT - PENDING"));
+    assert!(agree("KTP LAN 4 - HLTV", "KTP LAN 4 - KTP - PENDING"));
+    assert!(!agree("KTP LAN 4", "KTP LAN 1 - KTP - PENDING"));
+    assert!(!agree("KTP LAN", "KTP LAN 4 - KTP - PENDING"));
+    assert!(!agree("KTP LAN 4 - HLTV", "KTP LAN 1 - KTP - PENDING"));
+}
+
+/// `roster` with these user ids at the start, by SteamID.
+fn with_ids(mut roster: Roster, ids: &[(&str, i32)]) -> Roster {
+    if let Some(server) = roster.server.as_mut() {
+        server.user_ids = ids.iter().map(|(s, n)| (s.to_string(), *n)).collect();
+    }
+    roster
+}
+
+#[test]
+fn halves_on_a_one_part_server_that_adds_a_status_part_pair_when_the_players_reconnected() {
+    // The owner's two halves of WSOD26 playoff 1 match 1 on harrington:
+    // `k4_wsod26_ply1_m1_ax.dem` (count 31, `KTP LAN 4 - KTP - PENDING`)
+    // and `_al.dem` (count 32, `KTP LAN 4`), the players reconnected.
+    let players = twelve("dicE ", "k1 ");
+    let rows = grouped(vec![
+        (
+            "k4_wsod26_ply1_m1_al.dem",
+            DemoType::Pov,
+            with_user_ids(roster(HARRINGTON, Some(("KTP LAN 4", 32)), &players), 40),
+        ),
+        (
+            "k4_wsod26_ply1_m1_ax.dem",
+            DemoType::Pov,
+            with_user_ids(
+                roster(
+                    HARRINGTON,
+                    Some(("KTP LAN 4 - KTP - PENDING", 31)),
+                    &players,
+                ),
+                2,
+            ),
+        ),
+    ]);
+    assert_eq!(
+        shown(&rows),
+        [
+            ("k4_wsod26_ply1_m1_ax.dem", Some(1)),
+            ("k4_wsod26_ply1_m1_al.dem", Some(1)),
+        ]
+    );
+}
+
+#[test]
+fn one_half_recorded_twice_with_most_players_reconnected_is_one_match() {
+    // `ktps8w8-dyelife_ih_saints_h1_p1.dem` and `_h1_p2.dem`: one half, one
+    // recorder, the server renamed with a part added, three compared user
+    // ids of which one agrees (two players reconnected in between).
+    let saints = "dod_saints2_b2";
+    let players = twelve("dicE ", "ih ");
+    let (p0, p1, p2) = (
+        players[0].0.as_str(),
+        players[1].0.as_str(),
+        players[2].0.as_str(),
+    );
+    let h1_p1 = with_ids(
+        roster(saints, Some(("K@R - Atlanta", 45)), &players),
+        &[(p0, 4), (p1, 5), (p2, 6)],
+    );
+    let h1_p2 = with_ids(
+        roster(
+            saints,
+            Some(("K@R - Atlanta - KTP Match In Progress", 45)),
+            &players,
+        ),
+        &[(p0, 4), (p1, 15), (p2, 16)],
+    );
+    let rows = grouped(vec![
+        ("h1_p1.dem", DemoType::Pov, h1_p1.clone()),
+        ("h1_p2.dem", DemoType::Pov, h1_p2.clone()),
+    ]);
+    assert_eq!(
+        shown(&rows),
+        [("h1_p1.dem", Some(1)), ("h1_p2.dem", Some(1))]
+    );
+    // With the second half listed too: one match of three.
+    let h2 = with_user_ids(roster(saints, Some(("K@R - Atlanta", 46)), &players), 30);
+    let rows = grouped(vec![
+        ("h1_p1.dem", DemoType::Pov, h1_p1),
+        ("h1_p2.dem", DemoType::Pov, h1_p2),
+        ("h2.dem", DemoType::Pov, h2),
+    ]);
+    assert_eq!(
+        shown(&rows),
+        [
+            ("h1_p1.dem", Some(1)),
+            ("h1_p2.dem", Some(1)),
+            ("h2.dem", Some(1)),
+        ]
+    );
+}
+
+#[test]
+fn one_user_id_in_common_of_two_does_not_join_two_occasions() {
+    // Two occasions on unrelated servers, every player renamed; each start
+    // holds two of the shared players, one with user id 1 in both by chance.
+    let a = twelve("gsk ", "ih ");
+    let b: Vec<(String, String)> = a
+        .iter()
+        .map(|(id, name)| (id.clone(), format!("{name} new")))
+        .collect();
+    let (p0, p1) = (a[0].0.as_str(), a[1].0.as_str());
+    for spawn_b in [3, 4] {
+        let rows = grouped(vec![
+            (
+                "day1.dem",
+                DemoType::Pov,
+                with_ids(
+                    roster(HARRINGTON, Some(("KTP - Chicago 1", 3)), &a),
+                    &[(p0, 1), (p1, 2)],
+                ),
+            ),
+            (
+                "day2.dem",
+                DemoType::Pov,
+                with_ids(
+                    roster(HARRINGTON, Some(("Some Other Server", spawn_b)), &b),
+                    &[(p0, 1), (p1, 7)],
+                ),
+            ),
+        ]);
+        assert_eq!(
+            shown(&rows),
+            [("day1.dem", None), ("day2.dem", None)],
+            "spawn count {spawn_b}"
+        );
+    }
+}
+
+#[test]
+fn two_user_ids_in_common_of_two_join_a_renamed_server() {
+    // The same two starts with both user ids agreeing: one server run, so
+    // the server's new name and the renames do not matter.
+    let a = twelve("gsk ", "ih ");
+    let b: Vec<(String, String)> = a
+        .iter()
+        .map(|(id, name)| (id.clone(), format!("{name} new")))
+        .collect();
+    let (p0, p1) = (a[0].0.as_str(), a[1].0.as_str());
+    let rows = grouped(vec![
+        (
+            "a_h1.dem",
+            DemoType::Pov,
+            with_ids(
+                roster(HARRINGTON, Some(("KTP - Chicago 1", 3)), &a),
+                &[(p0, 1), (p1, 2)],
+            ),
+        ),
+        (
+            "b_h1.dem",
+            DemoType::Pov,
+            with_ids(
+                roster(HARRINGTON, Some(("KTP DOD Match In Progress", 3)), &b),
+                &[(p0, 1), (p1, 2)],
+            ),
+        ),
+    ]);
+    assert_eq!(shown(&rows), [("a_h1.dem", Some(1)), ("b_h1.dem", Some(1))]);
 }
 
 /// `players` on `server` at each spawn count, one POV row each, named by
@@ -837,32 +1005,45 @@ fn many(n: usize) -> Vec<(String, DemoType, Roster)> {
         .collect()
 }
 
+/// Pairs of rows compared for each row, at most, in [`many`]'s library.
+const MOST_COMPARED_PER_ROW: usize = 10;
+
 #[test]
-fn twenty_thousand_rows_group_in_seconds_not_minutes() {
-    // Comparing every pair of 20,000 rows took 16 s in a release build; a
-    // debug build takes minutes. Comparing nearby loads of a map takes about
-    // 0.25 s here in a debug build and 1.2 s on a loaded CI runner, so 10 s
-    // tells the two apart without failing on a slow machine.
+fn twenty_thousand_rows_compare_a_few_pairs_each_not_every_pair() {
+    // Comparing every pair of 20,000 rows is 200 million comparisons (16 s
+    // in a release build, minutes in a debug one); comparing nearby loads
+    // of a map is a few per row. Counted, not timed, so a slow runner
+    // cannot fail it.
     let demos = many(20_000);
+    let facts: Vec<Option<Facts>> = demos.iter().map(|(_, _, r)| Facts::of(r)).collect();
+    let Some(found) = halves(&facts, &AtomicBool::new(false)) else {
+        panic!("not cancelled");
+    };
+    assert!(
+        found.compared > 0 && found.compared <= MOST_COMPARED_PER_ROW * demos.len(),
+        "{} pairs compared for {} rows",
+        found.compared,
+        demos.len()
+    );
     let rows: Vec<DemoMatch> = demos.iter().map(|(p, t, _)| row(p, *t)).collect();
     let rosters: HashMap<&str, &Roster> = demos.iter().map(|(p, _, r)| (p.as_str(), r)).collect();
-    let started = std::time::Instant::now();
     let out = group(
         rows,
         |key| rosters.get(key).copied(),
         &AtomicBool::new(false),
     );
-    let took = started.elapsed();
     assert_eq!(out.len(), 20_000);
     assert!(out.iter().any(|r| r.same_match.is_some()));
-    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
 }
 
 #[test]
 fn comparing_only_nearby_loads_of_a_map_finds_what_comparing_every_pair_finds() {
     let demos = many(1_500);
     let facts: Vec<Option<Facts>> = demos.iter().map(|(_, _, r)| Facts::of(r)).collect();
-    let Some((half_of, mut links)) = halves(&facts, &AtomicBool::new(false)) else {
+    let Some(Halves {
+        half_of, mut links, ..
+    }) = halves(&facts, &AtomicBool::new(false))
+    else {
         panic!("not cancelled");
     };
     // Every pair, the plain way.
@@ -912,6 +1093,31 @@ fn a_short_false_start_does_not_take_the_first_half_from_its_second() {
     assert_ne!(label("a46_1.dem"), label("b47_1.dem"));
     assert_eq!(label("b47_1.dem"), label("c48_7.dem"));
     assert!(label("b47_1.dem").is_some());
+}
+
+#[test]
+fn a_false_start_and_a_fourth_load_pair_as_neighbours() {
+    // The known limit: the false start above, both halves, and a fourth
+    // load of the map with the same players (overtime, or a rematch's first
+    // half). Pairing neighbours pairs all four loads, which outranks
+    // keeping the first half with its second. A change here is deliberate.
+    let first: Vec<String> = (1..=7).map(|n| format!("b47_{n}.dem")).collect();
+    let second: Vec<String> = (1..=7).map(|n| format!("c48_{n}.dem")).collect();
+    let names: Vec<&str> = ["a46_1.dem", "a46_2.dem"]
+        .into_iter()
+        .chain(first.iter().chain(&second).map(String::as_str))
+        .chain(["d49_1.dem"])
+        .collect();
+    let mut counts = vec![46, 46];
+    counts.extend([47; 7]);
+    counts.extend([48; 7]);
+    counts.push(49);
+    let rows = grouped(loads(&names, &counts));
+    let label = |name: &str| rows.iter().find(|(p, _)| p == name).and_then(|(_, m)| *m);
+    assert!(label("a46_1.dem").is_some());
+    assert_eq!(label("a46_1.dem"), label("b47_7.dem"));
+    assert_eq!(label("c48_1.dem"), label("d49_1.dem"));
+    assert_ne!(label("b47_1.dem"), label("c48_1.dem"));
 }
 
 #[test]

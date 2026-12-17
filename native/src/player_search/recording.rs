@@ -110,8 +110,8 @@ pub struct ServerStart {
     /// player keeps it across map loads for as long as they stay connected,
     /// and gets another after a reconnect or a server restart, so two
     /// recordings of one server run carry the same ones whatever the server
-    /// is called. An HLTV demo relays the game server's. Empty in a roster
-    /// read before #2119's fix round, and for players without a SteamID64.
+    /// is called. An HLTV demo relays the game server's. Empty for players
+    /// without a SteamID64.
     #[serde(default)]
     pub user_ids: BTreeMap<String, i32>,
 }

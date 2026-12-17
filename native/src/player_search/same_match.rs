@@ -7,18 +7,21 @@
 //!
 //! - **One server run:** at least [`SAME_RUN`] of the players two
 //!   recordings share, and whose user ids both starts give, carry the same
-//!   user id. A user id is the server's connection counter: a player keeps
-//!   it across map loads while they stay connected, and gets another after a
-//!   reconnect or a server restart. One server run needs no name check, of
-//!   the server or of the players: a server renamed mid-match stays one
-//!   match.
+//!   user id, and at least [`MIN_USER_IDS_AGREEING`] of them do. A user id
+//!   is the server's connection counter: a player keeps it across map loads
+//!   while they stay connected, and gets another after a reconnect or a
+//!   server restart. One server run needs no name check, of the server or
+//!   of the players: a server renamed mid-match stays one match.
+//! - **Another server run:** fewer than [`OTHER_RUN`] of them agree.
 //! - **Same half:** the same map, the same spawn count (the server's map
 //!   loads since it started, the same in an HLTV demo as in the players'
 //!   POVs), at least [`MIN_SHARE`] of the smaller roster's SteamIDs in both,
 //!   and one server run. When the user ids cannot tell (fewer than
-//!   [`MIN_IDS`] shared players with one in both starts), the same server
-//!   name and at least [`SAME_NAMES_WITHOUT_KILLS`] of the shared players
-//!   with a name in common instead.
+//!   [`MIN_IDS`] shared players with one in both starts, or a share between
+//!   [`OTHER_RUN`] and [`SAME_RUN`]: most of the players reconnected between
+//!   the two recordings' starts), the same server name and at least
+//!   [`SAME_NAMES_WITHOUT_KILLS`] of the shared players with a name in
+//!   common instead.
 //! - **Other half of the same match:** as above, but the spawn counts 1 to
 //!   [`MAX_HALF_GAP`] apart (the map is loaded again between halves). Players
 //!   often reconnect between halves, so user ids that differ do not keep two
@@ -55,20 +58,27 @@
 //!   games listed, they pair in time order.
 //! - **A match moved to another server:** two server runs, two matches.
 //! - **A demo recorded across several map loads** is placed by its first.
+//! - **A false start beside both halves and a fourth load of the map** with
+//!   the same players (overtime, or a rematch's first half): pairing the
+//!   neighbours pairs every load, so the false start takes the first half
+//!   and the second half pairs with the fourth load. Without the fourth load
+//!   the false start stays apart ([`pair_halves`]).
 //!
 //! Surveyed with `native/examples/same_match_survey.rs` (2026-12-17; its
 //! README line says how to run it again) on 2,273 demo files, 1,639
 //! recordings after copies and trims (1,300 POV, 339 HLTV from 51 proxies;
 //! KTP seasons 5-10, the WSOD25 and WSOD26 LANs, drafts and community
-//! sets): 343 matches of 2 or more recordings (1,484 recordings), 320 of
-//! them as the names-only rule made them. The user ids joined 22 matches
-//! across a server renamed mid-match (`KTP DOD Match In Progress`, `TPG
-//! DOD Match In Progress` and others, mostly a recorder's own two halves)
-//! and split one 19-second recording from before a server restart off a
-//! WSOD26 draft half at the same count; every changed match was checked by
-//! its file names. Where file names carry a season, week, event or map
-//! number, they agreed within every match but 5, each one match under two
-//! names.
+//! sets). Grouped all at once, the library holds SURVEY_MATCHES matches of 2 or more
+//! recordings (SURVEY_RECORDINGS recordings). 22 of them hold a server renamed mid-match
+//! (`KTP DOD Match In Progress`, `TPG DOD Match In Progress` and others,
+//! mostly a recorder's own two halves) and are one match only by the user
+//! ids; a 19-second recording from before a server restart is kept off a
+//! WSOD26 draft half at the same count by them. Where file names carry a
+//! season, week, event or map number, they agreed within every match but
+//! 5, each one match under two names. A search groups only the rows it
+//! lists, so the survey's `--per-player` run groups each player's own
+//! rows (players in 10 or more recordings) and counts the pairs the whole
+//! library holds together that their list keeps apart: PER_PLAYER_RESULT.
 //!
 //! A demo without a server (its start has no recording key), or with fewer
 //! than [`MIN_IDS`] SteamIDs, is never put with another.
@@ -90,21 +100,35 @@ const SAME_NAMES_WITHOUT_KILLS: f64 = 0.8;
 /// Share of the shared players (with a user id in both starts) whose user
 /// ids agree, for two recordings to be one server run. In the survey, pairs
 /// of one half at one spawn count: 2,473 of 2,483 at 0.5 or more (players
-/// reconnect between two recordings' starts), the other 10 at 0.3 and put
-/// together through the half's other recordings; pairs at one count kept
-/// apart (other occasions): 111, all 0.2 or less.
+/// reconnect between two recordings' starts), the other 10 at exactly 1 in
+/// 3 (1 of 3 or 4 of 12).
 const SAME_RUN: f64 = 0.5;
+/// Share under which the user ids make two recordings another server run.
+/// Between this and [`SAME_RUN`] the server name and the players' names
+/// decide. In the survey (both pools), pairs at one spawn count of other
+/// occasions agreed on 1 of 5 (0.2) at most, 97 of them on none; pairs of
+/// one half on 1 of 3 at least.
+const OTHER_RUN: f64 = 0.25;
+/// The fewest agreeing user ids that make one server run on their own:
+/// user ids are small numbers (a restarted server counts from 1 again), so
+/// one player with the same id on two occasions can be chance.
+const MIN_USER_IDS_AGREEING: usize = 2;
 /// The most map loads between a match's two halves.
-const MAX_HALF_GAP: u32 = 3;
+pub const MAX_HALF_GAP: u32 = 3;
 /// Fewer SteamIDs than this and a recording is put with no other; fewer
 /// shared players with a user id in both starts and the user ids say
 /// nothing.
-const MIN_IDS: usize = 2;
+pub const MIN_IDS: usize = 2;
 /// What splits a server name into parts: `KTP - Chicago 1 - HLTV`.
 const SERVER_PART_SEPARATOR: &str = " - ";
 /// The fewest parts two server names of different lengths must agree on:
 /// `KTP` alone names no server against `KTP - Dallas 1`.
 const SERVER_PARTS_COMPARED: usize = 2;
+/// The fewest words a one-part server name needs to agree with a longer
+/// name that starts with it: `KTP LAN 4` names a server, so it agrees with
+/// `KTP LAN 4 - KTP - PENDING` (a match plugin adds the parts); `KTP` alone
+/// does not.
+const ONE_PART_MIN_WORDS: usize = 2;
 /// The part an HLTV proxy adds to its server's name.
 const HLTV_PART: &str = "hltv";
 
@@ -127,7 +151,8 @@ enum Run {
     Same,
     /// Another server run, or the players reconnected.
     Other,
-    /// Too few shared players with a user id in both.
+    /// Too few shared players with a user id in both, or too few agreeing
+    /// to tell.
     Unknown,
 }
 
@@ -174,10 +199,13 @@ impl<'a> Facts<'a> {
             return Run::Unknown;
         }
         let same = pairs.iter().filter(|(a, b)| a == b).count();
-        if same as f64 >= SAME_RUN * pairs.len() as f64 {
+        let of = pairs.len() as f64;
+        if same >= MIN_USER_IDS_AGREEING && same as f64 >= SAME_RUN * of {
             Run::Same
-        } else {
+        } else if (same as f64) < OTHER_RUN * of {
             Run::Other
+        } else {
+            Run::Unknown
         }
     }
 
@@ -205,7 +233,8 @@ impl<'a> Facts<'a> {
             Run::Same => true,
             // A restart at the same count: another occasion.
             Run::Other if gap == 0 => false,
-            // Reconnects between halves, or nothing to go by.
+            // Reconnects between halves or between two recordings' starts,
+            // or too little to go by.
             Run::Other | Run::Unknown => {
                 same_server(&self.server, &other.server) && self.names_agree(other, &common)
             }
@@ -265,14 +294,21 @@ fn same_part(a: &[String], b: &[String]) -> bool {
 
 /// Whether two server names name one server: every part of the shorter
 /// agrees with the longer's ([`same_part`]), and names of different lengths
-/// agree on at least [`SERVER_PARTS_COMPARED`] parts. `KTP - Chicago 1` and
-/// `KTP - Chicago 1 - KTP Match In Progress` agree, and `icyHOT - Dallas
-/// NFO` and `icyHOT - Dallas - HLTV`; `KTP - Chicago 1` and `KTP - Dallas 1`
-/// do not, nor `KTP` and `KTP - Dallas 1`.
+/// agree on at least [`SERVER_PARTS_COMPARED`] parts, or the shorter is one
+/// part of at least [`ONE_PART_MIN_WORDS`] words equal to the longer's
+/// first part in full. `KTP - Chicago 1` and `KTP - Chicago 1 - KTP Match
+/// In Progress` agree, and `icyHOT - Dallas NFO` and `icyHOT - Dallas -
+/// HLTV`, and `KTP LAN 4` and `KTP LAN 4 - KTP - PENDING`; `KTP - Chicago
+/// 1` and `KTP - Dallas 1` do not, nor `KTP` and `KTP - Dallas 1`, nor `KTP
+/// LAN 4` and `KTP LAN 1 - KTP - PENDING`.
 fn same_server(a: &[Vec<String>], b: &[Vec<String>]) -> bool {
     let n = a.len().min(b.len());
-    if n == 0 || (a.len() != b.len() && n < SERVER_PARTS_COMPARED) {
+    if n == 0 {
         return false;
+    }
+    if a.len() != b.len() && n < SERVER_PARTS_COMPARED {
+        let (short, long) = if a.len() < b.len() { (a, b) } else { (b, a) };
+        return short[0].len() >= ONE_PART_MIN_WORDS && short[0] == long[0];
     }
     a.iter().zip(b).all(|(x, y)| same_part(x, y))
 }
@@ -292,7 +328,7 @@ pub fn group<'a>(
         .iter()
         .map(|r| roster_of(&r.key).and_then(Facts::of))
         .collect();
-    let Some((half_of, links)) = halves(&facts, cancel) else {
+    let Some(Halves { half_of, links, .. }) = halves(&facts, cancel) else {
         return rows;
     };
     let spawn: Vec<i32> = facts
@@ -313,15 +349,24 @@ pub fn group<'a>(
 /// Two rows the test calls halves of one match, this many map loads apart.
 type OtherHalfLink = (usize, usize, u32);
 
-/// Each row's half (the lowest row of the rows joined by a same-half
-/// relation, by union-find), and every other-half relation between rows.
-/// Only rows of one map within [`MAX_HALF_GAP`] map loads are compared, so
-/// the cost grows with the rows, not their square. `None` when `cancel` is
-/// set between maps.
-fn halves(
-    facts: &[Option<Facts>],
-    cancel: &AtomicBool,
-) -> Option<(Vec<usize>, Vec<OtherHalfLink>)> {
+/// What [`halves`] finds.
+struct Halves {
+    /// Each row's half: the lowest row of the rows joined by a same-half
+    /// relation.
+    half_of: Vec<usize>,
+    /// Every other-half relation between rows.
+    links: Vec<OtherHalfLink>,
+    /// How many pairs of rows were compared (for the tests, which bound the
+    /// work by it).
+    #[cfg_attr(not(test), allow(dead_code))]
+    compared: usize,
+}
+
+/// Each row's half (by union-find over the same-half relations), and every
+/// other-half relation between rows. Only rows of one map within
+/// [`MAX_HALF_GAP`] map loads are compared, so the cost grows with the
+/// rows, not their square. `None` when `cancel` is set, read once per row.
+fn halves(facts: &[Option<Facts>], cancel: &AtomicBool) -> Option<Halves> {
     let mut by_map: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, f) in facts.iter().enumerate() {
         if let Some(f) = f {
@@ -330,13 +375,16 @@ fn halves(
     }
     let mut parent: Vec<usize> = (0..facts.len()).collect();
     let mut links = Vec::new();
+    let mut compared = 0;
     for rows in by_map.values_mut() {
-        if cancel.load(Ordering::Acquire) {
-            return None;
-        }
         let spawn = |i: usize| facts[i].as_ref().map_or(0, |f| f.spawn);
         rows.sort_by_key(|&i| (spawn(i), i));
         for (at, &i) in rows.iter().enumerate() {
+            // A one-map list at nearby counts is one bucket: read cancel
+            // per row, not per map.
+            if cancel.load(Ordering::Acquire) {
+                return None;
+            }
             for &j in &rows[at + 1..] {
                 if spawn(j).abs_diff(spawn(i)) > MAX_HALF_GAP {
                     break;
@@ -344,6 +392,7 @@ fn halves(
                 let (Some(a), Some(b)) = (&facts[i], &facts[j]) else {
                     continue;
                 };
+                compared += 1;
                 match a.relation(b) {
                     Relation::SameHalf => {
                         let (x, y) = (root(&mut parent, i), root(&mut parent, j));
@@ -356,7 +405,11 @@ fn halves(
         }
     }
     let half_of = (0..facts.len()).map(|i| root(&mut parent, i)).collect();
-    Some((half_of, links))
+    Some(Halves {
+        half_of,
+        links,
+        compared,
+    })
 }
 
 /// Two halves that might be one match, and how well.
@@ -392,7 +445,10 @@ const MAX_HALVES_SEARCHED: usize = 10;
 /// the most rows agreeing, then the earlier loads. So four map loads of the
 /// same players in a row pair first with second and third with fourth
 /// whatever the files are called, and a short false start before a
-/// well-recorded first half does not take that half from its second.
+/// well-recorded first half does not take that half from its second. With a
+/// fourth load after the second half the false start does take it, since
+/// two pairs of neighbours pair more halves than one: the two wishes
+/// collide, and the fast read cannot tell a false start from a first half.
 /// `half_of` and `spawn` are per row, `links` [`halves`]' relations.
 fn pair_halves(half_of: &[usize], spawn: &[i32], links: &[OtherHalfLink]) -> HashMap<usize, usize> {
     let mut rows_in: HashMap<usize, usize> = HashMap::new();

@@ -2,7 +2,7 @@
 //! (`player_search::same_match`) puts in one match, over a demo library, so
 //! a change to the rule can be checked against the same numbers.
 //!
-//!     cargo run --release -p native --example same_match_survey -- [source ...] [--list]
+//!     cargo run --release -p native --example same_match_survey -- [source ...] [--list | --per-player]
 //!
 //! Each source is a folder (its demos, recursively), a `.txt` list of demo
 //! paths, or a `.jsonl` file `roster_survey` wrote (no demo is read then).
@@ -13,25 +13,39 @@
 //! Prints the counts, every match with its files, servers and spawn counts,
 //! the user-id table (of the SteamIDs two recordings on one map share, how
 //! many carry the same user id at both starts) and the near misses (one map,
-//! within 3 map loads, 0.6 of the SteamIDs shared, not put together).
-//! `--list` prints only one `match<TAB>path|path|...` line per match, sorted,
-//! for comparing two runs.
+//! within the most map loads between halves, the share of SteamIDs a match
+//! needs, not put together). These are for the whole library grouped at
+//! once. `--list` prints only one `match<TAB>path|path|...` line per match,
+//! sorted, for comparing two runs.
+//!
+//! `--per-player` measures what a search lists instead: the app groups only
+//! the rows one search finds, and a match the whole library holds together
+//! through its other recordings can come apart in a shorter list. For each
+//! player (by SteamID) in [`PER_PLAYER_MIN_RECORDINGS`] or more recordings
+//! it groups (a) the rows Find by Player's default ticks list (the POV
+//! demos they recorded and the HLTV demos they are in) and (b) every
+//! recording they are in, and counts the pairs of rows the whole library
+//! puts in one match that the player's own list keeps apart (lost), and the
+//! other way round (gained), with every lost pair's servers and files.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "dev-only probe run by hand: a panic on bad input is its error report (#1179)"
 )]
 
+use analysis::MIN_SHARE;
 use native::player_search::DemoMatch;
 use native::player_search::matching::MatchKind;
 use native::player_search::roster::{DemoType, Roster, read_roster};
-use native::player_search::same_match;
+use native::player_search::same_match::{self, MAX_HALF_GAP, MIN_IDS};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 const PRE_DOD: &str =
     r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod";
+/// The fewest recordings a player is in for `--per-player` to search them.
+const PER_PLAYER_MIN_RECORDINGS: usize = 10;
 
 struct Demo {
     path: String,
@@ -192,16 +206,144 @@ fn overlap(a: &Roster, b: &Roster) -> (f64, f64, (usize, usize)) {
     )
 }
 
+/// Path → match number, for `demos` grouped on their own, in path order as
+/// a search's rows come.
+fn labels<'a>(demos: &[&'a Demo]) -> HashMap<&'a str, usize> {
+    let by_path: HashMap<&str, &Demo> = demos.iter().map(|d| (d.path.as_str(), *d)).collect();
+    let mut rows: Vec<DemoMatch> = demos.iter().map(|d| row(d)).collect();
+    rows.sort_by(|a, b| a.path.cmp(&b.path));
+    let shown = same_match::group(
+        rows,
+        |key| by_path.get(key).map(|d| &d.roster),
+        &AtomicBool::new(false),
+    );
+    shown
+        .iter()
+        .filter_map(|r| {
+            Some((
+                by_path.get_key_value(r.path.as_str())?.0.to_owned(),
+                r.same_match?,
+            ))
+        })
+        .collect()
+}
+
+/// A pair of rows' servers, spawn counts, map and files, on one line.
+fn pair_line(a: &Demo, b: &Demo) -> String {
+    let (sa, sb) = (
+        a.roster.server.as_ref().unwrap(),
+        b.roster.server.as_ref().unwrap(),
+    );
+    format!(
+        "{} #{} <> {} #{} | {} | {} <> {}",
+        sa.name,
+        sa.spawn_count,
+        sb.name,
+        sb.spawn_count,
+        a.roster.map,
+        file_name(&a.path),
+        file_name(&b.path)
+    )
+}
+
+/// `--per-player`: each player's own lists grouped against the whole
+/// library's grouping (the module doc says what is counted).
+fn per_player(demos: &[Demo]) {
+    let all: Vec<&Demo> = demos.iter().collect();
+    let whole = labels(&all);
+    println!(
+        "{} recordings, {} in a match in the whole library",
+        demos.len(),
+        whole.len()
+    );
+    let mut in_demos: BTreeMap<&str, Vec<&Demo>> = BTreeMap::new();
+    for d in demos {
+        for p in &d.roster.players {
+            if let Some(id) = p.steam_id.as_deref() {
+                in_demos.entry(id).or_default().push(d);
+            }
+        }
+    }
+    const LISTS: [&str; 2] = [
+        "default ticks (own POV + HLTV)",
+        "every recording they are in",
+    ];
+    // Per list: pairs together in the whole library, of them apart in the
+    // player's list, together only in the player's list.
+    let mut totals = [(0usize, 0usize, 0usize); 2];
+    let mut players_hit = [BTreeSet::new(), BTreeSet::new()];
+    let mut lost_pairs = [BTreeSet::new(), BTreeSet::new()];
+    let mut players = 0;
+    for (id, theirs) in &in_demos {
+        if theirs.len() < PER_PLAYER_MIN_RECORDINGS {
+            continue;
+        }
+        players += 1;
+        let default_ticks: Vec<&Demo> = theirs
+            .iter()
+            .copied()
+            .filter(|d| {
+                d.roster.demo_type == DemoType::Hltv
+                    || d.roster.recorder().and_then(|r| r.steam_id.as_deref()) == Some(*id)
+            })
+            .collect();
+        for (which, rows) in [&default_ticks, theirs].into_iter().enumerate() {
+            let own = labels(rows);
+            for (i, a) in rows.iter().enumerate() {
+                for b in &rows[i + 1..] {
+                    let (wa, wb) = (whole.get(a.path.as_str()), whole.get(b.path.as_str()));
+                    let (oa, ob) = (own.get(a.path.as_str()), own.get(b.path.as_str()));
+                    let whole_together = wa.is_some() && wa == wb;
+                    let own_together = oa.is_some() && oa == ob;
+                    if whole_together {
+                        totals[which].0 += 1;
+                    }
+                    if whole_together && !own_together {
+                        totals[which].1 += 1;
+                        players_hit[which].insert(*id);
+                        lost_pairs[which].insert(pair_line(a, b));
+                    }
+                    if !whole_together && own_together {
+                        totals[which].2 += 1;
+                    }
+                }
+            }
+        }
+    }
+    println!("{players} players in {PER_PLAYER_MIN_RECORDINGS} or more recordings");
+    for (which, name) in LISTS.iter().enumerate() {
+        let (together, lost, gained) = totals[which];
+        println!(
+            "{name}: {together} pairs of rows one match in the whole library; {lost} of them apart in the player's own list ({} players); {gained} together only in the player's own list",
+            players_hit[which].len()
+        );
+    }
+    for (which, name) in LISTS.iter().enumerate() {
+        println!(
+            "\nDistinct pairs lost, {name} ({}):",
+            lost_pairs[which].len()
+        );
+        for line in &lost_pairs[which] {
+            println!("  {line}");
+        }
+    }
+}
+
 fn main() {
     let mut sources: Vec<String> = std::env::args().skip(1).collect();
     let list_only = sources.iter().any(|s| s == "--list");
-    sources.retain(|s| s != "--list");
+    let by_player = sources.iter().any(|s| s == "--per-player");
+    sources.retain(|s| s != "--list" && s != "--per-player");
     if sources.is_empty() {
         sources.push(std::env::var("DOD_ANALYSIS_DEMOS").unwrap_or_else(|_| PRE_DOD.to_string()));
     }
     let (files, demos) = load(&sources);
     let read = demos.len();
     let demos = recordings(demos);
+    if by_player {
+        per_player(&demos);
+        return;
+    }
     let by_path: HashMap<&str, &Demo> = demos.iter().map(|d| (d.path.as_str(), d)).collect();
     let started = std::time::Instant::now();
     let shown = same_match::group(
@@ -244,7 +386,10 @@ fn main() {
         .filter_map(|d| d.roster.hltv_name.as_deref())
         .collect();
     let no_server = demos.iter().filter(|d| d.roster.server.is_none()).count();
-    let few_ids = demos.iter().filter(|d| ids(&d.roster).len() < 2).count();
+    let few_ids = demos
+        .iter()
+        .filter(|d| ids(&d.roster).len() < MIN_IDS)
+        .count();
     let no_user_ids = demos
         .iter()
         .filter(|d| {
@@ -262,7 +407,7 @@ fn main() {
         recorders.len()
     );
     println!(
-        "{no_server} without a server, {few_ids} with under 2 SteamIDs, {no_user_ids} with a server but no user ids at the start"
+        "{no_server} without a server, {few_ids} with under {MIN_IDS} SteamIDs, {no_user_ids} with a server but no user ids at the start"
     );
     println!(
         "{} matches of 2 or more recordings, holding {in_matches} recordings; grouped in {took:?}",
@@ -311,7 +456,7 @@ fn main() {
                 continue;
             }
             let (share, names, (same, of)) = overlap(&a.roster, &b.roster);
-            if share < 0.6 {
+            if share < MIN_SHARE {
                 continue;
             }
             let gap = sa.spawn_count.abs_diff(sb.spawn_count);
@@ -322,13 +467,13 @@ fn main() {
                 (false, 0) => "apart, same count",
                 (false, _) => "apart, other count",
             };
-            let tenths = if of < 2 {
+            let tenths = if of < MIN_IDS {
                 "no user ids to compare".to_string()
             } else {
                 format!("{:.1}", (same as f64 / of as f64 * 10.0).floor() / 10.0)
             };
             *table.entry((relation, tenths)).or_default() += 1;
-            if !joined && gap <= 3 {
+            if !joined && gap <= MAX_HALF_GAP {
                 near.push(format!(
                     "  names {names:.2} user ids {same}/{of} | {} #{} <> {} #{} | {} | {} <> {}",
                     sa.name,
@@ -343,13 +488,13 @@ fn main() {
         }
     }
     println!(
-        "\n== USER IDS: pairs on one map sharing 0.6 of their SteamIDs, by the share of those (with a user id at both starts) whose user ids agree =="
+        "\n== USER IDS: pairs on one map sharing {MIN_SHARE} of their SteamIDs, by the share of those (with a user id at both starts) whose user ids agree =="
     );
     for ((relation, tenths), count) in &table {
         println!("  {count:>6}  {relation:<20} {tenths}");
     }
     println!(
-        "\n== NEAR MISSES: within 3 map loads, not put together ({}) ==",
+        "\n== NEAR MISSES: within {MAX_HALF_GAP} map loads, not put together ({}) ==",
         near.len()
     );
     for line in near {
