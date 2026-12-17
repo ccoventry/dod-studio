@@ -90,9 +90,10 @@ export function createLaunchFiles({
   let settling = null;
   // The open question of which demo the Analyzer shows, while there is one.
   let picker = null;
-  // When the last question was cancelled: a batch that arrived before then
-  // was already on its way, and is cancelled with it.
-  let cancelledAt = -Infinity;
+  // When the last question was up, and how it was answered: a batch that
+  // arrived while it was up but missed its list was already on its way, and
+  // is answered with it, not opened over the answer.
+  let lastQuestion = { askedAt: Infinity, answeredAt: -Infinity, kind: null };
 
   const O = STRINGS.OPENED_FILES;
 
@@ -155,10 +156,11 @@ export function createLaunchFiles({
   // The Analyzer shows one demo, so more than one asks which (#2051). The
   // demo an earlier batch of the same burst showed is in the list too.
   async function openInAnalyzer(demos, earlier, arrivedAt) {
-    if (arrivedAt !== null && arrivedAt <= cancelledAt) {
-      // Already on its way when the question was cancelled.
-      toast(O.cancelledToast(demos.map(nameOf)), 'warning', 8000);
-      log(O.analyzerChoiceLog.cancelled(demos.length));
+    const { askedAt, answeredAt, kind } = lastQuestion;
+    if (arrivedAt !== null && arrivedAt >= askedAt && arrivedAt <= answeredAt && (kind === 'cancel' || kind === 'pick')) {
+      const names = demos.map(nameOf);
+      toast(kind === 'cancel' ? O.cancelledToast(names) : O.pickedToast(names), 'warning', 8000);
+      log(O.analyzerChoiceLog.lateCopy(demos.length, kind));
       return;
     }
     const all = joinDemoList(earlier.demo ? [earlier.demo] : [], demos);
@@ -175,6 +177,7 @@ export function createLaunchFiles({
   // demos joined while it was open).
   async function askWhichDemo(all) {
     log(O.analyzerChoiceLog.asked(all.length));
+    const askedAt = now();
     picker = askDemo(all);
     const open = picker;
     const choice = await open.answer;
@@ -182,7 +185,9 @@ export function createLaunchFiles({
     // The burst is answered: a later single demo opens without asking again.
     burst.setDemo(null);
     const list = open.list();
-    return { result: resolveAnalyzerChoice(choice, list), count: list.length };
+    const result = resolveAnalyzerChoice(choice, list);
+    lastQuestion = { askedAt, answeredAt: now(), kind: choice?.kind };
+    return { result, count: list.length };
   }
 
   async function actOnChoice({ result, count }) {
@@ -199,7 +204,6 @@ export function createLaunchFiles({
       log(queued ? O.analyzerChoiceLog.studio(result.demos.length, demTargetNames())
         : O.analyzerChoiceLog.studioNotQueued(result.demos.length, demTargetNames()));
     } else {
-      cancelledAt = now();
       log(O.analyzerChoiceLog.cancelled(count));
     }
   }

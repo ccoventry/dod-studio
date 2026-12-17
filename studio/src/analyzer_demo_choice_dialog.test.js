@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { isThemedConfirmOpen } from './themed_confirm.js';
 import { askAnalyzerDemo } from './analyzer_demo_choice_dialog.js';
 
 // A page just big enough for the dialog: elements that hold children and
@@ -17,6 +18,8 @@ function fakeElement(tag) {
   };
   return el;
 }
+
+vi.mock('./themed_confirm.js', () => ({ isThemedConfirmOpen: vi.fn(() => false) }));
 
 let keys;
 beforeEach(() => {
@@ -89,6 +92,28 @@ describe('askAnalyzerDemo', () => {
     cancel.click();
     await q.answer;
     expect(document.activeElement).toBe(opener);
+  });
+
+  it('with a confirm box above it, Esc leaves the question open and Tab is not wrapped', () => {
+    const q = askAnalyzerDemo(['a.dem', 'b.dem']);
+    const modal = document.body.children[0];
+    isThemedConfirmOpen.mockReturnValue(true);
+    buttonsOf(modal).children[1].focus();
+    const tab = { key: 'Tab', shiftKey: false, preventDefault: vi.fn() };
+    keys[0](tab);
+    keys[0]({ key: 'Escape', stopPropagation: vi.fn() });
+    isThemedConfirmOpen.mockReturnValue(false);
+    expect(modal.removed).toBe(false);
+    expect(tab.preventDefault).not.toHaveBeenCalled();
+    expect(q.list()).toHaveLength(2);
+  });
+
+  it('Tab with focus outside the dialog goes to the first demo', () => {
+    askAnalyzerDemo(['a.dem', 'b.dem']);
+    const modal = document.body.children[0];
+    document.activeElement = fakeElement('div');
+    keys[0]({ key: 'Tab', shiftKey: false, preventDefault: vi.fn() });
+    expect(document.activeElement).toBe(list(modal).children[0]);
   });
 
   it('add says how many demos were new', () => {

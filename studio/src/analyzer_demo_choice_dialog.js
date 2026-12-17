@@ -81,7 +81,8 @@ const focusables = (dialog) => [...dialog.list.children, dialog.studio, dialog.c
 function trapTab(e, dialog) {
   const items = focusables(dialog);
   const at = items.indexOf(document.activeElement);
-  const wrapTo = e.shiftKey && at <= 0 ? items[items.length - 1] : !e.shiftKey && at === items.length - 1 ? items[0] : null;
+  // Focus outside the dialog (at -1) is brought back in, to the first control or the last.
+  const wrapTo = e.shiftKey && at <= 0 ? items[items.length - 1] : !e.shiftKey && (at === -1 || at === items.length - 1) ? items[0] : null;
   if (!wrapTo) return;
   e.preventDefault?.();
   wrapTo.focus();

@@ -308,6 +308,7 @@ export const SHELL_STRINGS = {
       picked: (n) => `Open from Explorer: one of ${n} demos was picked for the Demo Analyzer`,
       studio: (n, { setting, queue }) => `Open from Explorer: ${n} demos opened in Studio's queue; "${setting}" is now ${queue}`,
       studioNotQueued: (n, { setting, queue }) => `Open from Explorer: a scan is running, so ${n} demos were not added; "${setting}" is now ${queue}`,
+      lateCopy: (n, kind) => `Open from Explorer: ${n} demo(s) that came while the question was up were not opened (${kind === 'pick' ? 'a demo was picked' : 'it was cancelled'})`,
       cancelled: (n) => `Open from Explorer: cancelled, none of the ${n} demos opened`,
     },
     // "Open all in Studio instead" while a scan keeps the demos out of the queue.
@@ -317,6 +318,9 @@ export const SHELL_STRINGS = {
     // A demo that was on its way when the question was cancelled.
     cancelledToast: (names) =>
       `${listNames(names)} ${wasOrWere(names)} not opened: the question before was cancelled. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again.`,
+    pickedToast: (names) =>
+      `${listNames(names)} ${wasOrWere(names)} not opened: they came after you picked a demo. ` +
       `Open ${names.length > 1 ? 'them' : 'it'} again.`,
     failedLog: (err) => `Open from Explorer: taking or opening the files failed: ${err}`,
     notOpenedLog: (projects) =>

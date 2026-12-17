@@ -336,6 +336,41 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(h.app.askDemo).toHaveBeenCalledTimes(1);
     expect(h.app.openDemoInAnalyzer).not.toHaveBeenCalled();
+    expect(h.app.toast).toHaveBeenCalledWith(expect.stringMatching(/c\.dem was not opened/), 'warning', expect.any(Number));
+    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('cancelled'));
+  });
+
+  it('a copy already on its way when a demo is picked does not replace it, and is named in a toast', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(350);
+    h.handOver(['c.dem']);
+    await vi.advanceTimersByTimeAsync(10);
+    fakeQuestion.last.choose({ kind: 'pick', path: 'b.dem' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openDemoInAnalyzer).toHaveBeenCalledTimes(1);
+    expect(h.app.openDemoInAnalyzer).toHaveBeenCalledWith('b.dem');
+    expect(h.app.toast).toHaveBeenCalledWith(expect.stringMatching(/c\.dem was not opened: they came after you picked/), 'warning', expect.any(Number));
+  });
+
+  it('a single demo that arrived before the question was asked opens after its Cancel', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    let release;
+    h.app.openProject.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    h.handOver(['D:\\p\\one.dodstudio', 'a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(5000);
+    h.handOver(['z.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    release(true);
+    await vi.advanceTimersByTimeAsync(10);
+    fakeQuestion.last.choose({ kind: 'cancel' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openDemoInAnalyzer).toHaveBeenCalledWith('z.dem');
   });
 
   it('a demo opened after Cancel opens, whenever it comes', async () => {
