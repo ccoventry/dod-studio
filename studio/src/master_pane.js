@@ -246,6 +246,20 @@ export function setMissingDemosView(view) {
   currentMissingDemos = view;
 }
 
+// queue_attention.js's panel above the table, drawn with the queue (#2065).
+let currentAttentionView = { draw: () => {} };
+
+/** Sets what draws the needs-attention panel: `draw(demos)`. */
+export function setQueueAttentionView(view) {
+  currentAttentionView = view;
+}
+
+/** What a queue row's Split and Repair buttons run, for the panel's rows
+ *  (#2065): `{ split(demo, update), repair }`, the repair's own pair or null. */
+export function getRowActionHandlers() {
+  return { split: currentOnSplitDemo, repair: currentRepairHandlers };
+}
+
 /** A queued demo is at another path now: its row keeps its tick, who recorded
  *  it and its place under Tracked only, which are all kept by path. */
 export function renameDemoPath(oldPath, newPath) {
@@ -263,7 +277,7 @@ let currentGroupBadge = () => null;
 // `viewOf(demo)` the group's view (demo_groups_logic.js's groupView) or
 // null, `isExpanded(view)` and `toggle(view)` for its ▸ / ▾, and
 // `openMenu(view, { at, row, fromKeyboard })` for its right-click menu.
-let currentGroups = { viewOf: () => null, isExpanded: () => false, toggle: () => {}, openMenu: () => {} };
+let currentGroups = { viewOf: () => null, isExpanded: () => false, toggle: () => {}, openMenu: () => {}, ungroup: () => {} };
 
 /**
  * A demo group's row (queue_group_row.js) wired to the queue: a click
@@ -301,6 +315,7 @@ function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
       view.parts.forEach((d) => (ticked ? checkedPaths.add(d.path) : checkedPaths.delete(d.path)));
       renderMasterList(currentDemos, selectedDemoIdx);
     },
+    onUngroup: () => currentGroups.ungroup(view),
     onMenu: (e, fromKeyboard) => {
       const box = tr.getBoundingClientRect();
       const at = fromKeyboard ? { x: box.left + 32, y: box.bottom } : { x: e.clientX, y: e.clientY };
@@ -503,6 +518,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   }
   syncTrackedOnlyControl();
   currentMissingDemos.draw(currentDemos);
+  currentAttentionView.draw(currentDemos);
 
   const tableBody = document.querySelector('#master-demo-table-body');
   if (!tableBody) return;

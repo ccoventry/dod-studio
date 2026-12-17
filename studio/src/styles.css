@@ -1743,6 +1743,62 @@ button.danger-btn {
   margin: 8px 0;
 }
 
+/* #2065: the Master Demo Queue's needs-attention panel; the Maps needed
+   banner (map_warnings.js) sits inside it. Hidden while it has no rows. */
+.queue-attention {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 12px;
+}
+
+.queue-attention:not(:has(.queue-attention-row, #map-warning-banner:not([hidden]))) {
+  display: none;
+}
+
+.queue-attention-title {
+  font-weight: bold;
+  margin-bottom: 6px;
+}
+
+.queue-attention-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.queue-attention-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.queue-attention-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+#map-warning-banner {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--warn-note-border);
+}
+
+.queue-attention-row + #map-warning-banner {
+  margin-top: 6px;
+}
+
+.demo-group-ungroup-btn {
+  flex-shrink: 0;
+  font-size: 0.75em;
+  font-weight: normal;
+  padding: 0 6px;
+}
+
 /* #217: a demo that recorded more than one map, above every analyzer tab. */
 .analyzer-multimap-banner {
   display: flex;

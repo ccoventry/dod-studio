@@ -16,12 +16,14 @@
   <button class="nav-tab-btn active" data-nav="workspace">Studio</button>
   <input id="demo-search-input" />
   <span id="scan-status">Status: Ready</span>
+  <div id="queue-attention-panel" class="queue-attention"><div id="queue-attention-rows"></div><div id="map-warning-banner" hidden></div></div>
   <table id="master-demo-table"><tbody id="master-demo-table-body"></tbody></table>
 
   <script type="module">
     import { initMasterPane, renderMasterList } from '/src/master_pane.js';
     import { createQueueMatchGroups } from '/src/queue_match_groups.js';
     import { createDemoGroups } from '/src/demo_groups.js';
+    import { createQueueAttention } from '/src/queue_attention.js';
     import { startDemoContextMenu } from '/src/demo_context_menu.js';
 
     const names = ['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem'];
@@ -40,6 +42,7 @@
       render();
     });
     const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => { dirty += 1; }, renderQueue: render });
+    createQueueAttention({ getDemos: () => demos, groups });
     const { regroup } = createQueueMatchGroups({ getDemos: () => demos, renderQueue: render, onGrouped: groups.offer });
     startDemoContextMenu({ startReview: () => {}, demoGroupActions: groups.menuActions });
     render();

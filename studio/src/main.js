@@ -65,6 +65,7 @@ import { createProjectRescan } from './project_rescan.js';
 import { createRescanRecent, isRescanRecentRunning } from './rescan_recent.js';
 import { createQueueMatchGroups } from './queue_match_groups.js';
 import { createDemoGroups } from './demo_groups.js';
+import { createQueueAttention } from './queue_attention.js';
 import { createQueueGroupBy, isGroupedByMatch } from './queue_group_by.js';
 import { createQueueSortBy } from './queue_sort_by.js';
 import { createProjectSession } from './project_session.js';
@@ -156,6 +157,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
   // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
   const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); }, isQuiet: isRescanRecentRunning });
+  createQueueAttention({ getDemos: queue.getDemos, groups: demoGroups }); // the queue's needs-attention panel (#2065)
   const projectSession = createProjectSession({
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),

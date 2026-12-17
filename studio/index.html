@@ -223,10 +223,17 @@
             </div>
             <!-- missing_demos.js: how many demos are missing, and Look again (#1964). -->
             <div id="missing-demos-line" class="missing-demos-line" hidden></div>
-            <!-- Populated by map_warnings.js when a scanned demo needs a map
-                 that is missing or is a different build than it was recorded
-                 on. Stays hidden when the library is complete. -->
-            <div id="map-warning-banner" hidden></div>
+            <!-- The needs-attention panel (#2065): queue_attention.js fills the
+                 rows (split, repair, no camera, group); the maps part below is
+                 map_warnings.js's. The panel hides itself while both are empty. -->
+            <div id="queue-attention-panel" class="queue-attention">
+              <div class="queue-attention-title" data-str="QUEUE_ATTENTION.TITLE">Needs attention</div>
+              <div id="queue-attention-rows"></div>
+              <!-- Populated by map_warnings.js when a scanned demo needs a map
+                   that is missing or is a different build than it was recorded
+                   on. Stays hidden when the library is complete. -->
+              <div id="map-warning-banner" hidden></div>
+            </div>
             <!-- map_warnings.js: which queued demos play on an old map build
                  from Studio's map builds (#1547). -->
             <div id="map-builds-note" class="map-builds-note" hidden></div>

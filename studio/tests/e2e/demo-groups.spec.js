@@ -2,8 +2,8 @@
 // reconnected — driven against tests/e2e/demo-groups.html. See
 // tests/e2e/README.md.
 //
-// Pins that a found split half is asked about once, with Group / Not now /
-// Never for these; that Group badges the parts and saves the decision by file
+// Pins that a found split half is asked about once, in the needs-attention
+// panel (#2065) naming its demos, with Group / Never for these and a dismiss for Not now; that Group badges the parts and saves the decision by file
 // key; that the right-click menu ungroups and groups back; and that a set
 // decided or put off isn't asked about again.
 import { test, expect } from './fixtures.js';
@@ -22,7 +22,7 @@ const GROUPING = {
 };
 const KEYS = ['1000-key0', '1001-key1', '1002-key2'];
 const PATHS = [D('h1_p1.dem'), D('h1_p2.dem'), D('h1_p3.dem')];
-const PROMPT = 'These 3 demos look like one half of a match (dicE[: :]stealthlol, dod_saints2_b2, K@R - Atlanta): group them?';
+const PROMPT = 'h1_p1.dem, h1_p2.dem, h1_p3.dem: look like one half of a match (dicE[: :]stealthlol, dod_saints2_b2, K@R - Atlanta)';
 
 async function gotoHarness(page) {
   await page.addInitScript((grouping) => {
@@ -34,7 +34,7 @@ async function gotoHarness(page) {
   await page.evaluate(() => window.__regroup());
 }
 
-const prompt = (page) => page.locator('#toast-container .toast', { hasText: 'one half of a match' });
+const prompt = (page) => page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]');
 const row = (page, name) => page.locator('#master-demo-table-body tr', { hasText: name });
 const badges = (page) => page.locator('.demo-group-badge');
 const item = (page, label) => page.locator('.context-menu .context-menu-item', { hasText: label });
@@ -76,7 +76,7 @@ test('Never for these is saved and never asked again', async ({ page }) => {
 
 test('Not now saves nothing and is not asked again in this window', async ({ page }) => {
   await gotoHarness(page);
-  await prompt(page).getByRole('button', { name: 'Not now' }).click();
+  await prompt(page).locator('.queue-attention-dismiss').click();
   expect(await state(page)).toBeUndefined();
   await page.evaluate(() => window.__regroup());
   await expect(prompt(page)).toHaveCount(0);
@@ -122,7 +122,7 @@ test('a set resting on the server clock alone is asked about as less sure', asyn
   await page.goto('/tests/e2e/demo-groups.html');
   await page.waitForFunction(() => window.__harnessReady === true);
   await page.evaluate(() => window.__regroup());
-  await expect(prompt(page)).toContainText('These 3 demos may be one half of a match');
+  await expect(prompt(page)).toContainText('h1_p1.dem, h1_p2.dem, h1_p3.dem: may be one half of a match');
   await expect(prompt(page)).toContainText('going by the server clock alone');
 });
 
@@ -141,6 +141,16 @@ test('a part removed while the question is up: Group then saves nothing', async 
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
   await expect(badges(page)).toHaveCount(0);
   expect(await state(page)).toBeUndefined();
+});
+
+test('the question names each demo file, and a group row has a visible Ungroup', async ({ page }) => {
+  await gotoHarness(page);
+  await expect(prompt(page).locator('.queue-attention-text')).toContainText('h1_p1.dem, h1_p2.dem');
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(prompt(page)).toHaveCount(0);
+  await groupRows(page).first().getByRole('button', { name: 'Ungroup' }).click();
+  await expect(groupRows(page)).toHaveCount(0);
+  await expect(prompt(page)).toHaveCount(0);
 });
 
 test('a grouped half that grows a part replaces its group, never a second one', async ({ page }) => {

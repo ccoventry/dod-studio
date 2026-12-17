@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!--
+  Harness for the Master Demo Queue's needs-attention panel (#2065):
+  queue_attention.js over master_pane.js's table, with a two-map demo, a
+  damaged one, one with no camera data, a whole one and a demo split already.
+  The Split and Repair handlers record what ran in #result and wait for
+  window.__finishRow(). Group offers are covered by demo-groups.spec.js.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>queue_attention.js harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <input id="demo-search-input" />
+  <div id="queue-attention-panel" class="queue-attention">
+    <div class="queue-attention-title">Needs attention</div>
+    <div id="queue-attention-rows"></div>
+    <div id="map-warning-banner" hidden></div>
+  </div>
+  <table id="master-demo-table">
+    <thead><tr><th><div id="status-count-legend"></div></th><th><div id="review-count-legend"></div></th></tr></thead>
+    <tbody id="master-demo-table-body"></tbody>
+  </table>
+  <div id="result"></div>
+
+  <script type="module">
+    import { initMasterPane, renderMasterList, setRepairDemoHandlers } from '/src/master_pane.js';
+    import { createQueueAttention } from '/src/queue_attention.js';
+
+    const demos = [
+      { name: 'two_maps.dem', path: 'C:\\demos\\two_maps.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
+      { name: 'broken.dem', path: 'C:\\demos\\broken.dem', streaks: [], signon_maps: ['dod_anzio'],
+        damage: { read_up_to_secs: 507.4, frame_index: 1, byte_offset: 2433784, bytes_unread: 79927172, reason: 'a frame does not parse' } },
+      { name: 'frozen.dem', path: 'C:\\demos\\frozen.dem', streaks: [], signon_maps: ['dod_anzio'], no_camera_data: true },
+      { name: 'fine.dem', path: 'C:\\demos\\fine.dem', streaks: [], signon_maps: ['dod_anzio'] },
+      { name: 'done.dem', path: 'C:\\demos\\done.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
+    ];
+    const result = document.querySelector('#result');
+    // done.dem's maps were split next to it already.
+    window.__mockInvokeHandlers.demo_split_status = ({ path }) => ({ split: path.includes('done'), files: [] });
+    window.__mockInvokeHandlers.demo_repairable = () => ({ repairable: true, maps: ['dod_anzio'] });
+    const hold = (what) => async (demo) => {
+      result.textContent = `${what} ${demo.name}`;
+      await new Promise((resolve) => { window.__finishRow = resolve; });
+    };
+    initMasterPane(null, null, null, null, hold('split'));
+    setRepairDemoHandlers({ repair: hold('repair'), repairSplit: hold('repair-split') });
+    const groups = { offers: () => [], answer: () => {}, onLoaded: (fn) => { window.__reopen = fn; } };
+    createQueueAttention({ getDemos: () => demos, groups });
+    window.__redraw = () => renderMasterList(demos, null, () => {});
+    window.__redraw();
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

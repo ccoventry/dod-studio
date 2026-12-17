@@ -242,9 +242,6 @@ function render() {
   const demoCount = entries.reduce((n, p) => n + p.demos.length, 0);
 
   el.hidden = false;
-  el.style.cssText =
-    'margin: 8px 0; padding: 10px 12px; border: 1px solid var(--warn-note-border); ' +
-    'border-radius: 4px; background: var(--warn-note-bg); color: var(--warn-note-text); font-size: 12px;';
 
   const rows = entries
     .map((p) => {
@@ -256,6 +253,8 @@ function render() {
             <strong>${p.mapName}</strong>
             <span style="opacity:.75"> — ${escapeHtml(label(p))}, ${demos}</span>
             ${addonFileNote(p)}
+            <span class="map-warning-demos" style="display:block; opacity:.75"
+                  title="${escapeHtml(p.demos.join('\n'))}">${escapeHtml(STRINGS.MAPS.demoNames(p.demos))}</span>
           </span>
           ${rowButtons(p)}
         </div>`;
