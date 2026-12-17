@@ -102,7 +102,13 @@ test('an analyzer file that fails to download says to reload, and a later drop w
   const demo = demoFile('ci_fixture.dem', readFileSync(FIXTURE));
   await page.setInputFiles('#file-input', demo);
   await expect(report(page)).toHaveText(/could not load\. Reload the page and try again\.$/);
-  // The browser and the page both log the failed file; that is the point here.
+  // The browser, the worker and the page all log the failed file; that is the
+  // point here. The worker's and the browser's reports reach the test on their
+  // own channels, so wait for all three before clearing, or a late one lands
+  // after the clear and fails the test (#2083).
+  const logged = (prefix) => problems.some((p) => p.startsWith(prefix));
+  await expect.poll(() => [logged('request failed:'), logged('console: The analyzer did not load'), logged('console: Failed to analyze')])
+    .toEqual([true, true, true]);
   problems.length = 0;
 
   await page.unroute('**/*.wasm');
