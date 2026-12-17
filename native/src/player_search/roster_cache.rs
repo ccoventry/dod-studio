@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 /// Bumped when what a roster holds, or how it is read, changes: an older
 /// file is dropped and every demo read again.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The cache's file in the app data folder.
 pub fn cache_file() -> PathBuf {
@@ -155,6 +155,7 @@ mod tests {
         Roster {
             demo_type: DemoType::Pov,
             map: "dod_anzio".into(),
+            maps: vec!["dod_anzio".into()],
             length_secs: Some(12.5),
             hltv_name: None,
             players: vec![RosterPlayer {

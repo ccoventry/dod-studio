@@ -45,7 +45,10 @@ export const FIND_BY_PLAYER_STRINGS = {
     IN_PROJECT_YES: 'Yes',
     /** The In project cell of a demo whose Split Maps pieces the project holds instead (#2076). */
     IN_PROJECT_SPLIT_PIECES: 'Split pieces in project',
-    IN_PROJECT_SPLIT_PIECES_TITLE: 'The project holds this demo as its Split Maps pieces, so it is not added again.',
+    IN_PROJECT_SPLIT_PIECES_TITLE: 'The project holds the Split Maps piece of every map in this demo, so it is not added again.',
+    /** A demo with only some of its maps' pieces in the project: it can still be ticked (adds the whole demo). */
+    splitPiecesSome: (have, of) => `Split pieces in project (${have} of ${of} maps)`,
+    SPLIT_PIECES_SOME_TITLE: 'The project holds the Split Maps pieces of only some of this demo\'s maps. Tick it to add the whole demo.',
     LENGTH_UNKNOWN: '?',
     NO_RESULTS_ROW: 'No demos found yet.',
     NEED_QUERY: 'Type a SteamID or part of a name first.',

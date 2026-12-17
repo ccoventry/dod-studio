@@ -96,6 +96,8 @@ pub struct DemoMatch {
     pub kind: MatchKind,
     pub demo_type: DemoType,
     pub map: String,
+    /// Every map the demo signs on to, in order.
+    pub maps: Vec<String>,
     pub length_secs: Option<f32>,
     /// The POV demo's recorder, by their last name in it.
     pub recorder_name: Option<String>,
@@ -514,6 +516,7 @@ fn match_groups(
                 kind,
                 demo_type: roster.demo_type,
                 map: roster.map.clone(),
+                maps: roster.maps.clone(),
                 length_secs: roster.length_secs,
                 recorder_name: roster.recorder().and_then(|r| r.names.last().cloned()),
                 hltv_name: roster.hltv_name.clone(),

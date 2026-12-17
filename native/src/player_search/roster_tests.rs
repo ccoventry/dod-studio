@@ -17,13 +17,18 @@ fn header(map: &str, directory_offset: i32) -> Vec<u8> {
 
 /// A `svc_serverinfo` whose recording client is in `slot`.
 fn server_info(slot: u8) -> Vec<u8> {
+    server_info_on(slot, "dod_anzio")
+}
+
+/// A `svc_serverinfo` for `map` whose recording client is in `slot`.
+fn server_info_on(slot: u8, map: &str) -> Vec<u8> {
     let mut m = vec![SVC_SERVER_INFO];
     m.extend_from_slice(&48i32.to_le_bytes());
     m.extend_from_slice(&1i32.to_le_bytes());
     m.extend_from_slice(&0x1234_5678u32.to_le_bytes());
     m.extend_from_slice(&[0; 16]);
     m.extend_from_slice(&[32, slot, 1]);
-    m.extend_from_slice(b"dod\0server\0maps/dod_anzio.bsp\0\0\0");
+    m.extend_from_slice(format!("dod\0server\0maps/{map}.bsp\0\0\0").as_bytes());
     m
 }
 
@@ -302,4 +307,22 @@ fn the_ci_fixtures_roster_matches_its_analysis() {
             p.name
         );
     }
+}
+
+/// A multi-map demo lists every map it signs on to, in order, as
+/// `demo_split::quick_maps` does (#2076).
+#[test]
+fn every_map_a_demo_signs_on_to_is_listed_in_order() {
+    let bytes = demo(
+        &[
+            server_info_on(3, "dod_anzio"),
+            user_info(3, 11, &player("m00cat", STEAM_A)),
+            server_info_on(3, "dod_flash"),
+        ],
+        0,
+        Some(10.0),
+    );
+    let roster = read(&bytes, 7);
+    assert_eq!(roster.maps, ["dod_anzio", "dod_flash"]);
+    assert_eq!(roster.maps, crate::demo_split::quick_maps(&bytes, 48));
 }

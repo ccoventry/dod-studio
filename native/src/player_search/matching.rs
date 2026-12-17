@@ -79,6 +79,7 @@ mod tests {
         Roster {
             demo_type,
             map: "dod_anzio".into(),
+            maps: Vec::new(),
             length_secs: None,
             hltv_name: None,
             players,

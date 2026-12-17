@@ -105,6 +105,49 @@ export function isSplitPieceOf(piece, original) {
   return maps.some((_, i) => splitPieceStems(stem, maps, i).includes(pieceStem));
 }
 
+/**
+ * The Split Maps pieces in `demos`, looked up by file stem: the demos that play
+ * one map (or whose map list an old project never saved), each under its file
+ * stem. One pass, so many sources are checked against a big queue without
+ * walking it for each (a search can list thousands of demos).
+ */
+export function splitPieceTable(demos) {
+  const table = new Map();
+  for (const d of demos || []) {
+    const maps = d?.signon_maps;
+    if (Array.isArray(maps) ? maps.length !== 1 : !d?.map_name) continue;
+    const stem = fileStem(d.path);
+    if (!table.has(stem)) table.set(stem, []);
+    table.get(stem).push(d);
+  }
+  return table;
+}
+
+/**
+ * How many of `original`'s maps have their Split Maps piece in the queue:
+ * `{ have, of }`, or null when `original` plays fewer than two maps. A piece
+ * counts for map `i` when its file name is a name Split Maps gives map `i`
+ * (`splitPieceStems`, also for a repaired copy's pieces), it plays that map, and
+ * `sameRecording(piece)` accepts it (the caller's check of type and recorder,
+ * since a search result has no recorder id). `table` is `splitPieceTable`.
+ */
+export function mapsWithPieces(original, table, sameRecording = () => true) {
+  const maps = original?.signon_maps || [];
+  if (maps.length < 2) return null;
+  const stem = fileStem(original.path);
+  let have = 0;
+  maps.forEach((map, i) => {
+    const wanted = String(map || '').toLowerCase();
+    const names = [stem, `${stem}_repaired`].flatMap((s) => splitPieceStems(s, maps, i));
+    const held = names.some((name) => (table.get(name) || []).some((p) => {
+      const played = String(p.signon_maps?.[0] ?? p.map_name ?? '').toLowerCase();
+      return wanted !== '' && played === wanted && sameRecording(p);
+    }));
+    if (held) have += 1;
+  });
+  return { have, of: maps.length };
+}
+
 /** The player a highlight belongs to: SteamID, else name, else null. */
 function playerOf(streak) {
   return streak.steam_id || streak.target_player || null;

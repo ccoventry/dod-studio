@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { playerQuery, defaultFolders, withoutNested, rowsFor, holdsSplitPieces, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
+import { playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
 
 describe('playerQuery', () => {
   it('turns a SteamID in any form into its SteamID64', () => {
@@ -114,25 +114,66 @@ describe('typeLabel and typeTitle', () => {
 });
 
 describe('split pieces in the project (#2076)', () => {
-  const uncut = { path: 'E:\\demos\\match.dem', copies: [], key: '900-zzz', map: 'dod_charlie' };
-  const piece = (name, map) => ({ path: `D:\\project\\${name}.dem`, signon_maps: [map], file_key: `1-${name}` });
-  it('counts a demo as in project when its Split Maps pieces are in', () => {
-    const [row] = rowsFor([uncut], [piece('match_split1_charlie', 'dod_charlie'), piece('match_split2_flash', 'dod_flash')]);
+  const uncut = { path: 'E:\\demos\\match.dem', copies: [], key: '900-zzz', map: 'dod_charlie', maps: ['dod_charlie', 'dod_flash'], demoType: 'POV', recorderName: 'm00cat' };
+  const piece = (name, map, extra = {}) => ({ path: `D:\\project\\${name}.dem`, signon_maps: [map], file_key: `1-${name}`, is_pov: true, recorder_name: 'm00cat', ...extra });
+  const both = [piece('match_split1_charlie', 'dod_charlie'), piece('match_split2_flash', 'dod_flash')];
+  it('counts a demo as in project when the piece of every map is in', () => {
+    const [row] = rowsFor([uncut], both);
     expect(row.inProject).toBe(true);
-    expect(row.splitPieces).toBe(true);
+    expect(row.splitPieces).toEqual({ have: 2, of: 2 });
+    expect(inProjectCell(row).text).toBe('Split pieces in project');
   });
-  it('knows the older piece names too', () => {
-    expect(holdsSplitPieces(['E:\\a\\match.dem'], [piece('match_dod_flash', 'dod_flash')])).toBe(true);
-    expect(holdsSplitPieces(['E:\\a\\match.dem'], [piece('match_dod_flash_2', 'dod_flash')])).toBe(true);
+  it('a demo with only some of its pieces in stays tickable, unticked, and says how many (owner, 2026-12-17)', () => {
+    const [row] = rowsFor([uncut], [both[1]]);
+    expect(row.inProject).toBe(false);
+    expect(row.splitPieces).toEqual({ have: 1, of: 2 });
+    expect(inProjectCell(row).text).toBe('Split pieces in project (1 of 2 maps)');
+    expect(tickedAtStart([row]).size).toBe(0);
   });
-  it('is not fooled by another demo, or a multi-map demo', () => {
-    expect(rowsFor([uncut], [piece('other_split1_charlie', 'dod_charlie')])[0].inProject).toBe(false);
-    expect(rowsFor([uncut], [{ path: 'D:\\p\\match_split1_x.dem', signon_maps: ['a', 'b'] }])[0].inProject).toBe(false);
-    expect(rowsFor([uncut], [piece('match2_split1_charlie', 'dod_charlie')])[0].splitPieces).toBe(false);
+  it('a demo with no piece in starts ticked', () => {
+    const rows = rowsFor([uncut], []);
+    expect(rows[0].splitPieces).toBe(null);
+    expect(tickedAtStart(rows).has(uncut.path)).toBe(true);
+  });
+  it('knows the older piece names, and a repaired copy\'s pieces', () => {
+    const oldNames = [piece('match_dod_charlie', 'dod_charlie'), piece('match_dod_flash', 'dod_flash')];
+    expect(rowsFor([uncut], oldNames)[0].splitPieces).toEqual({ have: 2, of: 2 });
+    const repaired = [piece('match_repaired_split1_charlie', 'dod_charlie'), piece('match_repaired_split2_flash', 'dod_flash')];
+    expect(rowsFor([uncut], repaired)[0].inProject).toBe(true);
+  });
+  it('a piece from a project saved before the map list needs its name and map_name only', () => {
+    const old = both.map(({ signon_maps, ...rest }, i) => ({ ...rest, map_name: ['dod_charlie', 'dod_flash'][i] }));
+    expect(rowsFor([uncut], old)[0].inProject).toBe(true);
+  });
+  it('is not fooled by another demo of the same name (other recorder, other kind, other map)', () => {
+    expect(rowsFor([uncut], [piece('match_split1_charlie', 'dod_charlie', { recorder_name: 'bob' })])[0].splitPieces).toBe(null);
+    expect(rowsFor([{ ...uncut, demoType: 'HLTV', recorderName: null }], [both[0]])[0].splitPieces).toBe(null);
+    expect(rowsFor([uncut], [piece('match_split1_notes', 'dod_charlie')])[0].splitPieces).toBe(null);
+    expect(rowsFor([uncut], [piece('match_split1_charlie', 'dod_flash')])[0].splitPieces).toBe(null);
+    expect(rowsFor([uncut], [piece('match2_split1_charlie', 'dod_charlie')])[0].splitPieces).toBe(null);
+  });
+  it('a one-map demo is never the source of pieces', () => {
+    const one = { ...uncut, maps: ['dod_flash'] };
+    expect(rowsFor([one], [piece('match_dod_flash', 'dod_flash')])[0].splitPieces).toBe(null);
+    expect(rowsFor([{ ...uncut, maps: undefined }], both)[0].splitPieces).toBe(null);
+  });
+  it('an empty map name matches nothing', () => {
+    expect(rowsFor([{ ...uncut, maps: ['', ''] }], [piece('match_split1_', '')])[0].splitPieces).toBe(null);
+  });
+  it('a multi-map demo in the queue is not a piece', () => {
+    expect(rowsFor([uncut], [{ ...both[0], signon_maps: ['dod_charlie', 'dod_flash'] }])[0].splitPieces).toBe(null);
   });
   it('a demo held itself is not marked as pieces', () => {
     const [row] = rowsFor([uncut], [{ path: 'E:\\demos\\match.dem', file_key: '900-zzz', signon_maps: ['a', 'b'] }]);
     expect(row.inProject).toBe(true);
-    expect(row.splitPieces).toBe(false);
+    expect(row.splitPieces).toBe(null);
+    expect(inProjectCell(row).text).toBe('Yes');
+  });
+  it('3000 matches against a 2000-demo queue is quick', () => {
+    const matches = Array.from({ length: 3000 }, (_, i) => ({ ...uncut, path: `E:\\x\\m${i}.dem`, key: `k${i}` }));
+    const demos = Array.from({ length: 2000 }, (_, i) => piece(`other${i}`, 'dod_flash'));
+    const t = performance.now();
+    rowsFor(matches, demos);
+    expect(performance.now() - t).toBeLessThan(150);
   });
 });
