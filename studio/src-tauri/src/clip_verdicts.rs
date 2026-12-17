@@ -124,6 +124,9 @@ fn mark_verdicts(
             ClipVerdict::Failed(why) => {
                 block.captured = false;
                 block.renderable = false;
+                // The game's own failure is why there is no video (#2082):
+                // a clip it never recorded never started FFmpeg either.
+                block.no_video = false;
                 log_markdown(&crate::messages::capture::take_verify_clip_failed(
                     &block.take_key,
                     why,
@@ -249,6 +252,7 @@ mod tests {
                 ramped_gaps: 0,
                 not_reached: false,
                 skipped_by_game: None,
+                no_video: false,
             })
             .collect()
     }
@@ -380,6 +384,10 @@ mod tests {
     fn a_failed_clip_is_not_captured_however_full_its_folder() {
         let m = manifest("direct_to_video", &[Some(10.0), Some(10.0)]);
         let mut blocks = on_disk(&m);
+        // The take check found it without video too (#2082): the game's
+        // failure, not FFmpeg, is why.
+        blocks[1].no_video = true;
+        blocks[1].captured = false;
         let evidence = ClipEvidence {
             late_starts: vec![],
             reports: vec![
@@ -393,7 +401,7 @@ mod tests {
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 0);
         assert!(blocks[0].captured && blocks[0].clip_verdict.is_none());
-        assert!(!blocks[1].captured && !blocks[1].renderable);
+        assert!(!blocks[1].captured && !blocks[1].renderable && !blocks[1].no_video);
         assert_eq!(
             blocks[1].clip_verdict,
             Some(ClipVerdict::Failed(ClipFailure::NoStart))
