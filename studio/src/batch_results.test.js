@@ -21,6 +21,17 @@ describe('takeLabel', () => {
 });
 
 describe('resultsOf', () => {
+  it('does not count a rendered take the check also marked not captured as used (#2111)', () => {
+    const { rows, totals } = resultsOf({ blocks: [block({ captured: false, rendered: true, clip_verdict: { failed: 'no_stop' } }), block({ captured: true, renderable: false })] }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['failed', 'unrenderable']);
+    expect(totals.captured - totals.renderable).toBe(1);
+  });
+
+  it('shows a take rendered and kept as captured (#2111)', () => {
+    const { rows } = resultsOf({ blocks: [block({ captured: true, renderable: true, rendered: false })] }, dispatch());
+    expect(rows[0].status).toBe('ok');
+  });
+
   it('shows a take rendered and deleted while capturing as rendered, not unrenderable (#2111)', () => {
     const { rows, totals } = resultsOf({ blocks: [block({ captured: true, renderable: false, rendered: true }), block({ captured: true, renderable: false })] }, dispatch());
     expect(rows.map((r) => r.status)).toEqual(['rendered', 'unrenderable']);

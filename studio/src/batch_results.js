@@ -74,7 +74,8 @@ export function resultsOf(payload, dispatch) {
     // never started (#2082).
     // rendered: Render While Capturing rendered the take and deleted it, so
     // nothing is left to check, and an aborted batch's take check runs after
-    // that (#2111).
+    // that (#2111). A take rendered and kept is still on disk and
+    // renderable, so it stays 'ok'.
     // obs_salvaged: an OBS take salvaged after OBS's stop failed, cut off
     // where OBS's recording ended (#2066).
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
@@ -98,7 +99,7 @@ export function resultsOf(payload, dispatch) {
     totals: {
       takes: blocks.length,
       captured: blocks.filter((b) => b.captured).length,
-      renderable: blocks.filter((b) => b.renderable || b.rendered).length,
+      renderable: blocks.filter((b) => b.captured && (b.renderable || b.rendered)).length,
       bytes: rows.reduce((n, r) => n + r.bytes, 0),
     },
   };
@@ -174,8 +175,9 @@ function render() {
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
-      // No take to size or open: nothing was written.
-      const noTake = row.status === 'missing' || row.status === 'not_reached' || row.status === 'skipped';
+      // No take to size or open: nothing was written, or (rendered) the take
+      // was deleted and its folder holds only Studio's own file.
+      const noTake = ['missing', 'not_reached', 'skipped', 'rendered'].includes(row.status);
       size.textContent = noTake ? '—' : gbOrMbText(row.bytes);
       const open = document.createElement('td');
       if (!noTake && row.folder) {
