@@ -135,8 +135,9 @@ pub fn run() {
         std::env::args_os(),
         &std::env::current_dir().unwrap_or_default(),
     );
-    // Taken first, before anything else starts: copies started together (one
-    // per file Explorer opens) then end up in one window (#2051).
+    // The pipe is taken, or the files handed over, before anything else
+    // starts: copies started together (one per file Explorer opens) then end
+    // up in one window (#2051).
     let pending_open_files = open_files::PendingOpenFiles::new(&launch_files);
     #[cfg(windows)]
     let open_files_app = match open_files::own_pipe_name()
