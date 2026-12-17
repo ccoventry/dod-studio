@@ -16,11 +16,13 @@
 
 import { logFrontendEvent } from './ipc_bridge.js';
 import { getRowActionHandlers, setQueueAttentionView } from './master_pane.js';
-import { multiMapHint, isMultiMapDemo, startSplit } from './queue_multimap.js';
+import { multiMapHint, isMultiMapDemo, isSplitting, startSplit } from './queue_multimap.js';
+import { isDialogOpenBesides } from './themed_confirm.js';
+import { showToast } from './toast.js';
 import { damagedRepairHint } from './queue_repair_hint.js';
 import { isDamagedDemo } from './repair_view.js';
 import { mapsToSplit, repairableStatus } from './repair_status.js';
-import { splitStatus } from './split_status.js';
+import { isAlreadySplit, splitStatus } from './split_status.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
 import { DECISION } from './demo_groups_logic.js';
 import { attentionItems, barCounts, countByKind, KIND, sectionsOf, signature } from './queue_attention_logic.js';
@@ -97,16 +99,35 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     splittingAll = true;
     logFrontendEvent(A.splitAllStartLog(items.length));
     draw(getDemos());
-    let done = 0;
+    const tally = { done: 0, failed: 0, skipped: 0, total: items.length };
     try {
-      for (const item of items) {
-        if (await startSplit(item.demos[0], handlers.split)) done += 1;
+      for (const { demos: [demo] } of items) {
+        // Another split may have taken this demo since the list was made.
+        if (!(await stillToSplit(demo))) {
+          tally.skipped += 1;
+          continue;
+        }
+        try {
+          if (await startSplit(demo, handlers.split)) tally.done += 1;
+          else tally.failed += 1;
+        } catch (err) {
+          tally.failed += 1;
+          logFrontendEvent(A.splitAllFailedLog(nameOf(demo), err));
+          showToast(A.splitAllFailedToast(nameOf(demo)), 'error');
+        }
       }
     } finally {
       splittingAll = false;
-      logFrontendEvent(A.splitAllEndLog(done, items.length, Date.now() - started));
+      logFrontendEvent(A.splitAllEndLog(tally, Date.now() - started));
       draw(getDemos());
     }
+  }
+
+  /** Whether `demo` is still queued, not split already and not being split. */
+  async function stillToSplit(demo) {
+    if (!getDemos().some((d) => d.path === demo.path) || isSplitting(demo.path)) return false;
+    await split.check(demo.path, demo.signon_maps);
+    return !isAlreadySplit(split.last(demo.path));
   }
 
   function actionsOf(item) {
@@ -217,16 +238,24 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   function open() {
     if (!modal) return;
     modal.style.display = 'flex';
+    $('#queue-attention-close-btn')?.focus();
     const items = itemsFor(getDemos());
     logFrontendEvent(A.openedLog(items.length + visibleMapProblems().length));
     drawWindow(items);
   }
 
-  const close = () => { if (modal) modal.style.display = 'none'; };
+  const close = () => {
+    if (!modal) return;
+    modal.style.display = 'none';
+    $('#queue-attention-review-btn')?.focus();
+  };
 
   $('#queue-attention-review-btn')?.addEventListener('click', open);
   $('#queue-attention-close-btn')?.addEventListener('click', close);
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && isOpen()) close(); });
+  // Esc is for the dialog on top.
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isOpen() && !isDialogOpenBesides(modal)) close();
+  });
   // A map row fixed or hidden changes the bar's count.
   onMapProblemsChange(() => draw(getDemos()));
 

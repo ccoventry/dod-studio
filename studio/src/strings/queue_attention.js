@@ -49,6 +49,8 @@ export const QUEUE_ATTENTION_STRINGS = {
     openedLog: (rows) => `[attention] Review & fix opened with ${rows} rows`,
     dismissedLog: (kind, name) => `[attention] dismissed ${kind}: ${name}`,
     splitAllStartLog: (n) => `[attention] Split all: ${n} demos`,
-    splitAllEndLog: (done, n, ms) => `[attention] Split all done: ${done} of ${n} split in ${Math.round(ms / 1000)} s`,
+    splitAllEndLog: ({ done, failed, skipped, total }, ms) => `[attention] Split all done: ${done} of ${total} split, ${failed} failed, ${skipped} skipped, in ${Math.round(ms / 1000)} s`,
+    splitAllFailedLog: (name, err) => `[attention] Split all: ${name} failed: ${err}`,
+    splitAllFailedToast: (name) => `Split all: ${name} could not be split. The rest went on.`,
   },
 };

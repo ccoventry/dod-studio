@@ -154,10 +154,16 @@ function endSplitting(hint) {
   delete btn.dataset.splitting;
 }
 
+/** Whether a split of the demo at `path` is running. */
+export function isSplitting(path) {
+  return splitJobs.has(pathKey(path));
+}
+
 /**
  * Splits `demo` with `onSplit(demo, update)`, every hint of its path showing
  * the one bar. Resolves false when a split of it already runs (nothing
- * started), else true once it ends. The button and Split all run it.
+ * started) or, else once it ends whether it split: `onSplit` answering false is
+ * a failed split. The button and Split all run it.
  */
 export async function startSplit(demo, onSplit) {
   const key = pathKey(demo.path);
@@ -170,12 +176,11 @@ export async function startSplit(demo, onSplit) {
     job.hints.forEach((h) => showSplitProgress(h, p));
   };
   try {
-    await onSplit(demo, update);
+    return (await onSplit(demo, update)) !== false;
   } finally {
     splitJobs.delete(key);
     job.hints.forEach(endSplitting);
   }
-  return true;
 }
 
 /** The "2 maps · Split" button itself. */

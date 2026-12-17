@@ -50,15 +50,18 @@ export function listLibraryUses() {
   return [...libraryUses.values()];
 }
 let dismissed = false;
-/** Problem keys the user hid with a row's × (#2065): forgotten with the queue. */
-let dismissedKeys = new Set();
+/** Problem key -> the demo paths its row listed when the user hid it with ×
+ *  (#2065): a demo added since brings the row back. Forgotten with the queue. */
+let dismissedKeys = new Map();
 let onChange = () => {};
 
 /** The problems still to fix: not hidden by Dismiss or a row's ×, with the
  *  demos they are about (the Needs attention bar counts these, #2065). */
 export function visibleMapProblems() {
   if (dismissed) return [];
-  return [...problems].filter(([key]) => !dismissedKeys.has(key)).map(([key, p]) => ({ ...p, key }));
+  return [...problems]
+    .filter(([key, p]) => !dismissedKeys.has(key) || p.demoPaths.some((path) => !dismissedKeys.get(key).has(path)))
+    .map(([key, p]) => ({ ...p, key }));
 }
 
 /** Calls `fn` after every redraw of the maps list, with its rows changed or not. */
@@ -179,7 +182,7 @@ export function resetMapWarnings() {
   problems = new Map();
   libraryUses = new Map();
   dismissed = false;
-  dismissedKeys = new Set();
+  dismissedKeys = new Map();
   render();
 }
 
@@ -243,7 +246,11 @@ function render() {
   // While the banner's downloads run, a redraw (a scan ending, a WAD
   // arriving) would drop the step line and Cancel and enable the buttons
   // again; the click draws once its downloads end (#1639).
-  if (bannerRun) return;
+  // The bar's counts are not what #1639 protects: they stay live.
+  if (bannerRun) {
+    onChange();
+    return;
+  }
   renderLibraryNote();
   drawBanner();
   onChange();
@@ -381,7 +388,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
     }
 
     if (target.classList.contains('map-row-dismiss')) {
-      dismissedKeys.add(target.dataset.key);
+      dismissedKeys.set(target.dataset.key, new Set(problems.get(target.dataset.key)?.demoPaths));
       render();
       return;
     }
@@ -456,6 +463,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       if (!usesBannerStatus(problem)) {
         const missing = await fetchWads(problem.wads, gamePath, { signal: run.wads.signal });
         if (missing.length === 0) problems.delete(key);
+        onChange();
         continue;
       }
       const mapName = problem.mapName;
@@ -464,6 +472,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       try {
         const result = await downloadMap(mapName, problem.expectedChecksum, gamePath, run.job);
         problems.delete(key);
+        onChange(); // the bar's count, while the banner itself waits for the run's end
         (problem.demoPaths || []).forEach((p) => recheck.add(p));
         showToast(
           result.alreadyCorrect

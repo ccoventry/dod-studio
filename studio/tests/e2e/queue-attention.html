@@ -21,7 +21,7 @@
   <input id="demo-search-input" />
   <div id="queue-attention-bar" class="queue-attention-bar" hidden>
     <span id="queue-attention-text" class="queue-attention-bar-text"></span>
-    <button id="queue-attention-review-btn" class="queue-attention-review-btn">Review &amp; fix</button>
+    <button id="queue-attention-review-btn" class="primary-btn queue-attention-review-btn">Review &amp; fix</button>
   </div>
   <table id="master-demo-table">
     <thead><tr><th><div id="status-count-legend"></div></th><th><div id="review-count-legend"></div></th></tr></thead>
@@ -74,6 +74,10 @@
     const hold = (what) => async (demo) => {
       window.__calls.push(`${what} ${demo.name}`);
       await new Promise((resolve) => { window.__finishRow = resolve; });
+      // A split that fails answers false, or throws, as splitQueuedDemo can.
+      if (window.__splitThrows?.includes(demo.name)) throw new Error('boom');
+      if (window.__splitFails?.includes(demo.name)) return false;
+      return true;
     };
     initMasterPane(null, null, null, null, hold('split'));
     setRepairDemoHandlers({ repair: hold('repair'), repairSplit: hold('repair-split') });
@@ -88,6 +92,7 @@
     const attention = createQueueAttention({ getDemos: () => demos, groups, split });
     initMapWarnings(() => 'C:/Games/Half-Life/hl.exe');
     window.__demos = demos;
+    // Opens the window's second dialog for the Escape test.
     window.__redraw = () => renderMasterList(demos, null, () => {});
     window.__reset = () => attention.reset();
     window.__release = (from, to) => window.__held.slice(from, to).forEach((go) => go());

@@ -1796,6 +1796,25 @@ button.danger-btn {
   font-size: 13px;
 }
 
+/* The window's Split and Repair are full-size buttons, not the row's badges. */
+.queue-attention-window .multimap-split-btn,
+.queue-attention-window .damaged-repair-btn {
+  flex-shrink: 0;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 2px;
+  color: var(--text-soft);
+  background: var(--surface-raised);
+  border-color: var(--border-color);
+}
+
+.queue-attention-window .multimap-split-btn:hover:not(:disabled),
+.queue-attention-window .damaged-repair-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-accent);
+  color: var(--text-strong);
+}
+
 #map-warning-banner {
   margin: 8px 0;
   padding: 10px 12px;

@@ -13,6 +13,8 @@ const queueRow = (page, name) => page.locator('#master-demo-table-body tr', { ha
 // The window covers the queue, so a click on a queue row's button goes by event.
 const clickQueueButton = (page, name, selector) => queueRow(page, name).locator(selector).dispatchEvent('click');
 const calls = (page) => page.evaluate(() => window.__calls);
+const endLog = (page) => page.evaluate(() => window.__mockInvocations
+  .map((c) => c.args?.message).find((m) => m?.includes('Split all done')));
 const settle = (page) => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 150)));
 
 test.beforeEach(async ({ page }) => {
@@ -191,4 +193,155 @@ test('a group offer is a row naming its demos, answered through demo_groups', as
   await expect(group).toContainText('frozen.dem, fine.dem: look like one half of a match (m00cat, dod_anzio, srv)');
   await group.getByRole('button', { name: 'Never for these' }).click();
   expect(await page.evaluate(() => window.__answered)).toEqual([['k1', 'k2'], 'never']);
+});
+
+test('Split all skips a demo that was split since the list was made', async ({ page }) => {
+  await openWindow(page);
+  await page.getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem']);
+  await page.evaluate(() => {
+    window.__splitAnswers['C:\\demos\\twin.dem'] = { split: true, files: [] };
+    window.__finishRow();
+  });
+  await expect(page.getByRole('button', { name: 'Split all' })).toBeEnabled();
+  expect(await calls(page)).toEqual(['split two_maps.dem']);
+  expect(await endLog(page)).toContain('1 of 2 split, 0 failed, 1 skipped');
+});
+
+test('Split all skips a demo that left the queue', async ({ page }) => {
+  await openWindow(page);
+  await page.getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem']);
+  await page.evaluate(() => {
+    window.__demos.splice(window.__demos.findIndex((d) => d.name === 'twin.dem'), 1);
+    window.__finishRow();
+  });
+  await expect(page.getByRole('button', { name: 'Split all' })).toBeEnabled();
+  expect(await calls(page)).toEqual(['split two_maps.dem']);
+});
+
+test('Split all skips a demo whose split is already running from its row', async ({ page }) => {
+  await openWindow(page);
+  await clickQueueButton(page, 'twin.dem', '.multimap-split-btn');
+  await page.getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split twin.dem', 'split two_maps.dem']);
+  await page.evaluate(() => window.__finishRow());
+  await page.evaluate(() => window.__finishRow());
+  await expect(page.getByRole('button', { name: 'Split all' })).toBeEnabled();
+  expect(await calls(page)).toEqual(['split twin.dem', 'split two_maps.dem']);
+});
+
+test('Split all counts a split that fails as failed, not done', async ({ page }) => {
+  await page.evaluate(() => { window.__splitFails = ['two_maps.dem']; });
+  await openWindow(page);
+  await page.getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem']);
+  await page.evaluate(() => window.__finishRow());
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem', 'split twin.dem']);
+  await page.evaluate(() => window.__finishRow());
+  await expect.poll(() => endLog(page)).toContain('1 of 2 split, 1 failed, 0 skipped');
+});
+
+test('Split all goes on past a split that throws, and says so', async ({ page }) => {
+  await page.evaluate(() => { window.__splitThrows = ['two_maps.dem']; });
+  await openWindow(page);
+  await page.getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem']);
+  await page.evaluate(() => window.__finishRow());
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem', 'split twin.dem']);
+  await expect(page.locator('#toast-container')).toContainText('two_maps.dem could not be split');
+  await page.evaluate(() => window.__finishRow());
+  await expect.poll(() => endLog(page)).toContain('1 of 2 split, 1 failed, 0 skipped');
+});
+
+test('Split all keeps its state when the window is closed and opened again mid-run', async ({ page }) => {
+  await openWindow(page);
+  await page.getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem']);
+  await page.locator('#queue-attention-close-btn').click();
+  await openWindow(page);
+  await expect(page.getByRole('button', { name: 'Split all' })).toBeDisabled();
+  await expect(rowFor(page, 'two_maps.dem').locator('.multimap-split-btn')).toBeDisabled();
+  await page.evaluate(() => window.__finishRow());
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem', 'split twin.dem']);
+});
+
+test('the bar counts a map installed while another still downloads', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.check_demo_maps = () => [
+      { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'a.dem', expectedChecksum: 1 },
+      { state: 'missing', mapName: 'dod_y', demoName: 'b.dem', demoPath: 'b.dem', expectedChecksum: 2 },
+    ];
+    window.__downloads = [];
+    window.__mockInvokeHandlers.download_map = () => new Promise((resolve) => { window.__downloads.push(resolve); });
+    return window.__checkMaps();
+  });
+  await expect(page.locator('#queue-attention-text')).toContainText('2 maps needed');
+  await openWindow(page);
+  await page.locator('#map-download-all-btn').click();
+  await expect.poll(() => page.evaluate(() => window.__downloads.length)).toBe(1);
+  await page.evaluate(() => window.__downloads[0]({ alreadyCorrect: false, replacedPath: null }));
+  await expect(page.locator('#queue-attention-text')).toContainText('1 map needed');
+  await page.evaluate(() => window.__downloads[1]?.({ alreadyCorrect: false, replacedPath: null }));
+});
+
+test('a map row hidden with × comes back, and counts, when another demo needs the same map', async ({ page }) => {
+  await page.evaluate(() => { window.__mapsMissing = true; return window.__checkMaps(); });
+  await openWindow(page);
+  await modal(page).locator('.map-row-dismiss').click();
+  await expect(modal(page).locator('#map-warning-banner')).toBeHidden();
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.check_demo_maps = () => [
+      { state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'a.dem', expectedChecksum: 1 },
+      { state: 'missing', mapName: 'dod_x', demoName: 'c.dem', demoPath: 'c.dem', expectedChecksum: 1 },
+    ];
+    return window.__checkMaps();
+  });
+  await expect(modal(page).locator('#map-warning-banner')).toContainText('c.dem');
+  await expect(page.locator('#queue-attention-text')).toContainText('1 map needed');
+});
+
+test('opening the window puts focus in it, and closing returns it to Review & fix', async ({ page }) => {
+  await openWindow(page);
+  await expect(page.locator('#queue-attention-close-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(modal(page)).toBeHidden();
+  await expect(page.locator('#queue-attention-review-btn')).toBeFocused();
+});
+
+test('Escape leaves the window open while another dialog is on top', async ({ page }) => {
+  await openWindow(page);
+  await page.evaluate(() => {
+    const other = document.createElement('div');
+    other.className = 'modal';
+    other.id = 'other-dialog';
+    document.body.append(other);
+  });
+  await page.keyboard.press('Escape');
+  await expect(modal(page)).toBeVisible();
+  await page.evaluate(() => document.querySelector('#other-dialog').remove());
+  await page.keyboard.press('Escape');
+  await expect(modal(page)).toBeHidden();
+});
+
+test('the open window covers the queue: a click on a queue row lands in the window', async ({ page }) => {
+  await openWindow(page);
+  const hit = await queueRow(page, 'two_maps.dem').locator('input[type="checkbox"]').evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return !!top?.closest('#queue-attention-modal');
+  });
+  expect(hit).toBe(true);
+});
+
+test('in the window, Split and Repair are full-size buttons like Group, not badges', async ({ page }) => {
+  await openWindow(page);
+  const size = (locator) => locator.evaluate((el) => getComputedStyle(el).fontSize);
+  expect(await size(rowFor(page, 'two_maps.dem').locator('.multimap-split-btn'))).toBe('12px');
+  expect(await size(rowFor(page, 'broken.dem').locator('.damaged-repair-btn'))).toBe('12px');
+  expect(await size(queueRow(page, 'two_maps.dem').locator('.multimap-split-btn'))).not.toBe('12px');
+});
+
+test('Review & fix is the primary button', async ({ page }) => {
+  await expect(page.locator('#queue-attention-review-btn')).toHaveClass(/primary-btn/);
 });
