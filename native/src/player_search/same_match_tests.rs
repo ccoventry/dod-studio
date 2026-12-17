@@ -248,6 +248,31 @@ fn halves_whose_players_go_by_other_names_are_not_paired() {
 }
 
 #[test]
+fn a_rematch_at_the_same_spawn_count_of_a_restarted_server_is_kept_apart_by_names() {
+    // gskill vs icyHOT on harrington: KTP season 7's final and season 8 week
+    // 6, both at spawn count 3 on KTP - Chicago 1, the same twelve players,
+    // half of them renamed between the seasons.
+    let s7 = twelve("gsk ", "ih ");
+    let mut s8 = s7.clone();
+    for (_, name) in s8.iter_mut().step_by(2) {
+        name.push_str(" new");
+    }
+    let rows = grouped(vec![
+        (
+            "s7_final.dem",
+            DemoType::Hltv,
+            roster(ARMORY, Some(("KTP - Chicago 1 - HLTV", 3)), &s7),
+        ),
+        (
+            "s8_w6.dem",
+            DemoType::Pov,
+            roster(ARMORY, Some(("KTP - Chicago 1", 3)), &s8),
+        ),
+    ]);
+    assert_eq!(shown(&rows), [("s7_final.dem", None), ("s8_w6.dem", None)]);
+}
+
+#[test]
 fn a_roster_mostly_of_other_players_is_another_game() {
     // One team the same, the other a different clan: 6 of 12 shared, 0.5.
     let mut other = twelve("dicE ", "gsk ");

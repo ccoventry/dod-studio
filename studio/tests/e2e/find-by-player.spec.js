@@ -85,7 +85,7 @@ test('a search sends the SteamID64, the kinds and the folders, shows progress, t
   await expect(rows.nth(0)).toContainText('25:00');
   await expect(rows.nth(0).locator('td').nth(1)).toHaveText('POV');
   await expect(rows.nth(1).locator('td').nth(1)).toHaveText('HLTV');
-  await expect(page.locator('#find-by-player-table th')).toHaveText(['', 'Type', 'Map', 'Length', 'Their name', 'File', 'In project']);
+  await expect(page.locator('#find-by-player-table th')).toHaveText(['', 'Type', 'Map', 'Length', 'Their name', 'File', 'In project', 'Same match']);
   await expect(rows.nth(1)).toContainText('?');
   await expect(page.locator('#find-by-player-progress')).toBeHidden();
   await expect(page.locator('#find-by-player-status')).toContainText('3 demos found, 3 not in this project · 40 demos searched · 1 copy of the same demo skipped');
@@ -402,4 +402,48 @@ test('trims and cuts of one recording are one row with their other lengths; one 
   await page.locator('#find-by-player-select-new-btn').click();
   await expect(row('armory_whole.dem').locator('input')).not.toBeChecked();
   await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 1 demo to Project');
+});
+
+test('rows of one match are labelled with one number and one band, with a legend; a rematch gets its own (#2119)', async ({ page }) => {
+  await page.evaluate(() => {
+    const demo = (path, key, demoType, sameMatch) => ({
+      path, copies: [], key, kind: demoType === 'HLTV' ? 'inHltv' : 'recorded', demoType, map: 'dod_armory_b6', maps: ['dod_armory_b6'],
+      lengthSecs: 1300, recorderName: demoType === 'HLTV' ? null : 'm00cat', hltvName: null, playerName: 'm00cat', otherLengths: [], sameMatch,
+    });
+    window.__mockInvokeHandlers.find_demos_by_player = () => ({
+      // As the backend sends them: each match's rows together, first half first.
+      matches: [
+        demo('E:\\s8\\w4_h1.dem', '1-a', 'POV', 1),
+        demo('E:\\s8\\w4_h2.dem', '2-a', 'POV', 1),
+        demo('E:\\lan\\wsod25_hltv_h1.dem', '3-a', 'HLTV', 2),
+        demo('E:\\lan\\wsod25_m00cat_h1.dem', '4-a', 'POV', 2),
+        demo('E:\\other\\pub.dem', '5-a', 'POV', null),
+      ],
+      demosFound: 5, copiesSkipped: 0, fromCache: 0, readNow: 5, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 10,
+    });
+  });
+  await page.locator('#find-by-player-btn').click();
+  const legend = page.locator('#find-by-player-match-legend');
+  await expect(legend).toBeHidden();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+
+  const rows = page.locator('#find-by-player-body tr');
+  await expect(rows).toHaveCount(5);
+  await expect(page.locator('#find-by-player-table th').nth(7)).toHaveText('Same match');
+  const cells = await rows.evaluateAll((trs) => trs.map((tr) => [tr.cells[5].textContent, tr.cells[7].textContent, tr.className.match(/find-by-player-match-\w+/)?.[0] || '']));
+  expect(cells).toEqual([
+    ['w4_h1.dem', 'Match 1', 'find-by-player-match-odd'],
+    ['w4_h2.dem', 'Match 1', 'find-by-player-match-odd'],
+    ['wsod25_hltv_h1.dem', 'Match 2', 'find-by-player-match-even'],
+    ['wsod25_m00cat_h1.dem', 'Match 2', 'find-by-player-match-even'],
+    ['pub.dem', '', ''],
+  ]);
+  await expect(rows.nth(0).locator('td').nth(7)).toHaveAttribute('title', /same map, server and players/);
+  // The band shows on the row's first cell.
+  const band = await rows.nth(0).locator('td').first().evaluate((td) => getComputedStyle(td).boxShadow);
+  expect(band).toContain('inset');
+  await expect(legend).toBeVisible();
+  await expect(legend).toContainText('A rematch on the same map gets its own number.');
+  await expect(page.locator('#find-by-player-status')).toContainText('2 matches with more than one recording listed together');
 });

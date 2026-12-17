@@ -8,10 +8,9 @@
 //! - **Same half:** the same map, the same server, the same spawn count (the
 //!   server's map loads since it started, the same in an HLTV demo as in the
 //!   players' POVs), and at least [`MIN_SHARE`] of the smaller roster's
-//!   SteamIDs in both.
+//!   SteamIDs in both, at least [`SAME_NAMES`] of them with a name in common.
 //! - **Other half of the same match:** as above, but the spawn counts 1 to
-//!   [`MAX_HALF_GAP`] apart (the map is loaded again between halves), and
-//!   at least [`SAME_NAMES`] of the shared players with a name in common. A
+//!   [`MAX_HALF_GAP`] apart (the map is loaded again between halves). A
 //!   half pairs with one other half at most, the one most of its recordings
 //!   agree with, then the nearest.
 //!
@@ -34,17 +33,24 @@
 //! KTP matches have the same 12 SteamIDs, WSOD25 11 of them, and 42-73% of
 //! the shared players kept a name; week 4's second half and week 11's first
 //! share a spawn count. Players alone would join all three; the server and
-//! the spawn count keep them three matches.
+//! the spawn count keep them three matches. A server restart starts its
+//! spawn count again, so one server can show a count twice: gskill and
+//! icyHOT's KTP season 7 gold final on `dod_harrington` and their season 8
+//! week 6 meeting there were both at spawn count 3 on `KTP - Chicago 1`,
+//! with the same players. Only the names kept them apart (half of the
+//! players had renamed); a rematch on a restarted server with no renames
+//! would be joined. It is the one such pair in the survey.
 //!
 //! Surveyed with `native/examples/roster_survey.rs` (2026-12-17) on 2,273
 //! demo files, 1,639 recordings after copies and trims (1,300 POV by 62
 //! recorders, 339 HLTV from 51 proxies): a demo library of KTP seasons 5-10,
-//! the WSOD25 and WSOD26 LANs, drafts and community sets. The test made 331
-//! matches of 2 or more recordings (1,452 recordings). Their file names were
-//! checked for a season, week, event or map number that differs within a
-//! match: 4 matches had one, and each was one match under two names (a
-//! recorder's wrong week, a Split Maps piece named after its source). No
-//! rematch was joined. It keeps apart, as misses, recordings of a server that
+//! the WSOD25 and WSOD26 LANs, drafts and community sets. The test made 332
+//! matches of 2 or more recordings (1,452 recordings). Where their file
+//! names carry a season, week, event or map number, it was checked to agree
+//! within a match: 5 matches disagreed, and each was one match under two
+//! names (a recorder's wrong week, a Split Maps piece named after its
+//! source). The season 7/8 pair above was the one rematch joined while the
+//! names were checked only between halves; none is now. It keeps apart, as misses, recordings of a server that
 //! was renamed outright, a match moved to another server mid-half, and a
 //! third half (overtime).
 //!
@@ -58,9 +64,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// Fewest shared SteamIDs, over the smaller roster, for two recordings to be
 /// one match: as `analysis::match_group`'s `MIN_SHARE`.
 const MIN_SHARE: f64 = 0.6;
-/// Share of the shared players with a name in common, for two halves to be
-/// one match: as `analysis::match_group`'s `SAME_NAMES`.
-const SAME_NAMES: f64 = 0.75;
+/// Share of the shared players with a name in common, for two recordings to
+/// be one match. Every pair of recordings the survey put in one match had
+/// 0.92 or more but one (a draft whose halves paired through their other
+/// recordings); the rematches below had 0.42-0.73.
+const SAME_NAMES: f64 = 0.85;
 /// The most map loads between a match's two halves.
 const MAX_HALF_GAP: i32 = 3;
 /// Fewer SteamIDs than this and a recording is put with no other.
@@ -115,18 +123,17 @@ impl<'a> Facts<'a> {
         if share < MIN_SHARE {
             return Relation::Unrelated;
         }
-        let gap = (self.spawn - other.spawn).abs();
-        if gap == 0 {
-            return Relation::SameHalf;
-        }
         let named = common
             .iter()
             .filter(|id| !self.ids[*id].is_disjoint(&other.ids[*id]))
             .count();
-        if gap <= MAX_HALF_GAP && named as f64 / common.len() as f64 >= SAME_NAMES {
-            Relation::OtherHalf(gap)
-        } else {
-            Relation::Unrelated
+        if (named as f64) < SAME_NAMES * common.len() as f64 {
+            return Relation::Unrelated;
+        }
+        match (self.spawn - other.spawn).abs() {
+            0 => Relation::SameHalf,
+            gap if gap <= MAX_HALF_GAP => Relation::OtherHalf(gap),
+            _ => Relation::Unrelated,
         }
     }
 }
