@@ -285,6 +285,9 @@ pub struct RenderJobView {
     /// When the attempt rendering now started: the history's `started` entry
     /// with this time is in progress, any other `started` one was cut off.
     pub current_attempt: Option<u64>,
+    /// Why the take is a partial OBS take (#2110), which the row says; take
+    /// cleanup leaves such a take alone. `None` for a whole take.
+    pub partial: Option<native::obs::take_state::PartialTake>,
 }
 
 impl RenderJobRuntime {
@@ -344,6 +347,7 @@ impl RenderJobRuntime {
                     .collect()
             },
             current_attempt: self.current_attempt,
+            partial: self.clip.partial,
         }
     }
 }

@@ -1,0 +1,39 @@
+// partial_take.js
+// The Render tab's mark on a partial OBS take (#2110): a take OBS started
+// late (#1109), one whose stop failed (#2066), or one Studio never saw stop.
+// The scan reads why from the OBS state beside the take (`partial` on each
+// row); the row says it beside the take's name, and take cleanup leaves the
+// take alone, so the tooltip says that too.
+import { STRINGS } from './strings.js';
+
+/** The mark for a row's `partial`, `{ label, title }`, or `null` for a whole
+ *  take. */
+export function partialTakeMark(partial) {
+  if (!partial) return null;
+  const R = STRINGS.RENDER;
+  let why;
+  switch (partial.why) {
+    // In ms, as the activity log and Last Batch say it: a late start can be
+    // a few tens of ms, which seconds round to nothing.
+    case 'started_late': why = R.partialTakeStartedLate(Math.round(Number(partial.ms) || 0)); break;
+    case 'salvaged': why = R.PARTIAL_TAKE_SALVAGED; break;
+    case 'not_stopped': why = R.PARTIAL_TAKE_NOT_STOPPED; break;
+    case 'unreadable': why = R.PARTIAL_TAKE_UNREADABLE; break;
+    // A reason a newer build added: still partial, still kept.
+    default: why = R.PARTIAL_TAKE_OTHER;
+  }
+  return { label: R.PARTIAL_TAKE_LABEL, title: `${why} ${R.PARTIAL_TAKE_KEPT}` };
+}
+
+/** Fills a row's name cell: the name, and the mark when the take is partial. */
+export function fillNameCell(cell, job) {
+  if (!cell) return;
+  cell.textContent = job.name;
+  const mark = partialTakeMark(job.partial);
+  if (!mark) return;
+  const chip = document.createElement('span');
+  chip.className = 'rj-partial';
+  chip.textContent = mark.label;
+  chip.title = mark.title;
+  cell.append(' ', chip);
+}

@@ -758,6 +758,10 @@ Two smaller ones found on the way:
   failed at the clip's end: may be cut off", the end toast counts it, and Render While Capturing
   never renders (or deletes) it. A take OBS also started late is named by the late start, and the
   clip the batch's end cut by the end.
+- **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
+  salvaged, or still `recording`) with a **Partial** mark and the reason
+  (`obs::take_state::partial_take`, which looks in the block above the scan's `take0000`), and take
+  cleanup ("After a clip is finished", making room) never removes it: only Delete Take does.
 - **Automatic file splitting silently truncates a block.** `StopRecord` reports only the last piece,
   so everything before it is stranded under a name nothing downstream resolves. Preflight warns.
 
