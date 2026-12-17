@@ -1,0 +1,367 @@
+use super::*;
+use crate::test_support::Scratch;
+
+const ALL_KINDS: [MatchKind; 3] = [MatchKind::Recorded, MatchKind::InHltv, MatchKind::InPov];
+
+/// A folder holding `ci_fixture.dem`, a copy of it under another name in a
+/// subfolder, and a `.dem` that is not a demo.
+fn library(tag: &str) -> Scratch {
+    let dir = Scratch::new(tag);
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("fixture.dem"), &fixture).unwrap();
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub").join("renamed copy.dem"), &fixture).unwrap();
+    std::fs::write(dir.path().join("broken.dem"), b"not a demo at all").unwrap();
+    dir
+}
+
+fn fixture_roster() -> Roster {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test-fixtures/ci_fixture.dem"
+    );
+    roster::read_roster(Path::new(path), &AtomicBool::new(false)).unwrap()
+}
+
+fn request(folder: &Path, query: PlayerQuery, kinds: &[MatchKind]) -> SearchRequest {
+    SearchRequest {
+        folders: vec![folder.to_path_buf()],
+        query,
+        kinds: kinds.to_vec(),
+        read_cloud_only: false,
+    }
+}
+
+fn recorder_query() -> PlayerQuery {
+    PlayerQuery::SteamId(
+        fixture_roster()
+            .recorder()
+            .unwrap()
+            .steam_id
+            .clone()
+            .unwrap(),
+    )
+}
+
+fn run(request: &SearchRequest, cache: &Path) -> SearchOutcome {
+    search(request, cache, &AtomicBool::new(false), &|_| {})
+}
+
+#[test]
+fn the_recorders_pov_demo_is_found_once_with_its_copy_named() {
+    let dir = library("player_search_found");
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.demos_found, 3);
+    assert_eq!(outcome.copies_skipped, 1);
+    assert_eq!(outcome.unreadable, 1);
+    assert!(outcome.unreadable_examples[0].ends_with("broken.dem"));
+    assert_eq!(outcome.matches.len(), 1);
+    let found = &outcome.matches[0];
+    assert_eq!(found.kind, MatchKind::Recorded);
+    assert_eq!(found.demo_type, DemoType::Pov);
+    assert_eq!(found.map, "dod_anzio");
+    assert!(found.path.ends_with("fixture.dem"));
+    assert_eq!(found.copies.len(), 1);
+    assert!(found.copies[0].ends_with("renamed copy.dem"));
+    let fixture = crate::test_support::ci_fixture();
+    let expected_key = crate::utils::demo_hasher::key_text(
+        crate::utils::demo_hasher::demo_key_of_head(&fixture, fixture.len() as u64),
+    );
+    assert_eq!(found.key, expected_key, "the key projects save as file_key");
+}
+
+#[test]
+fn a_second_search_reads_no_demo() {
+    let dir = library("player_search_warm");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let first = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    assert_eq!((first.read_now, first.from_cache), (1, 0));
+
+    let second = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!((second.read_now, second.from_cache), (0, 1));
+    assert_eq!(second.matches, first.matches);
+}
+
+#[test]
+fn only_the_kinds_asked_for_are_listed() {
+    let dir = library("player_search_kinds");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let roster = fixture_roster();
+    let bot = roster.players.iter().find(|p| !p.recorder).unwrap();
+    // Searched by the first name it had, listed by its last (the fixture's
+    // Gefr. Doll was renamed Cpl. Preddy).
+    let (first_name, last_name) = (bot.names[0].clone(), bot.names.last().unwrap().clone());
+    let by_bot = |kinds: &[MatchKind]| {
+        run(
+            &request(dir.path(), PlayerQuery::Name(first_name.clone()), kinds),
+            &cache,
+        )
+    };
+
+    assert!(
+        by_bot(&[MatchKind::Recorded, MatchKind::InHltv])
+            .matches
+            .is_empty()
+    );
+    let in_pov = by_bot(&[MatchKind::InPov]);
+    assert_eq!(in_pov.matches.len(), 1, "{in_pov:?}");
+    assert_eq!(in_pov.matches[0].kind, MatchKind::InPov);
+    assert_eq!(in_pov.matches[0].player_name, last_name);
+}
+
+#[test]
+fn a_cancelled_search_reads_nothing_and_says_so() {
+    let dir = library("player_search_cancel");
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = search(
+        &request(dir.path(), recorder_query(), &ALL_KINDS),
+        &cache,
+        &AtomicBool::new(true),
+        &|_| {},
+    );
+
+    assert!(outcome.cancelled);
+    assert_eq!(outcome.read_now, 0);
+    assert!(outcome.matches.is_empty());
+}
+
+#[test]
+fn reading_reports_the_bytes_it_will_read() {
+    let dir = library("player_search_progress");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let reports = Mutex::new(Vec::new());
+
+    search(
+        &request(dir.path(), recorder_query(), &ALL_KINDS),
+        &cache,
+        &AtomicBool::new(false),
+        &|p| lock_or_recover(&reports).push(p.clone()),
+    );
+
+    let reports = reports.into_inner().unwrap();
+    let steps: Vec<SearchStep> = reports.iter().map(|r| r.step).collect();
+    assert_eq!(steps.first(), Some(&SearchStep::Listing));
+    let reading = reports
+        .iter()
+        .find(|r| r.step == SearchStep::Reading)
+        .unwrap();
+    // One read for the demo and its copy, and one for broken.dem, which has
+    // a key like any file but no roster.
+    assert_eq!(reading.total, 2);
+    let broken = "not a demo at all".len() as u64;
+    assert_eq!(
+        reading.bytes_total,
+        crate::test_support::ci_fixture().len() as u64 + broken
+    );
+}
+
+#[test]
+fn a_demo_moved_out_of_a_searched_folder_is_forgotten() {
+    let dir = library("player_search_moved");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    std::fs::remove_file(dir.path().join("sub").join("renamed copy.dem")).unwrap();
+
+    let after = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert!(after.matches[0].copies.is_empty());
+    let text = std::fs::read_to_string(&cache).unwrap();
+    assert!(
+        !text.contains("renamed copy"),
+        "the moved demo's entry is gone"
+    );
+}
+
+#[test]
+fn a_folder_missing_at_search_time_keeps_its_cache_and_is_named() {
+    let dir = Scratch::new("player_search_missing_folder");
+    let lib = dir.path().join("lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("fixture.dem"), crate::test_support::ci_fixture()).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(&lib, recorder_query(), &ALL_KINDS), &cache);
+    // An unplugged drive, or a renamed folder.
+    std::fs::rename(&lib, dir.path().join("lib away")).unwrap();
+
+    let away = run(&request(&lib, recorder_query(), &ALL_KINDS), &cache);
+    std::fs::rename(dir.path().join("lib away"), &lib).unwrap();
+    let back = run(&request(&lib, recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(away.folders_not_found, vec![lib.display().to_string()]);
+    assert_eq!(away.demos_found, 0);
+    assert_eq!(
+        (back.read_now, back.from_cache),
+        (0, 1),
+        "the folder's cache entries were kept"
+    );
+    assert!(back.folders_not_found.is_empty());
+}
+
+#[test]
+fn a_cancelled_search_forgets_nothing() {
+    let dir = library("player_search_cancel_keeps");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    let before = std::fs::read_to_string(&cache).unwrap();
+    // Gone, so only the cancel keeps its entry.
+    std::fs::remove_file(dir.path().join("sub").join("renamed copy.dem")).unwrap();
+    let cancel = AtomicBool::new(false);
+
+    let outcome = search(
+        &request(dir.path(), recorder_query(), &ALL_KINDS),
+        &cache,
+        &cancel,
+        &|p| {
+            if p.step == SearchStep::Listing {
+                cancel.store(true, Ordering::Release);
+            }
+        },
+    );
+
+    assert!(outcome.cancelled);
+    assert_eq!(std::fs::read_to_string(&cache).unwrap(), before);
+}
+
+#[test]
+fn progress_reports_are_throttled() {
+    let count = AtomicUsize::new(0);
+    let on_progress = |_: &SearchProgress| {
+        count.fetch_add(1, Ordering::Relaxed);
+    };
+    let reporter = Reporter::new(&on_progress);
+
+    reporter.begin(SearchStep::Keying, 1000, 0);
+    for _ in 0..1000 {
+        reporter.update(|s| s.done += 1);
+    }
+
+    // begin's report and at most a couple more; a slow test machine gets
+    // some slack, not one report per update.
+    let reports = count.load(Ordering::Relaxed);
+    assert!(reports <= 5, "{reports} reports for 1000 updates");
+}
+
+/// A run over a scratch cache, for testing one stage.
+fn stage_run<'a>(
+    cancel: &'a AtomicBool,
+    on_progress: &'a (dyn Fn(&SearchProgress) + Sync),
+    read_cloud_only: bool,
+    online_only: &'a (dyn Fn(&Path) -> bool + Sync),
+) -> SearchRun<'a> {
+    SearchRun {
+        cache: RosterCache::default(),
+        cancel,
+        reporter: Reporter::new(on_progress),
+        outcome: SearchOutcome::default(),
+        read_cloud_only,
+        online_only,
+    }
+}
+
+#[test]
+fn the_keying_bar_reaches_its_total_when_a_file_cannot_be_read() {
+    let dir = Scratch::new("player_search_keying_total");
+    let reports = Mutex::new(Vec::new());
+    let on_progress = |p: &SearchProgress| lock_or_recover(&reports).push(p.clone());
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &on_progress, false, &|_| false);
+
+    // Listed, then gone before it was keyed.
+    run.key_demos(&[dir.path().join("gone.dem")]);
+
+    assert_eq!(run.outcome.unreadable, 1);
+    let last = lock_or_recover(&reports).last().cloned().unwrap();
+    assert_eq!(
+        (last.step, last.done, last.total),
+        (SearchStep::Keying, 1, 1)
+    );
+}
+
+/// The fixture as a cloud-only copy and `broken.dem` as a local copy of one
+/// demo (same key), so which copy was read shows in `read_now`.
+fn cloud_and_local(dir: &Scratch) -> (Keyed, Keyed) {
+    let cloud = dir.path().join("a cloud.dem");
+    let local = dir.path().join("b local.dem");
+    std::fs::write(&cloud, crate::test_support::ci_fixture()).unwrap();
+    std::fs::write(&local, b"not a demo at all").unwrap();
+    let keyed = |path: PathBuf| Keyed {
+        path,
+        key: "k".to_string(),
+        size: 1,
+    };
+    (keyed(cloud), keyed(local))
+}
+
+fn is_cloud(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n.to_string_lossy().contains("cloud"))
+}
+
+#[test]
+fn a_roster_is_read_from_a_local_copy_never_a_cloud_one() {
+    let dir = Scratch::new("player_search_cloud_copy");
+    let (cloud, local) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud, &local])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+
+    run.read_missing_rosters(&groups);
+
+    // The cloud copy, first by path and readable, was left alone; the local
+    // one was tried and isn't a demo.
+    assert_eq!((run.outcome.read_now, run.outcome.unreadable), (0, 1));
+}
+
+#[test]
+fn a_demo_only_in_the_cloud_is_counted_not_read() {
+    let dir = Scratch::new("player_search_all_cloud");
+    let (cloud, _) = cloud_and_local(&dir);
+    let other_cloud = Keyed {
+        path: dir.path().join("c cloud copy.dem"),
+        key: "k".to_string(),
+        size: 1,
+    };
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud, &other_cloud])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+
+    run.read_missing_rosters(&groups);
+
+    // Files, as Keying counts them, so one demo is never counted twice.
+    assert_eq!((run.outcome.read_now, run.outcome.in_cloud), (0, 2));
+}
+
+#[test]
+fn with_cloud_reading_allowed_the_local_copy_is_still_tried_first() {
+    let dir = Scratch::new("player_search_cloud_allowed");
+    let (cloud, local) = cloud_and_local(&dir);
+    let copies = [&cloud, &local];
+
+    let order = copies_to_read(&copies, true, &is_cloud);
+
+    assert_eq!(order.len(), 2);
+    assert_eq!(order[0].path, local.path);
+    assert!(copies_to_read(&copies, false, &is_cloud).len() == 1);
+}
+
+#[test]
+fn a_folder_that_cannot_be_listed_or_is_a_file_is_not_searched() {
+    let folders = [
+        PathBuf::from(r"C:\demos"),
+        PathBuf::from(r"C:\locked"),
+        PathBuf::from(r"C:\a file.dem"),
+    ];
+
+    let (walked, not_searched) = usable_roots(&folders, |f| f.ends_with("demos"));
+
+    assert_eq!(walked, vec![PathBuf::from(r"C:\demos")]);
+    assert_eq!(
+        not_searched,
+        vec![PathBuf::from(r"C:\locked"), PathBuf::from(r"C:\a file.dem")]
+    );
+}

@@ -103,6 +103,8 @@ pub mod moved_demos;
 pub mod player_index;
 /// Configuration > Players and the file the hook DLL reads it from (#428).
 pub mod player_overrides;
+/// Find by Player: every demo a player is in, read fast (#2061).
+pub mod player_search;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
 

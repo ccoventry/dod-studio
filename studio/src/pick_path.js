@@ -53,6 +53,7 @@ export const PICK_FIELDS = {
   'combine.add_files': 'videos',
   'queue.add_files': 'demos',
   'queue.add_folder': 'demos',
+  'find_by_player.folder': 'demos',
   'project.open': 'documents',
   'project.locate_demo': 'demos',
   'analyzer.demo': 'demos',

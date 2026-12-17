@@ -42,6 +42,7 @@ pub mod obs_bench;
 pub mod overview;
 pub mod player_origins;
 pub mod player_overrides;
+pub mod player_search;
 pub mod problem_report;
 pub mod protocol47;
 pub mod release_history;

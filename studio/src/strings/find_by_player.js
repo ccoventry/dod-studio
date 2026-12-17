@@ -1,0 +1,85 @@
+// strings/find_by_player.js: the app's text for Find by Player (#2061), the
+// search for every demo a player is in, opened from the Capture queue.
+// Part of the STRINGS catalog that ../strings.js assembles (#604).
+
+/** "1 demo" / "3 demos". */
+const demos = (n) => `${n} demo${n === 1 ? '' : 's'}`;
+
+export const FIND_BY_PLAYER_STRINGS = {
+  FIND_BY_PLAYER: {
+    BUTTON: '+ Find by Player',
+    BUTTON_TITLE: 'Find every demo a player is in, by SteamID or name, and add the ones this project does not hold yet.',
+    TITLE: 'Find by Player',
+    INTRO: 'Paste a SteamID (any form) or type part of a name, pick the folders, and search. Each demo is read once; later searches of the same folders are quick.',
+    QUERY_LABEL: 'Player',
+    QUERY_PLACEHOLDER: 'STEAM_0:1:2345, 7656… or part of a name',
+    KIND_RECORDED: 'POV demos they recorded',
+    KIND_IN_HLTV: 'HLTV demos they are in',
+    KIND_IN_POV: "Other players' POV demos they are in",
+    FOLDERS_LABEL: 'Folders (subfolders included)',
+    FOLDERS_EMPTY: 'No folders yet: add one.',
+    ADD_FOLDER_BUTTON: 'Add Folder…',
+    ADD_FOLDER_DIALOG_TITLE: 'Add a Folder to Search',
+    REMOVE_FOLDER_TITLE: 'Leave this folder out',
+    CLOUD_LABEL: 'Also read demos stored only in the cloud (downloads each one)',
+    SEARCH_BUTTON: 'Search',
+    CANCEL_BUTTON: 'Cancel',
+    CLOSE_BUTTON: 'Close',
+    OPEN_BUTTON: 'Open',
+    SELECT_NEW_BUTTON: 'Select all not in project',
+    HEADER_TYPE: 'Type',
+    HEADER_MAP: 'Map',
+    HEADER_LENGTH: 'Length',
+    HEADER_AS: 'Their name',
+    HEADER_FILE: 'File',
+    HEADER_IN_PROJECT: 'In project',
+    /** The Type cell: the searched player's own POV demo, someone else's POV demo they are in, an HLTV demo. */
+    TYPE_POV: 'POV',
+    TYPE_OTHER_POV: 'Other POV',
+    TYPE_HLTV: 'HLTV',
+    /** The tooltip on an Other POV cell. */
+    recordedByTitle: (name) => `Recorded by ${name}`,
+    /** Screen-reader names for the tick column header and each row's checkbox. */
+    TICK_HEADER_LABEL: 'Add to project',
+    tickRowLabel: (file) => `Add ${file} to the project`,
+    IN_PROJECT_YES: 'Yes',
+    LENGTH_UNKNOWN: '?',
+    NO_RESULTS_ROW: 'No demos found yet.',
+    NEED_QUERY: 'Type a SteamID or part of a name first.',
+    NEED_KIND: 'Tick at least one kind of demo.',
+    NEED_FOLDER: 'Add at least one folder to search.',
+    STARTING: 'Starting…',
+    CANCELLING: 'Cancelling…',
+
+    /** The progress line for a step of the search (native::player_search). */
+    listingLine: (found) => `Looking for demos… ${demos(found)} found`,
+    keyingLine: (done, total) => `Checking demos ${done} / ${total}`,
+    readingLine: (done, total, mbDone, mbTotal) =>
+      `Reading demos ${done} / ${total} (${mbDone} of ${mbTotal} MB)`,
+    /** A row's tooltip on its other copies. */
+    copiesTitle: (paths) => `Also at:\n${paths.join('\n')}`,
+    /** "+2 copies" after a row's file name. */
+    copiesNote: (n) => ` (+${n} cop${n === 1 ? 'y' : 'ies'})`,
+    /** The line under the table once a search ends. */
+    summaryLine: ({ matches, notInProject, found, copies, fromCache, readNow, inCloud, unreadable, notFound = [], seconds, cancelled }) => {
+      const parts = [
+        `${cancelled ? 'Cancelled' : 'Done'} in ${seconds}: ${demos(matches)} found, ${notInProject} not in this project`,
+        `${demos(found)} searched`,
+      ];
+      if (copies > 0) parts.push(`${copies} cop${copies === 1 ? 'y' : 'ies'} of the same demo skipped`);
+      parts.push(`${fromCache} known, ${readNow} read now`);
+      if (inCloud > 0) parts.push(`${inCloud} demo file${inCloud === 1 ? '' : 's'} left in the cloud`);
+      if (unreadable > 0) parts.push(`${unreadable} unreadable`);
+      if (notFound.length > 0) parts.push(`not found or could not be opened, so not searched: ${notFound.join(', ')}`);
+      return `${parts.join(' · ')}.`;
+    },
+    addButton: (n) => (n > 0 ? `Add ${demos(n)} to Project` : 'Add to Project'),
+    failedLine: (err) => `The search failed: ${err}`,
+    /** A search that ended while the window was closed. */
+    endedToast: (n, cancelled) =>
+      `Find by Player ${cancelled ? 'was cancelled' : 'is done'}: ${demos(n)} found.`,
+    addedToast: (n) => `Adding ${demos(n)} to the project…`,
+    /** Activity log lines (the search's own start and end are logged by the backend). */
+    addLog: (n) => `[find by player] adding ${demos(n)} to the project`,
+  },
+};

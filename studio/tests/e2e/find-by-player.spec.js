@@ -1,0 +1,288 @@
+// Find by Player (#2061): the Capture queue's + Find by Player button and its
+// window, booted in the real app shell (index.html + main.js) so the wiring
+// to the queue and the pinned folders is covered too.
+import { test, expect, waitForBoot } from './fixtures.js';
+
+const MB = 1024 * 1024;
+
+const MATCHES = [
+  {
+    path: 'E:\\new\\mine_pov.dem', copies: ['F:\\copies\\mine_pov.dem'], key: '300-aaa', kind: 'recorded',
+    demoType: 'POV', map: 'dod_anzio', lengthSecs: 1500, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat',
+  },
+  {
+    path: 'E:\\new\\match_hltv.dem', copies: [], key: '400-bbb', kind: 'inHltv',
+    demoType: 'HLTV', map: 'dod_avalanche', lengthSecs: null, recorderName: null, hltvName: 'Philly HLTV', playerName: 'dicE m00cat',
+  },
+  {
+    // Held by the project under another name: same key as its queued demo.
+    path: 'E:\\new\\renamed.dem', copies: [], key: '500-ccc', kind: 'recorded',
+    demoType: 'POV', map: 'dod_flash', lengthSecs: 600, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat',
+  },
+];
+
+const OUTCOME = {
+  matches: MATCHES, demosFound: 40, copiesSkipped: 1, fromCache: 30, readNow: 8, inCloud: 0,
+  unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 900,
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(({ outcome }) => {
+    window.__mockInvokeHandlers = {
+      get_settings: () => ({ setup_dismissed: true, pinned_folders_reviewed: true, pinned_folders: ['D:\\pinned'] }),
+      // The search waits for the test to finish it.
+      find_demos_by_player: () => new Promise((resolve) => { window.__finishSearch = () => resolve(outcome); }),
+      scan_directory: () => ({ demos: [], unchanged: 0, copies: [], cancelled: false }),
+      queue_match_groups: () => ({ demos: [], matches: [] }),
+      'plugin:dialog|open': () => 'G:\\more demos',
+    };
+  }, { outcome: OUTCOME });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+});
+
+const calls = (page, cmd) => page.evaluate((c) => window.__mockInvocations.filter((i) => i.cmd === c), cmd);
+
+test('the button sits beside + Add Folder and opens with the pinned folders', async ({ page }) => {
+  const button = page.locator('#find-by-player-btn');
+  await expect(button).toHaveText('+ Find by Player');
+  // Beside + Add Folder in the queue's scan panel.
+  expect(await page.evaluate(() => document.querySelector('#add-folder-btn').nextElementSibling.id)).toBe('find-by-player-btn');
+
+  await button.click();
+  await expect(page.locator('#find-by-player-modal')).toBeVisible();
+  await expect(page.locator('#find-by-player-folders li')).toHaveText(['×D:\\pinned']);
+});
+
+test('a search sends the SteamID64, the kinds and the folders, shows progress, then lists what it found', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-add-folder-btn').click();
+  await expect(page.locator('#find-by-player-folders li')).toHaveCount(2);
+  await page.locator('#find-by-player-query').fill('STEAM_0:1:6155141');
+  await page.locator('#find-by-player-search-btn').click();
+
+  const [call] = await calls(page, 'find_demos_by_player');
+  expect(call.args.request).toEqual({
+    folders: ['D:\\pinned', 'G:\\more demos'],
+    query: { kind: 'steamId', value: '76561197972576011' },
+    kinds: ['recorded', 'inHltv'],
+    readCloudOnly: false,
+  });
+  await expect(page.locator('#find-by-player-search-btn')).toBeDisabled();
+  await expect(page.locator('#find-by-player-cancel-btn')).toBeEnabled();
+  await expect(page.locator('#find-by-player-progress')).toBeVisible();
+
+  await page.evaluate((mb) => window.__mockEmit('player_search_progress', {
+    step: 'reading', demosFound: 40, done: 2, total: 8, bytesDone: 100 * mb, bytesTotal: 400 * mb,
+  }), MB);
+  await expect(page.locator('#find-by-player-status')).toHaveText('Reading demos 2 / 8 (100 of 400 MB)');
+  await expect(page.locator('#find-by-player-progress .progress-bar-fill')).toHaveAttribute('style', /width: 25%/);
+
+  await page.evaluate(() => window.__finishSearch());
+  const rows = page.locator('#find-by-player-body tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('mine_pov.dem (+1 copy)');
+  await expect(rows.nth(0)).toContainText('25:00');
+  await expect(rows.nth(0).locator('td').nth(1)).toHaveText('POV');
+  await expect(rows.nth(1).locator('td').nth(1)).toHaveText('HLTV');
+  await expect(page.locator('#find-by-player-table th')).toHaveText(['', 'Type', 'Map', 'Length', 'Their name', 'File', 'In project']);
+  await expect(rows.nth(1)).toContainText('?');
+  await expect(page.locator('#find-by-player-progress')).toBeHidden();
+  await expect(page.locator('#find-by-player-status')).toContainText('3 demos found, 3 not in this project · 40 demos searched · 1 copy of the same demo skipped');
+  // What the project lacks starts ticked.
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 3 demos to Project');
+});
+
+test('a demo the project holds under another name is marked and cannot be ticked', async ({ page }) => {
+  await page.evaluate(() => {
+    // The queue is main.js's; a scan is how a project's demos arrive.
+    window.__mockInvokeHandlers.scan_directory = () => ({
+      demos: [{
+        name: 'old_name.dem', path: 'D:\\project\\old_name.dem', file_key: '500-ccc', map_name: 'dod_flash',
+        is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'm00cat', local_player_index: 1, tickrate: 100, streaks: [],
+      }],
+      unchanged: 0, copies: [], cancelled: false,
+    });
+  });
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await expect(page.locator('#master-demo-table-body')).toContainText('old_name');
+
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.evaluate(() => window.__finishSearch());
+
+  const held = page.locator('#find-by-player-body tr', { hasText: 'renamed.dem' });
+  await expect(held).toContainText('Yes');
+  await expect(held.locator('input')).toBeDisabled();
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 2 demos to Project');
+  const [call] = await calls(page, 'find_demos_by_player');
+  expect(call.args.request.query).toEqual({ kind: 'name', value: 'm00cat' });
+});
+
+test('Add to Project scans the ticked demos into the queue and closes the window', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.evaluate(() => window.__finishSearch());
+  // Untick the HLTV demo, keep the two POV demos.
+  await page.locator('#find-by-player-body tr', { hasText: 'match_hltv.dem' }).locator('input').uncheck();
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 2 demos to Project');
+
+  await page.locator('#find-by-player-add-btn').click();
+
+  await expect(page.locator('#find-by-player-modal')).toBeHidden();
+  await expect.poll(async () => (await calls(page, 'scan_directory')).length).toBe(1);
+  const [scan] = await calls(page, 'scan_directory');
+  expect(JSON.stringify(scan.args)).toContain('mine_pov.dem');
+  expect(JSON.stringify(scan.args)).toContain('renamed.dem');
+  expect(JSON.stringify(scan.args)).not.toContain('match_hltv.dem');
+});
+
+test('Cancel asks the backend to stop', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.locator('#find-by-player-cancel-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Cancelling…');
+  expect(await calls(page, 'cancel_player_search')).toHaveLength(1);
+  await page.evaluate(() => window.__finishSearch());
+  await expect(page.locator('#find-by-player-search-btn')).toBeEnabled();
+});
+
+test('a search that ends with the window closed says so, and Open shows its results', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.locator('#find-by-player-close-btn').click();
+  await expect(page.locator('#find-by-player-modal')).toBeHidden();
+
+  await page.evaluate(() => window.__finishSearch());
+
+  const toast = page.locator('.toast', { hasText: 'Find by Player is done: 3 demos found.' });
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('#find-by-player-modal')).toBeVisible();
+  await expect(page.locator('#find-by-player-body tr')).toHaveCount(3);
+  await expect(page.locator('#find-by-player-status')).toContainText('3 demos found');
+});
+
+test('a search that fails with the window closed says so, and Open shows why', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.find_demos_by_player = () => new Promise((_, reject) => { window.__failSearch = () => reject('disk gone'); });
+  });
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.locator('#find-by-player-close-btn').click();
+
+  await page.evaluate(() => window.__failSearch());
+
+  const toast = page.locator('.toast', { hasText: 'The search failed: disk gone' });
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Open' }).click();
+  await expect(page.locator('#find-by-player-modal')).toBeVisible();
+  await expect(page.locator('#find-by-player-status')).toHaveText('The search failed: disk gone');
+});
+
+test('a search that ends with the window open shows no toast', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await page.evaluate(() => window.__finishSearch());
+  await expect(page.locator('#find-by-player-body tr')).toHaveCount(3);
+  await expect(page.locator('.toast', { hasText: 'Find by Player' })).toHaveCount(0);
+});
+
+test('a search with nothing typed, no kind or no folder says what is missing and starts nothing', async ({ page }) => {
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Type a SteamID or part of a name first.');
+
+  await page.locator('#find-by-player-query').fill('m00cat');
+  for (const box of await page.locator('.find-by-player-kind').all()) await box.uncheck();
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Tick at least one kind of demo.');
+
+  await page.locator('.find-by-player-kind[value="recorded"]').check();
+  await page.locator('#find-by-player-folders .find-by-player-remove').click();
+  await expect(page.locator('#find-by-player-folders li')).toHaveText(['No folders yet: add one.']);
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-status')).toHaveText('Add at least one folder to search.');
+  expect(await calls(page, 'find_demos_by_player')).toHaveLength(0);
+});
+
+test('Other POV names the recorder in a tooltip', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.find_demos_by_player = async () => ({
+      matches: [{
+        path: 'E:\\new\\gorilla_pov.dem', copies: [], key: '600-ddd', kind: 'inPov',
+        demoType: 'POV', map: 'dod_anzio', lengthSecs: 900, recorderName: 'Gorilla', hltvName: null, playerName: 'm00cat',
+      }],
+      demosFound: 1, copiesSkipped: 0, fromCache: 1, readNow: 0, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 5,
+    });
+  });
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  const type = page.locator('#find-by-player-body tr').first().locator('td').nth(1);
+  await expect(type).toHaveText('Other POV');
+  await expect(type).toHaveAttribute('title', 'Recorded by Gorilla');
+  await expect(type).toHaveAttribute('tabindex', '0');
+  await expect(type).toHaveAttribute('aria-label', 'Recorded by Gorilla');
+  await expect(page.locator('#find-by-player-body input[type=checkbox]').first()).toHaveAccessibleName('Add gorilla_pov.dem to the project');
+});
+
+test('the header stays put, the buttons stay in view, and nothing scrolls sideways at 980 x 700', async ({ page }) => {
+  await page.setViewportSize({ width: 980, height: 700 });
+  const longName = 'a_very_long_demo_file_name_with_no_breaks_at_all_just_to_see_what_happens_in_the_file_column_2026_12_16_final_v2.dem';
+  await page.evaluate((name) => {
+    const many = Array.from({ length: 60 }, (_, i) => ({
+      path: `E:\\new\\${i}_${name}`, copies: ['F:\\a.dem', 'F:\\b.dem'], key: `k${i}`, kind: i % 2 ? 'inPov' : 'recorded',
+      demoType: 'POV', map: 'dod_some_very_long_map_name_b12', lengthSecs: 1500, recorderName: 'x', hltvName: null,
+      playerName: "Allen's Angels //m00cat[^n]",
+    }));
+    window.__mockInvokeHandlers.find_demos_by_player = async () => ({
+      matches: many, demosFound: 60, copiesSkipped: 0, fromCache: 60, readNow: 0, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 5,
+    });
+  }, longName);
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+  await expect(page.locator('#find-by-player-body tr')).toHaveCount(60);
+
+  const wrap = page.locator('.find-by-player-table-wrap');
+  // Only the table area scrolls: the window itself has no scroll bar, and no sideways one either.
+  const sizes = await page.evaluate(() => {
+    const modal = document.querySelector('.modal-content.find-by-player');
+    const w = document.querySelector('.find-by-player-table-wrap');
+    return {
+      modalScrolls: modal.scrollHeight > modal.clientHeight + 1,
+      wrapScrollsY: w.scrollHeight > w.clientHeight + 1,
+      wrapScrollsX: w.scrollWidth > w.clientWidth + 1,
+    };
+  });
+  expect(sizes).toEqual({ modalScrolls: false, wrapScrollsY: true, wrapScrollsX: false });
+
+  // Every Type cell (Other POV is the widest) fits without clipping.
+  const clipped = await page.evaluate(() => [...document.querySelectorAll('#find-by-player-body tr td:nth-child(2)')].filter((td) => td.scrollWidth > td.clientWidth).length);
+  expect(clipped).toBe(0);
+
+  // The three buttons are inside the viewport without scrolling the window.
+  for (const id of ['select-new', 'add', 'close']) {
+    const box = await page.locator(`#find-by-player-${id}-btn`).boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(700);
+  }
+  // In project is visible inside the table's own box.
+  const head = page.locator('#find-by-player-table th', { hasText: 'In project' });
+  const headBox = await head.boundingBox();
+  const wrapBox = await wrap.boundingBox();
+  expect(headBox.x + headBox.width).toBeLessThanOrEqual(wrapBox.x + wrapBox.width + 1);
+
+  // Scroll the rows: the header stays at the top of the table area.
+  expect(await head.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
+  await wrap.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const after = await head.boundingBox();
+  const wrapAfter = await wrap.boundingBox();
+  expect(Math.abs(after.y - wrapAfter.y)).toBeLessThanOrEqual(3);
+});
