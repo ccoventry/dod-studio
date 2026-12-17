@@ -4,6 +4,7 @@
 
 import { parseSteamIdInput } from './steam_ids.js';
 import { folderOf, pathKey } from './path_display.js';
+import { fileStem } from './same_highlight.js';
 import { BYTES_PER_MB } from './byte_size.js';
 import { STRINGS } from './strings.js';
 
@@ -43,17 +44,43 @@ export function withoutNested(folders) {
   return unique.filter((f) => !unique.some((g) => g !== f && keyOf(f).startsWith(`${keyOf(g)}\\`)));
 }
 
+/** Whether `demos` hold a Split Maps piece of the demo at `paths`: a queued
+ *  demo that plays one map and is named as Split Maps names a piece of it
+ *  (`<stem>_split<N>_<map>`, or the older `<stem>_<map>` / `<stem>_<map>_<N>`).
+ *  The search reads only a demo's first map, so the name and the piece's own
+ *  map decide, as `isSplitPieceOf` does with both sides' maps (#2076). */
+export function holdsSplitPieces(paths, demos) {
+  const stems = (paths || []).map(fileStem).filter(Boolean);
+  return (demos || []).some((d) => {
+    const maps = d?.signon_maps || [];
+    if (maps.length !== 1) return false;
+    const piece = fileStem(d.path);
+    const map = String(maps[0]).toLowerCase();
+    return stems.some((stem) => {
+      if (!piece.startsWith(`${stem}_`) || piece === stem) return false;
+      const rest = piece.slice(stem.length + 1);
+      return /^split\d+_.+/.test(rest) || rest === map || new RegExp(`^${escapeRegExp(map)}_\\d+$`).test(rest);
+    });
+  });
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** The search's matches as table rows: each with `inProject`, true when a
  *  queued demo has the same content (its `file_key`) or sits at the match's
- *  path or one of its copies'. By content, since a project can hold a demo
- *  under another file name. */
+ *  path or one of its copies', or when the project holds its Split Maps pieces
+ *  (`splitPieces` is then true too, #2076). By content, since a project can
+ *  hold a demo under another file name. */
 export function rowsFor(matches, demos) {
   const keys = new Set((demos || []).map((d) => d?.file_key).filter(Boolean));
   const paths = new Set((demos || []).map((d) => pathKey(d?.path)).filter(Boolean));
-  return (matches || []).map((m) => ({
-    ...m,
-    inProject: keys.has(m.key) || [m.path, ...(m.copies || [])].some((p) => paths.has(pathKey(p))),
-  }));
+  return (matches || []).map((m) => {
+    const held = keys.has(m.key) || [m.path, ...(m.copies || [])].some((p) => paths.has(pathKey(p)));
+    const splitPieces = !held && holdsSplitPieces([m.path, ...(m.copies || [])], demos);
+    return { ...m, inProject: held || splitPieces, splitPieces };
+  });
 }
 
 /** The progress bar and line for a `player_search_progress` event:

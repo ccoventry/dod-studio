@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { playerQuery, defaultFolders, withoutNested, rowsFor, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
+import { playerQuery, defaultFolders, withoutNested, rowsFor, holdsSplitPieces, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
 
 describe('playerQuery', () => {
   it('turns a SteamID in any form into its SteamID64', () => {
@@ -110,5 +110,29 @@ describe('typeLabel and typeTitle', () => {
     expect(typeTitle({ kind: 'inPov', recorderName: null })).toBe('');
     expect(typeTitle({ kind: 'recorded', recorderName: 'm00cat' })).toBe('');
     expect(typeTitle({ kind: 'inHltv', recorderName: null, hltvName: 'Philly HLTV' })).toBe('');
+  });
+});
+
+describe('split pieces in the project (#2076)', () => {
+  const uncut = { path: 'E:\\demos\\match.dem', copies: [], key: '900-zzz', map: 'dod_charlie' };
+  const piece = (name, map) => ({ path: `D:\\project\\${name}.dem`, signon_maps: [map], file_key: `1-${name}` });
+  it('counts a demo as in project when its Split Maps pieces are in', () => {
+    const [row] = rowsFor([uncut], [piece('match_split1_charlie', 'dod_charlie'), piece('match_split2_flash', 'dod_flash')]);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toBe(true);
+  });
+  it('knows the older piece names too', () => {
+    expect(holdsSplitPieces(['E:\\a\\match.dem'], [piece('match_dod_flash', 'dod_flash')])).toBe(true);
+    expect(holdsSplitPieces(['E:\\a\\match.dem'], [piece('match_dod_flash_2', 'dod_flash')])).toBe(true);
+  });
+  it('is not fooled by another demo, or a multi-map demo', () => {
+    expect(rowsFor([uncut], [piece('other_split1_charlie', 'dod_charlie')])[0].inProject).toBe(false);
+    expect(rowsFor([uncut], [{ path: 'D:\\p\\match_split1_x.dem', signon_maps: ['a', 'b'] }])[0].inProject).toBe(false);
+    expect(rowsFor([uncut], [piece('match2_split1_charlie', 'dod_charlie')])[0].splitPieces).toBe(false);
+  });
+  it('a demo held itself is not marked as pieces', () => {
+    const [row] = rowsFor([uncut], [{ path: 'E:\\demos\\match.dem', file_key: '900-zzz', signon_maps: ['a', 'b'] }]);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toBe(false);
   });
 });

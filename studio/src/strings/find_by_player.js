@@ -43,6 +43,9 @@ export const FIND_BY_PLAYER_STRINGS = {
     TICK_HEADER_LABEL: 'Add to project',
     tickRowLabel: (file) => `Add ${file} to the project`,
     IN_PROJECT_YES: 'Yes',
+    /** The In project cell of a demo whose Split Maps pieces the project holds instead (#2076). */
+    IN_PROJECT_SPLIT_PIECES: 'Split pieces in project',
+    IN_PROJECT_SPLIT_PIECES_TITLE: 'The project holds this demo as its Split Maps pieces, so it is not added again.',
     LENGTH_UNKNOWN: '?',
     NO_RESULTS_ROW: 'No demos found yet.',
     NEED_QUERY: 'Type a SteamID or part of a name first.',

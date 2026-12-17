@@ -124,7 +124,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
         cell(row.lengthSecs == null ? s.LENGTH_UNKNOWN : clockLong(row.lengthSecs)),
         cell(row.playerName, row.playerName),
         file,
-        cell(row.inProject ? s.IN_PROJECT_YES : ''),
+        cell(row.splitPieces ? s.IN_PROJECT_SPLIT_PIECES : row.inProject ? s.IN_PROJECT_YES : '', row.splitPieces ? s.IN_PROJECT_SPLIT_PIECES_TITLE : ''),
       );
       if (row.inProject) tr.classList.add('find-by-player-held');
       body.append(tr);
