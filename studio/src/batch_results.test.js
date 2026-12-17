@@ -21,6 +21,12 @@ describe('takeLabel', () => {
 });
 
 describe('resultsOf', () => {
+  it('shows a take rendered and deleted while capturing as rendered, not unrenderable (#2111)', () => {
+    const { rows, totals } = resultsOf({ blocks: [block({ captured: true, renderable: false, rendered: true }), block({ captured: true, renderable: false })] }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['rendered', 'unrenderable']);
+    expect(totals.renderable).toBe(1);
+  });
+
   it('shows a take OBS started late as late, with by how much (#1109)', () => {
     const { rows, totals } = resultsOf({ blocks: [block({ captured: true, renderable: true }), block({ started_late_ms: 240 })] }, dispatch());
     expect(rows.map((r) => r.status)).toEqual(['ok', 'late']);

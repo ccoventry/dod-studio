@@ -72,6 +72,9 @@ export function resultsOf(payload, dispatch) {
     // skipped: the game skipped the clip's demo, and said why (#2025).
     // no_video: a direct-to-video take with sound and no video, its FFmpeg
     // never started (#2082).
+    // rendered: Render While Capturing rendered the take and deleted it, so
+    // nothing is left to check, and an aborted batch's take check runs after
+    // that (#2111).
     // obs_salvaged: an OBS take salvaged after OBS's stop failed, cut off
     // where OBS's recording ended (#2066).
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
@@ -80,7 +83,7 @@ export function resultsOf(payload, dispatch) {
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
-          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.renderable ? 'ok' : 'unrenderable',
+          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.rendered ? 'rendered' : b.renderable ? 'ok' : 'unrenderable',
     short: b.short_take || null,
     verdict: b.clip_verdict || null,
     lateMs: b.started_late_ms || null,
@@ -95,7 +98,7 @@ export function resultsOf(payload, dispatch) {
     totals: {
       takes: blocks.length,
       captured: blocks.filter((b) => b.captured).length,
-      renderable: blocks.filter((b) => b.renderable).length,
+      renderable: blocks.filter((b) => b.renderable || b.rendered).length,
       bytes: rows.reduce((n, r) => n + r.bytes, 0),
     },
   };
