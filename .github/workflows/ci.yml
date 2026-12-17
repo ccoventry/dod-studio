@@ -92,7 +92,7 @@ jobs:
       matrix:
         include:
           - part: native
-            packages: -p native
+            packages: -p native --config profile.test.package.native.opt-level=1
           - part: studio
             packages: -p desktop-studio
           - part: rest
@@ -251,7 +251,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: studio
@@ -272,7 +272,7 @@ jobs:
       # doesn't need that feature to run these tests.
       - run: npx playwright install chromium
 
-      - run: npx playwright test --shard=${{ matrix.shard }}/2
+      - run: npx playwright test --shard=${{ matrix.shard }}/3
 
   # The check the rulesets require by this name: green only when both shards
   # passed, or were skipped with no frontend change (the same pattern as
