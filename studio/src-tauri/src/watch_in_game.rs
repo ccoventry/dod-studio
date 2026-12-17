@@ -65,6 +65,10 @@ const CONNECT_WAIT: Duration = Duration::from_secs(1);
 /// A line still queued on the pipe arrives at once on connect; once none has
 /// for this long, the backlog is gone.
 const BACKLOG_QUIET: Duration = Duration::from_millis(250);
+/// Stops a review running in the game, sent ahead of a watch's batch.
+const REVIEW_STOP: &str = "ds_demo_review stop";
+/// How long the review gets to stop: a few frames.
+const REVIEW_STOP_WAIT: Duration = Duration::from_millis(200);
 /// The session id a watch is planned under, in its own scratch folder.
 const SESSION: &str = "watch";
 
@@ -373,6 +377,14 @@ impl SendTo {
     fn send(&self, pid: u32) -> Result<bool, String> {
         if !is_newest(self.id) {
             return Err(text::TAKEN_BEFORE_SENT.to_string());
+        }
+        // A running review's lock refuses `disconnect` until the review has
+        // stopped, a frame after its stop line: stop it on its own first, or
+        // the review warns that it refused a command.
+        if native::sys::game_remote::send_console_commands(pid, &[REVIEW_STOP.to_string()])
+            == Ok(Sent::Delivered)
+        {
+            std::thread::sleep(REVIEW_STOP_WAIT);
         }
         send(pid, &self.lines, &self.originals)
     }
