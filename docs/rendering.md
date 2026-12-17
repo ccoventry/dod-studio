@@ -17,9 +17,9 @@ One PC (16 threads, RTX 3070 Ti, one NVENC engine), FFmpeg 7.1.1, a 4 s 2560x144
 | Ut Video decode only (FFmpeg 7.1.1, 8.1.4 and 9.1 alike) | 0.47 | about 630 |
 | Decode and convert to yuv422p10le | 0.64 | 466 |
 | ProRes 422 `prores_aw`, one render (CPU 99%) | 2.25 | 133 |
-| ProRes 422 `prores_aw`, three at once at `-threads 5` | 2.20 per clip | 136 in all |
+| ProRes 422 `prores_aw`, three at once at `-threads 5` | 2.20 (wall time over all three clips' footage) | 136 in all |
 | HEVC NVENC qp 15 p6 (Studio's), one render | 3.16 | 95 |
-| HEVC NVENC qp 15 p6, three at once | 3.10 per clip | 97 in all |
+| HEVC NVENC qp 15 p6, three at once | 3.10 (wall time over all three clips' footage) | 97 in all |
 | HEVC NVENC qp 15 p5 / p4 / p1 | 1.93 / 1.51 / 0.96 | 156 / 199 / 312 |
 | H.264 NVENC qp 15 p6 / p4 | 1.9 / 1.29 | 156 / 232 |
 | Reading an uncached take from a SATA SSD (448 MB/s, no decode) | about 3.1 | about 98 |
@@ -30,7 +30,7 @@ Three different limits, depending on codec and drive:
 2. **NVENC is bound by its preset, on one encoder the renders share.** HEVC p6 stops at about 95 frames a second, the ceiling #1863 measured through HLAE's pipe too (90); three at once share the card's one NVENC engine and total the same. At p4 the same render takes half the time.
 3. **A take on a SATA SSD holds every codec to about 3x** by read speed alone (a 1440p 300 fps Ut Video frame is about 4.6 MB). The CPU and encoder limits above show only for takes on NVMe or another fast drive.
 
-The decoder is not the limit: it runs at 0.47x alone and 0.38x per clip three at once. #1816's "decode only" floor of 2.78x for three takes at once (about 510 MB/s) was most likely the SATA SSD it read them from, and its NVENC rows (about 3.1x for HEVC p6, three at once) match one NVENC engine at p6.
+The decoder is not the limit: it runs at 0.47x alone and 0.38x for three at once (wall time over all three clips' footage). #1816's "decode only" floor of 2.78x for three takes at once (about 510 MB/s) was most likely the SATA SSD it read them from, and its NVENC rows (about 3.1x for HEVC p6, three at once) match one NVENC engine at p6.
 
 Quality on the same clip (first 900 frames, every 2nd scored, #1816's `libvmaf` graph against the lossless clip; VMAF mean, SSIM, PSNR Y in dB; size per minute of footage): HEVC NVENC qp 15 p6 98.40, 0.99969, 47.4, 2.2 GB; p4 98.36, 0.99969, 47.4, 2.2 GB; p1 98.44, 0.99973, 47.8, 3.9 GB; H.264 NVENC qp 15 p4 98.53, 0.99973, 47.2, 2.5 GB; ProRes 422 `prores_aw` 97.94, 0.99993, 48.0, 27.7 GB; `prores_ks` 96.46, 0.99978, 43.5, 20.5 GB; the lossless clip against itself 99.23. The preset changes NVENC's speed, not its picture. Converting to BT.709 and tagging it, or `-sws_flags accurate_rnd+full_chroma_int`, cost nothing measurable on an HEVC NVENC render (3.17x and 3.19x against 3.16x), and HEVC into `.mov` with PCM renders as fast as into `.mp4` with AAC.
 
@@ -39,7 +39,7 @@ Quality on the same clip (first 900 frames, every 2nd scored, #1816's `libvmaf` 
 | Option | Verdict | Why |
 |---|---|---|
 | A newer FFmpeg (8.1.4, 9.1) | Keep 7.1.1 | Decode, `prores_aw` and NVENC within run-to-run noise of 7.1.1; 9.1 changes chroma siting on x264 takes (#1680) |
-| ProRes on the GPU, `prores_ks_vulkan` (FFmpeg 8.1 and later) | Turned down | 1.75x on 9.1 (3.27x on 8.1.4), but the same picture as `prores_ks` (VMAF 96.42 against `prores_aw`'s 97.94), and needs FFmpeg 8.1 or later and Vulkan |
+| ProRes on the GPU, `prores_ks_vulkan` (present in FFmpeg 8.1.4 and 9.1, not in 7.1.1) | Turned down | 1.75x on 9.1 (3.27x on 8.1.4), but the same picture as `prores_ks` (VMAF 96.42 against `prores_aw`'s 97.94), and needs one of those FFmpeg builds and Vulkan |
 | NVENC at `-preset p4` | A small fix, not the review's question | Twice as fast from a fast drive, the same size and quality here and through the pipe (#1863); no faster from a SATA SSD |
 | More renders at once | Nothing to change | No faster in total for ProRes or NVENC on this PC |
 | HEVC NVENC as the default | Not proposed | The owner kept ProRes 422 (#1917) |
