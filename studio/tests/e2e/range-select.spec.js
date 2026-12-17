@@ -107,6 +107,118 @@ test.describe('Master Queue group heading checkbox', () => {
   });
 });
 
+test.describe('Queue ticks leave the list as it is (#2064, #2063)', () => {
+  const selectedRows = (page) => page.locator('#master-demo-table-body tr.table-row-selected').allTextContents();
+
+  test('a range tick and a heading tick keep the highlighted row on the demo that was clicked', async ({ page }) => {
+    await gotoQueue(page);
+    await page.selectOption('#master-group-by-select', 'map');
+    // Drawn with no selection; open h1_hltv, then tick a range.
+    await page.locator('#master-demo-table-body tr', { hasText: 'h1_hltv.dem' }).locator('.queue-name-cell').click();
+    await rowCb(page, 'h2_pov.dem').check();
+    await rowCb(page, 'h1_pov.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([true, true, true, false]);
+    const rows = await selectedRows(page);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('h1_hltv.dem');
+    await headingCb(page, 1).check();
+    const after = await selectedRows(page);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toContain('h1_hltv.dem');
+  });
+
+  test('the boxes are updated in place: the clicked box keeps focus and no row is redrawn', async ({ page }) => {
+    await gotoQueue(page);
+    await rowCb(page, 'h2_pov.dem').check();
+    await page.evaluate(() => { window.__before = [...document.querySelectorAll('#master-demo-table-body tr')]; });
+    await rowCb(page, 'h1_pov.dem').click({ modifiers: ['Shift'] });
+    expect(await page.evaluate(() => [...document.querySelectorAll('#master-demo-table-body tr')].every((tr, i) => tr === window.__before[i]))).toBe(true);
+    await expect(rowCb(page, 'h1_pov.dem')).toBeFocused();
+    expect(await ticked(page)).toEqual([true, true, true, true]);
+  });
+
+  test('a range over 5,000 rows is quick', async ({ page }) => {
+    await gotoQueue(page);
+    await page.evaluate(() => {
+      const base = window.__demos[0];
+      for (let i = 0; i < 5000; i += 1) window.__demos.push({ ...base, name: `bulk${i}.dem`, path: `C:\\demos\\bulk${i}.dem` });
+      window.__render();
+    });
+    await rowCb(page, 'bulk0.dem').check();
+    const ms = await page.evaluate(() => {
+      const box = document.querySelectorAll('#master-demo-table-body input[type=checkbox]');
+      const last = box[box.length - 1];
+      const t = performance.now();
+      last.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+      return performance.now() - t;
+    });
+    expect((await ticked(page)).filter(Boolean).length).toBeGreaterThan(4000);
+    // The redraw this replaced took about 930 ms at this size.
+    console.log(`5000-row range: ${ms.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(400);
+  });
+
+  test('the tick boxes say that Shift-click ranges', async ({ page }) => {
+    await gotoQueue(page);
+    await expect(rowCb(page, 'h1_pov.dem')).toHaveAttribute('title', /Shift-click/);
+  });
+});
+
+test.describe('Queue ticks with a demo group', () => {
+  const D = (name) => `C:\\demos\\${name}`;
+  const GROUPED = {
+    matches: [], demos: [],
+    split_halves: [{
+      paths: [D('h1_p1.dem'), D('h1_p2.dem'), D('h1_p3.dem')],
+      map: 'dod_saints2_b2', recorder: '76561197963360241', recorder_name: 'stealth',
+      server: 'K@R', confidence: 'Strong', reason: 'part 2 starts 15 s after part 1',
+    }],
+  };
+  const groupCb = (page) => page.locator('.queue-group-row .demo-group-cb');
+  const partCbs = (page) => page.locator('#master-demo-table-body tr:not(.queue-group-row) td:first-child input[type=checkbox]');
+
+  async function gotoGrouped(page) {
+    await page.addInitScript((grouping) => {
+      window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+      window.__mockInvokeHandlers.queue_match_groups = () => grouping;
+    }, GROUPED);
+    await page.goto('/tests/e2e/demo-groups.html');
+    await page.waitForFunction(() => window.__harnessReady === true);
+    await page.evaluate(() => window.__regroup());
+    await page.locator('#toast-container .toast').getByRole('button', { name: 'Group', exact: true }).click();
+    await expect(page.locator('.queue-group-row')).toHaveCount(1);
+  }
+
+  test('a range ending outside a folded group ticks every part and the group box', async ({ page }) => {
+    await gotoGrouped(page);
+    // Folded: the group row, then whole.dem.
+    await rowCb(page, 'whole.dem').check();
+    expect(await groupCb(page).evaluate((b) => [b.checked, b.indeterminate])).toEqual([false, false]);
+    await groupCb(page).check();
+    expect(await groupCb(page).evaluate((b) => [b.checked, b.indeterminate])).toEqual([true, false]);
+    await page.locator('.demo-group-toggle').click();
+    expect(await partCbs(page).evaluateAll((b) => b.map((x) => x.checked))).toEqual([true, true, true, true]);
+    // Untick one part with the group open: the group box turns mixed.
+    await partCbs(page).nth(1).uncheck();
+    expect(await groupCb(page).evaluate((b) => [b.checked, b.indeterminate])).toEqual([false, true]);
+    // Shift-click from whole.dem up to the first part: every part between takes the state.
+    await rowCb(page, 'whole.dem').uncheck();
+    await partCbs(page).nth(0).click({ modifiers: ['Shift'] });
+    expect(await partCbs(page).evaluateAll((b) => b.map((x) => x.checked))).toEqual([false, false, false, false]);
+    expect(await groupCb(page).evaluate((b) => [b.checked, b.indeterminate])).toEqual([false, false]);
+  });
+
+  test('ticking a group box or opening it keeps the row that was clicked highlighted', async ({ page }) => {
+    await gotoGrouped(page);
+    await page.locator('#master-demo-table-body tr', { hasText: 'whole.dem' }).locator('.queue-name-cell').click();
+    await groupCb(page).check();
+    await page.locator('.demo-group-toggle').click();
+    const rows = await page.locator('#master-demo-table-body tr.table-row-selected').allTextContents();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain('whole.dem');
+  });
+});
+
 test.describe('Highlight Details shift-click', () => {
   const boxes = (page) => page.locator('#detail-streaks-table .streak-select-cb');
   const selected = (page) => page.evaluate(() => window.__demo.streaks.map((s) => s.selected));
@@ -133,5 +245,37 @@ test.describe('Highlight Details shift-click', () => {
     await boxes(page).nth(0).check();
     await boxes(page).nth(3).check();
     expect(await selected(page)).toEqual([true, false, false, true, false]);
+  });
+
+  test('a range leaves a row left for a hand tick, and unticking clears it (#1584)', async ({ page }) => {
+    await page.goto('/tests/e2e/same-highlight.html');
+    await page.waitForFunction(() => window.__harnessReady === true);
+    await page.evaluate(() => { window.__demos[0].streaks[1].curation = 'Skip'; window.__show(1); });
+    const cbs = page.locator('#detail-streaks-table .streak-select-cb');
+    const sel = () => page.evaluate(() => window.__demos[1].streaks.map((s) => s.selected));
+    await cbs.nth(0).check();
+    await cbs.nth(2).click({ modifiers: ['Shift'] });
+    // Row 1 is a hand-tick row, so the range leaves it unticked.
+    expect(await sel()).toEqual([true, false, true]);
+    await cbs.nth(1).check();
+    expect(await sel()).toEqual([true, true, true]);
+    await cbs.nth(2).uncheck();
+    await cbs.nth(0).click({ modifiers: ['Shift'] });
+    expect(await sel()).toEqual([false, false, false]);
+  });
+
+  test('a range of rows all left for a hand tick logs nothing', async ({ page }) => {
+    await page.goto('/tests/e2e/same-highlight.html');
+    await page.waitForFunction(() => window.__harnessReady === true);
+    const cbs = page.locator('#detail-streaks-table .streak-select-cb');
+    await cbs.nth(0).check();
+    await cbs.nth(2).click({ modifiers: ['Shift'] });
+    expect(await page.evaluate(() => window.__demos[0].streaks.map((s) => s.selected))).toEqual([true, false, true]);
+    expect((await page.evaluate(() => window.__logged())).filter((m) => m.includes('Shift-click'))).toHaveLength(0);
+  });
+
+  test('the highlight boxes say that Shift-click ranges', async ({ page }) => {
+    await gotoDetail(page);
+    await expect(boxes(page).nth(0)).toHaveAttribute('title', /Shift-click/);
   });
 });

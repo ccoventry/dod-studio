@@ -46,6 +46,7 @@
     createQueueGroupBy({ getDemos: () => demos, renderQueue: render, regroupMatches: (opts) => regroup(opts) });
     render();
     window.__demos = demos;
+    window.__render = render;
     window.__regroup = (opts) => regroup(opts);
     window.__visible = () => getVisibleDemos().map((d) => d.name);
     window.__harnessReady = true;

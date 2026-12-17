@@ -25,7 +25,7 @@ import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queu
 import { arrangeQueueRows } from './demo_groups_logic.js';
 import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
-import { createRangeSelect } from './range_select.js';
+import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
@@ -95,11 +95,24 @@ const quickFilters = { kills: KILLS_FILTER.ALL, ownerOnly: false, trackedOnly: f
 // than array index, since delete-from-queue splices currentDemos and would
 // otherwise leave an index-based selection pointing at the wrong rows.
 const checkedPaths = new Set();
-// Shift-click ranges (#2064): the demos' paths in the order the last draw
-// showed them, each one's row checkbox, and the click anchor.
-const range = createRangeSelect();
-let shownOrder = [];
-const rowChecks = new Map();
+// Shift-click ranges, heading and group boxes (#2064, #2063): queue_row_ticks.js.
+// `shownDemos` is the last draw's filtered list, for the Select All box.
+let shownDemos = [];
+const ticks = createQueueRowTicks({
+  checkedPaths,
+  afterChange: () => {
+    syncSelectAllCheckboxState(shownDemos);
+    syncHeadingChecks(document.querySelector('#master-demo-table-body'), (p) => checkedPaths.has(p));
+    syncClearSelectedButtonState();
+  },
+});
+
+/** The row to keep highlighted across a redraw this pane starts: the demo
+ *  last opened (a click on a row or a group row sets it). */
+function openedDemoIdx() {
+  const i = currentDemos.findIndex((d) => d.path === quickFilters.keepPath);
+  return i === -1 ? null : i;
+}
 
 /** Registers what a row's context menu opens (demo_context_menu.js). Called
  *  with `{ demo, row, select, at, fromKeyboard }`. */
@@ -302,11 +315,10 @@ function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
     },
     onToggle: () => {
       currentGroups.toggle(view);
-      renderMasterList(currentDemos, selectedDemoIdx);
+      renderMasterList(currentDemos, openedDemoIdx());
     },
     onCheck: (ticked) => {
-      view.parts.forEach((d) => (ticked ? checkedPaths.add(d.path) : checkedPaths.delete(d.path)));
-      renderMasterList(currentDemos, selectedDemoIdx);
+      ticks.tickPaths(view.parts.map((d) => d.path), ticked);
     },
     onMenu: (e, fromKeyboard) => {
       const box = tr.getBoundingClientRect();
@@ -314,6 +326,7 @@ function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
       currentGroups.openMenu(view, { at, row: tr, fromKeyboard });
     },
   });
+  ticks.addGroup(tr.querySelector('.demo-group-cb'), view.parts);
   return tr;
 }
 
@@ -381,12 +394,7 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
       // rows — checking it with an active search shouldn't silently select
       // demos that are hidden right now.
       const visiblePaths = getVisibleDemos().map(d => d.path);
-      if (e.target.checked) {
-        visiblePaths.forEach(p => checkedPaths.add(p));
-      } else {
-        visiblePaths.forEach(p => checkedPaths.delete(p));
-      }
-      renderMasterList(currentDemos, null, currentOnSelectDemo);
+      ticks.tickPaths(visiblePaths, e.target.checked);
     });
   }
 
@@ -496,28 +504,6 @@ function syncSelectAllCheckboxState(visibleDemos) {
   selectAllCb.indeterminate = checkedVisible.length > 0 && checkedVisible.length < visiblePaths.length;
 }
 
-/** A click on a row's checkbox (#2064): with Shift held, every demo drawn
- *  between it and the last one clicked takes the clicked box's new state. The
- *  clicked demo's own tick is its change event's, right after. */
-function shiftTick(path, e, selectedDemoIdx) {
-  const paths = range.pick(shownOrder, path, e.shiftKey);
-  if (paths.length < 2) return;
-  const ticked = e.target.checked;
-  paths.forEach((p) => (ticked ? checkedPaths.add(p) : checkedPaths.delete(p)));
-  logFrontendEvent(STRINGS.WORKSPACE.rangeCheckLog(paths.length, ticked));
-  renderMasterList(currentDemos, selectedDemoIdx);
-  rowChecks.get(path)?.focus();
-}
-
-/** A group heading's box (#2063): ticks or unticks the demos shown under it. */
-function tickHeading(header, paths, ticked, selectedDemoIdx) {
-  const cb = document.activeElement?.classList?.contains('queue-heading-cb') ? document.activeElement.dataset.headingIndex : null;
-  paths.forEach((p) => (ticked ? checkedPaths.add(p) : checkedPaths.delete(p)));
-  logFrontendEvent(STRINGS.WORKSPACE.headingCheckLog(header.text, paths.length, ticked));
-  renderMasterList(currentDemos, selectedDemoIdx);
-  if (cb !== null) document.querySelector(`#master-demo-table-body .queue-heading-cb[data-heading-index="${cb}"]`)?.focus();
-}
-
 // ── Render ───────────────────────────────────────────────────────────────────
 
 export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
@@ -593,8 +579,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   const arranged = arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
   // What a shift-click covers: the demos in the order drawn (a folded
   // group's parts count, a part listed twice once).
-  shownOrder = [...new Set(arranged.flatMap(({ demo, group, shown }) => (group ? shown : demo ? [demo] : [])).map((d) => d.path))];
-  rowChecks.clear();
+  shownDemos = filteredDemos;
+  ticks.startDraw([...new Set(arranged.flatMap(({ demo, group, shown }) => (group ? shown : demo ? [demo] : [])).map((d) => d.path))]);
   let headingCount = 0;
   arranged.forEach(({ header, demo, group, shown, part }) => {
     if (group) {
@@ -605,7 +591,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       tableBody.appendChild(headingRow(header, {
         index: headingCount++,
         isChecked: (p) => checkedPaths.has(p),
-        onTick: (paths, ticked) => tickHeading(header, paths, ticked, selectedDemoIdx),
+        onTick: (paths, ticked) => ticks.tickPaths(paths, ticked, STRINGS.WORKSPACE.headingCheckLog(header.text, paths.length, ticked)),
       }));
       return;
     }
@@ -633,10 +619,11 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     const rowCb = document.createElement('input');
     rowCb.type = 'checkbox';
     rowCb.checked = checkedPaths.has(demo.path);
-    rowChecks.set(demo.path, rowCb);
+    rowCb.title = STRINGS.WORKSPACE.ROW_CHECK_TITLE;
+    ticks.addRow(demo.path, rowCb);
     rowCb.addEventListener('click', (e) => {
       e.stopPropagation(); // don't select the row
-      shiftTick(demo.path, e, selectedDemoIdx);
+      ticks.clickRow(demo.path, e, STRINGS.WORKSPACE.rangeCheckLog);
     });
     rowCb.addEventListener('change', (e) => {
       if (e.target.checked) checkedPaths.add(demo.path);
@@ -644,6 +631,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       syncSelectAllCheckboxState(filteredDemos);
       syncHeadingChecks(tableBody, (p) => checkedPaths.has(p));
       syncClearSelectedButtonState();
+      ticks.refreshGroups();
     });
     tdCheck.appendChild(rowCb);
 

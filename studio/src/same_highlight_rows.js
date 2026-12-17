@@ -72,7 +72,7 @@ export function redrawSameRow(tr, { streak, same, isShown, skipped }) {
   if (box && !box.disabled) {
     const title = handTickTitle(same, streak);
     if (title) box.title = title;
-    else box.removeAttribute('title');
+    else box.title = STRINGS.HIGHLIGHTS.ROW_CHECK_TITLE;
   }
   const html = sameHighlightNote(streak, same, isShown);
   if (slotNotes.get(slot) === html) return false;
