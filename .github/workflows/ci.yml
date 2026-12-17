@@ -92,7 +92,7 @@ jobs:
       matrix:
         include:
           - part: native
-            packages: -p native --config profile.test.package.native.opt-level=0
+            packages: -p native
           - part: studio
             packages: -p desktop-studio
           - part: rest
@@ -136,12 +136,6 @@ jobs:
       # (only dem-patch has any) run in a step of their own.
       - name: cargo test (${{ matrix.part }})
         run: cargo test ${{ matrix.packages }} --lib --bins --tests --locked
-
-      - name: THROWAWAY per-test times (#2097)
-        if: matrix.part == 'native'
-        env:
-          RUSTC_BOOTSTRAP: '1'
-        run: cargo test -p native --lib --config profile.test.package.native.opt-level=0 --locked -- -Z unstable-options --report-time
 
       - name: cargo test --doc (dem-patch)
         if: matrix.part == 'rest'
