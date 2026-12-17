@@ -128,6 +128,19 @@ test('the Try hints follow the Capture tab when hovered, without a redraw', asyn
   await expect(watchButtons(page).first()).toHaveAttribute('title', /OBS mode needs no fresh game/);
 });
 
+test('Cancel at the map check starts nothing and says why', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_missing_wads = () => [{ demoPath: 'C:\\demos\\test.dem', demoName: 'test.dem', mapName: 'dod_anjou_a5', wads: ['anjou2.wad'] }];
+  });
+  await watchButtons(page).first().click();
+  await expect(page.locator('#themed-confirm-title')).toHaveText('A map is missing a WAD file');
+  await page.click('#themed-confirm-cancel-btn');
+  await expect(page.locator('#watch-progress-text')).toHaveText('Not started: you chose not to go ahead at the map check.');
+  expect(await invocations(page, 'watch_in_game')).toEqual([]);
+  await expect(watchButtons(page).first()).toBeEnabled();
+});
+
 test('a highlight with no kills is refused by both buttons', async ({ page }) => {
   await gotoHarness(page);
   await page.evaluate(() => { window.__demo.streaks[0].kills = []; window.__render(); });
@@ -179,5 +192,21 @@ test.describe('in the app shell', () => {
     await page.evaluate(() => document.querySelector('#start-capture-btn').click());
     await expect(page.locator('.toast').last()).toContainText('a Watch in Game or Test Capture is still starting');
     expect(await invocations(page, 'start_capture_batch')).toEqual([]);
+  });
+
+  test("Watch in Game is refused while Start Capture Batch's checks run", async ({ page }) => {
+    await bootShell(page);
+    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await expect(page.locator('#start-capture-btn')).toBeEnabled();
+    // From here the disk check never answers: Start stays in its checks.
+    await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {
+      calculate_export_pool_space: () => new Promise(() => {}),
+      capture_pool_room: () => new Promise(() => {}),
+    }));
+    await page.evaluate(() => document.querySelector('#start-capture-btn').click());
+    await expect(page.locator('#start-capture-btn')).toBeDisabled();
+    await watchButtons(page).first().click();
+    await expect(page.locator('.toast').last()).toContainText('wait for the capture batch to end');
+    expect(await invocations(page, 'watch_in_game')).toEqual([]);
   });
 });
