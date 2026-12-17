@@ -27,6 +27,7 @@ export const FIND_BY_PLAYER_STRINGS = {
     CLOSE_BUTTON: 'Close',
     OPEN_BUTTON: 'Open',
     SELECT_NEW_BUTTON: 'Select all not in project',
+    SELECT_NEW_TITLE: 'Demos with only some of their Split Maps pieces in the project are left for you to tick.',
     HEADER_TYPE: 'Type',
     HEADER_MAP: 'Map',
     HEADER_LENGTH: 'Length',
@@ -43,6 +44,12 @@ export const FIND_BY_PLAYER_STRINGS = {
     TICK_HEADER_LABEL: 'Add to project',
     tickRowLabel: (file) => `Add ${file} to the project`,
     IN_PROJECT_YES: 'Yes',
+    /** The In project cell of a demo whose Split Maps pieces the project holds instead (#2076). */
+    IN_PROJECT_SPLIT_PIECES: 'Split pieces in project',
+    IN_PROJECT_SPLIT_PIECES_TITLE: 'The project holds the Split Maps piece of every map in this demo, so it is not added again.',
+    /** A demo with only some of its maps' pieces in the project: it can still be ticked (adds the whole demo). */
+    splitPiecesSome: (have, of) => `Split pieces in project (${have} of ${of} maps)`,
+    SPLIT_PIECES_SOME_TITLE: 'The project holds the Split Maps pieces of only some of this demo\'s maps. Tick it to add the whole demo.',
     LENGTH_UNKNOWN: '?',
     NO_RESULTS_ROW: 'No demos found yet.',
     NEED_QUERY: 'Type a SteamID or part of a name first.',
