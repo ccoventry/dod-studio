@@ -47,6 +47,7 @@ pub mod types;
 
 /// A Seek Between Clips batch in the game that is already open (#725).
 pub mod batch_reuse;
+pub mod bsp_trace;
 pub mod builder;
 pub mod copy_cache;
 /// Which demo a copy the game plays was made from.

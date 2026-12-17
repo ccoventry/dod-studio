@@ -27,6 +27,7 @@ pub mod highlights;
 /// Whether every delta decodes against a frame the file has (#41).
 pub mod integrity;
 mod kill;
+pub mod kill_moment;
 mod localization;
 /// Which match and which half a demo records, from its contents (#685).
 mod match_group;
@@ -94,6 +95,7 @@ pub use crate::{
     clock_offset::{ClockOffset, MIN_PAIRS, is_same_half, kill_clock_offset},
     half_parts::{HalfParts, PartsConfidence, find_half_parts},
     headshot::{Headshot, headshot_of},
+    kill_moment::{KillMoment, PoseSample, ShooterView},
     localization::{get_active_language, set_active_language, translate_key},
     match_group::{
         Half, HalfCall, HalfReason, MatchGroup, MatchHalf, MatchTeam, Side, find_demo,
@@ -202,6 +204,12 @@ pub struct AnalyzerState {
     /// Working state for `KillPosition::headshot`; never serialized.
     #[serde(skip)]
     headshots: headshot::HeadshotTracker,
+    /// Every kill, with what was happening around it (R&D, highlight
+    /// detection). Defaulted so an older cache entry still loads.
+    #[serde(default)]
+    pub kill_moments: Vec<KillMoment>,
+    #[serde(skip)]
+    moments: kill_moment::MomentTracker,
     /// Flag layout, ownership, captures and capture attempts (#192).
     #[serde(default)]
     pub objectives: Objectives,
@@ -315,6 +323,7 @@ fn run_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     use_timing_updates(state, event);
     use_player_updates(state, event);
     use_position_updates(state, event);
+    kill_moment::use_kill_moment_updates(state, event);
     with_mortality_detection(state, event);
     use_scoreboard_updates(state, event);
     use_kill_streak_updates(state, event);
