@@ -15,6 +15,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [direct_to_video_capture.md](direct_to_video_capture.md) — capturing straight to video with `mirv_movie_ffmpeg`.
 - [hlae_ffmpeg_ini_reading.md](hlae_ffmpeg_ini_reading.md) — how Windows reads HLAE's `ffmpeg.ini` (measured), which the HLAE FFmpeg row copies.
 - [intermediate_codec_comparison.md](intermediate_codec_comparison.md) — which codec to render 300 fps clips to for VEGAS: render time, size and VMAF on the slow-motion and Frame Blend paths, measured (#1816).
+- [rendering.md](rendering.md) — what sets a render's speed (CPU for ProRes, the NVENC preset on one shared encoder, a SATA drive's read speed), the colour conversion renders use, and what the 2026-12-17 step-back review of rendering checked.
 - [nvenc_direct_capture.md](nvenc_direct_capture.md) — capturing straight to HEVC NVENC through HLAE's pipe with no render step, measured on both builds: quality, capture speed by preset, frames, sound sync, VEGAS import (#1863).
 - [obs_alternate_capture.md](obs_alternate_capture.md) — OBS as a capture method: the settings Studio gives OBS, OBS measured against HLAE, how it is driven, failure modes, open questions.
 - [vegas_nameplates.md](vegas_nameplates.md) — each player's nameplate picture on its own track above their clips in VEGAS Pro: setting it on the Players tab, the clip list the EDL export saves, and the VEGAS script (#429).
@@ -32,6 +33,9 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [goldsrc_demo_editing.md](goldsrc_demo_editing.md) — rewriting what happens in a demo: moving a player, filling seconds the demo never had, moving the recorder's view, and edit-the-file versus fake-it-in-the-hook (#1469).
 - [dod_versions.md](dod_versions.md) — which DoD version a demo was recorded on: the client.dll fingerprint in its server info, what is verified (#1542).
 - [goldsrc_protocol_47.md](goldsrc_protocol_47.md) — protocol-47 demos (2004 and a little after): what the game does with one (`playdemo` warns and plays it, `viewdemo` refuses it in Core.dll; plain hl.exe doesn't survive these old demos, Studio's launch plays them), what differs from protocol 48 (only the protocol number), how they are read, and converting one, which Studio does for every `viewdemo` path and, in bulk with an Undo, for the files themselves from the Demo Auditor's Damaged Demos tab (#239, #1549, #1553).
+
+## Reviewing highlights
+- [phone_review.md](phone_review.md) — reviewing highlights on the phone: the demo played in the phone's browser by the web viewer, measured (load time, fps, payload, memory), where Studio keeps Keep / Maybe / Skip marks, and the proposed build steps (#2098).
 
 ## The hook DLL (`goldsrc-hooks`)
 - [goldsrc-hooks/README.md](../goldsrc-hooks/README.md) — what each module does, how to build the DLL and test it in the game.
@@ -65,6 +69,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 ## Project
 - [versioning_and_releases.md](versioning_and_releases.md) — version numbers, channels and how a release is cut.
 - [housekeeping.md](housekeeping.md) — the routine pass that keeps PRs, issues, branches, docs, CLAUDE.md, the coding-standards trend, CI, dependencies and the agents' notes current: what each part checks, and the report-first rule.
+- [dev_workflow.md](dev_workflow.md) — how a PR gets into `dev` (CI, reviews, test steps, the merge train), with CI job times, review rounds and time to merge measured, and what the dev-workflow step-back review checked.
 - [studio_everyday_use.md](studio_everyday_use.md) — where the owner's everyday time in Studio goes (reviewing, tuning a look by capture and render, pruning the queue, repeated messages), measured from activity logs, what the UI facelift covers of it, and what the step-back review of this area checked.
 - [step_back_reviews.md](step_back_reviews.md) — the review that asks whether one area of the app (capture, rendering, the VEGAS path, analysis, everyday use, dev workflow) is still built the best way: what it contains, the rotation, and the log.
 - [third_party_notices.md](third_party_notices.md) — the libraries whose licences ask for more than a licence file, or aren't open source (UnRAR, for reading .rar files), and the MIT code our work derives from (HLAE's DemoTools, for converting protocol-47 demos).
