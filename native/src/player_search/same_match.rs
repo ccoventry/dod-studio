@@ -56,14 +56,22 @@
 //! - **A match moved to another server:** two server runs, two matches.
 //! - **A demo recorded across several map loads** is placed by its first.
 //!
-//! Surveyed with `native/examples/same_match_survey.rs` (2026-12-17); its
-//! README line says how to run it again. On 2,273 demo files, 1,639
-//! recordings after copies and trims (1,300 POV by 62 recorders, 339 HLTV
-//! from 51 proxies; KTP seasons 5-10, the WSOD25 and WSOD26 LANs, drafts and
-//! community sets) the names-only rule made 332 matches of 2 or more
-//! recordings; where file names carry a season, week, event or map number,
-//! it agreed within every match but 5, each one match under two names. The
-//! numbers with the user ids are in the survey's results.
+//! Surveyed with `native/examples/same_match_survey.rs` (2026-12-17; its
+//! README line says how to run it again) on 2,273 demo files, 1,639
+//! recordings after copies and trims (1,300 POV, 339 HLTV from 51 proxies;
+//! KTP seasons 5-10, the WSOD25 and WSOD26 LANs, drafts and community
+//! sets): 343 matches of 2 or more recordings (1,484 recordings), 320 of
+//! them as the names-only rule made them. The user ids joined 22 matches
+//! across a server renamed mid-match (`KTP DOD Match In Progress`, `TPG
+//! DOD Match In Progress` and others, mostly a recorder's own two halves)
+//! and split one 19-second recording from before a server restart off a
+//! WSOD26 draft half at the same count; every changed match was checked by
+//! its file names. Where file names carry a season, week, event or map
+//! number, they agreed within every match but 5, each one match under two
+//! names.
+//!
+//! A demo without a server (its start has no recording key), or with fewer
+//! than [`MIN_IDS`] SteamIDs, is never put with another.
 
 use super::DemoMatch;
 use super::roster::{DemoType, Roster};
@@ -80,9 +88,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// or one among 6.
 const SAME_NAMES_WITHOUT_KILLS: f64 = 0.8;
 /// Share of the shared players (with a user id in both starts) whose user
-/// ids agree, for two recordings to be one server run. Measured on 521
-/// recordings: same-count pairs of one match 0.8 or more, other occasions
-/// 0.3 or less.
+/// ids agree, for two recordings to be one server run. In the survey, pairs
+/// of one half at one spawn count: 2,473 of 2,483 at 0.5 or more (players
+/// reconnect between two recordings' starts), the other 10 at 0.3 and put
+/// together through the half's other recordings; pairs at one count kept
+/// apart (other occasions): 111, all 0.2 or less.
 const SAME_RUN: f64 = 0.5;
 /// The most map loads between a match's two halves.
 const MAX_HALF_GAP: u32 = 3;
@@ -362,13 +372,28 @@ struct HalfPair {
     earlier: i32,
 }
 
-/// Each half's partner, both ways: halves pair by the share of their rows'
-/// pairs that call them one match (not how many rows there are: a half
-/// recorded by many would win over the right one), then the fewest map
-/// loads between them, then the earlier in time; a half pairs once. So four
-/// map loads of the same players in a row pair first with second and third
-/// with fourth, whatever the files are called. `half_of` and `spawn` are per
-/// row, `links` [`halves`]' relations.
+impl HalfPair {
+    /// The share of the rows' pairs that call the two halves one match.
+    fn agreement(&self) -> f64 {
+        self.votes as f64 / self.row_pairs.max(1) as f64
+    }
+}
+
+/// The most halves linked to each other whose best pairing is searched for
+/// in full; a bigger knot (a public server's many loads of one map with the
+/// same regulars) is paired greedily ([`greedy_pairs`]).
+const MAX_HALVES_SEARCHED: usize = 10;
+
+/// Each half's partner, both ways; a half pairs once. Among the halves
+/// linked to each other, the pairing chosen pairs the most halves, then
+/// has the most agreement (the share of each pair's rows that call them one
+/// match, not how many rows there are: a half recorded by many must not win
+/// over the right one), then the fewest map loads between partners, then
+/// the most rows agreeing, then the earlier loads. So four map loads of the
+/// same players in a row pair first with second and third with fourth
+/// whatever the files are called, and a short false start before a
+/// well-recorded first half does not take that half from its second.
+/// `half_of` and `spawn` are per row, `links` [`halves`]' relations.
 fn pair_halves(half_of: &[usize], spawn: &[i32], links: &[OtherHalfLink]) -> HashMap<usize, usize> {
     let mut rows_in: HashMap<usize, usize> = HashMap::new();
     for &half in half_of {
@@ -391,7 +416,153 @@ fn pair_halves(half_of: &[usize], spawn: &[i32], links: &[OtherHalfLink]) -> Has
         pair.votes += 1;
         pair.gap = pair.gap.min(gap);
     }
-    let mut pairs: Vec<HalfPair> = candidates.into_values().collect();
+    let mut partner = HashMap::new();
+    for knot in knots(candidates.into_values().collect()) {
+        let chosen = if knot.halves > MAX_HALVES_SEARCHED {
+            greedy_pairs(knot.pairs)
+        } else {
+            best_pairs(&knot.pairs)
+        };
+        for (a, b) in chosen {
+            partner.insert(a, b);
+            partner.insert(b, a);
+        }
+    }
+    partner
+}
+
+/// Halves linked to each other by candidate pairs, and those pairs.
+struct Knot {
+    halves: usize,
+    pairs: Vec<HalfPair>,
+}
+
+/// The candidate pairs split into knots: halves no pair links stay apart.
+fn knots(pairs: Vec<HalfPair>) -> Vec<Knot> {
+    let mut parent: HashMap<usize, usize> = HashMap::new();
+    fn find(parent: &mut HashMap<usize, usize>, h: usize) -> usize {
+        let up = *parent.entry(h).or_insert(h);
+        if up == h {
+            return h;
+        }
+        let top = find(parent, up);
+        parent.insert(h, top);
+        top
+    }
+    for pair in &pairs {
+        let (x, y) = (
+            find(&mut parent, pair.halves.0),
+            find(&mut parent, pair.halves.1),
+        );
+        parent.insert(x.max(y), x.min(y));
+    }
+    let mut knots: BTreeMap<usize, Knot> = BTreeMap::new();
+    let halves: Vec<usize> = parent.keys().copied().collect();
+    for h in halves {
+        let top = find(&mut parent, h);
+        knots
+            .entry(top)
+            .or_insert(Knot {
+                halves: 0,
+                pairs: Vec::new(),
+            })
+            .halves += 1;
+    }
+    for pair in pairs {
+        let top = find(&mut parent, pair.halves.0);
+        if let Some(knot) = knots.get_mut(&top) {
+            knot.pairs.push(pair);
+        }
+    }
+    knots.into_values().collect()
+}
+
+/// How good a choice of pairs is, compared as [`pair_halves`] says.
+#[derive(Clone, Copy, Default)]
+struct Score {
+    pairs: usize,
+    agreement: f64,
+    gap: u32,
+    votes: usize,
+    earlier: i64,
+}
+
+impl Score {
+    fn with(self, pair: &HalfPair) -> Self {
+        Self {
+            pairs: self.pairs + 1,
+            agreement: self.agreement + pair.agreement(),
+            gap: self.gap + pair.gap,
+            votes: self.votes + pair.votes,
+            earlier: self.earlier + i64::from(pair.earlier),
+        }
+    }
+
+    /// Whether this score beats `other`; a sum of shares is compared to a
+    /// millionth, past which two are the same.
+    fn beats(&self, other: &Self) -> bool {
+        const SAME_SHARE: f64 = 1e-6;
+        let by_agreement = if (self.agreement - other.agreement).abs() < SAME_SHARE {
+            std::cmp::Ordering::Equal
+        } else if self.agreement > other.agreement {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Less
+        };
+        self.pairs
+            .cmp(&other.pairs)
+            .then(by_agreement)
+            .then(other.gap.cmp(&self.gap))
+            .then(self.votes.cmp(&other.votes))
+            .then(other.earlier.cmp(&self.earlier))
+            .is_gt()
+    }
+}
+
+/// The best choice of `pairs` with no half twice, by trying every one (a
+/// knot of at most [`MAX_HALVES_SEARCHED`] halves); the first found wins a
+/// tie.
+fn best_pairs(pairs: &[HalfPair]) -> Vec<(usize, usize)> {
+    fn search(
+        pairs: &[HalfPair],
+        at: usize,
+        used: &mut HashSet<usize>,
+        chosen: &mut Vec<usize>,
+        score: Score,
+        best: &mut (Score, Vec<usize>),
+    ) {
+        if at == pairs.len() {
+            if score.beats(&best.0) {
+                *best = (score, chosen.clone());
+            }
+            return;
+        }
+        let (a, b) = pairs[at].halves;
+        if !used.contains(&a) && !used.contains(&b) {
+            used.extend([a, b]);
+            chosen.push(at);
+            search(pairs, at + 1, used, chosen, score.with(&pairs[at]), best);
+            chosen.pop();
+            used.remove(&a);
+            used.remove(&b);
+        }
+        search(pairs, at + 1, used, chosen, score, best);
+    }
+    let mut best = (Score::default(), Vec::new());
+    search(
+        pairs,
+        0,
+        &mut HashSet::new(),
+        &mut Vec::new(),
+        Score::default(),
+        &mut best,
+    );
+    best.1.into_iter().map(|i| pairs[i].halves).collect()
+}
+
+/// A big knot's pairs, best first by agreement, then gap, then the earlier,
+/// each taken when neither half has a partner yet.
+fn greedy_pairs(mut pairs: Vec<HalfPair>) -> Vec<(usize, usize)> {
     // x.votes / x.row_pairs > y.votes / y.row_pairs, without division.
     pairs.sort_by(|x, y| {
         (y.votes * x.row_pairs)
@@ -400,14 +571,15 @@ fn pair_halves(half_of: &[usize], spawn: &[i32], links: &[OtherHalfLink]) -> Has
             .then(x.earlier.cmp(&y.earlier))
             .then(x.halves.cmp(&y.halves))
     });
-    let mut partner = HashMap::new();
+    let mut paired = HashSet::new();
+    let mut chosen = Vec::new();
     for HalfPair { halves: (a, b), .. } in pairs {
-        if !partner.contains_key(&a) && !partner.contains_key(&b) {
-            partner.insert(a, b);
-            partner.insert(b, a);
+        if !paired.contains(&a) && !paired.contains(&b) {
+            paired.extend([a, b]);
+            chosen.push((a, b));
         }
     }
-    partner
+    chosen
 }
 
 /// The rows' indexes, a match at a time: each match where its first row

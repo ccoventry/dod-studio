@@ -430,7 +430,7 @@ fn server_names_agree_across_recorders_and_differ_between_servers() {
 
 /// `players` on `server` at each spawn count, one POV row each, named by
 /// `names` in that order, every row with the same user ids.
-fn loads(names: &[&'static str], counts: &[i32]) -> Vec<(&'static str, DemoType, Roster)> {
+fn loads<'a>(names: &[&'a str], counts: &[i32]) -> Vec<(&'a str, DemoType, Roster)> {
     let players = twelve("dicE ", "gsk ");
     names
         .iter()
@@ -885,4 +885,42 @@ fn comparing_only_nearby_loads_of_a_map_finds_what_comparing_every_pair_finds() 
     assert_eq!(half_of, every_half);
     assert_eq!(links, every);
     assert!(!links.is_empty() && half_of.iter().enumerate().any(|(i, h)| i != *h));
+}
+
+#[test]
+fn a_short_false_start_does_not_take_the_first_half_from_its_second() {
+    // WSOD26 group 4 on saints: two recordings of a load that was restarted
+    // (46), then seven of each half (47, 48). Pairing 46 with 47 would leave
+    // the second half alone; either way one load is left, so the pair with
+    // the most rows agreeing wins.
+    let first: Vec<String> = (1..=7).map(|n| format!("b47_{n}.dem")).collect();
+    let second: Vec<String> = (1..=7).map(|n| format!("c48_{n}.dem")).collect();
+    let names: Vec<&str> = ["a46_1.dem", "a46_2.dem"]
+        .into_iter()
+        .chain(first.iter().chain(&second).map(String::as_str))
+        .collect();
+    let mut counts = vec![46, 46];
+    counts.extend([47; 7]);
+    counts.extend([48; 7]);
+    let rows = grouped(loads(&names, &counts));
+    let label = |name: &str| rows.iter().find(|(p, _)| p == name).and_then(|(_, m)| *m);
+    assert_eq!(label("a46_1.dem"), label("a46_2.dem"));
+    assert_ne!(label("a46_1.dem"), label("b47_1.dem"));
+    assert_eq!(label("b47_1.dem"), label("c48_7.dem"));
+    assert!(label("b47_1.dem").is_some());
+}
+
+#[test]
+fn a_knot_of_many_loads_is_paired_greedily_in_time_order() {
+    // Twelve loads in a row of one map with the same players (a public
+    // server's regulars): too many to try every pairing, paired greedily.
+    let files: Vec<String> = (0..12).map(|n| format!("load{n:02}.dem")).collect();
+    let names: Vec<&str> = files.iter().map(String::as_str).collect();
+    let counts: Vec<i32> = (10..22).collect();
+    let rows = grouped(loads(&names, &counts));
+    let labels: Vec<Option<usize>> = rows.iter().map(|(_, m)| *m).collect();
+    assert_eq!(
+        labels,
+        (1..=6).flat_map(|n| [Some(n), Some(n)]).collect::<Vec<_>>()
+    );
 }
