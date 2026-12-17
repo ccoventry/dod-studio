@@ -45,3 +45,31 @@ The facelift (on hold; plan `docs/ui_facelift/build-plan.md` on branch `claude/p
 - **Kept: the in-game review.** Within a demo an answer takes a median 9 s, and a demo switch adds the 12 s demo load, already cut from about 26 s by `ds_demo_fast_load` (#798, #1295). The 4.4-hour review was sent 2,317 highlights in 182 demos but answered 697 of them, in 54 demos, so even an instant load would have saved about 11 minutes of it (54 x 12 s); no cheap cut was found. Fewer highlights to review is area 4's question.
 - **Spike recommended: seeing a look change without a full capture and render** (the facelift's "Watch in game", pulled forward onto today's pages, beside a short test capture for what only a recording shows). The owner's decision is in the log in `step_back_reviews.md`.
 - **Not run:** a live click count in a test Studio; hand steps above come from `features.md` and the page code.
+
+## Seeing a look change without a capture: the spike (#2096)
+
+**Passed on both installs, with one slow HLTV load.** A one-clip batch with its recording lines left out, started in a game that is already open, reaches the clip's pre-roll in 11.7-16.9 s (11 of 12 runs; one HLTV run on POST took 22.8 s, its demo load 20.2 s) and shows the same look as the captured take; the same batch with a 1 s record window has its first frames on disk 16.4-17.2 s after the click, both matte streams written. Today's try costs about 70 s of capture plus 25 s of render (above).
+
+**How it was run** (2026-12-17, hook DLL from dev at 2683dd89, Brain account, game behind the other windows, 1280x720): batch files in the shape `runtime_batch.rs` writes (its golden `direct_to_video.txt`: init lines, a seek to 30 s before the pre-roll, the fast-forward, `sys_normal_speed` 5 s before the record start, `sys_sound`, a Scheduled Command, the record lines), started with `ds_capture_batch start` over the pipe as Studio sends it, the helper cfg's aliases sent over the pipe too. Times are wall clock between `echo` markers in the game's console log: one just before the start line (the click) and one on the pre-roll's `sys_normal_speed` line. Demos read in place from the PRE install's `dod\` folder: `solifotw-gaul1` (POV, 94 MB, dod_solitude2), a clip from 6:49.64 to 7:13.62 on the demo bar around three kills; `ktps9qf-dice_clinic_m1_armory_h1_hltv` (HLTV, 85 MB), a kill at 28:06.28. The Initial Commands under test were `mirv_fov 100`, `cl_righthand 0`, `hud_deathnotice_time 12`, `mirv_movie_splitstreams 3`, `mirv_matte_entities add 10`, `mirv_matte_xray 1` and `mirv_matte_worldmodels 1`, with `hud_deathnotice_time 555` as a Scheduled Command before the clip. Not run through Studio itself: a test Studio writes the same shape of file and sends the same line, and it adds the cold start's 5 s settle (`game_handoff::SETTLE`).
+
+| Click to... (s) | PRE | POST | Bar |
+|---|---|---|---|
+| Watch, open game, POV (3 runs; first from the menu, then after another clip) | 16.1, 11.8, 12.6 | 16.1, 11.9, 11.7 | 20 |
+| Watch, open game, HLTV (3 runs, the first after launch) | 15.0, 12.5, 12.8 | 16.9, 22.8, 12.2 | 20 |
+| Watch, cold start (launch to pre-roll, 3 runs) | 18.6, 19.7, 18.4 | 19.3, 19.2, 19.2 | |
+| Test capture, open game: first frame on disk (3 runs) | 17.2, 17.0, 16.5 | 16.7, 16.4, 16.6 | 30 |
+| Test capture, cold start: first frame on disk | 23.0 | 24.0 | |
+| Whole 24 s clip captured, open game, 60 fps TGA | 33.1 | 33.6 | |
+
+Of each watch, 10-15 s is the demo load (`viewdemo` with `ds_demo_fast_load`), about 1 s the jump and the 30 s fast-forward to the pre-roll, and the pre-roll itself 5 s more at normal speed before the record start would be. The batch reloads the demo even when that demo is already playing: that load is the one cut left. The first open-game watch ran from the main menu. The PC's monitor was off from inactivity for the first set on PRE, and its state is not known for the later ones, so every set was run again: the table has the later runs, and the first sets gave the same shape (PRE POV watches 11.7-14.4 s, HLTV 12.3-13.7 s; POST POV 14.3-16.1 s, HLTV 14.2-15.6 s; test captures 16.4-20.5 s). No frame of any run was black.
+
+**Look match.** The watch run recorded single frames at the first kill, the middle and the last kill (2 ms of `mirv_recordmovie_start`, the frames a game behind other windows can be read back by), and the full capture's take was read at the same moments (frames counted from its record start at 60 fps). Both streams matched on both installs: mean pixel difference 0.02-5.5 of 255 over every set, the larger values from shell casings, which the game throws at random. Line by line:
+
+| Initial or Scheduled Command | In a watch | In a 1 s test capture |
+|---|---|---|
+| `mirv_fov 100` | shown | shown |
+| `hud_deathnotice_time 12`, Scheduled `hud_deathnotice_time 555` (the kill feed holds) | shown | shown |
+| `cl_righthand 0` | the view model stayed on the right in both; matches | matches |
+| `mirv_movie_splitstreams 3`, `mirv_matte_*` | not shown: recording only, the screen draws as usual | shown: `world` and `entity` folders, 59-60 frames each |
+
+**What it means for a build.** Studio already has every part: the batch file (`runtime_batch`), running it in a game that is already open (`batch_reuse`, #725), and the take checks. A Watch in Game drops the record lines and the done-path `end` line from that file and starts it in the open game; a Test Capture keeps them with a 1 s window at the first kill and does not render. Neither needs a new game command.
