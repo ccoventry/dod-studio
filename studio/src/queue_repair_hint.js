@@ -163,7 +163,9 @@ function jobButton(label, title, demo, run, hint) {
     e.stopPropagation(); // do not select the row
     // A second start is refused: the click does nothing while a job runs.
     if (jobs.has(pathKey(demo.path))) return;
-    runRepairJob(demo, run, hint).catch(() => {});
+    runRepairJob(demo, run, hint).catch(() => {
+      // runRepairJob has logged the failure (queueFailed) and reset the bars.
+    });
   });
   return btn;
 }

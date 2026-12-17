@@ -44,7 +44,12 @@ let running = null;
 export function cancelCutOffRepairs(cancel = cancelDemoRepair) {
   if (!running || running.cancelled) return false;
   running.cancelled = true;
-  if (running.path) cancel(running.path).catch(() => {});
+  if (running.path) {
+    cancel(running.path).catch(() => {
+      // ipc_bridge logs the failed call; that repair then runs to its end,
+      // and `cancelled` still stops the next one and the batch.
+    });
+  }
   return true;
 }
 

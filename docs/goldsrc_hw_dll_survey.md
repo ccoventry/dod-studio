@@ -1123,7 +1123,11 @@ bare `viewdemo`, then the demo bar's Load) runs `viewdemo`: `GameUI.dll` holds
 `viewdemo %s` and no `playdemo` string in either install, so it plays a cut
 file too. So a demo cut off before its end plays up to the cut wherever
 `viewdemo` reads it (Studio's capture, preview and review, both Load Demo
-lists); only the console's `playdemo` needs it repaired.
+lists); only the console's `playdemo` needs it repaired. In the stock game
+that holds only for the session's first demo: after another demo the
+reader keeps that demo's directory count and loads nothing of the cut file
+(`docs/goldsrc_viewdemo.md` §2), which the hook's `demo_directory_reset`
+fixes.
 
 ### 14.3 The clock: `playdemo`'s speed, `host_framerate` and `timedemo`
 

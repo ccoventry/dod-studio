@@ -160,6 +160,10 @@
 //!   through its event dictionary's lookup cache, the 25th Anniversary crash
 //!   on a second `viewdemo` of an HLTV demo (#1392). On by default for the
 //!   same reason; `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` turns it off.
+//! - `demo_directory_reset`: a demo cut off before its end loads after another
+//!   demo, not only as the session's first: `Core.dll`'s directory count read
+//!   starts from 0, not the last demo's count (#1983). On by default;
+//!   `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` turns it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
 //!   (issue #918), with `ds_spec_fix_chase_culling` (on by default, a fault
@@ -351,6 +355,7 @@ mod decals;
 mod demo_bar_progress;
 mod demo_console_keys;
 mod demo_damage;
+mod demo_directory_reset;
 mod demo_file;
 mod demo_list_folders;
 mod demo_locate;
@@ -593,6 +598,12 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // Only empties a cache the demo player rebuilds, so on unless asked not to.
     demoplayer_dict_cache::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX", true),
+        Ordering::Relaxed,
+    );
+    // Only zeroes a count the read overwrites unless the demo has no
+    // directory, so on unless asked not to.
+    demo_directory_reset::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET", true),
         Ordering::Relaxed,
     );
     // `ds_spec_fix_chase_culling` decides; see the comment above.
