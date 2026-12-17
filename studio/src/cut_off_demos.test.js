@@ -166,6 +166,8 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(out.repaired.size).toBe(0);
     expect(R.cutOffSplitWhileWaiting(['cut_match.dem'], false)).toBe('Not started: cut_match.dem was repaired and split while this waited. Check the queue and start again.');
     expect(log).toHaveBeenCalledWith(`[repair] before a capture batch: ${R.cutOffSplitWhileWaiting(['cut_match.dem'], false)}`);
+    // Not "going on with the checks": it stops.
+    expect(log.mock.calls.some(([l]) => l.includes('going on with the checks'))).toBe(false);
     expect(R.cutOffSplitWhileWaiting(['a.dem', 'b.dem'], true)).toBe('Not launched: a.dem, b.dem were repaired and split while this waited. Check the queue and launch again.');
   });
 

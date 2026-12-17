@@ -203,7 +203,8 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
     return { repaired, split, cancelled: true };
   }
   if (notRepaired.length > 0) log(R.cutOffNotRepairedLog(preview, notRepaired));
-  log(R.cutOffRepairsEndedLog(preview, repaired.size, found.length, elapsed));
+  // A split stops it instead (confirmCutOffDemos logs that line).
+  if (split.length === 0) log(R.cutOffRepairsEndedLog(preview, repaired.size, found.length, elapsed));
   return { repaired, split, cancelled: false };
 }
 
