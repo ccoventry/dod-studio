@@ -119,6 +119,24 @@ test('a demo cut off before its end: Repair first repairs it with the line sayin
   expect(await page.evaluate(() => window.__repairs)).toEqual(['C:\\demos\\anzio.dem']);
 });
 
+test('a demo cut off before its end: Cancel Batch during Repair first cancels the repair and does not start the batch', async ({ page }) => {
+  await askAboutCutOff(page);
+  await page.evaluate(() => { window.__holdRepair = true; });
+  await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
+  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await expect(page.locator('#cancel-batch-btn')).toBeEnabled();
+  await page.click('#cancel-batch-btn');
+  await expect(page.locator('#cancel-batch-btn')).toBeDisabled();
+  const cancelled = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'cancel_demo_repair').map((c) => c.args.path));
+  expect(cancelled).toEqual(['C:\\demos\\anzio.dem']);
+  // The held repair ends (here it had written its copy before the cancel).
+  await page.evaluate(() => window.__repairDone());
+  await expect(page.locator('#batch-status')).toHaveText('Not started: Repair first was cancelled. The demo it repaired before that is in the queue in place of the original.');
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).not.toContain('start_capture_batch');
+  expect(calls).not.toContain('cancel_capture_batch');
+});
+
 test('a demo cut off before its end: Repair first whose copy is not in the queue does not start the batch, and says why', async ({ page }) => {
   await askAboutCutOff(page);
   await page.evaluate(() => {

@@ -139,6 +139,9 @@ export const REPAIR_STRINGS = {
       return `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${names.join(', ')} ${one ? 'was' : 'were'} cut off before ${one ? 'its' : 'their'} end (plays up to the cut, playdemo refuses ${one ? 'it' : 'them'}); ${CUT_OFF_ANSWER[answer] || 'not started'}`;
     },
     cutOffRepairsEndedLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} in ${elapsed}; going on with the checks`,
+    // The Capture footer's Cancel during Repair first (cancelCutOffRepairs).
+    cutOffRepairsCancelledLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: Repair first cancelled after ${elapsed}, ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} repaired; not ${preview ? 'launched' : 'started'}`,
+    cutOffRepairsCancelled: (repaired) => `Not started: Repair first was cancelled.${repaired > 0 ? ` The ${repaired === 1 ? 'demo' : `${repaired} demos`} it repaired before that ${repaired === 1 ? 'is' : 'are'} in the queue in place of the original${repaired === 1 ? '' : 's'}.` : ''}`,
     // Repair first left picked highlights out (cut_off_demos.js
     // picksLostByRepair, #1983): `lost` is `[{ name, missing, count }]`,
     // `missing` when the repaired copy is not in the queue, else `count`

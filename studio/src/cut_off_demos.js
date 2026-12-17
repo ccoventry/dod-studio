@@ -11,7 +11,7 @@
 // can't repair is played as it is (native's demos_without_directory and
 // demo_repairable).
 
-import { demosWithoutDirectory, logFrontendEvent } from './ipc_bridge.js';
+import { cancelDemoRepair, demosWithoutDirectory, logFrontendEvent } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
 import { runRepairJob } from './queue_repair_hint.js';
 import { fileNameOf, samePath } from './path_display.js';
@@ -30,6 +30,22 @@ let repairQueued = null;
  *  already running for the path is waited on, not started again. */
 export function setCutOffRepair(repair) {
   repairQueued = repair ? (demo) => runRepairJob(demo, repair) : null;
+}
+
+// The Repair first under way, `{ cancelled, path }` (`path` the demo it is
+// repairing), or null. Three cut-off demos took 33 s to repair and scan
+// (#1983), so the Capture footer's Cancel stops it.
+let running = null;
+
+/** Stops the Repair first under way: the repair running now is cancelled
+ *  (`cancel(path)`, native's cancel_demo_repair: nothing is written) and no
+ *  further demo is repaired; the batch or preview then does not start.
+ *  False when none is under way. */
+export function cancelCutOffRepairs(cancel = cancelDemoRepair) {
+  if (!running || running.cancelled) return false;
+  running.cancelled = true;
+  if (running.path) cancel(running.path).catch(() => {});
+  return true;
 }
 
 /** How many of `demo`'s highlights are picked. */
@@ -99,17 +115,30 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
   const started = now();
   const repaired = new Map();
   const notRepaired = [];
-  for (const [i, path] of found.entries()) {
-    onRepair(i, found.length);
-    const demo = (demos || []).find((d) => samePath(d.path, path));
-    // A throw was logged by the repair job (runRepairJob).
-    const copy = demo ? await repair(demo).catch(() => null) : false;
-    if (copy === false) notRepaired.push(fileNameOf(path));
-    else repaired.set(path, typeof copy === 'object' ? copy : null);
+  const run = { cancelled: false, path: null };
+  running = run;
+  try {
+    for (const [i, path] of found.entries()) {
+      if (run.cancelled) break;
+      onRepair(i, found.length);
+      run.path = path;
+      const demo = (demos || []).find((d) => samePath(d.path, path));
+      // A throw was logged by the repair job (runRepairJob).
+      const copy = demo ? await repair(demo).catch(() => null) : false;
+      if (copy === false) notRepaired.push(fileNameOf(path));
+      else repaired.set(path, typeof copy === 'object' ? copy : null);
+    }
+  } finally {
+    running = null;
+  }
+  const elapsed = durationTextMs(now() - started);
+  if (run.cancelled) {
+    log(R.cutOffRepairsCancelledLog(preview, repaired.size, found.length, elapsed));
+    return { repaired, cancelled: true };
   }
   if (notRepaired.length > 0) log(R.cutOffNotRepairedLog(preview, notRepaired));
-  log(R.cutOffRepairsEndedLog(preview, repaired.size, found.length, durationTextMs(now() - started)));
-  return repaired;
+  log(R.cutOffRepairsEndedLog(preview, repaired.size, found.length, elapsed));
+  return { repaired, cancelled: false };
 }
 
 /**
@@ -117,11 +146,12 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
  * `paths`: when any was cut off before its end, offers Repair first or Start
  * anyway. `demos`: the queue entries of `paths`, which Repair first repairs.
  * `onRepair(done, total)`: the caller's progress line while it repairs.
- * Resolves `{ go, repaired, tried }`: `go` false on Cancel; `repaired` maps
- * each path repaired to the queue entry of its repaired copy, which the
- * queue holds in its place now (null when the copy is not in it); `tried`
- * true when Repair first ran, so the queue may have changed. Every answer
- * is logged.
+ * Resolves `{ go, repaired, tried, cancelled }`: `go` false on Cancel, and
+ * when Repair first was cancelled (`cancelled`, cancelCutOffRepairs);
+ * `repaired` maps each path repaired to the queue entry of its repaired
+ * copy, which the queue holds in its place now (null when the copy is not
+ * in it); `tried` true when Repair first ran, so the queue may have changed.
+ * Every answer is logged.
  */
 export async function confirmCutOffDemos(paths, { preview = false, demos, onRepair = () => {}, find = demosWithoutDirectory, confirm = themedConfirm, log = logFrontendEvent, repair = repairQueued, now = () => Date.now() } = {}) {
   const none = { go: true, repaired: new Map() };
@@ -141,5 +171,6 @@ export async function confirmCutOffDemos(paths, { preview = false, demos, onRepa
   log(R.cutOffAskedLog(preview, names, answer));
   if (answer === 'anyway') return none;
   if (answer !== 'repair') return { go: false, repaired: new Map() };
-  return { go: true, tried: true, repaired: await repairEach(found, demos, { preview, repair, log, onRepair, now }) };
+  const { repaired, cancelled } = await repairEach(found, demos, { preview, repair, log, onRepair, now });
+  return { go: !cancelled, tried: true, cancelled, repaired };
 }

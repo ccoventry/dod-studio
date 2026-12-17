@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ demosWithoutDirectory: vi.fn(), logFrontendEvent: vi.fn(), demoRepairable: vi.fn(), demoSplitStatus: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ demosWithoutDirectory: vi.fn(), logFrontendEvent: vi.fn(), demoRepairable: vi.fn(), demoSplitStatus: vi.fn(), cancelDemoRepair: vi.fn() }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 
-const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview } = await import('./cut_off_demos.js');
+const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview, cancelCutOffRepairs } = await import('./cut_off_demos.js');
 const { runRepairJob } = await import('./queue_repair_hint.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
@@ -129,6 +129,27 @@ describe('confirmCutOffDemos (#1983)', () => {
     const confirm = vi.fn().mockResolvedValue('anyway');
     await confirmCutOffDemos([CUT], { find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), repair: null });
     expect(confirm.mock.calls[0][1].choices.map((c) => c.id)).toEqual(['anyway']);
+  });
+
+  it('Cancel during Repair first cancels the repair under way, repairs no further demo and does not go ahead', async () => {
+    expect(cancelCutOffRepairs(vi.fn())).toBe(false);
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const repair = vi.fn(async () => { await gate; return false; });
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const { result, log } = run([CUT, CUT2], { found: [CUT, CUT2], answer: 'repair', repair });
+    await vi.waitFor(() => expect(repair).toHaveBeenCalledTimes(1));
+    expect(cancelCutOffRepairs(cancel)).toBe(true);
+    expect(cancelCutOffRepairs(cancel)).toBe(false);
+    expect(cancel).toHaveBeenCalledWith(CUT);
+    release();
+    const out = await result;
+    expect(out).toMatchObject({ go: false, tried: true, cancelled: true });
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith('[repair] before a capture batch: Repair first cancelled after 1.5 s, 0 of 2 cut-off demos repaired; not started');
+    expect(cancelCutOffRepairs(cancel)).toBe(false);
+    expect(R.cutOffRepairsCancelled(0)).toBe('Not started: Repair first was cancelled.');
+    expect(R.cutOffRepairsCancelled(2)).toBe('Not started: Repair first was cancelled. The 2 demos it repaired before that are in the queue in place of the originals.');
   });
 
   it('says no Repair first was tried after Start anyway or Cancel', async () => {

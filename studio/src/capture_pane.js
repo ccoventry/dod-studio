@@ -8,7 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
-import { confirmCutOffDemos, picksLostByRepair } from './cut_off_demos.js';
+import { cancelCutOffRepairs, confirmCutOffDemos, picksLostByRepair } from './cut_off_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial } from './batch_serial.js';
 import { showToast } from './toast.js';
@@ -1293,7 +1293,11 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // Cut off before its end: plays up to the cut; Repair first swaps the
       // repaired copies into the queue, which is read again, and a batch
       // that would leave picked highlights out is not started (#1983).
-      const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair: (done, total) => precheck.step('repair', done, total) });
+      // Cancel Batch stops it while it repairs (cancelCutOffRepairs).
+      const onRepair = (done, total) => { precheck.step('repair', done, total); if (cancelBtn) cancelBtn.disabled = false; };
+      const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair });
+      if (cancelBtn) cancelBtn.disabled = true;
+      if (cut.cancelled) return precheck.stop(STRINGS.REPAIR.cutOffRepairsCancelled(cut.repaired.size));
       if (!cut.go) return;
       if (cut.tried && getState) {
         state = getState();
@@ -1416,6 +1420,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
 
   if (cancelBtn) {
     cancelBtn.addEventListener('click', () => {
+      // Before the batch, it stops Repair first (#1983).
+      if (cancelCutOffRepairs()) { cancelBtn.disabled = true; return; }
       showToast(STRINGS.CAPTURE.CANCELLING_BATCH_TOAST, "info");
       cancelBtn.disabled = true;
       cancelCaptureBatch()
