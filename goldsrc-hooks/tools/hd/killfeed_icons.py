@@ -102,7 +102,7 @@ env: HD_STYLE (default ultrasharp), HD_GAME, HD_GAME_FOLDER, REALESRGAN
 Reads the game's models and sprites; writes only in dodstudio_hd, and with
 --even the atlas's sprite and table in the addon folder's sprites.
 """
-import argparse, glob, hashlib, json, math, os, re, shutil, struct, sys, tempfile
+import argparse, glob, hashlib, json, math, os, re, shutil, struct, sys, tempfile, time
 from dataclasses import dataclass
 
 import numpy as np
@@ -2162,7 +2162,7 @@ def rebuild_other_styles(out_dir, sprite_dir, sheets_dir, style, log=print, buil
     log(f"{ATLAS_NAME}.spr is shared by every style: building the atlas again for the other installed "
         f"styles, so their kill feed keeps the even layout: {', '.join(todo)}")
     sheets_root = os.path.dirname(os.path.abspath(sheets_dir))
-    done = []
+    done, start = [], time.monotonic()
     for s in todo:
         if s not in known:
             log(f"{ATLAS_NAME}: {s} is not a style this install knows (my_styles.txt), so its atlas can't be built")
@@ -2173,6 +2173,8 @@ def rebuild_other_styles(out_dir, sprite_dir, sheets_dir, style, log=print, buil
             done.append(s)
         except Exception as e:  # noqa: BLE001 -- one style's failure leaves the others to build
             log(f"{ATLAS_NAME}: building the atlas for {s} failed: {type(e).__name__}: {e}")
+    log(f"{ATLAS_NAME}: built the atlas again for {len(done)} of {len(todo)} other style(s) "
+        f"in {time.monotonic() - start:.0f}s")
     off = styles_to_rebuild(load_record(record_path), sprites_root, file_sha(spr_path))
     if off:
         log(f"{ATLAS_NAME}: still out of step with the shared .spr, so `layout even` draws the game's layout "

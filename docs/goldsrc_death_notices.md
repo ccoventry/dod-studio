@@ -764,7 +764,10 @@ the icon below. So the icons go into an atlas of our own, built by
 - `sprites/dodstudio_killfeed.txt` beside it: `name frame x y w h` per icon;
 - the HD frames, `dodstudio_hd\sprites\<style>\dodstudio_killfeed_<n>_<hash>.tga`,
   keyed like every HD sprite frame. The placeholder depends on the boxes
-  alone, so every style's frames share one sprite.
+  alone, so every style's frames share one sprite. When a build changes the
+  boxes (a new `EVEN_VERSION`), every other style's frames are keyed to the
+  old sprite and the hook finds none, so the build then builds the atlas
+  again for every other installed style (`rebuild_other_styles`, #2086).
 
 `goldsrc-hooks/src/deathmsg/even.rs` checks both files (bounds, frame count,
 format) before the engine is handed the sprite, loads it with the engine's
