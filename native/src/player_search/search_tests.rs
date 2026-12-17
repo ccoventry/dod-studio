@@ -365,3 +365,97 @@ fn a_folder_that_cannot_be_listed_or_is_a_file_is_not_searched() {
         vec![PathBuf::from(r"C:\locked"), PathBuf::from(r"C:\a file.dem")]
     );
 }
+
+/// A cache file in the version 1 layout: what a build from before the map
+/// list wrote, its roster without `maps` and `maps_read`.
+fn write_version_1_cache(file: &Path, keyed_path: &Path, stamp: hl_demo_auditor::Stamp, key: &str) {
+    let mut roster = serde_json::to_value(fixture_roster()).unwrap();
+    let fields = roster.as_object_mut().unwrap();
+    fields.remove("maps");
+    fields.remove("maps_read");
+    let files = serde_json::json!({
+        hl_demo_auditor::comparable_path(keyed_path): {
+            "size": stamp.size, "modified_ns": stamp.modified_ns, "key": key,
+        }
+    });
+    let disk = serde_json::json!({ "version": 1, "files": files, "rosters": { key: roster } });
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, serde_json::to_vec(&disk).unwrap()).unwrap();
+}
+
+#[test]
+fn a_version_1_cache_keeps_its_keys_and_reads_its_demos_again_for_their_maps() {
+    let dir = library("player_search_v1");
+    let cache = dir.path().join("cache").join("player_search.json");
+    let demo = dir.path().join("fixture.dem");
+    let stamp = hl_demo_auditor::stamp(&demo).unwrap();
+    let fixture = crate::test_support::ci_fixture();
+    let key = crate::utils::demo_hasher::key_text(crate::utils::demo_hasher::demo_key_of_head(
+        &fixture,
+        fixture.len() as u64,
+    ));
+    write_version_1_cache(&cache, &demo, stamp, &key);
+    assert_eq!(
+        RosterCache::load(&cache).key_of(&demo, stamp),
+        Some(key.as_str())
+    );
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    // The roster lacked its maps, so the demo was read again; its match now has them.
+    assert_eq!(outcome.read_now, 1);
+    assert_eq!(outcome.matches[0].maps, ["dod_anzio"]);
+    // Read once, it is not read again.
+    let again = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    assert_eq!(again.read_now, 0);
+}
+
+#[test]
+fn a_cloud_only_version_1_roster_is_still_listed_and_not_counted_as_in_the_cloud() {
+    let dir = Scratch::new("player_search_v1_cloud");
+    let (cloud, _) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+    let mut old = fixture_roster();
+    old.maps.clear();
+    old.maps_read = false;
+    run.cache.put_roster("k", old);
+
+    run.read_missing_rosters(&groups);
+
+    assert_eq!(
+        (
+            run.outcome.read_now,
+            run.outcome.in_cloud,
+            run.outcome.from_cache
+        ),
+        (0, 0, 1)
+    );
+    assert!(run.cache.roster("k").is_some());
+}
+
+#[test]
+fn a_version_1_roster_that_cannot_be_read_again_is_still_listed_and_not_unreadable() {
+    let dir = Scratch::new("player_search_v1_unreadable");
+    let (_, local) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&local])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+    let mut old = fixture_roster();
+    old.maps.clear();
+    old.maps_read = false;
+    run.cache.put_roster("k", old);
+
+    run.read_missing_rosters(&groups);
+
+    assert_eq!(
+        (
+            run.outcome.read_now,
+            run.outcome.unreadable,
+            run.outcome.from_cache
+        ),
+        (0, 0, 1)
+    );
+    assert!(run.cache.roster("k").is_some_and(|r| !r.maps_read));
+}
