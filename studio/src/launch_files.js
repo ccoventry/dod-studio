@@ -17,6 +17,13 @@ import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { STRINGS } from './strings.js';
 
 const DEM_TARGETS = ['analyzer', 'queue'];
+// How long the page waits after the last "files handed over" event before
+// taking them: the copies Explorer starts for one selection arrive within a
+// few tens of milliseconds of each other.
+const QUIET_MS = 300;
+// A batch that arrives this soon after the last was taken is the rest of the
+// same burst (one that a slow copy split anyway), and is told as one with it.
+const SAME_BURST_MS = 2000;
 
 /** Studio's Highlights sub-tab, where the Master Demo Queue is: Studio
  *  otherwise reopens on whichever sub-tab was last shown. */
@@ -53,9 +60,9 @@ export function normalizeDemTarget(raw) {
  * @param {object} app  What this needs from main.js: openProject(path) from
  *   project_session.js, openDemoInAnalyzer(path), addDemosToQueue(paths)
  *   (queue_scan.js's triggerAutoScan), getDemTarget(), the setting, and
- *   isScanning() (queue_scan.js). `take`, `listenFor`, `toast`, `log` and
- *   the tab switches `showQueue` and `showAnalyzerTab` are swappable for
- *   tests.
+ *   isScanning() (queue_scan.js). `take`, `listenFor`, `toast`, `log`, the
+ *   tab switches `showQueue` and `showAnalyzerTab`, the quiet spell
+ *   `quietMs` and the clock `now` are swappable for tests.
  */
 export function createLaunchFiles({
   openProject,
@@ -69,10 +76,17 @@ export function createLaunchFiles({
   log = logFrontendEvent,
   showQueue = showCaptureQueue,
   showAnalyzerTab = showAnalyzer,
+  quietMs = QUIET_MS,
+  now = () => Date.now(),
 }) {
   // One batch at a time: a second double-click while the unsaved-changes
   // prompt of the first is open waits for it.
   let chain = Promise.resolve();
+  // What the last batch taken opened, and when, so a burst that still
+  // reaches the page in two batches is told as one (see openBatch).
+  let previous = { at: -Infinity, project: null, demo: null };
+  // The quiet spell being waited out before the next take (drainWhenQuiet).
+  let settling = null;
 
   // A file the window can't take is named in a toast and counted in the
   // log, never left out silently (#2079's review).
@@ -81,12 +95,32 @@ export function createLaunchFiles({
     log(STRINGS.OPENED_FILES.notOpenedLog(projects, demos));
   }
 
-  async function openBatch() {
+  // `arrivedAt` is when the event that started this batch came, or null for
+  // a batch nobody handed over (Studio's own start-up files, a test).
+  async function openBatch(arrivedAt) {
+    const sameBurst = arrivedAt !== null && arrivedAt - previous.at < SAME_BURST_MS;
+    const earlier = sameBurst ? previous : { project: null, demo: null };
+    previous = { at: now(), project: earlier.project, demo: earlier.demo };
     const { project, otherProjects, demos } = routeOpenedFiles(await take());
-    if (project) await openProject(project);
-    if (otherProjects.length) {
-      const text = STRINGS.OPENED_FILES.projectsNotOpenedToast(nameOf(project), otherProjects.map(nameOf));
-      sayNotOpened(text, otherProjects.length, 0);
+    if (project && earlier.project) {
+      // The burst's first project is open: a window holds one, so this
+      // batch's don't replace it.
+      const names = [project, ...otherProjects].map(nameOf);
+      sayNotOpened(STRINGS.OPENED_FILES.projectsNotOpenedToast(nameOf(earlier.project), names), names.length, 0);
+      previous.project = earlier.project;
+    } else if (project) {
+      if (await openProject(project)) {
+        previous.project = project;
+        if (otherProjects.length) {
+          const text = STRINGS.OPENED_FILES.projectsNotOpenedToast(nameOf(project), otherProjects.map(nameOf));
+          sayNotOpened(text, otherProjects.length, 0);
+        }
+      } else {
+        // Cancelled at the unsaved-changes prompt, or Load Session's dialog
+        // was up: none of them opened.
+        const names = [project, ...otherProjects].map(nameOf);
+        sayNotOpened(STRINGS.OPENED_FILES.noProjectOpenedToast(names), names.length, 0);
+      }
     }
     if (demos.length === 0) return;
     if (normalizeDemTarget(getDemTarget()) === 'queue') {
@@ -99,28 +133,52 @@ export function createLaunchFiles({
       showQueue();
       await addDemosToQueue(demos);
     } else {
-      // The Analyzer shows one demo: the last one opened.
+      // The Analyzer shows one demo: the last one opened. The one an
+      // earlier batch of the same burst showed is replaced, so it is named
+      // with the rest.
       const opened = demos[demos.length - 1];
-      const otherDemos = demos.slice(0, -1);
+      const otherDemos = [...(earlier.demo ? [earlier.demo] : []), ...demos.slice(0, -1)];
+      showAnalyzerTab();
+      await openDemoInAnalyzer(opened);
+      previous.demo = opened;
+      // Said once the demo is open, not before (#2079's review).
       if (otherDemos.length) {
         const text = STRINGS.OPENED_FILES.demosNotOpenedToast(nameOf(opened), otherDemos.map(nameOf));
         sayNotOpened(text, 0, otherDemos.length);
       }
-      showAnalyzerTab();
-      await openDemoInAnalyzer(opened);
     }
   }
 
-  function drain() {
-    chain = chain.then(openBatch).catch((err) => console.error('Opening files from Explorer failed:', err));
+  function drain(arrivedAt = null) {
+    chain = chain.then(() => openBatch(arrivedAt))
+      .catch((err) => console.error('Opening files from Explorer failed:', err));
     return chain;
+  }
+
+  // The backend tells the page once per copy that handed files over, so ten
+  // demos opened together come as ten events: the take waits for a quiet
+  // spell after the last, so the burst is one batch, not "1, then 9"
+  // (#2079's review). Every event of the spell resolves with that batch.
+  function drainWhenQuiet() {
+    if (!settling) {
+      let resolve;
+      const done = new Promise((r) => { resolve = r; });
+      settling = { timer: null, done, resolve, arrivedAt: now() };
+    }
+    const spell = settling;
+    clearTimeout(spell.timer);
+    spell.timer = setTimeout(() => {
+      settling = null;
+      spell.resolve(drain(spell.arrivedAt));
+    }, quietMs);
+    return spell.done;
   }
 
   /** Listens for files handed over later, then opens the ones Studio was
    *  started with. Call once the window is ready. */
   async function start() {
     try {
-      await listenFor('open_files_pending', () => drain());
+      await listenFor('open_files_pending', () => drainWhenQuiet());
     } catch (err) {
       console.error('Could not listen for files opened from Explorer:', err);
     }

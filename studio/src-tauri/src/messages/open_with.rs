@@ -33,8 +33,18 @@ pub fn open_with_changed(enabled: bool, exe: impl Display) -> String {
     )
 }
 
-/// Other copies handed files to this one: one line per burst, with `copies`
-/// requests in it (`open_files.rs`, #1989, #2079's review).
+/// The first request of a burst from other copies arrived, with `files`
+/// files: logged at once, so the burst is in the log before the page opens
+/// anything, however long it runs (#2079's review).
+pub fn files_arriving(files: usize) -> String {
+    format!(
+        "Open from Explorer: other copies are handing files over, {files} file(s) in the first request"
+    )
+}
+
+/// Other copies handed files to this one: one line per burst, or per stretch
+/// of a burst that runs on, with `copies` requests in it (`open_files.rs`,
+/// #1989, #2079's review).
 pub fn files_handed_over(files: usize, copies: usize) -> String {
     let by = if copies == 1 {
         "another copy".to_string()
@@ -83,6 +93,15 @@ pub fn took_pipe_once_free(secs: u64) -> String {
 /// copies still get through.
 pub fn silent_client_dropped(secs: u64) -> String {
     format!("Open from Explorer: a client connected but sent nothing for {secs} s; dropped it")
+}
+
+/// A client sent `bytes` bytes that stop mid-line and then nothing more
+/// within `secs`: dropped. Its next write fails, so that copy opens its
+/// files itself.
+pub fn cut_request_dropped(bytes: usize, secs: u64) -> String {
+    format!(
+        "Open from Explorer: a client sent part of a request ({bytes} bytes, cut mid-line) and then nothing for {secs} s; dropped it"
+    )
 }
 
 /// The thread that receives other copies' files could not start: every later
@@ -149,6 +168,9 @@ mod tests {
         assert!(took_pipe_after_failed_handover(handover_error(2)).contains("(error 2)"));
         assert!(took_pipe_once_free(3).contains("after 3 s"));
         assert!(silent_client_dropped(2).contains("nothing for 2 s"));
+        let cut = cut_request_dropped(11, 2);
+        assert!(cut.contains("part of a request (11 bytes"), "{cut}");
+        assert!(files_arriving(3).contains("3 file(s) in the first request"));
         assert!(server_thread_failed("no memory").contains("(no memory)"));
         assert!(log_thread_failed("no memory").contains("(no memory)"));
         assert!(pipe_create_failed(6).contains("error 6"));

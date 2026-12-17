@@ -1,6 +1,13 @@
 // strings/shell.js: the app's text for the window frame, menus, updates, notifications and crash toasts.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+// The first three file names and how many more, for a toast.
+const listNames = (names) => {
+  const shown = names.slice(0, 3).join(', ');
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+};
+const wasOrWere = (names) => (names.length > 1 ? 'were' : 'was');
+
 export const SHELL_STRINGS = {
   // A sticky toast's close button (toast.js).
   TOAST_DISMISS: 'Dismiss',
@@ -273,25 +280,20 @@ export const SHELL_STRINGS = {
     },
     BUSY_TOAST: 'A scan is running. Drop them again when it has finished.',
     // A demo opened from Explorer into the queue during a scan (#528).
-    openedWhileScanningToast: (names) => {
-      const shown = names.slice(0, 3).join(', ');
-      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `A scan is running, so ${shown}${more} was not added. Open it again when the scan has finished.`;
-    },
+    openedWhileScanningToast: (names) =>
+      `A scan is running, so ${listNames(names)} ${wasOrWere(names)} not added. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again when the scan has finished.`,
   },
   // Files opened from Explorer together that one window can't take
   // (launch_files.js, #2079's review): never left out without saying so.
   OPENED_FILES: {
-    projectsNotOpenedToast: (opened, names) => {
-      const shown = names.slice(0, 3).join(', ');
-      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `A window holds one project, so ${opened} was opened and ${shown}${more} was not.`;
-    },
-    demosNotOpenedToast: (opened, names) => {
-      const shown = names.slice(0, 3).join(', ');
-      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `The Demo Analyzer shows one demo, so ${opened} was opened and ${shown}${more} was not.`;
-    },
+    projectsNotOpenedToast: (opened, names) =>
+      `A window holds one project, so ${opened} was opened and ${listNames(names)} ${wasOrWere(names)} not.`,
+    // openProject said no (the unsaved-changes prompt cancelled, or Load
+    // Session's dialog up): none of the batch's projects opened.
+    noProjectOpenedToast: (names) => `${listNames(names)} ${wasOrWere(names)} not opened.`,
+    demosNotOpenedToast: (opened, names) =>
+      `The Demo Analyzer shows one demo, so ${opened} was opened and ${listNames(names)} ${wasOrWere(names)} not.`,
     notOpenedLog: (projects, demos) =>
       `Open from Explorer: ${projects} project(s) and ${demos} demo(s) of the batch were not opened (one project per window, one demo in the Demo Analyzer)`,
   },

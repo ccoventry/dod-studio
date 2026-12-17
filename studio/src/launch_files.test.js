@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { routeOpenedFiles, normalizeDemTarget, createLaunchFiles, showCaptureQueue } from './launch_files.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { demOpenWithNote } from './file_types_settings.js';
+import { STRINGS } from './strings.js';
 
 vi.mock('./nav.js', () => ({ switchNavTab: vi.fn(), setCaptureDetailSubtab: vi.fn() }));
 
@@ -79,7 +80,7 @@ describe('createLaunchFiles', () => {
     expect(app.toast).toHaveBeenCalledTimes(1);
     const [text, kind] = app.toast.mock.calls[0];
     expect(text).toContain('c.dem was opened');
-    expect(text).toContain('a.dem, b.dem was not');
+    expect(text).toContain('a.dem, b.dem were not');
     expect(kind).toBe('warning');
     expect(app.log).toHaveBeenCalledWith(expect.stringContaining('0 project(s) and 2 demo(s)'));
   });
@@ -165,6 +166,141 @@ describe('createLaunchFiles', () => {
     await launch.drain();
     expect(app.openProject).toHaveBeenLastCalledWith('D:\\p\\good.dodstudio');
     error.mockRestore();
+  });
+});
+
+// Several copies hand files over one after another, each with its own
+// event; the backend's take returns whatever has arrived so far.
+function liveHarness() {
+  let handedOver = [];
+  const app = {
+    openProject: vi.fn(async () => true),
+    openDemoInAnalyzer: vi.fn(async () => {}),
+    addDemosToQueue: vi.fn(async () => true),
+    getDemTarget: () => 'analyzer',
+    toast: vi.fn(),
+    log: vi.fn(),
+    take: vi.fn(async () => { const files = handedOver; handedOver = []; return files; }),
+    listenFor: vi.fn(async (event, cb) => { app.fire = cb; }),
+    showQueue: vi.fn(),
+    showAnalyzerTab: vi.fn(),
+  };
+  const handOver = (files) => { handedOver.push(...files); app.fire(); };
+  return { app, handOver, launch: createLaunchFiles(app) };
+}
+
+describe('a burst handed over by several copies (#2079 review round 2)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function startedLongAgo(h) {
+    await h.launch.start();
+    await vi.advanceTimersByTimeAsync(10_000);
+  }
+
+  it('waits for a quiet spell, so two events close together are one batch of demos', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['D:\\demos\\a.dem']);
+    await vi.advanceTimersByTimeAsync(50);
+    h.handOver(['D:\\demos\\b.dem', 'D:\\demos\\c.dem']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openDemoInAnalyzer).toHaveBeenCalledTimes(1);
+    expect(h.app.openDemoInAnalyzer).toHaveBeenCalledWith('D:\\demos\\c.dem');
+    expect(h.app.toast).toHaveBeenCalledTimes(1);
+    expect(h.app.toast.mock.calls[0][0]).toContain('a.dem, b.dem were not');
+    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('0 project(s) and 2 demo(s)'));
+  });
+
+  it('two projects handed over close together open the first and name the second', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['D:\\p\\one.dodstudio']);
+    await vi.advanceTimersByTimeAsync(50);
+    h.handOver(['D:\\p\\two.dodstudio']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openProject).toHaveBeenCalledTimes(1);
+    expect(h.app.openProject).toHaveBeenCalledWith('D:\\p\\one.dodstudio');
+    expect(h.app.toast).toHaveBeenCalledWith(
+      expect.stringMatching(/one\.dodstudio was opened and two\.dodstudio was not/), 'warning', expect.any(Number));
+  });
+
+  // A copy slower than the quiet spell still splits the burst: the demo the
+  // first batch showed is named with the rest, and its project stays open.
+  it('a batch split past the quiet spell names the demo it replaced', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['D:\\demos\\a.dem']);
+    await vi.advanceTimersByTimeAsync(500);
+    h.handOver(['D:\\demos\\b.dem', 'D:\\demos\\c.dem']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openDemoInAnalyzer).toHaveBeenLastCalledWith('D:\\demos\\c.dem');
+    expect(h.app.toast).toHaveBeenCalledTimes(1);
+    expect(h.app.toast.mock.calls[0][0]).toContain('a.dem, b.dem were not');
+    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('0 project(s) and 2 demo(s)'));
+  });
+
+  it('a batch split past the quiet spell does not replace the project the first opened', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['D:\\p\\one.dodstudio']);
+    await vi.advanceTimersByTimeAsync(500);
+    h.handOver(['D:\\p\\two.dodstudio']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openProject).toHaveBeenCalledTimes(1);
+    expect(h.app.toast).toHaveBeenCalledWith(
+      expect.stringMatching(/one\.dodstudio was opened and two\.dodstudio was not/), 'warning', expect.any(Number));
+  });
+
+  it('a double-click well after the last batch opens as usual', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['D:\\p\\one.dodstudio']);
+    await vi.advanceTimersByTimeAsync(10_000);
+    h.handOver(['D:\\p\\two.dodstudio']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openProject).toHaveBeenLastCalledWith('D:\\p\\two.dodstudio');
+    expect(h.app.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('what the toast says was opened, was (#2079 review round 2)', () => {
+  it('names every project when openProject says it did not open', async () => {
+    const { app, launch } = harness({ files: [['D:\\p\\one.dodstudio', 'D:\\p\\two.dodstudio']] });
+    app.openProject.mockResolvedValueOnce(false);
+    await launch.start();
+    expect(app.toast).toHaveBeenCalledTimes(1);
+    const [text] = app.toast.mock.calls[0];
+    expect(text).toContain('one.dodstudio, two.dodstudio were not opened');
+    expect(text).not.toContain('was opened');
+    expect(app.log).toHaveBeenCalledWith(expect.stringContaining('2 project(s) and 0 demo(s)'));
+  });
+
+  it('names the Analyzer demo as opened only once it has opened', async () => {
+    const { app, launch } = harness({ files: [['D:\\demos\\a.dem', 'D:\\demos\\b.dem']] });
+    await launch.start();
+    expect(app.toast.mock.invocationCallOrder[0]).toBeGreaterThan(app.openDemoInAnalyzer.mock.invocationCallOrder[0]);
+  });
+});
+
+describe('toast grammar (#2079 review round 2)', () => {
+  it('says "was not" for one name and "were not" for several', () => {
+    const S = STRINGS.OPENED_FILES;
+    expect(S.demosNotOpenedToast('c.dem', ['a.dem'])).toContain('a.dem was not');
+    expect(S.demosNotOpenedToast('c.dem', ['a.dem', 'b.dem'])).toContain('a.dem, b.dem were not');
+    expect(S.projectsNotOpenedToast('one', ['two', 'three'])).toContain('two, three were not');
+    expect(S.noProjectOpenedToast(['one'])).toBe('one was not opened.');
+  });
+
+  it("the scan-running toast agrees with how many demos it names", () => {
+    const toastFor = STRINGS.DROP.openedWhileScanningToast;
+    expect(toastFor(['a.dem'])).toContain('a.dem was not added. Open it again');
+    expect(toastFor(['a.dem', 'b.dem'])).toContain('a.dem, b.dem were not added. Open them again');
+    expect(toastFor(['a', 'b', 'c', 'd', 'e'])).toContain('a, b, c and 2 more were not added');
   });
 });
 

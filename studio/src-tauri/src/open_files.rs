@@ -62,6 +62,11 @@ const READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(windows)]
 const BURST_QUIET: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// The longest stretch of a burst that never goes quiet before its count so
+/// far is logged anyway (a script, or a long selection on a slow disk).
+#[cfg(windows)]
+const BURST_CAP: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Files waiting for the page to open them, oldest first. Clones share one
 /// list: the pipe server fills it before the app exists (#2051).
 #[derive(Default, Clone)]
@@ -174,7 +179,7 @@ pub enum Launch {
 /// Why [`forward_to_running`] could not hand the files over.
 #[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HandoverFailed {
+enum HandoverFailed {
     /// Every pipe instance stayed taken for `waited`: the running copy has
     /// stopped serving (#2052).
     TimedOut { waited: std::time::Duration },
@@ -241,7 +246,7 @@ fn handover_reason(failed: HandoverFailed) -> String {
 /// running, or it couldn't be reached within [`FORWARD_TIMEOUT`]: this copy
 /// then opens them itself.
 #[cfg(windows)]
-pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> Result<(), HandoverFailed> {
+fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> Result<(), HandoverFailed> {
     forward_within(pipe, paths, FORWARD_TIMEOUT)
 }
 
@@ -330,7 +335,9 @@ impl PipeServer {
         if let Err(err) = std::thread::Builder::new()
             .name("open-files-log".into())
             .spawn(move || {
-                log_bursts(&requests, BURST_QUIET, |line| native::log_markdown(&line));
+                log_bursts(&requests, BURST_QUIET, BURST_CAP, |line| {
+                    native::log_markdown(&line);
+                });
             })
         {
             native::log_markdown(&messages::open_with::log_thread_failed(err));
@@ -436,9 +443,22 @@ fn wait_for_client(pipe: &std::os::windows::io::OwnedHandle) -> Result<(), u32> 
     }
 }
 
-/// Reads `pipe`'s client until it lets go, then closes the pipe. `None` when
-/// the client is still connected at `deadline` (it connected and went
-/// silent): it is dropped, so it cannot hold up every later sender.
+/// Why [`read_request`] dropped a client still connected at its deadline.
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum Dropped {
+    /// It sent nothing.
+    Silent,
+    /// It sent this many bytes, stopping mid-line.
+    Cut(usize),
+}
+
+/// Reads `pipe`'s client until it lets go, then closes the pipe. A client
+/// still connected at `deadline` is let go so it cannot hold up every later
+/// sender: what it sent is kept when it ends with a newline (a whole request,
+/// written in one go, from a copy held up before closing its end; #2079's
+/// review), and dropped when it is empty or stops mid-line (that copy's next
+/// write fails, so it opens its files itself).
 ///
 /// Reads only what has arrived (`PeekNamedPipe`), so the thread never sits
 /// in a read that only the client could end.
@@ -446,7 +466,7 @@ fn wait_for_client(pipe: &std::os::windows::io::OwnedHandle) -> Result<(), u32> 
 fn read_request(
     pipe: std::os::windows::io::OwnedHandle,
     deadline: std::time::Duration,
-) -> Option<Vec<u8>> {
+) -> Result<Vec<u8>, Dropped> {
     use std::io::Read;
     use std::os::windows::io::AsRawHandle;
     let give_up = std::time::Instant::now() + deadline;
@@ -470,7 +490,7 @@ fn read_request(
         // way nothing more will come, so the request is what was read.
         let room = usize::try_from(MAX_REQUEST).unwrap_or(usize::MAX) - bytes.len();
         if !peeked || room == 0 {
-            return Some(bytes);
+            return Ok(bytes);
         }
         if available > 0 {
             let start = bytes.len();
@@ -480,13 +500,17 @@ fn read_request(
                 Ok(read) => bytes.truncate(start + read),
                 Err(_) => {
                     bytes.truncate(start);
-                    return Some(bytes);
+                    return Ok(bytes);
                 }
             }
             continue;
         }
         if std::time::Instant::now() >= give_up {
-            return None;
+            return match bytes.last() {
+                Some(b'\n') => Ok(bytes),
+                Some(_) => Err(Dropped::Cut(bytes.len())),
+                None => Err(Dropped::Silent),
+            };
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -504,22 +528,35 @@ fn take_when_free(wide_name: &[u16]) -> std::os::windows::io::OwnedHandle {
     }
 }
 
-/// Logs the files handed over, one line per burst: requests (each a count of
-/// files) that come less than `quiet` apart are one burst, logged once the
-/// pipe has been quiet that long. Ends when `requests` has no sender left.
+/// Logs the files handed over: requests (each a count of files) that come
+/// less than `quiet` apart are one burst. Its first request is logged at once,
+/// so the burst comes before the page's own lines and is in the log even if
+/// Studio closes straight after; its total once the pipe has been quiet that
+/// long, or every `cap` while it never goes quiet (#2079's review). Ends when
+/// `requests` has no sender left, logging what it has counted.
 #[cfg(windows)]
 fn log_bursts(
     requests: &std::sync::mpsc::Receiver<usize>,
     quiet: std::time::Duration,
+    cap: std::time::Duration,
     log: impl Fn(String),
 ) {
     while let Ok(first) = requests.recv() {
+        log(messages::open_with::files_arriving(first));
         let (mut files, mut copies) = (first, 1);
+        let mut stretch = std::time::Instant::now();
         while let Ok(more) = requests.recv_timeout(quiet) {
             files += more;
             copies += 1;
+            if stretch.elapsed() >= cap {
+                log(messages::open_with::files_handed_over(files, copies));
+                (files, copies) = (0, 0);
+                stretch = std::time::Instant::now();
+            }
         }
-        log(messages::open_with::files_handed_over(files, copies));
+        if copies > 0 {
+            log(messages::open_with::files_handed_over(files, copies));
+        }
     }
 }
 
@@ -569,11 +606,16 @@ fn serve_loop<F: Fn(Vec<PathBuf>)>(
             std::thread::sleep(std::time::Duration::from_millis(100));
             continue;
         }
-        let Some(request) = read_request(current, READ_DEADLINE) else {
-            native::log_markdown(&messages::open_with::silent_client_dropped(
-                READ_DEADLINE.as_secs(),
-            ));
-            continue;
+        let request = match read_request(current, READ_DEADLINE) {
+            Ok(request) => request,
+            Err(dropped) => {
+                let secs = READ_DEADLINE.as_secs();
+                native::log_markdown(&match dropped {
+                    Dropped::Silent => messages::open_with::silent_client_dropped(secs),
+                    Dropped::Cut(bytes) => messages::open_with::cut_request_dropped(bytes, secs),
+                });
+                continue;
+            }
         };
         let files = parse_request(&String::from_utf8_lossy(&request));
         if !files.is_empty() {
@@ -789,8 +831,49 @@ mod tests {
         assert_eq!(wait_for_client(&pipe), Ok(()));
         assert_eq!(
             read_request(pipe, READ_DEADLINE).as_deref(),
-            Some(&b"open D:\\a.dem\n"[..])
+            Ok(&b"open D:\\a.dem\n"[..])
         );
+    }
+
+    /// A pipe's first instance with a client that has written `sent` and
+    /// still holds its end, as a copy held up before closing it does.
+    #[cfg(windows)]
+    fn held_client(tag: &str, sent: &[u8]) -> (std::os::windows::io::OwnedHandle, std::fs::File) {
+        use std::io::Write;
+        let name = pipe_name(
+            Path::new(&format!("{tag}-{}", std::process::id())),
+            "open-files-test",
+        );
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let pipe = make_pipe(&wide, PipeInstance::First).unwrap();
+        let mut client = std::fs::OpenOptions::new().write(true).open(&name).unwrap();
+        client.write_all(sent).unwrap();
+        assert_eq!(wait_for_client(&pipe), Ok(()));
+        (pipe, client)
+    }
+
+    /// A whole request from a client that has not let go by the deadline is
+    /// kept, not thrown away (#2079 review round 2).
+    #[cfg(windows)]
+    #[test]
+    fn a_whole_request_from_a_client_still_holding_its_end_is_kept() {
+        let (pipe, _client) = held_client("whole", b"open D:\\a.dem\n");
+        assert_eq!(
+            read_request(pipe, std::time::Duration::from_millis(200)).as_deref(),
+            Ok(&b"open D:\\a.dem\n"[..])
+        );
+    }
+
+    /// A request cut mid-line, and a client that sent nothing, are dropped at
+    /// the deadline, each named for what it was.
+    #[cfg(windows)]
+    #[test]
+    fn a_cut_or_empty_request_is_dropped_and_says_which() {
+        let deadline = std::time::Duration::from_millis(200);
+        let (pipe, _client) = held_client("cut", b"open D:\\a.d");
+        assert_eq!(read_request(pipe, deadline), Err(Dropped::Cut(11)));
+        let (pipe, _client) = held_client("empty", b"");
+        assert_eq!(read_request(pipe, deadline), Err(Dropped::Silent));
     }
 
     /// A wait that fails reports its error code instead of passing as a
@@ -1123,11 +1206,14 @@ mod tests {
                 sender
             })
             .collect();
+        // The server alone spends READ_DEADLINE on the silent client: 3 s on
+        // top of that leaves a loaded CI runner room (#2079 review round 2),
+        // and is still well inside a sender's FORWARD_TIMEOUT wait.
+        let bound = READ_DEADLINE + std::time::Duration::from_secs(3);
         let mut got: Vec<PathBuf> = (0..2)
             .flat_map(|_| {
-                let left = std::time::Duration::from_secs(3).saturating_sub(started.elapsed());
-                rx.recv_timeout(left)
-                    .expect("a sender's file never arrived within 3 s")
+                rx.recv_timeout(bound.saturating_sub(started.elapsed()))
+                    .unwrap_or_else(|_| panic!("a sender's file never arrived within {bound:?}"))
             })
             .collect();
         got.sort();
@@ -1208,14 +1294,24 @@ mod tests {
         let (tally, requests) = std::sync::mpsc::channel();
         let (line_tx, lines) = std::sync::mpsc::channel();
         let logger = std::thread::spawn(move || {
-            log_bursts(&requests, std::time::Duration::from_millis(150), |line| {
-                let _ = line_tx.send(line);
-            });
+            let quiet = std::time::Duration::from_millis(150);
+            log_bursts(
+                &requests,
+                quiet,
+                std::time::Duration::from_secs(60),
+                |line| {
+                    let _ = line_tx.send(line);
+                },
+            );
         });
         for files in [1, 1, 2] {
             tally.send(files).unwrap();
         }
         let wait = std::time::Duration::from_secs(2);
+        assert_eq!(
+            lines.recv_timeout(wait).unwrap(),
+            messages::open_with::files_arriving(1)
+        );
         assert_eq!(
             lines.recv_timeout(wait).unwrap(),
             messages::open_with::files_handed_over(4, 3)
@@ -1225,7 +1321,51 @@ mod tests {
         logger.join().unwrap();
         assert_eq!(
             lines.try_iter().collect::<Vec<_>>(),
-            [messages::open_with::files_handed_over(1, 1)]
+            [
+                messages::open_with::files_arriving(1),
+                messages::open_with::files_handed_over(1, 1)
+            ]
         );
+    }
+
+    /// A burst that never goes quiet is logged at its start and again once
+    /// it has run for the cap, before the requests stop (#2079 review round
+    /// 2).
+    #[cfg(windows)]
+    #[test]
+    fn a_burst_that_never_pauses_is_logged_while_it_runs() {
+        let (tally, requests) = std::sync::mpsc::channel();
+        let (line_tx, lines) = std::sync::mpsc::channel();
+        let logger = std::thread::spawn(move || {
+            let quiet = std::time::Duration::from_millis(150);
+            log_bursts(
+                &requests,
+                quiet,
+                std::time::Duration::from_millis(300),
+                |line| {
+                    let _ = line_tx.send(line);
+                },
+            );
+        });
+        let first = std::time::Duration::from_secs(2);
+        tally.send(1).unwrap();
+        assert_eq!(
+            lines.recv_timeout(first).unwrap(),
+            messages::open_with::files_arriving(1)
+        );
+        // Every 50 ms for well over the cap, never quiet for 150 ms.
+        let mut capped = None;
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            tally.send(1).unwrap();
+            if let Ok(line) = lines.try_recv() {
+                capped = Some(line);
+                break;
+            }
+        }
+        let capped = capped.expect("no line came out while the burst ran");
+        assert!(capped.contains("handed over by"), "{capped}");
+        drop(tally);
+        logger.join().unwrap();
     }
 }
