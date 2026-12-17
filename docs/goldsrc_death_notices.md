@@ -758,13 +758,35 @@ too tight: 27 of the 35 modelled icons can't grow to 26 rows without reading
 the icon below. So the icons go into an atlas of our own, built by
 `goldsrc-hooks/tools/hd/killfeed_icons.py --even`:
 
-- `sprites/dodstudio_killfeed.spr` (in `dod_addon`, which the engine searches
-  first with `-addons`): 256×256 alpha-test frames laid out like Valve's
-  sheets, whose own pixels are only grey boxes;
-- `sprites/dodstudio_killfeed.txt` beside it: `name frame x y w h` per icon;
-- the HD frames, `dodstudio_hd\sprites\<style>\dodstudio_killfeed_<n>_<hash>.tga`,
-  keyed like every HD sprite frame. The placeholder depends on the boxes
-  alone, so every style's frames share one sprite.
+- `sprites/dodstudio_killfeed_<style>.spr` (in `dod_addon`, which the engine
+  searches first with `-addons`), one per HD style: 256×256 alpha-test
+  frames laid out like Valve's sheets, whose own pixels are only grey boxes;
+- `sprites/dodstudio_killfeed_<style>.txt` beside it: `name frame x y w h`
+  per icon;
+- the HD frames,
+  `dodstudio_hd\sprites\<style>\dodstudio_killfeed_<style>_<n>_<hash>.tga`,
+  keyed like every HD sprite frame.
+
+The hook draws the first of these it finds (`even::sprite_names`):
+`dodstudio_killfeed_overrides` (its frames in `dodstudio_hd\sprites\overrides`),
+then `dodstudio_killfeed_<ds_hd_style>`, then `dodstudio_killfeed`, the one
+sprite older builds shared between every style. `overrides` wins over every
+style here as it does for every HD type: to freeze a kill feed (a movie's
+look while the styles are rebuilt), `killfeed_icons.py <dodstudio_hd\sprites>
+--to-overrides <style>` copies a built style's pair and frames under the
+overrides name. Delete them to go back to the style's own.
+
+Why one atlas per style (#2086): the placeholder depends on the boxes alone,
+so one shared sprite looked enough, but a build for one style that changed
+the boxes (a newer `EVEN_VERSION`) left every other style's frames keyed to
+the old sprite: the hook found none and drew the game's layout. And the
+engine keeps a sprite's first upload per name until it exits, so with one
+sprite a style switched to in a session kept the first style's frames. A
+`ds_hd_style` change now loads that style's own sprite (a new name, so new
+frames from that style's folder) at the next frame; the shared and
+overrides sprites, once uploaded, stay as they went up. A style name longer
+than 29 characters has no atlas of its own: the engine names a sprite's
+frames `"<path>_<n>"` in 64 bytes.
 
 `goldsrc-hooks/src/deathmsg/even.rs` checks both files (bounds, frame count,
 format) before the engine is handed the sprite, loads it with the engine's
