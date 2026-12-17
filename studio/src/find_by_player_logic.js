@@ -159,6 +159,7 @@ export function summaryText(outcome, rows, seconds) {
     fromCache: outcome.fromCache ?? 0,
     readNow: outcome.readNow ?? 0,
     startsRead: outcome.startsRead ?? 0,
+    startsUnread: outcome.startsUnread ?? 0,
     inCloud: outcome.inCloud ?? 0,
     unreadable: outcome.unreadable ?? 0,
     notFound: outcome.foldersNotFound ?? [],

@@ -134,6 +134,8 @@ describe('summaryText', () => {
       'Done in 0.4 s: 0 demos found, 0 not in this project · 2 demos searched · 2 known, 0 read now · 2 starts read for the new grouping.',
     );
     expect(summaryText({ ...outcome, startsRead: 1 }, [], '0.4 s')).toContain('· 1 start read for the new grouping.');
+    expect(summaryText({ ...outcome, startsRead: 1, startsUnread: 1 }, [], '0.4 s')).toContain('· 1 start read for the new grouping · 1 start could not be read, tried again next search.');
+    expect(summaryText({ ...outcome, startsUnread: 2 }, [], '0.4 s')).toContain('2 starts could not be read');
   });
 
   it('says a cancelled search was cancelled and leaves out what is zero', () => {

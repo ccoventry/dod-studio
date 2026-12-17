@@ -628,3 +628,40 @@ fn a_cloud_only_version_2_roster_is_still_listed_without_a_recording_key() {
     );
     assert!(run.cache.needs_recording("k"));
 }
+
+#[test]
+fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
+    let dir = Scratch::new("player_search_start_unread");
+    let gone = Keyed {
+        path: dir.path().join("gone.dem"),
+        key: "k".to_string(),
+        size: 1,
+    };
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&gone])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &|_| false);
+    let mut old = fixture_roster();
+    old.recording = None;
+    old.recording_read = false;
+    run.cache.put_roster("k", old);
+
+    run.read_missing_rosters(&groups);
+
+    let outcome = &run.outcome;
+    assert_eq!(
+        (
+            outcome.from_cache,
+            outcome.starts_read,
+            outcome.starts_unread
+        ),
+        (1, 0, 1)
+    );
+    let error = outcome.first_start_error.as_deref().unwrap();
+    assert!(error.contains("gone.dem"), "{error}");
+    assert!(run.cache.needs_recording("k"), "tried again next search");
+    let line = crate::messages::player_search::ended_line(outcome);
+    assert!(
+        line.contains(", 1 start(s) could not be read, tried again next search (first: "),
+        "{line}"
+    );
+}

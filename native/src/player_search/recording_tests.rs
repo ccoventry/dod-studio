@@ -222,3 +222,54 @@ fn the_roster_carries_the_key() {
     assert_eq!(roster.recording, key_of(&fixture));
     assert!(roster.recording.is_some());
 }
+
+/// A network frame carrying `message`.
+fn network_with(message: &[u8]) -> Vec<u8> {
+    let mut bytes = network(message.len() as i32);
+    bytes.extend_from_slice(message);
+    bytes
+}
+
+/// The fixture up to its first playback frame, then 12 clock-only playback
+/// messages (an HLTV start whose players stand still), then `content` (the
+/// first frame with entities), then one more message. Also where the
+/// content message starts.
+fn clock_only_start(content: &[u8]) -> (Vec<u8>, usize) {
+    let (fixture, start) = fixture_start();
+    let first_frame = start.message_spans[0].0 as usize - FRAME_HEADER_BYTES - NETMSG_INFO_BYTES;
+    let mut bytes = fixture[..first_frame].to_vec();
+    for n in 0..12u8 {
+        let mut clock = vec![SVC_TIME];
+        clock.extend_from_slice(&(30.03f32 + f32::from(n) * 0.01).to_le_bytes());
+        clock.extend_from_slice(&[0u8; 7]);
+        bytes.extend_from_slice(&network_with(&clock));
+    }
+    bytes.extend_from_slice(&network_with(content));
+    let content_at = bytes.len() - content.len();
+    bytes.extend_from_slice(&network_with(&[SVC_TIME; 20]));
+    bytes.extend_from_slice(&[0u8; 64]);
+    (bytes, content_at)
+}
+
+#[test]
+fn a_clock_only_start_is_read_on_to_the_first_frame_with_entities() {
+    let content = [SVC_TIME; 100];
+    let (bytes, content_at) = clock_only_start(&content);
+    let Ok(start) = find_start(&mut Cursor::new(&bytes)) else {
+        panic!("the start has a key");
+    };
+    assert_eq!(start.message_spans.len(), 13);
+    assert_eq!(start.message_spans[12], (content_at as u64, content.len()));
+    let whole = key_of(&bytes).unwrap();
+
+    // Two matches that start alike differ in their first frame with entities.
+    let mut other = bytes.clone();
+    other[content_at + 50] ^= 0x01;
+    assert_ne!(key_of(&other).unwrap(), whole);
+    // A message after it is not in the key.
+    let mut after = bytes.clone();
+    after[content_at + content.len() + FRAME_HEADER_BYTES + NETMSG_INFO_BYTES + 5] ^= 0x01;
+    assert_eq!(key_of(&after).unwrap(), whole);
+    // Cut before that frame ends: no key, never the clock-only one.
+    assert_eq!(key_of(&bytes[..content_at + content.len() - 1]), None);
+}

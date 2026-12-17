@@ -148,6 +148,11 @@ pub struct SearchOutcome {
     /// read in this search, for its recording key (#2075); also counted in
     /// `from_cache`.
     pub starts_read: usize,
+    /// Demos whose recording key could not be read in this search (a drive
+    /// gone, a file locked): their start is tried again next search.
+    pub starts_unread: usize,
+    /// The first of those, its path and the error.
+    pub first_start_error: Option<String>,
     /// Demo files left out because their data is only in the cloud. Files,
     /// not demos: copies of a cloud file nobody keyed can't be told apart
     /// without downloading them.
@@ -404,6 +409,9 @@ impl SearchRun<'_> {
         for ((key, copies, _), result) in to_read.into_iter().zip(results) {
             match result {
                 Some(ReadResult::Whole(Ok(roster))) => {
+                    if !roster.recording_read {
+                        self.outcome.starts_unread += 1;
+                    }
                     self.cache.put_roster(key, roster);
                     self.outcome.read_now += 1;
                 }
@@ -415,14 +423,18 @@ impl SearchRun<'_> {
                     self.outcome.from_cache += 1
                 }
                 Some(ReadResult::Whole(Err(_))) => self.note_unreadable(&copies[0].path),
-                Some(ReadResult::Start(Some(recording))) => {
+                Some(ReadResult::Start(Ok(recording))) => {
                     self.cache.put_recording(key, recording);
                     self.outcome.from_cache += 1;
                     self.outcome.starts_read += 1;
                 }
                 // No copy's start read: the roster stays as it was, without
                 // a recording key, and its start is tried again next search.
-                Some(ReadResult::Start(None)) => self.outcome.from_cache += 1,
+                Some(ReadResult::Start(Err(error))) => {
+                    self.outcome.from_cache += 1;
+                    self.outcome.starts_unread += 1;
+                    self.outcome.first_start_error.get_or_insert(error);
+                }
             }
         }
         self.reporter.end_step();
@@ -588,15 +600,24 @@ impl Read {
 /// did (no copy opened, or each failed mid-read).
 enum ReadResult {
     Whole(Result<Roster, roster::RosterError>),
-    Start(Option<Option<String>>),
+    Start(Result<Option<String>, String>),
 }
 
-/// The recording key of the first of `copies` whose start reads.
-fn read_first_start(copies: &[&Keyed]) -> Option<Option<String>> {
-    copies.iter().find_map(|copy| {
-        let mut file = std::fs::File::open(&copy.path).ok()?;
-        recording::recording_key(&mut file).ok()
-    })
+/// The recording key of the first of `copies` whose start reads, or the
+/// first copy's path and error when none does.
+fn read_first_start(copies: &[&Keyed]) -> Result<Option<String>, String> {
+    let mut first_error = None;
+    for copy in copies {
+        let read = std::fs::File::open(&copy.path)
+            .and_then(|mut file| recording::recording_key(&mut file));
+        match read {
+            Ok(key) => return Ok(key),
+            Err(e) => {
+                first_error.get_or_insert_with(|| format!("{}: {e}", copy.path.display()));
+            }
+        }
+    }
+    Err(first_error.unwrap_or_default())
 }
 
 /// Each key whose roster holds the player in one of the request's kinds,

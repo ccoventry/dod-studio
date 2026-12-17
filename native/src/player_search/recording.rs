@@ -25,8 +25,8 @@
 //! rounded: its recordings start at 30.03-30.06 s (LAN) or 60.01-60.05 s
 //! (KTP), so the start time alone joined 8 pairs of different matches. And
 //! an HLTV demo's first playback messages are often the clock alone: 38 of
-//! the survey's 254 HLTV recordings start with a 12-byte message, and in some
-//! the first message with entities is the 786th, so the key reads on to it.
+//! the survey's 254 HLTV recordings start with a 12-byte message, and in one
+//! the first message with entities is the 787th, so the key reads on to it.
 //!
 //! Surveyed on 1,906 demo files (2026-12-17): the PRE and POST movie
 //! installs' libraries, the 2025 LAN HLTV set, two community sets, Studio's
@@ -43,8 +43,13 @@
 //! A cut that keeps the start keeps the key; one cut before the key's last
 //! message has none, never a shorter key. One that drops the start of the
 //! recording begins at another server time and gets a key of its own, as
-//! does a demo whose first playback frames were rewritten (the forcehltv
-//! patch, the decal probes).
+//! does a copy whose key bytes were rewritten: the decal probes' first
+//! playback frames, the forcehltv copy's player count in the server info.
+//!
+//! A very short trim of an HLTV demo whose start is clock-only may have no
+//! key either and stay a row of its own: the key's last message came more
+//! than 1 s into the playback in 85 of the survey's 1,559 distinct files,
+//! more than 5 s in 21 (9 recordings, all HLTV), at most 10.0 s.
 
 use super::roster::server_info_len;
 use std::io::{Read, Seek, SeekFrom};
@@ -124,9 +129,7 @@ pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Result<Start, Stop> 
     };
     let mut server_info: Option<(Vec<u8>, u64)> = None;
     let mut in_playback = false;
-    let mut messages = Vec::new();
-    let mut message_spans = Vec::new();
-    let mut has_content = false;
+    let mut key = KeyMessages::default();
     while walk.pos < SEARCH_BYTES {
         let mut header = [0u8; FRAME_HEADER_BYTES];
         walk.read(&mut header)?;
@@ -150,20 +153,13 @@ pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Result<Start, Stop> 
                         .map(|(at, info)| (info, message_at + at as u64));
                     continue;
                 };
-                let started = !message_spans.is_empty();
-                if started || (message.first() == Some(&SVC_TIME) && length >= 5) {
-                    messages.extend_from_slice(&(length as u32).to_le_bytes());
-                    messages.extend_from_slice(&message);
-                    message_spans.push((message_at, length));
-                    has_content |= length > CONTENT_BYTES;
-                    if message_spans.len() >= PLAYBACK_MESSAGES && has_content {
-                        return Ok(Start {
-                            server_info: info.clone(),
-                            server_info_at: *info_at,
-                            messages,
-                            message_spans,
-                        });
-                    }
+                if key.push(message_at, &message) {
+                    return Ok(Start {
+                        server_info: info.clone(),
+                        server_info_at: *info_at,
+                        messages: key.bytes,
+                        message_spans: key.spans,
+                    });
                 }
             }
             2 => {}
@@ -191,6 +187,34 @@ pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Result<Start, Stop> 
         }
     }
     Err(Stop::NoKey)
+}
+
+/// The playback messages the key holds, gathered as the walk finds them.
+#[derive(Default)]
+struct KeyMessages {
+    /// Each message as its length then its bytes.
+    bytes: Vec<u8>,
+    /// Where each message starts in the file, and its length.
+    spans: Vec<(u64, usize)>,
+    /// Whether one is longer than [`CONTENT_BYTES`].
+    has_content: bool,
+}
+
+impl KeyMessages {
+    /// Takes the playback message at `at` when the key has started or this
+    /// one starts it (`svc_time` and its clock). True once the key is whole.
+    fn push(&mut self, at: u64, message: &[u8]) -> bool {
+        let starts = message.first() == Some(&SVC_TIME) && message.len() >= 5;
+        if self.spans.is_empty() && !starts {
+            return false;
+        }
+        self.bytes
+            .extend_from_slice(&(message.len() as u32).to_le_bytes());
+        self.bytes.extend_from_slice(message);
+        self.spans.push((at, message.len()));
+        self.has_content |= message.len() > CONTENT_BYTES;
+        self.spans.len() >= PLAYBACK_MESSAGES && self.has_content
+    }
 }
 
 /// Where the first `svc_serverinfo` in `message` starts, and its bytes

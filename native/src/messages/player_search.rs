@@ -49,6 +49,15 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
             outcome.starts_read
         ));
     }
+    if outcome.starts_unread > 0 {
+        line.push_str(&format!(
+            ", {} start(s) could not be read, tried again next search",
+            outcome.starts_unread
+        ));
+        if let Some(error) = &outcome.first_start_error {
+            line.push_str(&format!(" (first: {error})"));
+        }
+    }
     let other_lengths: usize = outcome.matches.iter().map(|m| m.other_lengths.len()).sum();
     if other_lengths > 0 {
         line.push_str(&format!(
