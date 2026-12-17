@@ -787,6 +787,42 @@ fn the_clip_a_cancel_cut_short_is_not_captured() {
     assert_eq!(blocks[3].cut_by, None);
 }
 
+/// #2115: the OBS clip the batch's end cut is written to its take's state,
+/// so the Render tab's Scan marks it partial and take cleanup keeps it
+/// however its render went; the whole clip before it, and a cut take of
+/// another capture mode, get no state file.
+#[test]
+fn an_obs_clip_the_batch_end_cut_says_so_on_disk() {
+    use native::obs::take_state::{FILE, PartialTake, partial_take};
+    let scratch = Scratch::new("obs_cut_by_batch_end");
+    for mode in ["obs", "frames"] {
+        let mut manifest = cut_short_manifest(&[("a", 0), ("a", 1)]);
+        manifest.capture_mode = mode.into();
+        for block in &mut manifest.blocks {
+            block.take_folder = scratch.path().join(mode).join(&block.take_folder);
+            let all = block.take_folder.join("take0000").join("all");
+            std::fs::create_dir_all(&all).unwrap();
+            std::fs::write(all.join("video.mp4"), b"x").unwrap();
+        }
+        let mut blocks = on_disk(&manifest);
+        mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
+        assert!(blocks[1].cut_short && !blocks[0].cut_short);
+        let take = |i: usize| manifest.blocks[i].take_folder.join("take0000");
+        assert_eq!(partial_take(&take(0)), None, "{mode}");
+        if mode == "obs" {
+            assert_eq!(partial_take(&take(1)), Some(PartialTake::CutByBatchEnd));
+            assert_eq!(
+                native::hlcr::take_cleanup::kept_after_finish(&take(1), |_| true),
+                Some(native::hlcr::take_cleanup::KeptAfterFinish::Partial(
+                    PartialTake::CutByBatchEnd
+                ))
+            );
+        } else {
+            assert!(!manifest.blocks[1].take_folder.join(FILE).exists());
+        }
+    }
+}
+
 /// The game closing mid-clip cuts it short like a Cancel, and the row
 /// says the game closed: the same clip, a different reason.
 #[test]
