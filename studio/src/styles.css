@@ -4359,6 +4359,14 @@ button.setup-skip:hover:not(:disabled) {
   opacity: 0.6;
 }
 
+/* A partial OBS take (#2110): the mark beside its name. */
+.rj-partial {
+  color: var(--warn-amber);
+  font-size: 0.8em;
+  font-weight: 600;
+  cursor: help;
+}
+
 .take-sheet-checks h3 {
   margin: 12px 0 4px;
   font-size: 1em;
