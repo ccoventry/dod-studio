@@ -237,11 +237,11 @@ match the source within 1-3 levels, whether VEGAS reads the tags or not, and cos
 
     -vf scale=out_color_matrix=bt709:out_range=tv,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv
 
-`-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv` given as output options, as
-the first runs did, write only the matrix and the range: `ffprobe -show_streams` shows `color_primaries`
+`-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv` given as output options write
+only the matrix and the range, so the BT.709 files of the capture rows and of the first bars pass carry only those two tags: `ffprobe -show_streams` shows `color_primaries`
 and `color_transfer` as `unknown` (FFmpeg 7.1.1). Set as frame properties by `setparams`, all four reach
 the file on FFmpeg 6.1.1, 7.0.2, 7.1.1, 8.1.4 and 9.1 (H.264 NVENC and `prores_aw`), and on 7.1.1 for every
-codec below. ProRes has no range field, so ffprobe shows its range as `unknown`; ProRes is limited range
+`.mp4` and `.mov` codec below (AVI holds no tags). ProRes has no range field, so ffprobe shows its range as `unknown`; ProRes is limited range
 by definition. VEGAS reads both sets the same way (the tables below), so the missing primaries and
 transfer tags did not change any result here; they matter to other players.
 
@@ -257,13 +257,13 @@ setting, and **8-bit (full range)**; both were run, the bars also in 32-bit full
 matrix and range VEGAS used, the file's own YUV codes (decoded by FFmpeg with no conversion) were turned
 into RGB with each of BT.601 and BT.709, limited and full input range, and 0-255 ("computer RGB") or 16-235
 ("studio RGB") output; the closest to VEGAS's frame names what VEGAS did. The right matrix fits with a mean
-error of 0.1-0.7 of 255 and the other matrix 3.7-5.1 on the bars, in every project mode and at every size;
+error of 0.1-0.7 of 255 and the other matrix 3.8-5.1 on the bars, in both 8-bit modes and at every size;
 0.44-0.58 against 0.79-1.01 on the capture.
 
 | Codec (Render tab choice) | What FFmpeg writes today | VEGAS reads an untagged file as | Matrix tag read? | Levels: 8-bit (video levels) / 8-bit (full range) | Today's render in VEGAS | With BT.709 and tags |
 |---|---|---|---|---|---|---|
-| H.264 NVENC, x264 (`.mp4`) | BT.601, limited, no tags | BT.709, limited | Only up to H.264 level 5.2 (below) | studio RGB / computer RGB | colours shifted | matches |
-| HEVC NVENC 8-bit and Main10, x265 (`.mp4`) | BT.601, limited, range tag only | BT.709, limited | yes | studio RGB / computer RGB | colours shifted | matches |
+| H.264 NVENC, x264 (`.mp4`) | BT.601, limited, no tags | BT.709, limited | Only up to H.264 level 5.2, level 6.1 not (below) | studio RGB / computer RGB | colours shifted | matches |
+| HEVC NVENC 8-bit and Main10, x265 (`.mp4`) | BT.601, limited, range tag only | BT.709, limited | yes, at the two sizes run (below) | studio RGB / computer RGB | colours shifted | matches |
 | ProRes 422 HQ and 4444 (`prores_aw`), ProRes HQ (`prores_ks`) (`.mov`; 422 and LT, the same decoder, not run) | BT.601, limited, no tags | BT.709, limited | no: neither the ProRes frame header nor the MOV `colr` atom (`-movflags +write_colr`) | studio RGB / computer RGB | colours shifted | matches |
 | ProRes 4444 with alpha (`prores_ks`, the HUD pass) | BT.601, limited, no tags | BT.709 at 1280x720, 1920x1080 and 2560x1440, BT.601 at 640x480 | yes (frame header) | computer RGB / computer RGB | colours shifted | matches |
 | Uncompressed 4:2:2 (YUY2 `.avi`) | BT.601, limited (AVI holds no tags) | BT.709, limited | - | studio RGB / computer RGB | colours shifted | matches |
@@ -272,13 +272,13 @@ error of 0.1-0.7 of 255 and the other matrix 3.7-5.1 on the bars, in every proje
 
 **H.264's tag depends on the stream's level, not its size or frame rate.** VEGAS opens an H.264 file of
 level 5.2 or lower with its MAGIX AVC reader (decoding on the GPU with NVDEC on this PC, VEGAS's hardware
-decoding left on), which reads the matrix tag; a level 6.x file goes to its older SO4 AVC reader, which
+decoding left on), which reads the matrix tag; a level 6.1 file goes to its SO4 reader, the one that also opens ProRes, which
 ignores it (VEGAS's `fileio_x64.log` names the reader for each file). The BT.601-tagged bars were read as
 BT.601 at 1280x720 120 fps (level 4.2), 1280x720 300 fps (5.2), 2560x1440 120 fps (5.2) and 640x480
-300 fps (4.2), and as BT.709 at 2560x1440 300 fps (6.1, the size and rate Studio renders at, which NVENC and
-x264 both pick). Swapping only the level label settles it: x264 2560x1440 300 fps written as level 5.2 was
+300 fps (4.2), and as BT.709 at 2560x1440 300 fps (6.1, the size and rate of the bars above and of the owner's captures, which NVENC and
+x264 both pick; levels 6.0 and 6.2 not run). Swapping only the level label settles it: x264 2560x1440 300 fps written as level 5.2 was
 read as BT.601, H.264 NVENC 1280x720 120 fps written as level 6.1 as BT.709. HEVC (MAGIX HEVC reader) reads
-its tag at every size. This does not change the fix: BT.709 data is right whichever reader opens it.
+its tag at both sizes run (1280x720 120 fps, 2560x1440 300 fps; HEVC levels 4.1 to 6.2 untested in between). This does not change the fix: BT.709 data is right whichever reader opens it.
 
 How far it shifts, against the source mapped to the levels VEGAS shows:
 
@@ -293,8 +293,9 @@ How far it shifts, against the source mapped to the levels VEGAS shows:
   percentile pixel error is 14-15 levels untagged against 8-9 with BT.709 on H.264 and HEVC, 12 against
   5.5 on `prores_aw` 422 HQ and 4444, 14 against 11 on `prores_ks` HQ, 10 against 1 on ProRes 4444 with
   alpha. Split by how saturated the source pixel is (max minus min of R, G, B): the 97% of pixels below 30
-  are within 0.0-0.3 levels of each other untagged and with BT.709; the 1.1% at 90 or more (the red HUD and kill-feed names, team colours, blood)
-  have a mean error of 17.6-20.8 untagged against 9.5-16.8 with BT.709, and the red-dominant 1.2% the same.
+  are within 0.0-0.3 levels of each other untagged and with BT.709 (0.7 for ProRes 4444 with alpha); the 1.1%
+  at 90 or more (the red HUD and kill-feed names, team colours, blood) have a mean error of 17.4-20.8
+  untagged against 9.5-16.8 with BT.709, and the red-dominant 1.2% the same.
   What is left with BT.709 there is chroma subsampling on thin red text: ProRes 4444 with alpha, which
   keeps full chroma, drops from 15.3 to 0.3.
 
@@ -306,8 +307,8 @@ measured. In an 8-bit (full range) project every codec, the HUD pass included, s
 
 **VEGAS's render back out keeps the shift.** From an 8-bit (video levels) project, `prores_aw` 422 HQ bars
 (untagged, BT.709 with output-option tags, BT.709 with all four tags) were rendered with the owner's master
-template (`ProRes HQ - 2560x1440 @ 60fps`) and with MAGIX AVC's default 2560x1440 60 fps template. Both
-renders are tagged BT.709 limited (all four tags) with Y 16-235, so the project's studio RGB comes out at
+template (`ProRes HQ - 2560x1440 @ 60fps`, a ProRes 422 HQ `.mov`) and with MAGIX AVC's default 2560x1440 60 fps template. Both
+renders are tagged BT.709 limited (all four tags; the ProRes one has no range field) with Y 16-235, so the project's studio RGB comes out at
 the right levels. Decoded as tagged, the untagged clip's green bar comes out (0, 189, 0) against the
 source's (14, 222, 4), 33 levels on G at full range: the finished movie carries the same shift as the
 preview. Both BT.709 clips come out within 0.7 levels on every bar (ProRes) and 1.5 (AVC).
