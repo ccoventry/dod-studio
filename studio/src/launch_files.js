@@ -88,7 +88,7 @@ export function createLaunchFiles({
   let chain = Promise.resolve();
   // What the last batch taken opened, and when, so a burst that still
   // reaches the page in two batches is told as one (see openBatch).
-  let previous = { at: -Infinity, project: null, demo: null };
+  let previous = { at: -Infinity, project: null, demo: null, cancelled: false };
   // The quiet spell being waited out before the next take (drainWhenQuiet).
   let settling = null;
   // The open question of which demo the Analyzer shows, while there is one.
@@ -116,8 +116,8 @@ export function createLaunchFiles({
   // a batch nobody handed over (Studio's own start-up files, a test).
   async function openBatch(arrivedAt, taken = null) {
     const sameBurst = arrivedAt !== null && arrivedAt - previous.at < SAME_BURST_MS;
-    const earlier = sameBurst ? previous : { project: null, demo: null };
-    previous = { at: now(), project: earlier.project, demo: earlier.demo };
+    const earlier = sameBurst ? previous : { project: null, demo: null, cancelled: false };
+    previous = { at: now(), project: earlier.project, demo: earlier.demo, cancelled: earlier.cancelled };
     const { project, otherProjects, demos } = taken || routeOpenedFiles(await take());
     if (project && earlier.project) {
       // The burst's first project is open: a window holds one, so this
@@ -150,6 +150,10 @@ export function createLaunchFiles({
   // The Analyzer shows one demo, so more than one asks which (#2051). The
   // demo an earlier batch of the same burst showed is in the list too.
   async function openInAnalyzer(demos, earlier) {
+    if (earlier.cancelled) {
+      log(STRINGS.OPENED_FILES.analyzerChoiceLog.cancelled(demos.length));
+      return;
+    }
     const all = joinDemoList(earlier.demo ? [earlier.demo] : [], demos);
     if (!needsAnalyzerChoice(all, 'analyzer')) {
       showAnalyzerTab();
@@ -162,6 +166,8 @@ export function createLaunchFiles({
     const open = picker;
     const choice = await open.answer;
     picker = null;
+    // The burst ends when the question is answered, not when it was asked.
+    previous.at = now();
     const list = open.list();
     const result = resolveAnalyzerChoice(choice, list);
     if (result.action === 'analyzer') {
@@ -174,13 +180,18 @@ export function createLaunchFiles({
       setDemTarget(result.setTarget);
       await addToQueue(result.demos);
     } else {
+      // Cancelled: a late copy of the same burst is cancelled with it.
+      previous.cancelled = true;
       log(STRINGS.OPENED_FILES.analyzerChoiceLog.cancelled(list.length));
     }
   }
 
   async function joinOpenQuestion(arrivedAt) {
     const open = picker;
-    const taken = routeOpenedFiles(await take());
+    const taken = routeOpenedFiles(await take().catch((err) => {
+      console.error('Taking files handed over from Explorer failed:', err);
+      return [];
+    }));
     if (taken.demos.length && picker === open) {
       open.add(taken.demos);
       log(STRINGS.OPENED_FILES.analyzerChoiceLog.added(taken.demos.length));

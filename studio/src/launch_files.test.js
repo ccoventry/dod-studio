@@ -313,6 +313,20 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     fakeQuestion.last.choose({ kind: 'cancel' });
   });
 
+  it('a late copy of a cancelled burst is not asked about again', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    fakeQuestion.last.choose({ kind: 'cancel' });
+    await vi.advanceTimersByTimeAsync(100);
+    h.handOver(['c.dem', 'd.dem']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.askDemo).toHaveBeenCalledTimes(1);
+    expect(h.app.openDemoInAnalyzer).not.toHaveBeenCalled();
+  });
+
   it('a batch split past the quiet spell does not replace the project the first opened', async () => {
     vi.useFakeTimers();
     const h = liveHarness();
