@@ -8,7 +8,8 @@
 //! (`native::patch::watch_batch`), and the hook DLL plays it: in the game that
 //! is open when it can take a batch (#725, `open_game_for_batch`), else in one
 //! started as Launch Game starts it. The game comes to the front with its
-//! sound, and at the clip's end the demo keeps playing.
+//! sound, and at the clip's end the demo pauses (`watch_batch`'s
+//! `pause_at_clip_end`); the demo bar's play button plays on.
 //!
 //! None of it goes through the capture engine: there is no take, no Last
 //! Batch row, no highlight marked, and none of the engine's watchdogs or
@@ -25,7 +26,8 @@
 //! the clip's pre-roll: planning, starting the game or sending to the open
 //! one, loading the demo, seeking to the clip, and the pre-roll, read off the
 //! batch's own markers on the game's events pipe. The activity log gets the
-//! start and the end with the time from the click.
+//! start and the end with the time from the click, and the follow goes on
+//! past the pre-roll, quietly, to log the pause at the clip's end.
 
 use lock_recover::lock_or_recover;
 use std::collections::HashMap;
@@ -53,6 +55,9 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(120);
 /// How long the markers are followed: past the hook's own three-minute load
 /// timeout, which reports a problem first.
 const FOLLOW_FOR: Duration = Duration::from_secs(240);
+/// How long after the pre-roll the follow waits for the pause at the clip's
+/// end: longer than any highlight plays.
+const FOLLOW_CLIP_FOR: Duration = Duration::from_secs(600);
 /// How often the follow looks for its markers and the game.
 const POLL: Duration = Duration::from_millis(100);
 /// How often the follow reads the process list.
@@ -534,23 +539,32 @@ fn wait_and_send(
 /// How a follow ended.
 #[derive(Debug, PartialEq)]
 enum End {
-    AtPreRoll,
+    /// The clip ended and the demo paused, at this time on its clock.
+    Paused(String),
     Problem(String),
     GaveUp,
     GameClosed,
     Superseded,
 }
 
-/// Reads the batch's markers off the game's events pipe until the clip's
-/// pre-roll, a problem, the game closing, a newer watch, or [`FOLLOW_FOR`].
+/// Reads the batch's markers off the game's events pipe until the pause at
+/// the clip's end, a problem, the game closing, a newer watch, or the time
+/// allowed ([`FOLLOW_FOR`] to the pre-roll, [`FOLLOW_CLIP_FOR`] after it).
+/// The page hears each step up to the pre-roll, where its watch ends; past
+/// it, only the activity log hears how the clip ended.
 fn follow(app: &tauri::AppHandle, tail: Tail, id: u64, clicked: Instant) {
     let mut progress = WatchProgress::default();
     let mut checked_game = Instant::now();
+    let mut pre_roll: Option<Instant> = None;
     let end = loop {
         if CURRENT.load(Ordering::SeqCst) != id {
             break End::Superseded;
         }
-        if clicked.elapsed() >= FOLLOW_FOR {
+        let timed_out = match pre_roll {
+            None => clicked.elapsed() >= FOLLOW_FOR,
+            Some(at) => at.elapsed() >= FOLLOW_CLIP_FOR,
+        };
+        if timed_out {
             break End::GaveUp;
         }
         if checked_game.elapsed() >= GAME_CHECK {
@@ -565,26 +579,38 @@ fn follow(app: &tauri::AppHandle, tail: Tail, id: u64, clicked: Instant) {
                     log_markdown(&text::seeking(clicked.elapsed()));
                     emit(app, Step::Seeking);
                 }
-                Some(WatchStage::AtPreRoll) => break End::AtPreRoll,
+                Some(WatchStage::AtPreRoll) if pre_roll.is_none() => {
+                    let took = clicked.elapsed();
+                    log_markdown(&text::at_pre_roll(took));
+                    emit(
+                        app,
+                        Step::AtPreRoll {
+                            seconds: took.as_secs_f64(),
+                        },
+                    );
+                    pre_roll = Some(Instant::now());
+                }
+                Some(WatchStage::Paused(at)) => break End::Paused(at),
                 Some(WatchStage::Problem(why)) => break End::Problem(why),
                 _ => {}
             },
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            // The pipe's reader stopped: past the pre-roll, with the game.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) if pre_roll.is_some() => {
+                break End::GameClosed;
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break End::GaveUp,
         }
     };
     drop(tail);
     let took = clicked.elapsed();
+    if pre_roll.is_some() {
+        log_markdown(&after_pre_roll_line(&end, took));
+        return;
+    }
     match end {
-        End::AtPreRoll => {
-            log_markdown(&text::at_pre_roll(took));
-            emit(
-                app,
-                Step::AtPreRoll {
-                    seconds: took.as_secs_f64(),
-                },
-            );
-        }
+        // A pre-roll marker lost on the pipe: the clip still played.
+        End::Paused(at) => log_markdown(&text::paused(&at, took)),
         End::Problem(why) => {
             log_markdown(&text::problem(&why, took));
             emit(app, Step::Problem { why });
@@ -601,6 +627,18 @@ fn follow(app: &tauri::AppHandle, tail: Tail, id: u64, clicked: Instant) {
             log_markdown(text::SUPERSEDED);
             emit(app, Step::Stopped);
         }
+    }
+}
+
+/// The activity log's line for how a follow past the pre-roll ended. The
+/// page's watch ended at the pre-roll, so it hears none of these.
+fn after_pre_roll_line(end: &End, took: Duration) -> String {
+    match end {
+        End::Paused(at) => text::paused(at, took),
+        End::Problem(why) => text::problem(why, took),
+        End::GaveUp => text::no_pause_seen(text::NO_PAUSE_TIMED_OUT, took),
+        End::GameClosed => text::no_pause_seen(text::NO_PAUSE_GAME_CLOSED, took),
+        End::Superseded => text::no_pause_seen(text::NO_PAUSE_TAKEN, took),
     }
 }
 
@@ -756,5 +794,27 @@ mod tests {
             json(Step::GameClosed),
             serde_json::json!({"stage": "game_closed"})
         );
+    }
+
+    /// Past the pre-roll only the activity log hears how the clip ended: the
+    /// pause with its time on the demo's clock, or why none was seen.
+    #[test]
+    fn the_log_says_where_the_clip_paused_or_why_no_pause_was_seen() {
+        let took = Duration::from_millis(31_250);
+        let paused = after_pre_roll_line(&End::Paused("214.000".into()), took);
+        assert!(paused.contains("paused at 214.000 s"), "{paused}");
+        assert!(paused.contains("31.2 s after the click"), "{paused}");
+        for (end, why) in [
+            (End::Superseded, text::NO_PAUSE_TAKEN),
+            (End::GameClosed, text::NO_PAUSE_GAME_CLOSED),
+            (End::GaveUp, text::NO_PAUSE_TIMED_OUT),
+        ] {
+            let line = after_pre_roll_line(&end, took);
+            assert!(
+                line.contains("before its end") && line.contains(why),
+                "{line}"
+            );
+        }
+        assert!(after_pre_roll_line(&End::Problem("x".into()), took).ends_with(": x"));
     }
 }

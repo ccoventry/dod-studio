@@ -62,7 +62,8 @@ describe('Watch in Game steps', () => {
     expect(end.ended).toBe(true);
     expect(end.done).toBe(end.total);
     expect(end.text).toContain('12.3 s');
-    expect(end.text).toContain('keeps playing');
+    expect(end.text).toContain('pauses at the clip\'s end');
+    expect(end.text).not.toContain('keeps playing');
   });
 
   it('ends on a problem, a failure, a timeout, a closed game or another user, saying which', () => {

@@ -48,7 +48,7 @@ test('each highlight row has Watch in Game and Test Capture buttons under Try', 
   await expect(page.locator('#detail-streaks-table th.col-try')).toHaveText('Try');
   await expect(watchButtons(page)).toHaveCount(2);
   await expect(testButtons(page)).toHaveCount(2);
-  await expect(watchButtons(page).first()).toHaveAttribute('title', /Watch in Game.*the demo keeps playing/s);
+  await expect(watchButtons(page).first()).toHaveAttribute('title', /Watch in Game.*the demo pauses: the play button on the demo bar, or dem_pause 0 in the console, plays on/s);
   await expect(testButtons(page).first()).toHaveAttribute('title', /Test Capture: captures 1 s/);
   // The Notes column still takes the room it had.
   const notes = await page.locator('#detail-streaks-table th.col-notes').evaluate((el) => el.getBoundingClientRect().width);
@@ -72,7 +72,7 @@ test('Watch in Game sends the clicked highlight as a capture would plan it and f
   await expect(page.locator('#watch-progress-text')).toHaveText('Watch in Game: seeking to the clip…');
   await expect(page.locator('#watch-progress-bar')).toBeVisible();
   await page.evaluate(() => window.__watchSteps([{ stage: 'at_pre_roll', seconds: 9.25 }]));
-  await expect(page.locator('#watch-progress-text')).toHaveText('Watch in Game: the clip plays in the game (9.3 s). The demo keeps playing after it.');
+  await expect(page.locator('#watch-progress-text')).toHaveText('Watch in Game: the clip plays in the game (9.3 s). The demo pauses at the clip\'s end.');
   await expect(watchButtons(page).first()).toBeEnabled();
   // Nothing was captured.
   expect(await invocations(page, 'start_capture_batch')).toEqual([]);

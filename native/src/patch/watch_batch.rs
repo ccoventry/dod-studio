@@ -23,8 +23,18 @@
 //! What is left plays the clip from its pre-roll with every look line of a
 //! capture, recording-only ones (`mirv_movie_*`, `mirv_matte_*`) included:
 //! they change nothing on screen, only in a recording, which the button's
-//! hint says ([`recording_only`]). At the clip's end the batch has no lines
-//! left and ends, and the demo keeps playing.
+//! hint says ([`recording_only`]).
+//!
+//! At the clip's end the demo pauses ([`pause_at_clip_end`]): the batch ends
+//! where the capture's last recording would stop, and its `end` lines are the
+//! stock `dem_pause 1` (DemoPlayer.dll, both builds) and a [`PAUSED_MARKER`]
+//! echo for Studio's activity log. Ending the batch there, rather than
+//! pausing inside it, leaves no batch running while the demo sits paused, so
+//! nothing that waits on a batch (`dem_forcehltv`, a review, Load Demo) is
+//! held up by it, and the demo bar's play button, or `dem_pause 0`, plays on
+//! as from any pause. The lines a capture runs after the clip (its Scheduled
+//! Commands' "after" lines, the next clip's fast-forward) are left out with
+//! it: run at the pause they would change the paused frame.
 //!
 //! The progress Studio shows from the click to the pre-roll is read off the
 //! same markers a capture echoes ([`stage_of`]).
@@ -83,8 +93,10 @@ fn dropped_command(command: &str) -> bool {
 }
 
 /// The watch's batch file from a capture's (`runtime_batch::batch_file_playing`):
-/// the same file without the lines the module doc lists.
+/// the same file without the lines the module doc lists, ending in a pause
+/// at the clip's end ([`pause_at_clip_end`]).
 pub fn watch_file(capture_file: &str) -> String {
+    let pause = clip_end(capture_file);
     let kept: Vec<&str> = capture_file
         .lines()
         .filter(|line| {
@@ -97,8 +109,81 @@ pub fn watch_file(capture_file: &str) -> String {
             }
         })
         .collect();
-    let mut out = kept.join("\n");
+    let mut out = match &pause {
+        Some(end) => pause_at_clip_end(&kept, end),
+        None => kept.iter().map(|l| l.to_string()).collect(),
+    }
+    .join("\n");
     out.push('\n');
+    out
+}
+
+/// The command that pauses the demo at the clip's end: the stock one
+/// (DemoPlayer.dll, both builds, `docs/goldsrc_viewdemo.md`).
+pub const PAUSE: &str = "dem_pause 1";
+
+/// The marker a watch echoes as the demo pauses, followed by the clip's end
+/// on the demo player's clock as the batch file wrote it.
+pub const PAUSED_MARKER: &str = "WATCH_PAUSED";
+
+/// Where the clip ends, as the batch file writes the time: the last
+/// `sys_record_stop`, the capture's last recorded frame.
+struct ClipEnd {
+    /// The time's text, as written (`132.000`).
+    text: String,
+    seconds: f64,
+}
+
+/// The capture file's [`ClipEnd`], `None` when it records nothing.
+fn clip_end(capture_file: &str) -> Option<ClipEnd> {
+    capture_file.lines().rev().find_map(|line| {
+        let mut fields = line.split('\t');
+        if fields.next() != Some("at") {
+            return None;
+        }
+        let at = fields.next()?;
+        (fields.next()?.trim() == "sys_record_stop").then_some(())?;
+        Some(ClipEnd {
+            text: at.to_string(),
+            seconds: at.parse().ok()?,
+        })
+    })
+}
+
+/// The time an `at`, `seek` or `next` line runs at, `None` for any other.
+fn line_time(line: &str) -> Option<f64> {
+    let mut fields = line.split('\t');
+    match fields.next()? {
+        "at" | "seek" | "next" => fields.next()?.parse().ok(),
+        _ => None,
+    }
+}
+
+/// `lines` (one demo's batch, its capture lines gone) ending at `end`: in the
+/// last pass (after the last `back`, #1085) every line timed after the
+/// clip's end is left out and the demo's `next` moves to it, so the batch is
+/// done on the frame the capture would stop recording; the `end` lines then
+/// pause the demo and echo [`PAUSED_MARKER`].
+fn pause_at_clip_end(lines: &[&str], end: &ClipEnd) -> Vec<String> {
+    let last_pass = lines
+        .iter()
+        .rposition(|l| l.starts_with("back\t") || l.starts_with("demo\t"))
+        .map_or(0, |i| i + 1);
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 2);
+    for (i, line) in lines.iter().enumerate() {
+        if i >= last_pass && line.starts_with("next\t") {
+            out.push(format!("next\t{}", end.text));
+        } else if i >= last_pass && line_time(line).is_some_and(|t| t > end.seconds) {
+            continue;
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    out.push(format!("end\t{PAUSE}"));
+    out.push(format!(
+        "end\techo \"[dod-studio] {PAUSED_MARKER} {}\"",
+        end.text
+    ));
     out
 }
 
@@ -138,7 +223,7 @@ pub fn recording_only<'a>(commands: impl IntoIterator<Item = &'a str>) -> Vec<St
     found
 }
 
-/// Where a watch stands, from the click to the clip's pre-roll.
+/// Where a watch stands, from the click to the pause at the clip's end.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchStage {
@@ -148,6 +233,9 @@ pub enum WatchStage {
     Seeking,
     /// The pre-roll plays at normal speed: the clip is on screen.
     AtPreRoll,
+    /// The clip has ended and the demo paused there; the clip's end on the
+    /// demo player's clock, as the batch file wrote it.
+    Paused(String),
     /// The hook skipped the demo or could not read the batch, in its words.
     Problem(String),
 }
@@ -161,6 +249,10 @@ pub fn stage_of(marker: &Marker) -> Option<WatchStage> {
         MarkerKind::DemoStart | MarkerKind::NextClip => Some(WatchStage::Seeking),
         MarkerKind::SpeedFlush => Some(WatchStage::AtPreRoll),
         MarkerKind::Other => {
+            if let Some(at) = marker.label.strip_prefix(PAUSED_MARKER) {
+                return (at.is_empty() || at.starts_with(' '))
+                    .then(|| WatchStage::Paused(at.trim().to_string()));
+            }
             let (head, why) = marker.label.split_once('\t').unwrap_or((&marker.label, ""));
             (head.trim() == BATCH_PROBLEM).then(|| {
                 let why = why.trim();
@@ -175,9 +267,10 @@ pub fn stage_of(marker: &Marker) -> Option<WatchStage> {
     }
 }
 
-/// Follows one watch's markers to its pre-roll. A pre-roll counts only once
-/// the demo has loaded: an older batch's marker still waiting on the pipe
-/// must not end the wait before the demo is even read.
+/// Follows one watch's markers to its pre-roll, then to the pause at the
+/// clip's end. Each counts only once the demo has loaded: an older batch's
+/// marker still waiting on the pipe must not end the wait before the demo
+/// is even read.
 #[derive(Debug, Default)]
 pub struct WatchProgress {
     seeking: bool,
@@ -193,6 +286,7 @@ impl WatchProgress {
                 Some(WatchStage::Seeking)
             }
             WatchStage::AtPreRoll if self.seeking => Some(WatchStage::AtPreRoll),
+            WatchStage::Paused(at) if self.seeking => Some(WatchStage::Paused(at)),
             WatchStage::Problem(why) => Some(WatchStage::Problem(why)),
             _ => None,
         }
@@ -251,7 +345,67 @@ mod tests {
         ] {
             assert!(!watch.contains(gone), "{gone} left in:\n{watch}");
         }
-        assert!(!watch.lines().any(|l| l.starts_with("end")));
+        // The only `end` lines are the pause's.
+        let ends: Vec<&str> = watch.lines().filter(|l| l.starts_with("end")).collect();
+        assert_eq!(
+            ends,
+            [
+                "end\tdem_pause 1",
+                "end\techo \"[dod-studio] WATCH_PAUSED 214.000\""
+            ]
+        );
+    }
+
+    #[test]
+    fn a_watch_ends_and_pauses_on_the_clips_last_recorded_frame() {
+        let watch = watch_file(&golden_batch());
+        let last_demo = &watch[watch.rfind("demo\t").unwrap()..];
+        // The capture's last `sys_record_stop` is at 214.000: the demo is
+        // done there, and nothing timed later in it runs.
+        assert!(last_demo.lines().any(|l| l == "next\t214.000"));
+        assert!(!last_demo.contains("next\t215.010"));
+        assert!(!last_demo.contains("r_drawviewmodel 1"));
+        assert!(!last_demo.contains("CUSTOM_CMD2_AFTER"));
+        assert!(last_demo.contains("at\t208.010\tr_drawviewmodel 0"));
+        // Earlier demos keep their own ends.
+        assert!(watch.lines().any(|l| l == "next\t133.000"));
+        assert!(watch.lines().any(|l| l == "at\t132.010\tr_drawviewmodel 1"));
+        assert!(watch.ends_with(
+            "next\t214.000\nend\tdem_pause 1\nend\techo \"[dod-studio] WATCH_PAUSED 214.000\"\n"
+        ));
+    }
+
+    #[test]
+    fn a_watch_with_a_second_pass_pauses_at_the_last_pass_and_keeps_the_first() {
+        let capture = "dodstudio-batch 1\n\
+            demo\tD:/x.dem\n\
+            seek\t0.000\t90.000\n\
+            at\t100.000\tsys_record_start\n\
+            at\t110.000\tsys_record_stop\n\
+            at\t110.010\tr_drawviewmodel 1\n\
+            back\t111.000\t95.000\n\
+            at\t100.000\tsys_record_start\n\
+            at\t108.000\tsys_record_stop\n\
+            at\t108.010\tr_drawviewmodel 1\n\
+            next\t109.000\n\
+            end\tsys_capture_done_path\n";
+        assert_eq!(
+            watch_file(capture),
+            "dodstudio-batch 1\n\
+            demo\tD:/x.dem\n\
+            seek\t0.000\t90.000\n\
+            at\t110.010\tr_drawviewmodel 1\n\
+            back\t111.000\t95.000\n\
+            next\t108.000\n\
+            end\tdem_pause 1\n\
+            end\techo \"[dod-studio] WATCH_PAUSED 108.000\"\n"
+        );
+    }
+
+    #[test]
+    fn a_batch_that_records_nothing_plays_on() {
+        let capture = "dodstudio-batch 1\ndemo\tD:/x.dem\nat\t5.000\tmirv_fov 90\nnext\t9.000\n";
+        assert_eq!(watch_file(capture), capture);
     }
 
     #[test]
@@ -281,8 +435,13 @@ mod tests {
         ] {
             assert!(watch.lines().any(|l| l == kept), "{kept} missing:\n{watch}");
         }
-        // Only lines are dropped, never changed.
-        assert!(watch.lines().all(|l| capture.lines().any(|c| c == l)));
+        // Only lines are dropped, never changed, but for the clip's end.
+        assert!(
+            watch
+                .lines()
+                .filter(|l| !l.starts_with("end") && *l != "next\t214.000")
+                .all(|l| capture.lines().any(|c| c == l))
+        );
     }
 
     #[test]
@@ -370,6 +529,11 @@ mod tests {
             stage("[dod-studio] SPEED_FLUSH - Tick 400"),
             Some(WatchStage::AtPreRoll)
         );
+        assert_eq!(
+            stage("[dod-studio] WATCH_PAUSED 214.000"),
+            Some(WatchStage::Paused("214.000".to_string()))
+        );
+        assert_eq!(stage("[dod-studio] WATCH_PAUSEDX 1"), None);
         assert_eq!(stage("[dod-studio] AUDIO_SYNC - Tick 800"), None);
         assert_eq!(stage("[dod-studio] CUSTOM_CMD1_BEFORE - Tick 801"), None);
         assert_eq!(
@@ -385,6 +549,8 @@ mod tests {
         let mut progress = WatchProgress::default();
         assert_eq!(progress.advance(None), None);
         assert_eq!(progress.advance(Some(WatchStage::AtPreRoll)), None);
+        // An earlier watch's pause still on the pipe ends nothing either.
+        assert_eq!(progress.advance(Some(WatchStage::Paused("9".into()))), None);
         assert_eq!(
             progress.advance(Some(WatchStage::Seeking)),
             Some(WatchStage::Seeking)
@@ -393,6 +559,10 @@ mod tests {
         assert_eq!(
             progress.advance(Some(WatchStage::AtPreRoll)),
             Some(WatchStage::AtPreRoll)
+        );
+        assert_eq!(
+            progress.advance(Some(WatchStage::Paused("214.000".into()))),
+            Some(WatchStage::Paused("214.000".into()))
         );
         assert_eq!(
             WatchProgress::default().advance(Some(WatchStage::Problem("x".into()))),

@@ -80,10 +80,34 @@ pub fn brought_forward(outcome: native::sys::bring_forward::Outcome) -> String {
 /// The watch reached the clip's pre-roll.
 pub fn at_pre_roll(took: std::time::Duration) -> String {
     format!(
-        "[watch] the clip's pre-roll plays {:.1} s after the click; the demo keeps playing after the clip",
+        "[watch] the clip's pre-roll plays {:.1} s after the click; the demo pauses at the clip's end",
         took.as_secs_f64()
     )
 }
+
+/// The demo paused at the clip's end, `at` on the demo player's clock as the
+/// batch file wrote it.
+pub fn paused(at: &str, took: std::time::Duration) -> String {
+    format!(
+        "[watch] the clip ended and the demo paused at {at} s on the demo's clock, {:.1} s after the click",
+        took.as_secs_f64()
+    )
+}
+
+/// The follow ended after the pre-roll without seeing the pause: `why` says
+/// how (another watch, a capture or a review took the game; the game closed;
+/// no pause in the time given).
+pub fn no_pause_seen(why: impl Display, took: std::time::Duration) -> String {
+    format!(
+        "[watch] stopped following the clip before its end, {:.1} s after the click: {why}",
+        took.as_secs_f64()
+    )
+}
+
+/// [`no_pause_seen`]'s reasons.
+pub const NO_PAUSE_TAKEN: &str = "another watch, a capture or a review took the game";
+pub const NO_PAUSE_GAME_CLOSED: &str = "the game closed";
+pub const NO_PAUSE_TIMED_OUT: &str = "no pause seen in 10 minutes";
 
 /// The demo loaded and the seek to the clip began.
 pub fn seeking(took: std::time::Duration) -> String {

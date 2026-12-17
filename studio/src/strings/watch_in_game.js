@@ -11,7 +11,7 @@ export const WATCH_IN_GAME_STRINGS = {
     TEST_BUTTON: '●',
     /** The Watch button's hint; `recordingOnly` names the commands that show only in a recording. */
     watchTitle: (recordingOnly, obsMode) => [
-      'Watch in Game: plays this highlight in the game, in front with its sound, from its pre-roll, with your Initial and Scheduled Commands, without capturing it. At the clip\'s end the demo keeps playing.',
+      'Watch in Game: plays this highlight in the game, in front with its sound, from its pre-roll, with your Initial and Scheduled Commands, without capturing it. At the clip\'s end the demo pauses: the play button on the demo bar, or dem_pause 0 in the console, plays on.',
       'Runs in the open game when Studio started it; otherwise starts one.',
       recordingOnly.length > 0
         ? `These show only in a recording, not on screen: ${recordingOnly.join(', ')}. Use Test Capture to see them.`
@@ -35,7 +35,7 @@ export const WATCH_IN_GAME_STRINGS = {
     STEP_SENDING: 'Watch in Game: sending the highlight to the open game…',
     STEP_LOADING: 'Watch in Game: the game is loading the demo…',
     STEP_SEEKING: 'Watch in Game: seeking to the clip…',
-    atPreRoll: (seconds) => `Watch in Game: the clip plays in the game (${seconds.toFixed(1)} s). The demo keeps playing after it.`,
+    atPreRoll: (seconds) => `Watch in Game: the clip plays in the game (${seconds.toFixed(1)} s). The demo pauses at the clip\'s end.`,
     problem: (why) => `Watch in Game: the game did not play the highlight: ${why}`,
     failed: (why) => `Watch in Game did not start: ${why}`,
     GAVE_UP: 'Watch in Game: no word from the game that the clip plays. Look at the game, or try again.',
