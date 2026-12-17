@@ -132,12 +132,14 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const captured = (batch?.blocks || []).filter((b) => b.captured).length;
   // Direct-to-video takes whose FFmpeg never started (#2082).
   const noVideo = (batch?.blocks || []).filter((b) => b.no_video && !b.captured).length;
-  return { captured, total, marked, markedRendered, noVideo, changed: changed || marked > 0 };
+  // OBS takes salvaged after OBS's stop failed (#2066).
+  const obsSalvaged = (batch?.blocks || []).filter((b) => b.obs_salvaged && !b.captured).length;
+  return { captured, total, marked, markedRendered, noVideo, obsSalvaged, changed: changed || marked > 0 };
 }
 
 /** A take with no video is a set-up fault to fix (#2082): an error. */
 function toastKind(result) {
-  if (result.noVideo > 0) return 'error';
+  if (result.noVideo > 0 || result.obsSalvaged > 0) return 'error';
   return result.captured < result.total ? 'info' : 'success';
 }
 
@@ -145,7 +147,8 @@ function toastKind(result) {
 function caughtUpText(result) {
   const S = STRINGS.BATCH_CATCH_UP;
   return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
-    + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '');
+    + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
+    + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '');
 }
 
 const defaultIo = {

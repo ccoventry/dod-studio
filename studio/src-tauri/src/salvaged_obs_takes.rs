@@ -2,13 +2,16 @@
 //! `StopRecord` fails at a clip's end (its recording had already ended, or
 //! the connection dropped), the session folds whatever OBS wrote into the
 //! take (`obs::session`) and notes it in the take's state file
-//! (`obs::take_state`, `salvaged`). That file plays, but it ends where OBS's
-//! recording did, not at the clip's end. The take check (`capture_manager`'s
-//! `verify_capture_takes_settling`, for a watched batch and a caught-up one
-//! alike) marks such a take here: not captured, not renderable, left on disk
-//! and named by why.
+//! (`obs::take_state`, `salvaged`). That file plays, but it may end where
+//! OBS's recording did, not at the clip's end. Such a take is marked here:
+//! not captured, not renderable, left on disk and named by why. The take
+//! check (`capture_manager`'s `verify_capture_takes_settling`, for a watched
+//! batch and a caught-up one alike) reads the state file; a watched batch
+//! also heard of the salvage from the session (`EngineEvent::ObsSalvaged`,
+//! `clip_verdicts::apply`), since the fault that failed the stop (a full or
+//! vanished capture drive) can fail the state file's write too.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use native::log_markdown;
 
@@ -31,14 +34,34 @@ pub(crate) fn mark_salvaged_obs_takes(manifest: &CaptureManifest, verified: &mut
         if !state.salvaged || state.started_late_ms.is_some() {
             continue;
         }
-        v.obs_salvaged = true;
-        v.captured = false;
-        v.renderable = false;
-        log_markdown(&crate::messages::capture::take_verify_obs_salvaged(
-            &v.take_key,
-            &v.take_folder,
-        ));
+        mark(v);
     }
+}
+
+/// Marks each captured, unrendered take whose folder is in `folders` (the
+/// salvages the batch heard of) as salvaged, unless OBS also started it late
+/// (`mark_started_late` runs first and names that) or the batch's end cut it
+/// (already not captured). One already marked from its state file is no
+/// longer captured, so it is marked once.
+pub(crate) fn mark_reported_salvaged(verified: &mut [VerifiedBlock], folders: &[PathBuf]) {
+    for v in verified.iter_mut() {
+        if !v.captured || v.rendered || v.started_late_ms.is_some() {
+            continue;
+        }
+        if folders.iter().any(|f| Path::new(&v.take_folder) == f) {
+            mark(v);
+        }
+    }
+}
+
+fn mark(v: &mut VerifiedBlock) {
+    v.obs_salvaged = true;
+    v.captured = false;
+    v.renderable = false;
+    log_markdown(&crate::messages::capture::take_verify_obs_salvaged(
+        &v.take_key,
+        &v.take_folder,
+    ));
 }
 
 #[cfg(test)]
@@ -47,7 +70,6 @@ mod tests {
     use crate::capture_manager::{CutBy, Records, mark_cut_short, verify_capture_takes_settling};
     use crate::test_support::Scratch;
     use native::obs::take_state::{self, ObsTakeState};
-    use std::path::PathBuf;
 
     fn manifest(mode: &str, folders: &[PathBuf]) -> CaptureManifest {
         CaptureManifest {
@@ -161,5 +183,34 @@ mod tests {
             &mut |_| {},
         );
         assert!(!verified[0].obs_salvaged);
+    }
+
+    /// Review of #2109: a salvage the batch heard of marks the take though
+    /// no state file says so (its write failed with the drive), once; a take
+    /// OBS also started late, or one the end cut, keeps that reason.
+    #[test]
+    fn a_reported_salvage_marks_the_take_without_its_state_file() {
+        let scratch = Scratch::new("salvaged_obs_take_reported");
+        let blocks: Vec<PathBuf> = (0..3)
+            .map(|i| scratch.path().join(format!("b{i}")))
+            .collect();
+        for block in &blocks {
+            obs_take(block, None);
+        }
+        let manifest = manifest("obs", &blocks);
+        let mut verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+        assert!(
+            verified.iter().all(|v| v.captured),
+            "nothing on disk says so"
+        );
+        verified[1].started_late_ms = Some(300);
+        verified[1].captured = false;
+        verified[2].cut_short = true;
+        verified[2].captured = false;
+        mark_reported_salvaged(&mut verified, &blocks);
+        mark_reported_salvaged(&mut verified, &blocks);
+        assert!(verified[0].obs_salvaged && !verified[0].captured && !verified[0].renderable);
+        assert!(!verified[1].obs_salvaged, "the late start names it");
+        assert!(!verified[2].obs_salvaged, "the end names it");
     }
 }

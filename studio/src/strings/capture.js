@@ -75,7 +75,7 @@ export const CAPTURE_STRINGS = {
       // OBS started recording after the clip's first frame (#1109).
       if (startedLate > 0) parts.push(`${startedLate} OBS started recording late (missing the clip's opening, not captured)`);
       // OBS's stop failed and the take was salvaged (#2066).
-      if (obsSalvaged > 0) parts.push(`${obsSalvaged} OBS's recording ended before the clip did (partial take, not captured)`);
+      if (obsSalvaged > 0) parts.push(`${obsSalvaged} where OBS's stop failed at the clip's end (may be cut off, not captured)`);
       // The game recorded no start, no stop or no frames (#1401).
       if (failed > 0) parts.push(`${failed} failed in the game (not captured)`);
       // A direct-to-video take whose FFmpeg never started (#2082).
@@ -130,6 +130,8 @@ export const CAPTURE_STRINGS = {
       + (rendered > 0 ? ` ${rendered} highlight(s) marked Rendered: their clips were finished before it closed.` : ''),
     // Its direct-to-video clips with no video (#2082), not marked Captured.
     noVideo: (n) => ` ${n} recorded no video: HLAE's FFmpeg never started, check the FFmpeg path in HLAE's ffmpeg.ini (the HLAE FFmpeg row on Configuration's Paths tab).`,
+    // Its OBS takes salvaged after OBS's stop failed (#2066), not marked Captured.
+    obsSalvaged: (n) => ` ${n} not marked Captured: OBS's stop failed at the clip's end, so the take may be cut off.`,
     NOTHING_TO_MARK: 'Nothing was marked: none of its highlights are in the open queue, or they are already marked.',
     nothingToMarkIn: (name) => `Nothing was marked: none of its highlights are in the project ${name}, or they are already marked.`,
     NOTHING_CAPTURED_LOG: 'Batch catch-up: no clip of the batch was captured, so nothing was marked.',
@@ -207,7 +209,7 @@ export const CAPTURE_STRINGS = {
       failed: 'Failed in the game: nothing usable recorded (not captured)',
       late: 'OBS started late (missing the opening, not captured)',
       // An OBS take salvaged after OBS's stop failed (#2066).
-      obs_salvaged: "Cut off: OBS's recording ended before the clip did (partial take, not captured)",
+      obs_salvaged: "OBS's stop failed at the clip's end: may be cut off (partial take, not captured)",
       // A direct-to-video take with sound and no video (#2082).
       no_video: "No video: HLAE's FFmpeg never started, check HLAE's ffmpeg.ini path (not captured)",
     },

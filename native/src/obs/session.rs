@@ -131,6 +131,9 @@ pub struct ObsSession {
     frame_stats_baseline: Option<(i64, i64)>,
     pub recorded: Vec<RecordedBlock>,
     pub skipped: Vec<String>,
+    /// Take folders whose stop failed and that were salvaged (#2066), not
+    /// yet handed over by `take_salvaged`.
+    salvaged: Vec<PathBuf>,
 }
 
 impl ObsSession {
@@ -216,6 +219,7 @@ impl ObsSession {
                 frame_stats_baseline: None,
                 recorded: Vec::new(),
                 skipped: Vec::new(),
+                salvaged: Vec::new(),
             },
             preflight,
         ))
@@ -230,6 +234,14 @@ impl ObsSession {
     /// exists to clean up on the next start.
     pub fn stop_handle(&self) -> Arc<Mutex<Option<ObsClient>>> {
         Arc::clone(&self.client)
+    }
+
+    /// The take folders whose stop failed since the last call, each salvaged
+    /// as a partial take (#2066). Asked after every `on_marker` and after
+    /// `finish`, so the batch hears of a clip's salvage before the clip's
+    /// `STOP_RECORD` reaches anything else.
+    pub fn take_salvaged(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.salvaged)
     }
 
     /// Feeds one console-log marker in.
@@ -369,14 +381,18 @@ impl ObsSession {
             return;
         };
         self.obs_started = None;
-        // Studio has seen this recording end, however the stop below goes:
-        // only a late start is left to say.
+        // Written once the stop below has answered, not before: until then
+        // the state on disk still says `recording`, so a Studio that closes
+        // while a failing stop waits out its timeout leaves a take the
+        // catch-up names partial ("still recording when DoD Studio closed"),
+        // never one that reads whole (#2066). A close during a stop that
+        // would have succeeded is named partial too: a recapture, never a
+        // cut-off clip counted whole.
         let stopped = ObsTakeState {
             recording: false,
             started_late_ms: self.active_late_ms.take(),
             salvaged: false,
         };
-        take_state::save(&take_folder_of(&dest), stopped);
         let seconds = self
             .active_since
             .take()
@@ -384,13 +400,21 @@ impl ObsSession {
             .unwrap_or(0.0);
 
         let path = match self.try_stop() {
-            Ok(p) => p,
+            Ok(p) => {
+                // Studio has seen this recording end: only a late start is
+                // left to say.
+                take_state::save(&take_folder_of(&dest), stopped);
+                p
+            }
             Err(e) => {
                 // Whatever is on disk ends where OBS's recording did, not at
-                // the clip's end: a partial take, which the take check and
-                // Render While Capturing read from here (#2066). Said before
-                // the salvage, so a file the fold leaves under OBS's own
-                // name counts as partial too.
+                // the clip's end: a partial take (#2066). Said before the
+                // salvage, so a file the fold leaves under OBS's own name
+                // counts as partial too; in memory for the batch watching
+                // (`take_salvaged`), since the fault that failed the stop
+                // (a full or vanished capture drive) can fail this write
+                // too, and in the take's state file for a catch-up.
+                self.salvaged.push(take_folder_of(&dest));
                 take_state::save(
                     &take_folder_of(&dest),
                     ObsTakeState {
@@ -543,6 +567,7 @@ impl ObsSession {
             frame_stats_baseline: None,
             recorded: Vec::new(),
             skipped: Vec::new(),
+            salvaged: Vec::new(),
         }
     }
 
@@ -782,6 +807,7 @@ mod tests {
             frame_stats_baseline: None,
             recorded: Vec::new(),
             skipped: Vec::new(),
+            salvaged: Vec::new(),
         }
     }
 
@@ -931,6 +957,8 @@ mod tests {
         let mut session = session_recording(&dest, std::time::Instant::now());
         session.active_late_ms = Some(80);
         session.finish();
+        assert_eq!(session.take_salvaged(), vec![block.clone()]);
+        assert!(session.take_salvaged().is_empty(), "handed over once");
         assert_eq!(session.recorded.len(), 1);
         assert!(session.recorded[0].salvaged);
         assert!(dest.join("video.mp4").is_file());
@@ -951,6 +979,75 @@ mod tests {
         session.finish();
         assert!(session.recorded.is_empty());
         assert!(take_state::is_salvaged(&empty));
+        assert_eq!(session.take_salvaged(), vec![empty.clone()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review of #2109: the fault that fails the stop (a full or vanished
+    /// capture drive) can fail the state file's write too. The batch still
+    /// hears of the salvage, in memory.
+    #[test]
+    fn a_salvage_whose_state_file_cannot_be_written_is_still_reported() {
+        let root = scratch("salvaged_unwritable");
+        let block = root.join("chain_01_b0");
+        let dest = block.join(TAKE_FOLDER).join(STREAM_FOLDER);
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
+        // A folder where the state file goes: every write of it fails.
+        std::fs::create_dir_all(block.join(take_state::FILE)).unwrap();
+        let mut session = session_recording(&dest, std::time::Instant::now());
+        session.finish();
+        assert!(!take_state::is_salvaged(&block), "nothing on disk says so");
+        assert_eq!(session.take_salvaged(), vec![block.clone()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review of #2109: the state on disk says `recording` until the stop
+    /// has answered, so a Studio that closes while a failing stop waits
+    /// leaves a take the catch-up names partial, never one that reads whole.
+    #[test]
+    fn the_state_says_recording_until_the_stop_answers() {
+        use super::super::fake_obs::{Reply, serve};
+        let root = scratch("state_during_stop");
+        let block = root.join("chain_01_b0");
+        let dest = block.join(TAKE_FOLDER).join(STREAM_FOLDER);
+        std::fs::create_dir_all(&dest).unwrap();
+        take_state::save(
+            &block,
+            ObsTakeState {
+                recording: true,
+                started_late_ms: None,
+                salvaged: false,
+            },
+        );
+        let seen = Arc::new(Mutex::new(None));
+        let seen_by_obs = Arc::clone(&seen);
+        let block_for_obs = block.clone();
+        let obs = serve(move |kind, _| {
+            if kind == "StopRecord" {
+                *seen_by_obs.lock().unwrap() = take_state::read(&block_for_obs);
+                return Reply::err("output not running");
+            }
+            Reply::ok(serde_json::json!({}))
+        });
+        let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+        let mut session = session_recording(&dest, std::time::Instant::now());
+        session.client = Arc::new(Mutex::new(Some(client)));
+        session.finish();
+        assert_eq!(
+            seen.lock().unwrap().map(|s| s.recording),
+            Some(true),
+            "while the stop waits"
+        );
+        assert_eq!(
+            take_state::read(&block),
+            Some(ObsTakeState {
+                recording: false,
+                started_late_ms: None,
+                salvaged: true,
+            }),
+            "once it failed"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

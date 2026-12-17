@@ -56,7 +56,7 @@ pub fn take_verify_no_video(take_key: &str, folder: &str) -> String {
 /// An OBS take salvaged after OBS's stop failed at the clip's end (#2066).
 pub fn take_verify_obs_salvaged(take_key: &str, folder: &str) -> String {
     format!(
-        "[take-verify] {take_key}: OBS's recording ended before the clip did (its stop failed, so the take was salvaged from what OBS had written), so the take is cut off: not counted as captured. Its partial take is left at {folder}."
+        "[take-verify] {take_key}: OBS's stop failed at the clip's end, so the take was salvaged from what OBS had written and may be cut off: not counted as captured. Its partial take is left at {folder}."
     )
 }
 
@@ -404,7 +404,7 @@ pub fn room_clip_started_late(clip: usize, folder: impl Display) -> String {
 /// The clip's OBS take was salvaged after OBS's stop failed (#2066).
 pub fn room_clip_obs_salvaged(clip: usize, folder: impl Display) -> String {
     format!(
-        "[render-while-capturing] Clip {clip} at {folder}: OBS's recording ended before the clip did (its stop failed); not rendering a cut-off take"
+        "[render-while-capturing] Clip {clip} at {folder}: OBS's stop failed at the clip's end; not rendering a take that may be cut off"
     )
 }
 

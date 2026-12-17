@@ -84,6 +84,10 @@ pub enum EngineEvent {
     /// OBS mode: OBS started recording a clip after the clip's first frame
     /// (#1109), so its take is missing the opening and isn't captured.
     ObsStartedLate(crate::obs::LateStart),
+    /// OBS mode: OBS's stop failed at a clip's end and its take, at this
+    /// folder, was salvaged (#2066): cut off where OBS's recording ended, so
+    /// it isn't captured. Sent before the clip's `ClipRecorded`.
+    ObsSalvaged(std::path::PathBuf),
     /// hl.exe went away by itself mid-batch: closed (quit, ALT+F4, End
     /// Process) or crashed. Sent just before the `Error` that ends the batch,
     /// so the clip it cut short says the game closed.

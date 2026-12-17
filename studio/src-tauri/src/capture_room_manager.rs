@@ -140,6 +140,9 @@ struct State {
     partial: Vec<(usize, u64)>,
     /// Take folders OBS started recording late (#1109): partial takes too.
     started_late: Vec<PathBuf>,
+    /// Take folders whose OBS stop failed and that were salvaged (#2066):
+    /// partial takes too.
+    salvaged: Vec<PathBuf>,
     /// The block recording now, if any.
     recording: Option<usize>,
     /// The block a running watcher waits to have room for; `None`: no
@@ -707,16 +710,22 @@ impl CaptureRoom {
             let short = settled.and_then(|_| {
                 native::hlcr::take_length::short_take(&block.folder, room.capture_fps)
             });
-            let started_late = room.lock().started_late.contains(&block.folder);
-            // OBS's stop failed and the take was salvaged (#2066): the session
-            // noted it beside the take before this clip's STOP_RECORD came.
-            let salvaged = native::obs::take_state::is_salvaged(&block.folder);
-            room.lock().take_settled(
-                index,
-                block.planned_bytes,
-                settled,
-                short.is_some() || started_late || salvaged,
+            let (started_late, salvaged) = {
+                let state = room.lock();
+                (
+                    state.started_late.contains(&block.folder),
+                    state.salvaged.contains(&block.folder),
+                )
+            };
+            let held = crate::capture_room_partial::held_back(
+                &room.capture_mode,
+                started_late,
+                salvaged,
+                &block.folder,
+                short,
             );
+            room.lock()
+                .take_settled(index, block.planned_bytes, settled, held.is_some());
             let Some(bytes) = settled else {
                 // Nothing there, still changing, or the batch was cancelled:
                 // the finish step after the batch sees it, as without this
@@ -728,27 +737,8 @@ impl CaptureRoom {
                 ));
                 return;
             };
-            if started_late {
-                log_markdown(&crate::messages::capture::room_clip_started_late(
-                    index + 1,
-                    block.folder.display(),
-                ));
-                return;
-            }
-            if salvaged {
-                log_markdown(&crate::messages::capture::room_clip_obs_salvaged(
-                    index + 1,
-                    block.folder.display(),
-                ));
-                return;
-            }
-            if let Some(short) = short {
-                log_markdown(&crate::messages::capture::room_clip_stopped_early(
-                    index + 1,
-                    block.folder.display(),
-                    short.video_secs,
-                    short.audio_secs,
-                ));
+            if let Some(held) = held {
+                log_markdown(&held.log_line(index + 1, &block.folder));
                 return;
             }
             log_markdown(&crate::messages::capture::room_clip_recorded(
@@ -775,6 +765,13 @@ impl CaptureRoom {
     /// Comes at the clip's `START_RECORD`, before its take settles.
     pub(crate) fn clip_started_late(&self, folder: &Path) {
         self.lock().started_late.push(folder.to_path_buf());
+    }
+
+    /// OBS's stop failed at the end of the clip at `folder` and its take was
+    /// salvaged (#2066): partial, so it is never rendered from here. Comes
+    /// before the clip's `STOP_RECORD` reaches the room.
+    pub(crate) fn clip_salvaged(&self, folder: &Path) {
+        self.lock().salvaged.push(folder.to_path_buf());
     }
 
     /// The game held (`BATCH_HELD`) or went on (`BATCH_GOING`). The hook

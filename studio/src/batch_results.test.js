@@ -88,7 +88,7 @@ describe('resultsOf', () => {
     }, dispatch());
     expect(rows.map((r) => r.status)).toEqual(['ok', 'obs_salvaged']);
     expect(totals.captured).toBe(1);
-    expect(STRINGS.BATCH_RESULTS.STATUS.obs_salvaged).toContain('partial take');
+    expect(STRINGS.BATCH_RESULTS.STATUS.obs_salvaged).toContain("OBS's stop failed at the clip's end");
   });
 });
 

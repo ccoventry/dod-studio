@@ -79,7 +79,7 @@ describe('takesShortfallToast (#1434)', () => {
     const p = payload([...taken(1), { captured: false, obs_salvaged: true }], null);
     expect(takeShortfall(p, 1, 2)).toMatchObject({ obsSalvaged: 1, missing: 0 });
     expect(takesShortfallToast(p, 1, 2)).toEqual({
-      text: "1/2 takes found on disk — 1 OBS's recording ended before the clip did (partial take, not captured).",
+      text: "1/2 takes found on disk — 1 where OBS's stop failed at the clip's end (may be cut off, not captured).",
       type: 'error',
     });
   });

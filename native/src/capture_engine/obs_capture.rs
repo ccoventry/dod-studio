@@ -102,6 +102,9 @@ pub(super) fn finish(
         }
     }
     session.finish();
+    for folder in session.take_salvaged() {
+        let _ = tx.send(EngineEvent::ObsSalvaged(folder));
+    }
     // Before the batch reports it ended, so the last clip's
     // totals reach the Last Batch panel.
     if let Some(poller) = drop_poller {

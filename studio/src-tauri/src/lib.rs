@@ -14,6 +14,7 @@ mod capture_guards;
 mod capture_history_manager;
 mod capture_manager;
 mod capture_room_manager;
+mod capture_room_partial;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;

@@ -517,6 +517,11 @@ impl<'a> BatchWatch<'a> {
                 if let Some(late) = session.on_marker(&marker) {
                     let _ = self.io.tx.send(EngineEvent::ObsStartedLate(late));
                 }
+                // Before the marker's own event below, so Render While
+                // Capturing knows of the salvage when the take settles.
+                for folder in session.take_salvaged() {
+                    let _ = self.io.tx.send(EngineEvent::ObsSalvaged(folder));
+                }
                 self.go_ahead.on_marker(&marker);
             }
             self.complete.on_marker(&marker, self.io.obs_mode);
