@@ -1,5 +1,6 @@
 //! Who is in a demo, read fast (#2061): the type, the map, the length, the
-//! recorder and every player, without parsing the demo.
+//! recorder and every player, without parsing the demo, and which recording
+//! it is (`super::recording`, #2075).
 //!
 //! A full analysis takes seconds per demo; a search across a few thousand
 //! demos needs a read that costs little more than reading the file once. The
@@ -94,6 +95,14 @@ pub struct Roster {
     /// which is read again when a copy is on this PC.
     #[serde(default)]
     pub maps_read: bool,
+    /// Which recording this is, the same for its trims and cuts
+    /// ([`super::recording`], #2075); `None` when the start could not be read.
+    #[serde(default)]
+    pub recording: Option<String>,
+    /// Whether `recording` was looked for: false in a roster a version 1 or
+    /// 2 cache saved, whose demo is read again for it, from its start only.
+    #[serde(default)]
+    pub recording_read: bool,
     /// The playback length from the directory; `None` when the demo has no
     /// directory (never finished recording) or it gives no time.
     pub length_secs: Option<f32>,
@@ -177,9 +186,14 @@ fn scan<R: Read + Seek>(
             break;
         }
     }
+    // A read error leaves the key unread, so the next search tries its
+    // start again; a start with no key is read for good.
+    let recording = super::recording::recording_key(reader);
     Ok(Roster {
         map: header_map(&header),
         length_secs: read_length(reader, &header),
+        recording_read: recording.is_ok(),
+        recording: recording.ok().flatten(),
         ..seen.into_roster()
     })
 }
@@ -323,6 +337,8 @@ impl Seen {
             map: String::new(),
             maps: self.maps,
             maps_read: true,
+            recording: None,
+            recording_read: false,
             length_secs: None,
             hltv_name: if hltv { self.hltv_name } else { None },
             players: self
@@ -344,15 +360,34 @@ impl Seen {
 /// big POV demo (game folder ",", slot 0) read as a server info whose slot
 /// held the HLTV proxy, and the demo read as HLTV (`solifotw-monday1.dem`).
 fn signon_info(bytes: &[u8]) -> Option<(u8, String)> {
+    let (slot, map, _) = signon_fields(bytes)?;
+    Some((slot, map))
+}
+
+/// How many bytes the `svc_serverinfo` at the start of `bytes` takes through
+/// its map's file name, when [`signon_info`] reads one there: the part
+/// [`super::recording`] keys a recording by.
+pub(super) fn server_info_len(bytes: &[u8]) -> Option<usize> {
+    signon_fields(bytes).map(|(_, _, len)| len)
+}
+
+/// [`signon_info`]'s slot and map, and the length through the map string's NUL.
+fn signon_fields(bytes: &[u8]) -> Option<(u8, String, usize)> {
     let info = dod::server_info::read_server_info(bytes)?;
     let strings = bytes.get(GAME_DIR_AT..)?;
     let strings = &strings[..strings.len().min(SIGNON_STRINGS)];
     let mut fields = strings.splitn(4, |&b| b == 0);
-    let (_game_dir, _host, map) = (fields.next()?, fields.next()?, fields.next()?);
+    let (game_dir, host, map) = (fields.next()?, fields.next()?, fields.next()?);
     // The rest after the map string must exist, or the map was cut short.
     fields.next()?;
-    (map.len() <= MAX_MAP_FILE && map.starts_with(b"maps/") && map.ends_with(b".bsp"))
-        .then(|| (info.player_index, map_stem(&String::from_utf8_lossy(map))))
+    let len = GAME_DIR_AT + game_dir.len() + host.len() + map.len() + 3;
+    (map.len() <= MAX_MAP_FILE && map.starts_with(b"maps/") && map.ends_with(b".bsp")).then(|| {
+        (
+            info.player_index,
+            map_stem(&String::from_utf8_lossy(map)),
+            len,
+        )
+    })
 }
 
 /// A 17-digit SteamID64, as `analysis::player::steam_id_of` takes one. The

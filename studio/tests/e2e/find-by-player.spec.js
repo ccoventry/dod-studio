@@ -349,3 +349,57 @@ test('a demo whose Split Maps pieces are in the project says so; with only some 
   await expect(page.locator('#master-demo-table-body')).toContainText('some.dem');
   await expect(page.locator('#toast-container')).not.toContainText(/wasn't added|weren't added/);
 });
+
+test('trims and cuts of one recording are one row with their other lengths; one held only at another length stays tickable (#2075)', async ({ page }) => {
+  await page.evaluate(() => {
+    let scans = 0;
+    window.__mockInvokeHandlers.scan_directory = () => {
+      scans += 1;
+      const trim = {
+        name: 'armory_5s.dem', path: 'D:\\project\\armory_5s.dem', file_key: '2-aaa', map_name: 'dod_armory_b6', signon_maps: ['dod_armory_b6'],
+        is_pov: false, recorder_id: null, recorder_name: null, local_player_index: 0, tickrate: 100, streaks: [],
+      };
+      return { demos: scans === 1 ? [trim] : [], unchanged: 0, copies: [], cancelled: false };
+    };
+    const hltv = (path, key, lengthSecs, otherLengths) => ({
+      path, copies: [], key, kind: 'inHltv', demoType: 'HLTV', map: 'dod_armory_b6', maps: ['dod_armory_b6'],
+      lengthSecs, recorderName: null, hltvName: 'Philly LAN Server 1 - HLTV', playerName: 'dicE m00cat', otherLengths,
+    });
+    window.__mockInvokeHandlers.find_demos_by_player = () => ({
+      matches: [
+        hltv('E:\\hltv\\armory_whole.dem', '900-aaa', 2629.1, [
+          { path: 'E:\\hltv\\armory_half.dem', copies: [], key: '300-aaa', lengthSecs: 1340 },
+          { path: 'E:\\hltv\\armory_5s.dem', copies: [], key: '2-aaa', lengthSecs: 5 },
+        ]),
+        hltv('E:\\hltv\\other_match.dem', '800-bbb', 1421, [
+          { path: 'E:\\hltv\\other_match_cut.dem', copies: [], key: '700-bbb', lengthSecs: null },
+        ]),
+      ],
+      demosFound: 5, copiesSkipped: 0, fromCache: 0, readNow: 5, inCloud: 0, unreadable: 0, unreadableExamples: [], cancelled: false, elapsedMs: 10,
+    });
+  });
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await expect(page.locator('#master-demo-table-body')).toContainText('armory_5s');
+
+  await page.locator('#find-by-player-btn').click();
+  await page.locator('#find-by-player-query').fill('m00cat');
+  await page.locator('#find-by-player-search-btn').click();
+
+  const rows = page.locator('#find-by-player-body tr');
+  await expect(rows).toHaveCount(2);
+  const row = (name) => page.locator('#find-by-player-body tr', { hasText: name });
+  const file = row('armory_whole.dem').locator('td').nth(5);
+  await expect(file).toHaveText('armory_whole.dem (+2 other lengths)');
+  await expect(file).toHaveAttribute('title', /Same recording at other lengths:\n22:20 +E:\\hltv\\armory_half\.dem\n0:05 +E:\\hltv\\armory_5s\.dem/);
+  await expect(row('armory_whole.dem').locator('td').nth(6)).toHaveText('Other length in project');
+  await expect(row('armory_whole.dem').locator('input')).toBeEnabled();
+  await expect(row('armory_whole.dem').locator('input')).not.toBeChecked();
+  await expect(row('other_match.dem').locator('td').nth(5)).toHaveText('other_match.dem (+1 other length)');
+  await expect(row('other_match.dem').locator('td').nth(5)).toHaveAttribute('title', /\? +E:\\hltv\\other_match_cut\.dem/);
+  await expect(row('other_match.dem').locator('input')).toBeChecked();
+  await expect(page.locator('#find-by-player-status')).toContainText('3 other lengths of a listed recording shown in its row');
+  // Select all not in project leaves the one held at another length for the player.
+  await page.locator('#find-by-player-select-new-btn').click();
+  await expect(row('armory_whole.dem').locator('input')).not.toBeChecked();
+  await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 1 demo to Project');
+});

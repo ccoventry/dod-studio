@@ -389,3 +389,46 @@ fn the_rosters_maps_match_the_analysis_in_a_demo_library() {
     );
     assert!(multi > 0, "no multi-map demo in {}", dir.display());
 }
+
+/// The fixture, whose reads fail with an I/O error (not the file's end)
+/// from the recording key walk's seek back to the frames until the next
+/// seek elsewhere: a drive gone mid-read.
+struct KeyWalkFails {
+    inner: Cursor<Vec<u8>>,
+    failing: bool,
+}
+
+impl Read for KeyWalkFails {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.failing {
+            return Err(std::io::Error::other("the drive went away"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl Seek for KeyWalkFails {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.failing = to == SeekFrom::Start(HEADER_BYTES as u64);
+        self.inner.seek(to)
+    }
+}
+
+#[test]
+fn a_key_walk_that_fails_leaves_the_key_to_be_read_again() {
+    let fixture = crate::test_support::ci_fixture();
+    let mut failing = KeyWalkFails {
+        inner: Cursor::new(fixture.clone()),
+        failing: false,
+    };
+    let roster = scan(&mut failing, CHUNK_BYTES, &AtomicBool::new(false)).unwrap();
+    assert!(!roster.recording_read, "tried again next search");
+    assert_eq!(roster.recording, None);
+    assert!(!roster.players.is_empty(), "the rest of the roster is kept");
+
+    // The file ending before the key's end instead: read, for good, no key.
+    let cut = &fixture[..30_000];
+    let roster = scan(&mut Cursor::new(cut), CHUNK_BYTES, &AtomicBool::new(false)).unwrap();
+    assert!(roster.recording_read);
+    assert_eq!(roster.recording, None);
+}
