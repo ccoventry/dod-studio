@@ -413,6 +413,15 @@ pub(super) fn choose(found: &[Found], uploaded: &[(String, u64)]) -> Option<(usi
     passed.first().map(|&i| (i, Vec::new()))
 }
 
+/// The hook log's line for an atlas [`choose`] passed over: both causes,
+/// each with its cure (#2093's round 3).
+pub(super) fn passed_over_text(passed: &str, taken: &str) -> String {
+    format!(
+        "{passed} has no HD frames this session, using {taken} (built while the game was open: restart the game, \
+         or switch ds_hd_style away and back; its frames deleted: build or freeze it again)"
+    )
+}
+
 /// The shared atlas's path, as the engine is given it.
 pub(super) const SHARED_PATH: &str = "sprites/dodstudio_killfeed.spr";
 
@@ -600,13 +609,18 @@ fn report_to_studio(state: u8) {
     let level = || crate::map_text::level_name().is_some();
     super::layout_report::follow(
         state,
-        LOADED_KEY.load(Ordering::Relaxed),
+        // A load that passes another atlas over is news even when it takes
+        // the same one as before (#2093's round 3).
+        LOADED_KEY.load(Ordering::Relaxed) ^ PASSED_KEY.load(Ordering::Relaxed),
         level,
         || {
             let wait = Wait::from_u8(WAIT.load(Ordering::Relaxed));
             (wait.code(), why_waiting())
         },
-        atlas_name,
+        || {
+            let passed = LAST_PASSED.read().map(|p| p.clone()).unwrap_or_default();
+            (atlas_name(), passed)
+        },
     );
 }
 
@@ -668,6 +682,12 @@ static LOADED_FOR: RwLock<String> = RwLock::new(String::new());
 /// The atlas names [`choose`] passed over this session and said so in the
 /// hook log: said once per name. Read and written at a load only.
 static PASSED_OVER: RwLock<Vec<String>> = RwLock::new(Vec::new());
+/// The atlas the last load passed over (empty: none), for Studio's
+/// `KILLFEED_LAYOUT` line, and its [`crate::hud_sprite_edges::atlas_key`]
+/// (0: none), so a load that passes one over is sent again. Written at a
+/// load, read at a send; both on the engine's thread.
+static LAST_PASSED: RwLock<String> = RwLock::new(String::new());
+static PASSED_KEY: AtomicU32 = AtomicU32::new(0);
 
 /// Whether the even layout draws this frame.
 pub(super) fn ready() -> bool {
@@ -1050,9 +1070,7 @@ fn note_passed_over(passed: &str, taken: &str) {
         new
     });
     if new {
-        report(&format!(
-            "{passed} has no HD frames this session, using {taken}; an atlas built while the game was open shows after a restart"
-        ));
+        report(&passed_over_text(passed, taken));
     }
 }
 
@@ -1103,8 +1121,23 @@ fn pick_and_load() -> Result<Loaded, String> {
         return Err(no_atlas(&style, &names, &dirs));
     };
     let name = only[at].name.clone();
-    for i in passed {
+    for &i in &passed {
         note_passed_over(&only[i].name, &name);
+    }
+    let first_passed = passed
+        .first()
+        .map(|&i| only[i].name.clone())
+        .unwrap_or_default();
+    PASSED_KEY.store(
+        if first_passed.is_empty() {
+            0
+        } else {
+            crate::hud_sprite_edges::atlas_key(&first_passed)
+        },
+        Ordering::Relaxed,
+    );
+    if let Ok(mut p) = LAST_PASSED.write() {
+        *p = first_passed;
     }
     let path = format!("sprites/{name}.spr");
     // Named before the files are read, so a `waiting` report says which

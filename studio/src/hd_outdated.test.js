@@ -21,7 +21,10 @@ describe('outdatedLines', () => {
   it('warns that the even kill feed changes, naming the freeze step (#2086)', () => {
     const [line] = outdatedLines([{ style: 'ultrasharp', step: 'killfeed_icons' }]);
     expect(line).toContain('even kill feed');
-    expect(line).toContain('--to-overrides ultrasharp --from-shared');
+    // Both forms, with the folder the command needs (#2093's round 3).
+    expect(line).toContain('killfeed_icons.py <dod_addon>\\dodstudio_hd\\sprites --to-overrides ultrasharp,');
+    expect(line).toContain('adding --from-shared while ultrasharp has no kill-feed atlas of its own yet');
+    expect(line).toContain('has nothing to keep');
   });
 
   it('joins two steps of one style into one line', () => {

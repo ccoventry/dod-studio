@@ -407,6 +407,17 @@ fn an_atlas_whose_hd_frames_this_session_can_t_see_is_passed_over() {
 }
 
 #[test]
+fn the_passed_over_line_names_both_causes_and_cures() {
+    let text = passed_over_text("dodstudio_killfeed_ultrasharp", "dodstudio_killfeed");
+    assert!(text.starts_with(
+        "dodstudio_killfeed_ultrasharp has no HD frames this session, using dodstudio_killfeed"
+    ));
+    assert!(text.contains("restart the game"));
+    assert!(text.contains("switch ds_hd_style away and back"));
+    assert!(text.contains("frames deleted: build or freeze it again"));
+}
+
+#[test]
 fn a_rule_naming_the_shared_atlas_hides_every_atlas() {
     assert_eq!(SHARED_PATH, format!("sprites/{ATLAS_NAME}.spr"));
     let rules = [SHARED_PATH];
@@ -526,7 +537,7 @@ fn each_reason_reaches_studio_by_its_word() {
         assert_eq!(Wait::from_u8(state - WAITING), wait);
         assert_eq!(wait.code(), code);
         assert!(
-            label(state, wait.code(), "ultrasharp", "why", "")
+            label(state, wait.code(), "ultrasharp", "why", "", "")
                 .starts_with(&format!("KILLFEED_LAYOUT\twaiting\treason={code}\t"))
         );
     }

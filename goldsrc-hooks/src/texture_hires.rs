@@ -2657,6 +2657,13 @@ unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const Atomi
         GLT_SPRITE | GLT_HUDSPRITE => sprite_frame_name(&identifier),
         _ => identifier.to_string(),
     };
+    // A kill-feed atlas claims its slot whether its frame has an HD file or
+    // not, so the even layout tells "no HD files" from "too many atlases".
+    if texture_type == GLT_HUDSPRITE
+        && let Some((sprite, _)) = crate::hud_sprite_edges::atlas_frame_of(&name)
+    {
+        crate::hud_sprite_edges::note_atlas(sprite);
+    }
     let log = LOG_TEXTURE_LOADS.load(Ordering::Relaxed);
     let skip = |miss: Miss, why: &str| {
         if log {

@@ -86,7 +86,7 @@ usage: python killfeed_icons.py <sprites out_dir> [--only d_kar,d_mp40]
        python killfeed_icons.py <sprites out_dir> --even [--sheets DIR]
                                 [--sprite-dir DIR] [--force]
        python killfeed_icons.py <addon>/dodstudio_hd/sprites --to-overrides STYLE
-                                [--from-shared] [--sprite-dir DIR]
+                                [--from-shared] [--replace] [--sprite-dir DIR]
   out_dir   dodstudio_hd/sprites/<style>, where sprites_hd.py put the sheets
   --only    just these icons
   --review  also write comparison sheets (stock | #733 upscale | new, at
@@ -107,6 +107,8 @@ usage: python killfeed_icons.py <sprites out_dir> [--only d_kar,d_mp40]
             (dodstudio_killfeed.spr) with STYLE's frames for it instead, the
             kill feed an install built before #2086 draws today; do it
             before rebuilding that style
+  --replace  with --to-overrides: replace an overrides atlas already
+            frozen from other files (refused without it)
 env: HD_STYLE (default ultrasharp), HD_GAME, HD_GAME_FOLDER, REALESRGAN
 Reads the game's models and sprites; writes only in dodstudio_hd, and with
 --even the atlas's sprite and table in the addon folder's sprites.
@@ -2157,7 +2159,12 @@ def own_frames(folder, sprite):
     return sorted(n for n in os.listdir(folder) if pattern.fullmatch(n))
 
 
-def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, log=print):
+def same_files(pairs):
+    """Whether every (a, b) path pair holds the same bytes, both there."""
+    return all(os.path.isfile(a) and os.path.isfile(b) and file_sha(a) == file_sha(b) for a, b in pairs)
+
+
+def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, replace=False, log=print):
     """Freezes a kill-feed atlas as the overrides atlas, which the hook draws
     whatever ds_hd_style says (overrides, then the style's own, then the old
     shared one; deathmsg/even.rs), as `overrides` wins for every HD type: the
@@ -2171,7 +2178,11 @@ def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, log=print):
     there (frame_files), else nothing is written: frames keyed to another
     sprite would leave the overrides atlas with no HD. The frames go first,
     the pair last, then an older frozen atlas's frames; nothing of the style
-    changes. Returns how many frames were copied."""
+    changes. An overrides atlas already frozen is never replaced unless
+    `replace` (#2093's round 3): a frozen kill feed is what keeps a movie's
+    look, so a second freeze of something else is refused with nothing
+    written, and a repeat of the same freeze changes nothing. Returns how many
+    frames were copied (0 for a repeat)."""
     if from_shared:
         if not re.fullmatch(r"[a-z0-9_-]{1,32}", style) or style == "overrides":
             raise ValueError(f"{style!r} is not an HD style")
@@ -2189,6 +2200,16 @@ def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, log=print):
     if missing:
         raise ValueError(f"{style}'s frames are not {src}.spr's: {os.path.join(src_dir, missing[0])} is missing "
                          f"({len(missing)} of {len(frames)} frame(s)); nothing written")
+    existing = os.path.exists(os.path.join(sprite_dir, dst + ".spr")) or bool(own_frames(dst_dir, dst))
+    if existing:
+        wanted = [(pair[0], os.path.join(sprite_dir, dst + ".spr")), (pair[1], os.path.join(sprite_dir, dst + ".txt"))]
+        wanted += [(os.path.join(src_dir, n), os.path.join(dst_dir, dst + n[len(src):])) for n in frames]
+        if same_files(wanted) and len(own_frames(dst_dir, dst)) == len(frames):
+            log(f"{dst}: already frozen from the same files; nothing changed")
+            return 0
+        if not replace:
+            raise ValueError(f"an overrides kill-feed atlas is already frozen ({dst}.spr in {sprite_dir}, its frames in "
+                             f"{dst_dir}), from other files: delete it first, or pass --replace; nothing written")
     os.makedirs(dst_dir, exist_ok=True)
     copied = []
     for name in frames:
@@ -2492,6 +2513,7 @@ def main():
     ap.add_argument("--sprite-dir")
     ap.add_argument("--to-overrides", metavar="STYLE")
     ap.add_argument("--from-shared", action="store_true")
+    ap.add_argument("--replace", action="store_true")
     args = ap.parse_args()
     if args.to_overrides:
         sprite_dir = args.sprite_dir or install_sprite_dir(args.out_dir)
@@ -2500,7 +2522,8 @@ def main():
                      f"same install's <addon>/sprites")
         print(f"the atlas's sprite and table: {sprite_dir}")
         try:
-            to_overrides(args.out_dir, sprite_dir, args.to_overrides, from_shared=args.from_shared)
+            to_overrides(args.out_dir, sprite_dir, args.to_overrides, from_shared=args.from_shared,
+                         replace=args.replace)
         except ValueError as e:
             sys.exit(str(e))
         return

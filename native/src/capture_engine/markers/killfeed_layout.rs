@@ -5,7 +5,8 @@
 //! The hook sends `[dod-studio] KILLFEED_LAYOUT`, then tab-separated: the
 //! state (`default`, `even`, `waiting`), for `even` and `waiting` the
 //! `atlas=` the hook draws or tried (#2086: overrides, the style's own or
-//! the shared one), and for `waiting` `reason=`, `style=` and `why=` fields (`goldsrc-hooks`' `deathmsg/layout_report.rs`
+//! the shared one) and `passed=` when that load passed an atlas over (no HD
+//! frames this session), and for `waiting` `reason=`, `style=` and `why=` fields (`goldsrc-hooks`' `deathmsg/layout_report.rs`
 //! documents them). It sends one per change, and again at each batch's
 //! start. Unknown fields are skipped, so either side can add one; a hook DLL
 //! from before #1339 never sends the line.
@@ -20,8 +21,11 @@ const LABEL: &str = "KILLFEED_LAYOUT";
 pub(super) enum KillfeedLayout {
     /// `layout default`: the game's own, as asked.
     Default,
-    /// `layout even`, drawing from `atlas` (empty from a hook before #2086).
-    Even { atlas: String },
+    /// `layout even`, drawing from `atlas` (empty from a hook before #2086);
+    /// `passed` names an atlas the hook passed over for having no HD frames
+    /// this session (empty: none), so the clips have another kill feed than
+    /// a build just made.
+    Even { atlas: String, passed: String },
     /// `layout even` asked for, the game's own showing.
     Waiting {
         reason: String,
@@ -53,6 +57,7 @@ pub(super) fn parse(label: &str) -> Option<KillfeedLayout> {
         "default" => Some(KillfeedLayout::Default),
         "even" => Some(KillfeedLayout::Even {
             atlas: get("atlas"),
+            passed: get("passed"),
         }),
         "waiting" => Some(KillfeedLayout::Waiting {
             reason: get("reason"),
@@ -88,6 +93,9 @@ impl KillfeedLayout {
                 why,
                 atlas,
             } => Some(msg::warning(&Self::reason_text(reason, style, why, atlas))),
+            KillfeedLayout::Even { atlas, passed } if !passed.is_empty() => {
+                Some(msg::passed_over_warning(atlas, passed))
+            }
             _ => None,
         }
     }
@@ -96,7 +104,7 @@ impl KillfeedLayout {
     pub(super) fn log_line(&self) -> String {
         match self {
             KillfeedLayout::Default => msg::DEFAULT_LAYOUT_LOG_LINE.to_string(),
-            KillfeedLayout::Even { atlas } => msg::even_draws_log_line(atlas),
+            KillfeedLayout::Even { atlas, passed } => msg::even_draws_log_line(atlas, passed),
             KillfeedLayout::Waiting {
                 reason,
                 style,
@@ -163,7 +171,8 @@ mod tests {
         assert_eq!(
             even,
             KillfeedLayout::Even {
-                atlas: String::new()
+                atlas: String::new(),
+                passed: String::new()
             }
         );
         assert_eq!(even.warning(), None);
@@ -181,9 +190,11 @@ mod tests {
         assert_eq!(
             even,
             KillfeedLayout::Even {
-                atlas: "dodstudio_killfeed_ultrasharp".to_string()
+                atlas: "dodstudio_killfeed_ultrasharp".to_string(),
+                passed: String::new()
             }
         );
+        assert_eq!(even.warning(), None);
         assert!(
             even.log_line()
                 .contains("from dodstudio_killfeed_ultrasharp.spr")
@@ -200,6 +211,29 @@ mod tests {
         )
         .unwrap();
         assert!(own.warning().unwrap().contains("HD_STYLE=anime"));
+    }
+
+    /// A load that passed a newer atlas over (built while the game was
+    /// open) is logged and warned about: the batch's clips keep the old kill
+    /// feed (#2093's round 3).
+    #[test]
+    fn a_passed_over_atlas_is_logged_and_warned() {
+        let even = parse(
+            "KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed\tpassed=dodstudio_killfeed_ultrasharp",
+        )
+        .expect("a report");
+        let line = even.log_line();
+        assert!(line.contains("from dodstudio_killfeed.spr"), "{line}");
+        assert!(
+            line.contains("dodstudio_killfeed_ultrasharp has no HD frames"),
+            "{line}"
+        );
+        let warning = even.warning().expect("a warning");
+        assert!(
+            warning.contains("dodstudio_killfeed_ultrasharp"),
+            "{warning}"
+        );
+        assert!(warning.contains("restarts"), "{warning}");
     }
 
     #[test]

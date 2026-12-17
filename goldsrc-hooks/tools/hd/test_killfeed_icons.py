@@ -998,8 +998,9 @@ class OwnAtlasTest(unittest.TestCase):
             self.build(root, "ultrasharp", 70)
             self.assertEqual({n: K.file_sha(os.path.join(hd_sprites, "overrides", n))
                               for n in os.listdir(os.path.join(hd_sprites, "overrides"))}, frozen)
-            # Another freeze replaces the old one's frames, never keeps a mix.
-            K.to_overrides(hd_sprites, sprites, "ultrasharp", log=logs.append)
+            # The same atlas frozen again changes nothing (a freeze from
+            # other files needs --replace: test_a_frozen_atlas_is_never_replaced_unasked).
+            self.assertEqual(K.to_overrides(hd_sprites, sprites, "ultrasharp", log=logs.append), 0)
             self.assertEqual(sorted(os.listdir(os.path.join(hd_sprites, "overrides"))), self.keys(sprites, over))
             with self.assertRaises(ValueError):
                 K.to_overrides(hd_sprites, sprites, "plain", log=logs.append)  # no atlas built for plain
@@ -1038,6 +1039,42 @@ class OwnAtlasTest(unittest.TestCase):
             for ext in (".spr", ".txt"):
                 self.assertEqual(K.file_sha(os.path.join(sprites, over + ext)),
                                  K.file_sha(os.path.join(sprites, K.ATLAS_NAME + ext)))
+
+    @staticmethod
+    def state(*folders):
+        """Every file under `folders` by sha, for 'nothing changed'."""
+        out = {}
+        for d in folders:
+            for base, _, names in os.walk(d):
+                for n in names:
+                    out[os.path.join(base, n)] = K.file_sha(os.path.join(base, n))
+        return out
+
+    def test_a_frozen_atlas_is_never_replaced_unasked(self):
+        # #2093's round 3: a freeze keeps a movie's look; a later freeze of
+        # something else must not delete it.
+        with tempfile.TemporaryDirectory() as root:
+            sprites, hd_sprites = self.shared_atlas(root, "ultrasharp")
+            os.makedirs(os.path.join(hd_sprites, "anime"))
+            for i, n in enumerate(K.frame_files(os.path.join(sprites, K.ATLAS_NAME + ".spr"), K.ATLAS_NAME)):
+                with open(os.path.join(hd_sprites, "anime", n), "wb") as f:
+                    f.write(b"anime frame %d" % i)
+            quiet = {"log": lambda m: None}
+            self.assertEqual(K.to_overrides(hd_sprites, sprites, "ultrasharp", from_shared=True, **quiet), 2)
+            frozen = self.state(sprites, os.path.join(hd_sprites, "overrides"))
+            # The same freeze again: nothing changes.
+            self.assertEqual(K.to_overrides(hd_sprites, sprites, "ultrasharp", from_shared=True, **quiet), 0)
+            self.assertEqual(self.state(sprites, os.path.join(hd_sprites, "overrides")), frozen)
+            # Another style's frames: refused, every file as it was.
+            with self.assertRaises(ValueError) as e:
+                K.to_overrides(hd_sprites, sprites, "anime", from_shared=True, **quiet)
+            self.assertIn("--replace", str(e.exception))
+            self.assertEqual(self.state(sprites, os.path.join(hd_sprites, "overrides")), frozen)
+            # Asked for: it goes through.
+            self.assertEqual(K.to_overrides(hd_sprites, sprites, "anime", from_shared=True, replace=True, **quiet), 2)
+            over = os.path.join(hd_sprites, "overrides")
+            with open(os.path.join(over, sorted(os.listdir(over))[0]), "rb") as f:
+                self.assertTrue(f.read().startswith(b"anime frame"))
 
     def test_from_shared_refuses_frames_keyed_to_another_sprite(self):
         with tempfile.TemporaryDirectory() as root:

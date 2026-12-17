@@ -186,7 +186,31 @@ fn atlas_slot(key: u32, claim: bool) -> Option<usize> {
 /// Whether atlas `key` went up after every slot was taken, so whether its
 /// frames went up with their HD files is not known.
 pub fn atlas_untracked(key: u32) -> bool {
-    ATLAS_FULL.load(Ordering::Relaxed) && atlas_slot(key, false).is_none()
+    untracked_in(&ATLAS_KEYS, ATLAS_FULL.load(Ordering::Relaxed), key)
+}
+
+/// [`atlas_untracked`] over `keys`: the table filled (`full`) and `key` has
+/// no slot in it. Every atlas claims its slot at its first frame's upload,
+/// HD file or not ([`note_atlas`]), so one with a slot and no soft bits
+/// simply went up without its HD files.
+fn untracked_in(keys: &[AtomicU32], full: bool, key: u32) -> bool {
+    full && slot_in(keys, key, false).is_none()
+}
+
+/// Claims atlas `sprite`'s slot as one of its frames uploads, HD file or
+/// not (`texture_hires`, at a load, never per frame), so "untracked" means
+/// only "came after the table filled". Says so once when it is full.
+pub fn note_atlas(sprite: &str) {
+    if atlas_slot(atlas_key(sprite), true).is_none() && !ATLAS_FULL.swap(true, Ordering::Relaxed) {
+        #[cfg(target_arch = "x86")]
+        unsafe {
+            crate::debug::report(&format!(
+                "hud_sprite_edges: {sprite} is the {}th kill-feed atlas this session, past what is tracked; \
+                 whether its frames have HD files goes unnoted until the game restarts",
+                ATLAS_SLOTS + 1
+            ))
+        };
+    }
 }
 
 /// The slot of `key` in `keys` (0 is a free slot), claiming a free one when
@@ -214,21 +238,9 @@ pub fn mark_atlas_soft(sprite: &str, frame: u32) {
     if frame >= ATLAS_MAX_FRAMES {
         return;
     }
-    match atlas_slot(atlas_key(sprite), true) {
-        Some(i) => {
-            ATLAS_SOFT[i].fetch_or(1 << frame, Ordering::Relaxed);
-        }
-        None if !ATLAS_FULL.swap(true, Ordering::Relaxed) => {
-            #[cfg(target_arch = "x86")]
-            unsafe {
-                crate::debug::report(&format!(
-                    "hud_sprite_edges: {sprite} is the {}th kill-feed atlas this session, past what is tracked; \
-                     its HD frames go unnoted until the game restarts",
-                    ATLAS_SLOTS + 1
-                ))
-            };
-        }
-        None => {}
+    note_atlas(sprite);
+    if let Some(i) = atlas_slot(atlas_key(sprite), false) {
+        ATLAS_SOFT[i].fetch_or(1 << frame, Ordering::Relaxed);
     }
 }
 
@@ -646,6 +658,15 @@ mod tests {
             slot_in(&keys, atlas_key("dodstudio_killfeed_style3"), false),
             Some(3)
         );
+        // #2093's round 3: only an atlas that came after the table filled is
+        // untracked; a tracked one without HD frames is `no_hd`, not `slots`.
+        assert!(untracked_in(&keys, true, past));
+        assert!(!untracked_in(&keys, false, past), "the table never filled");
+        assert!(!untracked_in(
+            &keys,
+            true,
+            atlas_key("dodstudio_killfeed_style3")
+        ));
     }
 
     #[test]

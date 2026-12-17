@@ -8,7 +8,9 @@
 //!
 //! `[dod-studio] KILLFEED_LAYOUT` then tab-separated fields: the state
 //! (`default`, `even` while it draws, or `waiting`), then for `even` and
-//! `waiting` `atlas=` (the sprite the even layout draws or tried, #2086),
+//! `waiting` `atlas=` (the sprite the even layout draws or tried, #2086)
+//! and `passed=` when that load passed an atlas over for having no HD
+//! frames this session (built while the game was open, frames deleted),
 //! and for `waiting` `reason=` (`files`, `hd_off`, `no_hd`, `no_names`, `no_hooks`,
 //! `slots`), `style=`
 //! (the HD style in force) and `why=` (the hook's own words, as
@@ -107,14 +109,16 @@ pub(super) fn atlas_moved(sent: u8, seen: u32, atlas: u32) -> u8 {
 }
 
 /// Follows the layout's state, every frame. `atlas` is the loaded atlas's
-/// key, `why` gives a `waiting` state's reason word and the hook's own words,
-/// and `atlas_name` the atlas's sprite name; both run only on a change.
+/// key (mixed with the passed-over one's), `why` gives a `waiting` state's
+/// reason word and the hook's own words, and `atlas_names` the atlas's
+/// sprite name and the one passed over (empty: none); both run only on a
+/// change.
 pub(super) fn follow(
     now: u8,
     atlas: u32,
     level: impl FnOnce() -> bool,
     why: impl FnOnce() -> (&'static str, String),
-    atlas_name: impl FnOnce() -> String,
+    atlas_names: impl FnOnce() -> (String, String),
 ) {
     let seen_atlas = ATLAS_SEEN.swap(atlas, Ordering::Relaxed);
     if seen_atlas != atlas {
@@ -140,10 +144,10 @@ pub(super) fn follow(
             } else {
                 ("", String::new())
             };
-            let atlas = if state == DEFAULT {
-                String::new()
+            let (atlas, passed) = if state == DEFAULT {
+                (String::new(), String::new())
             } else {
-                atlas_name()
+                atlas_names()
             };
             let label = label(
                 state,
@@ -151,6 +155,7 @@ pub(super) fn follow(
                 &crate::texture_hires::style_in_force(),
                 &words,
                 &atlas,
+                &passed,
             );
             crate::events::send(&label);
             #[cfg(target_arch = "x86")]
@@ -178,13 +183,24 @@ fn field(value: &str) -> String {
 }
 
 /// The line's label for `state`; `reason`, `style` and `why` only count for
-/// a `waiting` one, `atlas` (left out when empty) for `even` and `waiting`.
-pub(super) fn label(state: u8, reason: &str, style: &str, why: &str, atlas: &str) -> String {
-    let atlas = if atlas.is_empty() {
+/// a `waiting` one, `atlas` and `passed` (each left out when empty) for
+/// `even` and `waiting`.
+pub(super) fn label(
+    state: u8,
+    reason: &str,
+    style: &str,
+    why: &str,
+    atlas: &str,
+    passed: &str,
+) -> String {
+    let mut atlas = if atlas.is_empty() {
         String::new()
     } else {
         format!("\tatlas={}", field(atlas))
     };
+    if !passed.is_empty() {
+        atlas.push_str(&format!("\tpassed={}", field(passed)));
+    }
     match state {
         DEFAULT => format!("{LABEL}\tdefault"),
         DRAWING => format!("{LABEL}\teven{atlas}"),
@@ -296,11 +312,11 @@ mod tests {
     #[test]
     fn the_line_names_the_reason_style_and_the_hooks_words() {
         assert_eq!(
-            label(DEFAULT, "", "ultrasharp", "", "dodstudio_killfeed"),
+            label(DEFAULT, "", "ultrasharp", "", "dodstudio_killfeed", ""),
             "KILLFEED_LAYOUT\tdefault"
         );
         assert_eq!(
-            label(DRAWING, "", "ultrasharp", "", ""),
+            label(DRAWING, "", "ultrasharp", "", "", ""),
             "KILLFEED_LAYOUT\teven"
         );
         assert_eq!(
@@ -309,7 +325,8 @@ mod tests {
                 "",
                 "ultrasharp",
                 "",
-                "dodstudio_killfeed_ultrasharp"
+                "dodstudio_killfeed_ultrasharp",
+                ""
             ),
             "KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed_ultrasharp"
         );
@@ -319,9 +336,26 @@ mod tests {
                 "no_hd",
                 "ultrasharp",
                 "none\tfor\nthis style",
-                "dodstudio_killfeed_overrides"
+                "dodstudio_killfeed_overrides",
+                ""
             ),
             "KILLFEED_LAYOUT\twaiting\treason=no_hd\tstyle=ultrasharp\tatlas=dodstudio_killfeed_overrides\twhy=none for this style"
+        );
+    }
+
+    /// A load that passed an atlas over says which (#2093's round 3).
+    #[test]
+    fn a_passed_over_atlas_is_named() {
+        assert_eq!(
+            label(
+                DRAWING,
+                "",
+                "ultrasharp",
+                "",
+                "dodstudio_killfeed",
+                "dodstudio_killfeed_ultrasharp"
+            ),
+            "KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed\tpassed=dodstudio_killfeed_ultrasharp"
         );
     }
 

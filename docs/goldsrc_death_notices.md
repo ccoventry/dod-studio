@@ -775,15 +775,21 @@ frames in `dodstudio_hd\sprites\overrides`), then
 older builds shared between every style. The HD sprite folders are listed
 once per style per session, so an atlas built while the game is open, or
 one whose frames were deleted, would go up stock and stay so until the game
-exits: it is passed over for the next one, with one line in the hook log,
-and shows after a restart. One the engine was already handed this session
+exits: it is passed over for the next one, with one line in the hook log
+and a `passed=` field in the `KILLFEED_LAYOUT` line, so Studio logs it and a
+batch warns that its clips keep the older kill feed. One built while the
+game was open shows after a restart (or a `ds_hd_style` change away and
+back, which lists the folders again); one whose frames were deleted needs
+them built or frozen again. One the engine was already handed this session
 keeps its place. `overrides` wins over every style here as it does for every
 HD type: to freeze a kill feed (a movie's look while the styles are
 rebuilt), `killfeed_icons.py <dod_addon>\dodstudio_hd\sprites
 --to-overrides <style>` copies a built style's pair and frames under the
 overrides name, into the same install's `sprites` folder, and refuses when a
-frame the sprite asks for is missing. Delete the pair and the frames to go
-back to the style's own.
+frame the sprite asks for is missing. An overrides atlas already frozen is
+never replaced unasked: a freeze from other files is refused with nothing
+written unless `--replace` is given, and a repeat of the same freeze changes
+nothing. Delete the pair and the frames to go back to the style's own.
 
 Before rebuilding a style built before #2086: such a style draws the shared
 `dodstudio_killfeed.spr` today, and its rebuild gives it an atlas of its own
@@ -791,7 +797,8 @@ with the new icons, which wins from the next game start. To keep today's
 look (a movie mid-capture), freeze it first:
 `killfeed_icons.py <dod_addon>\dodstudio_hd\sprites --to-overrides <style>
 --from-shared` copies the shared pair and that style's frames for it (four
-new files for a two-frame atlas, nothing overwritten). It refuses a style
+new files for a two-frame atlas, nothing overwritten; refused when another
+atlas is frozen already). It refuses a style
 whose frames belong to another shared sprite (keyed to other placeholder
 pixels), naming the missing file. Studio's HD page says this beside the
 rebuild it offers, and the first own build beside a shared atlas says it in

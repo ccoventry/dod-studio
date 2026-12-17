@@ -83,14 +83,40 @@ pub fn waiting_log_line(reason: &str, style: &str, why: &str) -> String {
     line
 }
 
-/// The even layout draws, from `atlas` (#2086; empty from an older hook).
-pub fn even_draws_log_line(atlas: &str) -> String {
+/// The even layout draws, from `atlas` (#2086; empty from an older hook),
+/// having passed `passed` over (empty: none).
+pub fn even_draws_log_line(atlas: &str, passed: &str) -> String {
     let mut line =
         "[HLAE] Kill feed: the even layout draws (`ds_hud_deathmsg layout even`)".to_string();
     if !atlas.is_empty() {
         line.push_str(&format!(", from {atlas}.spr"));
     }
+    if !passed.is_empty() {
+        line.push_str(&format!(" ({})", passed_over(passed)));
+    }
     line
+}
+
+/// Why `passed` was not drawn, and what brings it.
+fn passed_over(passed: &str) -> String {
+    format!(
+        "{passed} has no HD frames in this game session: built while the game was open, it shows once \
+         the game restarts; if its frames were deleted, build or freeze it again"
+    )
+}
+
+/// The warning a batch shows while the even layout draws an older atlas
+/// than one on disk (#2093's round 3).
+pub fn passed_over_warning(atlas: &str, passed: &str) -> String {
+    let atlas = if atlas.is_empty() {
+        "another atlas"
+    } else {
+        atlas
+    };
+    format!(
+        "Kill feed: the even layout draws {atlas}, not the newer {passed}: {}.",
+        passed_over(passed)
+    )
 }
 
 pub const DEFAULT_LAYOUT_LOG_LINE: &str =

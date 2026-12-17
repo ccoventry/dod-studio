@@ -119,7 +119,7 @@ export const HD_STRINGS = {
     outdatedSteps: { killfeed_icons: 'the new kill-feed icons (about 5 minutes)' },
     // #2086: a style built before it draws the shared kill-feed atlas; its rebuild gives it its own, with new icons.
     outdatedNotes: {
-      killfeed_icons: (style) => `The even kill feed (ds_hud_deathmsg layout even) changes to the new icons with that build: to keep today's look for a project you are capturing, freeze it first with killfeed_icons.py --to-overrides ${style} --from-shared (HD tools README, overrides).`,
+      killfeed_icons: (style) => `The even kill feed (ds_hud_deathmsg layout even) changes to the new icons with that build: to keep today's look for a project you are capturing, freeze it first with killfeed_icons.py <dod_addon>\\dodstudio_hd\\sprites --to-overrides ${style}, adding --from-shared while ${style} has no kill-feed atlas of its own yet (built before #2086). A style that shows the game's kill-feed layout today has nothing to keep (HD tools README, overrides).`,
     },
     outdatedStyle: (style, what) => `${style} was built with an older version: build it again to get ${what}.`,
     hdRootFound: (path) => `HD folder: ${path}`,
