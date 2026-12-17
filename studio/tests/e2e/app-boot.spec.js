@@ -209,6 +209,9 @@ test('a scan that finds one half split by reconnects asks to group it, and the g
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
   const prompt = page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]');
+  // The bar says so; Review & fix opens the list (by event: the Setup window covers the page in this boot).
+  await expect(page.locator('#queue-attention-text')).toHaveText('⚠ 2 demos need attention: 1 to group');
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
   await expect(prompt).toContainText('h1_p1.dem, h1_p2.dem: look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
   // The Setup window covers the page in this boot: the click goes by event.
   await prompt.getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
@@ -251,6 +254,7 @@ async function groupedHalf(page) {
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
   await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
   // The Setup window covers the page in this boot: clicks go by event.
   await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('click');

@@ -1,10 +1,15 @@
 <!DOCTYPE html>
 <!--
-  Harness for the Master Demo Queue's needs-attention panel (#2065):
-  queue_attention.js over master_pane.js's table, with a two-map demo, a
-  damaged one, one with no camera data, a whole one and a demo split already.
-  The Split and Repair handlers record what ran in #result and wait for
-  window.__finishRow(). Group offers are covered by demo-groups.spec.js.
+  Harness for the Master Demo Queue's needs-attention bar and its Review &
+  fix window (#2065): queue_attention.js over master_pane.js's table and
+  map_warnings.js's list, with two two-map demos, a damaged one, one with no
+  camera data, a whole one and one split already. The Split and Repair
+  handlers record what ran in window.__calls and wait for
+  window.__finishRow(). A map check can answer a missing map for a.dem
+  (window.__mapsMissing). The group offers are a stub (window.__offers);
+  the real question is covered by demo-groups.spec.js. The status caches
+  answer from window.__splitAnswers, and window.__holdChecks parks their
+  split checks until window.__release(from, to) lets them answer.
 -->
 <html lang="en">
 <head>
@@ -14,42 +19,79 @@
 </head>
 <body>
   <input id="demo-search-input" />
-  <div id="queue-attention-panel" class="queue-attention">
-    <div class="queue-attention-title">Needs attention</div>
-    <div id="queue-attention-rows"></div>
-    <div id="map-warning-banner" hidden></div>
+  <div id="queue-attention-bar" class="queue-attention-bar" hidden>
+    <span id="queue-attention-text" class="queue-attention-bar-text"></span>
+    <button id="queue-attention-review-btn" class="queue-attention-review-btn">Review &amp; fix</button>
   </div>
   <table id="master-demo-table">
     <thead><tr><th><div id="status-count-legend"></div></th><th><div id="review-count-legend"></div></th></tr></thead>
     <tbody id="master-demo-table-body"></tbody>
   </table>
-  <div id="result"></div>
+  <div id="queue-attention-modal" class="modal" style="display: none;">
+    <div class="modal-content find-by-player queue-attention-window" style="max-width: 980px; padding: 20px;">
+      <h2>Needs attention</h2>
+      <div class="queue-attention-body">
+        <div id="map-warning-banner" hidden></div>
+        <div id="queue-attention-rows"></div>
+        <p id="queue-attention-clear" class="status-text" hidden>Nothing needs attention.</p>
+      </div>
+      <div class="find-by-player-actions find-by-player-footer">
+        <button id="queue-attention-close-btn">Close</button>
+      </div>
+    </div>
+  </div>
 
   <script type="module">
     import { initMasterPane, renderMasterList, setRepairDemoHandlers } from '/src/master_pane.js';
     import { createQueueAttention } from '/src/queue_attention.js';
+    import { splitStatus } from '/src/split_status.js';
+    import { initMapWarnings, refreshMapWarnings } from '/src/map_warnings.js';
 
     const demos = [
       { name: 'two_maps.dem', path: 'C:\\demos\\two_maps.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
+      { name: 'twin.dem', path: 'C:\\demos\\twin.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
       { name: 'broken.dem', path: 'C:\\demos\\broken.dem', streaks: [], signon_maps: ['dod_anzio'],
         damage: { read_up_to_secs: 507.4, frame_index: 1, byte_offset: 2433784, bytes_unread: 79927172, reason: 'a frame does not parse' } },
       { name: 'frozen.dem', path: 'C:\\demos\\frozen.dem', streaks: [], signon_maps: ['dod_anzio'], no_camera_data: true },
       { name: 'fine.dem', path: 'C:\\demos\\fine.dem', streaks: [], signon_maps: ['dod_anzio'] },
       { name: 'done.dem', path: 'C:\\demos\\done.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
     ];
-    const result = document.querySelector('#result');
-    // done.dem's maps were split next to it already.
-    window.__mockInvokeHandlers.demo_split_status = ({ path }) => ({ split: path.includes('done'), files: [] });
+    window.__calls = [];
+    window.__splitAnswers = { 'C:\\demos\\done.dem': { split: true, files: [] } };
+    window.__offers = [];
+    window.__held = [];
+    window.__mockInvokeHandlers.demo_split_status = ({ path }) => window.__splitAnswers[path] || { split: false, files: [] };
     window.__mockInvokeHandlers.demo_repairable = () => ({ repairable: true, maps: ['dod_anzio'] });
+    // Map checks: a.dem is short of a map while window.__mapsMissing is set.
+    window.__mockInvokeHandlers.check_demo_maps = () => (window.__mapsMissing
+      ? [{ state: 'missing', mapName: 'dod_x', demoName: 'a.dem', demoPath: 'a.dem', expectedChecksum: 1 }]
+      : []);
+    let stopDownload = null;
+    window.__mockInvokeHandlers.download_map = () => new Promise((resolve, reject) => {
+      stopDownload = () => reject({ message: 'Download cancelled', cancelled: true });
+    });
+    window.__mockInvokeHandlers.cancel_map_download = () => stopDownload?.();
     const hold = (what) => async (demo) => {
-      result.textContent = `${what} ${demo.name}`;
+      window.__calls.push(`${what} ${demo.name}`);
       await new Promise((resolve) => { window.__finishRow = resolve; });
     };
     initMasterPane(null, null, null, null, hold('split'));
     setRepairDemoHandlers({ repair: hold('repair'), repairSplit: hold('repair-split') });
-    const groups = { offers: () => [], answer: () => {}, onLoaded: (fn) => { window.__reopen = fn; } };
-    createQueueAttention({ getDemos: () => demos, groups });
+    // Answers from window.__splitAnswers at once; a split check can be parked.
+    const split = {
+      last: (path) => window.__splitAnswers[path] ?? splitStatus.last(path),
+      check: (path, maps) => (window.__holdChecks
+        ? new Promise((resolve) => { window.__held.push(() => resolve(null)); })
+        : splitStatus.check(path, maps)),
+    };
+    const groups = { offers: () => window.__offers, answer: (set, decision) => { window.__answered = [set.keys, decision]; } };
+    const attention = createQueueAttention({ getDemos: () => demos, groups, split });
+    initMapWarnings(() => 'C:/Games/Half-Life/hl.exe');
+    window.__demos = demos;
     window.__redraw = () => renderMasterList(demos, null, () => {});
+    window.__reset = () => attention.reset();
+    window.__release = (from, to) => window.__held.slice(from, to).forEach((go) => go());
+    window.__checkMaps = () => refreshMapWarnings(['a.dem'], 'C:/Games/Half-Life/hl.exe');
     window.__redraw();
     window.__harnessReady = true;
   </script>

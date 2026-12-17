@@ -7,7 +7,7 @@
 // alone is worded as less sure). The answer is saved in the project (`demoGroups`), by the
 // demos' file keys and paths, so a rename or a rewrite in place keeps it. A grouped demo shows a "Part n/N"
 // badge on its queue row, and its right-click menu ungroups it; a found set
-// that isn't grouped (Never, Not now, or a closed toast) is grouped from
+// that isn't grouped (Never, or Not now) is grouped from
 // the same menu. Nothing touches a demo on disk: the files stay as they are.
 //
 // The detection is the match grouping's (queue_match_groups.js, after every
@@ -48,7 +48,7 @@ function namesOf(demos) {
  * session the user isn't looking at. The session it reopens asks again.
  * The question itself is the panel's: `offers()` lists the sets to ask
  * about, `answer(set, DECISION.GROUPED | DECISION.NEVER | null)` records the
- * reply (null is Not now), `onLoaded(fn)` hears each project load.
+ * reply (null is Not now).
  */
 export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = () => false }) {
   const W = STRINGS.DEMO_GROUPS;
@@ -60,7 +60,6 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
   const putOff = new Set();
   // The sets already written to the activity log as offered, by setId.
   const announced = new Set();
-  const loadedListeners = [];
   // The sets the panel last drew a question for, so a change redraws it.
   let offeredShown = '';
 
@@ -127,14 +126,17 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
    *  and not put off. Empty while the batch runs. */
   function offers() {
     if (isQuiet()) return [];
-    const sets = setsToOffer(found, decisions, putOff).filter((set) => isSetWhole(set, getDemos()));
+    return setsToOffer(found, decisions, putOff).filter((set) => isSetWhole(set, getDemos()));
+  }
+
+  /** Writes each set the panel is newly asked about to the activity log, once. */
+  function logNewOffers(sets) {
     for (const set of sets) {
       const id = setId(set.keys);
       if (announced.has(id)) continue;
       announced.add(id);
       logFrontendEvent(W.offerLog(namesOf(set.demos), set.half.confidence, set.half.reason));
     }
-    return sets;
   }
 
   /** The reply to an offer: a decision, or null for Not now. */
@@ -164,7 +166,9 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
       renderQueue();
     }
     // The panel shows the question: draw it when what it asks changed.
-    const shown = offers().map((s) => setId(s.keys)).join('\n');
+    const asked = offers();
+    logNewOffers(asked);
+    const shown = asked.map((s) => setId(s.keys)).join('\n');
     if (shown !== offeredShown) {
       offeredShown = shown;
       renderQueue();
@@ -194,12 +198,10 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
       putOff.clear();
       announced.clear();
       offeredShown = '';
-      loadedListeners.forEach((fn) => fn());
     },
     offer,
     offers,
     answer,
-    onLoaded: (fn) => loadedListeners.push(fn),
     /** `gone` is leaving the queue and `replacement`, a copy of the same
      *  recording, stays (#1963): it takes `gone`'s place in its group. The
      *  caller redraws the queue and marks the project unsaved. */

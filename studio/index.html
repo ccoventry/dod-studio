@@ -223,16 +223,12 @@
             </div>
             <!-- missing_demos.js: how many demos are missing, and Look again (#1964). -->
             <div id="missing-demos-line" class="missing-demos-line" hidden></div>
-            <!-- The needs-attention panel (#2065): queue_attention.js fills the
-                 rows (split, repair, no camera, group); the maps part below is
-                 map_warnings.js's. The panel hides itself while both are empty. -->
-            <div id="queue-attention-panel" class="queue-attention">
-              <div class="queue-attention-title" data-str="QUEUE_ATTENTION.TITLE">Needs attention</div>
-              <div id="queue-attention-rows"></div>
-              <!-- Populated by map_warnings.js when a scanned demo needs a map
-                   that is missing or is a different build than it was recorded
-                   on. Stays hidden when the library is complete. -->
-              <div id="map-warning-banner" hidden></div>
+            <!-- The needs-attention bar (#2065), filled by queue_attention.js;
+                 hidden while nothing needs attention. Review & fix opens the
+                 window at the end of this page. -->
+            <div id="queue-attention-bar" class="queue-attention-bar" role="alert" hidden>
+              <span id="queue-attention-text" class="queue-attention-bar-text"></span>
+              <button id="queue-attention-review-btn" class="queue-attention-review-btn" data-str="QUEUE_ATTENTION.BAR_BUTTON" data-str-title="QUEUE_ATTENTION.BAR_BUTTON_TITLE">Review &amp; fix</button>
             </div>
             <!-- map_warnings.js: which queued demos play on an old map build
                  from Studio's map builds (#1547). -->
@@ -2348,6 +2344,26 @@
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="clear-previews-delete-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="CLEAR_PREVIEWS_MODAL.DELETE_SELECTED_BUTTON">Delete Selected</button>
           <button id="clear-previews-close-btn" data-str="CLEAR_PREVIEWS_MODAL.CLOSE_BUTTON">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Review & fix (#2065): every demo that needs something, grouped by
+         issue; filled by queue_attention.js. The maps part is map_warnings.js's:
+         populated when a scanned demo needs a map that is missing or is a
+         different build than it was recorded on, hidden when the library is
+         complete. -->
+    <div id="queue-attention-modal" class="modal" style="display: none;">
+      <div class="modal-content find-by-player queue-attention-window" style="max-width: 980px; padding: 20px;">
+        <h2 data-str="QUEUE_ATTENTION.TITLE">Needs attention</h2>
+        <p class="status-text" data-str="QUEUE_ATTENTION.INTRO"></p>
+        <div class="queue-attention-body">
+          <div id="map-warning-banner" hidden></div>
+          <div id="queue-attention-rows"></div>
+          <p id="queue-attention-clear" class="status-text" hidden data-str="QUEUE_ATTENTION.ALL_CLEAR"></p>
+        </div>
+        <div class="find-by-player-actions find-by-player-footer">
+          <button id="queue-attention-close-btn" data-str="QUEUE_ATTENTION.CLOSE">Close</button>
         </div>
       </div>
     </div>

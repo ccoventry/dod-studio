@@ -50,6 +50,21 @@ export function listLibraryUses() {
   return [...libraryUses.values()];
 }
 let dismissed = false;
+/** Problem keys the user hid with a row's × (#2065): forgotten with the queue. */
+let dismissedKeys = new Set();
+let onChange = () => {};
+
+/** The problems still to fix: not hidden by Dismiss or a row's ×, with the
+ *  demos they are about (the Needs attention bar counts these, #2065). */
+export function visibleMapProblems() {
+  if (dismissed) return [];
+  return [...problems].filter(([key]) => !dismissedKeys.has(key)).map(([key, p]) => ({ ...p, key }));
+}
+
+/** Calls `fn` after every redraw of the maps list, with its rows changed or not. */
+export function onMapProblemsChange(fn) {
+  onChange = fn;
+}
 /** The banner's own downloads while they run (#1616): their job id, whether
  *  Cancel was pressed, and the abort for a WAD row's Get WADs. */
 let bannerRun = null;
@@ -164,6 +179,7 @@ export function resetMapWarnings() {
   problems = new Map();
   libraryUses = new Map();
   dismissed = false;
+  dismissedKeys = new Set();
   render();
 }
 
@@ -229,16 +245,19 @@ function render() {
   // again; the click draws once its downloads end (#1639).
   if (bannerRun) return;
   renderLibraryNote();
+  drawBanner();
+  onChange();
+}
+
+function drawBanner() {
   const el = bannerEl();
   if (!el) return;
-
-  if (dismissed || problems.size === 0) {
+  const entries = visibleMapProblems();
+  if (entries.length === 0) {
     el.hidden = true;
     el.innerHTML = '';
     return;
   }
-
-  const entries = [...problems].map(([key, p]) => ({ ...p, key }));
   const demoCount = entries.reduce((n, p) => n + p.demos.length, 0);
 
   el.hidden = false;
@@ -257,6 +276,7 @@ function render() {
                   title="${escapeHtml(p.demos.join('\n'))}">${escapeHtml(STRINGS.MAPS.demoNames(p.demos))}</span>
           </span>
           ${rowButtons(p)}
+          <button class="map-row-dismiss" data-key="${escapeHtml(p.key)}" title="${escapeHtml(STRINGS.MAPS.ROW_DISMISS_TITLE)}">${STRINGS.MAPS.ROW_DISMISS}</button>
         </div>`;
     })
     .join('');
@@ -360,6 +380,12 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       return;
     }
 
+    if (target.classList.contains('map-row-dismiss')) {
+      dismissedKeys.add(target.dataset.key);
+      render();
+      return;
+    }
+
     if (target.id === 'map-dismiss-btn') {
       dismissed = true;
       render();
@@ -373,7 +399,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
 
     const wanted =
       target.id === 'map-download-all-btn'
-        ? [...problems.keys()]
+        ? visibleMapProblems().map((p) => p.key)
         : target.classList.contains('map-download-btn')
           ? [target.dataset.key]
           : [];

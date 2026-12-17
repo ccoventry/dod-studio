@@ -15,6 +15,7 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const { createDemoGroups } = await import('./demo_groups.js');
 const { DECISION } = await import('./demo_groups_logic.js');
+const { logFrontendEvent } = await import('./ipc_bridge.js');
 
 const demo = (n) => ({ path: `C:/demos/p${n}.dem`, name: `p${n}.dem`, file_key: `100${n}-abc${n}` });
 const demos = [demo(1), demo(2)];
@@ -65,15 +66,41 @@ describe('answering the group question in the panel', () => {
     expect(groups.offers()).toHaveLength(1);
   });
 
-  it('Group and Never are saved, and end the question', () => {
+  it('Group is saved and ends the question', () => {
     groups.answer(groups.offers()[0], DECISION.GROUPED);
     expect(groups.offers()).toEqual([]);
     expect(groups.getState()[0].decision).toBe(DECISION.GROUPED);
   });
 
-  it('tells the panel to draw when the question appears or is answered', () => {
+  it('Never is saved and ends the question', () => {
+    groups.answer(groups.offers()[0], DECISION.NEVER);
+    expect(groups.offers()).toEqual([]);
+    expect(groups.getState()[0].decision).toBe(DECISION.NEVER);
+  });
+
+  it('tells the panel to draw when the question appears', () => {
+    expect(renders).toBe(1); // offer() in beforeEach
+  });
+
+  it('tells the panel to draw when the question is answered', () => {
     const before = renders;
     groups.answer(groups.offers()[0], null);
     expect(renders).toBeGreaterThan(before);
+  });
+
+  it('writes the offer to the activity log once, and again for a reopened session', () => {
+    const offered = () => logFrontendEvent.mock.calls.filter(([line]) => line.includes('offered')).length;
+    const before = offered();
+    groups.offer(grouping);
+    expect(offered()).toBe(before);
+    groups.setState(undefined);
+    groups.offer(grouping);
+    expect(offered()).toBe(before + 1);
+  });
+
+  it('lists nothing when a part has left the queue', () => {
+    demos.pop();
+    expect(groups.offers()).toEqual([]);
+    demos.push(demo(2));
   });
 });

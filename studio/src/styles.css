@@ -983,7 +983,8 @@ button.danger-btn {
 /* Find by Player (#2061): the window is a flex column, so only the results
    table scrolls (its header stays put) and the buttons below it stay on
    screen at any window height. */
-.modal-content.find-by-player {
+.modal-content.find-by-player,
+.modal-content.queue-attention-window {
   display: flex;
   flex-direction: column;
   width: 92%;
@@ -1743,9 +1744,59 @@ button.danger-btn {
   margin: 8px 0;
 }
 
-/* #2065: the Master Demo Queue's needs-attention panel; the Maps needed
-   banner (map_warnings.js) sits inside it. Hidden while it has no rows. */
-.queue-attention {
+/* #2065: the Master Demo Queue's needs-attention bar, which stays while
+   anything needs attention, and its Review & fix window (the Find by Player
+   window's layout, so only the body scrolls). */
+.queue-attention-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-bar[hidden] {
+  display: none;
+}
+
+.queue-attention-bar-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-attention-review-btn {
+  flex-shrink: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-window > .queue-attention-body {
+  flex: 1 1 auto;
+  min-height: 100px;
+  overflow: auto;
+}
+
+.queue-attention-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.queue-attention-heading h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+}
+
+#map-warning-banner {
   margin: 8px 0;
   padding: 10px 12px;
   border: 1px solid var(--warn-note-border);
@@ -1755,13 +1806,8 @@ button.danger-btn {
   font-size: 12px;
 }
 
-.queue-attention:not(:has(.queue-attention-row, #map-warning-banner:not([hidden]))) {
+#map-warning-banner[hidden] {
   display: none;
-}
-
-.queue-attention-title {
-  font-weight: bold;
-  margin-bottom: 6px;
 }
 
 .queue-attention-row {
@@ -1780,16 +1826,6 @@ button.danger-btn {
 .queue-attention-actions {
   display: inline-flex;
   gap: 6px;
-}
-
-#map-warning-banner {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--warn-note-border);
-}
-
-.queue-attention-row + #map-warning-banner {
-  margin-top: 6px;
 }
 
 .demo-group-ungroup-btn {

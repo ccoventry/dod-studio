@@ -143,14 +143,51 @@ test('a part removed while the question is up: Group then saves nothing', async 
   expect(await state(page)).toBeUndefined();
 });
 
-test('the question names each demo file, and a group row has a visible Ungroup', async ({ page }) => {
+test('the question names each demo file', async ({ page }) => {
   await gotoHarness(page);
   await expect(prompt(page).locator('.queue-attention-text')).toContainText('h1_p1.dem, h1_p2.dem');
+});
+
+test('the bar counts the demos and the group to make', async ({ page }) => {
+  await gotoHarness(page);
+  await expect(page.locator('#queue-attention-text')).toHaveText('⚠ 3 demos need attention: 1 to group');
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await expect(page.locator('#queue-attention-bar')).toBeHidden();
+});
+
+test('a group row has a visible Ungroup, which takes the group apart', async ({ page }) => {
+  await gotoHarness(page);
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
   await expect(prompt(page)).toHaveCount(0);
   await groupRows(page).first().getByRole('button', { name: 'Ungroup' }).click();
   await expect(groupRows(page)).toHaveCount(0);
   await expect(prompt(page)).toHaveCount(0);
+});
+
+test('Ungroup does not select the group row', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await groupRows(page).first().getByRole('button', { name: 'Ungroup' }).click();
+  expect(await page.evaluate(() => window.__selected)).toBeUndefined();
+});
+
+test('a part leaving the queue takes the group question off the list at the next draw', async ({ page }) => {
+  await gotoHarness(page);
+  await expect(prompt(page)).toHaveCount(1);
+  await page.evaluate(() => { window.__demos.splice(1, 1); window.__render(); });
+  await expect(prompt(page)).toHaveCount(0);
+});
+
+test('the question waits out Rescan Recent Sessions, then shows for the session it reopens', async ({ page }) => {
+  await page.addInitScript(() => { window.__quiet = true; });
+  await gotoHarness(page);
+  await expect(prompt(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    window.__quiet = false;
+    window.__groups.setState(undefined); // the reopened session's load
+  });
+  await page.evaluate(() => window.__regroup());
+  await expect(prompt(page)).toHaveCount(1);
 });
 
 test('a grouped half that grows a part replaces its group, never a second one', async ({ page }) => {

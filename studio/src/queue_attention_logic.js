@@ -16,6 +16,9 @@ import { setId } from './demo_groups_logic.js';
 
 export const KIND = { GROUP: 'group', SPLIT: 'split', REPAIR: 'repair', CAMERA: 'camera' };
 
+/** The window's sections after Maps needed, in the order they list. */
+const SECTION_ORDER = [KIND.SPLIT, KIND.REPAIR, KIND.GROUP, KIND.CAMERA];
+
 /**
  * The panel's rows, group offers first, then each demo's in queue order:
  * `{ id, kind, demos, set? }`. `offers` are demo_groups.js's sets still to
@@ -54,4 +57,23 @@ export function countByKind(items) {
 /** One text that changes when the panel's rows do. */
 export function signature(items) {
   return items.map((i) => i.id).join('\n');
+}
+
+/** The rows of each kind, as `{ kind, items }` in SECTION_ORDER, empty kinds left out. */
+export function sectionsOf(items) {
+  return SECTION_ORDER.map((kind) => ({ kind, items: items.filter((i) => i.kind === kind) })).filter((s) => s.items.length > 0);
+}
+
+/**
+ * What the bar says: how many different demos need something, and how many
+ * rows of each kind (`maps` the map problems still shown, which carry the
+ * paths of the demos they are about).
+ */
+export function barCounts(items, mapProblems) {
+  const paths = new Set();
+  items.forEach((i) => i.demos.forEach((d) => paths.add(d.path)));
+  mapProblems.forEach((p) => (p.demoPaths || []).forEach((path) => paths.add(path)));
+  const counts = { maps: mapProblems.length, ...countByKind(items) };
+  const total = mapProblems.length + items.length;
+  return { demos: paths.size, counts: { maps: 0, split: 0, repair: 0, group: 0, camera: 0, ...counts }, total };
 }

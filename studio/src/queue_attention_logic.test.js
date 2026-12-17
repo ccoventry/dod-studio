@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 
 vi.mock('./ipc_bridge.js', async (importOriginal) => ({ ...(await importOriginal()), logFrontendEvent: vi.fn() }));
 
-const { attentionItems, countByKind, signature, KIND } = await import('./queue_attention_logic.js');
+const { attentionItems, barCounts, countByKind, sectionsOf, signature, KIND } = await import('./queue_attention_logic.js');
 
 const cache = (answers = {}) => ({ last: (path) => answers[path] ?? null });
 const demo = (name, extra = {}) => ({ path: `C:/d/${name}`, name, file_key: name, ...extra });
@@ -26,15 +26,26 @@ describe('the needs-attention panel rows', () => {
     expect(run([d], { repairable: cache({ [d.path]: false }) })).toEqual([]);
   });
 
-  it('lists a demo with no camera data, and a demo with two problems twice', () => {
+  it('lists a demo with no camera data', () => {
+    expect(run([demo('c.dem', { no_camera_data: true })]).map((i) => i.kind)).toEqual([KIND.CAMERA]);
+  });
+
+  it('lists a demo with two problems once for each', () => {
     const d = demo('c.dem', { no_camera_data: true, signon_maps: ['a', 'b'] });
     expect(run([d]).map((i) => i.kind)).toEqual([KIND.SPLIT, KIND.CAMERA]);
   });
 
-  it('skips a missing demo and a dismissed row', () => {
-    const gone = demo('m.dem', { missing: true, no_camera_data: true });
+  it('lists no Repair once the demo is split already', () => {
+    const d = demo('b.dem', { signon_maps: ['dod_anzio', 'dod_avalanche'], damage: { read_up_to_secs: 90 } });
+    expect(run([d], { split: cache({ [d.path]: { split: true, files: [] } }) })).toEqual([]);
+  });
+
+  it('skips a missing demo', () => {
+    expect(run([demo('m.dem', { missing: true, no_camera_data: true })])).toEqual([]);
+  });
+
+  it('skips a dismissed row', () => {
     const d = demo('c.dem', { no_camera_data: true });
-    expect(run([gone])).toEqual([]);
     expect(run([d], { dismissed: new Set([`camera|${d.path}`]) })).toEqual([]);
   });
 
@@ -47,9 +58,35 @@ describe('the needs-attention panel rows', () => {
     expect(items[0].demos).toEqual([a, b]);
   });
 
-  it('counts by kind and changes its signature with the rows', () => {
+  it('counts by kind', () => {
     const items = run([demo('c.dem', { no_camera_data: true }), demo('d.dem', { no_camera_data: true })]);
     expect(countByKind(items)).toEqual({ camera: 2 });
+  });
+
+  it('changes its signature with the rows', () => {
+    const items = run([demo('c.dem', { no_camera_data: true }), demo('d.dem', { no_camera_data: true })]);
     expect(signature(items)).not.toBe(signature(items.slice(1)));
+  });
+});
+
+describe('the bar and the window sections', () => {
+  const cam = (name) => demo(name, { no_camera_data: true });
+
+  it('counts each demo once across its rows and the map problems', () => {
+    const d = demo('c.dem', { no_camera_data: true, signon_maps: ['a', 'b'] });
+    const items = run([d, cam('e.dem')]);
+    const maps = [{ demoPaths: [d.path, 'C:/d/x.dem'] }];
+    expect(barCounts(items, maps)).toEqual({
+      demos: 3, total: 4, counts: { maps: 1, split: 1, repair: 0, group: 0, camera: 2 },
+    });
+  });
+
+  it('has nothing to show when no row is left', () => {
+    expect(barCounts([], []).total).toBe(0);
+  });
+
+  it('orders the sections two maps, damaged, groups, no camera and leaves empty ones out', () => {
+    const items = run([cam('c.dem'), demo('b.dem', { signon_maps: ['a'], damage: { read_up_to_secs: 9 } }), demo('t.dem', { signon_maps: ['a', 'b'] })]);
+    expect(sectionsOf(items).map((s) => s.kind)).toEqual([KIND.SPLIT, KIND.REPAIR, KIND.CAMERA]);
   });
 });

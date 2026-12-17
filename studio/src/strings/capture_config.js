@@ -422,6 +422,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     DOWNLOAD_BUTTON: 'Download',
     DOWNLOAD_ALL_BUTTON: 'Download all',
     DISMISS_BUTTON: 'Dismiss',
+    ROW_DISMISS: '×',
+    ROW_DISMISS_TITLE: 'Hide this map until the project is opened again. The demo stays as it is.',
     DOWNLOADING: 'Downloading…',
     // "Downloading dod_anzio (1 of 3): 2.1 of 6 MB"; no count for one map.
     downloadingLine: (map, index, count, bytes) =>

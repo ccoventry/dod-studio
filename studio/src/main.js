@@ -157,7 +157,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
   // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
   const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); }, isQuiet: isRescanRecentRunning });
-  createQueueAttention({ getDemos: queue.getDemos, groups: demoGroups }); // the queue's needs-attention panel (#2065)
+  const queueAttention = createQueueAttention({ getDemos: queue.getDemos, groups: demoGroups }); // the needs-attention bar and window (#2065)
   const projectSession = createProjectSession({
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),
@@ -175,7 +175,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     onProjectRenamed: (oldPath, newPath) => recentProjects.rename(oldPath, newPath),
     refuseDuringBatch: batchGuard.refuseDuringBatch,
     onStatusChange: () => { queue.renderQueue(); queue.redrawSelected(); },
-    getDemoGroups: demoGroups.getState, setDemoGroups: demoGroups.setState,
+    getDemoGroups: demoGroups.getState, setDemoGroups: (raw) => { demoGroups.setState(raw); queueAttention.reset(); },
     offerCopies: () => coveredDemos.offerOnOpen(), getKeptCopies: () => coveredDemos.getKept(), setKeptCopies: (raw) => coveredDemos.setKept(raw),
   });
   const { markProjectDirty: markSessionDirty, saveProjectSession, needsSavePrompt, requestUnsavedChangesConfirmation, openProject } = projectSession;

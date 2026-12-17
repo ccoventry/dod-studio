@@ -490,6 +490,7 @@ export const WORKSPACE_STRINGS = {
     SKIP_HINT: 'This takes a while: “Skip for now” leaves a session until you next open it.',
     RESCAN_ALL: 'Rescan all',
     CANCEL: 'Cancel',
+    NOT_NOW: 'Not now',
     SKIP: 'Skip for now',
     SKIPPED: 'Skipped',
     TIME_PENDING: 'working out how long…',
