@@ -244,7 +244,9 @@ survives HLAE's read.
 
 **On the working install here, neither exists** — that folder contains only the readme. So this
 feature does nothing at all until that is addressed, and it will fail in the least helpful way: a
-capture that runs and produces no video.
+capture that runs and produces no video. The take check now catches that case: a direct-to-video take that holds
+its `sound.wav` and no picture is not marked Captured, and Last Batch, a toast and the activity log
+say HLAE's FFmpeg never started (#2082, `no_video_takes.rs`).
 
 **Recommended handling: detect, then offer to write the `.ini` — never overwrite one.**
 

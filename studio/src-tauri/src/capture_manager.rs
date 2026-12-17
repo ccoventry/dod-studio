@@ -800,8 +800,10 @@ pub(crate) fn mark_cut_short(
         return;
     };
     let block = &mut verified[i];
-    // A cut clip's take is short too: the batch's end is the reason it gives.
-    block.cut_short = block.captured || block.cut_short;
+    // A cut clip's take is short too: the batch's end is the reason it gives,
+    // also for a take with no video yet (#2082): the end, not FFmpeg, is why.
+    block.cut_short = block.captured || block.cut_short || block.no_video;
+    block.no_video = false;
     if block.cut_short {
         block.cut_by = Some(cut_by);
     }
@@ -882,7 +884,7 @@ fn take_folder_has_content(path: &Path) -> bool {
 /// Whether a block's take was rendered and then deleted while the batch ran
 /// (Render While Capturing, #861): its folder keeps only the render history,
 /// which shows a finished render. That take was captured.
-fn rendered_while_capturing(block_folder: &Path) -> bool {
+pub(crate) fn rendered_while_capturing(block_folder: &Path) -> bool {
     native::hlcr::take_meta::read_history(block_folder)
         .iter()
         .any(|r| r.outcome == native::hlcr::take_meta::RenderOutcome::Finished)
