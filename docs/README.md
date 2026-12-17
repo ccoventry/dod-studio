@@ -65,6 +65,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 ## Project
 - [versioning_and_releases.md](versioning_and_releases.md) — version numbers, channels and how a release is cut.
 - [housekeeping.md](housekeeping.md) — the routine pass that keeps PRs, issues, branches, docs, CLAUDE.md, the coding-standards trend, CI, dependencies and the agents' notes current: what each part checks, and the report-first rule.
+- [dev_workflow.md](dev_workflow.md) — how a PR gets into `dev` (CI, reviews, test steps, the merge train), with CI job times, review rounds and time to merge measured, and what the dev-workflow step-back review checked.
 - [studio_everyday_use.md](studio_everyday_use.md) — where the owner's everyday time in Studio goes (reviewing, tuning a look by capture and render, pruning the queue, repeated messages), measured from activity logs, what the UI facelift covers of it, and what the step-back review of this area checked.
 - [step_back_reviews.md](step_back_reviews.md) — the review that asks whether one area of the app (capture, rendering, the VEGAS path, analysis, everyday use, dev workflow) is still built the best way: what it contains, the rotation, and the log.
 - [third_party_notices.md](third_party_notices.md) — the libraries whose licences ask for more than a licence file, or aren't open source (UnRAR, for reading .rar files), and the MIT code our work derives from (HLAE's DemoTools, for converting protocol-47 demos).
