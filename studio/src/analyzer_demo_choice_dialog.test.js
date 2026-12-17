@@ -12,7 +12,7 @@ function fakeElement(tag) {
     setAttribute(k, v) { el.attrs[k] = v; },
     addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
     click() { (listeners.click || []).forEach((f) => f()); },
-    focus() { el.focused = true; },
+    focus() { el.focused = true; document.activeElement = el; },
     querySelector(sel) { return sel === 'button' ? el.children.find((c) => c.tag === 'button') || null : null; },
   };
   return el;
@@ -24,6 +24,7 @@ beforeEach(() => {
   vi.stubGlobal('document', {
     createElement: fakeElement,
     body: fakeElement('body'),
+    activeElement: null,
     querySelectorAll: () => [],
   });
   vi.stubGlobal('window', {
@@ -62,6 +63,38 @@ describe('askAnalyzerDemo', () => {
     const b = askAnalyzerDemo(['a.dem', 'b.dem']);
     buttonsOf(document.body.children[1]).children[1].click();
     expect(await b.answer).toEqual({ kind: 'cancel' });
+  });
+
+  it('Esc cancels even with another dialog open beneath, and stops the key there', async () => {
+    const q = askAnalyzerDemo(['a.dem', 'b.dem']);
+    const stop = vi.fn();
+    document.querySelectorAll = () => [fakeElement('div')];
+    keys[0]({ key: 'Escape', stopPropagation: stop });
+    expect(await q.answer).toEqual({ kind: 'cancel' });
+    expect(stop).toHaveBeenCalled();
+  });
+
+  it('Tab wraps inside the dialog and closing puts focus back', async () => {
+    const opener = fakeElement('button');
+    opener.focus();
+    const q = askAnalyzerDemo(['a.dem', 'b.dem']);
+    const modal = document.body.children[0];
+    const cancel = buttonsOf(modal).children[1];
+    cancel.focus();
+    const tab = { key: 'Tab', shiftKey: false, preventDefault: vi.fn() };
+    keys[0](tab);
+    expect(document.activeElement).toBe(list(modal).children[0]);
+    keys[0]({ key: 'Tab', shiftKey: true, preventDefault: vi.fn() });
+    expect(document.activeElement).toBe(cancel);
+    cancel.click();
+    await q.answer;
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('add says how many demos were new', () => {
+    const q = askAnalyzerDemo(['a.dem', 'b.dem']);
+    expect(q.add(['b.dem', 'c.dem'])).toBe(1);
+    expect(q.add(['c.dem'])).toBe(0);
   });
 
   it('Esc cancels', async () => {

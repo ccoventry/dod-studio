@@ -140,7 +140,7 @@ export function dismissThemedConfirm(result) {
  *  one, whose caller never hears back unless it gave a `replacedAnswer`, so a
  *  prompt nobody clicked for (batch_resume.js, themed_confirm_turn.js) waits
  *  for this to clear. */
-function isThemedConfirmOpen() {
+export function isThemedConfirmOpen() {
   return pendingResolve !== null;
 }
 

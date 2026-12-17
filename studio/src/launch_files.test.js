@@ -40,7 +40,7 @@ function fakeQuestion(demos) {
   const shown = [...demos];
   let choose;
   const answer = new Promise((resolve) => { choose = resolve; });
-  const question = { answer, add: (more) => shown.push(...more), list: () => [...shown], choose };
+  const question = { answer, add: (more) => { const fresh = more.filter((p) => !shown.includes(p)); shown.push(...fresh); return fresh.length; }, list: () => [...shown], choose };
   fakeQuestion.last = question;
   return question;
 }
@@ -88,8 +88,8 @@ describe('createLaunchFiles', () => {
   describe('several demos and the Demo Analyzer', () => {
     const three = ['D:\\demos\\a.dem', 'D:\\demos\\b.dem', 'D:\\demos\\c.dem'];
 
-    async function asked(files = [three]) {
-      const h = harness({ files });
+    async function asked(files = [three], scanning = false) {
+      const h = harness({ files, scanning });
       const started = h.launch.start();
       await vi.waitFor(() => expect(h.app.askDemo).toHaveBeenCalled());
       return { ...h, started, question: fakeQuestion.last };
@@ -147,6 +147,17 @@ describe('createLaunchFiles', () => {
       question.choose({ kind: 'studio' });
       await started;
       expect(app.addDemosToQueue).toHaveBeenCalledWith([...three, 'D:\\demos\\d.dem']);
+    });
+
+    it('"open all in Studio" during a scan switches the setting, queues nothing and does not log them as opened', async () => {
+      const { app, question, started } = await asked([three], true);
+      question.choose({ kind: 'studio' });
+      await started;
+      expect(app.setDemTarget).toHaveBeenCalledWith('queue');
+      expect(app.addDemosToQueue).not.toHaveBeenCalled();
+      expect(app.toast).toHaveBeenCalledWith(expect.stringMatching(/scan is running.*Open \.dem Files In.*Studio's Queue/), 'warning', expect.any(Number));
+      expect(app.log).toHaveBeenCalledWith(expect.stringContaining('were not added'));
+      expect(app.log).not.toHaveBeenCalledWith(expect.stringContaining('opened in Studio'));
     });
 
     it('the Studio queue target never asks', async () => {
@@ -313,18 +324,90 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     fakeQuestion.last.choose({ kind: 'cancel' });
   });
 
-  it('a late copy of a cancelled burst is not asked about again', async () => {
+  it('a copy already on its way when the question is cancelled is dropped, with a toast', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(350);
+    h.handOver(['c.dem']);
+    await vi.advanceTimersByTimeAsync(10);
+    fakeQuestion.last.choose({ kind: 'cancel' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.askDemo).toHaveBeenCalledTimes(1);
+    expect(h.app.openDemoInAnalyzer).not.toHaveBeenCalled();
+  });
+
+  it('a demo opened after Cancel opens, whenever it comes', async () => {
     vi.useFakeTimers();
     const h = liveHarness();
     await startedLongAgo(h);
     h.handOver(['a.dem', 'b.dem']);
     await vi.advanceTimersByTimeAsync(400);
     fakeQuestion.last.choose({ kind: 'cancel' });
-    await vi.advanceTimersByTimeAsync(100);
-    h.handOver(['c.dem', 'd.dem']);
-    await vi.advanceTimersByTimeAsync(1000);
+    for (const [i, name] of ['c.dem', 'd.dem', 'e.dem'].entries()) {
+      await vi.advanceTimersByTimeAsync(1500);
+      h.handOver([name]);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(h.app.openDemoInAnalyzer).toHaveBeenCalledTimes(i + 1);
+    }
     expect(h.app.askDemo).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second single demo 1.5 s after the first opens without a question', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['a.dem']);
+    await vi.advanceTimersByTimeAsync(1800);
+    h.handOver(['b.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(h.app.askDemo).not.toHaveBeenCalled();
+    expect(h.app.openDemoInAnalyzer).toHaveBeenLastCalledWith('b.dem');
+  });
+
+  it('after a pick, a single demo a moment later opens without asking again', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    fakeQuestion.last.choose({ kind: 'pick', path: 'b.dem' });
+    await vi.advanceTimersByTimeAsync(100);
+    h.handOver(['c.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(h.app.askDemo).toHaveBeenCalledTimes(1);
+    expect(h.app.openDemoInAnalyzer).toHaveBeenLastCalledWith('c.dem');
+  });
+
+  it('a demo handed over twice while the question is open is not logged as joined', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    h.handOver(['b.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(h.app.log).not.toHaveBeenCalledWith(expect.stringContaining('joined'));
+    fakeQuestion.last.choose({ kind: 'cancel' });
+    await vi.advanceTimersByTimeAsync(10);
+  });
+
+  it('a take that fails while the question is open is logged with its error and the question stays open', async () => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    h.handOver(['a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    h.app.take.mockRejectedValueOnce(new Error('pipe closed'));
+    h.handOver(['c.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('pipe closed'));
     expect(h.app.openDemoInAnalyzer).not.toHaveBeenCalled();
+    error.mockRestore();
+    fakeQuestion.last.choose({ kind: 'cancel' });
+    await vi.advanceTimersByTimeAsync(10);
   });
 
   it('a batch split past the quiet spell does not replace the project the first opened', async () => {

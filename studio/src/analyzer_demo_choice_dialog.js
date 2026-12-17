@@ -6,7 +6,10 @@
 
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
-import { isDialogOpenBesides } from './themed_confirm.js';
+import { isThemedConfirmOpen } from './themed_confirm.js';
+import { demTargetNames } from './analyzer_demo_choice.js';
+
+const S = () => STRINGS.OPENED_FILES.analyzerChoice;
 
 function element(tag, className, text) {
   const el = document.createElement(tag);
@@ -15,10 +18,10 @@ function element(tag, className, text) {
   return el;
 }
 
-function demoButton(path, S) {
+function demoButton(path) {
   const button = element('button', 'analyzer-choice-demo');
   button.type = 'button';
-  button.title = `${S.OPEN_ONE_TITLE}: ${path}`;
+  button.title = `${S().OPEN_ONE_TITLE}: ${path}`;
   button.append(
     element('span', 'analyzer-choice-name', fileNameOf(path) || path),
     element('span', 'analyzer-choice-folder', shortFolder(folderOf(path))),
@@ -26,64 +29,100 @@ function demoButton(path, S) {
   return button;
 }
 
-/**
- * Shows the question for `demos`. `answer` resolves to a choice
- * ({kind: 'pick', path}, {kind: 'studio'} or {kind: 'cancel'}, Esc included)
- * and the dialog is gone by then; `add(paths)` extends the list while open.
- */
-export function askAnalyzerDemo(demos) {
-  const S = STRINGS.OPENED_FILES.analyzerChoice;
+/** The dialog's elements: the modal, the demo list, the message line and the two buttons. */
+function buildDialog() {
   const modal = element('div', 'modal');
   modal.id = 'analyzer-choice-modal';
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
   modal.setAttribute('aria-labelledby', 'analyzer-choice-title');
   const content = element('div', 'modal-content analyzer-choice-content');
-  const heading = element('h2', '', S.TITLE);
+  const heading = element('h2', '', S().TITLE);
   heading.id = 'analyzer-choice-title';
   const message = element('p');
   const list = element('div', 'analyzer-choice-list');
-  const studio = element('button', 'primary-btn', S.OPEN_IN_STUDIO);
+  const studio = element('button', 'primary-btn', S().OPEN_IN_STUDIO);
   studio.id = 'analyzer-choice-studio-btn';
   studio.type = 'button';
-  const cancel = element('button', '', S.CANCEL);
+  const cancel = element('button', '', S().CANCEL);
   cancel.id = 'analyzer-choice-cancel-btn';
   cancel.type = 'button';
   const buttons = element('div', 'analyzer-choice-buttons');
   buttons.append(studio, cancel);
-  content.append(heading, message, list, element('p', 'analyzer-choice-note', S.OPEN_IN_STUDIO_NOTE), buttons);
+  const note = element('p', 'analyzer-choice-note', S().openInStudioNote(demTargetNames()));
+  content.append(heading, message, list, note, buttons);
   modal.append(content);
+  return { modal, message, list, studio, cancel };
+}
 
-  let onChoose = () => {};
+/** The demos listed so far, and the list's buttons. `add` returns how many were new. */
+function createDemoList({ message, list }, onPick) {
   const shown = [];
   const add = (paths) => {
+    let added = 0;
     for (const path of paths) {
       if (shown.includes(path)) continue;
       shown.push(path);
-      const button = demoButton(path, S);
-      button.addEventListener('click', () => onChoose({ kind: 'pick', path }));
+      added += 1;
+      const button = demoButton(path);
+      button.addEventListener('click', () => onPick(path));
       list.append(button);
     }
-    message.textContent = S.message(shown.length);
+    message.textContent = S().message(shown.length);
+    return added;
   };
-  add(demos);
-  document.body.append(modal);
-  list.querySelector('button')?.focus();
+  return { add, list: () => [...shown] };
+}
+
+/** The focusable controls inside the dialog, in Tab order. */
+const focusables = (dialog) => [...dialog.list.children, dialog.studio, dialog.cancel];
+
+/** Tab stays inside the dialog: it wraps from the last control to the first and back. */
+function trapTab(e, dialog) {
+  const items = focusables(dialog);
+  const at = items.indexOf(document.activeElement);
+  const wrapTo = e.shiftKey && at <= 0 ? items[items.length - 1] : !e.shiftKey && at === items.length - 1 ? items[0] : null;
+  if (!wrapTo) return;
+  e.preventDefault?.();
+  wrapTo.focus();
+}
+
+/**
+ * Shows the question for `demos`. `answer` resolves to a choice
+ * ({kind: 'pick', path}, {kind: 'studio'} or {kind: 'cancel'}, Esc included)
+ * and the dialog is gone by then; `add(paths)` extends the list while open and
+ * `list()` is the list as it stands.
+ */
+export function askAnalyzerDemo(demos) {
+  const dialog = buildDialog();
+  const before = document.activeElement;
+  let finish = () => {};
+  const shown = createDemoList(dialog, (path) => finish({ kind: 'pick', path }));
+  shown.add(demos);
+  document.body.append(dialog.modal);
+  dialog.list.children[0]?.focus();
 
   const answer = new Promise((resolve) => {
     const close = (choice) => {
       window.removeEventListener('keydown', onKey, true);
-      modal.remove();
+      dialog.modal.remove();
+      before?.focus?.();
       resolve(choice);
     };
     function onKey(e) {
-      // Esc is for the dialog on top.
-      if (e.key === 'Escape' && !isDialogOpenBesides(modal)) close({ kind: 'cancel' });
+      // Only a confirm box drawn above this one (z-index 1100) takes Esc
+      // first: every other dialog is below it, so Esc is for this one.
+      if (e.key === 'Escape' && !isThemedConfirmOpen()) {
+        e.stopPropagation?.();
+        close({ kind: 'cancel' });
+      } else if (e.key === 'Tab' && !isThemedConfirmOpen()) {
+        trapTab(e, dialog);
+      }
     }
-    onChoose = close;
+    finish = close;
     window.addEventListener('keydown', onKey, true);
-    studio.addEventListener('click', () => close({ kind: 'studio' }));
-    cancel.addEventListener('click', () => close({ kind: 'cancel' }));
+    dialog.studio.addEventListener('click', () => close({ kind: 'studio' }));
+    dialog.cancel.addEventListener('click', () => close({ kind: 'cancel' }));
   });
-  return { answer, add, list: () => [...shown] };
+  return { answer, add: shown.add, list: shown.list };
 }
