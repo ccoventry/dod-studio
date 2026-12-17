@@ -242,7 +242,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     let release;
     const gate = new Promise((r) => { release = r; });
     const rowJob = runRepairJob({ path: CUT }, async () => { await gate; throw new Error('x'); }, null, 'repairSplit');
-    rowJob.catch(() => {});
+    rowJob.catch(() => { /* the throw is the point: runRepairJob rejects and the test must not leave it unhandled */ });
     const repair = vi.fn().mockResolvedValue(false);
     const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm: vi.fn().mockResolvedValue('repair'), log: vi.fn(), repair, onRepair: () => release() });
     expect(out.split).toEqual([]);
