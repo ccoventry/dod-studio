@@ -180,7 +180,8 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
           log(R.cutOffWaitStoppedLog(preview, name));
           break;
         }
-        if (rowJob.kind === 'repairSplit' && copy !== false) {
+        // null: the job threw (runRepairJob logged it), so nothing was split.
+        if (rowJob.kind === 'repairSplit' && copy !== false && copy !== null) {
           split.push(name);
           continue;
         }

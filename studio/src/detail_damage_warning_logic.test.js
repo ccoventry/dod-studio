@@ -11,7 +11,7 @@ describe('tellsToRepairFirst', () => {
   });
 
   it("words a cut-off file's damage line as one that plays up to the cut, which playdemo refuses (#1983)", () => {
-    expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory: Studio plays it up to there at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it, until it is repaired.");
+    expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory: Studio plays it up to there at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it. Repairing it fixes both.");
   });
 });
 // A highlight whose last kill is at `end` on the playback clock.

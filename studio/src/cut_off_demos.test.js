@@ -234,7 +234,18 @@ describe('confirmCutOffDemos (#1983)', () => {
       expect(text).toContain('Studio plays it up to');
       expect(text).toContain('at any time');
       expect(text).toContain("Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing)");
+      expect(text).toContain("the console's playdemo refuses it. Repairing it fixes both.");
     }
+  });
+
+  it('does not list a Repair & Split that threw as split: nothing was split', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const rowJob = runRepairJob({ path: CUT }, async () => { await gate; throw new Error('x'); }, null, 'repairSplit');
+    rowJob.catch(() => {});
+    const repair = vi.fn().mockResolvedValue(false);
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm: vi.fn().mockResolvedValue('repair'), log: vi.fn(), repair, onRepair: () => release() });
+    expect(out.split).toEqual([]);
   });
 
   it('says no Repair first was tried after Start anyway or Cancel', async () => {

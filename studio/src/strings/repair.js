@@ -8,7 +8,7 @@
 // since Core.dll keeps the last demo's directory count (the hook's
 // demo_directory_reset, docs/goldsrc_hw_dll_survey.md §14.2). `where` is
 // 'there' or 'here'.
-const cutOffWhere = (where) => `Studio plays it up to ${where} at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it, until it is repaired.`;
+const cutOffWhere = (where) => `Studio plays it up to ${where} at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it. Repairing it fixes both.`;
 
 const DETAIL_OFFER = {
   offered: ' Repair to see them.',
