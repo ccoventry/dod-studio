@@ -14,7 +14,7 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   are reached by Split.
 - **Lives:** `use_kill_streak_updates` in `analysis/src/kill.rs` cuts each player's kills at their
   death, at a round reset and at a change of slot; a grenade or rocket kill just after a respawn joins
-  the life it was thrown in (#1591, #1620).
+  the life it was thrown in (#1091, #1591; rockets sharing the grenade bounds is the open #1620).
 - **Highlights:** `analysis/src/highlights.rs` makes one highlight per life with kills, with a
   headshot mark (#1128) and flag tags (#1132). A POV demo lists its recorder's, an HLTV demo
   everyone's (#247's D18). `native::patch::scanner::capture_streaks` turns them into the Highlights
@@ -49,7 +49,7 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
 | Another GoldSrc demo parser | Keep ours | Parses every real demo measured, about a second each |
 | Analyse every map of a multi-map demo | Not now | First-map-only matches what `viewdemo` plays (#217), and only a few demos are affected; a note pointing to Split is the cheaper fix (#1938) |
 | Rank by kill count, or kill count and pace | Already enough for ordering | Measured on the owner's marks above; pace adds nothing to the top quarter |
-| #621's tags and a "Worth a look" filter | Spike proposed | The rows the owner keeps but kill count ranks low are 1-2 kill lives with a reason a tag could find; #621's tags reached 79-97% recall against the WSOD25 notes, never scored against the owner's Keep/Skip marks |
+| #621's tags and a "Worth a look" filter | Spike proposed | The rows the owner keeps but kill count ranks low are 1-2 kill lives with a reason a tag could find; #621's tags: noscope, cap, prefire and wall reached 79-97% recall against the WSOD25 notes; nade, jump, double and flick 59-68%, long shot 40% (#621); never scored against the owner's Keep/Skip marks |
 | Commercial auto-clippers (CS2) | Nothing to adopt | They key on kill events, multi-kills and clutches, the signals Studio already reads, and none reads GoldSrc demos |
 
 ## The spike as proposed
