@@ -838,7 +838,11 @@ fn many(n: usize) -> Vec<(String, DemoType, Roster)> {
 }
 
 #[test]
-fn twenty_thousand_rows_group_within_a_second() {
+fn twenty_thousand_rows_group_in_seconds_not_minutes() {
+    // Comparing every pair of 20,000 rows took 16 s in a release build; a
+    // debug build takes minutes. Comparing nearby loads of a map takes about
+    // 0.25 s here in a debug build and 1.2 s on a loaded CI runner, so 10 s
+    // tells the two apart without failing on a slow machine.
     let demos = many(20_000);
     let rows: Vec<DemoMatch> = demos.iter().map(|(p, t, _)| row(p, *t)).collect();
     let rosters: HashMap<&str, &Roster> = demos.iter().map(|(p, _, r)| (p.as_str(), r)).collect();
@@ -851,7 +855,7 @@ fn twenty_thousand_rows_group_within_a_second() {
     let took = started.elapsed();
     assert_eq!(out.len(), 20_000);
     assert!(out.iter().any(|r| r.same_match.is_some()));
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
 }
 
 #[test]
