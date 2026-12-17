@@ -43,6 +43,7 @@ import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
 import { startSkippedDemosLine } from './skipped_demos_line.js';
 import { refreshAfterTyping } from './input_refresh.js';
 import { isTestBatch } from './obs_test_flag.js';
+import { isTryBusy } from './watch_in_game_logic.js';
 import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
@@ -1222,6 +1223,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         stopWith(STRINGS.BATCH_CATCH_UP.STILL_RUNNING_NOT_STARTED);
         return;
       }
+      // A Watch in Game or Test Capture still starting would send its batch
+      // into this one's game (#2113).
+      if (isTryBusy()) return stopWith(STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY);
 
       // OBS mode: verify live, right before committing to a batch, rather
       // than trusting whatever a check found minutes (or a whole session)

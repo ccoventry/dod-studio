@@ -47,6 +47,30 @@ mod tests {
     use super::*;
     use crate::test_support::Scratch;
 
+    /// The page names a Test Capture's session with the same prefix and
+    /// stamp this module takes as one (`watch_in_game_logic.js`), or its
+    /// takes would go out as a real batch's.
+    #[test]
+    fn the_pages_test_capture_session_is_one_this_module_knows() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../studio/src/watch_in_game_logic.js"),
+        )
+        .unwrap();
+        let line = js
+            .lines()
+            .find(|l| l.starts_with("const TEST_SESSION_PREFIX = "))
+            .expect("TEST_SESSION_PREFIX in watch_in_game_logic.js");
+        assert_eq!(
+            line,
+            format!("const TEST_SESSION_PREFIX = '{SESSION_PREFIX}';")
+        );
+        // The stamp testSessionId writes (YYYYMMDD_HHMMSS).
+        assert!(is_test_capture_session(&format!(
+            "{SESSION_PREFIX}20261217_030405"
+        )));
+    }
+
     #[test]
     fn only_a_stamped_test_capture_folder_counts() {
         assert!(is_test_capture_session("test_capture_20261217_031500"));

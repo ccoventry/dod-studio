@@ -4,9 +4,10 @@
 // and the mocked start_capture_batch plays a Test Capture's batch and the
 // test_capture_takes_verified the backend sends for its session.
 import { test, expect } from './fixtures.js';
+import { bootWithDemos } from './sizing-data.js';
 
-async function gotoHarness(page, { gameOpen = false, reusePid = 4242, watchFails = null } = {}) {
-  await page.addInitScript(([open, pid, fails]) => {
+async function gotoHarness(page, { gameOpen = false, reusePid = 4242, watchFails = null, cancelTest = false } = {}) {
+  await page.addInitScript(([open, pid, fails, cancel]) => {
     window.__mockInvokeHandlers = {
       check_engine_processes: () => open,
       steam_state: () => 'ready',
@@ -19,13 +20,18 @@ async function gotoHarness(page, { gameOpen = false, reusePid = 4242, watchFails
         return { pid: 4242, launched: !open };
       },
       start_capture_batch: ({ payload }) => {
+        if (cancel) {
+          setTimeout(() => window.__mockEmit('capture_status', { running: true, status: 'Starting the game…' }), 10);
+          setTimeout(() => window.__mockEmit('capture_status', { running: false, cancelled: true, status: 'Cancelled' }), 30);
+          return;
+        }
         const take = `D:\\captures\\${payload.session_id}\\test_b0`;
         setTimeout(() => window.__mockEmit('capture_status', { running: true, status: 'Recording clip 1 of 1', index: 0, total: 1 }), 10);
         setTimeout(() => window.__mockEmit('capture_status', { running: false, status: 'Batch complete' }), 30);
         setTimeout(() => window.__mockEmit('test_capture_takes_verified', { session_id: payload.session_id, blocks: [{ take_folder: take, captured: true }] }), 40);
       },
     };
-  }, [gameOpen, reusePid, watchFails]);
+  }, [gameOpen, reusePid, watchFails, cancelTest]);
   await page.goto('/tests/e2e/watch-in-game.html');
   await page.waitForFunction(() => window.__harnessReady === true);
 }
@@ -102,4 +108,76 @@ test('Test Capture with a game Studio cannot use says to close it, and starts no
   await testButtons(page).first().click();
   await expect(page.locator('#watch-progress-text')).toHaveText('Test Capture needs a game Studio can use: close the open game, then try again.');
   expect(await invocations(page, 'start_capture_batch')).toEqual([]);
+});
+
+test('a cancelled Test Capture says so, not that it failed', async ({ page }) => {
+  await gotoHarness(page, { cancelTest: true });
+  await testButtons(page).first().click();
+  await expect(page.locator('#watch-progress-text')).toHaveText('Test Capture cancelled.');
+  await expect(page.locator('.toast-error')).toHaveCount(0);
+  await expect(testButtons(page).first()).toBeEnabled();
+});
+
+test('the Try hints follow the Capture tab when hovered, without a redraw', async ({ page }) => {
+  await gotoHarness(page);
+  await expect(testButtons(page).first()).not.toHaveAttribute('title', /OBS mode/);
+  await page.selectOption('#config-capture-mode', 'obs');
+  await testButtons(page).first().hover();
+  await expect(testButtons(page).first()).toHaveAttribute('title', /OBS mode starts a fresh game/);
+  await watchButtons(page).first().hover();
+  await expect(watchButtons(page).first()).toHaveAttribute('title', /OBS mode needs no fresh game/);
+});
+
+test('a highlight with no kills is refused by both buttons', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__demo.streaks[0].kills = []; window.__render(); });
+  await watchButtons(page).first().click();
+  await expect(page.locator('.toast').last()).toContainText('This highlight has no kills to capture.');
+  expect(await invocations(page, 'watch_in_game')).toEqual([]);
+});
+
+// In the real shell: a Test Capture leaves Last Batch and the row's status as
+// they were, and Start Capture Batch waits while a watch is starting.
+test.describe('in the app shell', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  async function bootShell(page) {
+    await bootWithDemos(page, 3);
+    await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {
+      check_engine_processes: () => false,
+      steam_state: () => 'ready',
+      reveal_in_explorer: () => null,
+      // Never answers: the watch stays starting.
+      watch_in_game: () => new Promise(() => {}),
+      start_capture_batch: ({ payload }) => {
+        const take = `D:\\captures\\${payload.session_id}\\test_b0`;
+        setTimeout(() => window.__mockEmit('capture_status', { running: true, status: 'Capturing clip 1 of 1', index: 0, total: 1 }), 10);
+        setTimeout(() => window.__mockEmit('capture_status', { running: false, status: 'Done' }), 30);
+        setTimeout(() => window.__mockEmit('test_capture_takes_verified', { session_id: payload.session_id, blocks: [{ take_folder: take, captured: true }] }), 40);
+      },
+    }));
+    await page.locator('#master-demo-table-body tr').nth(1).click();
+    await expect(testButtons(page).first()).toBeVisible();
+  }
+
+  test('a Test Capture leaves Last Batch and the highlight status alone', async ({ page }) => {
+    await bootShell(page);
+    const status = page.locator('#detail-streaks-table .streak-status-select').first();
+    const before = await status.inputValue();
+    await testButtons(page).first().click();
+    await expect(page.locator('#watch-progress-text')).toHaveText(/^Test Capture landed: /);
+    await expect(page.locator('#batch-results')).toBeHidden();
+    await expect(status).toHaveValue(before);
+  });
+
+  test('Start Capture Batch waits while a Watch in Game is starting', async ({ page }) => {
+    await bootShell(page);
+    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await expect(page.locator('#start-capture-btn')).toBeEnabled();
+    await watchButtons(page).first().click();
+    await expect(watchButtons(page).first()).toBeDisabled();
+    await page.evaluate(() => document.querySelector('#start-capture-btn').click());
+    await expect(page.locator('.toast').last()).toContainText('a Watch in Game or Test Capture is still starting');
+    expect(await invocations(page, 'start_capture_batch')).toEqual([]);
+  });
 });

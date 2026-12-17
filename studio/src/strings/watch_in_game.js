@@ -26,6 +26,7 @@ export const WATCH_IN_GAME_STRINGS = {
         : 'Runs in the open game when Studio started it; otherwise starts one.',
     ].join('\n'),
     BUSY: 'A Watch in Game or Test Capture is still starting.',
+    CAPTURE_WAITS_FOR_TRY: 'Capture not started: a Watch in Game or Test Capture is still starting. Start again once it plays or lands.',
     CAPTURE_RUNNING: 'Watch in Game and Test Capture wait for the capture batch to end.',
     STILL_RUNNING_IN_GAME: 'A batch from before Studio restarted is still capturing in the game: wait for it to end.',
     // Each step, from the click to the clip's pre-roll.
@@ -48,8 +49,11 @@ export const WATCH_IN_GAME_STRINGS = {
     testFailed: (why) => `Test Capture did not start: ${why}`,
     TEST_GAME_OPEN: 'Test Capture needs a game Studio can use: close the open game, then try again.',
     TEST_OBS_GAME_OPEN: 'OBS mode starts a fresh game for Test Capture: close the open game, then try again.',
+    TEST_CANCELLED: 'Test Capture cancelled.',
+    MAPS_NOT_STARTED: 'Not started: you chose not to go ahead at the map check.',
+    /** The activity log's word for how a Test Capture ended. */
+    TEST_OUTCOME: { NOT_STARTED: 'not started', LANDED: 'landed', NO_TAKE: 'no take', CANCELLED: 'cancelled', FAILED: 'failed' },
     TEST_NO_HIGHLIGHT_KILLS: 'This highlight has no kills to capture.',
-    watchLog: (demo, kills) => `Watch in Game clicked: ${demo}, ${kills} kill(s)`,
     testLog: (demo) => `Test Capture clicked: ${demo}, 1 s at the first kill`,
     testEndLog: (outcome, seconds) => `Test Capture ended (${outcome}) after ${seconds.toFixed(1)} s`,
   },

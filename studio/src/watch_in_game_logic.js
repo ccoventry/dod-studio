@@ -9,7 +9,7 @@ import { STRINGS } from './strings.js';
 export const TRY_EVENT = 'highlight-try';
 
 /** Commands that show only in a recording, not on screen (#2096's finding);
- *  the backend's list is `native::patch::watch_batch::RECORDING_ONLY_PREFIXES`. */
+ *  mirrors `native::patch::watch_batch::RECORDING_ONLY_PREFIXES` (a Rust test checks). */
 const RECORDING_ONLY_PREFIXES = ['mirv_movie_', 'mirv_matte_'];
 
 /** The 1 s record window of a Test Capture, half before the first kill, half after. */
@@ -35,16 +35,19 @@ export function watchPayload(settings, streak) {
   return {
     ...settings,
     streaks: [streak],
-    session_id: 'watch',
     reuse_game_pid: null,
   };
 }
+
+/** A Test Capture's session folder starts with this; mirrors
+ *  `native::hlcr::test_capture::SESSION_PREFIX` (a Rust test checks). */
+const TEST_SESSION_PREFIX = 'test_capture_';
 
 /** `test_capture_YYYYMMDD_HHMMSS` for `date`: the session, and so the
  *  folder, a Test Capture records into (`native::hlcr::test_capture`). */
 export function testSessionId(date = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
-  return `test_capture_${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}_${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
+  return `${TEST_SESSION_PREFIX}${date.getFullYear()}${p(date.getMonth() + 1)}${p(date.getDate())}_${p(date.getHours())}${p(date.getMinutes())}${p(date.getSeconds())}`;
 }
 
 /** Test Capture's payload: the capture batch of one highlight cut to its
@@ -85,13 +88,23 @@ export function setTryHintSource(source) {
   hintSource = source;
 }
 
-/** What the rows' Try buttons say: `{ recordingOnly, obsMode }`. */
+/** What the rows' Try buttons say: `{ recordingOnly, obsMode }`, from the
+ *  Capture tab as it is now. */
 export function tryButtonHint() {
   const s = hintSource ? hintSource() : null;
   return {
     recordingOnly: recordingOnlyCommands(s?.initCommands || [], s?.customCommands || []),
     obsMode: s?.captureMode === 'obs',
   };
+}
+
+/** The tooltip of a row's Try button, `'watch'` or `'test'`: the Watch hint
+ *  names the recording-only commands, both name OBS mode's limit. */
+export function tryButtonTitle(action) {
+  const hint = tryButtonHint();
+  return action === 'watch'
+    ? STRINGS.WATCH_IN_GAME.watchTitle(hint.recordingOnly, hint.obsMode)
+    : STRINGS.WATCH_IN_GAME.testTitle(hint.obsMode);
 }
 
 /** The steps a watch shows, in order, for its bar. */

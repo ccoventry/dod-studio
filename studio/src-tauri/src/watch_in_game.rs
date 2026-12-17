@@ -14,8 +14,12 @@
 //! Batch row, no highlight marked, and none of the engine's watchdogs or
 //! marker waits run, so a watch can't be taken for a failed capture. What a
 //! watch shares with a capture is the game folder's helper cfg and the
-//! running flag, which it holds while it plans so neither writes over the
-//! other's files.
+//! running flag, which it holds until the game has its batch, so neither
+//! writes over the other's files or sends into the other's game.
+//!
+//! A watch's plan is written like a capture's, so a demo copy made for a
+//! hook DLL from before #779 stays beside the game until the next batch's
+//! own clean-up of stale copies (`hook_batch.rs`, `remove_stale`).
 //!
 //! The page hears each step as a `watch_progress` event, from the click to
 //! the clip's pre-roll: planning, starting the game or sending to the open
@@ -55,6 +59,12 @@ const POLL: Duration = Duration::from_millis(100);
 const GAME_CHECK: Duration = Duration::from_millis(500);
 /// Between sends to a game that is starting.
 const RETRY: Duration = Duration::from_millis(500);
+/// How long a reader of an open game's events pipe waits to be connected
+/// before a watch sends anyway.
+const CONNECT_WAIT: Duration = Duration::from_secs(1);
+/// A line still queued on the pipe arrives at once on connect; once none has
+/// for this long, the backlog is gone.
+const BACKLOG_QUIET: Duration = Duration::from_millis(250);
 /// The session id a watch is planned under, in its own scratch folder.
 const SESSION: &str = "watch";
 
@@ -104,9 +114,9 @@ pub fn let_go_of_the_game() {
     CURRENT.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Holds the capture manager's running flag while a watch plans, so a capture
-/// batch can't start on top of it (they share the game folder's helper cfg
-/// and links), and lets it go however the planning ends.
+/// Holds the capture manager's running flag while a watch plans and sends,
+/// so a capture batch can't start on top of it (they share the game folder's
+/// helper cfg and links, and the game), and lets it go however that ends.
 struct PlanningFlag(Arc<Mutex<bool>>);
 
 impl PlanningFlag {
@@ -217,30 +227,120 @@ pub async fn watch_in_game(
 ) -> Result<WatchStarted, String> {
     let clicked = Instant::now();
     let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
-    let started = start(&app, &state, payload, clicked).await;
-    match &started {
-        Ok(watch) => {
+    match start(&app, &state, payload, id, clicked).await {
+        Ok((watch, tail)) => {
             log_markdown(&text::sent(watch.pid, watch.launched, clicked.elapsed()));
             let app = app.clone();
-            std::thread::spawn(move || follow(&app, id, clicked));
+            std::thread::spawn(move || follow(&app, tail, id, clicked));
+            Ok(watch)
         }
         Err(why) => {
-            log_markdown(&text::failed(why, clicked.elapsed()));
+            log_markdown(&text::failed(&why, clicked.elapsed()));
             emit(&app, Step::Failed { why: why.clone() });
+            Err(why)
         }
     }
-    started
 }
 
-/// Everything from the click to the game having the batch.
+/// A reader of the game's events pipe, let go of when dropped.
+struct Tail {
+    rx: std::sync::mpsc::Receiver<native::obs::Marker>,
+    cancel: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
+}
+
+impl Tail {
+    fn open() -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let connected = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let cancel = Arc::clone(&cancel);
+            let connected = Arc::clone(&connected);
+            std::thread::spawn(move || {
+                native::obs::PipeTailer::new(move |_, _| connected.store(true, Ordering::SeqCst))
+                    .run(tx, cancel, Arc::new(native::obs::MarkerGate::default()))
+            });
+        }
+        Self {
+            rx,
+            cancel,
+            connected,
+        }
+    }
+
+    /// Drops what an earlier batch left queued on the pipe, which the game
+    /// sends on connect: read before this watch's batch is sent, none of it
+    /// can be taken for this watch's markers. Returns how many were dropped.
+    fn drop_backlog(&self) -> usize {
+        let since = Instant::now();
+        while !self.connected.load(Ordering::SeqCst) && since.elapsed() < CONNECT_WAIT {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drain_quiet(&self.rx, BACKLOG_QUIET)
+    }
+}
+
+impl Drop for Tail {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Takes what `rx` holds until nothing has come for `quiet`.
+fn drain_quiet<T>(rx: &std::sync::mpsc::Receiver<T>, quiet: Duration) -> usize {
+    let mut dropped = 0;
+    while rx.recv_timeout(quiet).is_ok() {
+        dropped += 1;
+    }
+    dropped
+}
+
+/// Everything from the click to the game having the batch. The running
+/// flag stays claimed until then, so a capture batch can't start while a
+/// watch plans, sends or waits for the game it launched, and send its own
+/// batch into the same game (#2113's review).
 async fn start(
     app: &tauri::AppHandle,
     state: &CaptureManager,
     payload: CapturePayload,
+    id: u64,
     clicked: Instant,
-) -> Result<WatchStarted, String> {
-    let flag = PlanningFlag::claim(&state.is_running)?;
+) -> Result<(WatchStarted, Tail), String> {
+    let _flag = PlanningFlag::claim(&state.is_running)?;
     emit(app, Step::Planning);
+    log_markdown(&started_line(&payload));
+    let planning = app.clone();
+    let (planned, open) =
+        crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+            let planned = plan(&planning, &payload)?;
+            // Nothing records in a watch, so OBS mode needs no fresh game.
+            let open = crate::game_process_manager::open_game_for_batch(
+                &planned.config,
+                native::patch::CaptureMode::DirectToVideo,
+                true,
+            );
+            Ok((planned, open))
+        }))
+        .await?;
+    let hook = planned.config.goldsrc_hooks_dll().is_some();
+    let lines = watch_batch::watch_lines(&planned.batch, planned.config.player_overrides, hook);
+    let send_to = SendTo {
+        lines,
+        originals: planned.originals,
+        id,
+    };
+    match open {
+        Ok(pid) => send_to_open_game(app, send_to, pid).await,
+        Err(why) if !native::sys::process::game_pids().is_empty() => {
+            Err(text::open_game_cannot_watch(why))
+        }
+        Err(_) => launch_and_send(app, send_to, clicked).await,
+    }
+}
+
+/// The activity log's line for a watch's start.
+fn started_line(payload: &CapturePayload) -> String {
     let demo = payload
         .streaks
         .first()
@@ -252,85 +352,128 @@ async fn start(
         .iter()
         .map(String::as_str)
         .chain(payload.custom_commands.iter().map(|c| c.command.as_str()));
-    log_markdown(&text::watch_started(
+    text::watch_started(
         Path::new(&demo).display(),
         kills,
         watch_batch::recording_only(commands).len(),
-    ));
-    let planning = app.clone();
-    let planned = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let planned = plan(&planning, &payload)?;
-        // Nothing records in a watch, so OBS mode needs no fresh game.
-        let open = crate::game_process_manager::open_game_for_batch(
-            &planned.config,
-            native::patch::CaptureMode::DirectToVideo,
-            true,
-        );
-        Ok((planned, open))
-    }))
-    .await;
-    drop(flag);
-    let (planned, open) = planned?;
-    let hook = planned.config.goldsrc_hooks_dll().is_some();
-    let lines = watch_batch::watch_lines(&planned.batch, planned.config.player_overrides, hook);
-    let originals = Arc::new(planned.originals);
-    match open {
-        Ok(pid) => {
-            emit(app, Step::Sending);
-            let sent = {
-                let originals = Arc::clone(&originals);
-                crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-                    let sent = send(pid, &lines, &originals)?;
-                    if sent {
-                        log_markdown(&text::brought_forward(
-                            native::sys::bring_forward::bring_open_game(pid),
-                        ));
-                    }
-                    Ok(sent)
-                }))
-                .await?
-            };
-            if !sent {
-                return Err(text::GAME_NOT_LISTENING.to_string());
-            }
-            emit(app, Step::Loading);
-            Ok(WatchStarted {
-                pid,
-                launched: false,
-            })
+    )
+}
+
+/// A watch's batch, ready to send, and which watch it is.
+struct SendTo {
+    lines: Vec<String>,
+    originals: CheckedDemos,
+    id: u64,
+}
+
+impl SendTo {
+    /// Sends to `pid` unless a review or a newer watch has taken the game
+    /// since this watch was clicked; `Ok(false)` when the game takes no
+    /// commands yet.
+    fn send(&self, pid: u32) -> Result<bool, String> {
+        if !is_newest(self.id) {
+            return Err(text::TAKEN_BEFORE_SENT.to_string());
         }
-        Err(why) if !native::sys::process::game_pids().is_empty() => {
-            Err(text::open_game_cannot_watch(why))
-        }
-        Err(_) => {
-            emit(app, Step::StartingGame);
-            let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
-            let pid =
-                crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-                    let since = Instant::now();
-                    while since.elapsed() < LAUNCH_WAIT {
-                        let gave_up = watch.failed();
-                        for pid in native::sys::process::game_pids() {
-                            if send(pid, &lines, &originals)? {
-                                return Ok(pid);
-                            }
-                        }
-                        if gave_up {
-                            return Err(text::GAME_CLOSED_AT_START.to_string());
-                        }
-                        std::thread::sleep(RETRY);
-                    }
-                    Err(text::GAME_DID_NOT_TAKE_COMMANDS.to_string())
-                }))
-                .await?;
-            log_markdown(&text::game_started(clicked.elapsed()));
-            emit(app, Step::Loading);
-            Ok(WatchStarted {
-                pid,
-                launched: true,
-            })
-        }
+        send(pid, &self.lines, &self.originals)
     }
+}
+
+/// Whether watch `id` is still the newest user of the game.
+fn is_newest(id: u64) -> bool {
+    CURRENT.load(Ordering::SeqCst) == id
+}
+
+/// Sends the batch to the open game and brings it forward.
+async fn send_to_open_game(
+    app: &tauri::AppHandle,
+    send_to: SendTo,
+    pid: u32,
+) -> Result<(WatchStarted, Tail), String> {
+    emit(app, Step::Sending);
+    let (sent, tail) =
+        crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+            // Read the pipe first, so an earlier batch's lines are gone
+            // before this watch's own can come (#2113's review).
+            let tail = Tail::open();
+            let dropped = tail.drop_backlog();
+            if dropped > 0 {
+                log_markdown(&text::backlog_dropped(dropped));
+            }
+            let sent = send_to.send(pid)?;
+            if sent {
+                log_markdown(&text::brought_forward(
+                    native::sys::bring_forward::bring_open_game(pid),
+                ));
+            }
+            Ok((sent, tail))
+        }))
+        .await?;
+    if !sent {
+        return Err(text::GAME_NOT_LISTENING.to_string());
+    }
+    emit(app, Step::Loading);
+    Ok((
+        WatchStarted {
+            pid,
+            launched: false,
+        },
+        tail,
+    ))
+}
+
+/// Starts the game as Launch Game does and sends the batch once it takes
+/// commands, checking every [`RETRY`] that the launch is alive and this
+/// watch is still the newest.
+async fn launch_and_send(
+    app: &tauri::AppHandle,
+    send_to: SendTo,
+    clicked: Instant,
+) -> Result<(WatchStarted, Tail), String> {
+    emit(app, Step::StartingGame);
+    let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
+    let pid = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
+        wait_and_send(
+            || watch.failed(),
+            native::sys::process::game_pids,
+            |pid| send_to.send(pid),
+            LAUNCH_WAIT,
+        )
+    }))
+    .await?;
+    log_markdown(&text::game_started(clicked.elapsed()));
+    emit(app, Step::Loading);
+    // A game started for this watch holds no earlier batch's lines.
+    Ok((
+        WatchStarted {
+            pid,
+            launched: true,
+        },
+        Tail::open(),
+    ))
+}
+
+/// Tries `send` on each game until one takes the batch, the launch fails,
+/// `send` refuses (a newer user of the game), or `wait` runs out.
+fn wait_and_send(
+    failed: impl Fn() -> bool,
+    games: impl Fn() -> Vec<u32>,
+    send: impl Fn(u32) -> Result<bool, String>,
+    wait: Duration,
+) -> Result<u32, String> {
+    let since = Instant::now();
+    while since.elapsed() < wait {
+        let gave_up = failed();
+        for pid in games() {
+            if send(pid)? {
+                return Ok(pid);
+            }
+        }
+        if gave_up {
+            return Err(text::GAME_CLOSED_AT_START.to_string());
+        }
+        std::thread::sleep(RETRY);
+    }
+    Err(text::GAME_DID_NOT_TAKE_COMMANDS.to_string())
 }
 
 /// How a follow ended.
@@ -345,19 +488,7 @@ enum End {
 
 /// Reads the batch's markers off the game's events pipe until the clip's
 /// pre-roll, a problem, the game closing, a newer watch, or [`FOLLOW_FOR`].
-fn follow(app: &tauri::AppHandle, id: u64, clicked: Instant) {
-    let cancel = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel();
-    {
-        let cancel = Arc::clone(&cancel);
-        std::thread::spawn(move || {
-            native::obs::PipeTailer::new(|_, _| {}).run(
-                tx,
-                cancel,
-                Arc::new(native::obs::MarkerGate::default()),
-            )
-        });
-    }
+fn follow(app: &tauri::AppHandle, tail: Tail, id: u64, clicked: Instant) {
     let mut progress = WatchProgress::default();
     let mut checked_game = Instant::now();
     let end = loop {
@@ -373,7 +504,7 @@ fn follow(app: &tauri::AppHandle, id: u64, clicked: Instant) {
                 break End::GameClosed;
             }
         }
-        match rx.recv_timeout(POLL) {
+        match tail.rx.recv_timeout(POLL) {
             Ok(marker) => match progress.advance(watch_batch::stage_of(&marker)) {
                 Some(WatchStage::Seeking) => {
                     log_markdown(&text::seeking(clicked.elapsed()));
@@ -387,7 +518,7 @@ fn follow(app: &tauri::AppHandle, id: u64, clicked: Instant) {
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break End::GaveUp,
         }
     };
-    cancel.store(true, Ordering::Relaxed);
+    drop(tail);
     let took = clicked.elapsed();
     match end {
         End::AtPreRoll => {
@@ -422,8 +553,20 @@ fn follow(app: &tauri::AppHandle, id: u64, clicked: Instant) {
 mod tests {
     use super::*;
 
+    /// The tests that move [`CURRENT`] run one at a time.
+    static CURRENT_TESTS: Mutex<()> = Mutex::new(());
+
     #[test]
-    fn a_watch_is_refused_while_a_capture_runs_and_frees_the_flag_after_planning() {
+    fn a_capture_or_review_start_ends_a_watch() {
+        let _one = lock_or_recover(&CURRENT_TESTS);
+        let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(is_newest(id));
+        let_go_of_the_game();
+        assert!(!is_newest(id), "its send and its follow both stop");
+    }
+
+    #[test]
+    fn a_watch_is_refused_while_a_capture_runs_and_frees_the_flag_once_sent() {
         let running = Arc::new(Mutex::new(true));
         assert_eq!(
             PlanningFlag::claim(&running).err().as_deref(),
@@ -439,6 +582,52 @@ mod tests {
             assert!(PlanningFlag::claim(&running).is_err());
         }
         assert!(!*lock_or_recover(&running));
+    }
+
+    #[test]
+    fn a_launch_wait_stops_once_a_review_or_newer_watch_takes_the_game() {
+        let _one = lock_or_recover(&CURRENT_TESTS);
+        let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
+        let tries = std::sync::atomic::AtomicU32::new(0);
+        let send = |_pid: u32| {
+            tries.fetch_add(1, Ordering::SeqCst);
+            if !is_newest(id) {
+                return Err(text::TAKEN_BEFORE_SENT.to_string());
+            }
+            // The game takes no commands yet; then a review starts.
+            let_go_of_the_game();
+            Ok(false)
+        };
+        let ended = wait_and_send(|| false, || vec![1], send, Duration::from_secs(5));
+        assert_eq!(ended.err().as_deref(), Some(text::TAKEN_BEFORE_SENT));
+        assert_eq!(
+            tries.load(Ordering::SeqCst),
+            2,
+            "no send after the hand-over"
+        );
+    }
+
+    #[test]
+    fn a_launch_wait_sends_to_the_game_that_takes_commands() {
+        let ended = wait_and_send(
+            || false,
+            || vec![7, 9],
+            |pid| Ok(pid == 9),
+            Duration::from_secs(5),
+        );
+        assert_eq!(ended, Ok(9));
+        let failed = wait_and_send(|| true, Vec::new, |_| Ok(false), Duration::from_secs(5));
+        assert_eq!(failed.err().as_deref(), Some(text::GAME_CLOSED_AT_START));
+    }
+
+    #[test]
+    fn an_earlier_batchs_queued_lines_are_dropped_until_the_pipe_is_quiet() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for n in 0..3 {
+            tx.send(n).unwrap();
+        }
+        assert_eq!(drain_quiet(&rx, Duration::from_millis(50)), 3);
+        assert_eq!(drain_quiet(&rx, Duration::from_millis(50)), 0);
     }
 
     #[test]

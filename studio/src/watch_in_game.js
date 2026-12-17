@@ -19,10 +19,12 @@ import { listen } from '@tauri-apps/api/event';
 import {
   watchInGame, startCaptureBatch, checkEngineProcesses, runningGameForBatch, revealInExplorer, logFrontendEvent,
 } from './ipc_bridge.js';
-import { batchSettingsPayload, isCaptureRunning, getCommandsState } from './capture_pane.js';
+import { batchSettingsPayload, isCaptureRunning, isCaptureStarting, getCommandsState } from './capture_pane.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { setTestCaptureBatch } from './obs_test_flag.js';
+import { confirmMissingWads } from './missing_wads.js';
+import { confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import {
@@ -85,7 +87,7 @@ export function createWatchInGame({ getState }) {
   // Why neither can start now, or null.
   const refusal = () => {
     if (isTryBusy()) return STRINGS.WATCH_IN_GAME.BUSY;
-    if (isCaptureRunning()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
+    if (isCaptureRunning() || isCaptureStarting()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
     if (isBatchStillRunningInGame()) return STRINGS.WATCH_IN_GAME.STILL_RUNNING_IN_GAME;
     return null;
   };
@@ -99,13 +101,22 @@ export function createWatchInGame({ getState }) {
     }
   };
 
+  // Start Capture Batch's map checks for the one demo (#1547, #1592): a map
+  // missing its WADs, or an open game holding another build of the map,
+  // asks first. False when the player says no.
+  const mapsReady = async (streak, gamePath, gameOpen) => {
+    const paths = [streak.source_demo];
+    if (gameOpen && !(await confirmOpenGameMapBuilds(paths, gamePath))) return false;
+    return confirmMissingWads(paths, gamePath);
+  };
+
   const watch = async (demo, streak) => {
     const why = refusal();
     if (why) { showToast(why, 'warning'); return; }
+    if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return; }
     const settings = batchSettingsPayload(getState ? getState() : {});
     if (!settings) return;
     setBusy(true);
-    logFrontendEvent(STRINGS.WATCH_IN_GAME.watchLog(demo?.name || streak.source_demo, streak.kill_count));
     showLine(STRINGS.WATCH_IN_GAME.STEP_PLANNING, 0, 1);
     let unlisten = null;
     let ended = false;
@@ -132,7 +143,13 @@ export function createWatchInGame({ getState }) {
           showLine(step.text, step.done, step.total);
         }
       });
-      if (!(await gameIsOpen()) && !(await ensureSteamReady())) {
+      const open = await gameIsOpen();
+      if (!(await mapsReady(streak, settings.game_path, open))) {
+        ended = true;
+        endLine(STRINGS.WATCH_IN_GAME.MAPS_NOT_STARTED);
+        return;
+      }
+      if (!open && !(await ensureSteamReady())) {
         ended = true;
         endLine(STRINGS.STEAM.BATCH_NOT_STARTED_STATUS);
         return;
@@ -172,6 +189,8 @@ export function createWatchInGame({ getState }) {
         const p = event.payload || {};
         if (p.running) {
           showLine(STRINGS.WATCH_IN_GAME.testRecording(p.status || ''), p.index, p.total);
+        } else if (p.cancelled) {
+          finish({ cancelled: true });
         } else {
           clearTimeout(grace);
           grace = setTimeout(() => finish(null), TAKES_GRACE_MS);
@@ -197,9 +216,15 @@ export function createWatchInGame({ getState }) {
     setBusy(true);
     logFrontendEvent(STRINGS.WATCH_IN_GAME.testLog(demo?.name || streak.source_demo));
     showLine(STRINGS.WATCH_IN_GAME.TEST_STARTING);
-    let outcome = 'not started';
+    const OUTCOME = STRINGS.WATCH_IN_GAME.TEST_OUTCOME;
+    let outcome = OUTCOME.NOT_STARTED;
     try {
-      if (await gameIsOpen()) {
+      const open = await gameIsOpen();
+      if (!(await mapsReady(streak, payload.game_path, open))) {
+        endLine(STRINGS.WATCH_IN_GAME.MAPS_NOT_STARTED);
+        return;
+      }
+      if (open) {
         const reusePid = await runningGameForBatch({
           hlae_path: payload.hlae_path,
           game_path: payload.game_path,
@@ -220,19 +245,22 @@ export function createWatchInGame({ getState }) {
       }
       const takes = await runTestBatch(payload);
       const folder = landedTestTake(takes);
-      if (folder) {
-        outcome = 'landed';
+      if (takes?.cancelled) {
+        outcome = OUTCOME.CANCELLED;
+        endLine(STRINGS.WATCH_IN_GAME.TEST_CANCELLED);
+      } else if (folder) {
+        outcome = OUTCOME.LANDED;
         const text = STRINGS.WATCH_IN_GAME.testLanded(folder);
         endLine(text);
         showToast(text, 'success', 6000);
         revealInExplorer(folder).catch(() => {}); // ipc_bridge.js toasts and logs it; the strip already names the folder.
       } else {
-        outcome = 'no take';
+        outcome = OUTCOME.NO_TAKE;
         endLine(STRINGS.WATCH_IN_GAME.TEST_NO_TAKE);
         showToast(STRINGS.WATCH_IN_GAME.TEST_NO_TAKE, 'error', 8000);
       }
     } catch (err) {
-      outcome = 'failed';
+      outcome = OUTCOME.FAILED;
       const text = STRINGS.WATCH_IN_GAME.testFailed(String(err));
       endLine(text);
       showToast(text, 'error', 8000);
@@ -249,5 +277,4 @@ export function createWatchInGame({ getState }) {
     else if (action === 'test') testCapture(demo, streak);
   });
 
-  return { isBusy: isTryBusy };
 }

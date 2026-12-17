@@ -31,12 +31,38 @@ pub fn takes_event(session_id: Option<&str>) -> &'static str {
     }
 }
 
+/// Whether a batch's takes are rendered as they land: Render While
+/// Capturing is on and the batch is not AGR (#861), and not a Test Capture.
+pub fn renders_takes(
+    app: &tauri::AppHandle,
+    config: &native::patch::PatcherConfig,
+    session_id: &str,
+) -> bool {
+    renders_while_capturing(
+        crate::capture_room_manager::enabled(app)
+            && config.capture_mode != native::patch::CaptureMode::Agr,
+        session_id,
+    )
+}
+
+/// Whether a batch renders its takes as they land (Render While Capturing,
+/// #861): `setting_on` for a real batch, never for a Test Capture, whose
+/// take is the test's to look at and must not be rendered or deleted.
+pub fn renders_while_capturing(setting_on: bool, session_id: &str) -> bool {
+    setting_on && !is_test_session(session_id)
+}
+
 /// Before any capture batch records: a Test Capture removes the earlier
-/// ones' folders; any other batch leaves them.
-pub fn before_batch(capture_dirs: &[String], session: &str) {
-    if is_test_session(session) {
-        clear_earlier(capture_dirs, session);
+/// ones' folders, off the async runtime's threads (a take can be hundreds of
+/// files on a slow drive); any other batch leaves them.
+pub async fn before_batch(capture_dirs: &[String], session: &str) {
+    if !is_test_session(session) {
+        return;
     }
+    let dirs = capture_dirs.to_vec();
+    let session = session.to_string();
+    // A panic in the clean-up leaves the folders; the batch still records.
+    let _ = tokio::task::spawn_blocking(move || clear_earlier(&dirs, &session)).await;
 }
 
 /// Removes the Test Capture folders an earlier Test Capture left in each of
@@ -82,7 +108,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(root.join(name).join("dodstudio_chain_01_b0")).unwrap();
         }
-        before_batch(
+        clear_earlier(
             &[root.display().to_string()],
             "test_capture_20261217_100000",
         );
@@ -94,10 +120,23 @@ mod tests {
     }
 
     #[test]
+    fn a_test_captures_take_is_never_rendered_while_capturing() {
+        assert!(!renders_while_capturing(
+            true,
+            "test_capture_20261217_100000"
+        ));
+        assert!(renders_while_capturing(true, "session_20261217_100000"));
+        assert!(!renders_while_capturing(false, "session_20261217_100000"));
+    }
+
+    #[test]
     fn a_real_batch_leaves_the_test_captures_alone() {
         let root = crate::test_support::Scratch::new("test_capture_real_batch");
         std::fs::create_dir_all(root.join("test_capture_20261216_100000")).unwrap();
-        before_batch(&[root.display().to_string()], "session_20261217_100000");
+        tauri::async_runtime::block_on(before_batch(
+            &[root.display().to_string()],
+            "session_20261217_100000",
+        ));
         assert!(root.join("test_capture_20261216_100000").exists());
     }
 

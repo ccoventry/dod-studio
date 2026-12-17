@@ -117,6 +117,16 @@ pub fn game_closed(took: std::time::Duration) -> String {
     )
 }
 
+/// Lines an earlier batch left on the game's events pipe, dropped before a
+/// watch's batch is sent.
+pub fn backlog_dropped(count: usize) -> String {
+    format!("[watch] dropped {count} line(s) an earlier batch left on the game's events pipe")
+}
+
+/// A review or a newer watch took the game before this watch's batch was sent.
+pub const TAKEN_BEFORE_SENT: &str =
+    "a review or another Watch in Game took the game before this one reached it";
+
 /// A newer watch, a capture or a review took over the game's events pipe.
 pub const SUPERSEDED: &str =
     "[watch] stopped following the watch: another watch, a capture or a review started";

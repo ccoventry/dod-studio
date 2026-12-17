@@ -204,6 +204,28 @@ mod tests {
     use super::*;
     use crate::obs::log_tail::parse_marker;
 
+    /// The Watch hint's list on the page (`watch_in_game_logic.js`) is this one.
+    #[test]
+    fn the_pages_recording_only_prefixes_are_these() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../studio/src/watch_in_game_logic.js"),
+        )
+        .unwrap();
+        let line = js
+            .lines()
+            .find(|l| l.starts_with("const RECORDING_ONLY_PREFIXES = "))
+            .expect("RECORDING_ONLY_PREFIXES in watch_in_game_logic.js");
+        let quoted: Vec<String> = RECORDING_ONLY_PREFIXES
+            .iter()
+            .map(|p| format!("'{p}'"))
+            .collect();
+        assert_eq!(
+            line,
+            format!("const RECORDING_ONLY_PREFIXES = [{}];", quoted.join(", "))
+        );
+    }
+
     /// The golden direct-to-video batch file (`builder/golden`), a real
     /// capture's as `build_batch_queue` plans it.
     fn golden_batch() -> String {

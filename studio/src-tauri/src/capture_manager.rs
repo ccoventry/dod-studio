@@ -1293,7 +1293,7 @@ pub async fn start_capture_batch_impl(
     // The game's events pipe takes one reader, so Watch in Game's follow lets
     // go of it; a Test Capture removes the earlier ones first (#2113).
     crate::watch_in_game::let_go_of_the_game();
-    crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id);
+    crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id).await;
 
     // ── Reset cancel token from any prior run ──────────────────────────────────
     manager
@@ -1312,8 +1312,9 @@ pub async fn start_capture_batch_impl(
     // Render While Capturing (#861) renders each take as it lands. Only a
     // batch the hook runs can hold for space, and only deleted takes free
     // any, so only then may the planner route more than the drives hold now.
-    let render_while_capturing = crate::capture_room_manager::enabled(&app_handle)
-        && patcher_config.capture_mode != native::patch::CaptureMode::Agr;
+    // A Test Capture's take is never rendered or deleted (#2113).
+    let render_while_capturing =
+        crate::test_capture::renders_takes(&app_handle, &patcher_config, &payload.session_id);
     patcher_config.render_while_capturing = render_while_capturing
         && patcher_config.hook_runs_batch
         && saved_settings(&app_handle).take_after_finish == "delete";
