@@ -20,6 +20,7 @@
 //! the players matched in all but one, a demo that runs into a second match
 //! whose six new players the analyzer's file leaves out and this read lists.
 
+use crate::demo_split::map_stem;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,7 +40,7 @@ const GAME_DIR_AT: usize = 32;
 const MAX_MAP_FILE: usize = 128;
 /// GoldSrc's `MAX_CLIENTS`.
 const MAX_SLOTS: u8 = 32;
-/// Bytes [`signon_slot`] reads after the game folder: the game folder (32),
+/// Bytes [`signon_info`] reads after the game folder: the game folder (32),
 /// the host name (256) and the map file, each with its NUL.
 const SIGNON_STRINGS: usize = 33 + 257 + MAX_MAP_FILE + 1;
 /// Bytes a message may need past its id: a server info up to its map file,
@@ -84,6 +85,15 @@ pub struct Roster {
     pub demo_type: DemoType,
     /// The header's map.
     pub map: String,
+    /// Every map the demo signs on to, in order (`demo_split::quick_maps`'s
+    /// list): Find by Player tells a multi-map demo's Split Maps pieces
+    /// from the demo itself with it (#2076). Empty when `maps_read` is not set.
+    #[serde(default)]
+    pub maps: Vec<String>,
+    /// Whether `maps` was read: false in a roster a version 1 cache saved,
+    /// which is read again when a copy is on this PC.
+    #[serde(default)]
+    pub maps_read: bool,
     /// The playback length from the directory; `None` when the demo has no
     /// directory (never finished recording) or it gives no time.
     pub length_secs: Option<f32>,
@@ -231,6 +241,8 @@ struct Seen {
     slot: Option<u8>,
     hltv: bool,
     hltv_name: Option<String>,
+    /// The map of each server info, in order.
+    maps: Vec<String>,
     players: Vec<SeenPlayer>,
 }
 
@@ -247,8 +259,9 @@ impl Seen {
         for at in 0..limit {
             match buf[at] {
                 SVC_SERVER_INFO => {
-                    if let Some(slot) = signon_slot(&buf[at..]) {
+                    if let Some((slot, map)) = signon_info(&buf[at..]) {
                         self.slot = Some(slot);
+                        self.maps.push(map);
                     }
                 }
                 SVC_UPDATE_USER_INFO => {
@@ -308,6 +321,8 @@ impl Seen {
         Roster {
             demo_type: if hltv { DemoType::Hltv } else { DemoType::Pov },
             map: String::new(),
+            maps: self.maps,
+            maps_read: true,
             length_secs: None,
             hltv_name: if hltv { self.hltv_name } else { None },
             players: self
@@ -322,13 +337,13 @@ impl Seen {
     }
 }
 
-/// The recording client's slot when `bytes` starts with a `svc_serverinfo`:
+/// The recording client's slot and the map's name when `bytes` starts with a `svc_serverinfo`:
 /// [`dod::server_info::read_server_info`]'s checks, and its map file after the
 /// game folder and the host name reads `maps/<name>.bsp`, as
 /// `demo_split::quick_maps` asks. Without the map check, stray bytes in a
 /// big POV demo (game folder ",", slot 0) read as a server info whose slot
 /// held the HLTV proxy, and the demo read as HLTV (`solifotw-monday1.dem`).
-fn signon_slot(bytes: &[u8]) -> Option<u8> {
+fn signon_info(bytes: &[u8]) -> Option<(u8, String)> {
     let info = dod::server_info::read_server_info(bytes)?;
     let strings = bytes.get(GAME_DIR_AT..)?;
     let strings = &strings[..strings.len().min(SIGNON_STRINGS)];
@@ -337,7 +352,7 @@ fn signon_slot(bytes: &[u8]) -> Option<u8> {
     // The rest after the map string must exist, or the map was cut short.
     fields.next()?;
     (map.len() <= MAX_MAP_FILE && map.starts_with(b"maps/") && map.ends_with(b".bsp"))
-        .then_some(info.player_index)
+        .then(|| (info.player_index, map_stem(&String::from_utf8_lossy(map))))
 }
 
 /// A 17-digit SteamID64, as `analysis::player::steam_id_of` takes one. The
