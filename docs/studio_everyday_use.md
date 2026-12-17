@@ -79,3 +79,16 @@ Most of each watch is the demo load (`viewdemo` with `ds_demo_fast_load`): 8-17.
 Five of the 16 single-frame streams recorded with the game in front had an unrendered or part-rendered first frame (four all or mostly black, one with a black band at the top); none of the 24 recorded behind the other windows did, and every test capture's first frame was whole. A test capture is read past its first frame to be safe.
 
 **What it means for a build.** Studio already has the parts: the batch file (`runtime_batch`), running it in a game that is already open (`batch_reuse`, #725), and the take checks. A Watch in Game is a different batch, not a capture with lines removed: it leaves out the record lines, the take route alias, the done-path `end` line and the stay-behind and run-in-background lines, brings the game to the front, and leaves the demo playing at the clip's end. A Test Capture keeps a 1 s record window at the first kill and does not render. Neither needs a new game command. `batch_reuse` refuses OBS mode, so in that mode either would launch a game.
+
+## As built: Watch in Game and Test Capture (#2113)
+
+Both are buttons on each Highlight Details row ([`features.md`](features.md), Highlights). Times through Studio itself, from the click to the strip's last line (the pre-roll for a watch, the take checked on disk for a Test Capture), Studio passing `-addons`, the hook's defaults, 2026-12-17. PRE ran `solifotw-gaul1` (POV, 98 MB) and `solifotw-dyelife` (POV, 113 MB), POST `solifotw-dyelife`:
+
+| Click to pre-roll, or to the take checked (s) | PRE, gaul1 | PRE, dyelife | POST, dyelife | Bar |
+|---|---|---|---|---|
+| Watch, cold start | 28.5 | | 27.3 | |
+| Watch, open game | 14.8, 13.9, 12.3, 11.7, 12.2, 11.6 | | 12.7, 13.1 | 20 |
+| Test Capture, open game, game kept behind | 28.4, 26.3, 29.0 | 31.7, 28.5 | 25.9, 26.4 | 30 |
+| Test Capture, open game, game in front | 25.8, 25.8 | | | 30 |
+
+An open-game watch meets its bar as the spike did. A Test Capture in an open game takes about 26-32 s where the spike's first frame was on disk in 16.5-17.2 s. The difference is in Studio's capture engine, not in the batch: about 5 s of `game_handoff::SETTLE` before it sends to a game it reuses (the spike sent at once), then the demo load (about 11 s), the seek, fast-forward and 5 s pre-roll (about 8 s), 1 s of recording, and about 1 s for the batch's end and the take check (the spike stopped its clock at the first frame on disk). Keeping the game behind the other windows made no measured difference. The first load after a launch is the slow one (20.8 s on PRE, with one 9.4 s frame; 25.2 s on POST), so a cold watch misses 20 s on both installs. During the PRE runs another agent's build used up to 13 cores in a fifth of the CPU samples, so single runs can read a few seconds high.
