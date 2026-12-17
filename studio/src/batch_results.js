@@ -70,7 +70,10 @@ export function resultsOf(payload, dispatch) {
     // failed / short_plan: what the game reported about the clip (#1401).
     // not_reached: the batch ended before it got to the clip (#1434).
     // skipped: the game skipped the clip's demo, and said why (#2025).
+    // no_video: a direct-to-video take with sound and no video, its FFmpeg
+    // never started (#2082).
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
+      : b.no_video ? 'no_video'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
