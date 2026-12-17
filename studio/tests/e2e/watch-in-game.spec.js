@@ -141,6 +141,31 @@ test('Cancel at the map check starts nothing and says why', async ({ page }) => 
   await expect(watchButtons(page).first()).toBeEnabled();
 });
 
+test('Test Capture asks the map check too, and Cancel starts no batch', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_missing_wads = () => [{ demoPath: 'C:/demos/test.dem', demoName: 'test.dem', mapName: 'dod_anjou_a5', wads: ['anjou2.wad'] }];
+  });
+  await testButtons(page).first().click();
+  await expect(page.locator('#themed-confirm-title')).toHaveText('A map is missing a WAD file');
+  await page.click('#themed-confirm-cancel-btn');
+  await expect(page.locator('#watch-progress-text')).toHaveText('Not started: you chose not to go ahead at the map check.');
+  expect(await invocations(page, 'start_capture_batch')).toEqual([]);
+  await expect(testButtons(page).first()).toBeEnabled();
+});
+
+test('with a game open on another build of the map, Watch asks first and Cancel sends nothing', async ({ page }) => {
+  await gotoHarness(page, { gameOpen: true });
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.open_game_map_warnings = () => ['test.dem: the open game has another build of dod_anzio'];
+  });
+  await watchButtons(page).first().click();
+  await expect(page.locator('#themed-confirm-title')).toHaveText("Some demos won't play on their map version in the open game");
+  await page.click('#themed-confirm-cancel-btn');
+  await expect(page.locator('#watch-progress-text')).toHaveText('Not started: you chose not to go ahead at the map check.');
+  expect(await invocations(page, 'watch_in_game')).toEqual([]);
+});
+
 test('a highlight with no kills is refused by both buttons', async ({ page }) => {
   await gotoHarness(page);
   await page.evaluate(() => { window.__demo.streaks[0].kills = []; window.__render(); });

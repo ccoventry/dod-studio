@@ -146,6 +146,12 @@ fn ensure_listener(app: AppHandle, pid: u32) {
     });
 }
 
+/// Whether a review runs in game `pid`: its answers are being read until it
+/// ends (a watch stops it before sending its own batch, #2113).
+pub fn review_running_in(pid: u32) -> bool {
+    *lock_or_recover(&LISTENING) == Some(pid)
+}
+
 /// Reads `pid`'s events pipe until the review ends or the game is gone,
 /// emitting each review line. The pipe keeps lines written while nobody read
 /// it, so an answer given during a reconnect still arrives. It takes one

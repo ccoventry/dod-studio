@@ -123,6 +123,11 @@ pub fn backlog_dropped(count: usize) -> String {
     format!("[watch] dropped {count} line(s) an earlier batch left on the game's events pipe")
 }
 
+/// A review in the game had not ended 2 s after its stop; the batch goes
+/// anyway.
+pub const REVIEW_STILL_RUNNING: &str =
+    "[watch] the review in the game had not ended 2 s after its stop; sending the batch anyway";
+
 /// A review or a newer watch took the game before this watch's batch was sent.
 pub const TAKEN_BEFORE_SENT: &str =
     "a review or another Watch in Game took the game before this one reached it";

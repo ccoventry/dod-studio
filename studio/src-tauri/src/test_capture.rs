@@ -31,25 +31,10 @@ pub fn takes_event(session_id: Option<&str>) -> &'static str {
     }
 }
 
-/// Whether a batch's takes are rendered as they land: Render While
-/// Capturing is on and the batch is not AGR (#861), and not a Test Capture.
-pub fn renders_takes(
-    app: &tauri::AppHandle,
-    config: &native::patch::PatcherConfig,
-    session_id: &str,
-) -> bool {
-    renders_while_capturing(
-        crate::capture_room_manager::enabled(app)
-            && config.capture_mode != native::patch::CaptureMode::Agr,
-        session_id,
-    )
-}
-
-/// Whether a batch renders its takes as they land (Render While Capturing,
-/// #861): `setting_on` for a real batch, never for a Test Capture, whose
-/// take is the test's to look at and must not be rendered or deleted.
-pub fn renders_while_capturing(setting_on: bool, session_id: &str) -> bool {
-    setting_on && !is_test_session(session_id)
+/// Whether a batch's takes stay out of Render While Capturing (#861): a
+/// Test Capture's take is the test's to look at, never rendered or deleted.
+pub fn keeps_its_take(session_id: &str) -> bool {
+    is_test_session(session_id)
 }
 
 /// Before any capture batch records: a Test Capture removes the earlier
@@ -121,12 +106,9 @@ mod tests {
 
     #[test]
     fn a_test_captures_take_is_never_rendered_while_capturing() {
-        assert!(!renders_while_capturing(
-            true,
-            "test_capture_20261217_100000"
-        ));
-        assert!(renders_while_capturing(true, "session_20261217_100000"));
-        assert!(!renders_while_capturing(false, "session_20261217_100000"));
+        assert!(keeps_its_take("test_capture_20261217_100000"));
+        assert!(!keeps_its_take("session_20261217_100000"));
+        assert!(!keeps_its_take("obs_test_20261217_100000_120fps"));
     }
 
     #[test]

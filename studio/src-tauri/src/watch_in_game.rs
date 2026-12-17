@@ -67,8 +67,11 @@ const CONNECT_WAIT: Duration = Duration::from_secs(1);
 const BACKLOG_QUIET: Duration = Duration::from_millis(250);
 /// Stops a review running in the game, sent ahead of a watch's batch.
 const REVIEW_STOP: &str = "ds_demo_review stop";
-/// How long the review gets to stop: a few frames.
-const REVIEW_STOP_WAIT: Duration = Duration::from_millis(200);
+/// How long a review gets to end once told to stop: a frame, but a frame
+/// during a demo load can take seconds.
+const REVIEW_STOP_LIMIT: Duration = Duration::from_secs(2);
+/// How often the review's end is looked for.
+const REVIEW_STOP_POLL: Duration = Duration::from_millis(50);
 /// The session id a watch is planned under, in its own scratch folder.
 const SESSION: &str = "watch";
 
@@ -230,9 +233,8 @@ pub async fn watch_in_game(
     payload: CapturePayload,
 ) -> Result<WatchStarted, String> {
     let clicked = Instant::now();
-    let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
-    match start(&app, &state, payload, id, clicked).await {
-        Ok((watch, tail)) => {
+    match start(&app, &state, payload, clicked).await {
+        Ok((watch, tail, id)) => {
             log_markdown(&text::sent(watch.pid, watch.launched, clicked.elapsed()));
             let app = app.clone();
             std::thread::spawn(move || follow(&app, tail, id, clicked));
@@ -308,10 +310,12 @@ async fn start(
     app: &tauri::AppHandle,
     state: &CaptureManager,
     payload: CapturePayload,
-    id: u64,
     clicked: Instant,
-) -> Result<(WatchStarted, Tail), String> {
+) -> Result<(WatchStarted, Tail, u64), String> {
     let _flag = PlanningFlag::claim(&state.is_running)?;
+    // Only once the flag is held: a watch refused here leaves the one
+    // already running the newest user of the game (#2113's review).
+    let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
     emit(app, Step::Planning);
     log_markdown(&started_line(&payload));
     let planning = app.clone();
@@ -334,13 +338,14 @@ async fn start(
         originals: planned.originals,
         id,
     };
-    match open {
+    let (watch, tail) = match open {
         Ok(pid) => send_to_open_game(app, send_to, pid).await,
         Err(why) if !native::sys::process::game_pids().is_empty() => {
             Err(text::open_game_cannot_watch(why))
         }
         Err(_) => launch_and_send(app, send_to, clicked).await,
-    }
+    }?;
+    Ok((watch, tail, id))
 }
 
 /// The activity log's line for a watch's start.
@@ -375,19 +380,57 @@ impl SendTo {
     /// since this watch was clicked; `Ok(false)` when the game takes no
     /// commands yet.
     fn send(&self, pid: u32) -> Result<bool, String> {
-        if !is_newest(self.id) {
-            return Err(text::TAKEN_BEFORE_SENT.to_string());
-        }
-        // A running review's lock refuses `disconnect` until the review has
-        // stopped, a frame after its stop line: stop it on its own first, or
-        // the review warns that it refused a command.
-        if native::sys::game_remote::send_console_commands(pid, &[REVIEW_STOP.to_string()])
-            == Ok(Sent::Delivered)
-        {
-            std::thread::sleep(REVIEW_STOP_WAIT);
-        }
-        send(pid, &self.lines, &self.originals)
+        send_if_newest(self.id, || {
+            // A running review's lock refuses `disconnect` until the review
+            // has ended, a frame after its stop line: stop it on its own
+            // first, or the review warns that it refused a command.
+            let ended = stop_review_first(
+                || crate::review_manager::review_running_in(pid),
+                || {
+                    native::sys::game_remote::send_console_commands(pid, &[REVIEW_STOP.to_string()])
+                        == Ok(Sent::Delivered)
+                },
+                REVIEW_STOP_LIMIT,
+            );
+            if !ended {
+                log_markdown(text::REVIEW_STILL_RUNNING);
+            }
+            send(pid, &self.lines, &self.originals)
+        })
     }
+}
+
+/// Runs `send` only while watch `id` is the newest user of the game: a
+/// review or a newer watch that took the game since the click wins.
+fn send_if_newest(id: u64, send: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+    if !is_newest(id) {
+        return Err(text::TAKEN_BEFORE_SENT.to_string());
+    }
+    send()
+}
+
+/// Ends a review `running` in the game before a watch's batch: `stop` it and
+/// wait until it has ended, at most `limit`. Nothing is sent when none runs.
+/// Whether no review runs any more.
+fn stop_review_first(
+    running: impl Fn() -> bool,
+    stop: impl FnOnce() -> bool,
+    limit: Duration,
+) -> bool {
+    if !running() {
+        return true;
+    }
+    if !stop() {
+        return false;
+    }
+    let since = Instant::now();
+    while running() {
+        if since.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(REVIEW_STOP_POLL);
+    }
+    true
 }
 
 /// Whether watch `id` is still the newest user of the game.
@@ -600,23 +643,75 @@ mod tests {
     fn a_launch_wait_stops_once_a_review_or_newer_watch_takes_the_game() {
         let _one = lock_or_recover(&CURRENT_TESTS);
         let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
-        let tries = std::sync::atomic::AtomicU32::new(0);
+        let sends = std::sync::atomic::AtomicU32::new(0);
         let send = |_pid: u32| {
-            tries.fetch_add(1, Ordering::SeqCst);
-            if !is_newest(id) {
-                return Err(text::TAKEN_BEFORE_SENT.to_string());
-            }
-            // The game takes no commands yet; then a review starts.
-            let_go_of_the_game();
-            Ok(false)
+            send_if_newest(id, || {
+                sends.fetch_add(1, Ordering::SeqCst);
+                // The game takes no commands yet; then a review starts.
+                let_go_of_the_game();
+                Ok(false)
+            })
         };
         let ended = wait_and_send(|| false, || vec![1], send, Duration::from_secs(5));
         assert_eq!(ended.err().as_deref(), Some(text::TAKEN_BEFORE_SENT));
         assert_eq!(
-            tries.load(Ordering::SeqCst),
-            2,
-            "no send after the hand-over"
+            sends.load(Ordering::SeqCst),
+            1,
+            "nothing reaches the game after the hand-over"
         );
+    }
+
+    #[test]
+    fn a_watch_refused_at_the_flag_leaves_the_running_one_the_newest() {
+        let _one = lock_or_recover(&CURRENT_TESTS);
+        let running = Arc::new(Mutex::new(false));
+        let first = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
+        let _held = PlanningFlag::claim(&running).unwrap();
+        // The second watch's start, up to its claim.
+        assert!(PlanningFlag::claim(&running).is_err());
+        assert!(is_newest(first));
+    }
+
+    #[test]
+    fn a_running_review_is_stopped_and_waited_for_before_the_batch() {
+        // None running: nothing is sent and nothing waits.
+        let stops = std::cell::Cell::new(0);
+        assert!(stop_review_first(
+            || false,
+            || {
+                stops.set(stops.get() + 1);
+                true
+            },
+            Duration::from_secs(2)
+        ));
+        assert_eq!(stops.get(), 0);
+        // One that ends a few polls after its stop.
+        let looks = std::cell::Cell::new(0);
+        let since = Instant::now();
+        let ended = stop_review_first(
+            || {
+                looks.set(looks.get() + 1);
+                looks.get() < 4
+            },
+            || true,
+            Duration::from_secs(2),
+        );
+        assert!(ended);
+        assert!(since.elapsed() < Duration::from_secs(1));
+        // One that never ends: given up at the limit.
+        let since = Instant::now();
+        assert!(!stop_review_first(
+            || true,
+            || true,
+            Duration::from_millis(200)
+        ));
+        assert!(since.elapsed() >= Duration::from_millis(200));
+        // A stop that never reached the game waits for nothing.
+        assert!(!stop_review_first(
+            || true,
+            || false,
+            Duration::from_secs(2)
+        ));
     }
 
     #[test]

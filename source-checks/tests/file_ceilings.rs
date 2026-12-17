@@ -29,7 +29,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // mark_cut_short giving the batch's end as the reason of a salvaged take;
     // 2276 for the `ObsSalvaged` event's arm, which hands the salvage to
     // Render While Capturing and the take check as `ObsStartedLate`'s does.
-    ("studio/src-tauri/src/capture_manager.rs", 2276),
+    // Raised to 2277 by #2113: Render While Capturing's rule stays here with
+    // one more condition, that a Test Capture keeps its take.
+    ("studio/src-tauri/src/capture_manager.rs", 2277),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
