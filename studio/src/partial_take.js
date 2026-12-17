@@ -13,9 +13,12 @@ export function partialTakeMark(partial) {
   const R = STRINGS.RENDER;
   let why;
   switch (partial.why) {
-    case 'started_late': why = R.partialTakeStartedLate(((Number(partial.ms) || 0) / 1000).toFixed(1)); break;
+    // In ms, as the activity log and Last Batch say it: a late start can be
+    // a few tens of ms, which seconds round to nothing.
+    case 'started_late': why = R.partialTakeStartedLate(Math.round(Number(partial.ms) || 0)); break;
     case 'salvaged': why = R.PARTIAL_TAKE_SALVAGED; break;
     case 'not_stopped': why = R.PARTIAL_TAKE_NOT_STOPPED; break;
+    case 'unreadable': why = R.PARTIAL_TAKE_UNREADABLE; break;
     // A reason a newer build added: still partial, still kept.
     default: why = R.PARTIAL_TAKE_OTHER;
   }

@@ -28,7 +28,12 @@ describe('partial OBS take mark (#2110)', () => {
   it('says why each partial take is partial, and that cleanup keeps it', () => {
     const late = partialTakeMark({ why: 'started_late', ms: 605 });
     expect(late.label).toBe('Partial');
-    expect(late.title).toContain('OBS started recording 0.6 s after the clip began');
+    expect(late.title).toContain('OBS started recording 605 ms after the clip began');
+    // Review of #2114: a few tens of ms late never reads as 0.0 s.
+    const slight = partialTakeMark({ why: 'started_late', ms: 40 }).title;
+    expect(slight).toContain('40 ms');
+    expect(slight).not.toContain('0.0 s');
+    expect(partialTakeMark({ why: 'unreadable' }).title).toContain("state file can't be read");
     expect(late.title).toContain('never removes it by itself');
     expect(partialTakeMark({ why: 'salvaged' }).title).toContain("OBS's stop failed at the clip's end");
     expect(partialTakeMark({ why: 'not_stopped' }).title).toContain('never saw OBS stop this recording');

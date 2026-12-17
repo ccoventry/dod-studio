@@ -442,7 +442,8 @@ fn scan_marks_an_obs_take_the_session_saw_end_partial() {
     let salvaged = session.join("b0");
     let late = session.join("b1");
     let whole = session.join("b2");
-    for block in [&salvaged, &late, &whole] {
+    let not_stopped = session.join("b4");
+    for block in [&salvaged, &late, &whole, &not_stopped] {
         write_named_video(&block.join("take0000"), "all", "mp4", &mp4_with_audio());
     }
     let hlae = session.join("b3").join("take0000");
@@ -463,6 +464,14 @@ fn scan_marks_an_obs_take_the_session_saw_end_partial() {
         },
     );
 
+    take_state::save(
+        &not_stopped,
+        ObsTakeState {
+            recording: true,
+            ..ObsTakeState::default()
+        },
+    );
+
     let clips = scan(&root);
     let partial_of = |block: &Path| {
         let folder = block.join("take0000").to_string_lossy().into_owned();
@@ -477,6 +486,7 @@ fn scan_marks_an_obs_take_the_session_saw_end_partial() {
         partial_of(&late),
         Some(PartialTake::StartedLate { ms: 605 })
     );
+    assert_eq!(partial_of(&not_stopped), Some(PartialTake::NotStopped));
     assert_eq!(partial_of(&whole), None);
     assert_eq!(partial_of(&session.join("b3")), None);
 }

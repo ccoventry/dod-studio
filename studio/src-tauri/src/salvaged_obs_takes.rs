@@ -42,8 +42,14 @@ pub(crate) fn mark_salvaged_obs_takes(manifest: &CaptureManifest, verified: &mut
 /// salvages the batch heard of) as salvaged, unless OBS also started it late
 /// (`mark_started_late` runs first and names that) or the batch's end cut it
 /// (already not captured). One already marked from its state file is no
-/// longer captured, so it is marked once.
+/// longer captured, so it is marked once. Each reported take's state file is
+/// made to say so too (`take_state::note_salvaged`): the Render tab's Scan and
+/// take cleanup read only the disk (#2110), and the session's own write may
+/// have failed with the drive.
 pub(crate) fn mark_reported_salvaged(verified: &mut [VerifiedBlock], folders: &[PathBuf]) {
+    for folder in folders {
+        native::obs::take_state::note_salvaged(folder);
+    }
     for v in verified.iter_mut() {
         if !v.captured || v.rendered || v.started_late_ms.is_some() {
             continue;
@@ -212,5 +218,11 @@ mod tests {
         assert!(verified[0].obs_salvaged && !verified[0].captured && !verified[0].renderable);
         assert!(!verified[1].obs_salvaged, "the late start names it");
         assert!(!verified[2].obs_salvaged, "the end names it");
+        // The disk says so now too, for the Render tab and take cleanup
+        // (review of #2114).
+        assert_eq!(
+            native::obs::take_state::partial_take(&blocks[0].join("take0000")),
+            Some(native::obs::take_state::PartialTake::Salvaged)
+        );
     }
 }

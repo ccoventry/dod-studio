@@ -90,6 +90,9 @@ pub enum PartialTake {
     /// Studio never saw this recording stop (it closed mid-clip or while the
     /// stop was answered): not the clip as planned.
     NotStopped,
+    /// The state file is there but can't be read or parsed, so whether the
+    /// take is whole can't be told: it is kept as partial.
+    Unreadable,
 }
 
 impl ObsTakeState {
@@ -112,11 +115,13 @@ impl ObsTakeState {
 /// Why the take in `take_folder` is partial, read from the state file beside
 /// it. The scan hands out an OBS take as `<block>/take0000` while the session
 /// writes the file into `<block>`, so a folder named like HLAE's numbered
-/// `take*` level is looked up in its block too. `None` for a whole take, a
-/// take of another capture mode (no file), or a file that can't be read.
+/// `take*` level is looked up in its block too. `None` for a whole take or a
+/// take of another capture mode (no file). A file that is there but can't be
+/// read or parsed (a crash mid-write leaves it empty, another program may hold
+/// it) is [`PartialTake::Unreadable`]: take cleanup keeps what it can't tell.
 pub fn partial_take(take_folder: &Path) -> Option<PartialTake> {
-    if let Some(state) = read(take_folder) {
-        return state.partial();
+    if let Some(found) = partial_at(take_folder) {
+        return found;
     }
     let numbered = take_folder
         .file_name()
@@ -124,7 +129,40 @@ pub fn partial_take(take_folder: &Path) -> Option<PartialTake> {
     if !numbered {
         return None;
     }
-    read(take_folder.parent()?)?.partial()
+    partial_at(take_folder.parent()?).flatten()
+}
+
+/// The state file in `folder`: `None` when there is none, else why the take
+/// is partial (`Some(None)` for a whole one).
+fn partial_at(folder: &Path) -> Option<Option<PartialTake>> {
+    match std::fs::read(folder.join(FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(Some(PartialTake::Unreadable)),
+        Ok(bytes) => Some(match serde_json::from_slice::<ObsTakeState>(&bytes) {
+            Ok(state) => state.partial(),
+            Err(_) => Some(PartialTake::Unreadable),
+        }),
+    }
+}
+
+/// Makes the state file of a take the batch heard was salvaged say so
+/// (#2110). The session notes a salvage in memory as well as on disk, since
+/// the fault that failed the stop can fail that write too; the Render tab and
+/// take cleanup only have the disk, so the batch's end writes it again once
+/// the drive may be back. A write that fails again is logged by [`save`].
+pub fn note_salvaged(block_folder: &Path) {
+    let state = read(block_folder).unwrap_or_default();
+    if state.salvaged {
+        return;
+    }
+    save(
+        block_folder,
+        ObsTakeState {
+            recording: false,
+            salvaged: true,
+            ..state
+        },
+    );
 }
 
 #[cfg(test)]
@@ -240,6 +278,71 @@ mod tests {
         assert_eq!(partial_take(&other), None);
     }
 
+    /// Review of #2114: a file that is there but can't be read keeps the
+    /// take (cleanup keeps what it can't tell); no file and `{}` are whole.
+    #[test]
+    fn a_state_file_that_cannot_be_read_is_partial() {
+        let scratch = Scratch::new("obs_take_state_unreadable");
+        for (name, write) in [
+            ("empty", Some(&b""[..])),
+            ("garbage", Some(&b"\x00{not"[..])),
+            ("dir", None),
+        ] {
+            let block = scratch.path().join(name);
+            let take = block.join("take0000");
+            std::fs::create_dir_all(&take).unwrap();
+            match write {
+                Some(bytes) => std::fs::write(block.join(FILE), bytes).unwrap(),
+                // A folder named like the file can't be read as one.
+                None => std::fs::create_dir_all(block.join(FILE)).unwrap(),
+            }
+            assert_eq!(
+                partial_take(&block),
+                Some(PartialTake::Unreadable),
+                "{name}"
+            );
+            assert_eq!(partial_take(&take), Some(PartialTake::Unreadable), "{name}");
+        }
+        let whole = scratch.path().join("braces");
+        std::fs::create_dir_all(whole.join("take0000")).unwrap();
+        std::fs::write(whole.join(FILE), b"{}").unwrap();
+        assert_eq!(partial_take(&whole.join("take0000")), None);
+    }
+
+    /// Review of #2114: the batch's end writes a salvage it heard of when
+    /// the session's own write failed, keeping a late start, once.
+    #[test]
+    fn a_salvage_heard_of_is_written_to_the_take() {
+        let scratch = Scratch::new("obs_take_state_note_salvaged");
+        let block = scratch.path().join("b0");
+        std::fs::create_dir_all(block.join("take0000")).unwrap();
+        note_salvaged(&block);
+        assert_eq!(
+            partial_take(&block.join("take0000")),
+            Some(PartialTake::Salvaged)
+        );
+        let late = scratch.path().join("b1");
+        std::fs::create_dir_all(&late).unwrap();
+        save(
+            &late,
+            ObsTakeState {
+                recording: true,
+                started_late_ms: Some(605),
+                salvaged: false,
+            },
+        );
+        note_salvaged(&late);
+        note_salvaged(&late);
+        assert_eq!(
+            read(&late),
+            Some(ObsTakeState {
+                recording: false,
+                started_late_ms: Some(605),
+                salvaged: true,
+            })
+        );
+    }
+
     #[test]
     fn the_reason_reaches_the_frontend_tagged() {
         assert_eq!(
@@ -253,6 +356,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(PartialTake::NotStopped).unwrap(),
             serde_json::json!({ "why": "not_stopped" })
+        );
+        assert_eq!(
+            serde_json::to_value(PartialTake::Unreadable).unwrap(),
+            serde_json::json!({ "why": "unreadable" })
         );
     }
 }

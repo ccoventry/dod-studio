@@ -103,9 +103,11 @@ pub struct ClipData {
     #[serde(default)]
     pub clip_name: Option<String>,
     /// Why the take is not the whole clip, from the OBS state beside it
-    /// (`obs::take_state`, #2110): a late start or a failed stop. The Render
-    /// tab marks the row, and take cleanup never deletes the take by itself.
-    /// Read by the scan; `None` for a whole take and every other mode's.
+    /// (`obs::take_state::PartialTake`, #2110): a late start, a failed stop,
+    /// a recording Studio never saw stop, or a state file that can't be read.
+    /// The Render tab marks the row, and take cleanup never deletes the take
+    /// by itself. Read by the scan; `None` for a whole take and every other
+    /// mode's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<crate::obs::take_state::PartialTake>,
 }
