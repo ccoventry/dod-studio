@@ -34,6 +34,9 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [dod_versions.md](dod_versions.md) — which DoD version a demo was recorded on: the client.dll fingerprint in its server info, what is verified (#1542).
 - [goldsrc_protocol_47.md](goldsrc_protocol_47.md) — protocol-47 demos (2004 and a little after): what the game does with one (`playdemo` warns and plays it, `viewdemo` refuses it in Core.dll; plain hl.exe doesn't survive these old demos, Studio's launch plays them), what differs from protocol 48 (only the protocol number), how they are read, and converting one, which Studio does for every `viewdemo` path and, in bulk with an Undo, for the files themselves from the Demo Auditor's Damaged Demos tab (#239, #1549, #1553).
 
+## Reviewing highlights
+- [phone_review.md](phone_review.md) — reviewing highlights on the phone: the demo played in the phone's browser by the web viewer, measured (load time, fps, payload, memory), where Studio keeps Keep / Maybe / Skip marks, and the proposed build steps (#2098).
+
 ## The hook DLL (`goldsrc-hooks`)
 - [goldsrc-hooks/README.md](../goldsrc-hooks/README.md) — what each module does, how to build the DLL and test it in the game.
 - [dodstudio_commands.md](dodstudio_commands.md) — every `ds_*` cvar and command. Also the source of the wiki's Commands page.
