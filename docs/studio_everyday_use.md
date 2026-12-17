@@ -82,13 +82,18 @@ Five of the 16 single-frame streams recorded with the game in front had an unren
 
 ## As built: Watch in Game and Test Capture (#2113)
 
-Both are buttons on each Highlight Details row ([`features.md`](features.md), Highlights). Times through Studio itself, from the click to the strip's last line (the pre-roll for a watch, the take checked on disk for a Test Capture), Studio passing `-addons`, the hook's defaults, 2026-12-17. PRE ran `solifotw-gaul1` (POV, 98 MB) and `solifotw-dyelife` (POV, 113 MB), POST `solifotw-dyelife`:
+Both are buttons on each Highlight Details row ([`features.md`](features.md), Highlights). Times through Studio itself, from the click to the strip's last line (the pre-roll for a watch, the take checked on disk for a Test Capture), Studio passing `-addons`, the hook's defaults, 2026-12-17. Demos: `solifotw-gaul1` (POV, 98 MB), `solifotw-dyelife` (POV, 113 MB) and `ktps9qf-dice_clinic_m1_armory_h1_hltv` (HLTV, 85 MB, the spike's), read in the PRE install's `dod` folder by both installs. A CPU sampler ran beside the later runs; runs while another agent's build used the CPU are kept out of the table and named below it.
 
-| Click to pre-roll, or to the take checked (s) | PRE, gaul1 | PRE, dyelife | POST, dyelife | Bar |
-|---|---|---|---|---|
-| Watch, cold start | 28.5 | | 27.3 | |
-| Watch, open game | 14.8, 13.9, 12.3, 11.7, 12.2, 11.6 | | 12.7, 13.1 | 20 |
-| Test Capture, open game, game kept behind | 28.4, 26.3, 29.0 | 31.7, 28.5 | 25.9, 26.4 | 30 |
-| Test Capture, open game, game in front | 25.8, 25.8 | | | 30 |
+| Click to pre-roll, or to the take checked (s) | PRE, POV | PRE, HLTV | POST, POV | POST, HLTV | Bar |
+|---|---|---|---|---|---|
+| Watch, open game | gaul1: 14.8, 13.9, 12.3, 11.7, 12.2, 11.6 | 12.8, 13.8, 14.4, 13.4 | dyelife: 12.7, 13.1 | 10.4, 10.4, 10.6 | 20 |
+| Watch, cold start | gaul1: 18.4 | 23.9 | dyelife: 27.3, 21.6 | 26.1 | |
+| Test Capture, open game, game kept behind | gaul1: 28.4, 26.3, 29.0; dyelife: 31.7, 28.5 | 26.3, 26.4 | dyelife: 25.9, 26.4 | 24.0, 24.0 | 30 |
+| Test Capture, open game, game in front | gaul1: 25.8, 25.8 | | | | 30 |
+| Test Capture, cold start | gaul1: 37.4 | | dyelife: 33.8 | | |
 
-An open-game watch meets its bar as the spike did. A Test Capture in an open game takes about 26-32 s where the spike's first frame was on disk in 16.5-17.2 s. The difference is in Studio's capture engine, not in the batch: about 5 s of `game_handoff::SETTLE` before it sends to a game it reuses (the spike sent at once), then the demo load (about 11 s), the seek, fast-forward and 5 s pre-roll (about 8 s), 1 s of recording, and about 1 s for the batch's end and the take check (the spike stopped its clock at the first frame on disk). Keeping the game behind the other windows made no measured difference. The first load after a launch is the slow one (20.8 s on PRE, with one 9.4 s frame; 25.2 s on POST), so a cold watch misses 20 s on both installs. During the PRE runs another agent's build used up to 13 cores in a fifth of the CPU samples, so single runs can read a few seconds high.
+- **Watch, open game: all 15 runs meet 20 s** (10.4-14.8 s), POV and HLTV, both installs.
+- **Test Capture, open game: 13 of the 14 runs in the table meet 30 s** (24.0-29.0 s); one PRE `dyelife` run took 31.7 s. Two more PRE HLTV runs, taken while another agent's build kept up to 13 cores busy, took 55.1 and 38.6 s: their demo loads ran 35.2 and 20.8 s against 10.8-11.1 s idle.
+- **A cold start misses the watch's 20 s in 4 of 5 runs** (18.4-27.3 s; #2113 sets no bar for it): the first demo load after a launch is the slow one (14-25 s against about 11 s). A cold Test Capture took 33.8-37.4 s. Under a build's load the same cold runs took 28.5 and 43.8 s (watch) and 52.7 s (Test Capture), and one cold PRE `dyelife` Test Capture from before the sampler ran took 87.6 s (its clip is 1,102 s into the demo).
+
+Where a Test Capture's ~26 s in an open game goes, read from the activity and hook logs: about 5 s of `game_handoff::SETTLE` before the capture engine sends to a game it reuses (the spike sent at once; older than #2113, #2121 is the issue), the demo load (about 11 s), the seek, fast-forward and 5 s pre-roll (about 8 s), 1 s of recording, and about 1 s for the batch's end and the take check (the spike stopped its clock at the first frame on disk). A watch skips the settle: it sends 0.3-1.4 s after the click. Keeping the game behind the other windows showed no difference beyond the run-to-run spread (2 runs in front against 3 behind, on POV).
