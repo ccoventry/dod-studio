@@ -1012,8 +1012,8 @@ const MOST_COMPARED_PER_ROW: usize = 10;
 fn twenty_thousand_rows_compare_a_few_pairs_each_not_every_pair() {
     // Comparing every pair of 20,000 rows is 200 million comparisons (16 s
     // in a release build, minutes in a debug one); comparing nearby loads
-    // of a map is a few per row. Counted, not timed, so a slow runner
-    // cannot fail it.
+    // of a map is a few per row (about 62,000 pairs here). Counted, not
+    // timed, so a slow runner cannot fail it.
     let demos = many(20_000);
     let facts: Vec<Option<Facts>> = demos.iter().map(|(_, _, r)| Facts::of(r)).collect();
     let Some(found) = halves(&facts, &AtomicBool::new(false)) else {

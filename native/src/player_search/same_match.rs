@@ -68,17 +68,27 @@
 //! README line says how to run it again) on 2,273 demo files, 1,639
 //! recordings after copies and trims (1,300 POV, 339 HLTV from 51 proxies;
 //! KTP seasons 5-10, the WSOD25 and WSOD26 LANs, drafts and community
-//! sets). Grouped all at once, the library holds SURVEY_MATCHES matches of 2 or more
-//! recordings (SURVEY_RECORDINGS recordings). 22 of them hold a server renamed mid-match
-//! (`KTP DOD Match In Progress`, `TPG DOD Match In Progress` and others,
-//! mostly a recorder's own two halves) and are one match only by the user
-//! ids; a 19-second recording from before a server restart is kept off a
-//! WSOD26 draft half at the same count by them. Where file names carry a
-//! season, week, event or map number, they agreed within every match but
-//! 5, each one match under two names. A search groups only the rows it
-//! lists, so the survey's `--per-player` run groups each player's own
-//! rows (players in 10 or more recordings) and counts the pairs the whole
-//! library holds together that their list keeps apart: PER_PLAYER_RESULT.
+//! sets). Grouped all at once, the library holds 343 matches of 2 or more
+//! recordings (1,484 recordings). 22 of them hold a server renamed
+//! mid-match (`KTP DOD Match In Progress`, `TPG DOD Match In Progress` and
+//! others, mostly a recorder's own two halves) and are one match only by
+//! the user ids; a 19-second recording from before a server restart is
+//! kept off a WSOD26 draft half at the same count by them. Where file names
+//! carry a season, week, event or map number, they agreed within every
+//! match but 5, each one match under two names.
+//!
+//! Those counts are for the whole library at once, but a search groups only
+//! the rows it lists, and a match the library holds together through its
+//! other recordings can come apart in a shorter list. The survey's
+//! `--per-player` run groups each player's own rows (166 players in 10 or
+//! more recordings): with every recording they are in listed, none of the
+//! 68,399 pairs the whole library holds together comes apart; with the
+//! default ticks (their own POV demos and the HLTV demos), 4 of 3,269 do,
+//! all one HLTV demo of a draft half whose server name differs outright
+//! (`CORY'S BBJ - NY - HLTV` against `Cory's BBJ - New York -
+//! nineteeneleven.org`) and on which 4 of 12 user ids agree. The POST and
+//! stock installs' 683 recordings give the same: 0 of 29,077 and those 4
+//! of 865.
 //!
 //! A demo without a server (its start has no recording key), or with fewer
 //! than [`MIN_IDS`] SteamIDs, is never put with another.
