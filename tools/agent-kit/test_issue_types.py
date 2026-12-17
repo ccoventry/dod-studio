@@ -11,7 +11,7 @@ def node(number=1, title="Something", labels=(), issue_type=None, priority=None)
     return {"number": number, "id": f"I_{number}", "title": title,
             "issueType": {"name": issue_type} if issue_type else None,
             "labels": {"nodes": [{"name": n} for n in labels]},
-            "issueFieldValues": {"nodes": [{"name": priority}] if priority else []}}
+            "issueFieldValues": {"nodes": [{"name": priority, "field": {"name": "Priority"}}] if priority else []}}
 
 
 class PlanTests(unittest.TestCase):
@@ -51,6 +51,12 @@ class PlanTests(unittest.TestCase):
     def test_a_field_already_set_is_kept_and_only_the_label_comes_off(self):
         plan = it.plan_for(node(labels=("priority-low",), issue_type="Bug", priority="Urgent"))
         self.assertEqual((plan["priority"], plan["drop_labels"]), (None, ["priority-low"]))
+
+    def test_another_fields_value_does_not_count_as_priority_set(self):
+        issue = node(labels=("priority-low",), issue_type="Bug")
+        issue["issueFieldValues"] = {"nodes": [{}, {"name": "Large", "field": {"name": "Size"}}]}
+        plan = it.plan_for(issue)
+        self.assertEqual((plan["priority"], plan["drop_labels"]), ("Low", ["priority-low"]))
 
     def test_an_rnd_issue_keeps_its_prefix_and_no_type_but_its_priority_label_moves(self):
         plan = it.plan_for(node(title="[R&D] x", labels=("priority-medium",)))
@@ -159,6 +165,25 @@ class CommandTests(unittest.TestCase):
         fake = FakeGh([page([done])])
         run_main(fake, ["--apply"])
         self.assertEqual([" ".join(c) for c in fake.changing()], ["gh issue edit 3 --remove-label priority-medium"])
+
+    def test_set_priority_refuses_an_unknown_level_or_a_missing_field(self):
+        one = {"data": {"repository": {"issueFields": {"nodes": FIELDS}, "issue": {"id": "I_9"}}}}
+        fake = FakeGh([one])
+        code, _, err = run_main(fake, ["--set-priority", "9", "Urgent"])  # the fake field has no Urgent option
+        self.assertEqual((code, fake.changing()), (2, []))
+        self.assertIn("no such issue, field or option", err)
+        fake = FakeGh([{"data": {"repository": {"issueFields": {"nodes": []}, "issue": {"id": "I_9"}}}}])
+        code, _, _ = run_main(fake, ["--set-priority", "9", "Low"])
+        self.assertEqual((code, fake.changing()), (2, []))
+        fake = FakeGh([{"data": {"repository": {"issueFields": {"nodes": FIELDS}, "issue": None}}}])
+        self.assertEqual(run_main(fake, ["--set-priority", "9", "Low"])[0], 2)
+
+    def test_set_priority_refuses_a_bad_number_or_level_before_any_call(self):
+        for argv in (["--set-priority", "x", "High"], ["--set-priority", "9", "Critical"]):
+            fake = FakeGh([])
+            with self.assertRaises(SystemExit):
+                run_main(fake, argv)
+            self.assertEqual(fake.changing(), [])
 
     def test_set_priority_sets_one_field(self):
         one = {"data": {"repository": {"issueFields": {"nodes": FIELDS}, "issue": {"id": "I_9"}}}}

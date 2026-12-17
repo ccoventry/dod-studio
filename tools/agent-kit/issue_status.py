@@ -108,6 +108,10 @@ def named_files(texts):
     return seen
 
 
+def is_open_issue_for_labels(issue):
+    return issue.get("state") == "OPEN" and "/pull/" not in (issue.get("url") or "")
+
+
 def lint(issue, merged_evidence):
     """Label and title problems for one issue. `merged_evidence`: merged PR numbers
     citing it by text or by dev commits."""
@@ -126,8 +130,10 @@ def lint(issue, merged_evidence):
     elif prefix and prefix.group(1) not in ALLOWED_PREFIXES:
         problems.append(f"title prefix {prefix.group(1)} (only [R&D], [Spec]; the area is a label)")
     # Data fetched without the field has no "issueType" key at all: nothing to check then.
+    if is_open_issue_for_labels(issue) and any(n.startswith("priority-") for n in labels):
+        problems.append("priority label: use the Priority field")
     # Closed issues and PRs are not typed by the bulk run and need no type.
-    is_open_issue = issue.get("state") == "OPEN" and "/pull/" not in (issue.get("url") or "")
+    is_open_issue = is_open_issue_for_labels(issue)
     if is_open_issue and "issueType" in issue and not issue["issueType"] \
             and not (prefix and prefix.group(1) == "[R&D]"):
         problems.append("no issue type (Bug, Feature or Task)")

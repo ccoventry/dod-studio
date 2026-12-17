@@ -55,7 +55,7 @@ query($owner: String!, $name: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number id title issueType { name } labels(first: 50) { nodes { name } }
-        issueFieldValues(first: 10) { nodes { ... on IssueFieldSingleSelectValue { name } } }
+        issueFieldValues(first: 10) { nodes { ... on IssueFieldSingleSelectValue { name field { ... on IssueFieldSingleSelect { name } } } } }
       }
     }
   }
@@ -104,7 +104,9 @@ def plan_for(issue):
             kind = "Bug" if "bug" in labels else "Feature"
     drop = priority_labels(issue)
     level = None
-    if drop and not issue.get("issueFieldValues", {}).get("nodes"):
+    values = issue.get("issueFieldValues", {}).get("nodes") or []
+    # Only the Priority field counts: a value of another field leaves Priority unset.
+    if drop and not any((v.get("field") or {}).get("name") == "Priority" for v in values):
         level = max((LABEL_LEVEL[name] for name in drop), key=LEVELS.index)
     if kind is None and new_title is None and not drop:
         return {"number": number, "skip": "rnd" if rnd else "typed", "rnd": rnd}
