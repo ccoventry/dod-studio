@@ -410,7 +410,7 @@ impl ObsSession {
                         // reports "partial file" with a broken audio frame at
                         // the very end. Truncated, not destroyed — so the
                         // wording promises recovery, not integrity.
-                        log_markdown(&crate::messages::obs_lost_connection_salvaged(
+                        log_markdown(&crate::messages::obs_stop_failed_salvaged(
                             &e,
                             video.display(),
                         ));

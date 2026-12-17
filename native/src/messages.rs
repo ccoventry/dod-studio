@@ -1521,11 +1521,15 @@ pub const OBS_START_CANCELLED_LOG: &str =
 pub const OBS_BLOCK_STARTED_WHILE_RECORDING: &str = "⚠️ **OBS** — a new block started while still recording; closing the previous \
      take first. A `STOP_RECORD` marker was missed.";
 
-pub fn obs_lost_connection_salvaged(err: impl Display, video: impl Display) -> String {
+/// OBS's `StopRecord` failed at a clip's end and its file was salvaged
+/// (#2066): the recording had already ended, or the connection dropped.
+pub fn obs_stop_failed_salvaged(err: impl Display, video: impl Display) -> String {
     format!(
-        "⚠️ **OBS** — lost the connection mid-block ({err}). Salvaged \
-         `{video}`. It will be short and its last moment damaged, because the \
-         recording was cut off rather than stopped."
+        "⚠️ **OBS** — stopping the recording at the clip's end failed ({err}): \
+         OBS's recording had already ended, or the connection dropped. Salvaged \
+         `{video}` as a partial take: it ends where OBS's recording did (if the \
+         connection dropped, its last moment may be damaged), so it is not \
+         counted as captured."
     )
 }
 
