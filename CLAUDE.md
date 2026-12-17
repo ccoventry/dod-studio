@@ -147,7 +147,7 @@ Clippy is pinned the same way; your default toolchain misses lints CI catches:
 
 ### Changing CI (`.github/workflows/`, rulesets)
 Keep checks thorough and wall-clock short; the reasons live as comments in `ci.yml` (#346, #348, #334, #654).
-- **New checks go in their own parallel job**, not appended to an existing one: CI time is the longest job (`Rust tests (native)` at 6.0-6.4 min, e2e at 4.1-4.7 min per shard, median of 30 runs each, measured 2026-12-17: `docs/dev_workflow.md`), not the sum.
+- **New checks go in their own parallel job**, not appended to an existing one: CI time is the longest job (`Rust tests (studio)` and `Rust tests (native)` at 3.3-4.2 min and e2e at 2.5-3.3 min per shard, 3 shards, two runs of #2105 on 2026-12-17, one e2e shard outlier at 6.0 min; the 2026-12-17 median of 30 dev runs before it was 6.0-6.4 and 4.1-4.7: `docs/dev_workflow.md`), not the sum.
 - **Cache Rust with `Swatinem/rust-cache`, saved only from dev** (`save-if: github.ref == 'refs/heads/dev'`). A PR can only restore its base branch's cache, so PR-saved caches are dead weight that evicts the useful ones.
 - **Every cargo command takes `--locked`.** Test builds set `CARGO_PROFILE_{DEV,TEST}_DEBUG=0`. Clippy and rustfmt stay pinned to the toolchain in `ci.yml`.
 - **Prefer prebuilt tools to building them** (`taiki-e/install-action` over `cargo install`), and skip installers that are slow for no gain (Playwright's `--with-deps` on Windows). Don't cache a download that is faster than restoring the cache.
