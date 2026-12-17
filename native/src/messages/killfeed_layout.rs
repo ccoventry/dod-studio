@@ -105,8 +105,8 @@ fn passed_over(passed: &str) -> String {
     )
 }
 
-/// The warning a batch shows while the even layout draws an older atlas
-/// than one on disk (#2093's round 3).
+/// The warning a batch shows while the even layout draws another atlas
+/// than the first choice on disk (#2093's round 3).
 pub fn passed_over_warning(atlas: &str, passed: &str) -> String {
     let atlas = if atlas.is_empty() {
         "another atlas"
@@ -114,7 +114,7 @@ pub fn passed_over_warning(atlas: &str, passed: &str) -> String {
         atlas
     };
     format!(
-        "Kill feed: the even layout draws {atlas}, not the newer {passed}: {}.",
+        "Kill feed: the even layout draws {atlas}, not {passed}: {}.",
         passed_over(passed)
     )
 }

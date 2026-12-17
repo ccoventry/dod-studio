@@ -2204,10 +2204,15 @@ def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, replace=False
     if existing:
         wanted = [(pair[0], os.path.join(sprite_dir, dst + ".spr")), (pair[1], os.path.join(sprite_dir, dst + ".txt"))]
         wanted += [(os.path.join(src_dir, n), os.path.join(dst_dir, dst + n[len(src):])) for n in frames]
-        if same_files(wanted) and len(own_frames(dst_dir, dst)) == len(frames):
+        targets = {os.path.basename(b) for _, b in wanted}
+        extra = [n for n in own_frames(dst_dir, dst) if n not in targets]
+        if same_files(wanted) and not extra:
             log(f"{dst}: already frozen from the same files; nothing changed")
             return 0
-        if not replace:
+        if same_files([(a, b) for a, b in wanted if os.path.exists(b)]) and not extra:
+            # This same freeze, cut short (#2093's round 4): finish it.
+            log(f"{dst}: an earlier freeze of the same files was cut short; finishing it")
+        elif not replace:
             raise ValueError(f"an overrides kill-feed atlas is already frozen ({dst}.spr in {sprite_dir}, its frames in "
                              f"{dst_dir}), from other files: delete it first, or pass --replace; nothing written")
     os.makedirs(dst_dir, exist_ok=True)

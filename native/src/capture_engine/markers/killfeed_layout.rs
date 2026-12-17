@@ -234,6 +234,18 @@ mod tests {
             "{warning}"
         );
         assert!(warning.contains("restarts"), "{warning}");
+        // A frozen atlas whose frames were deleted is the older look, not a
+        // newer one (#2093's round 4).
+        let frozen = parse(
+            "KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed_ultrasharp\tpassed=dodstudio_killfeed_overrides",
+        )
+        .expect("a report");
+        let warning = frozen.warning().expect("a warning");
+        assert!(
+            warning.contains("dodstudio_killfeed_overrides"),
+            "{warning}"
+        );
+        assert!(!warning.contains("newer"), "{warning}");
     }
 
     #[test]

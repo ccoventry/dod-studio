@@ -418,6 +418,21 @@ fn the_passed_over_line_names_both_causes_and_cures() {
 }
 
 #[test]
+fn no_passed_over_atlas_stores_nothing() {
+    assert_eq!(passed_state(&[]), (0, String::new()));
+    let (key, name) = passed_state(&[
+        "dodstudio_killfeed_overrides",
+        "dodstudio_killfeed_ultrasharp",
+    ]);
+    assert_eq!(name, "dodstudio_killfeed_overrides");
+    assert_eq!(
+        key,
+        crate::hud_sprite_edges::atlas_key("dodstudio_killfeed_overrides")
+    );
+    assert_ne!(key, 0);
+}
+
+#[test]
 fn a_rule_naming_the_shared_atlas_hides_every_atlas() {
     assert_eq!(SHARED_PATH, format!("sprites/{ATLAS_NAME}.spr"));
     let rules = [SHARED_PATH];

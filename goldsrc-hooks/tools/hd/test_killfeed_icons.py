@@ -3,7 +3,7 @@ edge and outline passes, painting into a sheet, and when a sheet is redone.
 
 usage: python -m unittest test_killfeed_icons   (from this folder)
 """
-import json, os, sys, tempfile, threading, unittest
+import json, os, shutil, sys, tempfile, threading, unittest
 
 import numpy as np
 from scipy import ndimage
@@ -1076,6 +1076,31 @@ class OwnAtlasTest(unittest.TestCase):
             with open(os.path.join(over, sorted(os.listdir(over))[0]), "rb") as f:
                 self.assertTrue(f.read().startswith(b"anime frame"))
 
+    def test_a_freeze_cut_short_is_finished_by_the_same_freeze(self):
+        # #2093's round 4: frames copied, the pair not yet written.
+        with tempfile.TemporaryDirectory() as root:
+            sprites, hd_sprites = self.shared_atlas(root, "ultrasharp")
+            over = os.path.join(hd_sprites, "overrides")
+            os.makedirs(over)
+            for n in K.frame_files(os.path.join(sprites, K.ATLAS_NAME + ".spr"), K.ATLAS_NAME):
+                shutil.copyfile(os.path.join(hd_sprites, "ultrasharp", n),
+                                os.path.join(over, "dodstudio_killfeed_overrides" + n[len(K.ATLAS_NAME):]))
+            quiet = {"log": lambda m: None}
+            # One frame's bytes differ: another freeze's, refused.
+            first = os.path.join(over, sorted(os.listdir(over))[0])
+            with open(first, "rb") as f:
+                kept = f.read()
+            with open(first, "wb") as f:
+                f.write(b"another freeze")
+            with self.assertRaises(ValueError):
+                K.to_overrides(hd_sprites, sprites, "ultrasharp", from_shared=True, **quiet)
+            self.assertFalse(os.path.exists(os.path.join(sprites, "dodstudio_killfeed_overrides.spr")))
+            with open(first, "wb") as f:
+                f.write(kept)
+            # The same bytes: the freeze completes.
+            self.assertEqual(K.to_overrides(hd_sprites, sprites, "ultrasharp", from_shared=True, **quiet), 2)
+            self.assertTrue(os.path.exists(os.path.join(sprites, "dodstudio_killfeed_overrides.spr")))
+
     def test_from_shared_refuses_frames_keyed_to_another_sprite(self):
         with tempfile.TemporaryDirectory() as root:
             # POST's plain: frames of a later shared sprite, keyed 2f0c3740
@@ -1120,6 +1145,24 @@ class OwnAtlasTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(sprites, "dodstudio_killfeed_overrides.spr")))
             self.assertEqual(os.listdir(os.path.join(other, "dod_addon", "sprites")), [])
             self.assertIsNone(K.install_sprite_dir(other), "not a dodstudio_hd/sprites folder")
+            # #2093's round 4: another freeze over it is refused through the
+            # command line, and --replace there goes through.
+            frozen = self.state(sprites, os.path.join(hd_sprites, "overrides"))
+            src = os.path.join(hd_sprites, "ultrasharp")
+            with open(os.path.join(src, sorted(os.listdir(src))[0]), "wb") as f:
+                f.write(b"rebuilt frame")
+            saved = sys.argv
+            try:
+                sys.argv = ["killfeed_icons.py", hd_sprites, "--to-overrides", "ultrasharp", "--from-shared"]
+                with self.assertRaises(SystemExit) as e:
+                    K.main()
+                self.assertIn("--replace", str(e.exception.code))
+                self.assertEqual(self.state(sprites, os.path.join(hd_sprites, "overrides")), frozen)
+                sys.argv = sys.argv + ["--replace"]
+                K.main()
+            finally:
+                sys.argv = saved
+            self.assertNotEqual(self.state(sprites, os.path.join(hd_sprites, "overrides")), frozen)
 
     def test_a_style_name_too_long_for_an_atlas_says_so(self):
         with tempfile.TemporaryDirectory() as root:

@@ -422,6 +422,17 @@ pub(super) fn passed_over_text(passed: &str, taken: &str) -> String {
     )
 }
 
+/// The passed-over atlas Studio is told of, from a load's passed-over
+/// names: the first one and its [`crate::hud_sprite_edges::atlas_key`], or
+/// `(0, "")` when none, as a load that finds no atlas stores too (#2093's
+/// round 4).
+pub(super) fn passed_state(passed: &[&str]) -> (u32, String) {
+    match passed.first() {
+        Some(name) => (crate::hud_sprite_edges::atlas_key(name), name.to_string()),
+        None => (0, String::new()),
+    }
+}
+
 /// The shared atlas's path, as the engine is given it.
 pub(super) const SHARED_PATH: &str = "sprites/dodstudio_killfeed.spr";
 
@@ -1118,27 +1129,15 @@ fn pick_and_load() -> Result<Loaded, String> {
     let Some((at, passed)) = choose(&only, &uploaded) else {
         SPRITE.store(std::ptr::null_mut(), Ordering::Release);
         LOADED_KEY.store(0, Ordering::Relaxed);
+        store_passed(passed_state(&[]));
         return Err(no_atlas(&style, &names, &dirs));
     };
     let name = only[at].name.clone();
     for &i in &passed {
         note_passed_over(&only[i].name, &name);
     }
-    let first_passed = passed
-        .first()
-        .map(|&i| only[i].name.clone())
-        .unwrap_or_default();
-    PASSED_KEY.store(
-        if first_passed.is_empty() {
-            0
-        } else {
-            crate::hud_sprite_edges::atlas_key(&first_passed)
-        },
-        Ordering::Relaxed,
-    );
-    if let Ok(mut p) = LAST_PASSED.write() {
-        *p = first_passed;
-    }
+    let passed_names: Vec<&str> = passed.iter().map(|&i| only[i].name.as_str()).collect();
+    store_passed(passed_state(&passed_names));
     let path = format!("sprites/{name}.spr");
     // Named before the files are read, so a `waiting` report says which
     // atlas it tried.
@@ -1153,6 +1152,14 @@ fn pick_and_load() -> Result<Loaded, String> {
         style,
         name,
     })
+}
+
+/// Keeps a load's [`passed_state`] for the next send to Studio.
+fn store_passed((key, name): (u32, String)) {
+    PASSED_KEY.store(key, Ordering::Relaxed);
+    if let Ok(mut p) = LAST_PASSED.write() {
+        *p = name;
+    }
 }
 
 /// Reads and checks the sprite at `spr` and its table, refuses files other
