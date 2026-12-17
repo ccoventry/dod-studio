@@ -343,6 +343,7 @@ mod tests {
                 ramped_gaps: 0,
                 not_reached: false,
                 skipped_by_game: None,
+                no_video: false,
             })
             .collect()
     }
