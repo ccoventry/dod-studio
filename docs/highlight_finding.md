@@ -36,9 +36,9 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   15 highlights, 161 at the 90th percentile (HLTV demos list everyone's). 55% of them are one-kill
   lives.
 - **How the owner picks:** 2,511 marked highlights over 226 demos, under 33 player names but 7
-  SteamIDs: almost all the owner's own lives (284 Keep). The keep rate rises
-  with kills: 3% of 1-kill lives, 10% of 2, 18% of 3, 47% of 4, 62% of 5, 76% of 6 or more. Ordering by kill count puts 186 of the 284 Keeps in the top quarter; adding the pace between
-  kills does not improve that, though within one kill count fast lives are kept more often (3 kills:
+  SteamIDs: almost all the owner's own lives (284 Keep). The keep rate rises with kills: 3% of
+  1-kill lives, 10% of 2, 18% of 3, 47% of 4, 62% of 5, 76% of 6 or more. Ordering by kill count puts
+  186 of the 284 Keeps in the top quarter; adding the pace between kills does not improve that, though within one kill count fast lives are kept more often (3 kills:
   32% fast, 7% slow). 109 Keeps (38%) are 1-2 kill lives; the owner's notes on them name a lucky
   first bullet, a headshot, a prefire, a wall shot, a flick, a noscope or a knife.
 
@@ -69,10 +69,11 @@ small lives through. Measured 2026-12-17, no game.
 **Data.** `highlight_probe` from #621's branch, merged with `dev` and changed to tag the Highlights
 page's own rows (`analysis::highlights`, keyed by slot and first and last kill frame, as the review
 library keys them), so each mark meets its exact row. It ran over 188 of the 226 marked demos; the
-other 38 (24 Keeps) were not on a drive the spike read. 17 of the 188 are a `_split` copy of another
-marked demo with the same lives marked again, so a life (same SteamID, same kill frames) counts once,
-from the whole demo: 1,797 rows over 171 demos (163 POV, 8 HLTV), 233 Keep, 87 Maybe, 1,477 Skip.
-The rows carry 31 player names but 7 SteamIDs: the owner's two (1,759 rows, 208 Keeps) and five
+other 38 (24 Keeps) were not on a drive the spike read. 17 of the 188 are a copy of another marked demo (16
+`_split` copies, one renamed copy) with the same lives marked again, so a life (same SteamID, kill
+frames and weapons) counts once, from the whole demo (its mark too): 1,798 rows over 171 demos
+(163 POV, 8 HLTV), 233 Keep, 87 Maybe, 1,478 Skip.
+The rows carry 31 player names but 7 SteamIDs: the owner's two (1,760 rows, 208 Keeps) and five
 teammates (38 rows, 25 Keeps, hand-picked and too few to score alone). So this measures one player's
 play and one reviewer's taste. 79% of the rows are 1-2 kill lives.
 
@@ -89,7 +90,7 @@ play and one reviewer's taste. 79% of the rows are 1-2 kill lives.
 The bar was at least 50% hidden and at least 90% of Keeps kept.
 
 **Per tag, on 1-2 kill rows** (keep rate = Keeps among the marked rows that carry the tag; with no
-rule tag at all it is 1%: 8 Keeps in 675 rows):
+rule tag at all it is 1%: 8 Keeps in 676 rows):
 
 | Tag | Rows | Keeps | Keeps no other rule tag saves | Keep rate |
 |---|---|---|---|---|
@@ -111,9 +112,11 @@ rule tag at all it is 1%: 8 Keeps in 675 rows):
   can carry the POV-only tags.
 - **Fitting a tag set to these marks does not pass either:** the best set of up to three tags
   (headshot, melee, noscope) hides 50.6% and keeps 90.6% on the same marks, but fitted on half the
-  matches (a demo, its split copies and both halves on one side) and scored on the other half it
-  passed in 2 of 20 random splits (Keeps kept 79-95%, median 87.8%; hidden median 50.6%). A larger
-  greedy set (13 tags) does no better: 5 of 20 (median 88.5%). Not a rule to ship.
+  demos and scored on the other half it passed in 2 of 20 random splits (Keeps kept 79-95%, median
+  87.8%; hidden median 50.6%). The split kept a demo with its `_h1`/`_h2` partner on one side (8 such
+  pairs); the allies and axis recordings of one match could fall on either side, but no life is on
+  both. A larger greedy set (11 tags, 50.0% / 93.6% on the same marks) does no better: 5 of 20
+  (median 88.6%). Not a rule to ship.
 - **The 8 Keeps the rule loses** are what its tags cannot see: a blooper, a "randy" (lucky) shot
   while running, a bar shot across a long bridge, kills worth it for a cap or an edit idea, and two
   HLTV lives whose headshot is unknown.
