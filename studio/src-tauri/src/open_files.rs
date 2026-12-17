@@ -45,6 +45,10 @@ const MAX_REQUEST: u64 = 256 * 1024;
 #[cfg(windows)]
 const FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// How often a copy that found the pipe taken tries to take it again.
+#[cfg(windows)]
+const TAKE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Files waiting for the page to open them, oldest first. Clones share one
 /// list: the pipe server fills it before the app exists (#2051).
 #[derive(Default, Clone)]
@@ -149,17 +153,19 @@ pub enum Launch {
     /// This copy took the pipe: it serves it from now on, so its window
     /// collects the files of every copy started after it.
     Serving(PipeServer),
-    /// This copy opens a window of its own and serves nothing: another copy
-    /// serves the pipe but this one has no files for it (a bare launch), or
-    /// could not reach it, or the pipe could not be made.
-    Alone,
+    /// This copy opens a window of its own: another copy serves the pipe but
+    /// this one has no files for it (a bare launch), or could not reach it,
+    /// or the pipe could not be made. It serves the pipe once it can take it,
+    /// so a Studio restarted before the old copy has gone still gets files.
+    Alone(PipeServer),
 }
 
-/// The pipe's first instance, taken by this copy and not served yet.
+/// The pipe, served by this copy once [`PipeServer::serve`] runs.
 #[cfg(windows)]
 pub struct PipeServer {
     wide_name: Vec<u16>,
-    first: std::os::windows::io::OwnedHandle,
+    /// The name's first instance, or `None` while another copy holds it.
+    first: Option<std::os::windows::io::OwnedHandle>,
 }
 
 /// Takes `pipe` for this copy, or hands `paths` to the copy that has it.
@@ -174,20 +180,20 @@ pub struct PipeServer {
 pub fn claim_or_forward(pipe: &str, paths: &[PathBuf]) -> Launch {
     let wide_name: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
     let refused = match make_pipe(&wide_name, PipeInstance::First) {
-        Ok(first) => return Launch::Serving(PipeServer { wide_name, first }),
+        Ok(first) => return Launch::Serving(PipeServer::taken(wide_name, first)),
         Err(code) => code,
     };
     if paths.is_empty() {
-        return Launch::Alone;
+        return Launch::Alone(PipeServer::not_taken(wide_name));
     }
     if forward_to_running(pipe, paths) {
         return Launch::Forwarded;
     }
     if let Ok(first) = make_pipe(&wide_name, PipeInstance::First) {
-        return Launch::Serving(PipeServer { wide_name, first });
+        return Launch::Serving(PipeServer::taken(wide_name, first));
     }
     native::log_markdown(&messages::open_with::first_pipe_refused(refused));
-    Launch::Alone
+    Launch::Alone(PipeServer::not_taken(wide_name))
 }
 
 /// Hands `paths` to the copy of Studio serving `pipe`. False when none is
@@ -236,6 +242,20 @@ pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> bool {
 
 #[cfg(windows)]
 impl PipeServer {
+    fn taken(wide_name: Vec<u16>, first: std::os::windows::io::OwnedHandle) -> Self {
+        Self {
+            wide_name,
+            first: Some(first),
+        }
+    }
+
+    fn not_taken(wide_name: Vec<u16>) -> Self {
+        Self {
+            wide_name,
+            first: None,
+        }
+    }
+
     /// Serves the pipe on a thread of its own, calling `on_files` with each
     /// request's files.
     pub fn serve<F>(self, on_files: F)
@@ -350,12 +370,28 @@ fn read_request(pipe: std::os::windows::io::OwnedHandle) -> Vec<u8> {
     bytes
 }
 
+/// The name's first instance, once the copy holding it has gone: tries every
+/// [`TAKE_RETRY`].
+#[cfg(windows)]
+fn take_when_free(wide_name: &[u16]) -> std::os::windows::io::OwnedHandle {
+    loop {
+        if let Ok(pipe) = make_pipe(wide_name, PipeInstance::First) {
+            return pipe;
+        }
+        std::thread::sleep(TAKE_RETRY);
+    }
+}
+
 #[cfg(windows)]
 fn serve_loop<F: Fn(Vec<PathBuf>)>(server: PipeServer, on_files: F) {
     let PipeServer {
         wide_name: wide,
-        first: mut next,
+        first,
     } = server;
+    let mut next = match first {
+        Some(pipe) => pipe,
+        None => take_when_free(&wide),
+    };
     let mut logged_failure = false;
     loop {
         let current = next;
@@ -646,7 +682,7 @@ mod tests {
                             "serving"
                         }
                         Launch::Forwarded => "forwarded",
-                        Launch::Alone => "alone",
+                        Launch::Alone(_) => "alone",
                     }
                 })
             })
@@ -744,6 +780,40 @@ mod tests {
             rx.recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap_or_else(|_| panic!("request {n} never arrived"));
         }
+    }
+
+    /// A copy that found the pipe taken (a restart while the old copy is still
+    /// closing) serves it once the old copy lets go, so files opened later
+    /// still reach a window (#2051).
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_that_found_the_pipe_taken_serves_it_once_free() {
+        let pipe = pipe_name(
+            Path::new(&format!("restart-{}", std::process::id())),
+            "open-files-test",
+        );
+        let wide: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
+        let old_copy = make_pipe(&wide, PipeInstance::First).unwrap();
+        let Launch::Alone(server) = claim_or_forward(&pipe, &[]) else {
+            panic!("a bare launch beside a running copy took the pipe");
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        server.serve(move |files| {
+            let _ = tx.send(files);
+        });
+        drop(old_copy);
+        let file = [PathBuf::from(r"D:\later.dem")];
+        let mut sent = false;
+        for _ in 0..50 {
+            if forward_to_running(&pipe, &file) {
+                sent = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert!(sent, "the new copy never took the pipe");
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(got, file);
     }
 
     /// Opens `pipe` for writing, waiting while every instance is taken.

@@ -38,11 +38,12 @@ pub fn files_handed_over(count: usize) -> String {
     format!("Open from Explorer: {count} file(s) handed over by another copy")
 }
 
-/// The first pipe instance was refused: another copy serves the name, or the
-/// call failed.
+/// A copy started with files could neither hand them to the running copy nor
+/// take the pipe (`code` is why the pipe was refused), so it opens them in a
+/// window of its own (#2051).
 pub fn first_pipe_refused(code: u32) -> String {
     format!(
-        "Open from Explorer: could not take the pipe (error {code}); files from other copies will not arrive"
+        "Open from Explorer: could not hand the files to the running copy or take the pipe (error {code}); opening them in a new window, which takes the pipe once it is free"
     )
 }
 

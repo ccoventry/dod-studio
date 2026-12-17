@@ -143,10 +143,10 @@ pub fn run() {
         .map(|pipe| open_files::claim_or_forward(&pipe, &launch_files))
     {
         Some(open_files::Launch::Forwarded) => return,
-        Some(open_files::Launch::Serving(server)) => {
+        Some(open_files::Launch::Serving(server) | open_files::Launch::Alone(server)) => {
             Some(server.serve_into(pending_open_files.clone()))
         }
-        Some(open_files::Launch::Alone) | None => None,
+        None => None,
     };
 
     // Before the builder, not in `.setup()`: `SettingsManager::new()` below is
