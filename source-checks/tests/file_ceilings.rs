@@ -24,7 +24,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `VerifiedBlock::no_video`, its fill and the one call into
     // no_video_takes.rs, which holds the logic; 2262 for mark_cut_short
     // giving the batch's end as the reason of a take with no video yet.
-    ("studio/src-tauri/src/capture_manager.rs", 2262),
+    // Raised to 2270 by #2066: `VerifiedBlock::obs_salvaged`, its fill, the
+    // one call into salvaged_obs_takes.rs, which holds the logic, and
+    // mark_cut_short giving the batch's end as the reason of a salvaged take.
+    ("studio/src-tauri/src/capture_manager.rs", 2270),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022

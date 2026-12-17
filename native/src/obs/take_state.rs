@@ -13,6 +13,9 @@
 //!   it closed mid-clip, and the take is not the clip as planned.
 //! - **started late**, kept after the stop: the take is missing the clip's
 //!   opening.
+//! - **salvaged**: OBS's `StopRecord` failed at the clip's end (its
+//!   recording had already ended, or the connection dropped), and the take
+//!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
 //!
 //! A whole take that started in time leaves no file. An older Studio that
 //! finds one counts it as part of the take, as it counted the take before.
@@ -31,6 +34,10 @@ pub struct ObsTakeState {
     /// OBS started recording this many ms after the clip's first frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
+    /// The take was salvaged from what OBS left after its stop failed
+    /// (#2066): a partial take.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub salvaged: bool,
 }
 
 /// Writes `state` into `block_folder`, or removes the file when there is
@@ -63,6 +70,12 @@ pub fn read(block_folder: &Path) -> Option<ObsTakeState> {
     serde_json::from_slice(&std::fs::read(block_folder.join(FILE)).ok()?).ok()
 }
 
+/// Whether the take in `block_folder` was salvaged after OBS's stop failed
+/// (#2066): cut off where OBS's recording ended, so a partial take.
+pub fn is_salvaged(block_folder: &Path) -> bool {
+    read(block_folder).is_some_and(|s| s.salvaged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +91,7 @@ mod tests {
             ObsTakeState {
                 recording: true,
                 started_late_ms: None,
+                salvaged: false,
             },
         );
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
@@ -85,13 +99,24 @@ mod tests {
         let late = ObsTakeState {
             recording: false,
             started_late_ms: Some(605),
+            salvaged: false,
         };
         save(block.path(), late);
         assert_eq!(read(block.path()), Some(late));
 
+        // A stop that failed: salvaged, kept with the late start (#2066).
+        let salvaged = ObsTakeState {
+            salvaged: true,
+            ..late
+        };
+        save(block.path(), salvaged);
+        assert_eq!(read(block.path()), Some(salvaged));
+        assert!(is_salvaged(block.path()));
+
         // Stopped in time: nothing left to say, no file.
         save(block.path(), ObsTakeState::default());
         assert!(!block.path().join(FILE).exists());
+        assert!(!is_salvaged(block.path()));
         // Saying nothing twice is fine.
         save(block.path(), ObsTakeState::default());
     }
@@ -108,5 +133,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
+        // A file from before #2066 has no `salvaged`: not salvaged.
+        assert!(!is_salvaged(block.path()));
     }
 }

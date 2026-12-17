@@ -116,7 +116,7 @@ fn mark_verdicts(
     let mut short = 0;
     for (block, verdict) in verified.iter_mut().zip(verdicts) {
         let Some(verdict) = verdict else { continue };
-        if block.cut_short || block.started_late_ms.is_some() {
+        if block.cut_short || block.started_late_ms.is_some() || block.obs_salvaged {
             continue;
         }
         block.clip_verdict = Some(verdict);
@@ -253,6 +253,7 @@ mod tests {
                 not_reached: false,
                 skipped_by_game: None,
                 no_video: false,
+                obs_salvaged: false,
             })
             .collect()
     }

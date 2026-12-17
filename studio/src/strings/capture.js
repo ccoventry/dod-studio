@@ -64,7 +64,7 @@ export const CAPTURE_STRINGS = {
     // A take whose video stopped early (#1105) is partial too: not missing either.
     // Nor is a clip the batch ended before reaching (#1434): `endedBy` says why.
     // The counts are takes_shortfall_toast.js's `takeShortfall`.
-    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, failed = 0, noVideo = 0, notReached = 0, endedBy } = {}) => {
+    takesFoundMissing: (captured, total, { missing = 0, cutShort = 0, cutBy, stoppedEarly = 0, startedLate = 0, obsSalvaged = 0, failed = 0, noVideo = 0, notReached = 0, endedBy } = {}) => {
       const cutWhen = { game_closed: 'when the game closed', stopped: 'when the batch stopped', room: 'when the batch stopped for lack of room', studio_closed: 'when DoD Studio closed' }[cutBy] || 'by Cancel';
       const endedWhy = { game_closed: 'the game closed', stopped: 'the batch stopped', room: 'the batch stopped for lack of room', studio_closed: 'DoD Studio closed' }[endedBy] || 'batch cancelled';
       const parts = [];
@@ -74,6 +74,8 @@ export const CAPTURE_STRINGS = {
       if (stoppedEarly > 0) parts.push(`${stoppedEarly} with video that stops early (partial take, not captured)`);
       // OBS started recording after the clip's first frame (#1109).
       if (startedLate > 0) parts.push(`${startedLate} OBS started recording late (missing the clip's opening, not captured)`);
+      // OBS's stop failed and the take was salvaged (#2066).
+      if (obsSalvaged > 0) parts.push(`${obsSalvaged} OBS's recording ended before the clip did (partial take, not captured)`);
       // The game recorded no start, no stop or no frames (#1401).
       if (failed > 0) parts.push(`${failed} failed in the game (not captured)`);
       // A direct-to-video take whose FFmpeg never started (#2082).
@@ -204,6 +206,8 @@ export const CAPTURE_STRINGS = {
       // What the game reported about the clip (#1401).
       failed: 'Failed in the game: nothing usable recorded (not captured)',
       late: 'OBS started late (missing the opening, not captured)',
+      // An OBS take salvaged after OBS's stop failed (#2066).
+      obs_salvaged: "Cut off: OBS's recording ended before the clip did (partial take, not captured)",
       // A direct-to-video take with sound and no video (#2082).
       no_video: "No video: HLAE's FFmpeg never started, check HLAE's ffmpeg.ini path (not captured)",
     },

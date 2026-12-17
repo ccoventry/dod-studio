@@ -78,6 +78,18 @@ describe('resultsOf', () => {
     expect(totals.captured).toBe(1);
     expect(STRINGS.BATCH_RESULTS.STATUS.no_video).toContain("ffmpeg.ini");
   });
+
+  it("shows an OBS take salvaged after OBS's stop failed as cut off, not Captured (#2066)", () => {
+    const { rows, totals } = resultsOf({
+      blocks: [
+        block({ captured: true, renderable: true }),
+        block({ captured: false, renderable: false, obs_salvaged: true, bytes: 900000 }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'obs_salvaged']);
+    expect(totals.captured).toBe(1);
+    expect(STRINGS.BATCH_RESULTS.STATUS.obs_salvaged).toContain('partial take');
+  });
 });
 
 describe('preGameLine (#1899)', () => {

@@ -708,11 +708,14 @@ impl CaptureRoom {
                 native::hlcr::take_length::short_take(&block.folder, room.capture_fps)
             });
             let started_late = room.lock().started_late.contains(&block.folder);
+            // OBS's stop failed and the take was salvaged (#2066): the session
+            // noted it beside the take before this clip's STOP_RECORD came.
+            let salvaged = native::obs::take_state::is_salvaged(&block.folder);
             room.lock().take_settled(
                 index,
                 block.planned_bytes,
                 settled,
-                short.is_some() || started_late,
+                short.is_some() || started_late || salvaged,
             );
             let Some(bytes) = settled else {
                 // Nothing there, still changing, or the batch was cancelled:
@@ -727,6 +730,13 @@ impl CaptureRoom {
             };
             if started_late {
                 log_markdown(&crate::messages::capture::room_clip_started_late(
+                    index + 1,
+                    block.folder.display(),
+                ));
+                return;
+            }
+            if salvaged {
+                log_markdown(&crate::messages::capture::room_clip_obs_salvaged(
                     index + 1,
                     block.folder.display(),
                 ));

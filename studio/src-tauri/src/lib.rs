@@ -77,6 +77,7 @@ mod report_cmd;
 mod review_copies;
 mod review_library;
 mod review_manager;
+mod salvaged_obs_takes;
 mod scan_cmd;
 mod scan_events;
 mod scan_manager;

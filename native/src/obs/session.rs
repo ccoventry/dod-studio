@@ -262,6 +262,7 @@ impl ObsSession {
             ObsTakeState {
                 recording: true,
                 started_late_ms: Some(late_ms),
+                salvaged: false,
             },
         );
         log_markdown(&crate::messages::obs_started_late(
@@ -335,6 +336,7 @@ impl ObsSession {
             ObsTakeState {
                 recording: true,
                 started_late_ms: None,
+                salvaged: false,
             },
         );
         self.active = Some(dest);
@@ -369,13 +371,12 @@ impl ObsSession {
         self.obs_started = None;
         // Studio has seen this recording end, however the stop below goes:
         // only a late start is left to say.
-        take_state::save(
-            &take_folder_of(&dest),
-            ObsTakeState {
-                recording: false,
-                started_late_ms: self.active_late_ms.take(),
-            },
-        );
+        let stopped = ObsTakeState {
+            recording: false,
+            started_late_ms: self.active_late_ms.take(),
+            salvaged: false,
+        };
+        take_state::save(&take_folder_of(&dest), stopped);
         let seconds = self
             .active_since
             .take()
@@ -385,6 +386,18 @@ impl ObsSession {
         let path = match self.try_stop() {
             Ok(p) => p,
             Err(e) => {
+                // Whatever is on disk ends where OBS's recording did, not at
+                // the clip's end: a partial take, which the take check and
+                // Render While Capturing read from here (#2066). Said before
+                // the salvage, so a file the fold leaves under OBS's own
+                // name counts as partial too.
+                take_state::save(
+                    &take_folder_of(&dest),
+                    ObsTakeState {
+                        salvaged: true,
+                        ..stopped
+                    },
+                );
                 // The recording is gone but its bytes may not be: OBS writes
                 // into `dest` from the moment it starts, so whatever is in
                 // there is this block's. Salvaging it beats leaving a file the
@@ -823,6 +836,24 @@ mod tests {
         }
     }
 
+    /// Connects `session` to a fake OBS whose `StopRecord` succeeds, naming a
+    /// recording it leaves in `dest`: a clean stop, which a session with no
+    /// client never has (#2066).
+    fn stops_cleanly(session: &mut ObsSession, dest: &Path) -> super::super::fake_obs::FakeObs {
+        use super::super::fake_obs::{Reply, serve};
+        let recorded = dest.join("2026-12-17 05-00-00.mp4");
+        std::fs::write(&recorded, b"x").unwrap();
+        let path = recorded.to_string_lossy().into_owned();
+        let obs = serve(move |kind, _| match kind {
+            "StopRecord" => Reply::ok(serde_json::json!({ "outputPath": path }))
+                .then_record_state("OBS_WEBSOCKET_OUTPUT_STOPPED"),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+        let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+        session.client = Arc::new(Mutex::new(Some(client)));
+        obs
+    }
+
     /// The safety net (#1109): a recording OBS started after the clip's
     /// first frame is reported once, with the take it belongs to.
     #[test]
@@ -848,15 +879,18 @@ mod tests {
             Some(ObsTakeState {
                 recording: true,
                 started_late_ms: Some(120),
+                salvaged: false,
             })
         );
         // The stop ends the recording and keeps the late start.
+        let _obs = stops_cleanly(&mut session, &dest);
         session.finish();
         assert_eq!(
             take_state::read(&block),
             Some(ObsTakeState {
                 recording: false,
                 started_late_ms: Some(120),
+                salvaged: false,
             })
         );
 
@@ -870,8 +904,10 @@ mod tests {
             ObsTakeState {
                 recording: true,
                 started_late_ms: None,
+                salvaged: false,
             },
         );
+        let _obs = stops_cleanly(&mut session, &dest);
         session.finish();
         assert_eq!(take_state::read(&block), None);
         assert_eq!(
@@ -879,6 +915,43 @@ mod tests {
             None,
             "at the same moment: in time"
         );
+    }
+
+    /// A stop that fails (#2066): the take is salvaged from what OBS left in
+    /// the stream folder, and its state says so for the take check and
+    /// Render While Capturing, keeping a late start.
+    #[test]
+    fn a_take_salvaged_after_a_failed_stop_is_marked_salvaged() {
+        let root = scratch("salvaged");
+        let block = root.join("chain_01_b0");
+        let dest = block.join(TAKE_FOLDER).join(STREAM_FOLDER);
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
+        // No client: the stop fails, as it does once OBS's recording ended.
+        let mut session = session_recording(&dest, std::time::Instant::now());
+        session.active_late_ms = Some(80);
+        session.finish();
+        assert_eq!(session.recorded.len(), 1);
+        assert!(session.recorded[0].salvaged);
+        assert!(dest.join("video.mp4").is_file());
+        assert_eq!(
+            take_state::read(&block),
+            Some(ObsTakeState {
+                recording: false,
+                started_late_ms: Some(80),
+                salvaged: true,
+            })
+        );
+
+        // Nothing to salvage: the take is still not whole, and says so.
+        let empty = root.join("chain_01_b1");
+        let dest = empty.join(TAKE_FOLDER).join(STREAM_FOLDER);
+        std::fs::create_dir_all(&dest).unwrap();
+        let mut session = session_recording(&dest, std::time::Instant::now());
+        session.finish();
+        assert!(session.recorded.is_empty());
+        assert!(take_state::is_salvaged(&empty));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// OBS reporting a path that is not there is exactly the "capture ran and

@@ -29,6 +29,8 @@ export function takeShortfall(payload, captured, total) {
     stoppedEarly: blocks.filter((b) => b.short_take).length,
     // OBS started recording after the clip did (#1109).
     startedLate: blocks.filter((b) => b.started_late_ms && !b.cut_short).length,
+    // An OBS take salvaged after OBS's stop failed (#2066).
+    obsSalvaged: blocks.filter((b) => b.obs_salvaged && !b.captured).length,
     failed: failedClipCount(payload),
     // A direct-to-video take with sound and no video (#2082).
     noVideo: blocks.filter((b) => b.no_video && !b.captured).length,
@@ -36,7 +38,7 @@ export function takeShortfall(payload, captured, total) {
     endedBy: payload?.ended_by,
   };
   counts.missing = total - captured - counts.cutShort - counts.stoppedEarly
-    - counts.startedLate - counts.failed - counts.noVideo - counts.notReached;
+    - counts.startedLate - counts.obsSalvaged - counts.failed - counts.noVideo - counts.notReached;
   return counts;
 }
 
@@ -49,7 +51,8 @@ const isCancel = (by) => (by ?? 'cancel') === 'cancel';
  */
 export function takesShortfallToast(payload, captured, total) {
   const s = takeShortfall(payload, captured, total);
-  const problem = s.missing > 0 || s.stoppedEarly > 0 || s.startedLate > 0 || s.failed > 0 || s.noVideo > 0
+  const problem = s.missing > 0 || s.stoppedEarly > 0 || s.startedLate > 0 || s.obsSalvaged > 0 || s.failed > 0
+    || s.noVideo > 0
     || (s.cutShort > 0 && !isCancel(s.cutBy) && s.cutBy !== 'room')
     || (s.notReached > 0 && !isCancel(s.endedBy) && s.endedBy !== 'room');
   const roomStop = s.endedBy === 'room' && (s.cutShort > 0 || s.notReached > 0);
