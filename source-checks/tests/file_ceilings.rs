@@ -20,8 +20,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `native` (docs/coding_standards.md, section 1).
     // Raised from 2250 to 2254 by #2055: take_folder_has_content looks inside a
     // take's subfolders (OBS mode's empty `take0000\all` is not a capture), on
-    // top of #2045's batch hold of exec'd configs.
-    ("studio/src-tauri/src/capture_manager.rs", 2254),
+    // top of #2045's batch hold of exec'd configs. Raised to 2260 by #2082:
+    // `VerifiedBlock::no_video`, its fill and the one call into
+    // no_video_takes.rs, which holds the logic.
+    ("studio/src-tauri/src/capture_manager.rs", 2260),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
