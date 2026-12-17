@@ -98,33 +98,34 @@ test('names, chat and file names from a demo are shown as text, never run as HTM
 
 test('an analyzer file that fails to download says to reload, and a later drop works', async ({ page, problems }) => {
   await page.route('**/*.wasm', (route) => route.fulfill({ status: 404 }));
-  // Chromium ends the 404'd file as `requestfailed` or `requestfinished`
-  // depending on when the streaming compile gives up (both seen on Linux CI),
-  // so wait for whichever comes rather than for one of them.
-  const wasmSettled = new Promise((resolve) => {
-    const settle = (req) => { if (req.url().endsWith('.wasm')) resolve(); };
-    page.on('requestfailed', settle);
-    page.on('requestfinished', settle);
-  });
   await page.goto('./');
   const demo = demoFile('ci_fixture.dem', readFileSync(FIXTURE));
   await page.setInputFiles('#file-input', demo);
   await expect(report(page)).toHaveText(/could not load\. Reload the page and try again\.$/);
-  // The worker and the page log the failed file, and the browser may too; that
-  // is the point here. Those reports reach the test on their own channels, so
-  // wait for all of them before clearing, or a late one lands after the clear
-  // and fails the test (#2083). The poll lists the logs still missing, so a
-  // failure names the one that never came.
-  await wasmSettled;
+  // The worker and the page log the failed file; that is the point here.
   const expectedLogs = ['console: The analyzer did not load', 'console: Failed to analyze'];
   await expect.poll(() => expectedLogs.filter((prefix) => !problems.some((p) => p.startsWith(prefix))))
     .toEqual([]);
-  problems.length = 0;
 
   await page.unroute('**/*.wasm');
   await page.setInputFiles('#file-input', demo);
   await expect(page.locator('#current-file')).toHaveText('ci_fixture.dem');
   await expect(report(page)).toContainText(TAB_TEXT.summary);
+  // Only now drop the first file's failure reports. They reach the test on
+  // separate channels, and which ones come varies by run: the browser's
+  // request report (requestfailed, or nothing when Chromium ends the 404'd
+  // file as finished) and an uncaught compile error, each sometimes late. A
+  // clear at any earlier point raced them (#2083). By now the second drop has
+  // been analysed, so every report of the first attempt is in. A report of the
+  // second drop that matched would mean it failed, which the summary check
+  // above already catches.
+  const firstFailure = [
+    'request failed: ', 'console: The analyzer did not load', 'console: Failed to analyze',
+    "uncaught: Failed to execute 'compile' on 'WebAssembly'",
+  ];
+  const kept = problems.filter((p) => !firstFailure.some((prefix) => p.startsWith(prefix))
+    || (p.startsWith('request failed: ') && !p.endsWith('.wasm')));
+  problems.splice(0, problems.length, ...kept);
 });
 
 test('a batch lists every demo, and a file that is no demo says why', async ({ page, problems }) => {
