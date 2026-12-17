@@ -528,10 +528,13 @@ impl<'a> BatchWatch<'a> {
         for marker in self.io.marker_rx.try_iter() {
             // The open game's word that it ran the early lines (#2121) is
             // the handoff's, not the batch's.
+            // Logged once: the log's copy of an echo the pipe brought, or
+            // one that came after the fallback start, is only dropped.
             if let Some(handoff) = self.handoff.as_mut()
+                && let waited = handoff.waits_on_echo()
                 && handoff.on_marker(&marker.label)
             {
-                if let Some(took) = handoff.echo_took() {
+                if waited && let Some(took) = handoff.echo_took() {
                     log_markdown(&messages::open_game_ran_early_lines(took.as_millis()));
                 }
                 continue;
