@@ -922,6 +922,30 @@ pub fn clock() -> Option<Clock> {
     None
 }
 
+/// `ds_debug_status`'s line for the demo player: where its clock is and
+/// whether it is paused, so a test can read where a demo stopped (#2113's
+/// pause at a Watch in Game clip's end). `None` with no demo player.
+pub fn status_line() -> Option<String> {
+    clock().map(|c| clock_status(&c))
+}
+
+/// [`status_line`]'s text for `c`.
+pub(crate) fn clock_status(c: &Clock) -> String {
+    if !c.active {
+        return "demo player: no demo".to_string();
+    }
+    format!(
+        "demo player: clock {:.3} s ({}), demo {:.1}..{:.1} s, {}{}, speed {}",
+        c.now,
+        clock_text(c.now),
+        c.start,
+        c.end,
+        if c.paused { "paused" } else { "playing" },
+        if c.loading { ", loading" } else { "" },
+        c.time_scale
+    )
+}
+
 /// Pauses the demo player, or plays on.
 pub fn set_paused(paused: bool) -> Result<(), String> {
     #[cfg(target_arch = "x86")]
