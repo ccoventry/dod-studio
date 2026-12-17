@@ -120,6 +120,8 @@ export const ANALYZER_STRINGS = {
     damagedDemoNotice: (clock, rest, reason) => `Damaged demo: read up to ${clock}. `
       + `The rest of the file (${rest}) doesn't parse (${reason}), so everything here stops at ${clock}.`,
     DAMAGED_DEMO_REASON_UNKNOWN: 'no reason given',
+    // #1983: a file cut off before its end, which lost its directory.
+    cutOffDemoNotice: (clock) => `Damaged demo: cut off at ${clock}, before its end, and its directory is missing: it plays up to there, but the console's playdemo refuses it until it is repaired. Everything here stops at ${clock}.`,
 
     NO_PLAYERS_FOUND: 'No players found in this demo.',
     NO_WEAPON_DATA: 'No weapon data.',

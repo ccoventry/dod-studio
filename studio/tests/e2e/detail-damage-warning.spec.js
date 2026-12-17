@@ -75,6 +75,55 @@ test('damage Repair cannot fix does not tell the user to repair', async ({ page 
   await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
 });
 
+test('a demo cut off before its end says it plays up to the cut and playdemo refuses it, offers Repair without promising it (#1983)', async ({ page }) => {
+  await show(page, 'cut');
+  await expect(warning(page)).toContainText("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory: Studio plays it up to there at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it. Repairing it fixes both.");
+  await expect(warning(page)).not.toContainText("can't play");
+  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(repairBtn(page)).toHaveAttribute('title', /cut off at 6:50 .* lost its directory/);
+  await repairBtn(page).click();
+  await expect.poll(() => page.evaluate(() => window.__repaired)).toEqual(['cut.dem']);
+});
+
+test('a gap in a file that was also cut off later is a gap: Repair to see them, and no cut-off words (#1983)', async ({ page }) => {
+  await show(page, 'gapcut');
+  await expect(warning(page)).toContainText("Damaged at 3:00: highlights after this aren't listed. Repair to see them.");
+  await expect(warning(page)).not.toContainText('cut off');
+  await expect(repairBtn(page)).not.toHaveAttribute('title', /cut off/);
+});
+
+test("Repair first runs as the path's one repair job: the row and the pane show its bar and a click starts nothing (#1983)", async ({ page }) => {
+  await page.evaluate(() => window.__rowHint('cut'));
+  await show(page, 'cut');
+  const row = page.locator('#row-host .damaged-repair-hint');
+  await holdRepairs(page);
+  const first = page.evaluate(() => window.__repairFirst('cut'));
+  await expect(row.locator('.multimap-split-progress')).toHaveCount(1);
+  await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
+  expect(await row.locator('button:enabled:visible').count()).toBe(0);
+  // A button that missed the running state is refused by the job guard.
+  await page.evaluate(() => {
+    const b = document.querySelector('#row-host .damaged-repair-btn');
+    b.disabled = false; b.hidden = false; b.click();
+  });
+  expect(await page.evaluate(() => window.__repaired)).toEqual(['cut.dem']);
+  await page.evaluate(() => window.__release());
+  expect(await first).toEqual({ 'C:/demos/cut.dem': { path: 'C:/demos/cut_repaired.dem' } });
+  await expect(row.locator('.multimap-split-progress')).toHaveCount(0);
+});
+
+test("Repair first while the row's repair runs waits on it: one repair, and its result (#1983)", async ({ page }) => {
+  await page.evaluate(() => window.__rowHint('cut'));
+  const row = page.locator('#row-host .damaged-repair-hint');
+  await holdRepairs(page);
+  await row.locator('.damaged-repair-btn').first().click();
+  await expect(row.locator('.multimap-split-progress')).toHaveCount(1);
+  const second = page.evaluate(() => window.__repairFirst('cut'));
+  await page.evaluate(() => window.__release());
+  expect(await second).toEqual({ 'C:/demos/cut.dem': { path: 'C:/demos/cut_repaired.dem' } });
+  expect(await page.evaluate(() => window.__repaired)).toEqual(['cut.dem']);
+});
+
 test('a demo already repaired and split says so, not "Repair"', async ({ page }) => {
   await show(page, 'multi');
   await expect(warning(page)).toContainText('Its repair is already split next to it.');

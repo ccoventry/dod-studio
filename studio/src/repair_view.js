@@ -47,6 +47,22 @@ export function repairProgressBar() {
   return { el, update };
 }
 
+/**
+ * The Damaged Demos tab's "Breaks at" cell for a demo's first hole: `{ text,
+ * title }`. A first hole where the file was cut off before its end
+ * (`cut_at_hole`, #1983) says so, since the console's playdemo refuses it
+ * until it is repaired; a gap ahead of such a cut reads as a gap.
+ * `size(bytes)` words the bytes left unread.
+ */
+export function breaksAtCell(hole, size) {
+  const R = STRINGS.REPAIR;
+  const clock = clockFloor(hole?.after_secs || 0);
+  const rest = size(hole?.bytes_unread || 0);
+  return hole?.cut_at_hole
+    ? { text: R.cutOffAt(clock, rest), title: R.CUT_OFF_TITLE }
+    : { text: R.breaksAt(clock, rest), title: R.BREAKS_TITLE };
+}
+
 /** The gaps as "0:39–1:08 (29 s), 13:36–13:48 (13 s)". */
 export function gapsText(holes) {
   return (holes || [])

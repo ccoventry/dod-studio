@@ -33,7 +33,9 @@ const R = STRINGS.REPAIR;
  * hears what the hint offers each time that changes: 'offered', 'cannot' (no
  * gap to cut out), 'split' (already repaired and split) or 'running' (a job
  * for this demo started or was joined), so the text around it can stop saying
- * "Repair" when there is nothing to press.
+ * "Repair" when there is nothing to press, and 'cut_off' in place of
+ * 'offered' for a file cut off before its end, which plays up to the cut
+ * while the console's playdemo refuses it until it is repaired (#1983).
  *
  * One job runs per demo path (`jobs` below): every hint built for that path,
  * the row's and Highlight Details', shows its bar, and a redraw during the job
@@ -43,7 +45,9 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
   if (!isDamagedDemo(demo) || !handlers?.repair) return null;
   const hint = document.createElement('span');
   hint.className = 'multimap-hint damaged-repair-hint';
-  hint.append(jobButton(repairLabel, R.queueButtonTitle(clockFloor(demo.damage.read_up_to_secs)), demo, handlers.repair, hint));
+  const clock = clockFloor(demo.damage.read_up_to_secs);
+  const repairBtn = jobButton(repairLabel, R.queueButtonTitle(clock), demo, hint, { run: handlers.repair, kind: 'repair' });
+  hint.append(repairBtn);
   const own = demo.signon_maps || [];
   let maps = repairMaps(own, repairable.lastMaps(demo.path));
   let both = false;
@@ -56,12 +60,16 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
     // repair check's scan past the damage (repair_status.js).
     if (!both && handlers.repairSplit && maps.length > 1) {
       both = true;
-      hint.append(jobButton(R.REPAIR_SPLIT_BUTTON, R.REPAIR_SPLIT_TITLE, demo, handlers.repairSplit, hint));
+      hint.append(jobButton(R.REPAIR_SPLIT_BUTTON, R.REPAIR_SPLIT_TITLE, demo, hint, { run: handlers.repairSplit, kind: 'repairSplit' }));
     }
     const done = isAlreadySplit(split);
     const offered = offersRepair(demo, canRepair);
+    // A file cut off before its end has lost its directory: it plays up to
+    // the cut, but the console's playdemo refuses it until repaired (#1983).
+    const cutOff = offered && repairable.lastCutOff?.(demo.path) === true;
+    repairBtn.title = cutOff ? R.queueButtonTitleCutOff(clock) : R.queueButtonTitle(clock);
     hint.hidden = done || !offered;
-    onOffer(done ? 'split' : offered ? 'offered' : 'cannot');
+    onOffer(done ? 'split' : cutOff ? 'cut_off' : offered ? 'offered' : 'cannot');
   };
   // A job's end can change the answer (a repair that found nothing to cut out).
   hint.refresh = () => { canRepair = repairable.last(demo.path); show(); };
@@ -78,9 +86,10 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
   return hint;
 }
 
-/** The job running for each demo path (pathKey): `{ hints, last }`, the hints
- *  showing it and the newest progress `update` got (undefined before the
- *  first; null is the repair's own first report). */
+/** The job running for each demo path (pathKey): `{ hints, last, promise,
+ *  kind }`, the hints showing it, the newest progress `update` got
+ *  (undefined before the first; null is the repair's own first report), what
+ *  it resolves to and what it runs ('repair' or 'repairSplit'). */
 const jobs = new Map();
 /** Every hint built for a path (weakly held, so a hint nothing shows any more
  *  is collected), so a job started from one reaches the others. */
@@ -142,41 +151,72 @@ function endRunning(hint) {
   hint.refresh?.();
 }
 
-/** One of the hint's buttons: runs `run(demo, update)` for the demo's path
- *  (refused while another job runs for it), with every hint of that path
- *  showing one bar while it runs. */
-function jobButton(label, title, demo, run, hint) {
+/** One of the hint's buttons: runs `run(demo, update)`, a job of `kind`,
+ *  for the demo's path (refused while another job runs for it), with every
+ *  hint of that path showing one bar while it runs. */
+function jobButton(label, title, demo, hint, { run, kind }) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'damaged-repair-btn';
   btn.textContent = label;
   btn.title = title;
-  btn.addEventListener('click', async (e) => {
+  btn.addEventListener('click', (e) => {
     e.stopPropagation(); // do not select the row
-    const key = pathKey(demo.path);
-    if (jobs.has(key)) return;
-    const job = { hints: new Set(), last: undefined };
-    jobs.set(key, job);
-    // The clicked hint is always in its own job, whatever the path's other
-    // hints are; the rest of the path's live hints join it.
-    for (const h of new Set([hint, ...liveHints(key)])) {
-      job.hints.add(h);
-      beginRunning(h);
-    }
-    const update = (p) => {
-      job.last = p;
-      job.hints.forEach((h) => showProgress(h, p));
-    };
+    // A second start is refused: the click does nothing while a job runs.
+    if (jobs.has(pathKey(demo.path))) return;
+    runRepairJob(demo, run, hint, kind).catch(() => {
+      // runRepairJob has logged the failure (queueFailed) and reset the bars.
+    });
+  });
+  return btn;
+}
+
+/**
+ * Runs `run(demo, update)` as the one job for the demo's path, `kind`
+ * 'repair' or 'repairSplit' (repairJobFor tells them apart): every hint
+ * built for that path (and `hint`, when given) shows one bar and offers no
+ * button until it ends. Called while a job already runs for the path, it
+ * starts nothing and returns that job's promise, so Repair first (#1983) and
+ * a row's Repair never repair one file twice. Resolves to what `run`
+ * resolves to; rejects with what it threw, after logging it.
+ */
+export function runRepairJob(demo, run, hint = null, kind = 'repair') {
+  const key = pathKey(demo.path);
+  const running = jobs.get(key);
+  if (running) return running.promise;
+  const job = { hints: new Set(), last: undefined, promise: null, kind };
+  jobs.set(key, job);
+  // The clicked hint is always in its own job, whatever the path's other
+  // hints are; the rest of the path's live hints join it.
+  for (const h of new Set([hint, ...liveHints(key)].filter(Boolean))) {
+    job.hints.add(h);
+    beginRunning(h);
+  }
+  const update = (p) => {
+    job.last = p;
+    job.hints.forEach((h) => showProgress(h, p));
+  };
+  job.promise = (async () => {
     try {
-      await run(demo, update);
+      return await run(demo, update);
     } catch (err) {
       // The repair reports its own failures; this is a scan or a carry that threw after it.
       logFrontendEvent(R.queueFailed(fileNameOf(demo.path), err));
+      throw err;
     } finally {
       jobs.delete(key);
       job.hints.forEach(endRunning);
       liveHints(key);
     }
-  });
-  return btn;
+  })();
+  return job.promise;
+}
+
+/** The repair job running for `path`, `{ promise, kind }` (runRepairJob), or
+ *  null: Repair first (#1983) waits on one the row started rather than
+ *  starting its own, and needs to know whether it repairs or repairs and
+ *  splits. */
+export function repairJobFor(path) {
+  const job = jobs.get(pathKey(path));
+  return job ? { promise: job.promise, kind: job.kind } : null;
 }

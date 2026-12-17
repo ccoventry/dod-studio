@@ -669,7 +669,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     const groupBadge = currentGroupBadge(demo);
     if (groupBadge) tdName.appendChild(groupBadge);
 
-    // Damaged partway: it plays only up to its first gap (#15).
+    // Damaged partway: it plays only up to its first gap (#15), or up to
+    // the cut when it was cut off before its end (#1983).
     const repairHint = damagedRepairHint(demo, currentRepairHandlers);
     if (repairHint) tdName.appendChild(repairHint);
 

@@ -31,6 +31,17 @@ pub fn damaged_demo_plays(
     )
 }
 
+/// A demo cut off before its end that a batch was started with anyway
+/// (#1983): it has no directory, which the batch's `viewdemo` plays without,
+/// up to the cut; only the console's `playdemo` refuses it.
+pub fn cut_off_demo_plays_to_cut(demo: impl Display, read_up_to: impl Display) -> String {
+    format!(
+        "⚠️ **Cut-off demo** — `{demo}` was cut off before its end ({read_up_to}) and has no directory. \
+         The batch plays it up to the cut; a clip past it has nothing to capture. \
+         The console's playdemo refuses it until it is repaired."
+    )
+}
+
 /// Why a damaged demo over the limit can't play: the trim needs a whole demo.
 pub fn damaged_over(peak: u32, repairable: bool) -> String {
     let way_out = if repairable {
@@ -55,5 +66,14 @@ mod tests {
         assert!(plays.contains("what comes after the damage wasn't counted"));
         assert!(damaged_over(300, true).contains("Damaged · Repair"));
         assert!(damaged_over(300, false).ends_with("Repair can't fix this damage"));
+    }
+
+    #[test]
+    fn a_cut_off_demos_line_says_it_plays_up_to_the_cut() {
+        let line = cut_off_demo_plays_to_cut("a.dem", "read up to 6:50");
+        assert!(line.contains("`a.dem` was cut off before its end (read up to 6:50)"));
+        assert!(line.contains("plays it up to the cut"));
+        assert!(line.contains("playdemo refuses it"));
+        assert!(!line.contains("none of it"));
     }
 }

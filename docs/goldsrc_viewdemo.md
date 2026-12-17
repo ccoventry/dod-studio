@@ -86,6 +86,18 @@ to reading straight on from the header ("WARNING! Demo had bogus number of
 directory entries!"); a bad frame length stops playback with a warning. It does
 not read the entries' frame counts.
 
+The count is read into the reader (`this+0xb68`), which stays loaded between
+demos, and a file cut off before its end has no directory to read it from
+(its header's offset is past the end), so the read reads nothing. As a
+session's first demo the count is 0 and the bogus path plays the file up to
+the cut; after another demo it still holds that demo's count, the count
+passes, and playback starts at an offset that isn't a frame
+(`WARNING! DemoFile::ReadDemoPacket: message length > MAX_POSSIBLE_MSG`,
+nothing loaded). Measured on PRE (2026-12-16, #1983): a cut POV demo loaded 0
+packets as a batch's second demo and 58,552 (680 s, up to the cut) as the
+first. `goldsrc-hooks/src/demo_directory_reset.rs` zeroes the count before the
+read on both builds, so the cut file loads as it does first in a session.
+
 The patcher (`native/src/patch/engine.rs`) shifts each later entry's offset by
 the bytes injected before it, grows each entry's length by what it injected,
 and moves the header's directory offset by the total. A frame walk of nine

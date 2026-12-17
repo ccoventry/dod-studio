@@ -24,12 +24,17 @@ import { isAlreadySplit, splitStatus } from './split_status.js';
 export const sizeText = mbOrKbText;
 
 /** The notice for a damaged demo's report, or null for one that read to the
- *  end (and for an older cache entry, which has no `damage`). */
-export function damageNotice(report) {
+ *  end (and for an older cache entry, which has no `damage`). A file cut off
+ *  before its end (#1983: `cutOff`, the repair check's answer, or nothing
+ *  left unread, which only such a file has) gets its own notice: it has
+ *  lost its directory, which the console's playdemo needs. */
+export function damageNotice(report, { cutOff = false } = {}) {
   const damage = report?.demo_info?.damage;
   if (!damage) return null;
+  const clock = clockFloor(damage.read_up_to_secs || 0);
+  if (cutOff || damage.bytes_unread === 0) return STRINGS.ANALYZER.cutOffDemoNotice(clock);
   return STRINGS.ANALYZER.damagedDemoNotice(
-    clockFloor(damage.read_up_to_secs || 0),
+    clock,
     sizeText(damage.bytes_unread),
     damage.reason || STRINGS.ANALYZER.DAMAGED_DEMO_REASON_UNKNOWN,
   );
@@ -51,8 +56,9 @@ export function damageNotice(report) {
  */
 export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repairable = repairableStatus, status = splitStatus } = {}) {
   if (!el) return;
-  const notice = damageNotice(report);
   const path = report?.file_path || '';
+  const cutOff = () => Boolean(path) && repairable.lastCutOff?.(path) === true;
+  let notice = damageNotice(report, { cutOff: cutOff() });
   el.hidden = !notice;
   el.dataset.path = path;
   if (!notice || !onRepair) {
@@ -78,6 +84,10 @@ export function renderDamageBanner(el, report, onRepair, onRepairSplit, { repair
   const stillOurs = () => el.dataset.path === path && !el.querySelector('button:disabled');
   repairable.checkMaps(path, own).then((scanned) => {
     if (!stillOurs()) return;
+    // The check's answer says whether the file was cut off before its end.
+    notice = damageNotice(report, { cutOff: cutOff() });
+    const text = el.querySelector('.analyzer-damage-text');
+    if (text) text.textContent = notice;
     if (isUnrepairableDamage(demo, repairable.last(path))) {
       renderUnrepairable(el, notice);
       return;

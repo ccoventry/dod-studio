@@ -1,7 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { damagedParts, afterRollsHittingDamage, captureTail, secondsText } from './detail_damage_warning_logic.js';
+import { damagedParts, afterRollsHittingDamage, captureTail, secondsText, tellsToRepairFirst } from './detail_damage_warning_logic.js';
+import { STRINGS } from './strings.js';
 
 const damage = (secs) => ({ read_up_to_secs: secs });
+
+describe('tellsToRepairFirst', () => {
+  it('tells to repair first only for a gap, whose repair brings back what follows it, not for a cut-off file (#1983)', () => {
+    expect(tellsToRepairFirst('offered')).toBe(true);
+    for (const offer of ['cut_off', 'cannot', 'split', 'running', 'none']) expect(tellsToRepairFirst(offer)).toBe(false);
+  });
+
+  it("words a cut-off file's damage line as one that plays up to the cut, which playdemo refuses (#1983)", () => {
+    expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory: Studio plays it up to there at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it. Repairing it fixes both.");
+  });
+});
 // A highlight whose last kill is at `end` on the playback clock.
 const streak = (end) => ({ viewdemo_times: [end - 3, end], start_index: 0, end_index: 1, kills: [[0, 0], [0, 0]] });
 
