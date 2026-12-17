@@ -40,6 +40,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 ## The hook DLL (`goldsrc-hooks`)
 - [goldsrc-hooks/README.md](../goldsrc-hooks/README.md) — what each module does, how to build the DLL and test it in the game.
 - [dodstudio_commands.md](dodstudio_commands.md) — every `ds_*` cvar and command. Also the source of the wiki's Commands page.
+- [hook_setting_rules.md](hook_setting_rules.md) — how a hook console name is chosen and what its setting defaults to (stock look by default); moved out of CLAUDE.md, which keeps a summary.
 - [goldsrc_client_dll_internals.md](goldsrc_client_dll_internals.md) — how DoD's `client.dll` is wired and how the hook reaches it.
 - [goldsrc_client_dll_survey.md](goldsrc_client_dll_survey.md) — what in `client.dll` can be controlled.
 - [goldsrc_hw_dll_survey.md](goldsrc_hw_dll_survey.md) — what in `hw.dll` HLAE already owns, how the engine reads a `playdemo` demo, and what is left.
@@ -70,6 +71,8 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [versioning_and_releases.md](versioning_and_releases.md) — version numbers, channels and how a release is cut.
 - [housekeeping.md](housekeeping.md) — the routine pass that keeps PRs, issues, branches, docs, CLAUDE.md, the coding-standards trend, CI, dependencies and the agents' notes current: what each part checks, and the report-first rule.
 - [dev_workflow.md](dev_workflow.md) — how a PR gets into `dev` (CI, reviews, test steps, the merge train), with CI job times, review rounds and time to merge measured, and what the dev-workflow step-back review checked.
+- [pr_rules.md](pr_rules.md) — the full rules for issues, PRs, review findings comments, test steps and merging; moved out of CLAUDE.md, which keeps a summary.
+- [ci_rules.md](ci_rules.md) — the rules for changing CI workflows and rulesets; moved out of CLAUDE.md, which keeps a summary.
 - [studio_everyday_use.md](studio_everyday_use.md) — where the owner's everyday time in Studio goes (reviewing, tuning a look by capture and render, pruning the queue, repeated messages), measured from activity logs, what the UI facelift covers of it, and what the step-back review of this area checked.
 - [step_back_reviews.md](step_back_reviews.md) — the review that asks whether one area of the app (capture, rendering, the VEGAS path, analysis, everyday use, dev workflow) is still built the best way: what it contains, the rotation, and the log.
 - [third_party_notices.md](third_party_notices.md) — the libraries whose licences ask for more than a licence file, or aren't open source (UnRAR, for reading .rar files), and the MIT code our work derives from (HLAE's DemoTools, for converting protocol-47 demos).

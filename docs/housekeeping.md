@@ -40,7 +40,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 - **Finished R&D:** an `[R&D]` issue whose finding is written up. Propose closing it, or a follow-up build issue.
 - **Every triage decision is written on the issue as it is made:** a kept issue gets a one-line comment with the reason and any priority or label change, a closed one says why and "reopen if it comes back", a moved one names where it went. An issue the owner only kept, with no note, looks unreviewed to the next pass.
 - **Questions go on one list:** the standing question list #1936 (CLAUDE.md). A new question is a line in its first post, never a new issue or a comment; answered lines move to the post's Answered section. An older issue that is only a question for the owner gets a line on #1936 linking it (the list is the one source; the `needs-decision` label is optional); it is answered there, not asked one by one mid-review, and once answered the issue is closed with the answer or becomes the work issue without the label. The standing lists #1936 and #1909 get no triage comment.
-- **Test-only issues:** an issue that only holds game or app checks from a PR merged before the test-before-merge rule goes into the standing test checklist (#1909) and closes with a link to its line (CLAUDE.md, "Test steps run before merge"); one from a PR merged since is listed in the report as a breach.
+- **Test-only issues:** an issue that only holds game or app checks from a PR merged before the test-before-merge rule goes into the standing test checklist (#1909) and closes with a link to its line (docs/pr_rules.md, "Test steps run before merge"); one from a PR merged since is listed in the report as a breach.
 - **Private details:** `source-checks/tests/private_paths.rs` covers tracked files only. Scan the week's issue and PR bodies and comments for a real user folder, email or machine name.
 
 ## 3. Decisions and specs
@@ -111,7 +111,7 @@ The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept
 
 ## 8. CI and tests
 
-- **Wall-clock:** compare the longest job against the target in CLAUDE.md ("Changing CI"): `gh run list --branch dev --workflow ci.yml --limit 5`, then `gh run view <id> --json jobs`.
+- **Wall-clock:** compare the longest job against the target in docs/ci_rules.md ("Changing CI"): `gh run list --branch dev --workflow ci.yml --limit 5`, then `gh run view <id> --json jobs`.
 - **Flaky tests:** a check that failed and then passed on a re-run with no change. Propose a fix or an issue.
 - **Skipped areas:** the `changes` job still lists every path a job reads (`.github/scripts/ci_changes.py`).
 - **Rulesets:** the required-check names in both rulesets (`dev-protection`, `main-protection`) still match the jobs' `name:`s.
