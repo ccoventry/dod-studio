@@ -66,6 +66,18 @@ describe('resultsOf', () => {
     expect(rows[1].skippedWhy).toBe(why);
     expect(STRINGS.BATCH_RESULTS.skippedByGame(why)).toContain(why);
   });
+
+  it("shows a direct-to-video take whose FFmpeg never started as no video, with why, not Captured (#2082)", () => {
+    const { rows, totals } = resultsOf({
+      blocks: [
+        block({ captured: true, renderable: true }),
+        block({ captured: false, renderable: false, no_video: true, bytes: 900000 }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'no_video']);
+    expect(totals.captured).toBe(1);
+    expect(STRINGS.BATCH_RESULTS.STATUS.no_video).toContain("ffmpeg.ini");
+  });
 });
 
 describe('preGameLine (#1899)', () => {

@@ -66,6 +66,15 @@ describe('takesShortfallToast (#1434)', () => {
     expect(takesShortfallToast(payload([...taken(1), cut('stopped'), ...unreached(1)], 'stopped'), 1, 3).type).toBe('error');
   });
 
+  it("is an error that says why for a direct-to-video take whose FFmpeg never started, not counted missing (#2082)", () => {
+    const p = payload([...taken(1), { captured: false, no_video: true }], null);
+    expect(takeShortfall(p, 1, 2)).toMatchObject({ noVideo: 1, missing: 0 });
+    expect(takesShortfallToast(p, 1, 2)).toEqual({
+      text: "1/2 takes found on disk — 1 with no video, HLAE's FFmpeg never started: check HLAE's ffmpeg.ini path (not captured).",
+      type: 'error',
+    });
+  });
+
   it('is an error for a complete batch missing a take, as before', () => {
     const p = payload([...taken(1), ...missing(1)], 'cancel');
     expect(takesShortfallToast(p, 1, 2)).toEqual({ text: '1/2 takes found on disk — 1 missing.', type: 'error' });

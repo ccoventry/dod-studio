@@ -622,6 +622,10 @@ pub struct VerifiedBlock {
     /// The game's batch skipped this clip's demo (#2025): why, in the hook's
     /// words. No take, and Last Batch says why rather than only "Missing".
     pub skipped_by_game: Option<String>,
+    /// A direct-to-video take that holds HLAE's sound and no picture: its
+    /// FFmpeg never started (#2082, `no_video_takes`). Not captured, not
+    /// renderable, and Last Batch and the toasts say why.
+    pub no_video: bool,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -935,6 +939,7 @@ pub(crate) fn verify_capture_takes_settling(
                 ramped_gaps: block.ramped_gaps,
                 not_reached: false,
                 skipped_by_game: None,
+                no_video: false,
             }
         })
         .collect();
@@ -955,6 +960,7 @@ pub(crate) fn verify_capture_takes_settling(
         }
     }
     mark_short_takes(manifest, &mut verified, settle);
+    crate::no_video_takes::mark_no_video_takes(manifest, &mut verified);
     for (i, (v, block)) in verified.iter_mut().zip(manifest.blocks.iter()).enumerate() {
         v.bytes = folder_bytes(&block.take_folder);
         on_checked(i + 1);

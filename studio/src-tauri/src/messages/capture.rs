@@ -45,6 +45,14 @@ pub fn take_verify_started_late(take_key: &str, ms: impl Display, folder: &str) 
     )
 }
 
+/// A direct-to-video take with HLAE's sound and no picture: its FFmpeg
+/// never started (#2082).
+pub fn take_verify_no_video(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: no video was written (HLAE's FFmpeg never started: check the FFmpeg path in HLAE's ffmpeg.ini, the HLAE FFmpeg row on Configuration's Paths tab): not counted as captured. What it wrote is left at {folder}."
+    )
+}
+
 /// A take whose recording stopped before the clip ended.
 pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) -> String {
     format!(
