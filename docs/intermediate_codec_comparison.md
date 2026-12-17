@@ -134,7 +134,10 @@ sizes differ a little from the table above):
 | ProRes 422 (`prores_ks`, Studio's default) | 10.68x (10.38-11.23) | 2747 |
 
 Every NVENC row sits within 15% of the decode floor: the Ut Video decode, not the encoder, limits them, and
-H.264 is about 10% faster than HEVC on this card.
+H.264 is about 10% faster than HEVC on this card. (Corrected by the 2026-12-17 rendering review,
+[rendering.md](rendering.md): the decode itself runs at about 0.4-0.5x. This floor, about 510 MB/s for three
+takes at once, was most likely the SATA SSD the takes were read from, and three HEVC p6 renders at once
+total one NVENC engine's p6 ceiling, about 95 frames a second. Either way NVENC was no faster here.)
 
 ### Lifting the NVENC cap
 
