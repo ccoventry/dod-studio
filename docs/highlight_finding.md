@@ -35,12 +35,20 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
 - **How many rows:** over 1,600 demos (1,365 POV, 235 HLTV, 167 recorders) a demo lists a median of
   15 highlights, 161 at the 90th percentile (HLTV demos list everyone's). 55% of them are one-kill
   lives.
-- **How the owner picks:** 2,511 marked highlights over 226 demos, under 33 player names but 7
-  SteamIDs: almost all the owner's own lives (284 Keep). The keep rate rises with kills: 3% of
-  1-kill lives, 10% of 2, 18% of 3, 47% of 4, 62% of 5, 76% of 6 or more. Ordering by kill count puts
-  186 of the 284 Keeps in the top quarter; adding the pace between kills does not improve that, though within one kill count fast lives are kept more often (3 kills:
-  32% fast, 7% slow). 109 Keeps (38%) are 1-2 kill lives; the owner's notes on them name a lucky
-  first bullet, a headshot, a prefire, a wall shot, a flick, a noscope or a knife.
+- **How the owner picks:** 2,225 marked lives over 205 demos, under 33 player names but 7
+  SteamIDs: almost all the owner's own lives (255 Keep, 101 Maybe, 1,869 Skip). A life is counted
+  once: the review library holds 2,511 marks over 226 demos, but 286 of them are the same life (same
+  SteamID, kill frames and weapons) marked again in another copy of a demo (21 copies of a marked
+  demo, 18 of them `_split` copies, and one life shared by two cuts of one recording), so the whole
+  demo's row and mark are kept and the repeat is dropped. The keep rate rises with kills: 3% of
+  1-kill lives, 10% of 2, 18% of 3, 46% of 4, 65% of 5, 73% of 6 or more. Lives of 3 or more kills
+  are 20% of the rows and hold 155 of the 255 Keeps (61%). Ranking by kill count, the top quarter
+  (556 rows) is every life of 3 or more kills (155 Keeps) plus 113 of the 593 2-kill lives, so it
+  holds 155 to 216 Keeps depending on which 2-kill lives come first, about 167 at random; ordering
+  them by pace (mean gap, fast first) gives 163, no better. Within one kill count fast lives, those
+  with a mean gap at or under the median for that count, are kept more often (3 kills: 25% fast, 11%
+  slow; 6 or more: 90% and 55%). 100 Keeps (39%) are 1-2 kill lives; the owner's notes on them name
+  a lucky first bullet, a headshot, a prefire, a wall shot, a flick, a noscope or a knife.
 
 ## Alternatives checked
 
