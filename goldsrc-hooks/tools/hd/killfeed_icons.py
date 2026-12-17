@@ -85,8 +85,8 @@ usage: python killfeed_icons.py <sprites out_dir> [--only d_kar,d_mp40]
                                 [--review DIR] [--force]
        python killfeed_icons.py <sprites out_dir> --even [--sheets DIR]
                                 [--sprite-dir DIR] [--force]
-       python killfeed_icons.py <dodstudio_hd/sprites> --to-overrides STYLE
-                                [--sprite-dir DIR]
+       python killfeed_icons.py <addon>/dodstudio_hd/sprites --to-overrides STYLE
+                                [--from-shared] [--sprite-dir DIR]
   out_dir   dodstudio_hd/sprites/<style>, where sprites_hd.py put the sheets
   --only    just these icons
   --review  also write comparison sheets (stock | #733 upscale | new, at
@@ -100,12 +100,18 @@ usage: python killfeed_icons.py <sprites out_dir> [--only d_kar,d_mp40]
             sprites/dodstudio_killfeed_<style>.spr and .txt go (default
             <game>_addon/sprites)
   --to-overrides  freeze STYLE's built atlas as the overrides one, which
-            the hook draws for every HD style (to_overrides)
+            the hook draws for every HD style (to_overrides); the pair is
+            read from and written to the same install's <addon>/sprites
+            unless --sprite-dir says otherwise
+  --from-shared  with --to-overrides: freeze the old shared atlas
+            (dodstudio_killfeed.spr) with STYLE's frames for it instead, the
+            kill feed an install built before #2086 draws today; do it
+            before rebuilding that style
 env: HD_STYLE (default ultrasharp), HD_GAME, HD_GAME_FOLDER, REALESRGAN
 Reads the game's models and sprites; writes only in dodstudio_hd, and with
 --even the atlas's sprite and table in the addon folder's sprites.
 """
-import argparse, glob, hashlib, json, math, os, re, shutil, struct, sys, tempfile
+import argparse, glob, hashlib, json, math, os, re, shutil, struct, sys, tempfile, threading, time
 from dataclasses import dataclass
 
 import numpy as np
@@ -1763,6 +1769,29 @@ def load_record(path):
         return {}
 
 
+_RECORD_LOCK = threading.Lock()
+
+
+def update_record(path, style, key, entry):
+    """Sets record[style][key] = entry in the record at `path`, read again
+    just before the write: build_all.py builds two styles at once (a second
+    thread runs the plain ones), so another build may have written its own
+    entry meanwhile. The temp file is this process's and thread's own, and a
+    replace refused once (the other writer's replace in the way, on Windows)
+    is tried again."""
+    with _RECORD_LOCK:
+        record = load_record(path)
+        record.setdefault(style, {})[key] = entry
+        tmp = f"{path}.part.{os.getpid()}.{threading.get_ident()}"
+        with open(tmp, "w", encoding="utf-8") as fh_:
+            json.dump(record, fh_, indent=1, sort_keys=True)
+        try:
+            os.replace(tmp, path)
+        except PermissionError:
+            time.sleep(0.2)
+            os.replace(tmp, path)
+
+
 def source_for(tga, entry, version=VERSION):
     """What to paint over, and whether the sheet is done already:
     ("skip", None) when `tga` is this version's output; ("bak", path) when
@@ -1874,11 +1903,7 @@ def build(out_dir, only=None, review=None, force=False, log=print):
             print(f"@@progress {step} of {total} kill-feed icons", flush=True)
         if painted:
             C.save_output(to_image(sheet4), tga)
-            record.setdefault(style, {})[key] = {"version": VERSION, "sha": file_sha(tga), "icons": painted}
-            tmp = record_path + ".part"
-            with open(tmp, "w", encoding="utf-8") as fh_:
-                json.dump(record, fh_, indent=1, sort_keys=True)
-            os.replace(tmp, record_path)
+            update_record(record_path, style, key, {"version": VERSION, "sha": file_sha(tga), "icons": painted})
             done_icons += len(painted)
             log(f"{key}.tga: {len(painted)} icon(s) painted ({'from ' + os.path.basename(src) if what == 'bak' else 'upscale kept as .bak'})")
     if review:
@@ -2103,11 +2128,23 @@ def own_sprite_name(style):
     """The name of `style`'s own atlas sprite and table (#2086):
     `<ATLAS_NAME>_<style>`, as the hook asks for it (deathmsg/even.rs). A
     style name the hook can't load a sprite for (longer than OWN_STYLE_MAX,
-    or not a style name at all) is refused."""
+    or not a style name at all) is refused: such a style has no even layout
+    until it is renamed (styles.py allows 32 characters, the engine's frame
+    name only OWN_STYLE_MAX here)."""
     if not re.fullmatch(r"[a-z0-9_-]{1,%d}" % OWN_STYLE_MAX, style):
-        raise ValueError(f"the style name {style!r} is too long for a kill-feed atlas of its own "
-                         f"(at most {OWN_STYLE_MAX} characters: a-z, 0-9, - and _)")
+        raise ValueError(f"the style {style!r} has no even layout: a kill-feed atlas needs a style name of at most "
+                         f"{OWN_STYLE_MAX} characters (a-z, 0-9, - and _); shorten the name")
     return f"{ATLAS_NAME}_{style}"
+
+
+def frame_files(spr_path, sprite):
+    """The HD frame file names the hook looks for with sprite `spr_path`
+    loaded as `sprite`: `<sprite>_<n>_<fnv1a32 of the frame's indices and
+    the palette>.tga` (texture_hires), one per frame."""
+    import hdcommon as C
+    from goldsrc import Sprite
+    spr = Sprite(spr_path)
+    return [f"{sprite}_{n}_{C.fnv1a32(idx, spr.palette):08x}.tga" for n, _, _, idx in spr.frames]
 
 
 def own_frames(folder, sprite):
@@ -2120,22 +2157,38 @@ def own_frames(folder, sprite):
     return sorted(n for n in os.listdir(folder) if pattern.fullmatch(n))
 
 
-def to_overrides(hd_sprites, sprite_dir, style, log=print):
-    """Freezes `style`'s built atlas as the overrides atlas, which the hook
-    draws whatever ds_hd_style says (overrides, then the style's own, then
-    the old shared one; deathmsg/even.rs), as `overrides` wins for every HD
-    type: its sprite and table copied to `<ATLAS_NAME>_overrides` in
+def to_overrides(hd_sprites, sprite_dir, style, from_shared=False, log=print):
+    """Freezes a kill-feed atlas as the overrides atlas, which the hook draws
+    whatever ds_hd_style says (overrides, then the style's own, then the old
+    shared one; deathmsg/even.rs), as `overrides` wins for every HD type: the
+    source's sprite and table copied to `<ATLAS_NAME>_overrides` in
     `sprite_dir`, its frames from `hd_sprites`/<style> into
     `hd_sprites`/overrides under that name (the key is the frame's pixels,
-    so it stays). An older frozen atlas's frames go; nothing of the style
+    so it stays). The source is `style`'s own atlas, or with `from_shared`
+    the old shared `<ATLAS_NAME>.spr` with `style`'s frames for it: the kill
+    feed an install built before #2086 draws today, kept before a rebuild of
+    the style replaces it. Every frame the source's sprite asks for must be
+    there (frame_files), else nothing is written: frames keyed to another
+    sprite would leave the overrides atlas with no HD. The frames go first,
+    the pair last, then an older frozen atlas's frames; nothing of the style
     changes. Returns how many frames were copied."""
-    src, dst = own_sprite_name(style), own_sprite_name("overrides")
+    if from_shared:
+        if not re.fullmatch(r"[a-z0-9_-]{1,32}", style) or style == "overrides":
+            raise ValueError(f"{style!r} is not an HD style")
+        src = ATLAS_NAME
+    else:
+        src = own_sprite_name(style)
+    dst = own_sprite_name("overrides")
     src_dir, dst_dir = os.path.join(hd_sprites, style), os.path.join(hd_sprites, "overrides")
-    frames = own_frames(src_dir, src)
     pair = [os.path.join(sprite_dir, src + ext) for ext in (".spr", ".txt")]
-    if not frames or not all(os.path.exists(p) for p in pair):
-        raise ValueError(f"no kill-feed atlas of {style}'s own to freeze: {src}.spr and .txt in {sprite_dir}, "
-                         f"its frames in {src_dir} (build it with killfeed_icons.py --even, HD_STYLE={style})")
+    if not all(os.path.exists(p) for p in pair):
+        how = "" if from_shared else f" (build it with killfeed_icons.py --even, HD_STYLE={style})"
+        raise ValueError(f"no kill-feed atlas to freeze: {src}.spr and .txt are not both in {sprite_dir}{how}")
+    frames = frame_files(pair[0], src)
+    missing = [n for n in frames if not os.path.exists(os.path.join(src_dir, n))]
+    if missing:
+        raise ValueError(f"{style}'s frames are not {src}.spr's: {os.path.join(src_dir, missing[0])} is missing "
+                         f"({len(missing)} of {len(frames)} frame(s)); nothing written")
     os.makedirs(dst_dir, exist_ok=True)
     copied = []
     for name in frames:
@@ -2143,15 +2196,28 @@ def to_overrides(hd_sprites, sprite_dir, style, log=print):
         shutil.copyfile(os.path.join(src_dir, name), os.path.join(dst_dir, new + ".part"))
         os.replace(os.path.join(dst_dir, new + ".part"), os.path.join(dst_dir, new))
         copied.append(new)
-    for old in own_frames(dst_dir, dst):
-        if old not in copied:  # an older frozen atlas's: its key matches nothing now
-            os.remove(os.path.join(dst_dir, old))
     for path, ext in zip(pair, (".spr", ".txt")):
         with open(path, "rb") as f:
             write_whole(os.path.join(sprite_dir, dst + ext), f.read())
-    log(f"{dst}: {style}'s kill-feed atlas frozen ({len(copied)} frame(s)); it draws for every HD style until "
+    for old in own_frames(dst_dir, dst):
+        if old not in copied:  # an older frozen atlas's: its key matches nothing now
+            os.remove(os.path.join(dst_dir, old))
+    what = f"the shared atlas with {style}'s frames" if from_shared else f"{style}'s kill-feed atlas"
+    log(f"{dst}: {what} frozen ({len(copied)} frame(s)); it draws for every HD style until "
         f"{dst}.spr and .txt in {sprite_dir} and its frames in {dst_dir} are deleted")
     return len(copied)
+
+
+def install_sprite_dir(hd_sprites):
+    """The addon's sprites folder that belongs with `hd_sprites`
+    (`<addon>/dodstudio_hd/sprites` gives `<addon>/sprites`), so a freeze
+    reads and writes one install, never the one Studio is set to beside
+    another's frames. None when `hd_sprites` is not shaped so."""
+    hd_sprites = os.path.abspath(hd_sprites)
+    hd = os.path.dirname(hd_sprites)
+    if os.path.basename(hd_sprites).lower() != "sprites" or os.path.basename(hd).lower() != "dodstudio_hd":
+        return None
+    return os.path.join(os.path.dirname(hd), "sprites")
 
 
 def build_even(out_dir, sprite_dir=None, sheets_dir=None, force=False, log=print):
@@ -2256,18 +2322,16 @@ def build_even(out_dir, sprite_dir=None, sheets_dir=None, force=False, log=print
     for old in own_frames(out_dir, sprite):
         if old not in tgas:  # an older geometry's frames: their key matches nothing now
             os.remove(os.path.join(out_dir, old))
+    first = not os.path.exists(spr_path)
     write_whole(spr_path, spr_bytes(stock, pal))
     write_whole(txt_path, table_text(rects, count).encode("ascii"))
-    # Read again: the render took minutes, and another style's build may
-    # have written its own entry meanwhile.
-    record = load_record(record_path)
-    record.setdefault(style, {})[ATLAS_NAME] = {"version": [VERSION, EVEN_VERSION], "sprite": sprite,
-                                                "spr_sha": file_sha(spr_path), "frames": tgas,
-                                                "icons": sorted(rects)}
-    tmp = record_path + ".part"
-    with open(tmp, "w", encoding="utf-8") as fh_:
-        json.dump(record, fh_, indent=1, sort_keys=True)
-    os.replace(tmp, record_path)
+    if first and os.path.exists(os.path.join(sprite_dir, ATLAS_NAME + ".spr")):
+        log(f"{style} drew the shared kill-feed atlas ({ATLAS_NAME}.spr) until now and draws {sprite}.spr from the "
+            f"next game start; killfeed_icons.py <dodstudio_hd/sprites> --to-overrides {style} --from-shared "
+            f"keeps the old look")
+    update_record(record_path, style, ATLAS_NAME, {"version": [VERSION, EVEN_VERSION], "sprite": sprite,
+                                                   "spr_sha": file_sha(spr_path), "frames": tgas,
+                                                   "icons": sorted(rects)})
     log(f"{sprite}: {len(rects)} icon(s) in {count} frame(s); {', '.join(tgas)} in {out_dir}; "
         f"{sprite}.spr and .txt in {sprite_dir}")
     return len(rects)
@@ -2427,11 +2491,18 @@ def main():
     ap.add_argument("--sheets")
     ap.add_argument("--sprite-dir")
     ap.add_argument("--to-overrides", metavar="STYLE")
+    ap.add_argument("--from-shared", action="store_true")
     args = ap.parse_args()
     if args.to_overrides:
-        import hdcommon as C
-        sprite_dir = args.sprite_dir or os.path.join(C.game_root(), C.game_folder() + "_addon", "sprites")
-        to_overrides(args.out_dir, sprite_dir, args.to_overrides)
+        sprite_dir = args.sprite_dir or install_sprite_dir(args.out_dir)
+        if sprite_dir is None:
+            sys.exit(f"{args.out_dir} is not an <addon>/dodstudio_hd/sprites folder: give --sprite-dir, the "
+                     f"same install's <addon>/sprites")
+        print(f"the atlas's sprite and table: {sprite_dir}")
+        try:
+            to_overrides(args.out_dir, sprite_dir, args.to_overrides, from_shared=args.from_shared)
+        except ValueError as e:
+            sys.exit(str(e))
         return
     if args.even:
         n = build_even(args.out_dir, sprite_dir=args.sprite_dir, sheets_dir=args.sheets, force=args.force)

@@ -3,7 +3,7 @@ edge and outline passes, painting into a sheet, and when a sheet is redone.
 
 usage: python -m unittest test_killfeed_icons   (from this folder)
 """
-import json, os, tempfile, unittest
+import json, os, sys, tempfile, threading, unittest
 
 import numpy as np
 from scipy import ndimage
@@ -920,7 +920,7 @@ class OwnAtlasTest(unittest.TestCase):
             self.assertEqual(K.own_frames(d, "dodstudio_killfeed_plain"), names[:2])
             self.assertEqual(K.own_frames(os.path.join(d, "none"), "dodstudio_killfeed_plain"), [])
 
-    def build(self, root, style, width):
+    def build(self, root, style, width, log=lambda m: None):
         """build_even for `style` with the game and the renders stubbed: one
         icon `width` stock px wide."""
         import hdcommon as C
@@ -937,7 +937,7 @@ class OwnAtlasTest(unittest.TestCase):
             for (mod, name), fn in stubs.items():
                 setattr(mod, name, fn)
             out = os.path.join(root, "dodstudio_hd", "sprites", style)
-            return K.build_even(out, sprite_dir=os.path.join(root, "sprites"), log=lambda m: None)
+            return K.build_even(out, sprite_dir=os.path.join(root, "sprites"), log=log)
         finally:
             for (mod, name), fn in saved.items():
                 setattr(mod, name, fn)
@@ -1003,6 +1003,128 @@ class OwnAtlasTest(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(os.path.join(hd_sprites, "overrides"))), self.keys(sprites, over))
             with self.assertRaises(ValueError):
                 K.to_overrides(hd_sprites, sprites, "plain", log=logs.append)  # no atlas built for plain
+
+    @staticmethod
+    def shared_atlas(addon, style, frames=None):
+        """An install built before #2086: the shared pair in `addon`/sprites
+        and `style`'s frames for it (named as frame_files says, or `frames`).
+        Returns (sprites, hd_sprites)."""
+        sprites = os.path.join(addon, "sprites")
+        hd_sprites = os.path.join(addon, "dodstudio_hd", "sprites")
+        os.makedirs(sprites)
+        os.makedirs(os.path.join(hd_sprites, style))
+        stock = K.placeholder_frames([(0, 0, 0, 10, 26), (1, 4, 4, 20, 26)], 2)
+        spr = os.path.join(sprites, K.ATLAS_NAME + ".spr")
+        K.write_whole(spr, K.spr_bytes(stock, K.atlas_palette()))
+        K.write_whole(os.path.join(sprites, K.ATLAS_NAME + ".txt"),
+                      K.table_text({"d_colt": (0, 0, 0, 10, 26), "d_kar": (1, 4, 4, 20, 26)}, 2).encode("ascii"))
+        for i, n in enumerate(frames or K.frame_files(spr, K.ATLAS_NAME)):
+            with open(os.path.join(hd_sprites, style, n), "wb") as f:
+                f.write(b"HD frame %d" % i)
+        return sprites, hd_sprites
+
+    def test_from_shared_freezes_the_atlas_an_old_install_draws(self):
+        with tempfile.TemporaryDirectory() as root:
+            sprites, hd_sprites = self.shared_atlas(root, "ultrasharp")
+            self.assertEqual(K.to_overrides(hd_sprites, sprites, "ultrasharp", from_shared=True, log=lambda m: None), 2)
+            over = "dodstudio_killfeed_overrides"
+            # The names the hook asks for with the frozen sprite loaded.
+            self.assertEqual(sorted(os.listdir(os.path.join(hd_sprites, "overrides"))), self.keys(sprites, over))
+            olds = K.frame_files(os.path.join(sprites, K.ATLAS_NAME + ".spr"), K.ATLAS_NAME)
+            for old, new in zip(olds, self.keys(sprites, over)):
+                self.assertEqual(old[len(K.ATLAS_NAME):], new[len(over):], "the key is the frame's pixels")
+                self.assertEqual(K.file_sha(os.path.join(hd_sprites, "ultrasharp", old)),
+                                 K.file_sha(os.path.join(hd_sprites, "overrides", new)))
+            for ext in (".spr", ".txt"):
+                self.assertEqual(K.file_sha(os.path.join(sprites, over + ext)),
+                                 K.file_sha(os.path.join(sprites, K.ATLAS_NAME + ext)))
+
+    def test_from_shared_refuses_frames_keyed_to_another_sprite(self):
+        with tempfile.TemporaryDirectory() as root:
+            # POST's plain: frames of a later shared sprite, keyed 2f0c3740
+            frames = ["dodstudio_killfeed_0_2f0c3740.tga", "dodstudio_killfeed_1_2f0c3740.tga"]
+            sprites, hd_sprites = self.shared_atlas(root, "plain", frames)
+            before = sorted(os.listdir(sprites))
+            with self.assertRaises(ValueError) as e:
+                K.to_overrides(hd_sprites, sprites, "plain", from_shared=True, log=lambda m: None)
+            self.assertIn("missing", str(e.exception))
+            self.assertIn("nothing written", str(e.exception))
+            self.assertEqual(sorted(os.listdir(sprites)), before)
+            self.assertFalse(os.path.exists(os.path.join(hd_sprites, "overrides")))
+
+    def test_to_overrides_refuses_a_style_s_atlas_with_a_frame_gone(self):
+        with tempfile.TemporaryDirectory() as root:
+            sprites = os.path.join(root, "sprites")
+            self.build(root, "ultrasharp", 40)
+            hd_sprites = os.path.join(root, "dodstudio_hd", "sprites")
+            os.remove(os.path.join(hd_sprites, "ultrasharp", self.keys(sprites, "dodstudio_killfeed_ultrasharp")[0]))
+            with self.assertRaises(ValueError):
+                K.to_overrides(hd_sprites, sprites, "ultrasharp", log=lambda m: None)
+            self.assertFalse(os.path.exists(os.path.join(hd_sprites, "overrides")))
+            self.assertFalse(os.path.exists(os.path.join(sprites, "dodstudio_killfeed_overrides.spr")))
+
+    def test_the_cli_freezes_into_the_install_it_was_given(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as other:
+            addon = os.path.join(root, "dod_addon")
+            sprites, hd_sprites = self.shared_atlas(addon, "ultrasharp")
+            # Studio set to another install: nothing may be read or written there.
+            os.makedirs(os.path.join(other, "dod_addon", "sprites"))
+            saved = sys.argv, os.environ.get("HD_GAME")
+            try:
+                os.environ["HD_GAME"] = other
+                sys.argv = ["killfeed_icons.py", hd_sprites, "--to-overrides", "ultrasharp", "--from-shared"]
+                K.main()
+            finally:
+                sys.argv = saved[0]
+                if saved[1] is None:
+                    os.environ.pop("HD_GAME", None)
+                else:
+                    os.environ["HD_GAME"] = saved[1]
+            self.assertTrue(os.path.exists(os.path.join(sprites, "dodstudio_killfeed_overrides.spr")))
+            self.assertEqual(os.listdir(os.path.join(other, "dod_addon", "sprites")), [])
+            self.assertIsNone(K.install_sprite_dir(other), "not a dodstudio_hd/sprites folder")
+
+    def test_a_style_name_too_long_for_an_atlas_says_so(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(ValueError) as e:
+                self.build(root, "a" * (K.OWN_STYLE_MAX + 1), 40)
+            self.assertIn("has no even layout", str(e.exception))
+            self.assertIn("shorten the name", str(e.exception))
+            self.assertFalse(os.path.exists(os.path.join(root, "sprites")))
+
+    def test_the_first_own_build_beside_the_shared_atlas_names_the_freeze(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "sprites"))
+            open(os.path.join(root, "sprites", K.ATLAS_NAME + ".spr"), "wb").close()
+            logs = []
+            self.build(root, "ultrasharp", 40, log=logs.append)
+            self.assertTrue(any("--to-overrides ultrasharp --from-shared" in m for m in logs), logs)
+            logs.clear()
+            self.build(root, "ultrasharp", 60, log=logs.append)
+            self.assertFalse(any("--from-shared" in m for m in logs), "only the first time")
+
+
+class RecordTest(unittest.TestCase):
+    def test_two_builds_at_once_both_keep_their_entry(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, K.RECORD)
+            errors = []
+
+            def write(style):
+                try:
+                    for i in range(30):
+                        K.update_record(path, style, f"sheet{i}", {"version": i})
+                except Exception as e:  # noqa: BLE001 -- reported below
+                    errors.append(e)
+            threads = [threading.Thread(target=write, args=(s,)) for s in ("plain", "ultrasharp")]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            record = K.load_record(path)
+            self.assertEqual({s: len(e) for s, e in record.items()}, {"plain": 30, "ultrasharp": 30})
+            self.assertEqual([n for n in os.listdir(d) if n != K.RECORD], [], "no temp file left")
 
 
 if __name__ == "__main__":
