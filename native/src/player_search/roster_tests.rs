@@ -357,9 +357,21 @@ fn the_rosters_maps_match_the_analysis_in_a_demo_library() {
         else {
             continue;
         };
+        // A damaged demo is analysed only up to its first gap, so the analysis
+        // can list fewer maps than the file signs on to; Split Maps reads the
+        // bytes, as the roster does.
+        if analysis.demo_info.damage.is_none() {
+            assert_eq!(
+                roster.maps,
+                analysis.state.signon_maps,
+                "{}",
+                path.display()
+            );
+        }
+        let bytes = std::fs::read(&path).unwrap();
         assert_eq!(
             roster.maps,
-            analysis.state.signon_maps,
+            crate::demo_split::quick_maps(&bytes, 48),
             "{}",
             path.display()
         );
