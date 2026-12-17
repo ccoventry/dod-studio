@@ -11,10 +11,16 @@
 //! named after this exe's path, so an installed Studio and a dev build never
 //! take each other's files, and a launch with no file to open still opens a
 //! window of its own, as before.
+//!
+//! Every copy takes the pipe or hands its files over as its very first step
+//! ([`claim_or_forward`]), before the app is built: Explorer starts one copy
+//! per file within milliseconds when several are opened while Studio is not
+//! running, and the one that takes the pipe first collects the others' files,
+//! so they open in one window (#2051).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 #[cfg(windows)]
 use crate::messages;
@@ -32,9 +38,17 @@ const OPENABLE_EXTENSIONS: [&str; 3] = ["dodstudio", "json", "dem"];
 #[cfg(windows)]
 const MAX_REQUEST: u64 = 256 * 1024;
 
-/// Files waiting for the page to open them, oldest first.
-#[derive(Default)]
-pub struct PendingOpenFiles(RwLock<Vec<String>>);
+/// How long a copy keeps trying to hand its files to the running one while
+/// every pipe instance is taken, before it opens them in its own window. The
+/// running copy reads a request in well under a millisecond, so only a copy
+/// that stopped serving runs this out (#2052).
+#[cfg(windows)]
+const FORWARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Files waiting for the page to open them, oldest first. Clones share one
+/// list: the pipe server fills it before the app exists (#2051).
+#[derive(Default, Clone)]
+pub struct PendingOpenFiles(Arc<RwLock<Vec<String>>>);
 
 impl PendingOpenFiles {
     pub fn new(paths: &[PathBuf]) -> Self {
@@ -127,15 +141,64 @@ fn parse_request(text: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// What a copy of Studio does about the pipe at startup ([`claim_or_forward`]).
+#[cfg(windows)]
+pub enum Launch {
+    /// The running copy took this copy's files: this copy exits.
+    Forwarded,
+    /// This copy took the pipe: it serves it from now on, so its window
+    /// collects the files of every copy started after it.
+    Serving(PipeServer),
+    /// This copy opens a window of its own and serves nothing: another copy
+    /// serves the pipe but this one has no files for it (a bare launch), or
+    /// could not reach it, or the pipe could not be made.
+    Alone,
+}
+
+/// The pipe's first instance, taken by this copy and not served yet.
+#[cfg(windows)]
+pub struct PipeServer {
+    wide_name: Vec<u16>,
+    first: std::os::windows::io::OwnedHandle,
+}
+
+/// Takes `pipe` for this copy, or hands `paths` to the copy that has it.
+///
+/// Taking the pipe comes first, and in one step (`FILE_FLAG_FIRST_PIPE_INSTANCE`):
+/// of several copies started together only one can get it, and the others
+/// find its instance already there, even before the winner's window exists
+/// (#2051). A copy that loses but cannot reach the winner (it was closing)
+/// tries once more to take the name, then opens its own window. Logs when
+/// this copy ends up [`Launch::Alone`] with files.
+#[cfg(windows)]
+pub fn claim_or_forward(pipe: &str, paths: &[PathBuf]) -> Launch {
+    let wide_name: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
+    let refused = match make_pipe(&wide_name, PipeInstance::First) {
+        Ok(first) => return Launch::Serving(PipeServer { wide_name, first }),
+        Err(code) => code,
+    };
+    if paths.is_empty() {
+        return Launch::Alone;
+    }
+    if forward_to_running(pipe, paths) {
+        return Launch::Forwarded;
+    }
+    if let Ok(first) = make_pipe(&wide_name, PipeInstance::First) {
+        return Launch::Serving(PipeServer { wide_name, first });
+    }
+    native::log_markdown(&messages::open_with::first_pipe_refused(refused));
+    Launch::Alone
+}
+
 /// Hands `paths` to the copy of Studio serving `pipe`. False when none is
-/// running (or it couldn't be reached): this copy then opens them itself.
+/// running (or it couldn't be reached within [`FORWARD_TIMEOUT`]): this copy
+/// then opens them itself.
 #[cfg(windows)]
 pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> bool {
     use std::io::Write;
-    // The running copy keeps one instance ahead of the one it is reading, so
-    // a request finds them all busy only while both are taken (a burst of
-    // senders); it waits a moment and tries again.
-    for _ in 0..20 {
+    let wide_name: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
+    let deadline = std::time::Instant::now() + FORWARD_TIMEOUT;
+    loop {
         match std::fs::OpenOptions::new().write(true).open(pipe) {
             Ok(mut client) => {
                 // Lets the running copy bring its window to the front.
@@ -148,25 +211,65 @@ pub fn forward_to_running(pipe: &str, paths: &[PathBuf]) -> bool {
                     .and_then(|()| client.flush())
                     .is_ok();
             }
+            // Every instance is taken (a burst of senders): wait until the
+            // running copy offers the next one, however long the queue,
+            // rather than a fixed number of tries (#2052).
             Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return false;
+                }
+                let wait_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
+                // Safety: a NUL-terminated name; no other pointers.
+                let offered = unsafe { WaitNamedPipeW(wide_name.as_ptr(), wait_ms) } != 0;
+                if !offered {
+                    // The wait failed outright (the name went away between
+                    // the open and the wait): the next open says which, and
+                    // the pause keeps a failure that repeats from spinning.
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
             }
             Err(_) => return false,
         }
     }
-    false
 }
 
-/// Serves `pipe` on a thread of its own, calling `on_files` with each
-/// request's files. Another copy of this exe already serving it keeps it.
 #[cfg(windows)]
-pub fn serve<F>(pipe: String, on_files: F)
-where
-    F: Fn(Vec<PathBuf>) + Send + 'static,
-{
-    let _ = std::thread::Builder::new()
-        .name("open-files-server".into())
-        .spawn(move || serve_loop(&pipe, on_files));
+impl PipeServer {
+    /// Serves the pipe on a thread of its own, calling `on_files` with each
+    /// request's files.
+    pub fn serve<F>(self, on_files: F)
+    where
+        F: Fn(Vec<PathBuf>) + Send + 'static,
+    {
+        let _ = std::thread::Builder::new()
+            .name("open-files-server".into())
+            .spawn(move || serve_loop(self, on_files));
+    }
+
+    /// Serves the pipe into `pending`. Once `app` holds the app (its `setup`
+    /// fills it), each request also tells the page and brings the window to
+    /// the front; before that the page takes the files at its own start.
+    pub fn serve_into(
+        self,
+        pending: PendingOpenFiles,
+    ) -> Arc<std::sync::OnceLock<tauri::AppHandle>> {
+        let app: Arc<std::sync::OnceLock<tauri::AppHandle>> = Arc::default();
+        let slot = Arc::clone(&app);
+        self.serve(move |files| {
+            pending.push(&files);
+            let Some(handle) = slot.get() else {
+                return;
+            };
+            use tauri::{Emitter, Manager};
+            let _ = handle.emit(OPEN_FILES_EVENT, ());
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        });
+        app
+    }
 }
 
 /// Which instance of the pipe [`make_pipe`] makes.
@@ -248,15 +351,11 @@ fn read_request(pipe: std::os::windows::io::OwnedHandle) -> Vec<u8> {
 }
 
 #[cfg(windows)]
-fn serve_loop<F: Fn(Vec<PathBuf>)>(name: &str, on_files: F) {
-    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    let mut next = match make_pipe(&wide, PipeInstance::First) {
-        Ok(pipe) => pipe,
-        Err(code) => {
-            native::log_markdown(&messages::open_with::first_pipe_refused(code));
-            return;
-        }
-    };
+fn serve_loop<F: Fn(Vec<PathBuf>)>(server: PipeServer, on_files: F) {
+    let PipeServer {
+        wide_name: wide,
+        first: mut next,
+    } = server;
     let mut logged_failure = false;
     loop {
         let current = next;
@@ -329,6 +428,7 @@ unsafe extern "system" {
         security: *mut std::ffi::c_void,
     ) -> *mut std::ffi::c_void;
     fn ConnectNamedPipe(pipe: *mut std::ffi::c_void, overlapped: *mut std::ffi::c_void) -> i32;
+    fn WaitNamedPipeW(name: *const u16, timeout_ms: u32) -> i32;
     fn GetLastError() -> u32;
 }
 
@@ -506,6 +606,144 @@ mod tests {
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
         let _held = make_pipe(&wide, PipeInstance::First).unwrap();
         assert!(make_pipe(&wide, PipeInstance::First).is_err());
+    }
+
+    /// Takes `pipe` as a starting copy does and serves it into `on_files`.
+    #[cfg(windows)]
+    fn serve<F: Fn(Vec<PathBuf>) + Send + 'static>(pipe: String, on_files: F) {
+        match claim_or_forward(&pipe, &[]) {
+            Launch::Serving(server) => server.serve(on_files),
+            _ => panic!("the test's pipe was already taken"),
+        }
+    }
+
+    /// Several copies started at the same moment while none runs, as
+    /// Explorer starts one per file: one takes the pipe, every other one
+    /// hands it its file, and none opens a window of its own (#2051).
+    #[cfg(windows)]
+    #[test]
+    fn copies_started_together_end_up_in_one() {
+        const COPIES: usize = 15;
+        let pipe = pipe_name(
+            Path::new(&format!("together-{}", std::process::id())),
+            "open-files-test",
+        );
+        let start = Arc::new(std::sync::Barrier::new(COPIES));
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<PathBuf>>();
+        let copies: Vec<_> = (0..COPIES)
+            .map(|n| {
+                let (pipe, start, tx) = (pipe.clone(), Arc::clone(&start), tx.clone());
+                std::thread::spawn(move || {
+                    let file = PathBuf::from(format!(r"D:\demos\{n}.dem"));
+                    start.wait();
+                    match claim_or_forward(&pipe, std::slice::from_ref(&file)) {
+                        Launch::Serving(server) => {
+                            // Its own file is opened from its command line.
+                            let _ = tx.send(vec![file]);
+                            server.serve(move |files| {
+                                let _ = tx.send(files);
+                            });
+                            "serving"
+                        }
+                        Launch::Forwarded => "forwarded",
+                        Launch::Alone => "alone",
+                    }
+                })
+            })
+            .collect();
+        let outcomes: Vec<&str> = copies.into_iter().map(|c| c.join().unwrap()).collect();
+        assert_eq!(
+            outcomes.iter().filter(|&&o| o == "serving").count(),
+            1,
+            "{outcomes:?}"
+        );
+        assert_eq!(
+            outcomes.iter().filter(|&&o| o == "forwarded").count(),
+            COPIES - 1,
+            "{outcomes:?}"
+        );
+        let mut got: Vec<PathBuf> = (0..COPIES)
+            .flat_map(|_| rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap())
+            .collect();
+        got.sort();
+        let mut want: Vec<PathBuf> = (0..COPIES)
+            .map(|n| PathBuf::from(format!(r"D:\demos\{n}.dem")))
+            .collect();
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    /// Senders that find every instance taken for well over a second, while
+    /// the running copy is held up handling an earlier request, still get
+    /// through instead of opening a window of their own (#2052).
+    #[cfg(windows)]
+    #[test]
+    fn a_sender_waits_out_a_server_held_up_for_over_a_second() {
+        let pipe = pipe_name(
+            Path::new(&format!("held-{}", std::process::id())),
+            "open-files-test",
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        serve(pipe.clone(), move |files| {
+            // The first request holds the server up for 1.5 s.
+            if files == [PathBuf::from(r"D:\first.dem")] {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+            }
+            let _ = tx.send(files);
+        });
+        assert!(forward_to_running(&pipe, &[PathBuf::from(r"D:\first.dem")]));
+        // One sender takes the instance kept ahead; the others find none.
+        let senders: Vec<_> = (0..3)
+            .map(|n| {
+                let pipe = pipe.clone();
+                std::thread::spawn(move || {
+                    forward_to_running(&pipe, &[PathBuf::from(format!(r"D:\later{n}.dem"))])
+                })
+            })
+            .collect();
+        for sender in senders {
+            assert!(sender.join().unwrap(), "a sender gave up on a busy server");
+        }
+        for _ in 0..4 {
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        }
+    }
+
+    /// A hundred senders released at the same moment against a server that
+    /// takes 10 ms per request: none is refused (#2052).
+    #[cfg(windows)]
+    #[test]
+    fn a_hundred_senders_at_once_all_get_through() {
+        const SENDERS: usize = 100;
+        let pipe = pipe_name(
+            Path::new(&format!("hundred-{}", std::process::id())),
+            "open-files-test",
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        serve(pipe.clone(), move |files| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let _ = tx.send(files);
+        });
+        let start = Arc::new(std::sync::Barrier::new(SENDERS));
+        let senders: Vec<_> = (0..SENDERS)
+            .map(|n| {
+                let (pipe, start) = (pipe.clone(), Arc::clone(&start));
+                std::thread::spawn(move || {
+                    start.wait();
+                    forward_to_running(&pipe, &[PathBuf::from(format!(r"D:\{n}.dem"))])
+                })
+            })
+            .collect();
+        let refused = senders
+            .into_iter()
+            .map(|s| s.join().unwrap())
+            .filter(|accepted| !accepted)
+            .count();
+        assert_eq!(refused, 0, "{refused} of {SENDERS} senders were refused");
+        for n in 0..SENDERS {
+            rx.recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap_or_else(|_| panic!("request {n} never arrived"));
+        }
     }
 
     /// Opens `pipe` for writing, waiting while every instance is taken.

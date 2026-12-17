@@ -135,15 +135,19 @@ pub fn run() {
         std::env::args_os(),
         &std::env::current_dir().unwrap_or_default(),
     );
+    // Taken first, before anything else starts: copies started together (one
+    // per file Explorer opens) then end up in one window (#2051).
+    let pending_open_files = open_files::PendingOpenFiles::new(&launch_files);
     #[cfg(windows)]
-    let open_pipe = open_files::own_pipe_name();
-    #[cfg(windows)]
-    if let Some(pipe) = &open_pipe
-        && !launch_files.is_empty()
-        && open_files::forward_to_running(pipe, &launch_files)
+    let open_files_app = match open_files::own_pipe_name()
+        .map(|pipe| open_files::claim_or_forward(&pipe, &launch_files))
     {
-        return;
-    }
+        Some(open_files::Launch::Forwarded) => return,
+        Some(open_files::Launch::Serving(server)) => {
+            Some(server.serve_into(pending_open_files.clone()))
+        }
+        Some(open_files::Launch::Alone) | None => None,
+    };
 
     // Before the builder, not in `.setup()`: `SettingsManager::new()` below is
     // a `.manage(..)` argument, so it is constructed -- and reads settings.json
@@ -211,7 +215,7 @@ pub fn run() {
         .manage(hd_manager::HdManager::default())
         .manage(blender_manager::BlenderManager::default())
         .manage(updater_manager::UpdaterState::default())
-        .manage(open_files::PendingOpenFiles::new(&launch_files))
+        .manage(pending_open_files)
         .setup(move |app| {
             // Dev/debug builds find the repo-root `localizations/` folder via
             // analysis::translate_key's own walk-up-from-exe search, since the
@@ -264,20 +268,13 @@ pub fn run() {
             // ...and to say a demo it plays is damaged, for a toast with
             // Repair (#1373).
             damaged_demo_notices::serve_damage_notices(app.handle().clone());
-            // Files a later double-click hands this copy (#528): queued, then
-            // the page is told and the window comes to the front.
+            // Files a later double-click hands this copy (#528) are queued
+            // from the start; from here on the page is told too and the
+            // window comes to the front.
             #[cfg(windows)]
-            if let Some(pipe) = open_pipe.clone() {
-                use tauri::Emitter;
-                let handle = app.handle().clone();
-                open_files::serve(pipe, move |files| {
-                    handle.state::<open_files::PendingOpenFiles>().push(&files);
-                    let _ = handle.emit(open_files::OPEN_FILES_EVENT, ());
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                    }
-                });
+            if let Some(slot) = &open_files_app {
+                // Only this setup fills it, once.
+                let _ = slot.set(app.handle().clone());
             }
             Ok(())
         })
