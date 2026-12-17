@@ -85,25 +85,31 @@ function piecesOf(m, table) {
  *  path or one of its copies', or when the project holds the Split Maps piece
  *  of every one of its maps. A demo with only some of its pieces in gets
  *  `splitPieces: { have, of }` and stays not in project, so it can be ticked;
- *  `splitPieces` is also set when all are in (#2076). By content, since a
- *  project can hold a demo under another file name. */
+ *  `splitPieces` is also set when all are in (#2076). A demo the project holds
+ *  only at another length (a trim or cut of the same recording, listed in the
+ *  match's `otherLengths`, #2075) gets `otherLengthHeld` and stays not in
+ *  project too. By content, since a project can hold a demo under another
+ *  file name. */
 export function rowsFor(matches, demos) {
   const keys = new Set((demos || []).map((d) => d?.file_key).filter(Boolean));
   const paths = new Set((demos || []).map((d) => pathKey(d?.path)).filter(Boolean));
+  const holds = (file) => keys.has(file.key) || [file.path, ...(file.copies || [])].some((p) => paths.has(pathKey(p)));
   const table = splitPieceTable(demos);
   return (matches || []).map((m) => {
-    const held = keys.has(m.key) || [m.path, ...(m.copies || [])].some((p) => paths.has(pathKey(p)));
+    const held = holds(m);
     const splitPieces = held ? null : piecesOf(m, table);
     const some = splitPieces && splitPieces.have > 0 ? splitPieces : null;
-    return { ...m, inProject: held || Boolean(some && some.have === some.of), splitPieces: some };
+    const inProject = held || Boolean(some && some.have === some.of);
+    const otherLengthHeld = !inProject && (m.otherLengths || []).some(holds);
+    return { ...m, inProject, splitPieces: some, otherLengthHeld };
   });
 }
 
 /** The rows a search ticks to begin with and "Select all not in project"
- *  ticks: those the project has no part of. A partly held demo is left for the
- *  player to tick. */
+ *  ticks: those the project has no part of. A partly held demo, or one held
+ *  at another length, is left for the player to tick. */
 export function tickedAtStart(rows) {
-  return new Set(rows.filter((r) => !r.inProject && !r.splitPieces).map((r) => r.path));
+  return new Set(rows.filter((r) => !r.inProject && !r.splitPieces && !r.otherLengthHeld).map((r) => r.path));
 }
 
 /** What a row's In project cell says and its tooltip, as `{ text, title }`. */
@@ -115,6 +121,7 @@ export function inProjectCell(row) {
       ? { text: s.IN_PROJECT_SPLIT_PIECES, title: s.IN_PROJECT_SPLIT_PIECES_TITLE }
       : { text: s.splitPiecesSome(have, of), title: s.SPLIT_PIECES_SOME_TITLE };
   }
+  if (row.otherLengthHeld) return { text: s.IN_PROJECT_OTHER_LENGTH, title: s.IN_PROJECT_OTHER_LENGTH_TITLE };
   return { text: row.inProject ? s.IN_PROJECT_YES : '', title: '' };
 }
 
@@ -148,6 +155,7 @@ export function summaryText(outcome, rows, seconds) {
     notInProject: rows.filter((r) => !r.inProject).length,
     found: outcome.demosFound ?? 0,
     copies: outcome.copiesSkipped ?? 0,
+    otherLengths: rows.reduce((n, r) => n + (r.otherLengths || []).length, 0),
     fromCache: outcome.fromCache ?? 0,
     readNow: outcome.readNow ?? 0,
     inCloud: outcome.inCloud ?? 0,

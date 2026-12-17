@@ -116,18 +116,26 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
       box.setAttribute('aria-label', s.tickRowLabel(fileNameOf(row.path)));
       tick.append(box);
       const copies = row.copies || [];
-      const file = cell(fileNameOf(row.path) + (copies.length ? s.copiesNote(copies.length) : ''),
-        [shownPath(row.path), ...(copies.length ? [s.copiesTitle(copies.map(shownPath))] : [])].join('\n'));
+      const others = row.otherLengths || [];
+      const lengthText = (secs) => (secs == null ? s.LENGTH_UNKNOWN : clockLong(secs));
+      const file = cell(
+        fileNameOf(row.path) + (copies.length ? s.copiesNote(copies.length) : '')
+          + (others.length ? s.otherLengthsNote(others.length) : ''),
+        [
+          shownPath(row.path),
+          ...(copies.length ? [s.copiesTitle(copies.map(shownPath))] : []),
+          ...(others.length ? [s.otherLengthsTitle(others.map((o) => ({ length: lengthText(o.lengthSecs), path: shownPath(o.path) })))] : []),
+        ].join('\n'));
       tr.append(
         tick,
         typeCell(row),
         cell(row.map, row.map),
-        cell(row.lengthSecs == null ? s.LENGTH_UNKNOWN : clockLong(row.lengthSecs)),
+        cell(lengthText(row.lengthSecs)),
         cell(row.playerName, row.playerName),
         file,
         cell(inProject.text, inProject.title),
       );
-      if (row.inProject || row.splitPieces) tr.classList.add('find-by-player-held');
+      if (row.inProject || row.splitPieces || row.otherLengthHeld) tr.classList.add('find-by-player-held');
       body.append(tr);
     }
     // Ticks only for rows still not in the project.
