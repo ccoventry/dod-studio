@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ demosWithoutDirectory: vi.fn(), logFrontendEvent: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ demosWithoutDirectory: vi.fn(), logFrontendEvent: vi.fn(), demoRepairable: vi.fn(), demoSplitStatus: vi.fn() }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 
-const { confirmCutOffDemos } = await import('./cut_off_demos.js');
+const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview } = await import('./cut_off_demos.js');
+const { runRepairJob } = await import('./queue_repair_hint.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
 
@@ -76,15 +77,41 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(log).toHaveBeenCalledWith('[repair] before a capture batch: cut_match.dem, cut_two.dem were cut off before their end (plays up to the cut, playdemo refuses them); repairing first');
     expect(log).toHaveBeenCalledWith('[repair] before a capture batch: not repaired, captured as it is, up to the cut: cut_two.dem');
     expect(log).toHaveBeenCalledWith(R.cutOffRepairsEndedLog(false, 1, 2, durationTextMs(1500)));
-    expect(R.cutOffRepairsEndedLog(false, 1, 2, '2 s')).toBe('[repair] before a capture batch: repaired 1 of 2 cut-off demos in 2 s; starting');
+    expect(R.cutOffRepairsEndedLog(false, 1, 2, '2 s')).toBe('[repair] before a capture batch: repaired 1 of 2 cut-off demos in 2 s; going on with the checks');
+    expect(out.tried).toBe(true);
   });
 
-  it('a repair that throws, or whose copy the scan did not add, still goes ahead', async () => {
-    const repair = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce(true);
-    const { result } = run([CUT, CUT2], { found: [CUT, CUT2], answer: 'repair', repair });
+  it('a repair that throws (after its row went), or whose copy the scan did not add, maps to no copy', async () => {
+    const repair = vi.fn().mockRejectedValueOnce(new Error('scan failed')).mockResolvedValueOnce(true);
+    const { result, log } = run([CUT, CUT2], { found: [CUT, CUT2], answer: 'repair', repair });
     const out = await result;
     expect(out.go).toBe(true);
-    expect([...out.repaired]).toEqual([[CUT2, null]]);
+    expect([...out.repaired]).toEqual([[CUT, null], [CUT2, null]]);
+    expect(log.mock.calls.some(([l]) => l.includes('not repaired'))).toBe(false);
+  });
+
+  it('Repair first runs as the path\'s one repair job: one already running is waited on, not started again', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const copy = { path: 'C:/demos/cut_match_repaired.dem' };
+    const rowRepair = vi.fn(async () => { await gate; return copy; });
+    // The row's Repair starts first.
+    const rowJob = runRepairJob({ path: CUT }, rowRepair);
+    const cutOffRepair = vi.fn(async () => false);
+    setCutOffRepair(cutOffRepair);
+    const confirm = vi.fn().mockResolvedValue('repair');
+    // The row's job ends only once Repair first has reached it.
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), onRepair: () => release() });
+    expect(await rowJob).toBe(copy);
+    expect(rowRepair).toHaveBeenCalledTimes(1);
+    expect(cutOffRepair).not.toHaveBeenCalled();
+    expect([...out.repaired]).toEqual([[CUT, copy]]);
+    // Once it ended, Repair first starts its own job with the row's handler.
+    await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn() });
+    expect(cutOffRepair).toHaveBeenCalledTimes(1);
+    expect(cutOffRepair.mock.calls[0][0].path).toBe(CUT);
+    expect(typeof cutOffRepair.mock.calls[0][1]).toBe('function');
+    setCutOffRepair(null);
   });
 
   it('asks in preview words', async () => {
@@ -104,6 +131,11 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(confirm.mock.calls[0][1].choices.map((c) => c.id)).toEqual(['anyway']);
   });
 
+  it('says no Repair first was tried after Start anyway or Cancel', async () => {
+    expect((await run([CUT]).result).tried).toBeUndefined();
+    expect((await run([CUT], { answer: false }).result).tried).toBeUndefined();
+  });
+
   it('never blocks a launch when the check itself fails, and logs that it did not run', async () => {
     const confirm = vi.fn();
     const log = vi.fn();
@@ -112,5 +144,38 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith(R.cutOffCheckFailedLog('batch', 'no backend'));
     expect(R.cutOffCheckFailedLog('batch', 'no backend')).toContain('for a capture batch');
+  });
+});
+
+const picks = (path, picked, total = picked) => ({ path, streaks: Array.from({ length: total }, (_, i) => ({ selected: i < picked })) });
+
+describe('picksLostByRepair (#1983)', () => {
+  it('finds nothing lost when every picked highlight is in the queue, under its own path or its copy', () => {
+    const before = [picks(CUT, 2), picks(WHOLE, 1), picks(CUT2, 0, 3)];
+    const copy = picks('C:/demos/cut_match_repaired.dem', 2);
+    const after = [copy, picks(WHOLE, 1)];
+    expect(picksLostByRepair(before, after, new Map([[CUT, copy]]))).toEqual([]);
+  });
+
+  it('names a demo whose repaired copy is not in the queue', () => {
+    const before = [picks(CUT, 2), picks(WHOLE, 1)];
+    expect(picksLostByRepair(before, [picks(WHOLE, 1)], new Map([[CUT, null]]))).toEqual([{ name: 'cut_match.dem', missing: true, count: 2 }]);
+  });
+
+  it('counts picked highlights whose work did not carry to the copy', () => {
+    const copy = picks('C:/demos/cut_match_repaired.dem', 1, 3);
+    expect(picksLostByRepair([picks(CUT, 3)], [copy], new Map([[CUT, copy]]))).toEqual([{ name: 'cut_match.dem', missing: false, count: 2 }]);
+    expect(STRINGS.REPAIR.cutOffPicksLost([{ name: 'cut_match.dem', missing: false, count: 2 }, { name: 'b.dem', missing: true, count: 1 }]))
+      .toBe("Not started: 2 picked highlights of cut_match.dem did not carry to its repaired copy; b.dem's repaired copy is not in the queue. Check the queue and start again.");
+  });
+});
+
+describe('demoToPreview (#1983)', () => {
+  const demo = { path: CUT };
+  it('previews the repaired copy, the demo itself when not repaired, and nothing when the copy is not in the queue', () => {
+    const copy = { path: 'C:/demos/cut_match_repaired.dem' };
+    expect(demoToPreview(demo, { go: true, repaired: new Map([[CUT, copy]]) })).toBe(copy);
+    expect(demoToPreview(demo, { go: true, repaired: new Map() })).toBe(demo);
+    expect(demoToPreview(demo, { go: true, repaired: new Map([[CUT, null]]) })).toBe(null);
   });
 });

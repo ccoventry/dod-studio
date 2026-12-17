@@ -328,7 +328,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
   };
   setRepairDemoHandlers(repairHandlers);
-  setCutOffRepair((demo) => repairQueuedDemo(demo)); // Repair first, before a batch or a preview (#1983)
+  setCutOffRepair(repairHandlers.repair); // Repair first, before a batch or a preview, as the row's repair job (#1983)
   setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected() })); // Highlight Details' warning (#1668)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.

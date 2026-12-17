@@ -2144,7 +2144,9 @@ export async function cancelDemoRepair(path) {
 
 // Whether a repair of the demo at `path` has a break to cut out, and every
 // map it recorded, read past the damage (#15): `{ repairable, maps,
-// no_directory }`, the last true for a file cut off before its end (#1983).
+// no_directory, cut_at_hole }`: `no_directory` true for a file cut off
+// before its end, `cut_at_hole` when that cut is also its first hole, not a
+// gap ahead of it (#1983).
 export async function demoRepairable(path) {
   return invoke("demo_repairable", { path })
     .catch((err) => {

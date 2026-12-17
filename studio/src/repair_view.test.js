@@ -6,12 +6,15 @@ describe('breaksAtCell', () => {
   const size = (bytes) => `${bytes} B`;
 
   it('tells a file cut off before its end apart from a gap (#1983)', () => {
-    const cut = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true }, size);
+    const cut = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true }, size);
     expect(cut.text).toBe('6:50, cut off (20 B unread, no directory)');
     expect(cut.title).toBe(STRINGS.REPAIR.CUT_OFF_TITLE);
-    const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false }, size);
+    const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false, cut_at_hole: false }, size);
     expect(gap.text).toBe('0:39 (300 B unread)');
     expect(gap.title).toBe(STRINGS.REPAIR.BREAKS_TITLE);
+    // A gap in a file that was also cut off later is a gap where it breaks.
+    const both = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false }, size);
+    expect(both.text).toBe('0:39 (300 B unread)');
   });
 });
 

@@ -1111,7 +1111,12 @@ thirds (no directory, its header's directory offset past the end) and on its
 repaired copy. `viewdemo` plays the cut file to its last whole frame on both
 builds: the console says `WARNING! Demo had bogus number of directory
 entries!` and `Demo file completely loaded.`, and the kill feed shows 218
-kills, the last one the same as the repaired copy's last. `playdemo` refuses
+kills, the last one the same as the repaired copy's last. What follows the
+cut differs: PRE prints `Disconnected.` and `Automatic connection retry...`
+and at once plays the demo again from its start (the kill feed starts over
+at its first kill: 436 kill lines for 218 kills), while POST prints the same
+two lines and stays on the last frame (no kill after the last one, the
+picture unchanged for the 100 s the test ran on). `playdemo` refuses
 the cut file on both (`Error: Corrupt demo file.`) and plays the repaired copy
 to its end (218 kills, same last kill). The game's own Load Demo window (a
 bare `viewdemo`, then the demo bar's Load) runs `viewdemo`: `GameUI.dll` holds

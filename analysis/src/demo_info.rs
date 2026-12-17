@@ -109,7 +109,8 @@ impl DemoDamage {
     }
 
     /// A demo whose every frame reads but whose directory is lost (#1983): cut
-    /// off right after a whole frame, which the game plays none of. The
+    /// off right after a whole frame: viewdemo plays it up to the cut, the
+    /// console's playdemo refuses it. The
     /// damage is where its frames end, `frames_end` bytes into the file (the
     /// file's end, or the directory's offset when the cut went through the
     /// directory), with nothing unread.

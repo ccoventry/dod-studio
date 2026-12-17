@@ -107,11 +107,34 @@ test('a demo cut off before its end: Repair first repairs it with the line sayin
   await expect(page.locator('#start-capture-btn')).toBeDisabled();
   expect(await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'validate_paths'))).toBe(false);
   await page.evaluate(() => window.__repairDone());
-  // The batch reads the queue again, so it plays the repaired copy.
+  // The batch reads the queue again, so it plays the repaired copy: the
+  // streak's own source_demo, not only its uid, and the checks after the
+  // repair (the WAD check) read the copy too.
   await page.waitForFunction(() => window.__mockInvocations.some((c) => c.cmd === 'start_capture_batch'));
-  const sent = await page.evaluate(() => JSON.stringify(window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args));
-  expect(sent).toContain('anzio_repaired.dem');
+  const { payload } = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'start_capture_batch').args);
+  expect(payload.streaks.map((s) => s.source_demo)).toEqual(['C:\\demos\\anzio_repaired.dem']);
+  expect(payload.streak_uids.join(' ')).toContain('anzio_repaired.dem');
+  const wads = await page.evaluate(() => window.__mockInvocations.find((c) => c.cmd === 'demo_missing_wads').args);
+  expect(wads.demoPaths).toEqual(['C:\\demos\\anzio_repaired.dem']);
   expect(await page.evaluate(() => window.__repairs)).toEqual(['C:\\demos\\anzio.dem']);
+});
+
+test('a demo cut off before its end: Repair first whose copy is not in the queue does not start the batch, and says why', async ({ page }) => {
+  await askAboutCutOff(page);
+  await page.evaluate(() => {
+    window.__dropCopy = true;
+    window.__mockInvokeHandlers.steam_state = () => 'ready';
+  });
+  await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
+  const line = "Not started: anzio.dem's repaired copy is not in the queue. Check the queue and start again.";
+  await expect(page.locator('#batch-status')).toHaveText(line);
+  // The checks ended (Start itself stays greyed: nothing is picked now).
+  await expect(page.locator('#capture-progress-container')).toBeHidden();
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).not.toContain('start_capture_batch');
+  expect(calls).not.toContain('validate_paths');
+  const logged = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
+  expect(logged).toContain(`[repair] before a capture batch: ${line}`);
 });
 
 // #1097: a batch the backend refuses once it plans the queue shows one plain

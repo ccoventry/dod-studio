@@ -456,6 +456,27 @@ fn a_demo_cut_off_well_into_a_frame_says_it_has_no_directory() {
     let original = crate::tests_fixture::fixture();
     let gap = find_first_hole(&damaged_fixture(original.len() / 2, 300_000)).expect("a hole");
     assert!(!gap.no_directory, "{gap:?}");
+    assert!(hole.cut_at_hole && !gap.cut_at_hole, "{hole:?} {gap:?}");
+}
+
+/// A file with a gap that was also cut off (a damaged recording copied by an
+/// interrupted copy) has no directory, but its first hole is the gap, not the
+/// cut: its repair cuts the gap out and brings back what follows it, so it is
+/// not told apart as only cut off (#1983).
+#[test]
+fn a_gap_in_a_file_that_also_lost_its_directory_is_not_the_cut() {
+    let original = crate::tests_fixture::fixture();
+    let damaged = damaged_fixture(original.len() / 3, 300_000);
+    let headless = &damaged[..frame_walk::frames_end(&damaged) - 5000];
+    assert!(lost_directory(headless));
+    let hole = find_first_hole(headless).expect("a hole");
+    assert!(hole.no_directory, "{hole:?}");
+    assert!(!hole.cut_at_hole, "{hole:?}");
+    for extra in [0, 20, 64, 300] {
+        let (cut, _) = cut_fixture(extra);
+        let hole = find_first_hole(&cut).expect("a hole");
+        assert!(hole.cut_at_hole, "+{extra}: {hole:?}");
+    }
 }
 
 /// An HLTV proxy stamps its first frames a little below zero. Cut off right

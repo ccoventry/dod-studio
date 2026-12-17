@@ -138,7 +138,16 @@ export const REPAIR_STRINGS = {
       const one = names.length === 1;
       return `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${names.join(', ')} ${one ? 'was' : 'were'} cut off before ${one ? 'its' : 'their'} end (plays up to the cut, playdemo refuses ${one ? 'it' : 'them'}); ${CUT_OFF_ANSWER[answer] || 'not started'}`;
     },
-    cutOffRepairsEndedLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} in ${elapsed}; ${preview ? 'launching' : 'starting'}`,
+    cutOffRepairsEndedLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} in ${elapsed}; going on with the checks`,
+    // Repair first left picked highlights out (cut_off_demos.js
+    // picksLostByRepair, #1983): `lost` is `[{ name, missing, count }]`,
+    // `missing` when the repaired copy is not in the queue, else `count`
+    // picked highlights whose work did not carry.
+    cutOffPicksLost: (lost) => `Not started: ${lost.map(({ name, missing, count }) => (missing
+      ? `${name}'s repaired copy is not in the queue`
+      : `${count} picked highlight${count === 1 ? '' : 's'} of ${name} did not carry to its repaired copy`)).join('; ')}. Check the queue and start again.`,
+    CUT_OFF_PREVIEW_LOST: "Not launched: the repaired copy is not in the queue (its scan did not finish). Check the queue and launch again.",
+    cutOffPicksLostLog: (preview, line) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${line}`,
     cutOffNotRepairedLog: (preview, names) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: not repaired, ${preview ? 'previewed' : 'captured'} as ${names.length === 1 ? 'it is' : 'they are'}, up to the cut: ${names.join(', ')}`,
     // The check itself failed (native's demos_without_directory): it never
     // blocks a launch, but the activity log says it did not run.

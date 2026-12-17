@@ -370,6 +370,11 @@ pub struct FirstHole {
     /// its end: `viewdemo` plays it up to the cut, and the console's
     /// `playdemo` refuses it until it is repaired (#1983).
     pub no_directory: bool,
+    /// This hole is where the file was cut off: it has no directory and its
+    /// frames read up to its end, the last one cut short at most. False for a
+    /// gap, even in a file that also lost its directory, whose repair cuts the
+    /// gap out and brings back what follows it (#1983).
+    pub cut_at_hole: bool,
 }
 
 /// The first hole in `bytes`, from the frame headers alone (no message is
@@ -377,7 +382,8 @@ pub struct FirstHole {
 /// frames walk to the end and the directory reads, which is when
 /// [`repair_demo`] finds nothing to repair. A file without its directory has
 /// one where its frames stop, however few bytes are left after them (#1983):
-/// the game plays none of it, and a repair makes it play. Damage inside a
+/// viewdemo plays it up to the cut, the console's playdemo refuses it, and a
+/// repair writes it a directory. Damage inside a
 /// frame whose header is intact is not a hole; the analyzer's tolerant parse
 /// (#811) still sees it.
 pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
@@ -391,6 +397,7 @@ pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
         byte_offset: run.cut as u64,
         bytes_unread: end.saturating_sub(run.cut) as u64,
         no_directory,
+        cut_at_hole: no_directory && frame_walk::cut_short_at(bytes, run.cut, end),
     })
 }
 

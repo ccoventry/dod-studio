@@ -278,7 +278,8 @@ mod damaged {
     }
 
     /// Cut partway through a frame, the file has lost its directory too, and
-    /// its damage says the game plays none of it, not just where it stops.
+    /// its damage says so (viewdemo plays it up to the cut, the console's
+    /// playdemo refuses it), not just where it stops.
     #[test]
     fn a_file_cut_partway_through_a_frame_says_it_was_cut_off() {
         let bytes = fixture();

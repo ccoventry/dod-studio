@@ -159,32 +159,51 @@ function jobButton(label, title, demo, run, hint) {
   btn.className = 'damaged-repair-btn';
   btn.textContent = label;
   btn.title = title;
-  btn.addEventListener('click', async (e) => {
+  btn.addEventListener('click', (e) => {
     e.stopPropagation(); // do not select the row
-    const key = pathKey(demo.path);
-    if (jobs.has(key)) return;
-    const job = { hints: new Set(), last: undefined };
-    jobs.set(key, job);
-    // The clicked hint is always in its own job, whatever the path's other
-    // hints are; the rest of the path's live hints join it.
-    for (const h of new Set([hint, ...liveHints(key)])) {
-      job.hints.add(h);
-      beginRunning(h);
-    }
-    const update = (p) => {
-      job.last = p;
-      job.hints.forEach((h) => showProgress(h, p));
-    };
+    // A second start is refused: the click does nothing while a job runs.
+    if (jobs.has(pathKey(demo.path))) return;
+    runRepairJob(demo, run, hint).catch(() => {});
+  });
+  return btn;
+}
+
+/**
+ * Runs `run(demo, update)` as the one job for the demo's path: every hint
+ * built for that path (and `hint`, when given) shows one bar and offers no
+ * button until it ends. Called while a job already runs for the path, it
+ * starts nothing and returns that job's promise, so Repair first (#1983) and
+ * a row's Repair never repair one file twice. Resolves to what `run`
+ * resolves to; rejects with what it threw, after logging it.
+ */
+export function runRepairJob(demo, run, hint = null) {
+  const key = pathKey(demo.path);
+  const running = jobs.get(key);
+  if (running) return running.promise;
+  const job = { hints: new Set(), last: undefined, promise: null };
+  jobs.set(key, job);
+  // The clicked hint is always in its own job, whatever the path's other
+  // hints are; the rest of the path's live hints join it.
+  for (const h of new Set([hint, ...liveHints(key)].filter(Boolean))) {
+    job.hints.add(h);
+    beginRunning(h);
+  }
+  const update = (p) => {
+    job.last = p;
+    job.hints.forEach((h) => showProgress(h, p));
+  };
+  job.promise = (async () => {
     try {
-      await run(demo, update);
+      return await run(demo, update);
     } catch (err) {
       // The repair reports its own failures; this is a scan or a carry that threw after it.
       logFrontendEvent(R.queueFailed(fileNameOf(demo.path), err));
+      throw err;
     } finally {
       jobs.delete(key);
       job.hints.forEach(endRunning);
       liveHints(key);
     }
-  });
-  return btn;
+  })();
+  return job.promise;
 }

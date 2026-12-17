@@ -148,6 +148,10 @@ pub struct RepairCheck {
     /// plays it up to the cut (#1983). Offered Repair then, which can still
     /// fail.
     pub no_directory: bool,
+    /// The first hole is that cut, not a gap ahead of it
+    /// ([`analysis::repair::FirstHole::cut_at_hole`]): the texts that say
+    /// where the file breaks name a cut only then (#1983).
+    pub cut_at_hole: bool,
 }
 
 /// [`RepairCheck`] of a demo's `bytes`: one read of the file answers all.
@@ -156,6 +160,7 @@ fn repair_check(bytes: &[u8]) -> RepairCheck {
         repairable: is_repairable(bytes),
         maps: maps_in(bytes),
         no_directory: analysis::repair::lost_directory(bytes),
+        cut_at_hole: analysis::repair::find_first_hole(bytes).is_some_and(|h| h.cut_at_hole),
     }
 }
 
@@ -447,6 +452,7 @@ mod tests {
                 byte_offset: 0,
                 bytes_unread: 0,
                 no_directory: false,
+                cut_at_hole: false,
             },
             repaired: None,
         };
@@ -515,6 +521,7 @@ mod tests {
                 repairable: false,
                 maps: first,
                 no_directory: false,
+                cut_at_hole: false,
             }
         );
     }
@@ -524,7 +531,20 @@ mod tests {
         let whole = fixture();
         let check = repair_check(&whole[..whole.len() / 3]);
         assert!(check.repairable && check.no_directory, "{check:?}");
+        assert!(check.cut_at_hole, "{check:?}");
         assert_eq!(check.maps, maps_in(&whole));
+    }
+
+    /// A gap in a file that also lost its directory: no directory, but the
+    /// first hole is the gap, so the texts name a gap there, not a cut (#1983).
+    #[test]
+    fn a_gap_in_a_file_cut_off_later_is_not_said_to_be_the_cut() {
+        let mut bytes = fixture();
+        let at = bytes.len() / 3;
+        bytes[at..at + 300_000].fill(0xEE);
+        let check = repair_check(&bytes[..bytes.len() * 2 / 3]);
+        assert!(check.repairable && check.no_directory, "{check:?}");
+        assert!(!check.cut_at_hole, "{check:?}");
     }
 
     #[test]

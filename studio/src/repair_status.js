@@ -9,6 +9,7 @@
 // at the damage too); only its reason follows the answer. A file cut off
 // before its end has lost its directory and is offered Repair whatever is
 // left over after its last whole frame; the answer says so (`no_directory`,
+// and `cut_at_hole` when that cut is its first hole, not a gap ahead of it,
 // #1983), since the console's playdemo refuses such a file until it is
 // repaired, though viewdemo plays it up to the cut. Offered is not
 // promised: the repair can still fail (#2008, #2059), so no text says it
@@ -104,7 +105,7 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
       return {
         repairable: answer.repairable,
         maps: Array.isArray(answer.maps) ? answer.maps : [],
-        cutOff: answer.no_directory === true,
+        cutOff: answer.cut_at_hole === true,
       };
     },
   });

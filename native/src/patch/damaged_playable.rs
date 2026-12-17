@@ -111,7 +111,7 @@ mod tests {
     /// Cut off at half (#1983): the line the batch logs says it plays up to
     /// the cut, not that it plays as it is.
     #[test]
-    fn a_cut_off_demo_is_not_said_to_play() {
+    fn a_cut_off_demos_line_says_it_plays_up_to_the_cut_not_as_it_is() {
         let whole = crate::test_support::ci_fixture();
         let cut = &whole[..whole.len() / 2];
         let line = passed_line(

@@ -8,7 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
-import { confirmCutOffDemos } from './cut_off_demos.js';
+import { confirmCutOffDemos, picksLostByRepair } from './cut_off_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial } from './batch_serial.js';
 import { showToast } from './toast.js';
@@ -1282,19 +1282,30 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // A map a session crashed on before, for a reason the demo file can't
       // show (#207): ask before patching.
       precheck.step('maps');
-      const pickedPaths = (state.currentScannedDemos || [])
-        .filter((d) => (d.streaks || []).some((s) => s.selected === true))
-        .map((d) => d.path);
+      const pickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some((st) => st.selected === true));
+      const picked = pickedOf(state);
+      let pickedPaths = picked.map((d) => d.path);
       if (!(await confirmCrashMaps(pickedPaths))) return;
       // A demo over the game's entity limit needs no ask: the batch plays
       // a trimmed copy of it (#207, trimmed_demos.rs). One with no camera
       // data captures a frozen view (#920).
-      const picked = (state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true));
       if (!(await confirmNoCameraData(picked))) return;
-      // Cut off before its end: plays up to the cut; Repair first swaps the repaired copies into the queue, which is read again (#1983).
+      // Cut off before its end: plays up to the cut; Repair first swaps the
+      // repaired copies into the queue, which is read again, and a batch
+      // that would leave picked highlights out is not started (#1983).
       const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair: (done, total) => precheck.step('repair', done, total) });
       if (!cut.go) return;
-      if (cut.repaired.size > 0 && getState) state = getState();
+      if (cut.tried && getState) {
+        state = getState();
+        pickedPaths = pickedOf(state).map((d) => d.path);
+        const lost = picksLostByRepair(picked, state.currentScannedDemos, cut.repaired);
+        if (lost.length > 0) {
+          const line = STRINGS.REPAIR.cutOffPicksLost(lost);
+          logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(false, line));
+          stopWith(line);
+          return;
+        }
+      }
 
       precheck.step('paths');
       const activePayload = buildCapturePayload(state);

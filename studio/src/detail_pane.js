@@ -11,7 +11,7 @@ import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { previewIsStarting, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
-import { confirmCutOffDemos } from './cut_off_demos.js';
+import { confirmCutOffDemos, demoToPreview } from './cut_off_demos.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
@@ -285,7 +285,13 @@ window.addEventListener("DOMContentLoaded", () => {
       const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
       updatePreviewButtonStates();
       if (!cut.go) return;
-      if (cut.repaired.get(previewDemo.path)) lastPreviewDemo = previewDemo = cut.repaired.get(previewDemo.path);
+      const toPreview = demoToPreview(previewDemo, cut);
+      if (!toPreview) {
+        logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(true, STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST));
+        showToast(STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST, 'error');
+        return;
+      }
+      lastPreviewDemo = previewDemo = toPreview;
       const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;

@@ -13,17 +13,62 @@
 
 import { demosWithoutDirectory, logFrontendEvent } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
+import { runRepairJob } from './queue_repair_hint.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { durationTextMs } from './time_format.js';
 import { STRINGS } from './strings.js';
 
-// queue_repair.js's repairQueuedDemo, set by main.js: `(demo) => repaired
-// demo entry | false`. Without it, Repair first is not offered.
+// What Repair first runs on a queue entry: `(demo) => repaired demo entry |
+// true (its copy not added) | false (not repaired)`. Without it, Repair first
+// is not offered.
 let repairQueued = null;
 
-/** Sets what Repair first runs on a queue entry (#1983). */
+/** Sets what Repair first runs on a queue entry (#1983): the queue row's
+ *  `repair(demo, update)` (queue_repair.js's repairQueuedDemo), run as that
+ *  path's one repair job (queue_repair_hint.js), so the row's and Highlight
+ *  Details' bars show it and their Repair cannot start a second one; a job
+ *  already running for the path is waited on, not started again. */
 export function setCutOffRepair(repair) {
-  repairQueued = repair;
+  repairQueued = repair ? (demo) => runRepairJob(demo, repair) : null;
+}
+
+/** How many of `demo`'s highlights are picked. */
+const pickedCount = (demo) => (demo?.streaks || []).filter((s) => s.selected === true).length;
+
+/**
+ * What Repair first left out of a batch (#1983): for each demo of `before`
+ * (the picked demos before it) with picked highlights, the demo now in
+ * `after` (the queue read again) under its own path or, when `repaired` maps
+ * it to a copy, the copy's. `[{ name, missing, count }]`: `missing` when
+ * neither is in the queue (a copy whose scan failed or was cancelled, a
+ * repair whose scan or carry threw), else `count` picked highlights fewer
+ * than before (work that did not carry). Empty when nothing was lost. Pure.
+ */
+export function picksLostByRepair(before, after, repaired) {
+  const lost = [];
+  for (const demo of before || []) {
+    const had = pickedCount(demo);
+    if (had === 0) continue;
+    const copy = repaired?.get(demo.path);
+    const now = (after || []).find((d) => samePath(d.path, demo.path))
+      || (copy && (after || []).find((d) => samePath(d.path, copy.path)));
+    const name = fileNameOf(demo.path);
+    if (!now) lost.push({ name, missing: true, count: had });
+    else if (pickedCount(now) < had) lost.push({ name, missing: false, count: had - pickedCount(now) });
+  }
+  return lost;
+}
+
+/**
+ * The demo a Launch Preview plays after the cut-off ask (#1983): the
+ * repaired copy's queue entry when Repair first made one, `demo` itself when
+ * it was not repaired, and null when it was repaired but its copy is not in
+ * the queue (its scan failed or was cancelled), when nothing should launch.
+ * Pure.
+ */
+export function demoToPreview(demo, cut) {
+  if (!cut?.repaired?.has(demo.path)) return demo;
+  return cut.repaired.get(demo.path) || null;
 }
 
 /** The paths of `paths` cut off before their end, each once; an empty list
@@ -45,8 +90,10 @@ async function cutOff(paths, find, log, kind) {
 /** Repairs the queue entries of `found` one at a time (each shows its own
  *  bar in the queue and logs its own lines), calling `onRepair(done,
  *  total)` before each. Resolves to a Map from each repaired path to the
- *  queue entry of its repaired copy (null when the scan did not add it);
- *  the ones not repaired are logged and played as they are. */
+ *  queue entry of its repaired copy (null when the scan did not add it, or
+ *  threw: a repair throws only after it wrote the copy and took the
+ *  original's row out); the ones not repaired are logged and played as they
+ *  are. */
 async function repairEach(found, demos, { preview, repair, log, onRepair, now }) {
   const R = STRINGS.REPAIR;
   const started = now();
@@ -55,9 +102,10 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
   for (const [i, path] of found.entries()) {
     onRepair(i, found.length);
     const demo = (demos || []).find((d) => samePath(d.path, path));
-    const copy = demo ? await repair(demo).catch(() => false) : false;
-    if (copy) repaired.set(path, typeof copy === 'object' ? copy : null);
-    else notRepaired.push(fileNameOf(path));
+    // A throw was logged by the repair job (runRepairJob).
+    const copy = demo ? await repair(demo).catch(() => null) : false;
+    if (copy === false) notRepaired.push(fileNameOf(path));
+    else repaired.set(path, typeof copy === 'object' ? copy : null);
   }
   if (notRepaired.length > 0) log(R.cutOffNotRepairedLog(preview, notRepaired));
   log(R.cutOffRepairsEndedLog(preview, repaired.size, found.length, durationTextMs(now() - started)));
@@ -69,9 +117,11 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
  * `paths`: when any was cut off before its end, offers Repair first or Start
  * anyway. `demos`: the queue entries of `paths`, which Repair first repairs.
  * `onRepair(done, total)`: the caller's progress line while it repairs.
- * Resolves `{ go, repaired }`: `go` false on Cancel; `repaired` maps each
- * path repaired to the queue entry of its repaired copy, which the queue
- * holds in its place now. Every answer is logged.
+ * Resolves `{ go, repaired, tried }`: `go` false on Cancel; `repaired` maps
+ * each path repaired to the queue entry of its repaired copy, which the
+ * queue holds in its place now (null when the copy is not in it); `tried`
+ * true when Repair first ran, so the queue may have changed. Every answer
+ * is logged.
  */
 export async function confirmCutOffDemos(paths, { preview = false, demos, onRepair = () => {}, find = demosWithoutDirectory, confirm = themedConfirm, log = logFrontendEvent, repair = repairQueued, now = () => Date.now() } = {}) {
   const none = { go: true, repaired: new Map() };
@@ -91,5 +141,5 @@ export async function confirmCutOffDemos(paths, { preview = false, demos, onRepa
   log(R.cutOffAskedLog(preview, names, answer));
   if (answer === 'anyway') return none;
   if (answer !== 'repair') return { go: false, repaired: new Map() };
-  return { go: true, repaired: await repairEach(found, demos, { preview, repair, log, onRepair, now }) };
+  return { go: true, tried: true, repaired: await repairEach(found, demos, { preview, repair, log, onRepair, now }) };
 }
