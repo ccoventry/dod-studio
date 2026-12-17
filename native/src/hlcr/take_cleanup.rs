@@ -12,7 +12,9 @@
 //! that finished (#438's history in `dodstudio_take.json`), and that render's
 //! file must still be on disk. A failed, cancelled, interrupted or
 //! never-rendered take, or one whose clip file has since gone, is never
-//! touched: the take would be the only copy left.
+//! touched: the take would be the only copy left. Nor is an OBS take that is
+//! not the whole clip (a late start or a failed stop, `obs::take_state`,
+//! #2110), however its render went: only the user deletes that one.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
+use crate::obs::take_state::{PartialTake, partial_take};
 
 /// The "After a clip is finished" setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +154,34 @@ pub fn streams_on_disk(take_folder: &Path) -> Vec<String> {
         .filter(|clip| folder_key(&clip.take_folder) == key)
         .map(|clip| attempt_stream(&clip))
         .collect()
+}
+
+/// Why "After a clip is finished" keeps a take all of whose jobs finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeptAfterFinish {
+    /// An OBS take that is not the whole clip (#2110): rendered by hand it is
+    /// still the only copy of what was recorded, so only the user deletes it.
+    Partial(PartialTake),
+    /// Its render history doesn't show every stream finished with its clip
+    /// file still there.
+    Unfinished,
+}
+
+/// Whether the take at `take_folder`, whose jobs all finished, stays rather
+/// than going after its clip finished, and why. Reads the take's OBS state,
+/// its render history and its streams from the disk.
+pub fn kept_after_finish(
+    take_folder: &Path,
+    output_exists: impl Fn(&str) -> bool,
+) -> Option<KeptAfterFinish> {
+    if let Some(partial) = partial_take(take_folder) {
+        return Some(KeptAfterFinish::Partial(partial));
+    }
+    let history = take_meta::read_history(take_folder);
+    let streams = streams_on_disk(take_folder);
+    finished_at(&history, &streams, output_exists)
+        .is_none()
+        .then_some(KeptAfterFinish::Unfinished)
 }
 
 /// A take folder's path as a comparable key: the scanner and the Render tab
@@ -391,7 +422,13 @@ fn scan_takes(
     scan_folder_background(capture_dirs.to_vec(), clip_tx, status_tx);
 
     let mut streams_by_take: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // A partial OBS take (#2110) is never deleted to make room: only the
+    // user deletes it.
+    let mut partial: HashSet<String> = HashSet::new();
     for clip in clip_rx.try_iter() {
+        if clip.partial.is_some() {
+            partial.insert(clip.take_folder.clone());
+        }
         streams_by_take
             .entry(clip.take_folder.clone())
             .or_default()
@@ -402,7 +439,7 @@ fn scan_takes(
     let mut moved: Vec<PathBuf> = Vec::new();
     let is_file = |p: &str| Path::new(p).is_file();
     for (folder, streams) in streams_by_take {
-        if busy.contains(&folder_key(&folder)) {
+        if busy.contains(&folder_key(&folder)) || partial.contains(&folder) {
             continue;
         }
         let history = take_meta::read_history(Path::new(&folder));

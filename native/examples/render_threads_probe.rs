@@ -134,6 +134,7 @@ fn clip_for(take: &Path, name: &str, frames: usize) -> ClipData {
         date: "-".to_string(),
         video_file: None,
         alpha_folder: None,
+        partial: None,
     }
 }
 

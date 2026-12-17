@@ -338,6 +338,61 @@ fn only_finished_idle_takes_are_found_oldest_first() {
     assert_eq!(found[0].take_folder, newer);
 }
 
+/// A partial OBS take (#2110) rendered by hand is finished by its history,
+/// and still never goes by itself: not after its clip finished, not to make
+/// room. A whole take beside it does.
+#[test]
+fn a_partial_obs_take_is_kept_however_its_render_went() {
+    use crate::obs::take_state::{self, ObsTakeState, PartialTake};
+    let capture = Scratch::new("take_cleanup_partial");
+    let a = rendered(&capture, "a.mov");
+    let b = rendered(&capture, "b.mov");
+    let c = rendered(&capture, "c.mov");
+    let finished = |out: &str| vec![attempt("all", 100, RenderOutcome::Finished, out)];
+    let salvaged = take_with_history(&capture, "chain_01_b0", finished(&a));
+    let late = take_with_history(&capture, "chain_01_b1", finished(&b));
+    let whole = take_with_history(&capture, "chain_01_b2", finished(&c));
+    let unrendered = take_with_history(&capture, "chain_01_b3", Vec::new());
+    take_state::save(
+        salvaged.parent().unwrap(),
+        ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        },
+    );
+    take_state::save(
+        late.parent().unwrap(),
+        ObsTakeState {
+            started_late_ms: Some(605),
+            ..ObsTakeState::default()
+        },
+    );
+    let is_file = |p: &str| Path::new(p).is_file();
+
+    assert_eq!(
+        kept_after_finish(&salvaged, is_file),
+        Some(KeptAfterFinish::Partial(PartialTake::Salvaged))
+    );
+    assert_eq!(
+        kept_after_finish(&late, is_file),
+        Some(KeptAfterFinish::Partial(PartialTake::StartedLate {
+            ms: 605
+        }))
+    );
+    assert_eq!(kept_after_finish(&whole, is_file), None);
+    assert_eq!(
+        kept_after_finish(&unrendered, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+
+    let dirs = vec![capture.path().to_path_buf()];
+    let found: Vec<_> = finished_takes(&dirs, &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect();
+    assert_eq!(found, vec![whole]);
+}
+
 /// A HUD pair's take holds both halves on disk, so both must be finished
 /// even when the Render tab only listed the main row.
 #[test]

@@ -76,6 +76,57 @@ pub fn is_salvaged(block_folder: &Path) -> bool {
     read(block_folder).is_some_and(|s| s.salvaged)
 }
 
+/// Why an OBS take is not the whole clip, for the Render tab's list and take
+/// cleanup (#2110), which find the take by its folder rather than through the
+/// batch that recorded it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum PartialTake {
+    /// OBS started recording `ms` after the clip's first frame (#1109): the
+    /// opening is missing.
+    StartedLate { ms: u64 },
+    /// OBS's stop failed at the clip's end (#2066): may be cut off.
+    Salvaged,
+    /// Studio never saw this recording stop (it closed mid-clip or while the
+    /// stop was answered): not the clip as planned.
+    NotStopped,
+}
+
+impl ObsTakeState {
+    /// Why this take is partial, or `None` for a whole one. One reason per
+    /// take, in the order the batch names them: a late start before a failed
+    /// stop (#2066's order), and a stop Studio never saw last.
+    pub fn partial(&self) -> Option<PartialTake> {
+        if let Some(ms) = self.started_late_ms {
+            Some(PartialTake::StartedLate { ms })
+        } else if self.salvaged {
+            Some(PartialTake::Salvaged)
+        } else if self.recording {
+            Some(PartialTake::NotStopped)
+        } else {
+            None
+        }
+    }
+}
+
+/// Why the take in `take_folder` is partial, read from the state file beside
+/// it. The scan hands out an OBS take as `<block>/take0000` while the session
+/// writes the file into `<block>`, so a folder named like HLAE's numbered
+/// `take*` level is looked up in its block too. `None` for a whole take, a
+/// take of another capture mode (no file), or a file that can't be read.
+pub fn partial_take(take_folder: &Path) -> Option<PartialTake> {
+    if let Some(state) = read(take_folder) {
+        return state.partial();
+    }
+    let numbered = take_folder
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("take"));
+    if !numbered {
+        return None;
+    }
+    read(take_folder.parent()?)?.partial()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +186,73 @@ mod tests {
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
         // A file from before #2066 has no `salvaged`: not salvaged.
         assert!(!is_salvaged(block.path()));
+    }
+
+    #[test]
+    fn a_take_is_partial_for_one_reason_late_start_first() {
+        let state = |recording, late: Option<u64>, salvaged| ObsTakeState {
+            recording,
+            started_late_ms: late,
+            salvaged,
+        };
+        assert_eq!(state(false, None, false).partial(), None);
+        assert_eq!(
+            state(false, Some(605), true).partial(),
+            Some(PartialTake::StartedLate { ms: 605 })
+        );
+        assert_eq!(
+            state(false, None, true).partial(),
+            Some(PartialTake::Salvaged)
+        );
+        assert_eq!(
+            state(true, None, false).partial(),
+            Some(PartialTake::NotStopped)
+        );
+        assert_eq!(
+            state(true, Some(40), false).partial(),
+            Some(PartialTake::StartedLate { ms: 40 })
+        );
+    }
+
+    #[test]
+    fn the_scans_take_folder_finds_the_state_in_its_block() {
+        let block = Scratch::new("obs_take_state_partial");
+        let take = block.path().join("take0000");
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        // A whole take leaves no file.
+        assert_eq!(partial_take(&take), None);
+        assert_eq!(partial_take(block.path()), None);
+
+        save(
+            block.path(),
+            ObsTakeState {
+                salvaged: true,
+                ..ObsTakeState::default()
+            },
+        );
+        assert_eq!(partial_take(&take), Some(PartialTake::Salvaged));
+        assert_eq!(partial_take(block.path()), Some(PartialTake::Salvaged));
+        // A folder that isn't HLAE's numbered level doesn't borrow its
+        // parent's state: the stream folder, or another block's take.
+        assert_eq!(partial_take(&take.join("all")), None);
+        let other = block.path().join("not_a_take");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(partial_take(&other), None);
+    }
+
+    #[test]
+    fn the_reason_reaches_the_frontend_tagged() {
+        assert_eq!(
+            serde_json::to_value(PartialTake::StartedLate { ms: 605 }).unwrap(),
+            serde_json::json!({ "why": "started_late", "ms": 605 })
+        );
+        assert_eq!(
+            serde_json::to_value(PartialTake::Salvaged).unwrap(),
+            serde_json::json!({ "why": "salvaged" })
+        );
+        assert_eq!(
+            serde_json::to_value(PartialTake::NotStopped).unwrap(),
+            serde_json::json!({ "why": "not_stopped" })
+        );
     }
 }

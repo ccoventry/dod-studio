@@ -31,6 +31,7 @@ fn job_with(runners: &SegmentRunners) -> RenderJob {
         date: "-".to_string(),
         video_file: None,
         alpha_folder: None,
+        partial: None,
     };
     RenderJob::new(
         "7".to_string(),
