@@ -8,7 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
-import { cancelCutOffRepairs, confirmCutOffDemos, picksLostByRepair } from './cut_off_demos.js';
+import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial } from './batch_serial.js';
 import { showToast } from './toast.js';
@@ -1293,11 +1293,11 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // Cut off before its end: plays up to the cut; Repair first swaps the
       // repaired copies into the queue, which is read again, and a batch
       // that would leave picked highlights out is not started (#1983).
-      // Cancel Batch stops it while it repairs (cancelCutOffRepairs).
+      // Cancel Batch stops it while it repairs (cancelCutOffRepairs); a row's Repair & Split it waited on stops it too.
       const onRepair = (done, total) => { precheck.step('repair', done, total); if (cancelBtn) cancelBtn.disabled = false; };
       const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair });
       if (cancelBtn) cancelBtn.disabled = true;
-      if (cut.cancelled) return precheck.stop(STRINGS.REPAIR.cutOffRepairsCancelled(cut.repaired.size));
+      if (cut.cancelled || cut.split?.length) return precheck.stop(cutOffStopLine(cut, false));
       if (!cut.go) return;
       if (cut.tried && getState) {
         state = getState();

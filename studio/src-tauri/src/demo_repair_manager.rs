@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use analysis::repair::{Hole, RepairHooks, RepairProgress, RepairReport};
 use hl_demo_auditor::repair::{
-    DamagedDemo, FileRepair, find_damaged_demos, is_repairable, lost_directory_in, repair_file,
+    DamagedDemo, FileRepair, find_damaged_demos, lost_directory_in, repair_file,
 };
 use native::utils::duration_text::duration_text;
 use tauri::{AppHandle, Emitter};
@@ -154,13 +154,17 @@ pub struct RepairCheck {
     pub cut_at_hole: bool,
 }
 
-/// [`RepairCheck`] of a demo's `bytes`: one read of the file answers all.
+/// [`RepairCheck`] of a demo's `bytes`: one read of the file answers all,
+/// and one walk of its frames finds the hole both answers need
+/// (`is_repairable` is `find_first_hole(..).is_some()`): a large demo cut
+/// near its end is walked once, not twice.
 fn repair_check(bytes: &[u8]) -> RepairCheck {
+    let hole = analysis::repair::find_first_hole(bytes);
     RepairCheck {
-        repairable: is_repairable(bytes),
+        repairable: hole.is_some(),
         maps: maps_in(bytes),
         no_directory: analysis::repair::lost_directory(bytes),
-        cut_at_hole: analysis::repair::find_first_hole(bytes).is_some_and(|h| h.cut_at_hole),
+        cut_at_hole: hole.is_some_and(|h| h.cut_at_hole),
     }
 }
 
@@ -529,8 +533,13 @@ mod tests {
     #[test]
     fn a_demo_cut_off_before_its_end_is_repairable_and_says_why() {
         let whole = fixture();
-        let check = repair_check(&whole[..whole.len() / 3]);
+        let cut = &whole[..whole.len() / 3];
+        let check = repair_check(cut);
         assert!(check.repairable && check.no_directory, "{check:?}");
+        assert_eq!(
+            check.repairable,
+            hl_demo_auditor::repair::is_repairable(cut)
+        );
         assert!(check.cut_at_hole, "{check:?}");
         assert_eq!(check.maps, maps_in(&whole));
     }
@@ -542,8 +551,13 @@ mod tests {
         let mut bytes = fixture();
         let at = bytes.len() / 3;
         bytes[at..at + 300_000].fill(0xEE);
-        let check = repair_check(&bytes[..bytes.len() * 2 / 3]);
+        let cut = &bytes[..bytes.len() * 2 / 3];
+        let check = repair_check(cut);
         assert!(check.repairable && check.no_directory, "{check:?}");
+        assert_eq!(
+            check.repairable,
+            hl_demo_auditor::repair::is_repairable(cut)
+        );
         assert!(!check.cut_at_hole, "{check:?}");
     }
 

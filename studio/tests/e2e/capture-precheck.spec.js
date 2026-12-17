@@ -155,6 +155,25 @@ test('a demo cut off before its end: Repair first whose copy is not in the queue
   expect(logged).toContain(`[repair] before a capture batch: ${line}`);
 });
 
+test('a demo cut off before its end: Repair first waiting on the row\'s Repair & Split stops the batch with a line saying it was split', async ({ page }) => {
+  await askAboutCutOff(page);
+  // The row's Repair & Split runs (held) while the ask is up.
+  await page.evaluate(() => import('/src/queue_repair_hint.js').then((m) => {
+    m.runRepairJob({ path: 'C:\\demos\\anzio.dem' }, () => new Promise((resolve) => { window.__splitDone = resolve; }), null, 'repairSplit');
+  }));
+  await page.locator('#themed-confirm-choices button', { hasText: 'Repair first' }).click();
+  await expect(page.locator('#batch-status')).toHaveText('Repairing the demos cut off before their end (1 of 1)…');
+  await page.evaluate(() => window.__splitDone(true));
+  const line = 'Not started: anzio.dem was repaired and split while this waited. Check the queue and start again.';
+  await expect(page.locator('#batch-status')).toHaveText(line);
+  const calls = await page.evaluate(() => window.__mockInvocations.map((c) => c.cmd));
+  expect(calls).not.toContain('start_capture_batch');
+  expect(calls).not.toContain('validate_paths');
+  expect(await page.evaluate(() => window.__repairs)).toEqual([]);
+  const logged = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
+  expect(logged).toContain(`[repair] before a capture batch: ${line}`);
+});
+
 // #1097: a batch the backend refuses once it plans the queue shows one plain
 // error toast, with no "queued" toast before it.
 const emit = (page, payload) => page.evaluate((p) => window.__mockEmit('capture_status', p), payload);

@@ -668,10 +668,10 @@ saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 | `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
 | `src/anim_fix/recorded_resets.rs` | `ds_spec_skip_recorded_gun_resets` | With `ds_spec_match_pov` driving the view, the gun resets a spectator's recording holds are dropped (#1768). Read only then, so match POV switches it; `0` is for a diagnosis. | none |
 
-### Always-on crash guards
+### Always-on crash and load guards
 
 Each is on by default, because it only acts where the game would otherwise
-crash. Set the variable to `0` to turn it off.
+crash or load nothing. Set the variable to `0` to turn it off.
 
 | Module | Stops | Off switch |
 | --- | --- | --- |
@@ -679,7 +679,7 @@ crash. Set the variable to `0` to turn it off.
 | `src/hull_trace_guard.rs` | `hw.dll+0x6c839` stack-overflow crash from a previous map's collision data after `playdemo` (#384). Both engine builds. | `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` |
 | `src/hltv_print_fix.rs` | `ucrtbase.dll` crash reading a small address at a `viewdemo` load with `developer` on (25th Anniversary): the engine prints a demo's `TextMsg` text as a format string, so a `%s` in it reads the stack (#1851). Every engine build patched, 7561 included (`tools/verify_hltv_print_offsets.py`). With `developer` on, such text prints as recorded; the pre-Anniversary build used to print stack data in its place (#1927). `crash_report.py` names the crash. | `GOLDSRC_HOOKS_HLTV_PRINT_FIX=0` |
 | `src/demoplayer_dict_cache.rs` | `DemoPlayer.dll+0x48e0` crash on a second `viewdemo` of an HLTV demo in one session (25th Anniversary): the demo player's event dictionary grows and keeps a lookup cache that points into the freed array (part of #1392). Both builds patched (`tools/verify_demoplayer_dict_cache_offsets.py`). `ds_debug_status` shows how often it cleared the cache. | `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` |
-| `src/demo_directory_reset.rs` | A demo cut off before its end loading nothing (`ReadDemoPacket: message length > MAX_POSSIBLE_MSG`) when `viewdemo` plays it after another demo in the session: `Core.dll` reads the missing directory's entry count into a field that still holds the last demo's, so it starts at an offset that isn't a frame (#1983). Both builds patched (`tools/verify_demo_directory_reset_offsets.py`). | `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` |
+| `src/demo_directory_reset.rs` | A demo cut off before its end loading nothing (`ReadDemoPacket: message length > MAX_POSSIBLE_MSG`) when `viewdemo` plays it after another demo in the session: `Core.dll` reads the missing directory's entry count into a field that still holds the last demo's, so it starts at an offset that isn't a frame (#1983). Not a crash: the game loads nothing. Every engine build patched, 7561 included: its `Core.dll` matches the pre-Anniversary signature (`tools/verify_demo_directory_reset_offsets.py`). | `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` |
 | `src/map_file_leak.rs` | `Fatal Error: COM_LoadFile: not enough space for maps/<map>.bsp`, or a silent exit, after about 30 map loads on the pre-Anniversary build: DoD's client leaks a copy of every map's `.bsp` (#1232). `ds_debug_status` shows how many it freed. | `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` |
 | `src/pmove_guard.rs` | `hw.dll+0x3a77c` crash when the session's first demo sends `InitHUD` before the engine's `pmove` pointer is set (#546). | `GOLDSRC_HOOKS_PMOVE_GUARD=0` |
 

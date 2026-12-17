@@ -53,8 +53,13 @@
 //!
 //! `Core.dll` loads at the first `viewdemo`, whose reader is new; [`poll`]
 //! looks it up each frame, as `fast_load` does, so the patch is in long before
-//! a second load. `tools/verify_demo_directory_reset_offsets.py` checks both
-//! builds.
+//! a second load. Two loads in one command buffer (`viewdemo a; viewdemo b` on
+//! one line, an alias, a cfg) both run before that first `poll`, so `b` still
+//! reads with `a`'s count when `a` had a directory; Studio never loads that way
+//! (each load is a frame apart or more), and `fast_load` has the same window.
+//! Every engine build is patched, 7561 included (its `Core.dll` matches the
+//! pre-Anniversary signature, at `+0x752c`):
+//! `tools/verify_demo_directory_reset_offsets.py` checks all three.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

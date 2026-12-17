@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ demosWithoutDirectory: vi.fn(), logFrontendEvent: vi.fn(), demoRepairable: vi.fn(), demoSplitStatus: vi.fn(), cancelDemoRepair: vi.fn() }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 
-const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview, cancelCutOffRepairs } = await import('./cut_off_demos.js');
+const { confirmCutOffDemos, setCutOffRepair, picksLostByRepair, demoToPreview, cancelCutOffRepairs, copiesInQueue, cutOffStopLine } = await import('./cut_off_demos.js');
 const { runRepairJob } = await import('./queue_repair_hint.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
@@ -152,6 +152,89 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(R.cutOffRepairsCancelled(2)).toBe('Not started: Repair first was cancelled. The 2 demos it repaired before that are in the queue in place of the originals.');
   });
 
+  it('stops, saying so, when the row job it waited on was a Repair & Split: the demo is its pieces now', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const rowJob = runRepairJob({ path: CUT }, async () => { await gate; return true; }, null, 'repairSplit');
+    const repair = vi.fn();
+    const confirm = vi.fn().mockResolvedValue('repair');
+    const log = vi.fn();
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log, repair, onRepair: () => release() });
+    await rowJob;
+    expect(repair).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ go: false, tried: true, cancelled: false, split: ['cut_match.dem'] });
+    expect(out.repaired.size).toBe(0);
+    expect(R.cutOffSplitWhileWaiting(['cut_match.dem'], false)).toBe('Not started: cut_match.dem was repaired and split while this waited. Check the queue and start again.');
+    expect(log).toHaveBeenCalledWith(`[repair] before a capture batch: ${R.cutOffSplitWhileWaiting(['cut_match.dem'], false)}`);
+    expect(R.cutOffSplitWhileWaiting(['a.dem', 'b.dem'], true)).toBe('Not launched: a.dem, b.dem were repaired and split while this waited. Check the queue and launch again.');
+  });
+
+  it('Cancel while Repair first waits on a repair the row started only stops the wait: that repair goes on', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const copy = { path: 'C:/demos/cut_match_repaired.dem' };
+    const rowJob = runRepairJob({ path: CUT }, async () => { await gate; return copy; });
+    const repair = vi.fn();
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const { result, log, onRepair } = run([CUT, CUT2], { found: [CUT, CUT2], answer: 'repair', repair });
+    await vi.waitFor(() => expect(onRepair).toHaveBeenCalledTimes(1));
+    expect(cancelCutOffRepairs(cancel)).toBe(true);
+    const out = await result;
+    expect(cancel).not.toHaveBeenCalled();
+    expect(repair).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ go: false, cancelled: true });
+    expect(log).toHaveBeenCalledWith("[repair] before a capture batch: stopped waiting on cut_match.dem's repair, started from its row, which goes on");
+    release();
+    expect(await rowJob).toBe(copy);
+  });
+
+  it('two Repair firsts at once: the first ending leaves the second cancellable; a preview\'s is not the batch\'s to cancel', async () => {
+    const gates = {};
+    const repair = vi.fn((demo) => new Promise((r) => { gates[demo.path] = r; }));
+    const first = run([CUT], { found: [CUT], answer: 'repair', repair });
+    const second = run([CUT2], { found: [CUT2], answer: 'repair', repair });
+    const preview = run([WHOLE], { found: [WHOLE], answer: 'repair', repair, preview: true });
+    await vi.waitFor(() => expect(repair).toHaveBeenCalledTimes(3));
+    gates[CUT](false);
+    expect((await first.result).go).toBe(true);
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    expect(cancelCutOffRepairs(cancel)).toBe(true);
+    expect(cancel.mock.calls).toEqual([[CUT2]]);
+    gates[CUT2](false);
+    expect((await second.result).cancelled).toBe(true);
+    expect(cancelCutOffRepairs(cancel)).toBe(false);
+    gates[WHOLE](false);
+    expect((await preview.result).go).toBe(true);
+  });
+
+  it('counts only the copies the queue holds after a cancel', async () => {
+    expect(copiesInQueue(new Map([[CUT, { path: 'x' }], [CUT2, null]]))).toBe(1);
+    expect(copiesInQueue(undefined)).toBe(0);
+    // The footer's line counts the copies in the queue, not every repair.
+    expect(cutOffStopLine({ cancelled: true, repaired: new Map([[CUT, null]]) }, false)).toBe('Not started: Repair first was cancelled.');
+    expect(cutOffStopLine({ go: false, split: ['a.dem'], repaired: new Map() }, true)).toBe(R.cutOffSplitWhileWaiting(['a.dem'], true));
+    expect(cutOffStopLine({ go: true, split: [], repaired: new Map() }, false)).toBe(null);
+    expect(R.cutOffRepairsCancelledLog(false, 2, 1, 3, '4 s')).toBe('[repair] before a capture batch: Repair first cancelled after 4 s, 2 of 3 cut-off demos repaired (1 in the queue); not started');
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const repair = vi.fn().mockResolvedValueOnce(true).mockImplementationOnce(async () => { await gate; return false; });
+    const { result, log } = run([CUT, CUT2, WHOLE], { found: [CUT, CUT2, WHOLE], answer: 'repair', repair });
+    await vi.waitFor(() => expect(repair).toHaveBeenCalledTimes(2));
+    cancelCutOffRepairs(vi.fn().mockResolvedValue(undefined));
+    release();
+    const out = await result;
+    expect(copiesInQueue(out.repaired)).toBe(0);
+    expect(log.mock.calls.some(([l]) => l.includes('1 of 3 cut-off demos repaired (0 in the queue)'))).toBe(true);
+  });
+
+  it('says the stock game plays a cut-off demo only as the first after the game starts, and Studio at any time', () => {
+    for (const text of [R.CUT_OFF_TITLE, R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off')]) {
+      expect(text).toContain('Studio plays it up to');
+      expect(text).toContain('at any time');
+      expect(text).toContain("Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing)");
+    }
+  });
+
   it('says no Repair first was tried after Start anyway or Cancel', async () => {
     expect((await run([CUT]).result).tried).toBeUndefined();
     expect((await run([CUT], { answer: false }).result).tried).toBeUndefined();
@@ -181,6 +264,11 @@ describe('picksLostByRepair (#1983)', () => {
   it('names a demo whose repaired copy is not in the queue', () => {
     const before = [picks(CUT, 2), picks(WHOLE, 1)];
     expect(picksLostByRepair(before, [picks(WHOLE, 1)], new Map([[CUT, null]]))).toEqual([{ name: 'cut_match.dem', missing: true, count: 2 }]);
+  });
+
+  it('leaves out demos Repair first did not repair: a pick taken off meanwhile is the user\'s', () => {
+    expect(picksLostByRepair([picks(WHOLE, 2)], [picks(WHOLE, 1)], new Map())).toEqual([]);
+    expect(picksLostByRepair([picks(CUT, 2), picks(WHOLE, 2)], [picks(CUT, 2), picks(WHOLE, 1)], new Map([[CUT, picks(CUT, 2)]]))).toEqual([]);
   });
 
   it('counts picked highlights whose work did not carry to the copy', () => {

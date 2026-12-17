@@ -77,7 +77,7 @@ test('damage Repair cannot fix does not tell the user to repair', async ({ page 
 
 test('a demo cut off before its end says it plays up to the cut and playdemo refuses it, offers Repair without promising it (#1983)', async ({ page }) => {
   await show(page, 'cut');
-  await expect(warning(page)).toContainText("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory: it plays up to there in Studio and in the game's Load Demo window, but the console's playdemo refuses it until it is repaired.");
+  await expect(warning(page)).toContainText("Damaged at 6:50: highlights after this aren't listed. The file was cut off there and lost its directory: Studio plays it up to there at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it, until it is repaired.");
   await expect(warning(page)).not.toContainText("can't play");
   await expect(warning(page)).not.toContainText('Repair to see them');
   await expect(repairBtn(page)).toHaveAttribute('title', /cut off at 6:50 .* lost its directory/);

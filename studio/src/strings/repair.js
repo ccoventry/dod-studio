@@ -2,15 +2,22 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 // What Highlight Details' damage line adds once it knows what Repair offers.
+// Where a demo cut off before its end plays (#1983): Studio's viewdemo
+// plays it up to the cut at any point in a session; the stock game's (no
+// hook: its Load Demo window, viewdemo) only as the session's first demo,
+// since Core.dll keeps the last demo's directory count (the hook's
+// demo_directory_reset, docs/goldsrc_hw_dll_survey.md §14.2). `where` is
+// 'there' or 'here'.
+const cutOffWhere = (where) => `Studio plays it up to ${where} at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it, until it is repaired.`;
+
 const DETAIL_OFFER = {
   offered: ' Repair to see them.',
   cannot: " Repair can't fix this damage.",
   split: ' Its repair is already split next to it.',
   running: ' Repairing...',
-  // A file cut off before its end (#1983): viewdemo (Studio, the game's
-  // Load Demo window) plays it up to the cut; only the console's playdemo
-  // refuses it. Repair is offered, not promised: it can still fail.
-  cut_off: " The file was cut off there and lost its directory: it plays up to there in Studio and in the game's Load Demo window, but the console's playdemo refuses it until it is repaired.",
+  // A file cut off before its end (#1983): see cutOffWhere. Repair is
+  // offered, not promised: it can still fail.
+  cut_off: ` The file was cut off there and lost its directory: ${cutOffWhere('there')}`,
 };
 
 // What a demo cut off before its end does (#1983), for the offer before a
@@ -88,7 +95,7 @@ export const REPAIR_STRINGS = {
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
     cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread, no directory)`,
-    CUT_OFF_TITLE: "The file was cut off here, before its end, and lost its directory: it plays up to here in Studio and in the game's Load Demo window, but the console's playdemo refuses it until it is repaired. Repair tries to write a new directory after the last whole frame.",
+    CUT_OFF_TITLE: `The file was cut off here, before its end, and lost its directory: ${cutOffWhere('here')} Repair tries to write a new directory after the last whole frame.`,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
     found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
@@ -122,7 +129,7 @@ export const REPAIR_STRINGS = {
     // The Master Queue's row button (queue_repair.js).
     QUEUE_BUTTON: 'Damaged · Repair',
     queueButtonTitle: (clock) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair cuts the damage out and swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
-    queueButtonTitleCutOff: (clock) => `This demo was cut off at ${clock} on the playback clock and lost its directory: it plays up to there in Studio and in the game's Load Demo window, but the console's playdemo refuses it until it is repaired. Repair tries to write a new directory after its last whole frame and, if it can, swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
+    queueButtonTitleCutOff: (clock) => `This demo was cut off at ${clock} on the playback clock and lost its directory: ${cutOffWhere('there')} Repair tries to write a new directory after its last whole frame and, if it can, swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
     // Before a batch or a preview (cut_off_demos.js, #1983): an offer to
     // repair first, never a refusal.
     cutOffBatchTitle: (count) => `${count} demo${count === 1 ? ' was' : 's were'} cut off before ${count === 1 ? 'its' : 'their'} end`,
@@ -140,7 +147,16 @@ export const REPAIR_STRINGS = {
     },
     cutOffRepairsEndedLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} in ${elapsed}; going on with the checks`,
     // The Capture footer's Cancel during Repair first (cancelCutOffRepairs).
-    cutOffRepairsCancelledLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: Repair first cancelled after ${elapsed}, ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} repaired; not ${preview ? 'launched' : 'started'}`,
+    // `inQueue`: how many of the `repaired` copies the queue holds (a copy
+    // whose scan was cancelled is not in it).
+    cutOffRepairsCancelledLog: (preview, repaired, inQueue, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: Repair first cancelled after ${elapsed}, ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} repaired${inQueue === repaired ? '' : ` (${inQueue} in the queue)`}; not ${preview ? 'launched' : 'started'}`,
+    // Cancel while Repair first waited on a repair the user started from the
+    // demo's row: only the wait stops; that repair goes on.
+    cutOffWaitStoppedLog: (preview, name) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: stopped waiting on ${name}'s repair, started from its row, which goes on`,
+    // Repair first waited on a Repair & Split started from the row: the
+    // queue holds the pieces now, so the user checks the picks (#1983).
+    cutOffSplitWhileWaiting: (names, preview) => `Not ${preview ? 'launched' : 'started'}: ${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} repaired and split while this waited. Check the queue and ${preview ? 'launch' : 'start'} again.`,
+    // `repaired`: the copies the queue holds (copiesInQueue).
     cutOffRepairsCancelled: (repaired) => `Not started: Repair first was cancelled.${repaired > 0 ? ` The ${repaired === 1 ? 'demo' : `${repaired} demos`} it repaired before that ${repaired === 1 ? 'is' : 'are'} in the queue in place of the original${repaired === 1 ? '' : 's'}.` : ''}`,
     // Repair first left picked highlights out (cut_off_demos.js
     // picksLostByRepair, #1983): `lost` is `[{ name, missing, count }]`,

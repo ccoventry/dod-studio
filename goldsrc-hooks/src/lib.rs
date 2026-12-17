@@ -162,7 +162,8 @@
 //!   same reason; `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` turns it off.
 //! - `demo_directory_reset`: a demo cut off before its end loads after another
 //!   demo, not only as the session's first: `Core.dll`'s directory count read
-//!   starts from 0, not the last demo's count (#1983). On by default;
+//!   starts from 0, not the last demo's count (#1983). Every engine build,
+//!   7561 included. On by default;
 //!   `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` turns it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
