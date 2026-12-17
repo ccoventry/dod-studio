@@ -101,6 +101,12 @@ fn poll_interval(obs_mode: bool) -> Duration {
     Duration::from_millis(if obs_mode { 16 } else { 500 })
 }
 
+/// How often a pass runs while the start waits on the open game's echo
+/// (#2121): the start goes on the pass after the echo, and a game runs the
+/// early lines within a few frames, so the usual 500 ms would be most of
+/// the wait.
+const ECHO_POLL: Duration = Duration::from_millis(16);
+
 /// Whether a check last run at `last` (never, when `None`) is due again.
 fn is_due(last: Option<Instant>, every: Duration) -> bool {
     last.is_none_or(|t| t.elapsed() >= every)
@@ -468,7 +474,15 @@ impl<'a> BatchWatch<'a> {
     /// Runs passes until one ends the batch.
     pub(super) fn run(&mut self) {
         while self.pass().is_continue() {
-            std::thread::sleep(poll_interval(self.io.obs_mode));
+            let waits_on_echo = self
+                .handoff
+                .as_ref()
+                .is_some_and(GameHandoff::waits_on_echo);
+            std::thread::sleep(if waits_on_echo {
+                ECHO_POLL
+            } else {
+                poll_interval(self.io.obs_mode)
+            });
         }
     }
 
@@ -512,6 +526,16 @@ impl<'a> BatchWatch<'a> {
     /// for OBS mode (`poll_interval`).
     fn drain_markers(&mut self) {
         for marker in self.io.marker_rx.try_iter() {
+            // The open game's word that it ran the early lines (#2121) is
+            // the handoff's, not the batch's.
+            if let Some(handoff) = self.handoff.as_mut()
+                && handoff.on_marker(&marker.label)
+            {
+                if let Some(took) = handoff.echo_took() {
+                    log_markdown(&messages::open_game_ran_early_lines(took.as_millis()));
+                }
+                continue;
+            }
             self.clock.on_marker(Instant::now(), self.hold_sent);
             if let Some(session) = self.obs_session.as_mut() {
                 // Before the marker's own event below, so Render While
