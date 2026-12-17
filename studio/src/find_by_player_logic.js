@@ -158,6 +158,7 @@ export function summaryText(outcome, rows, seconds) {
     otherLengths: rows.reduce((n, r) => n + (r.otherLengths || []).length, 0),
     fromCache: outcome.fromCache ?? 0,
     readNow: outcome.readNow ?? 0,
+    startsRead: outcome.startsRead ?? 0,
     inCloud: outcome.inCloud ?? 0,
     unreadable: outcome.unreadable ?? 0,
     notFound: outcome.foldersNotFound ?? [],

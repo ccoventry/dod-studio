@@ -128,6 +128,14 @@ describe('summaryText', () => {
     );
   });
 
+  it('counts the old cached demos whose start was read for the new grouping (#2075)', () => {
+    const outcome = { demosFound: 2, fromCache: 2, readNow: 0, startsRead: 2 };
+    expect(summaryText(outcome, [], '0.4 s')).toBe(
+      'Done in 0.4 s: 0 demos found, 0 not in this project · 2 demos searched · 2 known, 0 read now · 2 starts read for the new grouping.',
+    );
+    expect(summaryText({ ...outcome, startsRead: 1 }, [], '0.4 s')).toContain('· 1 start read for the new grouping.');
+  });
+
   it('says a cancelled search was cancelled and leaves out what is zero', () => {
     const text = summaryText({ cancelled: true, demosFound: 1, fromCache: 0, readNow: 1 }, [], '0.3 s');
     expect(text).toBe('Cancelled in 0.3 s: 0 demos found, 0 not in this project · 1 demo searched · 0 known, 1 read now.');
@@ -172,6 +180,19 @@ describe('split pieces in the project (#2076)', () => {
     expect(row.splitPieces).toEqual({ have: 1, of: 2 });
     expect(inProjectCell(row).text).toBe('Split pieces in project (1 of 2 maps)');
     expect(tickedAtStart([row]).size).toBe(0);
+  });
+  it('names the pieces, not the other length, when the first piece is also an other length of the demo (#2075)', () => {
+    // A Split Maps first piece is a cut of its source, so the search folds it in as an other length.
+    const folded = { ...uncut, otherLengths: [{ path: 'E:\\pieces\\match_split1_charlie.dem', copies: [], key: '1-match_split1_charlie', lengthSecs: 900 }] };
+    const [some] = rowsFor([folded], [both[0]]);
+    expect(some.inProject).toBe(false);
+    expect(some.otherLengthHeld).toBe(true);
+    expect(inProjectCell(some).text).toBe('Split pieces in project (1 of 2 maps)');
+    expect(tickedAtStart([some]).size).toBe(0);
+    const [all] = rowsFor([folded], both);
+    expect(all.inProject).toBe(true);
+    expect(all.otherLengthHeld).toBe(false);
+    expect(inProjectCell(all).text).toBe('Split pieces in project');
   });
   it('a demo with no piece in starts ticked', () => {
     const rows = rowsFor([uncut], []);

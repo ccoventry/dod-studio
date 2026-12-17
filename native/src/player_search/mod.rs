@@ -144,6 +144,10 @@ pub struct SearchOutcome {
     pub from_cache: usize,
     /// Demos read in this search.
     pub read_now: usize,
+    /// Demos whose cached roster (from an older version) had only its start
+    /// read in this search, for its recording key (#2075); also counted in
+    /// `from_cache`.
+    pub starts_read: usize,
     /// Demo files left out because their data is only in the cloud. Files,
     /// not demos: copies of a cloud file nobody keyed can't be told apart
     /// without downloading them.
@@ -413,10 +417,11 @@ impl SearchRun<'_> {
                 Some(ReadResult::Whole(Err(_))) => self.note_unreadable(&copies[0].path),
                 Some(ReadResult::Start(Some(recording))) => {
                     self.cache.put_recording(key, recording);
-                    self.outcome.read_now += 1;
+                    self.outcome.from_cache += 1;
+                    self.outcome.starts_read += 1;
                 }
-                // No copy opened: the roster stays as it was, without a
-                // recording key, and its start is tried again next search.
+                // No copy's start read: the roster stays as it was, without
+                // a recording key, and its start is tried again next search.
                 Some(ReadResult::Start(None)) => self.outcome.from_cache += 1,
             }
         }
@@ -563,8 +568,8 @@ enum Read {
     Start,
 }
 
-/// What a start read is counted as on the Reading bar: about where the first
-/// playback frame sits in most demos (`recording`'s survey), so a library
+/// What a start read is counted as on the Reading bar: about where the key
+/// ends in most demos (`recording`'s survey: median 65 KB), so a library
 /// whose old rosters only need their recording key shows a short bar.
 const START_READ_BYTES: u64 = 128 * 1024;
 
@@ -579,58 +584,76 @@ impl Read {
 }
 
 /// A Reading step result: the roster, or the recording key (`None` from a
-/// start with none) of the first copy that opened, `None` when none did.
+/// start with none) of the first copy whose start reads, `None` when none
+/// did (no copy opened, or each failed mid-read).
 enum ReadResult {
     Whole(Result<Roster, roster::RosterError>),
     Start(Option<Option<String>>),
 }
 
-/// The recording key of the first of `copies` that opens.
+/// The recording key of the first of `copies` whose start reads.
 fn read_first_start(copies: &[&Keyed]) -> Option<Option<String>> {
     copies.iter().find_map(|copy| {
         let mut file = std::fs::File::open(&copy.path).ok()?;
-        Some(recording::recording_key(&mut file))
+        recording::recording_key(&mut file).ok()
     })
 }
 
 /// Each key whose roster holds the player in one of the request's kinds,
-/// one recording's files at other lengths folded into its longest.
+/// one recording's files at other lengths folded into its longest match:
+/// every file of that recording counts, the player in it or not.
 fn match_groups(
     groups: &BTreeMap<&str, Vec<&Keyed>>,
     cache: &RosterCache,
     request: &SearchRequest,
 ) -> Vec<DemoMatch> {
-    let matches: Vec<(Option<String>, DemoMatch)> = groups
+    let candidates: Vec<other_lengths::Candidate> = groups
         .iter()
         .filter_map(|(key, copies)| {
             let roster = cache.roster(key)?;
-            let (kind, player) = matching::find_match(roster, &request.query)?;
-            let found = request.kinds.contains(&kind).then(|| DemoMatch {
-                path: copies[0].path.display().to_string(),
-                copies: copies[1..]
-                    .iter()
-                    .map(|c| c.path.display().to_string())
-                    .collect(),
-                key: key.to_string(),
-                kind,
-                demo_type: roster.demo_type,
-                map: roster.map.clone(),
-                maps: roster.maps.clone(),
-                length_secs: roster.length_secs,
-                recorder_name: roster.recorder().and_then(|r| r.names.last().cloned()),
-                recorder_id: roster.recorder().and_then(|r| r.steam_id.clone()),
-                recorder_names: roster
-                    .recorder()
-                    .map(|r| r.names.clone())
-                    .unwrap_or_default(),
-                hltv_name: roster.hltv_name.clone(),
-                player_name: player.names.last().cloned().unwrap_or_default(),
-                other_lengths: Vec::new(),
-            })?;
-            Some((roster.recording.clone(), found))
+            let found = matching::find_match(roster, &request.query)
+                .filter(|(kind, _)| request.kinds.contains(kind))
+                .map(|(kind, player)| DemoMatch {
+                    path: copies[0].path.display().to_string(),
+                    copies: copies[1..]
+                        .iter()
+                        .map(|c| c.path.display().to_string())
+                        .collect(),
+                    key: key.to_string(),
+                    kind,
+                    demo_type: roster.demo_type,
+                    map: roster.map.clone(),
+                    maps: roster.maps.clone(),
+                    length_secs: roster.length_secs,
+                    recorder_name: roster.recorder().and_then(|r| r.names.last().cloned()),
+                    recorder_id: roster.recorder().and_then(|r| r.steam_id.clone()),
+                    recorder_names: roster
+                        .recorder()
+                        .map(|r| r.names.clone())
+                        .unwrap_or_default(),
+                    hltv_name: roster.hltv_name.clone(),
+                    player_name: player.names.last().cloned().unwrap_or_default(),
+                    other_lengths: Vec::new(),
+                });
+            // A demo the player is not in still counts as another length
+            // of a recording they are in (a trim cut before they joined).
+            Some(other_lengths::Candidate {
+                recording: roster.recording.clone(),
+                file: OtherLength {
+                    path: copies[0].path.display().to_string(),
+                    copies: copies[1..]
+                        .iter()
+                        .map(|c| c.path.display().to_string())
+                        .collect(),
+                    key: key.to_string(),
+                    length_secs: roster.length_secs,
+                },
+                size: copies[0].size,
+                found,
+            })
         })
         .collect();
-    let mut matches = other_lengths::fold(matches);
+    let mut matches = other_lengths::fold(candidates);
     matches.sort_by(|a, b| a.path.cmp(&b.path));
     matches
 }

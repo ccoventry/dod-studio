@@ -186,11 +186,14 @@ fn scan<R: Read + Seek>(
             break;
         }
     }
+    // A read error leaves the key unread, so the next search tries its
+    // start again; a start with no key is read for good.
+    let recording = super::recording::recording_key(reader);
     Ok(Roster {
         map: header_map(&header),
         length_secs: read_length(reader, &header),
-        recording: super::recording::recording_key(reader),
-        recording_read: true,
+        recording_read: recording.is_ok(),
+        recording: recording.ok().flatten(),
         ..seen.into_roster()
     })
 }

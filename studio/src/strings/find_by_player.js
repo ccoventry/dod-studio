@@ -75,7 +75,7 @@ export const FIND_BY_PLAYER_STRINGS = {
     /** A row's tooltip on its other lengths, one `{ length, path }` a line. */
     otherLengthsTitle: (items) => `Same recording at other lengths:\n${items.map((o) => `${o.length}  ${o.path}`).join('\n')}`,
     /** The line under the table once a search ends. */
-    summaryLine: ({ matches, notInProject, found, copies, otherLengths = 0, fromCache, readNow, inCloud, unreadable, notFound = [], seconds, cancelled }) => {
+    summaryLine: ({ matches, notInProject, found, copies, otherLengths = 0, fromCache, readNow, startsRead = 0, inCloud, unreadable, notFound = [], seconds, cancelled }) => {
       const parts = [
         `${cancelled ? 'Cancelled' : 'Done'} in ${seconds}: ${demos(matches)} found, ${notInProject} not in this project`,
         `${demos(found)} searched`,
@@ -83,6 +83,7 @@ export const FIND_BY_PLAYER_STRINGS = {
       if (copies > 0) parts.push(`${copies} cop${copies === 1 ? 'y' : 'ies'} of the same demo skipped`);
       if (otherLengths > 0) parts.push(`${otherLengths} other length${otherLengths === 1 ? '' : 's'} of a listed recording shown in its row`);
       parts.push(`${fromCache} known, ${readNow} read now`);
+      if (startsRead > 0) parts.push(`${startsRead} start${startsRead === 1 ? '' : 's'} read for the new grouping`);
       if (inCloud > 0) parts.push(`${inCloud} demo file${inCloud === 1 ? '' : 's'} left in the cloud`);
       if (unreadable > 0) parts.push(`${unreadable} unreadable`);
       if (notFound.length > 0) parts.push(`not found or could not be opened, so not searched: ${notFound.join(', ')}`);

@@ -497,6 +497,39 @@ fn a_trim_of_a_found_demo_is_listed_as_its_other_length_not_a_row() {
 }
 
 #[test]
+fn a_trim_cut_before_the_player_joined_is_still_an_other_length_of_their_row() {
+    // Whether a trim folds into a row must not depend on the name searched.
+    let dir = trims("player_search_trim_without_player");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    // Empty the trim's roster, as if it were cut before the player's first
+    // user info (the cut has no directory, so no length).
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    let mut emptied = 0;
+    for roster in disk["rosters"].as_object_mut().unwrap().values_mut() {
+        if roster["length_secs"].is_null() {
+            roster["players"] = serde_json::json!([]);
+            emptied += 1;
+        }
+    }
+    assert_eq!(emptied, 1, "one roster for the trim and its copy");
+    std::fs::write(&cache, serde_json::to_vec(&disk).unwrap()).unwrap();
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.read_now, 0, "the edited cache is used");
+    assert_eq!(outcome.matches.len(), 1);
+    assert!(outcome.matches[0].path.ends_with("a whole.dem"));
+    assert_eq!(outcome.matches[0].other_lengths.len(), 1);
+    assert!(
+        outcome.matches[0].other_lengths[0]
+            .path
+            .ends_with("b trim.dem")
+    );
+}
+
+#[test]
 fn a_demo_of_another_recording_on_the_same_map_stays_its_own_row() {
     let dir = Scratch::new("player_search_other_recording");
     let fixture = crate::test_support::ci_fixture();
@@ -504,8 +537,10 @@ fn a_demo_of_another_recording_on_the_same_map_stays_its_own_row() {
     // The same recorder, map and server, recording from another server
     // time: the first playback message's svc_time is moved on.
     let mut other = fixture.clone();
-    let start = super::recording::find_start(&mut std::io::Cursor::new(&fixture)).unwrap();
-    let time_at = start.message_at as usize;
+    let Ok(start) = super::recording::find_start(&mut std::io::Cursor::new(&fixture)) else {
+        panic!("the fixture has a start");
+    };
+    let time_at = start.message_spans[0].0 as usize;
     other[time_at + 1] ^= 0x01;
     std::fs::write(dir.path().join("b.dem"), &other).unwrap();
     let cache = dir.path().join("cache").join("player_search.json");
@@ -540,7 +575,17 @@ fn a_version_2_roster_has_only_its_start_read_for_the_recording_key() {
         &|p| lock_or_recover(&progress).push(p.clone()),
     );
 
-    assert_eq!(outcome.read_now, 2, "both rosters had their start read");
+    assert_eq!(
+        (outcome.read_now, outcome.starts_read, outcome.from_cache),
+        (0, 2, 2),
+        "both rosters had only their start read"
+    );
+    assert!(
+        crate::messages::player_search::ended_line(&outcome).contains(
+            ", 2 from the cache, 0 read, 1 match(es), 2 start(s) read for the new grouping"
+        ),
+        "the activity log names the start reads apart"
+    );
     assert_eq!(outcome.matches.len(), 1);
     assert_eq!(outcome.matches[0].other_lengths.len(), 1);
     let reading = lock_or_recover(&progress)
@@ -555,7 +600,7 @@ fn a_version_2_roster_has_only_its_start_read_for_the_recording_key() {
         "only the starts are counted"
     );
     let again = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
-    assert_eq!(again.read_now, 0);
+    assert_eq!((again.read_now, again.starts_read), (0, 0));
     assert_eq!(again.matches[0].other_lengths.len(), 1);
 }
 

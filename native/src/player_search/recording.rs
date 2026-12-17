@@ -5,13 +5,16 @@
 //! piece of the same recording has another size, so it needs a key of its
 //! own that every one of them shares and no other recording has:
 //!
-//! - the first `svc_serverinfo`, from its id through the map's file name:
-//!   protocol, the server's spawn count (map loads since it started), the
-//!   map checksum, the recording client's slot, the game folder, the server's
-//!   name and the map;
-//! - the first message of the playback section (after the LOADING section's
-//!   `NextSection` frame) that starts with `svc_time`, whole: the server
-//!   clock when the recording began, then that frame's entities.
+//! - the first `svc_serverinfo`, from the spawn count through the map's file
+//!   name: the server's spawn count (map loads since it started), the map
+//!   checksum, the client DLL hash, the player count, the recording client's
+//!   slot, the game folder, the server's name and the map. The protocol
+//!   before it is left out: the old-build fix rewrites it in a copy (#1540);
+//! - the playback section's messages (after the LOADING section's
+//!   `NextSection` frame), from the first that starts with `svc_time`: at
+//!   least [`PLAYBACK_MESSAGES`], and on through the first longer than
+//!   [`CONTENT_BYTES`]. The first is the server clock when the recording
+//!   began; the last is the first frame with entities in it.
 //!
 //! Neither half is enough alone. The LOADING section is the client's saved
 //! signon from when it joined the map, replayed into every demo it records
@@ -20,21 +23,28 @@
 //! 20 s recording, and `_h2`, 21 minutes). The spawn count starts again when
 //! a server restarts, so it repeats across days. An HLTV proxy's clock is
 //! rounded: its recordings start at 30.03-30.06 s (LAN) or 60.01-60.05 s
-//! (KTP), so the start time alone joined 8 pairs of different matches.
+//! (KTP), so the start time alone joined 8 pairs of different matches. And
+//! an HLTV demo's first playback messages are often the clock alone: 38 of
+//! the survey's 254 HLTV recordings start with a 12-byte message, and in some
+//! the first message with entities is the 786th, so the key reads on to it.
 //!
 //! Surveyed on 1,906 demo files (2026-12-17): the PRE and POST movie
-//! installs' libraries, the 2025 LAN HLTV set, two community sets (58 POV
-//! recorders, 487 HLTV demos from 42 proxies), Studio's own cut and repaired
-//! copies and Split Maps pieces. They held 1,137 recordings; 66 keys join
-//! files of different sizes, each a copy, end trim, cut, repair, patched copy
-//! or Split Maps first piece of one recording, and no key joins two
-//! recordings. The first playback message sat 33-75 KB into nearly every
-//! file, the furthest 2.6 MB, so the read walks frames until it finds it,
-//! up to [`SEARCH_BYTES`].
+//! installs' libraries, the 2025 LAN HLTV set, two community sets, Studio's
+//! own cut and repaired copies and Split Maps pieces (487 HLTV demos from 41
+//! proxy names; POV demos by 51 recorders with a SteamID, and 16 without
+//! one). `native/examples/recording_key_survey.rs` found 1,138 recordings
+//! in them; 66 keys join files of different sizes, each a copy, end trim,
+//! cut, repair, patched copy or Split Maps first piece of one recording,
+//! and no key joins two recordings (a key of the first playback message
+//! alone joined none either). One file has no key. The key's last message
+//! ended 38 KB to 2.6 MB into a file (median 65 KB, 34 files past 128 KB),
+//! so the read walks frames up to [`SEARCH_BYTES`].
 //!
-//! A cut that keeps the start keeps the key. One that drops the start of the
+//! A cut that keeps the start keeps the key; one cut before the key's last
+//! message has none, never a shorter key. One that drops the start of the
 //! recording begins at another server time and gets a key of its own, as
-//! does a demo whose first playback frame was rewritten.
+//! does a demo whose first playback frames were rewritten (the forcehltv
+//! patch, the decal probes).
 
 use super::roster::server_info_len;
 use std::io::{Read, Seek, SeekFrom};
@@ -51,19 +61,33 @@ const NETMSG_INFO_BYTES: usize = 468;
 const NETMSG_LENGTH_AT: usize = 464;
 /// No real message is longer: a longer length is damage.
 const MAX_MESSAGE: usize = 2_097_152;
-/// How far into a file the walk looks: well past the 2.6 MB the survey's
-/// furthest first playback frame sat at.
+/// How far into a file the walk looks: well past the 2.6 MB where the
+/// survey's furthest key ended.
 pub const SEARCH_BYTES: u64 = 16 * 1024 * 1024;
 /// The `NextSection` frame that ends the LOADING section.
 const NEXT_SECTION: u8 = 5;
+/// The fewest playback messages the key holds, from the first that starts
+/// with `svc_time`.
+pub const PLAYBACK_MESSAGES: usize = 8;
+/// The key holds playback messages until one is longer than this: a frame
+/// with entities in it. A shorter one carries the clock and next to nothing
+/// else (12 bytes in an HLTV demo whose players stand still, for up to 786
+/// messages in the survey), so it tells two matches that start at one
+/// server time apart no better than the clock does.
+pub const CONTENT_BYTES: usize = 64;
 
-/// The recording key of the demo `reader` holds, as hex text; `None` when the
-/// frames up to [`SEARCH_BYTES`] hold no server info and no playback
-/// `svc_time` after it (a damaged or cut-short start, a demo HLAE rewrote
-/// without one), or a frame can't be walked.
-pub fn recording_key<R: Read + Seek>(reader: &mut R) -> Option<String> {
-    let start = find_start(reader)?;
-    Some(key_text(&start.server_info, &start.message))
+/// The recording key of the demo `reader` holds, as hex text. `Ok(None)` when
+/// the frames up to [`SEARCH_BYTES`] hold no server info followed by every
+/// playback message the key holds (the module doc: a damaged start, a cut
+/// before the last of them, a demo HLAE rewrote without one), or a
+/// frame can't be walked: that demo has no key. An error reading the file
+/// (a drive gone, a file locked) is returned, so the caller can try again.
+pub fn recording_key<R: Read + Seek>(reader: &mut R) -> std::io::Result<Option<String>> {
+    match find_start(reader) {
+        Ok(start) => Ok(Some(key_text(&start.server_info, &start.messages))),
+        Err(Stop::NoKey) => Ok(None),
+        Err(Stop::Io(e)) => Err(e),
+    }
 }
 
 /// What the key is made of, and where each part sits in the file (the
@@ -72,20 +96,37 @@ pub fn recording_key<R: Read + Seek>(reader: &mut R) -> Option<String> {
 pub(super) struct Start {
     pub(super) server_info: Vec<u8>,
     pub(super) server_info_at: u64,
-    pub(super) message: Vec<u8>,
-    pub(super) message_at: u64,
+    /// The playback messages the key holds (at least [`PLAYBACK_MESSAGES`],
+    /// through the first longer than [`CONTENT_BYTES`]), each as its length
+    /// then its bytes.
+    pub(super) messages: Vec<u8>,
+    /// Where each of those messages starts in the file, and its length.
+    pub(super) message_spans: Vec<(u64, usize)>,
 }
 
-/// The first server info and the first playback `svc_time` message after
-/// it, by walking the frames from the header.
-pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Option<Start> {
-    reader.seek(SeekFrom::Start(HEADER_BYTES)).ok()?;
+/// Why [`find_start`] found no start.
+pub(super) enum Stop {
+    /// The bytes hold none: damaged, cut short, or not frames.
+    NoKey,
+    /// The file could not be read.
+    Io(std::io::Error),
+}
+
+/// The first server info and the playback messages after it, by walking the
+/// frames from the header.
+pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Result<Start, Stop> {
+    reader
+        .seek(SeekFrom::Start(HEADER_BYTES))
+        .map_err(Stop::Io)?;
     let mut walk = Walk {
         reader,
         pos: HEADER_BYTES,
     };
     let mut server_info: Option<(Vec<u8>, u64)> = None;
     let mut in_playback = false;
+    let mut messages = Vec::new();
+    let mut message_spans = Vec::new();
+    let mut has_content = false;
     while walk.pos < SEARCH_BYTES {
         let mut header = [0u8; FRAME_HEADER_BYTES];
         walk.read(&mut header)?;
@@ -93,33 +134,36 @@ pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Option<Start> {
             0 | 1 => {
                 let mut info = [0u8; NETMSG_INFO_BYTES];
                 walk.read(&mut info)?;
-                let length = usize::try_from(dod::le::i32_at(&info, NETMSG_LENGTH_AT)?).ok()?;
-                if length > MAX_MESSAGE {
-                    return None;
-                }
-                let wanted = server_info.is_none() || in_playback;
-                if !wanted {
+                let length = dod::le::i32_at(&info, NETMSG_LENGTH_AT)
+                    .and_then(|l| usize::try_from(l).ok())
+                    .filter(|l| *l <= MAX_MESSAGE)
+                    .ok_or(Stop::NoKey)?;
+                if server_info.is_some() && !in_playback {
                     walk.skip(length)?;
                     continue;
                 }
                 let message_at = walk.pos;
                 let mut message = vec![0u8; length];
                 walk.read(&mut message)?;
-                match server_info {
-                    None => {
-                        server_info = first_server_info(&message)
-                            .map(|(at, info)| (info, message_at + at as u64));
-                    }
-                    Some(_) if message.first() == Some(&SVC_TIME) && length >= 5 => {
-                        let (server_info, server_info_at) = server_info?;
-                        return Some(Start {
-                            server_info,
-                            server_info_at,
-                            message,
-                            message_at,
+                let Some((info, info_at)) = &server_info else {
+                    server_info = first_server_info(&message)
+                        .map(|(at, info)| (info, message_at + at as u64));
+                    continue;
+                };
+                let started = !message_spans.is_empty();
+                if started || (message.first() == Some(&SVC_TIME) && length >= 5) {
+                    messages.extend_from_slice(&(length as u32).to_le_bytes());
+                    messages.extend_from_slice(&message);
+                    message_spans.push((message_at, length));
+                    has_content |= length > CONTENT_BYTES;
+                    if message_spans.len() >= PLAYBACK_MESSAGES && has_content {
+                        return Ok(Start {
+                            server_info: info.clone(),
+                            server_info_at: *info_at,
+                            messages,
+                            message_spans,
                         });
                     }
-                    Some(_) => {}
                 }
             }
             2 => {}
@@ -131,18 +175,22 @@ pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Option<Start> {
             8 => {
                 let mut sound = [0u8; 8];
                 walk.read(&mut sound)?;
-                let sample = usize::try_from(dod::le::i32_at(&sound, 4)?).ok()?;
-                walk.skip(sample.checked_add(16)?)?;
+                let sample = dod::le::i32_at(&sound, 4)
+                    .and_then(|s| usize::try_from(s).ok())
+                    .and_then(|s| s.checked_add(16))
+                    .ok_or(Stop::NoKey)?;
+                walk.skip(sample)?;
             }
             9 => {
                 let mut size = [0u8; 4];
                 walk.read(&mut size)?;
-                walk.skip(usize::try_from(i32::from_le_bytes(size)).ok()?)?;
+                let size = usize::try_from(i32::from_le_bytes(size)).map_err(|_| Stop::NoKey)?;
+                walk.skip(size)?;
             }
-            _ => return None,
+            _ => return Err(Stop::NoKey),
         }
     }
-    None
+    Err(Stop::NoKey)
 }
 
 /// Where the first `svc_serverinfo` in `message` starts, and its bytes
@@ -154,11 +202,16 @@ fn first_server_info(message: &[u8]) -> Option<(usize, Vec<u8>)> {
     })
 }
 
-/// The key's text: FNV-1a over the server info then the playback message.
-fn key_text(server_info: &[u8], message: &[u8]) -> String {
+/// Where the protocol number ends in a server info: the key leaves it out.
+const PROTOCOL_END: usize = 5;
+
+/// The key's text: FNV-1a over the server info from its spawn count (past
+/// the protocol, which the old-build fix rewrites in a copy, #1540) then the
+/// playback messages.
+fn key_text(server_info: &[u8], messages: &[u8]) -> String {
     let mut hash = analysis::fnv1a::Fnv1a::new();
-    hash.update(server_info);
-    hash.update(message);
+    hash.update(server_info.get(PROTOCOL_END..).unwrap_or_default());
+    hash.update(messages);
     format!("{:016x}", hash.finish())
 }
 
@@ -169,16 +222,24 @@ struct Walk<'a, R> {
 }
 
 impl<R: Read + Seek> Walk<'_, R> {
-    fn read(&mut self, into: &mut [u8]) -> Option<()> {
-        self.reader.read_exact(into).ok()?;
+    /// Fills `into`; the file ending first is no key, any other error is
+    /// the read failing.
+    fn read(&mut self, into: &mut [u8]) -> Result<(), Stop> {
+        self.reader.read_exact(into).map_err(|e| match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => Stop::NoKey,
+            _ => Stop::Io(e),
+        })?;
         self.pos += into.len() as u64;
-        Some(())
+        Ok(())
     }
 
-    fn skip(&mut self, bytes: usize) -> Option<()> {
-        let bytes = i64::try_from(bytes).ok()?;
-        self.pos = self.reader.seek(SeekFrom::Current(bytes)).ok()?;
-        Some(())
+    fn skip(&mut self, bytes: usize) -> Result<(), Stop> {
+        let bytes = i64::try_from(bytes).map_err(|_| Stop::NoKey)?;
+        self.pos = self
+            .reader
+            .seek(SeekFrom::Current(bytes))
+            .map_err(Stop::Io)?;
+        Ok(())
     }
 }
 
