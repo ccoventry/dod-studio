@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  recordingKind, isSplitPieceOf, splitPieceStems, killsContainedAt, findSameHighlights,
+  recordingKind, isSplitPieceOf, splitPieceStems, isPieceNameOfMap, splitPieceTable, mapsWithPieces, killsContainedAt, findSameHighlights,
   hasKillClock, answeredDifferently, KILL_TIME_TOLERANCE_SECONDS,
 } from './same_highlight.js';
 
@@ -365,6 +365,30 @@ describe('tied to the Rust split names (#1590)', () => {
     cases.forEach(({ stem, maps, index, name, old_name: oldName }) => {
       expect(splitPieceStems(stem, maps, index)).toEqual([name, oldName].map((n) => n.toLowerCase()));
     });
+  });
+});
+
+describe('the pieces of a demo in a queue (#2076)', () => {
+  const maps = ['dod_anzio', 'dod_flash'];
+  const queued = (name, map, extra = {}) => ({ path: `D:\\p\\${name}.dem`, signon_maps: [map], ...extra });
+  const cases = JSON.parse(fs.readFileSync(path.join(repo, 'test-fixtures', 'split_piece_names.json'), 'utf8'));
+
+  it('isPieceNameOfMap takes every name the Rust side writes, and a repaired copy\'s when asked', () => {
+    cases.forEach(({ stem, maps: m, index, name, old_name: oldName }) => {
+      expect(isPieceNameOfMap(name.toLowerCase(), stem.toLowerCase(), m, index)).toBe(true);
+      expect(isPieceNameOfMap(oldName.toLowerCase(), stem.toLowerCase(), m, index)).toBe(true);
+    });
+    expect(isPieceNameOfMap('m_repaired_split1_anzio', 'm', maps, 0)).toBe(false);
+    expect(isPieceNameOfMap('m_repaired_split1_anzio', 'm', maps, 0, { repaired: true })).toBe(true);
+  });
+  it('splitPieceTable lists one-map demos under their stem and without a collision suffix', () => {
+    const table = splitPieceTable([queued('m_split1_anzio (2)', 'dod_anzio'), { path: 'D:\\p\\two.dem', signon_maps: maps }]);
+    expect([...table.keys()].sort()).toEqual(['m_split1_anzio', 'm_split1_anzio (2)']);
+  });
+  it('mapsWithPieces counts the maps that have a piece, and is null for a one-map demo', () => {
+    const table = splitPieceTable([queued('m_split2_flash', 'dod_flash')]);
+    expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: maps }, table)).toEqual({ have: 1, of: 2 });
+    expect(mapsWithPieces({ path: 'E:\\m.dem', signon_maps: ['dod_flash'] }, table)).toBe(null);
   });
 });
 

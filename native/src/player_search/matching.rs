@@ -80,6 +80,7 @@ mod tests {
             demo_type,
             map: "dod_anzio".into(),
             maps: Vec::new(),
+            maps_read: true,
             length_secs: None,
             hltv_name: None,
             players,

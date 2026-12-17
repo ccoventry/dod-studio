@@ -87,9 +87,13 @@ pub struct Roster {
     pub map: String,
     /// Every map the demo signs on to, in order (`demo_split::quick_maps`'s
     /// list): Find by Player tells a multi-map demo's Split Maps pieces
-    /// from the demo itself with it (#2076). Empty in a roster saved before.
+    /// from the demo itself with it (#2076). Empty when `maps_read` is not set.
     #[serde(default)]
     pub maps: Vec<String>,
+    /// Whether `maps` was read: false in a roster a version 1 cache saved,
+    /// which is read again when a copy is on this PC.
+    #[serde(default)]
+    pub maps_read: bool,
     /// The playback length from the directory; `None` when the demo has no
     /// directory (never finished recording) or it gives no time.
     pub length_secs: Option<f32>,
@@ -318,6 +322,7 @@ impl Seen {
             demo_type: if hltv { DemoType::Hltv } else { DemoType::Pov },
             map: String::new(),
             maps: self.maps,
+            maps_read: true,
             length_secs: None,
             hltv_name: if hltv { self.hltv_name } else { None },
             players: self

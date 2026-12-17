@@ -18,8 +18,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Bumped when what a roster holds, or how it is read, changes: an older
-/// file is dropped and every demo read again.
+/// file is dropped and every demo read again, except as [`COMPATIBLE`] says.
 const VERSION: u32 = 2;
+
+/// An older file still read: version 1's keys are as good as ever and its
+/// rosters only lack the map list (`Roster::maps_read` false), so the demos
+/// stored only in the cloud stay listed and the rest are read again for it.
+const COMPATIBLE: u32 = 1;
 
 /// The cache's file in the app data folder.
 pub fn cache_file() -> PathBuf {
@@ -57,7 +62,7 @@ impl RosterCache {
         let disk = std::fs::read(file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<OnDisk>(&bytes).ok())
-            .filter(|d| d.version == VERSION)
+            .filter(|d| d.version == VERSION || d.version == COMPATIBLE)
             .unwrap_or_default();
         Self {
             disk,
@@ -91,6 +96,11 @@ impl RosterCache {
     /// The roster read for the demo with `key`.
     pub fn roster(&self, key: &str) -> Option<&Roster> {
         self.disk.rosters.get(key)
+    }
+
+    /// Whether the roster for `key` is missing or lacks the map list.
+    pub fn needs_read(&self, key: &str) -> bool {
+        self.roster(key).is_none_or(|r| !r.maps_read)
     }
 
     /// Remembers the roster of the demo with `key`.
@@ -156,6 +166,7 @@ mod tests {
             demo_type: DemoType::Pov,
             map: "dod_anzio".into(),
             maps: vec!["dod_anzio".into()],
+            maps_read: true,
             length_secs: Some(12.5),
             hltv_name: None,
             players: vec![RosterPlayer {

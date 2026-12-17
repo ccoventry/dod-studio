@@ -27,6 +27,7 @@ export const FIND_BY_PLAYER_STRINGS = {
     CLOSE_BUTTON: 'Close',
     OPEN_BUTTON: 'Open',
     SELECT_NEW_BUTTON: 'Select all not in project',
+    SELECT_NEW_TITLE: 'Demos with only some of their Split Maps pieces in the project are left for you to tick.',
     HEADER_TYPE: 'Type',
     HEADER_MAP: 'Map',
     HEADER_LENGTH: 'Length',

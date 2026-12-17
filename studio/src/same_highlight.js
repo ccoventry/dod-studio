@@ -106,19 +106,47 @@ export function isSplitPieceOf(piece, original) {
 }
 
 /**
+ * Whether `pieceStem` is a name Split Maps gives map `index` of the demo with
+ * file stem `stem` and maps `maps`; with `repaired`, also of that demo's
+ * repaired copy (`<stem>_repaired`, `demo_split_status.rs`). The one place the
+ * per-map name test lives, for Find by Player and the covered-demos check.
+ */
+export function isPieceNameOfMap(pieceStem, stem, maps, index, options = {}) {
+  return pieceNamesOfMap(stem, maps, index, options).includes(pieceStem);
+}
+
+/** Every name `isPieceNameOfMap` accepts for map `index`, for a lookup by name. */
+function pieceNamesOfMap(stem, maps, index, { repaired = false } = {}) {
+  const stems = repaired ? [stem, `${stem}_repaired`] : [stem];
+  return stems.flatMap((s) => splitPieceStems(s, maps, index));
+}
+
+/** `stem` without the ` (2)` that Split Maps adds to a piece's name when
+ *  that name is taken (`free_path`, a second split of the same demo). */
+function withoutCollisionSuffix(stem) {
+  return stem.replace(/ \(\d+\)$/, '');
+}
+
+/**
  * The Split Maps pieces in `demos`, looked up by file stem: the demos that play
  * one map (or whose map list an old project never saved), each under its file
- * stem. One pass, so many sources are checked against a big queue without
- * walking it for each (a search can list thousands of demos).
+ * stem, and under it without a ` (2)` collision suffix. One pass, so many
+ * sources are checked against a big queue without walking it for each (a
+ * search can list thousands of demos).
  */
 export function splitPieceTable(demos) {
   const table = new Map();
+  const file = (stem, d) => {
+    if (!table.has(stem)) table.set(stem, []);
+    table.get(stem).push(d);
+  };
   for (const d of demos || []) {
     const maps = d?.signon_maps;
     if (Array.isArray(maps) ? maps.length !== 1 : !d?.map_name) continue;
     const stem = fileStem(d.path);
-    if (!table.has(stem)) table.set(stem, []);
-    table.get(stem).push(d);
+    file(stem, d);
+    const plain = withoutCollisionSuffix(stem);
+    if (plain !== stem) file(plain, d);
   }
   return table;
 }
@@ -127,9 +155,12 @@ export function splitPieceTable(demos) {
  * How many of `original`'s maps have their Split Maps piece in the queue:
  * `{ have, of }`, or null when `original` plays fewer than two maps. A piece
  * counts for map `i` when its file name is a name Split Maps gives map `i`
- * (`splitPieceStems`, also for a repaired copy's pieces), it plays that map, and
+ * (`isPieceNameOfMap`, also for a repaired copy's pieces), it plays that map,
+ * it is neither damaged nor missing (a locked row is one the player cannot
+ * override, so it needs the strict answer, as `covered_demos.js` does), and
  * `sameRecording(piece)` accepts it (the caller's check of type and recorder,
- * since a search result has no recorder id). `table` is `splitPieceTable`.
+ * which a search result carries differently from the queue). `table` is
+ * `splitPieceTable`.
  */
 export function mapsWithPieces(original, table, sameRecording = () => true) {
   const maps = original?.signon_maps || [];
@@ -138,10 +169,10 @@ export function mapsWithPieces(original, table, sameRecording = () => true) {
   let have = 0;
   maps.forEach((map, i) => {
     const wanted = String(map || '').toLowerCase();
-    const names = [stem, `${stem}_repaired`].flatMap((s) => splitPieceStems(s, maps, i));
+    const names = pieceNamesOfMap(stem, maps, i, { repaired: true });
     const held = names.some((name) => (table.get(name) || []).some((p) => {
       const played = String(p.signon_maps?.[0] ?? p.map_name ?? '').toLowerCase();
-      return wanted !== '' && played === wanted && sameRecording(p);
+      return wanted !== '' && played === wanted && !p.damage && !p.missing && sameRecording(p);
     }));
     if (held) have += 1;
   });

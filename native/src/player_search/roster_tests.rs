@@ -293,6 +293,7 @@ fn the_ci_fixtures_roster_matches_its_analysis() {
     assert_eq!(roster.demo_type, DemoType::Pov);
     assert_eq!(analysed.demo_type, "POV");
     assert_eq!(roster.map, analysis.demo_info.map_name);
+    assert_eq!(roster.maps, analysis.state.signon_maps);
     let length = roster.length_secs.unwrap();
     assert!((length - analysis.demo_info.playback_time).abs() < 0.01);
     let recorder = analysed.players.iter().find(|p| p.recorder).unwrap();
@@ -325,4 +326,54 @@ fn every_map_a_demo_signs_on_to_is_listed_in_order() {
     let roster = read(&bytes, 7);
     assert_eq!(roster.maps, ["dod_anzio", "dod_flash"]);
     assert_eq!(roster.maps, crate::demo_split::quick_maps(&bytes, 48));
+}
+
+/// The roster's map list is the analysis' `signon_maps` for every multi-map
+/// demo in the library (`DOD_ANALYSIS_DEMOS`, else the PRE install's `dod\`
+/// folder), which the queue's Split Maps check compares it with (#2076).
+#[test]
+#[ignore = "reads a demo library"]
+fn the_rosters_maps_match_the_analysis_in_a_demo_library() {
+    let dir = std::env::var_os("DOD_ANALYSIS_DEMOS").map_or_else(
+        || {
+            Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod")
+                .to_path_buf()
+        },
+        Into::into,
+    );
+    let (mut demos, mut multi, mut recorders) = (0, 0, std::collections::HashSet::new());
+    for entry in std::fs::read_dir(&dir).expect("the demo library is there") {
+        let path = entry.unwrap().path();
+        if path
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case("dem"))
+        {
+            continue;
+        }
+        let Ok(roster) = read_roster(&path, &AtomicBool::new(false)) else {
+            continue;
+        };
+        let Ok(analysis) = analysis::Analysis::try_from_bytes(&std::fs::read(&path).unwrap())
+        else {
+            continue;
+        };
+        assert_eq!(
+            roster.maps,
+            analysis.state.signon_maps,
+            "{}",
+            path.display()
+        );
+        demos += 1;
+        if roster.maps.len() > 1 {
+            multi += 1;
+        }
+        if let Some(id) = roster.recorder().and_then(|r| r.steam_id.clone()) {
+            recorders.insert(id);
+        }
+    }
+    println!(
+        "{demos} demos, {multi} multi-map, {} recorders",
+        recorders.len()
+    );
+    assert!(multi > 0, "no multi-map demo in {}", dir.display());
 }

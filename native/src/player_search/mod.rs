@@ -101,6 +101,12 @@ pub struct DemoMatch {
     pub length_secs: Option<f32>,
     /// The POV demo's recorder, by their last name in it.
     pub recorder_name: Option<String>,
+    /// The recorder's SteamID64, when the demo has one: how the queue's
+    /// `recorder_id` reads for a Steam player.
+    pub recorder_id: Option<String>,
+    /// Every name the recorder had in the demo; a Split Maps piece carries
+    /// the one they had in its own map.
+    pub recorder_names: Vec<String>,
     /// The HLTV demo's proxy name.
     pub hltv_name: Option<String>,
     /// The name the player searched for last had in the demo.
@@ -326,7 +332,7 @@ impl SearchRun<'_> {
     fn read_missing_rosters(&mut self, groups: &BTreeMap<&str, Vec<&Keyed>>) {
         let missing: Vec<(&str, &Vec<&Keyed>)> = groups
             .iter()
-            .filter(|(key, _)| self.cache.roster(key).is_none())
+            .filter(|(key, _)| self.cache.needs_read(key))
             .map(|(key, copies)| (*key, copies))
             .collect();
         self.outcome.from_cache = groups.len() - missing.len();
@@ -334,7 +340,13 @@ impl SearchRun<'_> {
         for (key, copies) in missing {
             let readable = copies_to_read(copies, self.read_cloud_only, self.online_only);
             if readable.is_empty() {
-                self.outcome.in_cloud += copies.len();
+                if self.cache.roster(key).is_some() {
+                    // A version 1 roster with every copy in the cloud: kept
+                    // as it was, without its map list.
+                    self.outcome.from_cache += 1;
+                } else {
+                    self.outcome.in_cloud += copies.len();
+                }
             } else {
                 to_read.push((key, readable));
             }
@@ -519,6 +531,11 @@ fn match_groups(
                 maps: roster.maps.clone(),
                 length_secs: roster.length_secs,
                 recorder_name: roster.recorder().and_then(|r| r.names.last().cloned()),
+                recorder_id: roster.recorder().and_then(|r| r.steam_id.clone()),
+                recorder_names: roster
+                    .recorder()
+                    .map(|r| r.names.clone())
+                    .unwrap_or_default(),
                 hltv_name: roster.hltv_name.clone(),
                 player_name: player.names.last().cloned().unwrap_or_default(),
             })

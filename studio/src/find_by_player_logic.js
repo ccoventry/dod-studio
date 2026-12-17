@@ -44,16 +44,37 @@ export function withoutNested(folders) {
   return unique.filter((f) => !unique.some((g) => g !== f && keyOf(f).startsWith(`${keyOf(g)}\\`)));
 }
 
+const STEAM_ID64 = /^\d{17}$/;
+
 /** Whether a queued piece could be of the search hit `m`: the same kind of
- *  recording, and the same recorder when both sides name one. A hit has no
- *  recorder id, so the name is what there is. */
+ *  recording, and the same recorder when both sides name one: by SteamID64
+ *  when both have one, else by name, any name the recorder had in the demo (a
+ *  piece carries the name they had in its own map, so a rename between maps
+ *  must not matter). */
 function sameRecording(m, piece) {
   const pov = m.demoType === 'POV';
   if (piece?.is_pov === true && !pov) return false;
   if (piece?.is_pov === false && pov) return false;
-  const a = String(m.recorderName || '').toLowerCase();
-  const b = String(piece?.recorder_name || '').toLowerCase();
-  return !pov || !a || !b || a === b;
+  if (!pov) return true;
+  if (STEAM_ID64.test(m.recorderId || '') && STEAM_ID64.test(piece?.recorder_id || '')) {
+    return m.recorderId === piece.recorder_id;
+  }
+  const names = [m.recorderName, ...(m.recorderNames || [])].filter(Boolean).map((n) => n.toLowerCase());
+  const own = String(piece?.recorder_name || '').toLowerCase();
+  return names.length === 0 || !own || names.includes(own);
+}
+
+/** How many of the demo's maps have a piece in the queue, trying the file
+ *  name of the copy listed and of each other copy (a row is listed under one
+ *  copy's name, and the pieces carry the name Split Maps was given), the best
+ *  of them. */
+function piecesOf(m, table) {
+  let best = null;
+  for (const path of [m.path, ...(m.copies || [])]) {
+    const found = mapsWithPieces({ path, signon_maps: m.maps }, table, (piece) => sameRecording(m, piece));
+    if (found && (!best || found.have > best.have)) best = found;
+  }
+  return best;
 }
 
 /** The search's matches as table rows: each with `inProject`, true when a
@@ -69,8 +90,7 @@ export function rowsFor(matches, demos) {
   const table = splitPieceTable(demos);
   return (matches || []).map((m) => {
     const held = keys.has(m.key) || [m.path, ...(m.copies || [])].some((p) => paths.has(pathKey(p)));
-    const splitPieces = held ? null
-      : mapsWithPieces({ path: m.path, signon_maps: m.maps }, table, (piece) => sameRecording(m, piece));
+    const splitPieces = held ? null : piecesOf(m, table);
     const some = splitPieces && splitPieces.have > 0 ? splitPieces : null;
     return { ...m, inProject: held || Boolean(some && some.have === some.of), splitPieces: some };
   });

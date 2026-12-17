@@ -297,7 +297,16 @@ test('a demo whose Split Maps pieces are in the project says so; with only some 
     lengthSecs: 900, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat',
   });
   await page.evaluate((demos) => {
-    window.__mockInvokeHandlers.scan_directory = () => ({ demos, unchanged: 0, copies: [], cancelled: false });
+    // The first scan is the project's pieces; Add to Project's scan brings the demo itself.
+    let scans = 0;
+    window.__mockInvokeHandlers.scan_directory = () => {
+      scans += 1;
+      const some = {
+        name: 'some.dem', path: 'E:\\new\\some.dem', file_key: 'k-some', map_name: 'dod_anzio', signon_maps: ['dod_anzio', 'dod_flash'],
+        is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'm00cat', local_player_index: 1, tickrate: 100, streaks: [],
+      };
+      return { demos: scans === 1 ? demos : [some], unchanged: 0, copies: [], cancelled: false };
+    };
     window.__mockInvokeHandlers.find_demos_by_player = () => ({
       matches: [
         { path: 'E:\\new\\all.dem', copies: [], key: 'k-all', kind: 'recorded', demoType: 'POV', map: 'dod_anzio', maps: ['dod_anzio', 'dod_flash'], lengthSecs: 900, recorderName: 'm00cat', hltvName: null, playerName: 'm00cat' },
@@ -323,8 +332,17 @@ test('a demo whose Split Maps pieces are in the project says so; with only some 
   await expect(row('none.dem').locator('input')).toBeChecked();
   await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 1 demo to Project');
   // Select all not in project leaves the partly held one for the player to tick.
+  await expect(page.locator('#find-by-player-select-new-btn')).toHaveAttribute('title', /only some of their Split Maps pieces/);
   await page.locator('#find-by-player-select-new-btn').click();
   await expect(row('some.dem').locator('input')).not.toBeChecked();
   await row('some.dem').locator('input').check();
   await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 2 demos to Project');
+  // Add the partly held demo with the one that has none: the whole of it goes into the queue beside its piece.
+  await page.locator('#find-by-player-add-btn').click();
+  await expect(page.locator('#master-demo-table-body')).toContainText('some_split2_flash');
+  await expect.poll(async () => (await calls(page, 'scan_directory')).length).toBe(2);
+  const [, add] = await calls(page, 'scan_directory');
+  expect(JSON.stringify(add.args)).toContain('some.dem');
+  expect(JSON.stringify(add.args)).toContain('none.dem');
+  expect(JSON.stringify(add.args)).not.toContain('all.dem');
 });

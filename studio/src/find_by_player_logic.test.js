@@ -169,11 +169,38 @@ describe('split pieces in the project (#2076)', () => {
     expect(row.splitPieces).toBe(null);
     expect(inProjectCell(row).text).toBe('Yes');
   });
-  it('3000 matches against a 2000-demo queue is quick', () => {
-    const matches = Array.from({ length: 3000 }, (_, i) => ({ ...uncut, path: `E:\\x\\m${i}.dem`, key: `k${i}` }));
-    const demos = Array.from({ length: 2000 }, (_, i) => piece(`other${i}`, 'dod_flash'));
-    const t = performance.now();
+  it('walks the queue once for all the matches, not once for each', () => {
+    const matches = Array.from({ length: 300 }, (_, i) => ({ ...uncut, path: `E:\\x\\m${i}.dem`, key: `k${i}` }));
+    const queue = Array.from({ length: 200 }, (_, i) => piece(`other${i}`, 'dod_flash'));
+    let walks = 0;
+    const demos = new Proxy(queue, { get(target, key) { if (key === Symbol.iterator) walks += 1; return Reflect.get(target, key); } });
     rowsFor(matches, demos);
-    expect(performance.now() - t).toBeLessThan(150);
+    expect(walks).toBe(1);
+  });
+  it('finds the pieces under a copy\'s file name (a row is listed under one copy)', () => {
+    const listed = { ...uncut, path: 'E:\\backup\\match (copy).dem', copies: ['E:\\demos\\match.dem'] };
+    const [row] = rowsFor([listed], both);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toEqual({ have: 2, of: 2 });
+  });
+  it('a recorder who renamed between maps still matches, by id or by any name they had', () => {
+    const renamed = [piece('match_split1_charlie', 'dod_charlie', { recorder_name: 'old name', recorder_id: '76561197972576010' }), piece('match_split2_flash', 'dod_flash', { recorder_name: 'new name', recorder_id: '76561197972576010' })];
+    const byId = { ...uncut, recorderName: 'new name', recorderId: '76561197972576010', recorderNames: ['old name', 'new name'] };
+    expect(rowsFor([byId], renamed)[0].inProject).toBe(true);
+    const byNames = { ...uncut, recorderName: 'new name', recorderNames: ['old name', 'new name'] };
+    expect(rowsFor([byNames], renamed)[0].inProject).toBe(true);
+    // Another recorder's id is another demo.
+    expect(rowsFor([{ ...byId, recorderId: '76561197960287930' }], renamed)[0].splitPieces).toBe(null);
+  });
+  it('a damaged or missing piece does not make the demo held', () => {
+    const damaged = [both[0], { ...both[1], damage: { bytes_unread: 10 } }];
+    const [row] = rowsFor([uncut], damaged);
+    expect(row.inProject).toBe(false);
+    expect(row.splitPieces).toEqual({ have: 1, of: 2 });
+    expect(rowsFor([uncut], [both[0], { ...both[1], missing: true }])[0].inProject).toBe(false);
+  });
+  it('a piece written beside an older one, " (2)", counts', () => {
+    const second = [piece('match_split1_charlie (2)', 'dod_charlie'), piece('match_split2_flash (3)', 'dod_flash')];
+    expect(rowsFor([uncut], second)[0].inProject).toBe(true);
   });
 });
