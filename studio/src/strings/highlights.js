@@ -64,6 +64,7 @@ export const HIGHLIGHTS_STRINGS = {
     LAUNCHING: 'Launching…',
     VIEW_TELEMETRY_BUTTON: 'View Match Telemetry',
     SELECT_ALL_CB_TITLE: 'Select/deselect all visible highlights',
+    rangeCheckLog: (count, ticked) => `[highlights] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${count} highlights in a row`,
     LAUNCH_STANDALONE_BUTTON: 'Launch Game',
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
