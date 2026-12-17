@@ -105,10 +105,11 @@ test('an analyzer file that fails to download says to reload, and a later drop w
   // The browser, the worker and the page all log the failed file; that is the
   // point here. The worker's and the browser's reports reach the test on their
   // own channels, so wait for all three before clearing, or a late one lands
-  // after the clear and fails the test (#2083).
-  const logged = (prefix) => problems.some((p) => p.startsWith(prefix));
-  await expect.poll(() => [logged('request failed:'), logged('console: The analyzer did not load'), logged('console: Failed to analyze')])
-    .toEqual([true, true, true]);
+  // after the clear and fails the test (#2083). The poll lists the logs still
+  // missing, so a failure names the one that never came.
+  const expectedLogs = ['request failed:', 'console: The analyzer did not load', 'console: Failed to analyze'];
+  await expect.poll(() => expectedLogs.filter((prefix) => !problems.some((p) => p.startsWith(prefix))))
+    .toEqual([]);
   problems.length = 0;
 
   await page.unroute('**/*.wasm');
