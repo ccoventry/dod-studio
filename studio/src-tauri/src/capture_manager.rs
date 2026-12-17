@@ -1196,20 +1196,8 @@ fn finish_batch(
         // An OBS capture test's clip (#646) is the test's alone: it must not
         // mark highlights captured, fill Last Batch or start Finish clips.
         // A Test Capture's 1 s take is its own too (#2113).
-        let event = takes_event(report.payload["session_id"].as_str().unwrap_or(""));
+        let event = crate::test_capture::takes_event(report.payload["session_id"].as_str());
         let _ = app.emit(event, report.payload);
-    }
-}
-
-/// The event a batch's checked takes go out as: a test's own, or
-/// `capture_takes_verified` for a real batch.
-fn takes_event(session_id: &str) -> &'static str {
-    if crate::obs_test_manager::is_test_session(session_id) {
-        "obs_test_takes_verified"
-    } else if crate::test_capture::is_test_session(session_id) {
-        crate::test_capture::TAKES_EVENT
-    } else {
-        "capture_takes_verified"
     }
 }
 
@@ -1302,13 +1290,10 @@ pub async fn start_capture_batch_impl(
         *running = true;
     }
 
-    // A batch reads the game's events pipe, which takes one reader: Watch in
-    // Game's follow lets go of it (#2113).
+    // The game's events pipe takes one reader, so Watch in Game's follow lets
+    // go of it; a Test Capture removes the earlier ones first (#2113).
     crate::watch_in_game::let_go_of_the_game();
-    // A Test Capture records over the earlier ones' scratch folders (#2113).
-    if crate::test_capture::is_test_session(&payload.session_id) {
-        crate::test_capture::clear_earlier(&payload.capture_directories, &payload.session_id);
-    }
+    crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id);
 
     // ── Reset cancel token from any prior run ──────────────────────────────────
     manager

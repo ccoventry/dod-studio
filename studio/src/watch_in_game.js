@@ -225,7 +225,7 @@ export function createWatchInGame({ getState }) {
         const text = STRINGS.WATCH_IN_GAME.testLanded(folder);
         endLine(text);
         showToast(text, 'success', 6000);
-        revealInExplorer(folder).catch(() => {});
+        revealInExplorer(folder).catch(() => {}); // ipc_bridge.js toasts and logs it; the strip already names the folder.
       } else {
         outcome = 'no take';
         endLine(STRINGS.WATCH_IN_GAME.TEST_NO_TAKE);

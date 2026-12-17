@@ -17,10 +17,32 @@ pub fn is_test_session(session_id: &str) -> bool {
     native::hlcr::test_capture::is_test_capture_session(session_id)
 }
 
+/// The event a batch's checked takes go out as: a test's own (the OBS
+/// capture test's, #646, or a Test Capture's), or `capture_takes_verified`
+/// for a real batch.
+pub fn takes_event(session_id: Option<&str>) -> &'static str {
+    let session_id = session_id.unwrap_or("");
+    if crate::obs_test_manager::is_test_session(session_id) {
+        "obs_test_takes_verified"
+    } else if is_test_session(session_id) {
+        TAKES_EVENT
+    } else {
+        "capture_takes_verified"
+    }
+}
+
+/// Before any capture batch records: a Test Capture removes the earlier
+/// ones' folders; any other batch leaves them.
+pub fn before_batch(capture_dirs: &[String], session: &str) {
+    if is_test_session(session) {
+        clear_earlier(capture_dirs, session);
+    }
+}
+
 /// Removes the Test Capture folders an earlier Test Capture left in each of
 /// `capture_dirs`, keeping `session`'s, before a new one records. Only
 /// folders named as a Test Capture's are touched (`is_test_capture_session`).
-pub fn clear_earlier(capture_dirs: &[String], session: &str) {
+fn clear_earlier(capture_dirs: &[String], session: &str) {
     for dir in capture_dirs {
         let earlier = native::hlcr::test_capture::earlier_test_captures(Path::new(dir), session);
         let mut removed = 0;
@@ -60,7 +82,7 @@ mod tests {
         ] {
             std::fs::create_dir_all(root.join(name).join("dodstudio_chain_01_b0")).unwrap();
         }
-        clear_earlier(
+        before_batch(
             &[root.display().to_string()],
             "test_capture_20261217_100000",
         );
@@ -69,5 +91,32 @@ mod tests {
         assert!(root.join("session_20261216_100000").exists());
         assert!(is_test_session("test_capture_20261217_100000"));
         assert!(!is_test_session("session_20261217_100000"));
+    }
+
+    #[test]
+    fn a_real_batch_leaves_the_test_captures_alone() {
+        let root = crate::test_support::Scratch::new("test_capture_real_batch");
+        std::fs::create_dir_all(root.join("test_capture_20261216_100000")).unwrap();
+        before_batch(&[root.display().to_string()], "session_20261217_100000");
+        assert!(root.join("test_capture_20261216_100000").exists());
+    }
+
+    /// A test batch's takes go out as that test's own event, so they never
+    /// mark a highlight captured or fill Last Batch (#646, #2113).
+    #[test]
+    fn a_test_batchs_takes_go_out_as_its_own_event() {
+        assert_eq!(
+            takes_event(Some("session_20261217_100000")),
+            "capture_takes_verified"
+        );
+        assert_eq!(takes_event(None), "capture_takes_verified");
+        assert_eq!(
+            takes_event(Some("obs_test_20261217_100000_120fps")),
+            "obs_test_takes_verified"
+        );
+        assert_eq!(
+            takes_event(Some("test_capture_20261217_100000")),
+            "test_capture_takes_verified"
+        );
     }
 }

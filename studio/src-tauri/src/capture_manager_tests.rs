@@ -1146,21 +1146,3 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     assert_eq!(failed.outcome(), "error");
     assert_ne!(failed.outcome(), "planned");
 }
-
-/// A test batch's takes go out as that test's own event, so they never mark
-/// a highlight captured or fill Last Batch (#646, #2113).
-#[test]
-fn a_test_batchs_takes_go_out_as_its_own_event() {
-    assert_eq!(
-        takes_event("session_20261217_100000"),
-        "capture_takes_verified"
-    );
-    assert_eq!(
-        takes_event("obs_test_20261217_100000_120fps"),
-        "obs_test_takes_verified"
-    );
-    assert_eq!(
-        takes_event("test_capture_20261217_100000"),
-        "test_capture_takes_verified"
-    );
-}
