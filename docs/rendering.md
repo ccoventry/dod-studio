@@ -6,7 +6,7 @@ How the Render tab turns a captured take into an editing file, what limits how f
 
 - One FFmpeg per take, the user's own (the override path, `local/tools/ffmpeg.exe`, else PATH), up to Max Concurrent Renders at once, each with the machine's threads divided between them (`native/src/hlcr/renderer/ffmpeg_args.rs`).
 - ProRes choices through `prores_aw` (#1854; 422 is the default), both NVENC choices at `-preset p6 -tune hq -rc constqp -qp 15` (#1853), the HUD pass in `prores_ks` 4444 with alpha. MP4 outputs carry AAC sound, because VEGAS played PCM in MP4 (FFmpeg tags it `ipcm`) as static (159f70dd); MOV and AVI outputs carry PCM.
-- RGB to YUV uses FFmpeg's default conversion: the BT.601 matrix, limited range, and no colour tags in the file (pure red becomes Y=81, where BT.709 gives 63; `ffprobe` shows `color_space=unknown`). Whether VEGAS reads that right is #1862.
+- RGB to YUV uses FFmpeg's default conversion: the BT.601 matrix, limited range, and no colour tags in the file (pure red becomes Y=81, where BT.709 gives 63; `ffprobe` shows `color_space=unknown`). VEGAS 21 reads every one of these files as BT.709, so saturated colours shift (#1862, measured in [intermediate_codec_comparison.md](intermediate_codec_comparison.md), "Colour matrix and range in VEGAS 21").
 
 ## What sets the pace (measured 2026-12-17)
 
@@ -44,8 +44,8 @@ Quality on the same clip (first 900 frames, every 2nd scored, #1816's `libvmaf` 
 | More renders at once | Nothing to change | No faster in total for ProRes or NVENC on this PC |
 | HEVC NVENC as the default | Not proposed | The owner kept ProRes 422 (#1917) |
 | Skip the render (capture straight to NVENC) | On #1863 | Measured there; the owner decides after its follow-up run |
-| BT.709 conversion and colour tags | The recommendation: spike #1862, 2 h | Costs no render time; whether VEGAS needs it was never measured, and VMAF cannot see a matrix mismatch |
+| BT.709 conversion and colour tags | The recommendation: spike #1862, 2 h | Costs no render time, and VMAF cannot see a matrix mismatch; #1862 then measured that VEGAS 21 needs it for every codec |
 
 What real use showed (the owner's activity logs, 2026-11-09 to 2026-12-15): 371 of 378 render batches were ProRes 422 at 300 fps, most of them rendered while capturing; no render failed except by cancel; one 10 s clip alone after #1914 rendered in 2.5-2.6x from an NVMe drive, about 27 GB a minute. Most render issues closed in the month before were about the render queue (Clear Queue, Render While Capturing, crash recovery, resumed segments), not about encoding.
 
-Not measured: how VEGAS reads any of these files (#1862), renders while the game captures, NVENC on cards with more than one encoder, takes read from an NVMe drive rather than the RAM cache.
+Not measured: renders while the game captures, NVENC on cards with more than one encoder, takes read from an NVMe drive rather than the RAM cache.
