@@ -558,6 +558,37 @@ static ACTIVE_STYLE: RwLock<String> = RwLock::new(String::new());
 /// Hash of the style cvar's text as last seen by [`poll_hd`], so a frame
 /// where it hasn't changed costs a hash and nothing else.
 static STYLE_SEEN: AtomicU32 = AtomicU32::new(0);
+/// Moves each time the style cvar's text changes, so what loads files of
+/// the style can check whether [`style_in_force`] changed (`deathmsg::even`
+/// loads the new style's kill-feed atlas, #2086).
+static STYLE_GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// A number that moves each time the style cvar's text changes.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill-feed atlas follows it")
+)]
+pub(crate) fn style_generation() -> u32 {
+    STYLE_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Whether the sprite folders, as this session indexed them for the style in
+/// force (overrides included), hold an HD file for the sprite frame uploaded
+/// as `sprites/<sprite>.spr_<frame>` with these pixels: what that frame's
+/// upload will find. The index is read once per style per session, so a file
+/// written since is not in it. `deathmsg::even` asks before it hands the
+/// engine a kill-feed atlas (#2086); a load-time call, never per frame.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill-feed atlas asks")
+)]
+pub(crate) fn sprite_frame_listed(sprite: &str, frame: usize, indices: &[u8], pal: &[u8]) -> bool {
+    let stem = file_stem_name(&format!("{sprite}_{frame}"));
+    SPRITE_INDEX
+        .get(build_sprite_index)
+        .files
+        .contains_key(&(stem, fnv1a32(&[indices, pal])))
+}
 
 /// `ds_hd_enabled`: HD replacements on (1) or off (0). Same timing as the
 /// style: a change applies to what loads next.
@@ -749,6 +780,9 @@ pub fn poll_hd() {
         let hash = fnv1a32(&[bytes]);
         if STYLE_SEEN.swap(hash, Ordering::AcqRel) != hash {
             let chosen = chosen_style();
+            // Also before any HD file loaded: what follows the style
+            // compares the name it loaded for.
+            STYLE_GENERATION.fetch_add(1, Ordering::Relaxed);
             let changed = ACTIVE_STYLE.write().ok().is_some_and(|mut s| {
                 let was = std::mem::replace(&mut *s, chosen.clone());
                 !was.is_empty() && was != chosen
@@ -2623,6 +2657,13 @@ unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const Atomi
         GLT_SPRITE | GLT_HUDSPRITE => sprite_frame_name(&identifier),
         _ => identifier.to_string(),
     };
+    // A kill-feed atlas claims its slot whether its frame has an HD file or
+    // not, so the even layout tells "no HD files" from "too many atlases".
+    if texture_type == GLT_HUDSPRITE
+        && let Some((sprite, _)) = crate::hud_sprite_edges::atlas_frame_of(&name)
+    {
+        crate::hud_sprite_edges::note_atlas(sprite);
+    }
     let log = LOG_TEXTURE_LOADS.load(Ordering::Relaxed);
     let skip = |miss: Miss, why: &str| {
         if log {
@@ -2785,8 +2826,8 @@ unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const Atomi
     if let Some(sheet) = soft_sheet {
         crate::hud_sprite_edges::mark_soft(sheet);
     }
-    if let Some(frame) = atlas_frame {
-        crate::hud_sprite_edges::mark_atlas_soft(frame);
+    if let Some((sprite, frame)) = atlas_frame {
+        crate::hud_sprite_edges::mark_atlas_soft(sprite, frame);
     }
 
     replaced.fetch_add(1, Ordering::Relaxed);

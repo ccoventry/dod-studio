@@ -630,6 +630,13 @@ mod hook {
             bottom: r.bottom,
         };
         let (rect, game_rect) = (wrect(b.rect), wrect(game));
+        // A rule naming the shared atlas hides the even feed whatever atlas
+        // draws it (#2086); `draw_holes_instead` checks the drawn one's path.
+        if super::super::even::atlas_hidden(super::super::even::sprite_path(), |p| {
+            crate::hide_asset::should_hide(p, crate::hide_asset::DrawnAs::HudSprite)
+        }) {
+            return;
+        }
         let draw = || unsafe {
             crate::hud_sprites::draw_holes_instead(
                 super::super::even::handle(),
