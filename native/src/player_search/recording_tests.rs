@@ -293,3 +293,39 @@ fn a_clock_only_start_is_read_on_to_the_first_frame_with_entities() {
     // Cut before that frame ends: no key, never the clock-only one.
     assert_eq!(key_of(&bytes[..content_at + content.len() - 1]), None);
 }
+
+#[test]
+fn the_start_gives_the_user_ids_of_the_players_with_a_steamid() {
+    // The fixture's recorder is its one player with a SteamID64 (the others
+    // are bots): user id 3 in the LOADING section's userinfo.
+    let (fixture, start) = fixture_start();
+    let sid = "76561197961831029";
+    assert_eq!(start.user_ids, BTreeMap::from([(sid.to_string(), 3)]));
+    let server = read_start(&mut Cursor::new(&fixture))
+        .unwrap()
+        .and_then(|s| s.server)
+        .unwrap();
+    assert_eq!(server.user_ids, start.user_ids);
+
+    // Another user id there: the user ids change, the key does not (a
+    // reconnect is the same recording's start in every other byte).
+    let first_playback = start.message_spans[0].0 as usize;
+    let info_at = start.server_info_at as usize;
+    let message_at = (info_at..first_playback)
+        .find(|&at| {
+            let text = &fixture[at + 6..first_playback];
+            let text = &text[..text.iter().position(|&b| b == 0).unwrap_or(0)];
+            fixture[at] == super::super::roster::SVC_UPDATE_USER_INFO
+                && text.len() <= super::super::roster::MAX_USER_INFO
+                && text.windows(sid.len()).any(|w| w == sid.as_bytes())
+        })
+        .expect("the recorder's userinfo is in the LOADING section");
+    let mut other = fixture.clone();
+    other[message_at + 2..message_at + 6].copy_from_slice(&9i32.to_le_bytes());
+    let changed = read_start(&mut Cursor::new(&other)).unwrap().unwrap();
+    assert_eq!(
+        changed.server.unwrap().user_ids,
+        BTreeMap::from([(sid.to_string(), 9)])
+    );
+    assert_eq!(Some(changed.key), key_of(&fixture));
+}

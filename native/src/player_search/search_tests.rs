@@ -630,6 +630,52 @@ fn a_cloud_only_version_2_roster_is_still_listed_without_a_recording_key() {
 }
 
 #[test]
+fn a_cloud_only_version_3_roster_stays_listed_without_a_match() {
+    // Two recordings of one half, both only in the cloud, cached by version
+    // 3 (a recording key, no server): their starts are not read, so they are
+    // listed apart until the cloud may be read.
+    let dir = Scratch::new("player_search_v3_cloud");
+    let (cloud, _) = cloud_and_local(&dir);
+    let other = Keyed {
+        path: dir.path().join("b cloud.dem"),
+        key: "k2".to_string(),
+        size: cloud.size,
+    };
+    std::fs::write(&other.path, crate::test_support::ci_fixture()).unwrap();
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud]), ("k2", vec![&other])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+    for (key, recording) in [("k", "one"), ("k2", "two")] {
+        let mut old = fixture_roster();
+        old.recording = Some(recording.into());
+        old.server = None;
+        old.recording_read = false;
+        run.cache.put_roster(key, old);
+    }
+
+    run.read_missing_rosters(&groups);
+    let rows = match_groups(
+        &groups,
+        &run.cache,
+        &request(dir.path(), recorder_query(), &ALL_KINDS),
+        &cancel,
+    );
+
+    assert_eq!(
+        (
+            run.outcome.read_now,
+            run.outcome.in_cloud,
+            run.outcome.from_cache,
+            run.outcome.starts_read
+        ),
+        (0, 0, 2, 0)
+    );
+    assert!(run.cache.needs_recording("k") && run.cache.needs_recording("k2"));
+    let shown: Vec<Option<usize>> = rows.iter().map(|r| r.same_match).collect();
+    assert_eq!(shown, [None, None]);
+}
+
+#[test]
 fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
     let dir = Scratch::new("player_search_start_unread");
     let gone = Keyed {
@@ -689,6 +735,7 @@ fn a_version_3_roster_has_its_start_read_again_for_the_server() {
         .and_then(|r| r.server.clone())
         .expect("the start read gave the server");
     assert_eq!(server, fixture_roster().server.unwrap());
+    assert!(!server.user_ids.is_empty(), "and the user ids at the start");
     let again = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
     assert_eq!((again.read_now, again.starts_read), (0, 0));
 }
@@ -722,6 +769,7 @@ fn the_rows_of_one_match_are_listed_together_and_numbered() {
         r.server = Some(recording::ServerStart {
             name: server.into(),
             spawn_count: 5,
+            user_ids: Default::default(),
         });
         r.players = std::iter::once(me.clone()).chain(others.clone()).collect();
         r
@@ -737,7 +785,7 @@ fn the_rows_of_one_match_are_listed_together_and_numbered() {
         read_cloud_only: false,
     };
 
-    let rows = match_groups(&groups, &cache, &req);
+    let rows = match_groups(&groups, &cache, &req, &AtomicBool::new(false));
 
     let shown: Vec<(&str, Option<usize>)> = rows
         .iter()

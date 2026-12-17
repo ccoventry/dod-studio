@@ -51,7 +51,8 @@
 //! than 1 s into the playback in 85 of the survey's 1,559 distinct files,
 //! more than 5 s in 21 (9 recordings, all HLTV), at most 10.0 s.
 
-use super::roster::server_info_len;
+use super::roster::{SVC_UPDATE_USER_INFO, UserInfo, is_steam_id64, server_info_len};
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 
 /// `svc_time`'s message id.
@@ -94,7 +95,7 @@ pub fn recording_key<R: Read + Seek>(reader: &mut R) -> std::io::Result<Option<S
 /// The server a recording was made on, from its first server info (#2119):
 /// what Find by Player's same-match test compares
 /// (`super::same_match`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ServerStart {
     /// The server's name as the recording's server info gives it. An HLTV
     /// demo carries the proxy's view of it (`Philly Lan Server 1:0`,
@@ -103,6 +104,16 @@ pub struct ServerStart {
     /// The server's spawn count: map loads since it started. Every recording
     /// of one map load carries the same, HLTV demos too.
     pub spawn_count: i32,
+    /// Each player's user id at the start, by SteamID64: the userinfo of
+    /// everyone connected when the recording signed on, which the LOADING
+    /// section replays. A user id is the server's connection counter: a
+    /// player keeps it across map loads for as long as they stay connected,
+    /// and gets another after a reconnect or a server restart, so two
+    /// recordings of one server run carry the same ones whatever the server
+    /// is called. An HLTV demo relays the game server's. Empty in a roster
+    /// read before #2119's fix round, and for players without a SteamID64.
+    #[serde(default)]
+    pub user_ids: BTreeMap<String, i32>,
 }
 
 /// A recording's key and its server, read from its start.
@@ -117,7 +128,10 @@ pub fn read_start<R: Read + Seek>(reader: &mut R) -> std::io::Result<Option<Reco
     match find_start(reader) {
         Ok(start) => Ok(Some(RecordingStart {
             key: key_text(&start.server_info, &start.messages),
-            server: server_of(&start.server_info),
+            server: server_of(&start.server_info).map(|server| ServerStart {
+                user_ids: start.user_ids,
+                ..server
+            }),
         })),
         Err(Stop::NoKey) => Ok(None),
         Err(Stop::Io(e)) => Err(e),
@@ -138,7 +152,25 @@ fn server_of(server_info: &[u8]) -> Option<ServerStart> {
     Some(ServerStart {
         name: String::from_utf8_lossy(host).trim().to_string(),
         spawn_count,
+        user_ids: BTreeMap::new(),
     })
+}
+
+/// Adds the user id of each player with a SteamID64 whose
+/// `svc_updateuserinfo` is in `bytes` (the same byte scan as the roster's,
+/// `super::roster::UserInfo`), keeping the first one a player shows.
+fn add_user_ids(bytes: &[u8], into: &mut BTreeMap<String, i32>) {
+    for at in 0..bytes.len() {
+        if bytes[at] != SVC_UPDATE_USER_INFO {
+            continue;
+        }
+        let Some(info) = UserInfo::read(&bytes[at..]) else {
+            continue;
+        };
+        if let Some(sid) = info.value("*sid").filter(|s| is_steam_id64(s)) {
+            into.entry(sid.to_string()).or_insert(info.user_id);
+        }
+    }
 }
 
 /// What the key is made of, and where each part sits in the file (the
@@ -153,6 +185,9 @@ pub(super) struct Start {
     pub(super) messages: Vec<u8>,
     /// Where each of those messages starts in the file, and its length.
     pub(super) message_spans: Vec<(u64, usize)>,
+    /// The user ids the LOADING section gives after the server info
+    /// ([`ServerStart::user_ids`]).
+    pub(super) user_ids: BTreeMap<String, i32>,
 }
 
 /// Why [`find_start`] found no start.
@@ -176,6 +211,7 @@ pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Result<Start, Stop> 
     let mut server_info: Option<(Vec<u8>, u64)> = None;
     let mut in_playback = false;
     let mut key = KeyMessages::default();
+    let mut user_ids = BTreeMap::new();
     while walk.pos < SEARCH_BYTES {
         let mut header = [0u8; FRAME_HEADER_BYTES];
         walk.read(&mut header)?;
@@ -187,24 +223,28 @@ pub(super) fn find_start<R: Read + Seek>(reader: &mut R) -> Result<Start, Stop> 
                     .and_then(|l| usize::try_from(l).ok())
                     .filter(|l| *l <= MAX_MESSAGE)
                     .ok_or(Stop::NoKey)?;
-                if server_info.is_some() && !in_playback {
-                    walk.skip(length)?;
-                    continue;
-                }
                 let message_at = walk.pos;
                 let mut message = vec![0u8; length];
                 walk.read(&mut message)?;
                 let Some((info, info_at)) = &server_info else {
-                    server_info = first_server_info(&message)
-                        .map(|(at, info)| (info, message_at + at as u64));
+                    server_info = first_server_info(&message).map(|(at, info)| {
+                        // The userinfo after it in the same message.
+                        add_user_ids(&message[at + info.len()..], &mut user_ids);
+                        (info, message_at + at as u64)
+                    });
                     continue;
                 };
+                if !in_playback {
+                    add_user_ids(&message, &mut user_ids);
+                    continue;
+                }
                 if key.push(message_at, &message) {
                     return Ok(Start {
                         server_info: info.clone(),
                         server_info_at: *info_at,
                         messages: key.bytes,
                         message_spans: key.spans,
+                        user_ids,
                     });
                 }
             }

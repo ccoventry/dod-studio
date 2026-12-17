@@ -215,7 +215,7 @@ fn search_with(
     let groups = group_by_key(&keyed);
     run.outcome.copies_skipped = keyed.len() - groups.len();
     run.read_missing_rosters(&groups);
-    run.outcome.matches = match_groups(&groups, &run.cache, request);
+    run.outcome.matches = match_groups(&groups, &run.cache, request, cancel);
     run.forget_moved_demos(&listing);
 
     // Only a cache: a failed save costs the next search time, nothing else.
@@ -629,11 +629,13 @@ fn read_first_start(copies: &[&Keyed]) -> Result<Option<recording::RecordingStar
 
 /// Each key whose roster holds the player in one of the request's kinds,
 /// one recording's files at other lengths folded into its longest match:
-/// every file of that recording counts, the player in it or not.
+/// every file of that recording counts, the player in it or not; the rows
+/// of one match next to each other unless `cancel` is set ([`same_match`]).
 fn match_groups(
     groups: &BTreeMap<&str, Vec<&Keyed>>,
     cache: &RosterCache,
     request: &SearchRequest,
+    cancel: &AtomicBool,
 ) -> Vec<DemoMatch> {
     let candidates: Vec<other_lengths::Candidate> = groups
         .iter()
@@ -684,7 +686,7 @@ fn match_groups(
         .collect();
     let mut matches = other_lengths::fold(candidates);
     matches.sort_by(|a, b| a.path.cmp(&b.path));
-    same_match::group(matches, |key| cache.roster(key))
+    same_match::group(matches, |key| cache.roster(key), cancel)
 }
 
 /// `work` over `items`, [`READ_WORKERS`] at a time, results in `items`' order;

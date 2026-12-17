@@ -27,14 +27,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `svc_updateuserinfo`'s message id.
-const SVC_UPDATE_USER_INFO: u8 = 13;
+pub(super) const SVC_UPDATE_USER_INFO: u8 = 13;
 /// `svc_serverinfo`'s message id.
 const SVC_SERVER_INFO: u8 = 11;
 /// From `svc_updateuserinfo`'s id to its string: the slot (1 byte) and the
 /// user id (4).
 const USER_INFO_STRING_AT: usize = 6;
 /// The engine's `MAX_INFO_STRING`: no userinfo is longer.
-const MAX_USER_INFO: usize = 256;
+pub(super) const MAX_USER_INFO: usize = 256;
 /// From `svc_serverinfo`'s id to its game folder string.
 pub(super) const GAME_DIR_AT: usize = 32;
 /// The longest map file name a server info is believed to carry.
@@ -401,20 +401,23 @@ fn signon_fields(bytes: &[u8]) -> Option<(u8, String, usize)> {
 
 /// A 17-digit SteamID64, as `analysis::player::steam_id_of` takes one. The
 /// HLTV proxy's `*sid` is 17 digits too, but its userinfo never gets here.
-fn is_steam_id64(text: &str) -> bool {
+pub(super) fn is_steam_id64(text: &str) -> bool {
     text.len() == 17 && text.starts_with("7656") && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// One `svc_updateuserinfo` that reads as one.
-struct UserInfo {
+pub(super) struct UserInfo {
     slot: u8,
-    user_id: i32,
+    /// The server's connection counter for the player: the same for as
+    /// long as they stay connected, across map loads; another number after a
+    /// reconnect or a server restart (`super::same_match` compares it).
+    pub(super) user_id: i32,
     pairs: Vec<(String, String)>,
 }
 
 impl UserInfo {
     /// The message at the start of `bytes`, or `None` when it isn't one.
-    fn read(bytes: &[u8]) -> Option<Self> {
+    pub(super) fn read(bytes: &[u8]) -> Option<Self> {
         let slot = *bytes.get(1)?;
         if slot >= MAX_SLOTS {
             return None;
@@ -448,7 +451,7 @@ impl UserInfo {
         })
     }
 
-    fn value(&self, key: &str) -> Option<&str> {
+    pub(super) fn value(&self, key: &str) -> Option<&str> {
         self.pairs
             .iter()
             .find(|(k, _)| k == key)

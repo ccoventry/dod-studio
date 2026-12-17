@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
+import { STRINGS } from './strings.js';
 
 describe('playerQuery', () => {
   it('turns a SteamID in any form into its SteamID64', () => {
@@ -299,6 +300,14 @@ describe('rows of one match (#2119)', () => {
     expect(cells[5].band).not.toBe(cells[3].band);
     expect(cells[2]).toEqual({ text: '', title: '', band: '' });
     expect(cells[0].title).toContain('same map, server and players');
+    // A quick test before any scan; the queue's grouping is the full one.
+    expect(cells[0].title).toContain("the queue's Group by: Match, after a scan, is the full one");
+  });
+
+  it('says in the legend what a band means and the one rematch it cannot tell', () => {
+    const legend = STRINGS.FIND_BY_PLAYER.MATCH_LEGEND;
+    expect(legend).toContain('Rows with the same Match number sit together, with a band on their left');
+    expect(legend).toContain('A rematch gets its own number unless it was played straight after on the same server.');
   });
 
   it('counts the matches in the summary line, and says nothing when there are none', () => {

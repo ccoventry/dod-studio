@@ -37,9 +37,9 @@ export const FIND_BY_PLAYER_STRINGS = {
     /** The Same match column (#2119): rows of one match, both halves and every recorder, sit together and share a number. */
     HEADER_MATCH: 'Same match',
     matchLabel: (n) => `Match ${n}`,
-    MATCH_TITLE: 'Recordings of one match: the same map, server and players. Its HLTV and POV demos, both halves, are listed together, first half first.',
+    MATCH_TITLE: 'Recordings of one match: the same map, server and players. Its HLTV and POV demos, both halves, are listed together, first half first. A quick match from each demo\'s start, before any scan: the queue\'s Group by: Match, after a scan, is the full one.',
     /** The legend under the table, shown when a search lists one. */
-    MATCH_LEGEND: 'Rows with the same Match number, and the same band on their left, are recordings of one match (the same map, server and players), listed together. A rematch on the same map gets its own number.',
+    MATCH_LEGEND: 'Rows with the same Match number sit together, with a band on their left: recordings of one match (the same map, server and players). A rematch gets its own number unless it was played straight after on the same server.',
     /** The Type cell: the searched player's own POV demo, someone else's POV demo they are in, an HLTV demo. */
     TYPE_POV: 'POV',
     TYPE_OTHER_POV: 'Other POV',

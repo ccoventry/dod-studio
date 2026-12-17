@@ -404,7 +404,7 @@ test('trims and cuts of one recording are one row with their other lengths; one 
   await expect(page.locator('#find-by-player-add-btn')).toHaveText('Add 1 demo to Project');
 });
 
-test('rows of one match are labelled with one number and one band, with a legend; a rematch gets its own (#2119)', async ({ page }) => {
+test('rows of one match are labelled with one number and one band, with a legend (#2119)', async ({ page }) => {
   await page.evaluate(() => {
     const demo = (path, key, demoType, sameMatch) => ({
       path, copies: [], key, kind: demoType === 'HLTV' ? 'inHltv' : 'recorded', demoType, map: 'dod_armory_b6', maps: ['dod_armory_b6'],
@@ -440,10 +440,22 @@ test('rows of one match are labelled with one number and one band, with a legend
     ['pub.dem', '', ''],
   ]);
   await expect(rows.nth(0).locator('td').nth(7)).toHaveAttribute('title', /same map, server and players/);
-  // The band shows on the row's first cell.
-  const band = await rows.nth(0).locator('td').first().evaluate((td) => getComputedStyle(td).boxShadow);
-  expect(band).toContain('inset');
+  // The band shows on the row's first cell, the odd matches' in the light
+  // blue token (over 3:1 against the window), the even ones' in another.
+  const bandOf = (i) => rows.nth(i).locator('td').first().evaluate((td) => getComputedStyle(td).boxShadow);
+  const infoLight = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.color = 'var(--info-light)';
+    document.body.appendChild(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  expect(await bandOf(0)).toContain('inset');
+  expect(await bandOf(0)).toContain(infoLight);
+  expect(await bandOf(2)).toContain('inset');
+  expect(await bandOf(2)).not.toContain(infoLight);
   await expect(legend).toBeVisible();
-  await expect(legend).toContainText('A rematch on the same map gets its own number.');
+  await expect(legend).toContainText('A rematch gets its own number unless it was played straight after on the same server.');
   await expect(page.locator('#find-by-player-status')).toContainText('2 matches with more than one recording listed together');
 });

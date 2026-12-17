@@ -1042,9 +1042,10 @@ button.danger-btn {
 
 /* Rows of one match (#2119) share a band down their left edge, in one of
    two tints taken in turn, so two matches listed one after the other read
-   apart. */
+   apart. Both are over 3:1 against the window (WCAG 1.4.11): --info-light
+   7.5:1, --text-subtle 7.2:1. */
 #find-by-player-table tr.find-by-player-match-odd td:first-child {
-  box-shadow: inset 3px 0 0 var(--primary-accent);
+  box-shadow: inset 3px 0 0 var(--info-light);
 }
 #find-by-player-table tr.find-by-player-match-even td:first-child {
   box-shadow: inset 3px 0 0 var(--text-subtle);
