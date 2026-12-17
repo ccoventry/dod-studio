@@ -93,7 +93,7 @@ jobs:
         include:
           - part: native
             # opt-level 0 for native's test build only (Cargo.toml keeps 3 for
-            # the app): compile 4-5 min -> ~80 s, tests slower (#2097, #2103,
+            # the app): compile 4-5 min -> 1.5-2 min, the test run 48 s -> 70-80 s (#2097, #2103,
             # docs/dev_workflow.md).
             packages: -p native --config profile.test.package.native.opt-level=0
           - part: studio
