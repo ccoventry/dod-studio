@@ -19,7 +19,8 @@ Output: markdown per issue (stdout, one file per issue with --out, or one file w
 
 --lint lists label and title problems: `on-dev` with no merged PR citing it (by PR text
 or by dev commits), `ready` with `needs-decision`, no `area:` label, an `[Area]` title
-prefix other than [R&D] / [Spec] (`[Chore]` is still accepted until issue_types.py has run, #2087), old console prefixes (`dodtools_`,
+prefix other than [R&D] / [Spec], a `[Chore]` prefix (the Task type replaces it, #2087), an issue
+with no issue type (an `[R&D]` one is exempt: no custom type on a user-owned repo), old console prefixes (`dodtools_`,
 `dodstudio_hide_`) in the title. Exit 1 when it finds any.
 
 Needs `gh`, signed in, and git. Fetches origin/dev first (--no-fetch to skip). Only
@@ -35,9 +36,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_util  # noqa: E402
 import pr_files  # noqa: E402
 
-ISSUE_FIELDS = "number,title,state,labels,body,comments,url,closedByPullRequestsReferences"
+ISSUE_FIELDS = "number,title,state,labels,body,comments,url,closedByPullRequestsReferences,issueType"
 PR_FIELDS = "number,title,body,state,headRefName,baseRefName,mergedAt,closingIssuesReferences"
-ALLOWED_PREFIXES = {"[R&D]", "[Chore]", "[Spec]"}
+ALLOWED_PREFIXES = {"[R&D]", "[Spec]"}
 OLD_CONSOLE_PREFIXES = ("dodtools_", "dodstudio_hide_")
 # A repo path or a file name with an extension the repo has, as an issue writes it.
 FILE_TOKEN = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:rs|js|cjs|mjs|py|ps1|md|toml|json|cfg|res|txt|"
@@ -118,8 +119,13 @@ def lint(issue, merged_evidence):
     if not any(name.startswith("area:") for name in labels):
         problems.append("no area: label")
     prefix = re.match(r"^\s*(\[[^\]]*\])", title)
-    if prefix and prefix.group(1) not in ALLOWED_PREFIXES:
-        problems.append(f"title prefix {prefix.group(1)} (only [R&D], [Chore], [Spec]; the area is a label)")
+    if prefix and prefix.group(1) == "[Chore]":
+        problems.append("title prefix [Chore] (use the Task issue type)")
+    elif prefix and prefix.group(1) not in ALLOWED_PREFIXES:
+        problems.append(f"title prefix {prefix.group(1)} (only [R&D], [Spec]; the area is a label)")
+    # Data fetched without the field has no "issueType" key at all: nothing to check then.
+    if "issueType" in issue and not issue["issueType"] and not (prefix and prefix.group(1) == "[R&D]"):
+        problems.append("no issue type (Bug, Feature or Task)")
     for old in OLD_CONSOLE_PREFIXES:
         if old in title:
             problems.append(f"old console prefix {old} in the title")

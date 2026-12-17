@@ -103,8 +103,16 @@ class LintTests(unittest.TestCase):
         problems = st.lint(issue(title="[Capture Studio] dodtools_seek and dodstudio_hide_hud"), set())
         self.assertEqual(len(problems), 3)
         self.assertIn("[Capture Studio]", problems[0])
-        for ok in ("[R&D] x", "[Chore] x", "[Spec] x"):
+        for ok in ("[R&D] x", "[Spec] x"):
             self.assertEqual(st.lint(issue(title=ok), set()), [])
+
+    def test_a_chore_prefix_is_flagged(self):
+        self.assertEqual(st.lint(issue(title="[Chore] x"), set()), ["title prefix [Chore] (use the Task issue type)"])
+
+    def test_a_missing_issue_type_is_flagged_except_for_rnd(self):
+        self.assertEqual(st.lint(dict(issue(), issueType=None), set()), ["no issue type (Bug, Feature or Task)"])
+        self.assertEqual(st.lint(dict(issue(), issueType={"name": "Task"}), set()), [])
+        self.assertEqual(st.lint(dict(issue(title="[R&D] x"), issueType=None), set()), [])
 
 
 class ForTests(unittest.TestCase):
