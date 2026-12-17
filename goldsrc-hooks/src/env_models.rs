@@ -44,7 +44,7 @@
 //!
 //! Its own switch, [`NAME`], on by default: the map's own sandbags and
 //! banisters missing from a POV demo played as HLTV are a fault nobody would
-//! choose, not a look (#2042, CLAUDE.md "Stock look by default").
+//! choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default").
 //! Turned on mid-demo, the models appear on the next frame. Turned off, the
 //! carrier already made stays until the next map load (the game's `InitHUD`
 //! drops it), so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns

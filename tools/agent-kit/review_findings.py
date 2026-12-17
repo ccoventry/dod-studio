@@ -1,4 +1,4 @@
-"""Reads a PR's `## Review findings` comment and says what is missing from it (CLAUDE.md,
+"""Reads a PR's `## Review findings` comment and says what is missing from it (docs/pr_rules.md,
 "Every review finding gets an outcome before merge"). Used by merge_train.py; pure, no `gh`.
 
 The comment's first line is exactly `## Review findings`. What follows is either the single

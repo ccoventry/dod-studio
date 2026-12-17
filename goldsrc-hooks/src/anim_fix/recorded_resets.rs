@@ -45,7 +45,7 @@
 //! The playback's calls go straight to the engine's function, past both
 //! function tables; [`super::demo_weapon_anim`] points them here.
 //!
-//! `ds_spec_match_pov` switches it (#2042, CLAUDE.md "Stock look by
+//! `ds_spec_match_pov` switches it (#2042, docs/hook_setting_rules.md "Stock look by
 //! default": a fix to something an existing setting does is switched by that
 //! setting): its cvar, `ds_spec_skip_recorded_gun_resets`, is on by default
 //! and read only while match POV drives the view, so the resets are dropped

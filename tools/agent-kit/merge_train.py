@@ -8,9 +8,9 @@
     python -I tools/agent-kit/merge_train.py remove 1452        # drop a queued PR
     python -I tools/agent-kit/merge_train.py                    # no numbers: continue a stopped queue
 
-dev's ruleset requires the branch to be up to date (CLAUDE.md, "Merging into dev"), so
+dev's ruleset requires the branch to be up to date (docs/pr_rules.md, "Merging into dev"), so
 every merge puts the rest behind. Before the first PR it reads every queued PR's
-`## Review findings` comment (review_findings.py; CLAUDE.md, "Every review finding gets an
+`## Review findings` comment (review_findings.py; docs/pr_rules.md, "Every review finding gets an
 outcome before merge") and stops before touching anything when one is missing or unfinished,
 naming them all; `--dry-run` lists them and carries on. `--skip-findings-check N` waives the
 check for PR N only, only when the owner says so; the waiver is kept in the queue while N is
