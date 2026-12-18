@@ -15,7 +15,7 @@
 // queue; a group offer's × is Not now and its Never is saved (demo_groups.js).
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { getRowActionHandlers, removeQueuedDemo, setQueueAttentionView } from './master_pane.js';
+import { getRowActionHandlers, removeQueuedDemo, removeQueuedDemoAsking, setQueueAttentionView } from './master_pane.js';
 import { JOB, multiMapHint, isMultiMapDemo, isSplitting, startSplit } from './queue_multimap.js';
 import { damagedRepairHint, isRepairing, startRepair } from './queue_repair_hint.js';
 import { isDamagedDemo } from './repair_view.js';
@@ -165,24 +165,30 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   /** Takes demos out of the queue and the project (the files stay), asking
    *  first when one has work on it. */
   async function removeDemos(demos, { all }) {
-    const tracked = demos.filter(isDemoTracked).length;
-    if (all) {
-      if (!(await themedConfirm(A.removeAllConfirm(demos.length, tracked), { destructive: true }))) return;
-      logFrontendEvent(A.removeAllStartLog(demos.length, tracked));
-      running.add('Remove');
-    } else if (tracked > 0 && !(await themedConfirm(A.removeConfirm(nameOf(demos[0])), { destructive: true }))) {
+    if (!all) {
+      // The queue row's own garbage-can path, Save Session First included.
+      if (await removeQueuedDemoAsking(demos[0])) {
+        logFrontendEvent(A.removeLog(nameOf(demos[0])));
+        draw(getDemos());
+      }
       return;
     }
+    const tracked = demos.filter(isDemoTracked).length;
+    // Disabled before the confirm opens, so a second click can't stack another.
+    running.add('Remove');
+    draw(getDemos());
+    if (!(await themedConfirm(A.removeAllConfirm(demos.length, tracked), { destructive: true }))) {
+      running.delete('Remove');
+      draw(getDemos());
+      return;
+    }
+    logFrontendEvent(A.removeAllStartLog(demos.length, tracked));
     let removed = 0;
     for (const demo of demos) {
       if (removeQueuedDemo(demo)) removed += 1;
     }
-    if (all) {
-      running.delete('Remove');
-      logFrontendEvent(A.removeAllEndLog(removed, demos.length));
-    } else {
-      logFrontendEvent(A.removeLog(nameOf(demos[0])));
-    }
+    running.delete('Remove');
+    logFrontendEvent(A.removeAllEndLog(removed, demos.length));
     draw(getDemos());
   }
 

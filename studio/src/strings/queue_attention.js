@@ -48,7 +48,6 @@ export const QUEUE_ATTENTION_STRINGS = {
     REMOVE_TITLE: 'Remove from project',
     REMOVE_ALL: 'Remove all',
     REMOVE_ALL_TITLE: 'Take every demo listed here out of the queue and the project. The files on disk are not touched.',
-    removeConfirm: (name) => `Remove ${name} from the project? It has work on it (marks, notes, captures). The file stays on disk.`,
     removeAllConfirm: (count, tracked) => `Remove ${count} demo${count === 1 ? '' : 's'} from the project?`
       + `${tracked > 0 ? ` ${tracked} ${tracked === 1 ? 'has' : 'have'} work on ${tracked === 1 ? 'it' : 'them'} (marks, notes, captures).` : ''} The files stay on disk.`,
     DISMISS: '×',

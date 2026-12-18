@@ -455,6 +455,23 @@ export function removeQueuedDemo(demo) {
   return true;
 }
 
+/**
+ * Removes one demo from the queue the way its row's garbage can does:
+ * frictionless for an untracked demo (matches Clear Untracked/Clear Selected,
+ * nothing worth protecting); a tracked one gets the same Clear Selected/All
+ * modal (Save-First included) via main.js's callback, or a plain confirm only
+ * if that was never wired up. Resolves whether the demo was removed.
+ */
+export async function removeQueuedDemoAsking(demo) {
+  if (isDemoTracked(demo)) {
+    const proceed = currentOnRequestTrackedDeleteConfirm
+      ? await currentOnRequestTrackedDeleteConfirm(demo)
+      : await themedConfirm(STRINGS.WORKSPACE.removeDemoConfirm(demo.name || demo.path), { destructive: true });
+    if (!proceed) return false;
+  }
+  return removeQueuedDemo(demo);
+}
+
 /** Clears all row checkboxes — call after Clear Untracked/All, or any other
  *  action that changes the queue wholesale and makes the old selection
  *  meaningless. Clear Selected does NOT use this for rows it never touched —
@@ -736,18 +753,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     deleteBtn.setAttribute('aria-label', STRINGS.WORKSPACE.REMOVE_DEMO_TITLE);
     deleteBtn.addEventListener('click', async (e) => {
       e.stopPropagation(); // do not select the row when deleting
-      // Untracked deletes stay frictionless (matches Clear Untracked/Clear
-      // Selected — nothing worth protecting). Tracked ones get the same
-      // Clear Selected/All modal (Save-First included) via main.js's
-      // callback; falls back to a plain confirm() only if that was never
-      // wired up.
-      if (demoIsTracked) {
-        const proceed = currentOnRequestTrackedDeleteConfirm
-          ? await currentOnRequestTrackedDeleteConfirm(demo)
-          : await themedConfirm(STRINGS.WORKSPACE.removeDemoConfirm(demo.name || demo.path), { destructive: true });
-        if (!proceed) return;
-      }
-      removeQueuedDemo(demo);
+      await removeQueuedDemoAsking(demo);
     });
     // A match a missing-demo search found and nobody has used yet (on load,
     // one the user left as missing; while open, a file renamed or moved):

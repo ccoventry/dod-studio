@@ -93,7 +93,15 @@
       if (window.__splitCancels?.includes(demo.name)) return 'cancelled';
       return true;
     };
-    initMasterPane(null, null, null, null, hold('split'));
+    // The queue's own confirm for a demo with work (Save Session First in the
+    // app): answers window.__trackedAnswer, after window.__gate when set.
+    window.__trackedAsked = [];
+    const askTracked = async (demo) => {
+      window.__trackedAsked.push(demo.name);
+      await window.__gate;
+      return window.__trackedAnswer !== false;
+    };
+    initMasterPane(null, askTracked, null, null, hold('split'));
     setRepairDemoHandlers({ repair: hold('repair'), repairSplit: hold('repair-split') });
     // Answers from window.__splitAnswers at once; a split check can be parked.
     const split = {

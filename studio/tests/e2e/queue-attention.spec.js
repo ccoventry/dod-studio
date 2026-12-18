@@ -430,15 +430,37 @@ test('a No camera row has a garbage-can button that removes the demo from the pr
   expect(await logLine(page, 'removed frozen.dem from the project')).toBeTruthy();
 });
 
-test('removing a demo with work asks first, and No keeps it', async ({ page }) => {
+test('removing a demo with work asks the way the queue row does, and No keeps it', async ({ page }) => {
   await openWindow(page);
+  await page.evaluate(() => { window.__trackedAnswer = false; });
   await rowFor(page, 'worked.dem').locator('.list-editor-remove-btn').click();
-  await expect(page.locator('#themed-confirm-message')).toContainText('worked.dem');
-  await page.locator('#themed-confirm-cancel-btn').click();
   await expect(rowFor(page, 'worked.dem')).toHaveCount(1);
+  await page.evaluate(() => { window.__trackedAnswer = true; });
   await rowFor(page, 'worked.dem').locator('.list-editor-remove-btn').click();
-  await page.locator('#themed-confirm-ok-btn').click();
   await expect(rowFor(page, 'worked.dem')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__trackedAsked)).toEqual(['worked.dem', 'worked.dem']);
+});
+
+test('a demo already gone from the queue when the answer comes is not logged as removed', async ({ page }) => {
+  await openWindow(page);
+  await page.evaluate(() => { window.__gate = new Promise((resolve) => { window.__openGate = resolve; }); });
+  await rowFor(page, 'worked.dem').locator('.list-editor-remove-btn').click();
+  await page.evaluate(() => {
+    window.__demos.splice(window.__demos.findIndex((d) => d.name === 'worked.dem'), 1);
+    window.__openGate();
+  });
+  await settle(page);
+  expect(await logLine(page, 'removed worked.dem from the project')).toBeFalsy();
+});
+
+test('Remove all is disabled while its confirm is open, and comes back on No', async ({ page }) => {
+  await openWindow(page);
+  const removeAll = section(page, 'camera').getByRole('button', { name: 'Remove all' });
+  await removeAll.click();
+  await expect(page.locator('#themed-confirm-modal')).toBeVisible();
+  await expect(removeAll).toBeDisabled();
+  await page.locator('#themed-confirm-cancel-btn').click();
+  await expect(removeAll).toBeEnabled();
 });
 
 test('Remove all asks once, naming the count and how many have work, then removes them all', async ({ page }) => {
