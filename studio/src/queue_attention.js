@@ -15,15 +15,17 @@
 // queue; a group offer's × is Not now and its Never is saved (demo_groups.js).
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { getRowActionHandlers, setQueueAttentionView } from './master_pane.js';
-import { multiMapHint, isMultiMapDemo, isSplitting, startSplit } from './queue_multimap.js';
-import { isDialogOpenBesides } from './themed_confirm.js';
-import { showToast } from './toast.js';
-import { damagedRepairHint } from './queue_repair_hint.js';
+import { getRowActionHandlers, removeQueuedDemo, setQueueAttentionView } from './master_pane.js';
+import { JOB, multiMapHint, isMultiMapDemo, isSplitting, startSplit } from './queue_multimap.js';
+import { damagedRepairHint, isRepairing, startRepair } from './queue_repair_hint.js';
 import { isDamagedDemo } from './repair_view.js';
-import { mapsToSplit, repairableStatus } from './repair_status.js';
+import { mapsToSplit, offersRepair, repairableStatus } from './repair_status.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
+import { isDialogOpenBesides, themedConfirm } from './themed_confirm.js';
+import { isDemoTracked } from './take_index.js';
+import { showToast } from './toast.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
+import { TRASH_ICON_SVG } from './list_editor.js';
 import { DECISION } from './demo_groups_logic.js';
 import { attentionItems, barCounts, countByKind, KIND, sectionsOf, signature } from './queue_attention_logic.js';
 import { STRINGS } from './strings.js';
@@ -51,16 +53,20 @@ const SECTION_TITLES = {
   [KIND.CAMERA]: A.SECTION_CAMERA,
 };
 
-/** The row's sentence, naming the demo files it is about. */
-function lineOf(item) {
+/** What a row says is wrong. */
+function problemOf(item) {
   const [demo] = item.demos;
-  if (item.kind === KIND.SPLIT) return A.splitLine(nameOf(demo), demo.signon_maps.length);
-  if (item.kind === KIND.REPAIR) return A.repairLine(nameOf(demo));
-  if (item.kind === KIND.CAMERA) return A.cameraLine(nameOf(demo));
+  if (item.kind === KIND.SPLIT) return A.splitProblem(demo.signon_maps.length);
+  if (item.kind === KIND.REPAIR) return A.repairProblem;
+  if (item.kind === KIND.CAMERA) return A.CAMERA_PROBLEM;
   const { half } = item.set;
-  return A.groupLine(item.demos.map(nameOf), {
-    player: half.recorder_name, map: half.map, server: half.server, sure: half.confidence === 'Strong',
-  });
+  return A.groupProblem({ player: half.recorder_name, map: half.map, server: half.server, sure: half.confidence === 'Strong' });
+}
+
+function cell(className) {
+  const td = document.createElement('td');
+  if (className) td.className = className;
+  return td;
 }
 
 /**
@@ -76,7 +82,9 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   let lastSignature = null;
   // Redraws a draw asked about its statuses; only the newest draw acts.
   let drawn = 0;
-  let splittingAll = false;
+  // The heading buttons running now ('Split', 'Repair', 'Remove'): disabled
+  // across redraws and while the window is closed and opened again.
+  const running = new Set();
   const modal = $('#queue-attention-modal');
 
   const isOpen = () => !!modal && modal.style.display !== 'none';
@@ -92,35 +100,15 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     draw(getDemos());
   }
 
-  /** Runs every split in the section one after the other. */
-  async function splitAll(items) {
-    const handlers = getRowActionHandlers();
-    const started = Date.now();
-    splittingAll = true;
-    logFrontendEvent(A.splitAllStartLog(items.length));
-    draw(getDemos());
-    const tally = { done: 0, failed: 0, skipped: 0, total: items.length };
-    try {
-      for (const { demos: [demo] } of items) {
-        // Another split may have taken this demo since the list was made.
-        if (!(await stillToSplit(demo))) {
-          tally.skipped += 1;
-          continue;
-        }
-        try {
-          if (await startSplit(demo, handlers.split)) tally.done += 1;
-          else tally.failed += 1;
-        } catch (err) {
-          tally.failed += 1;
-          logFrontendEvent(A.splitAllFailedLog(nameOf(demo), err));
-          showToast(A.splitAllFailedToast(nameOf(demo)), 'error');
-        }
-      }
-    } finally {
-      splittingAll = false;
-      logFrontendEvent(A.splitAllEndLog(tally, Date.now() - started));
-      draw(getDemos());
+  /** Hides every row of a section until the project is opened again. */
+  function dismissAll(kind, items) {
+    logFrontendEvent(A.dismissAllLog(kind, items.length));
+    if (kind === KIND.GROUP) {
+      items.forEach((item) => groups.answer(item.set, null));
+      return;
     }
+    items.forEach((item) => dismissed.set(item.id, item.demos[0].path));
+    draw(getDemos());
   }
 
   /** Whether `demo` is still queued, not split already and not being split. */
@@ -130,11 +118,79 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     return !isAlreadySplit(split.last(demo.path));
   }
 
+  /** Whether `demo` is still queued, still damaged, not repaired or split and not being repaired. */
+  async function stillToRepair(demo) {
+    if (!getDemos().some((d) => d.path === demo.path) || isRepairing(demo.path)) return false;
+    await repairable.checkMaps(demo.path, demo.signon_maps || []);
+    return offersRepair(demo, repairable.last(demo.path)) && !isAlreadySplit(split.last(demo.path));
+  }
+
+  const ALL = {
+    [KIND.SPLIT]: { what: 'Split', eligible: stillToSplit, start: (demo) => startSplit(demo, getRowActionHandlers().split) },
+    [KIND.REPAIR]: { what: 'Repair', eligible: stillToRepair, start: (demo) => startRepair(demo, getRowActionHandlers().repair.repair) },
+  };
+
+  /** Runs one job per demo of the section, one after the other: each demo is
+   *  checked again just before its turn, a throw ends only its own job. */
+  async function runAll(kind, items) {
+    const { what, eligible, start } = ALL[kind];
+    const started = Date.now();
+    running.add(what);
+    logFrontendEvent(A.allStartLog(what, items.length));
+    draw(getDemos());
+    const tally = { done: 0, failed: 0, cancelled: 0, skipped: 0, total: items.length };
+    const count = { [JOB.DONE]: 'done', [JOB.CANCELLED]: 'cancelled', [JOB.BUSY]: 'skipped', [JOB.FAILED]: 'failed' };
+    try {
+      for (const { demos: [demo] } of items) {
+        // Another job may have taken this demo since the list was made.
+        if (!(await eligible(demo))) {
+          tally.skipped += 1;
+          continue;
+        }
+        try {
+          tally[count[await start(demo)]] += 1;
+        } catch (err) {
+          tally.failed += 1;
+          logFrontendEvent(A.allFailedLog(what, nameOf(demo), err));
+          showToast(A.allFailedToast(what, nameOf(demo)), 'error');
+        }
+      }
+    } finally {
+      running.delete(what);
+      logFrontendEvent(A.allEndLog(what, tally, Date.now() - started));
+      draw(getDemos());
+    }
+  }
+
+  /** Takes demos out of the queue and the project (the files stay), asking
+   *  first when one has work on it. */
+  async function removeDemos(demos, { all }) {
+    const tracked = demos.filter(isDemoTracked).length;
+    if (all) {
+      if (!(await themedConfirm(A.removeAllConfirm(demos.length, tracked), { destructive: true }))) return;
+      logFrontendEvent(A.removeAllStartLog(demos.length, tracked));
+      running.add('Remove');
+    } else if (tracked > 0 && !(await themedConfirm(A.removeConfirm(nameOf(demos[0])), { destructive: true }))) {
+      return;
+    }
+    let removed = 0;
+    for (const demo of demos) {
+      if (removeQueuedDemo(demo)) removed += 1;
+    }
+    if (all) {
+      running.delete('Remove');
+      logFrontendEvent(A.removeAllEndLog(removed, demos.length));
+    } else {
+      logFrontendEvent(A.removeLog(nameOf(demos[0])));
+    }
+    draw(getDemos());
+  }
+
   function actionsOf(item) {
     const [demo] = item.demos;
     const handlers = getRowActionHandlers();
-    if (item.kind === KIND.SPLIT) return multiMapHint(demo, handlers.split, split, repairable);
-    if (item.kind === KIND.REPAIR) return damagedRepairHint(demo, handlers.repair, { status: split, repairable });
+    if (item.kind === KIND.SPLIT) return multiMapHint(demo, handlers.split, { status: split, repairable, label: A.SPLIT_BUTTON });
+    if (item.kind === KIND.REPAIR) return damagedRepairHint(demo, handlers.repair, { status: split, repairable, repairLabel: A.REPAIR_BUTTON });
     if (item.kind === KIND.GROUP) {
       const box = document.createElement('span');
       box.className = 'queue-attention-actions';
@@ -144,22 +200,62 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
       );
       return box;
     }
-    return null;
+    // No camera data: the demo is no use in the project, so it can go.
+    const remove = button('', A.REMOVE_TITLE, () => removeDemos([demo], { all: false }), 'list-editor-remove-btn');
+    remove.innerHTML = TRASH_ICON_SVG;
+    remove.setAttribute('aria-label', A.REMOVE_TITLE);
+    return remove;
   }
 
   function rowOf(item) {
-    const row = document.createElement('div');
+    const row = document.createElement('tr');
     row.className = 'queue-attention-row';
     row.dataset.kind = item.kind;
-    const text = document.createElement('span');
-    text.className = 'queue-attention-text';
-    text.textContent = lineOf(item);
-    if (item.kind === KIND.CAMERA) row.title = A.NO_ACTION_TITLE;
-    row.append(text);
-    const actions = actionsOf(item);
-    if (actions) row.append(actions);
-    row.append(button(A.DISMISS, item.kind === KIND.GROUP ? G.NOT_NOW_TITLE : A.DISMISS_TITLE, () => dismiss(item), 'queue-attention-dismiss'));
+    const name = cell('queue-attention-demo');
+    name.textContent = item.demos.map(nameOf).join(', ');
+    name.title = item.demos.map(nameOf).join('\n');
+    const problem = cell('queue-attention-text');
+    problem.textContent = problemOf(item);
+    const action = cell('queue-attention-action');
+    action.append(actionsOf(item));
+    const hide = cell('queue-attention-x');
+    hide.append(button(A.DISMISS, item.kind === KIND.GROUP ? G.NOT_NOW_TITLE : A.DISMISS_TITLE, () => dismiss(item), 'queue-attention-dismiss'));
+    row.append(name, problem, action, hide);
+    if (item.kind === KIND.CAMERA) problem.title = A.NO_ACTION_TITLE;
     return row;
+  }
+
+  /** The heading's buttons: the section's own do-all, then Dismiss all. */
+  function headingButtons(kind, items) {
+    const buttons = [];
+    const all = (what, label, title, run) => {
+      const b = button(label, title, run, 'queue-attention-all');
+      b.disabled = running.has(what);
+      buttons.push(b);
+    };
+    if (kind === KIND.SPLIT) all('Split', A.SPLIT_ALL, A.SPLIT_ALL_TITLE, () => runAll(KIND.SPLIT, items));
+    if (kind === KIND.REPAIR) all('Repair', A.REPAIR_ALL, A.REPAIR_ALL_TITLE, () => runAll(KIND.REPAIR, items));
+    if (kind === KIND.CAMERA) all('Remove', A.REMOVE_ALL, A.REMOVE_ALL_TITLE, () => removeDemos(items.map((i) => i.demos[0]), { all: true }));
+    buttons.push(button(A.DISMISS_ALL, A.DISMISS_ALL_TITLE, () => dismissAll(kind, items), 'queue-attention-dismiss-all'));
+    return buttons;
+  }
+
+  /** The section's table, in the look of Find by Player's results: the
+   *  header stays put and about eight rows show before it scrolls. */
+  function tableOf(items) {
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrapper queue-attention-table-wrap';
+    const table = document.createElement('table');
+    table.className = 'queue-attention-table';
+    const head = table.createTHead().insertRow();
+    for (const text of [A.COLUMN_DEMO, A.COLUMN_PROBLEM, A.COLUMN_ACTION, A.COLUMN_DISMISS]) {
+      const th = document.createElement('th');
+      th.textContent = text;
+      head.append(th);
+    }
+    table.createTBody().append(...items.map(rowOf));
+    wrap.append(table);
+    return wrap;
   }
 
   function sectionOf({ kind, items }) {
@@ -170,13 +266,8 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
     head.className = 'queue-attention-heading';
     const title = document.createElement('h3');
     title.textContent = `${SECTION_TITLES[kind]} (${items.length})`;
-    head.append(title);
-    if (kind === KIND.SPLIT) {
-      const all = button(A.SPLIT_ALL, A.SPLIT_ALL_TITLE, () => splitAll(items), 'queue-attention-all');
-      all.disabled = splittingAll;
-      head.append(all);
-    }
-    section.append(head, ...items.map(rowOf));
+    head.append(title, ...headingButtons(kind, items));
+    section.append(head, tableOf(items));
     return section;
   }
 
@@ -247,7 +338,16 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
   const close = () => {
     if (!modal) return;
     modal.style.display = 'none';
-    $('#queue-attention-review-btn')?.focus();
+    // Back to Review & fix; when the last row was fixed the bar is gone, so
+    // the queue takes the focus instead of the page's top.
+    const review = $('#queue-attention-review-btn');
+    const target = $('#queue-attention-bar')?.hidden ? $('#master-demo-table') : review;
+    if (target === review || !target) {
+      review?.focus();
+      return;
+    }
+    target.tabIndex = -1;
+    target.focus();
   };
 
   $('#queue-attention-review-btn')?.addEventListener('click', open);

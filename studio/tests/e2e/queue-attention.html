@@ -41,7 +41,16 @@
     </div>
   </div>
 
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <h2 id="themed-confirm-title">Confirm</h2>
+    <p id="themed-confirm-message"></p>
+    <button id="themed-confirm-ok-btn">Confirm</button>
+    <button id="themed-confirm-cancel-btn">Cancel</button>
+  </div>
+
   <script type="module">
+    import { initThemedConfirm } from '/src/themed_confirm.js';
+    initThemedConfirm();
     import { initMasterPane, renderMasterList, setRepairDemoHandlers } from '/src/master_pane.js';
     import { createQueueAttention } from '/src/queue_attention.js';
     import { splitStatus } from '/src/split_status.js';
@@ -52,7 +61,11 @@
       { name: 'twin.dem', path: 'C:\\demos\\twin.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
       { name: 'broken.dem', path: 'C:\\demos\\broken.dem', streaks: [], signon_maps: ['dod_anzio'],
         damage: { read_up_to_secs: 507.4, frame_index: 1, byte_offset: 2433784, bytes_unread: 79927172, reason: 'a frame does not parse' } },
+      { name: 'broken2.dem', path: 'C:\\demos\\broken2.dem', streaks: [], signon_maps: ['dod_anzio'],
+        damage: { read_up_to_secs: 300.1, frame_index: 1, byte_offset: 2433784, bytes_unread: 79927172, reason: 'a frame does not parse' } },
       { name: 'frozen.dem', path: 'C:\\demos\\frozen.dem', streaks: [], signon_maps: ['dod_anzio'], no_camera_data: true },
+      // Has work on it (a note), so removing it asks first.
+      { name: 'worked.dem', path: 'C:\\demos\\worked.dem', streaks: [{ notes: 'keep' }], signon_maps: ['dod_anzio'], no_camera_data: true },
       { name: 'fine.dem', path: 'C:\\demos\\fine.dem', streaks: [], signon_maps: ['dod_anzio'] },
       { name: 'done.dem', path: 'C:\\demos\\done.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
     ];
@@ -77,6 +90,7 @@
       // A split that fails answers false, or throws, as splitQueuedDemo can.
       if (window.__splitThrows?.includes(demo.name)) throw new Error('boom');
       if (window.__splitFails?.includes(demo.name)) return false;
+      if (window.__splitCancels?.includes(demo.name)) return 'cancelled';
       return true;
     };
     initMasterPane(null, null, null, null, hold('split'));

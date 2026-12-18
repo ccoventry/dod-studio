@@ -270,24 +270,17 @@ function drawBanner() {
   el.hidden = false;
 
   const rows = entries
-    .map((p) => {
-      const demos = STRINGS.MAPS.demoCount(p.demos.length);
-      return `
-        <div class="map-warning-row" data-map="${p.mapName}"
-             style="display:flex; align-items:center; gap:8px; padding:3px 0;">
-          <span style="flex:1">
-            <strong>${p.mapName}</strong>
-            <span style="opacity:.75"> — ${escapeHtml(label(p))}, ${demos}</span>
-            ${addonFileNote(p)}
-            <span class="map-warning-demos" style="display:block; opacity:.75"
-                  title="${escapeHtml(p.demos.join('\n'))}">${escapeHtml(STRINGS.MAPS.demoNames(p.demos))}</span>
-          </span>
-          ${rowButtons(p)}
-          <button class="map-row-dismiss" data-key="${escapeHtml(p.key)}" title="${escapeHtml(STRINGS.MAPS.ROW_DISMISS_TITLE)}">${STRINGS.MAPS.ROW_DISMISS}</button>
-        </div>`;
-    })
+    .map((p) => `
+        <tr class="map-warning-row" data-map="${escapeHtml(p.mapName)}">
+          <td class="map-name"><strong>${escapeHtml(p.mapName)}</strong></td>
+          <td>${escapeHtml(label(p))}${addonFileNote(p)}</td>
+          <td class="map-warning-demos" title="${escapeHtml(p.demos.join('\n'))}">${escapeHtml(STRINGS.MAPS.demoNames(p.demos))}</td>
+          <td class="map-warning-actions">${rowButtons(p)}</td>
+          <td class="queue-attention-x"><button class="map-row-dismiss" data-key="${escapeHtml(p.key)}" title="${escapeHtml(STRINGS.MAPS.ROW_DISMISS_TITLE)}">${STRINGS.MAPS.ROW_DISMISS}</button></td>
+        </tr>`)
     .join('');
 
+  // The same table look as the window's other sections (queue_attention.js).
   el.innerHTML = `
     <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
       <strong style="flex:1">${STRINGS.MAPS.BANNER_TITLE}</strong>
@@ -295,7 +288,15 @@ function drawBanner() {
       <button id="map-download-all-btn">${STRINGS.MAPS.DOWNLOAD_ALL_BUTTON}</button>
       <button id="map-dismiss-btn">${STRINGS.MAPS.DISMISS_BUTTON}</button>
     </div>
-    ${rows}`;
+    <div class="table-wrapper queue-attention-table-wrap">
+      <table class="queue-attention-table queue-attention-maps-table">
+        <thead><tr>
+          <th>${STRINGS.MAPS.COLUMN_MAP}</th><th>${STRINGS.MAPS.COLUMN_PROBLEM}</th>
+          <th>${STRINGS.MAPS.COLUMN_DEMOS}</th><th>${STRINGS.MAPS.COLUMN_ACTION}</th><th></th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
 }
 
 /** A problem row's Add a build… or Use <copy> click (#1547): adds the file to

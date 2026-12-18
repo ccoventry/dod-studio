@@ -1002,7 +1002,8 @@ button.danger-btn {
   overflow: auto;
 }
 
-#find-by-player-table {
+#find-by-player-table,
+.queue-attention-table {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
@@ -1010,7 +1011,8 @@ button.danger-btn {
   font-size: 12px;
 }
 
-#find-by-player-table th {
+#find-by-player-table th,
+.queue-attention-table th {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -1022,7 +1024,8 @@ button.danger-btn {
   white-space: nowrap;
 }
 
-#find-by-player-table td {
+#find-by-player-table td,
+.queue-attention-table td {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-faint);
   overflow: hidden;
@@ -1829,17 +1832,35 @@ button.danger-btn {
   display: none;
 }
 
-.queue-attention-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 0;
+/* A section's table: about eight rows show, then it scrolls. */
+.queue-attention-table-wrap {
+  max-height: 300px;
+  overflow: auto;
 }
 
-.queue-attention-text {
-  flex: 1;
-  min-width: 0;
+.queue-attention-table td {
+  white-space: normal;
   overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.queue-attention-table th:nth-child(1) { width: 26%; }
+.queue-attention-table th:nth-child(3) { width: 200px; }
+.queue-attention-table th:nth-child(4) { width: 64px; }
+.queue-attention-maps-table th:nth-child(1) { width: 130px; }
+.queue-attention-maps-table th:nth-child(2) { width: auto; }
+.queue-attention-maps-table th:nth-child(3) { width: 26%; }
+.queue-attention-maps-table th:nth-child(4) { width: 260px; }
+.queue-attention-maps-table th:nth-child(5) { width: 64px; }
+
+.queue-attention-table td.queue-attention-x {
+  overflow: visible;
+  text-overflow: clip;
+  text-align: center;
+}
+
+.queue-attention-maps-table .map-warning-actions {
+  white-space: normal;
 }
 
 .queue-attention-actions {

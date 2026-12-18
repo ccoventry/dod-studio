@@ -36,13 +36,14 @@ export function pickedMultiMapDemos(demos) {
  * once and asks again, so a split made or deleted since shows on the next
  * redraw. Clicking the button runs `onSplit(demo, update)` and doesn't
  * select the row; the first `update(SplitProgress)` swaps the button for a
- * progress bar until it ends.
+ * progress bar until it ends. `label` words the button where the row's
+ * "2 maps · Split" would repeat the heading around it (#2065).
  */
-export function multiMapHint(demo, onSplit, status = splitStatus, repairable = repairableStatus) {
+export function multiMapHint(demo, onSplit, { status = splitStatus, repairable = repairableStatus, label = null } = {}) {
   if (!isMultiMapDemo(demo) || !onSplit) return null;
   const hint = document.createElement('span');
   hint.className = 'multimap-hint';
-  const btn = splitButton(demo, onSplit);
+  const btn = splitButton(demo, onSplit, label);
   const note = document.createElement('span');
   note.className = 'multimap-split-note';
   note.textContent = STRINGS.WORKSPACE.MULTI_MAP_ALREADY_SPLIT;
@@ -159,15 +160,26 @@ export function isSplitting(path) {
   return splitJobs.has(pathKey(path));
 }
 
+/** How a split or repair job ended (`startSplit`, `startRepair`): it did
+ *  its work, failed, was cancelled by the user (the handler answered
+ *  'cancelled'), or never started because one already runs for the demo. */
+export const JOB = { DONE: 'done', FAILED: 'failed', CANCELLED: 'cancelled', BUSY: 'busy' };
+
+/** The outcome for what a split or repair handler answered. */
+export function jobOutcome(answer) {
+  if (answer === 'cancelled') return JOB.CANCELLED;
+  return answer === false ? JOB.FAILED : JOB.DONE;
+}
+
 /**
  * Splits `demo` with `onSplit(demo, update)`, every hint of its path showing
- * the one bar. Resolves false when a split of it already runs (nothing
- * started) or, else once it ends whether it split: `onSplit` answering false is
- * a failed split. The button and Split all run it.
+ * the one bar. Resolves a JOB outcome: BUSY when a split of it already runs
+ * (nothing started), else how `onSplit` ended (answering false is a failed
+ * split). The button and Split all run it.
  */
 export async function startSplit(demo, onSplit) {
   const key = pathKey(demo.path);
-  if (splitJobs.has(key)) return false;
+  if (splitJobs.has(key)) return JOB.BUSY;
   const job = { hints: new Set(liveHints(key)), last: undefined };
   splitJobs.set(key, job);
   job.hints.forEach(beginSplitting);
@@ -176,7 +188,7 @@ export async function startSplit(demo, onSplit) {
     job.hints.forEach((h) => showSplitProgress(h, p));
   };
   try {
-    return (await onSplit(demo, update)) !== false;
+    return jobOutcome(await onSplit(demo, update));
   } finally {
     splitJobs.delete(key);
     job.hints.forEach(endSplitting);
@@ -184,11 +196,11 @@ export async function startSplit(demo, onSplit) {
 }
 
 /** The "2 maps · Split" button itself. */
-function splitButton(demo, onSplit) {
+function splitButton(demo, onSplit, label) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'multimap-split-btn';
-  btn.textContent = STRINGS.WORKSPACE.multiMapSplitButton(demo.signon_maps.length);
+  btn.textContent = label ?? STRINGS.WORKSPACE.multiMapSplitButton(demo.signon_maps.length);
   btn.title = STRINGS.WORKSPACE.multiMapSplitTitle(demo.signon_maps);
   btn.addEventListener('click', (e) => {
     e.stopPropagation(); // do not select the row

@@ -22,7 +22,7 @@ const GROUPING = {
 };
 const KEYS = ['1000-key0', '1001-key1', '1002-key2'];
 const PATHS = [D('h1_p1.dem'), D('h1_p2.dem'), D('h1_p3.dem')];
-const PROMPT = 'h1_p1.dem, h1_p2.dem, h1_p3.dem: look like one half of a match (dicE[: :]stealthlol, dod_saints2_b2, K@R - Atlanta)';
+const PROMPT = 'Look like one half of a match (dicE[: :]stealthlol, dod_saints2_b2, K@R - Atlanta)';
 
 async function gotoHarness(page) {
   await page.addInitScript((grouping) => {
@@ -122,7 +122,8 @@ test('a set resting on the server clock alone is asked about as less sure', asyn
   await page.goto('/tests/e2e/demo-groups.html');
   await page.waitForFunction(() => window.__harnessReady === true);
   await page.evaluate(() => window.__regroup());
-  await expect(prompt(page)).toContainText('h1_p1.dem, h1_p2.dem, h1_p3.dem: may be one half of a match');
+  await expect(prompt(page)).toContainText('h1_p1.dem, h1_p2.dem, h1_p3.dem');
+  await expect(prompt(page)).toContainText('May be one half of a match');
   await expect(prompt(page)).toContainText('going by the server clock alone');
 });
 
@@ -145,7 +146,7 @@ test('a part removed while the question is up: Group then saves nothing', async 
 
 test('the question names each demo file', async ({ page }) => {
   await gotoHarness(page);
-  await expect(prompt(page).locator('.queue-attention-text')).toContainText('h1_p1.dem, h1_p2.dem');
+  await expect(prompt(page).locator('.queue-attention-demo')).toHaveText('h1_p1.dem, h1_p2.dem, h1_p3.dem');
 });
 
 test('the bar counts the demos and the group to make', async ({ page }) => {

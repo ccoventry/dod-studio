@@ -29,25 +29,25 @@ async function openWindow(page) {
 
 test('the bar counts the demos and what each needs, and has no dismiss', async ({ page }) => {
   await expect(bar(page)).toBeVisible();
-  await expect(page.locator('#queue-attention-text')).toHaveText('⚠ 4 demos need attention: 2 to split · 1 damaged · 1 with no camera');
+  await expect(page.locator('#queue-attention-text')).toHaveText('⚠ 6 demos need attention: 2 to split · 2 damaged · 2 with no camera');
   await expect(bar(page).locator('button')).toHaveText(['Review & fix']);
 });
 
 test('Review & fix lists each demo that needs something under its issue, naming its file', async ({ page }) => {
   await openWindow(page);
   await expect(page.locator('.queue-attention-heading h3')).toHaveText([
-    'Two maps in one demo (2)', 'Damaged demos (1)', 'No camera data (1)',
+    'Two maps in one demo (2)', 'Damaged demos (2)', 'No camera data (2)',
   ]);
   await expect(rowFor(page, 'two_maps.dem')).toContainText('2 maps in one file');
-  await expect(rowFor(page, 'broken.dem')).toContainText('damaged partway');
-  await expect(rowFor(page, 'frozen.dem')).toContainText('no camera data');
+  await expect(rowFor(page, 'broken.dem')).toContainText('Damaged partway');
+  await expect(rowFor(page, 'frozen.dem')).toContainText('No camera data');
   await expect(rowFor(page, 'fine.dem')).toHaveCount(0);
   await expect(rowFor(page, 'done.dem')).toHaveCount(0);
 });
 
-test('the no-camera row says why it has no button', async ({ page }) => {
+test('the no-camera row says why nothing can fix it', async ({ page }) => {
   await openWindow(page);
-  await expect(rowFor(page, 'frozen.dem')).toHaveAttribute('title', /Nothing can fix this/);
+  await expect(rowFor(page, 'frozen.dem').locator('.queue-attention-text')).toHaveAttribute('title', /Nothing can fix this/);
 });
 
 test('the window closes with Close and with Escape', async ({ page }) => {
@@ -113,7 +113,7 @@ test('a × hides the row and lowers the bar, and the row comes back when the pro
   await openWindow(page);
   await rowFor(page, 'frozen.dem').locator('.queue-attention-dismiss').click();
   await expect(rowFor(page, 'frozen.dem')).toHaveCount(0);
-  await expect(page.locator('#queue-attention-text')).not.toContainText('no camera');
+  await expect(page.locator('#queue-attention-text')).toContainText('1 with no camera');
   await page.evaluate(() => { window.__redraw(); });
   await expect(rowFor(page, 'frozen.dem')).toHaveCount(0);
   await page.evaluate(() => window.__reset());
@@ -135,7 +135,7 @@ test('a hidden row comes back when its demo leaves the queue and is added again'
 
 test('the bar goes when the last row is hidden', async ({ page }) => {
   await openWindow(page);
-  for (const name of ['two_maps.dem', 'twin.dem', 'broken.dem', 'frozen.dem']) await rowFor(page, name).locator('.queue-attention-dismiss').click();
+  for (const name of ['two_maps.dem', 'twin.dem', 'broken.dem', 'broken2.dem', 'frozen.dem', 'worked.dem']) await rowFor(page, name).locator('.queue-attention-dismiss').click();
   await expect(bar(page)).toBeHidden();
   await expect(page.locator('#queue-attention-clear')).toBeVisible();
 });
@@ -184,13 +184,14 @@ test('a map row has a ×, which lowers the bar', async ({ page }) => {
 
 test('a group offer is a row naming its demos, answered through demo_groups', async ({ page }) => {
   await page.evaluate(() => {
-    const [a, b] = window.__demos.slice(3, 5);
+    const [a, b] = ['frozen.dem', 'fine.dem'].map((n) => window.__demos.find((d) => d.name === n));
     window.__offers = [{ keys: ['k1', 'k2'], demos: [a, b], half: { recorder_name: 'm00cat', map: 'dod_anzio', server: 'srv', confidence: 'Strong' } }];
     window.__redraw();
   });
   await openWindow(page);
   const group = page.locator('.queue-attention-section[data-kind="group"] .queue-attention-row');
-  await expect(group).toContainText('frozen.dem, fine.dem: look like one half of a match (m00cat, dod_anzio, srv)');
+  await expect(group.locator('.queue-attention-demo')).toHaveText('frozen.dem, fine.dem');
+  await expect(group).toContainText('Look like one half of a match (m00cat, dod_anzio, srv)');
   await group.getByRole('button', { name: 'Never for these' }).click();
   expect(await page.evaluate(() => window.__answered)).toEqual([['k1', 'k2'], 'never']);
 });
@@ -205,7 +206,7 @@ test('Split all skips a demo that was split since the list was made', async ({ p
   });
   await expect(page.getByRole('button', { name: 'Split all' })).toBeEnabled();
   expect(await calls(page)).toEqual(['split two_maps.dem']);
-  expect(await endLog(page)).toContain('1 of 2 split, 0 failed, 1 skipped');
+  expect(await endLog(page)).toContain('1 of 2 split, 0 failed, 0 cancelled, 1 skipped');
 });
 
 test('Split all skips a demo that left the queue', async ({ page }) => {
@@ -239,7 +240,7 @@ test('Split all counts a split that fails as failed, not done', async ({ page })
   await page.evaluate(() => window.__finishRow());
   await expect.poll(() => calls(page)).toEqual(['split two_maps.dem', 'split twin.dem']);
   await page.evaluate(() => window.__finishRow());
-  await expect.poll(() => endLog(page)).toContain('1 of 2 split, 1 failed, 0 skipped');
+  await expect.poll(() => endLog(page)).toContain('1 of 2 split, 1 failed, 0 cancelled, 0 skipped');
 });
 
 test('Split all goes on past a split that throws, and says so', async ({ page }) => {
@@ -251,7 +252,7 @@ test('Split all goes on past a split that throws, and says so', async ({ page })
   await expect.poll(() => calls(page)).toEqual(['split two_maps.dem', 'split twin.dem']);
   await expect(page.locator('#toast-container')).toContainText('two_maps.dem could not be split');
   await page.evaluate(() => window.__finishRow());
-  await expect.poll(() => endLog(page)).toContain('1 of 2 split, 1 failed, 0 skipped');
+  await expect.poll(() => endLog(page)).toContain('1 of 2 split, 1 failed, 0 cancelled, 0 skipped');
 });
 
 test('Split all keeps its state when the window is closed and opened again mid-run', async ({ page }) => {
@@ -338,10 +339,155 @@ test('in the window, Split and Repair are full-size buttons like Group, not badg
   await openWindow(page);
   const size = (locator) => locator.evaluate((el) => getComputedStyle(el).fontSize);
   expect(await size(rowFor(page, 'two_maps.dem').locator('.multimap-split-btn'))).toBe('12px');
+  await expect(rowFor(page, 'two_maps.dem').locator('.multimap-split-btn')).toHaveText('Split');
+  await expect(rowFor(page, 'broken.dem').locator('.damaged-repair-btn')).toHaveText('Repair');
   expect(await size(rowFor(page, 'broken.dem').locator('.damaged-repair-btn'))).toBe('12px');
   expect(await size(queueRow(page, 'two_maps.dem').locator('.multimap-split-btn'))).not.toBe('12px');
 });
 
 test('Review & fix is the primary button', async ({ page }) => {
   await expect(page.locator('#queue-attention-review-btn')).toHaveClass(/primary-btn/);
+});
+
+const section = (page, kind) => page.locator(`.queue-attention-section[data-kind="${kind}"]`);
+const allDone = (page) => page.evaluate(() => window.__finishRow());
+const logLine = (page, text) => page.evaluate((t) => window.__mockInvocations.map((c) => c.args?.message).find((m) => m?.includes(t)), text);
+
+test('Split all counts a split the user cancelled as cancelled, not failed', async ({ page }) => {
+  await page.evaluate(() => { window.__splitCancels = ['two_maps.dem']; });
+  await openWindow(page);
+  await section(page, 'split').getByRole('button', { name: 'Split all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem']);
+  await allDone(page);
+  await expect.poll(() => calls(page)).toEqual(['split two_maps.dem', 'split twin.dem']);
+  await allDone(page);
+  await expect.poll(() => endLog(page)).toContain('1 of 2 split, 0 failed, 1 cancelled, 0 skipped');
+});
+
+test('Repair all repairs every damaged demo one after the other and logs the counts', async ({ page }) => {
+  await openWindow(page);
+  await section(page, 'repair').getByRole('button', { name: 'Repair all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['repair broken.dem']);
+  await expect(rowFor(page, 'broken.dem').locator('.damaged-repair-btn')).toBeDisabled();
+  await allDone(page);
+  await expect.poll(() => calls(page)).toEqual(['repair broken.dem', 'repair broken2.dem']);
+  await allDone(page);
+  await expect.poll(() => logLine(page, 'Repair all done')).toContain('2 of 2 repaired, 0 failed, 0 cancelled, 0 skipped');
+  expect(await logLine(page, 'Repair all: 2 demos')).toBeTruthy();
+});
+
+test('Repair all skips a demo that left the queue, one repairing already, and one that fails', async ({ page }) => {
+  await page.evaluate(() => { window.__splitFails = ['broken.dem']; });
+  await openWindow(page);
+  await page.locator('.queue-attention-section[data-kind="repair"]').getByRole('button', { name: 'Repair all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['repair broken.dem']);
+  await page.evaluate(() => {
+    window.__demos.splice(window.__demos.findIndex((d) => d.name === 'broken2.dem'), 1);
+    window.__finishRow();
+  });
+  await expect.poll(() => logLine(page, 'Repair all done')).toContain('0 of 2 repaired, 1 failed, 0 cancelled, 1 skipped');
+});
+
+test('Repair all goes on past a repair that throws, and says so', async ({ page }) => {
+  await page.evaluate(() => { window.__splitThrows = ['broken.dem']; });
+  await openWindow(page);
+  await section(page, 'repair').getByRole('button', { name: 'Repair all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['repair broken.dem']);
+  await allDone(page);
+  await expect.poll(() => calls(page)).toEqual(['repair broken.dem', 'repair broken2.dem']);
+  await allDone(page);
+  await expect.poll(() => logLine(page, 'Repair all done')).toContain('1 of 2 repaired, 1 failed');
+});
+
+test('Dismiss all hides every row of one section only', async ({ page }) => {
+  await openWindow(page);
+  await section(page, 'repair').getByRole('button', { name: 'Dismiss all' }).click();
+  await expect(section(page, 'repair')).toHaveCount(0);
+  await expect(section(page, 'split')).toHaveCount(1);
+  await expect(page.locator('#queue-attention-text')).not.toContainText('damaged');
+  expect(await logLine(page, 'dismissed all repair: 2 rows')).toBeTruthy();
+});
+
+test('every section has Dismiss all and the group section has no Group all', async ({ page }) => {
+  await page.evaluate(() => {
+    const [a, b] = window.__demos.slice(0, 2);
+    window.__offers = [{ keys: ['k1', 'k2'], demos: [a, b], half: { map: 'dod_anzio', confidence: 'Strong' } }];
+    window.__redraw();
+  });
+  await openWindow(page);
+  await expect(page.getByRole('button', { name: 'Dismiss all' })).toHaveCount(4);
+  await expect(section(page, 'group').getByRole('button')).toHaveText(['Dismiss all', 'Group', 'Never for these', '×']);
+});
+
+test('a No camera row has a garbage-can button that removes the demo from the project, no confirm without work', async ({ page }) => {
+  await openWindow(page);
+  const can = rowFor(page, 'frozen.dem').locator('.list-editor-remove-btn');
+  await expect(can).toHaveAttribute('title', 'Remove from project');
+  await expect(can).toHaveAttribute('aria-label', 'Remove from project');
+  await can.click();
+  await expect(rowFor(page, 'frozen.dem')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__demos.some((d) => d.name === 'frozen.dem'))).toBe(false);
+  expect(await logLine(page, 'removed frozen.dem from the project')).toBeTruthy();
+});
+
+test('removing a demo with work asks first, and No keeps it', async ({ page }) => {
+  await openWindow(page);
+  await rowFor(page, 'worked.dem').locator('.list-editor-remove-btn').click();
+  await expect(page.locator('#themed-confirm-message')).toContainText('worked.dem');
+  await page.locator('#themed-confirm-cancel-btn').click();
+  await expect(rowFor(page, 'worked.dem')).toHaveCount(1);
+  await rowFor(page, 'worked.dem').locator('.list-editor-remove-btn').click();
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(rowFor(page, 'worked.dem')).toHaveCount(0);
+});
+
+test('Remove all asks once, naming the count and how many have work, then removes them all', async ({ page }) => {
+  await openWindow(page);
+  await section(page, 'camera').getByRole('button', { name: 'Remove all' }).click();
+  await expect(page.locator('#themed-confirm-message')).toContainText('Remove 2 demos from the project? 1 has work on it');
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(section(page, 'camera')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__demos.map((d) => d.name))).not.toContain('worked.dem');
+  expect(await logLine(page, 'Remove all: 2 demos, 1 with work')).toBeTruthy();
+  expect(await logLine(page, 'Remove all done: 2 of 2 removed')).toBeTruthy();
+});
+
+test('Remove all keeps everything when the confirm is refused', async ({ page }) => {
+  await openWindow(page);
+  await section(page, 'camera').getByRole('button', { name: 'Remove all' }).click();
+  await page.locator('#themed-confirm-cancel-btn').click();
+  await expect(section(page, 'camera').locator('tbody tr')).toHaveCount(2);
+});
+
+test('each section is a table with Demo, Problem, Action columns', async ({ page }) => {
+  await openWindow(page);
+  await expect(section(page, 'split').locator('thead th')).toHaveText(['Demo', 'Problem', 'Action', '']);
+});
+
+test('a long table scrolls after about eight rows, its header staying', async ({ page }) => {
+  await page.evaluate(() => {
+    for (let i = 0; i < 12; i += 1) window.__demos.push({ name: `cam${i}.dem`, path: `C:\\demos\\cam${i}.dem`, streaks: [], signon_maps: ['dod_anzio'], no_camera_data: true });
+    window.__redraw();
+  });
+  await openWindow(page);
+  const wrap = section(page, 'camera').locator('.queue-attention-table-wrap');
+  const [client, scroll] = await wrap.evaluate((el) => [el.clientHeight, el.scrollHeight]);
+  expect(scroll).toBeGreaterThan(client);
+  expect(client).toBeLessThan(320);
+});
+
+test('the Maps needed list is a table with Map, Problem, Demos, Action columns', async ({ page }) => {
+  await page.evaluate(() => { window.__mapsMissing = true; return window.__checkMaps(); });
+  await openWindow(page);
+  await expect(modal(page).locator('#map-warning-banner thead th')).toHaveText(['Map', 'Problem', 'Demos', 'Action', '']);
+  await expect(modal(page).locator('#map-download-all-btn')).toBeVisible();
+  await expect(modal(page).locator('#map-dismiss-btn')).toBeVisible();
+});
+
+test('closing after the last row is fixed puts focus on the queue, not the page top', async ({ page }) => {
+  await openWindow(page);
+  for (const kind of ['split', 'repair', 'camera']) await section(page, kind).getByRole('button', { name: 'Dismiss all' }).click();
+  await expect(bar(page)).toBeHidden();
+  await page.locator('#queue-attention-close-btn').click();
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('master-demo-table');
 });
