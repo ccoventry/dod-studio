@@ -39,8 +39,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `clears`, which the batch's end counts under the jobs lock and the Start
     // command takes (11 lines), the cancel counter with `cancel_row` (15), and
     // `remove_rows`, which counts a Queued row the remove commands and Delete
-    // Take take out (20).
-    ("studio/src-tauri/src/render_manager.rs", 2118),
+    // Take take out (20). Raised to 2122 by #2110: `RenderJobView::partial`
+    // and its fill, which pass the scan's partial OBS take to the row (the
+    // reading is `native::obs::take_state::partial_take`'s).
+    ("studio/src-tauri/src/render_manager.rs", 2122),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's

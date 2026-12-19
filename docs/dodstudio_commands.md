@@ -45,7 +45,7 @@ choose, not a look: `ds_map_fix_dark_first_load` (#1933),
 saved `0` still turns it off. `ds_spec_skip_recorded_gun_resets` is `1` too and
 is read only while `ds_spec_match_pov` drives the view, so Match POV switches
 it (#2042). The rule and its
-reasons are in `CLAUDE.md`, "Stock look by default". Match POV, the sniper
+reasons are in `docs/hook_setting_rules.md`, "Stock look by default". Match POV, the sniper
 scope, the MG reload prompt and `ds_hud_hints_follow_ah` default to `0` for
 this reason (#1770, #1819), and so does
 every other fix to a demo's picture or sound (#1822): the restored gunshots
@@ -876,7 +876,7 @@ or `engine <console command>`. See `src/studio_panel.rs` (#408).
 
 ## Stock settings the hook extends
 
-Every stock cvar the hook extends has its own `ds_` setting, defaulting to `0`, because a stock cvar is not a fix's switch (`CLAUDE.md`, "Stock look by default"): the weapon list kept off screen under `hud_fastswitch 1` is behind `ds_hud_hide_weapon_list` (#1822), and the red crosshair that `cl_dynamic_xhair 1` opens while a POV demo's recorder runs is behind `ds_hud_crosshair_follow_dynamic` (#1823). Both are in the table above.
+Every stock cvar the hook extends has its own `ds_` setting, defaulting to `0`, because a stock cvar is not a fix's switch (`docs/hook_setting_rules.md`, "Stock look by default"): the weapon list kept off screen under `hud_fastswitch 1` is behind `ds_hud_hide_weapon_list` (#1822), and the red crosshair that `cl_dynamic_xhair 1` opens while a POV demo's recorder runs is behind `ds_hud_crosshair_follow_dynamic` (#1823). Both are in the table above.
 
 ## Renamed from `dodstudio_` (#555)
 

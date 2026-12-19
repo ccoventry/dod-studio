@@ -55,7 +55,7 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   signed in are never filed as issues or left for after the merge: list each in your results file with
   exactly what to do and what to look for, and give its row `Waiting: #1909 in-front list, step <n>`. The
   main session puts them on #1909's in-front test list, and the PR waits unmerged until they run. The rule
-  and its one exception are in CLAUDE.md, "A PR merges only once...".
+  and its one exception are in docs/pr_rules.md, "A PR merges only once...".
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
@@ -75,14 +75,14 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   and `CARGO_PROFILE_TEST_DEBUG=0`. goldsrc-hooks: clippy on BOTH `--target i686-pc-windows-msvc` and the host.
 - Hook DLL build: `cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --lib`. Check cargo's
   exit code before copying the DLL anywhere. Test DLLs go in the MAIN checkout's `local\test-<issue>\`.
-- A hook PR that adds/renames a console name: CLAUDE.md's list (Commands.txt, console_commands_data.js,
+- A hook PR that adds/renames a console name: docs/hook_setting_rules.md's list (Commands.txt, console_commands_data.js,
   cfg_scan tier, dodstudio_commands.md, NEW_SINCE_555).
 - Never wait with a foreground `sleep`. `gh pr checks N --watch --interval 30` in the background once.
 - Stop only processes you started, by PID. Never `taskkill /IM`, never kill node/desktop-studio/hl.exe by name.
 - Open PRs at a glance: `python -I tools/agent-kit/pr_board.py`.
 
 ## PRs
-- `gh pr create -B dev`; body starts with `Release note:`; branch/title rules in CLAUDE.md; GraphQL issue link
+- `gh pr create -B dev`; body starts with `Release note:`; branch/title rules in CLAUDE.md; GraphQL issue link (docs/pr_rules.md)
   when the PR closes an issue (only when it finishes it; else "Part of #NN").
 - "Test done" section: what you ran and saw (install, demo, time, result). Honest: if something was not
   tested, say so. "Decisions" section.

@@ -489,8 +489,8 @@ export const WORKSPACE_STRINGS = {
     MESSAGE: 'These sessions have demos an older DoD Studio scanned. Rescan them all now? Each session is backed up first (a .before-rescan copy beside it), then rescanned and saved. Marks, notes, status and kill ranges are carried over.',
     SKIP_HINT: 'This takes a while: “Skip for now” leaves a session until you next open it.',
     RESCAN_ALL: 'Rescan all',
-    NOT_NOW: 'Not now',
     CANCEL: 'Cancel',
+    NOT_NOW: 'Not now',
     SKIP: 'Skip for now',
     SKIPPED: 'Skipped',
     TIME_PENDING: 'working out how long…',
@@ -528,16 +528,12 @@ export const WORKSPACE_STRINGS = {
   // ── demo_groups.js: one half split where the recorder crashed and
   //    reconnected, kept together as a demo group (#1646)
   DEMO_GROUPS: {
-    offer: (count, player, map, server) => `These ${count} demos look like one half of a match`
-      + ` (${player || 'unknown player'}, ${map}${server ? `, ${server}` : ''}): group them?`,
-    // A set that rests on the server clock alone (a warm-up piece, no score
-    // carried on): said as less sure.
-    offerLikely: (count, player, map, server) => `These ${count} demos may be one half of a match`
-      + ` (${player || 'unknown player'}, ${map}${server ? `, ${server}` : ''}), going by the server clock alone`
-      + ' (one is a piece from before anyone scored): group them?',
     GROUP: 'Group',
-    NOT_NOW: 'Not now',
+    NOT_NOW_TITLE: 'Not now: asked again when the project is opened again.',
     NEVER: 'Never for these',
+    // Ungroup on the group's queue row (#2065).
+    UNGROUP_BUTTON: 'Ungroup',
+    UNGROUP_TITLE: 'Split this half back into separate demos. It is not offered again. Right-click a demo to group it later.',
     groupedToast: (count) => `Grouped ${count} demos as one half. Right-click one to ungroup.`,
     ungroupedToast: (count) => `Ungrouped ${count} demos.`,
     badge: (part, count) => `Part ${part}/${count}`,

@@ -431,6 +431,66 @@ fn scan_finds_an_obs_take_with_no_wav() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A partial OBS take (#2110) is still listed, with why it is partial read
+/// from the state the session left in its block; a whole one and an HLAE
+/// take beside it carry nothing.
+#[test]
+fn scan_marks_an_obs_take_the_session_saw_end_partial() {
+    use crate::obs::take_state::{self, ObsTakeState, PartialTake};
+    let root = scratch("obs_partial");
+    let session = root.join("dodstudio_chain_01");
+    let salvaged = session.join("b0");
+    let late = session.join("b1");
+    let whole = session.join("b2");
+    let not_stopped = session.join("b4");
+    for block in [&salvaged, &late, &whole, &not_stopped] {
+        write_named_video(&block.join("take0000"), "all", "mp4", &mp4_with_audio());
+    }
+    let hlae = session.join("b3").join("take0000");
+    write_frames(&hlae, "all");
+    std::fs::write(hlae.join("sound.wav"), b"RIFF").unwrap();
+    take_state::save(
+        &salvaged,
+        ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        },
+    );
+    take_state::save(
+        &late,
+        ObsTakeState {
+            started_late_ms: Some(605),
+            ..ObsTakeState::default()
+        },
+    );
+
+    take_state::save(
+        &not_stopped,
+        ObsTakeState {
+            recording: true,
+            ..ObsTakeState::default()
+        },
+    );
+
+    let clips = scan(&root);
+    let partial_of = |block: &Path| {
+        let folder = block.join("take0000").to_string_lossy().into_owned();
+        clips
+            .iter()
+            .find(|c| c.take_folder == folder)
+            .map(|c| c.partial)
+            .expect("every take is still listed")
+    };
+    assert_eq!(partial_of(&salvaged), Some(PartialTake::Salvaged));
+    assert_eq!(
+        partial_of(&late),
+        Some(PartialTake::StartedLate { ms: 605 })
+    );
+    assert_eq!(partial_of(&not_stopped), Some(PartialTake::NotStopped));
+    assert_eq!(partial_of(&whole), None);
+    assert_eq!(partial_of(&session.join("b3")), None);
+}
+
 /// Without a wav to derive a name from, the base name still has to be
 /// distinctive per take — demo/take, same as the wav path's own fallback
 /// for a literal `sound.wav`, plus a marker so it reads as an OBS clip.
@@ -583,6 +643,9 @@ fn a_saved_clip_with_the_old_text_clip_type_still_loads_and_saves_the_same_text(
             saved["clip_type"], text,
             "the spelling on disk is unchanged"
         );
+        // Saved before #2110: a whole take, and saved back without the field.
+        assert_eq!(clip.partial, None);
+        assert!(saved.get("partial").is_none());
     }
 }
 

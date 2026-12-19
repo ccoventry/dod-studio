@@ -459,3 +459,209 @@ fn a_version_1_roster_that_cannot_be_read_again_is_still_listed_and_not_unreadab
     );
     assert!(run.cache.roster("k").is_some_and(|r| !r.maps_read));
 }
+
+/// A folder holding `ci_fixture.dem`, an end trim of it (its first third, as
+/// a cut or a trim leaves it) and a copy of that trim.
+fn trims(tag: &str) -> Scratch {
+    let dir = Scratch::new(tag);
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("a whole.dem"), &fixture).unwrap();
+    let trim = &fixture[..fixture.len() / 3];
+    std::fs::write(dir.path().join("b trim.dem"), trim).unwrap();
+    std::fs::write(dir.path().join("c trim copy.dem"), trim).unwrap();
+    dir
+}
+
+#[test]
+fn a_trim_of_a_found_demo_is_listed_as_its_other_length_not_a_row() {
+    let dir = trims("player_search_trims");
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.matches.len(), 1, "one row for the recording");
+    let found = &outcome.matches[0];
+    assert!(found.path.ends_with("a whole.dem"), "the longest is shown");
+    assert_eq!(found.other_lengths.len(), 1);
+    let other = &found.other_lengths[0];
+    assert!(other.path.ends_with("b trim.dem"));
+    assert_eq!(other.copies.len(), 1);
+    assert!(other.copies[0].ends_with("c trim copy.dem"));
+    assert_eq!(other.length_secs, None, "a cut has no directory");
+    assert_ne!(other.key, found.key);
+    assert!(
+        crate::messages::player_search::ended_line(&outcome)
+            .contains(", 1 other length(s) of a listed recording folded into its row"),
+        "the activity log counts them"
+    );
+}
+
+#[test]
+fn a_trim_cut_before_the_player_joined_is_still_an_other_length_of_their_row() {
+    // Whether a trim folds into a row must not depend on the name searched.
+    let dir = trims("player_search_trim_without_player");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    // Empty the trim's roster, as if it were cut before the player's first
+    // user info (the cut has no directory, so no length).
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    let mut emptied = 0;
+    for roster in disk["rosters"].as_object_mut().unwrap().values_mut() {
+        if roster["length_secs"].is_null() {
+            roster["players"] = serde_json::json!([]);
+            emptied += 1;
+        }
+    }
+    assert_eq!(emptied, 1, "one roster for the trim and its copy");
+    std::fs::write(&cache, serde_json::to_vec(&disk).unwrap()).unwrap();
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.read_now, 0, "the edited cache is used");
+    assert_eq!(outcome.matches.len(), 1);
+    assert!(outcome.matches[0].path.ends_with("a whole.dem"));
+    assert_eq!(outcome.matches[0].other_lengths.len(), 1);
+    assert!(
+        outcome.matches[0].other_lengths[0]
+            .path
+            .ends_with("b trim.dem")
+    );
+}
+
+#[test]
+fn a_demo_of_another_recording_on_the_same_map_stays_its_own_row() {
+    let dir = Scratch::new("player_search_other_recording");
+    let fixture = crate::test_support::ci_fixture();
+    std::fs::write(dir.path().join("a.dem"), &fixture).unwrap();
+    // The same recorder, map and server, recording from another server
+    // time: the first playback message's svc_time is moved on.
+    let mut other = fixture.clone();
+    let Ok(start) = super::recording::find_start(&mut std::io::Cursor::new(&fixture)) else {
+        panic!("the fixture has a start");
+    };
+    let time_at = start.message_spans[0].0 as usize;
+    other[time_at + 1] ^= 0x01;
+    std::fs::write(dir.path().join("b.dem"), &other).unwrap();
+    let cache = dir.path().join("cache").join("player_search.json");
+
+    let outcome = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+
+    assert_eq!(outcome.matches.len(), 2);
+    assert!(outcome.matches.iter().all(|m| m.other_lengths.is_empty()));
+}
+
+#[test]
+fn a_version_2_roster_has_only_its_start_read_for_the_recording_key() {
+    let dir = trims("player_search_v2");
+    let cache = dir.path().join("cache").join("player_search.json");
+    run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    // Rewrite the cache as version 2 wrote it: no recording key.
+    let mut disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    disk["version"] = 2.into();
+    for roster in disk["rosters"].as_object_mut().unwrap().values_mut() {
+        let fields = roster.as_object_mut().unwrap();
+        fields.remove("recording");
+        fields.remove("recording_read");
+    }
+    std::fs::write(&cache, serde_json::to_vec(&disk).unwrap()).unwrap();
+    let progress = Mutex::new(Vec::new());
+
+    let outcome = search(
+        &request(dir.path(), recorder_query(), &ALL_KINDS),
+        &cache,
+        &AtomicBool::new(false),
+        &|p| lock_or_recover(&progress).push(p.clone()),
+    );
+
+    assert_eq!(
+        (outcome.read_now, outcome.starts_read, outcome.from_cache),
+        (0, 2, 2),
+        "both rosters had only their start read"
+    );
+    assert!(
+        crate::messages::player_search::ended_line(&outcome).contains(
+            ", 2 from the cache, 0 read, 1 match(es), 2 start(s) read for the new grouping"
+        ),
+        "the activity log names the start reads apart"
+    );
+    assert_eq!(outcome.matches.len(), 1);
+    assert_eq!(outcome.matches[0].other_lengths.len(), 1);
+    let reading = lock_or_recover(&progress)
+        .iter()
+        .rev()
+        .find(|p| p.step == SearchStep::Reading)
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        reading.bytes_total,
+        2 * START_READ_BYTES,
+        "only the starts are counted"
+    );
+    let again = run(&request(dir.path(), recorder_query(), &ALL_KINDS), &cache);
+    assert_eq!((again.read_now, again.starts_read), (0, 0));
+    assert_eq!(again.matches[0].other_lengths.len(), 1);
+}
+
+#[test]
+fn a_cloud_only_version_2_roster_is_still_listed_without_a_recording_key() {
+    let dir = Scratch::new("player_search_v2_cloud");
+    let (cloud, _) = cloud_and_local(&dir);
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&cloud])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &is_cloud);
+    let mut old = fixture_roster();
+    old.recording = None;
+    old.recording_read = false;
+    run.cache.put_roster("k", old);
+
+    run.read_missing_rosters(&groups);
+
+    assert_eq!(
+        (
+            run.outcome.read_now,
+            run.outcome.in_cloud,
+            run.outcome.from_cache
+        ),
+        (0, 0, 1)
+    );
+    assert!(run.cache.needs_recording("k"));
+}
+
+#[test]
+fn a_start_that_cannot_be_read_is_counted_logged_and_tried_again() {
+    let dir = Scratch::new("player_search_start_unread");
+    let gone = Keyed {
+        path: dir.path().join("gone.dem"),
+        key: "k".to_string(),
+        size: 1,
+    };
+    let groups: BTreeMap<&str, Vec<&Keyed>> = [("k", vec![&gone])].into();
+    let cancel = AtomicBool::new(false);
+    let mut run = stage_run(&cancel, &|_| {}, false, &|_| false);
+    let mut old = fixture_roster();
+    old.recording = None;
+    old.recording_read = false;
+    run.cache.put_roster("k", old);
+
+    run.read_missing_rosters(&groups);
+
+    let outcome = &run.outcome;
+    assert_eq!(
+        (
+            outcome.from_cache,
+            outcome.starts_read,
+            outcome.starts_unread
+        ),
+        (1, 0, 1)
+    );
+    let error = outcome.first_start_error.as_deref().unwrap();
+    assert!(error.contains("gone.dem"), "{error}");
+    assert!(run.cache.needs_recording("k"), "tried again next search");
+    let line = crate::messages::player_search::ended_line(outcome);
+    assert!(
+        line.contains(", 1 start(s) could not be read, tried again next search (first: "),
+        "{line}"
+    );
+}

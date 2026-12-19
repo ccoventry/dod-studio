@@ -81,6 +81,8 @@ mod tests {
             map: "dod_anzio".into(),
             maps: Vec::new(),
             maps_read: true,
+            recording: None,
+            recording_read: true,
             length_secs: None,
             hltv_name: None,
             players,

@@ -55,6 +55,49 @@ describe('rowsFor', () => {
   });
 });
 
+describe('other lengths of one recording (#2075)', () => {
+  const whole = {
+    path: 'E:\\hltv\\armory_whole.dem',
+    copies: [],
+    key: '900-aaa',
+    lengthSecs: 2629.1,
+    otherLengths: [
+      { path: 'E:\\hltv\\armory_trim.dem', copies: ['F:\\x\\armory_trim.dem'], key: '300-aaa', lengthSecs: 1340 },
+      { path: 'E:\\hltv\\armory_5s.dem', copies: [], key: '2-aaa', lengthSecs: 5 },
+    ],
+  };
+
+  it('marks a row the project holds only at another length, by key or by any of its copies\' paths, and leaves it unticked', () => {
+    for (const demos of [[{ path: 'D:\\p\\renamed.dem', file_key: '2-aaa' }], [{ path: 'f:/X/armory_trim.dem' }]]) {
+      const rows = rowsFor([whole], demos);
+      expect(rows[0].inProject).toBe(false);
+      expect(rows[0].otherLengthHeld).toBe(true);
+      expect(tickedAtStart(rows).size).toBe(0);
+      expect(inProjectCell(rows[0]).text).toBe('Other length in project');
+    }
+  });
+
+  it('starts ticked when the project holds no length of it', () => {
+    const rows = rowsFor([whole], [{ path: 'D:\\other.dem', file_key: '1-zzz' }]);
+    expect(rows[0].otherLengthHeld).toBe(false);
+    expect([...tickedAtStart(rows)]).toEqual([whole.path]);
+    expect(inProjectCell(rows[0]).text).toBe('');
+  });
+
+  it('says in project when the project holds the length shown, whatever it holds besides', () => {
+    const rows = rowsFor([whole], [{ path: 'x', file_key: '900-aaa' }, { path: 'y', file_key: '2-aaa' }]);
+    expect(rows[0].inProject).toBe(true);
+    expect(rows[0].otherLengthHeld).toBe(false);
+    expect(inProjectCell(rows[0]).text).toBe('Yes');
+  });
+
+  it('counts the other lengths in the summary line', () => {
+    const rows = rowsFor([whole], []);
+    expect(summaryText({ demosFound: 3 }, rows, '1 s')).toContain('2 other lengths of a listed recording shown in its row');
+    expect(summaryText({ demosFound: 1 }, rowsFor([{ ...whole, otherLengths: [] }], []), '1 s')).not.toContain('other length');
+  });
+});
+
 describe('progressView', () => {
   it('runs the bar without a total while listing', () => {
     const view = progressView({ step: 'listing', demosFound: 12 });
@@ -83,6 +126,16 @@ describe('summaryText', () => {
     expect(summaryText(outcome, rows, '1.2 s')).toBe(
       'Done in 1.2 s: 3 demos found, 2 not in this project · 30 demos searched · 4 copies of the same demo skipped · 20 known, 6 read now · 2 demo files left in the cloud · 1 unreadable.',
     );
+  });
+
+  it('counts the old cached demos whose start was read for the new grouping (#2075)', () => {
+    const outcome = { demosFound: 2, fromCache: 2, readNow: 0, startsRead: 2 };
+    expect(summaryText(outcome, [], '0.4 s')).toBe(
+      'Done in 0.4 s: 0 demos found, 0 not in this project · 2 demos searched · 2 known, 0 read now · 2 starts read for the new grouping.',
+    );
+    expect(summaryText({ ...outcome, startsRead: 1 }, [], '0.4 s')).toContain('· 1 start read for the new grouping.');
+    expect(summaryText({ ...outcome, startsRead: 1, startsUnread: 1 }, [], '0.4 s')).toContain('· 1 start read for the new grouping · 1 start could not be read, tried again next search.');
+    expect(summaryText({ ...outcome, startsUnread: 2 }, [], '0.4 s')).toContain('2 starts could not be read');
   });
 
   it('says a cancelled search was cancelled and leaves out what is zero', () => {
@@ -129,6 +182,19 @@ describe('split pieces in the project (#2076)', () => {
     expect(row.splitPieces).toEqual({ have: 1, of: 2 });
     expect(inProjectCell(row).text).toBe('Split pieces in project (1 of 2 maps)');
     expect(tickedAtStart([row]).size).toBe(0);
+  });
+  it('names the pieces, not the other length, when the first piece is also an other length of the demo (#2075)', () => {
+    // A Split Maps first piece is a cut of its source, so the search folds it in as an other length.
+    const folded = { ...uncut, otherLengths: [{ path: 'E:\\pieces\\match_split1_charlie.dem', copies: [], key: '1-match_split1_charlie', lengthSecs: 900 }] };
+    const [some] = rowsFor([folded], [both[0]]);
+    expect(some.inProject).toBe(false);
+    expect(some.otherLengthHeld).toBe(true);
+    expect(inProjectCell(some).text).toBe('Split pieces in project (1 of 2 maps)');
+    expect(tickedAtStart([some]).size).toBe(0);
+    const [all] = rowsFor([folded], both);
+    expect(all.inProject).toBe(true);
+    expect(all.otherLengthHeld).toBe(false);
+    expect(inProjectCell(all).text).toBe('Split pieces in project');
   });
   it('a demo with no piece in starts ticked', () => {
     const rows = rowsFor([uncut], []);
