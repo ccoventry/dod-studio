@@ -422,6 +422,12 @@ export const CAPTURE_CONFIG_STRINGS = {
     DOWNLOAD_BUTTON: 'Download',
     DOWNLOAD_ALL_BUTTON: 'Download all',
     DISMISS_BUTTON: 'Dismiss',
+    COLUMN_MAP: 'Map',
+    COLUMN_PROBLEM: 'Problem',
+    COLUMN_DEMOS: 'Demos',
+    COLUMN_ACTION: 'Action',
+    ROW_DISMISS: '×',
+    ROW_DISMISS_TITLE: 'Hide this map until the project is opened again. The demo stays as it is.',
     DOWNLOADING: 'Downloading…',
     // "Downloading dod_anzio (1 of 3): 2.1 of 6 MB"; no count for one map.
     downloadingLine: (map, index, count, bytes) =>
@@ -429,6 +435,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     checkingLine: (map) => `Checking ${map}…`,
     NO_GAME_PATH: 'Set the hl.exe path in Configuration to check demo maps.',
     demoCount: (n) => (n === 1 ? '1 demo' : `${n} demos`),
+    // The demo files a row is about: the first few by name (#2065).
+    demoNames: (names) => (names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`),
     missingSummary: (maps, demos) =>
       `${maps === 1 ? '1 map' : `${maps} maps`} needed by ${demos === 1 ? '1 demo' : `${demos} demos`}`,
     installedToast: (map) => `Installed ${map}`,

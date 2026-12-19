@@ -19,14 +19,14 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 `python -I tools/agent-kit/pr_board.py` lists open PRs oldest first, with CI, behind/conflict, draft, stacked base, test DLL and "waits on the owner" lines. `python -I tools/agent-kit/pr_files.py --stale-drafts` covers old drafts.
 
-- **Ready:** green, reviewed and tested, with a finished `## Review findings` comment (CLAUDE.md). Propose a merge order, previewed with `python -I tools/agent-kit/merge_train.py --dry-run N M`.
+- **Ready:** green, reviewed and tested, with a finished `## Review findings` comment (docs/pr_rules.md). Propose a merge order, previewed with `python -I tools/agent-kit/merge_train.py --dry-run N M`.
 - **Behind:** leave it. `merge_train.py` updates each PR as it merges, and updating them all at once only wastes CI (each merge puts the rest behind again).
 - **Conflicting:** list the conflicting files and propose who resolves it.
 - **Red CI:** name the failing check and its cause, and propose a fix.
 - **Stacked on another branch:** no CI runs (CLAUDE.md). Check that local results are posted on the PR.
 - **Superseded:** the work shipped elsewhere, or its issue is closed. Propose closing it with the branch kept.
 - **Stale drafts and R&D:** propose parking it (a comment saying why and what would revive it) or closing it with the branch kept. Before a PR is closed, its issue carries the current state and a note to merge `dev` into the branch when the work is picked up again.
-- **PR text:** the body still matches the branch (test steps, test DLL, `Release note:` line), and the PR is linked to the issues it closes (CLAUDE.md, GraphQL link). The PR targets `dev`; its title follows CLAUDE.md (a plain line ending in the issue, no `feat:` prefix); and a PR changing an unreleased PR's feature carries `Supersedes release note:`.
+- **PR text:** the body still matches the branch (test steps, test DLL, `Release note:` line), and the PR is linked to the issues it closes (docs/pr_rules.md, GraphQL link). The PR targets `dev`; its title follows CLAUDE.md (a plain line ending in the issue, no `feat:` prefix); and a PR changing an unreleased PR's feature carries `Supersedes release note:`.
 
 ## 2. Issues
 
@@ -40,7 +40,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 - **Finished R&D:** an `[R&D]` issue whose finding is written up. Propose closing it, or a follow-up build issue.
 - **Every triage decision is written on the issue as it is made:** a kept issue gets a one-line comment with the reason and any priority or label change, a closed one says why and "reopen if it comes back", a moved one names where it went. An issue the owner only kept, with no note, looks unreviewed to the next pass.
 - **Questions go on one list:** the standing question list #1936 (CLAUDE.md). A new question is a line in its first post, never a new issue or a comment; answered lines move to the post's Answered section. An older issue that is only a question for the owner gets a line on #1936 linking it (the list is the one source; the `needs-decision` label is optional); it is answered there, not asked one by one mid-review, and once answered the issue is closed with the answer or becomes the work issue without the label. The standing lists #1936 and #1909 get no triage comment.
-- **Test-only issues:** an issue that only holds game or app checks from a PR merged before the test-before-merge rule goes into the standing test checklist (#1909) and closes with a link to its line (CLAUDE.md, "Test steps run before merge"); one from a PR merged since is listed in the report as a breach.
+- **Test-only issues:** an issue that only holds game or app checks from a PR merged before the test-before-merge rule goes into the standing test checklist (#1909) and closes with a link to its line (docs/pr_rules.md, "Test steps run before merge"); one from a PR merged since is listed in the report as a breach.
 - **Private details:** `source-checks/tests/private_paths.rs` covers tracked files only. Scan the week's issue and PR bodies and comments for a real user folder, email or machine name.
 
 ## 3. Decisions and specs
@@ -48,7 +48,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 - **Waiting on a decision:** one list, #1936, across PRs, issues and the agents' notes, oldest first. Each item gets the question in one line, the options, and a recommendation. A question found in a PR, an issue, a doc or an agent's notes and not yet on #1936 is added as a line (open questions in docs such as `docs/versioning_and_releases.md` are on it too). Every full pass lists, in its report, the answered lines it will clear from #1936's Answered section, and clears them only after checking that each answer's work has its issue or PR, or that a no-work answer is written where it lasts (CLAUDE.md).
 - **Not ready to start:** an issue too vague to work on gets a spec proposal: goal, scope, what is out of scope, how it will be tested, open questions.
 - **Missing issues:** work deliberately deferred and written down only in a PR comment or an agent's notes. Propose filing it (CLAUDE.md: file only deferred work, not finished fixes). Review findings are swept by the next bullet, so each is listed once.
-- **Review findings without an outcome:** for each PR merged since the last full pass, read its `## Review findings` comment, which is the record (CLAUDE.md, "Every review finding gets an outcome before merge"). The review files agents write under `local\` are extra, readable only on the machine that holds them, and zipped after two weeks (section 4). List each PR merged without the comment (or with the check waived), each finding whose Outcome is not one of the three forms, each `Filed #n` that is about the PR's own change rather than an unrelated problem, each merged PR still on #1909's in-front list, each test-step row that does not say what was seen, each `Filed #n` whose issue or PR was not open when the PR merged or was closed since without the work (the merge train checks the form, not the issue; for `Filed #1936`, find the line naming that PR in the post, its Answered section or its edit history), and each "No effect" whose reason could change behaviour, docs or tests (a missing test or a rare case is never "no effect"). Propose a fix or an issue for each.
+- **Review findings without an outcome:** for each PR merged since the last full pass, read its `## Review findings` comment, which is the record (docs/pr_rules.md, "Every review finding gets an outcome before merge"). The review files agents write under `local\` are extra, readable only on the machine that holds them, and zipped after two weeks (section 4). List each PR merged without the comment (or with the check waived), each finding whose Outcome is not one of the three forms, each `Filed #n` that is about the PR's own change rather than an unrelated problem, each merged PR still on #1909's in-front list, each test-step row that does not say what was seen, each `Filed #n` whose issue or PR was not open when the PR merged or was closed since without the work (the merge train checks the form, not the issue; for `Filed #1936`, find the line naming that PR in the post, its Answered section or its edit history), and each "No effect" whose reason could change behaviour, docs or tests (a missing test or a rare case is never "no effect"). Propose a fix or an issue for each.
 
 ## 4. Branches, worktrees and test files
 
@@ -85,7 +85,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## 7. Coding standards: trend
 
-`coding_standards.md` is mostly checked in review: each PR's review checks the diff against it and lists breaches separately from bugs. This section tracks whether the code as a whole is moving the right way. Re-measure each full pass. The workspace build needs the hook DLL first in a fresh worktree (CLAUDE.md, build traps).
+`coding_standards.md` is mostly checked in review: each PR's review checks the diff against it and lists breaches separately from bugs. This section tracks whether the code as a whole is moving the right way. Re-measure each full pass. The workspace build needs the hook DLL first in a fresh worktree (CLAUDE.md, build traps). Keep the counting scripts beside the pass's report, not in a worktree that gets removed, so the next pass reuses them and its numbers compare.
 
 | Measure | How |
 |---|---|
@@ -106,17 +106,18 @@ When a list gets short, propose turning it into a CI gate (coding standards, "Ca
 | 2026-11-29 | 24 / 12 | Rust 20, JS 10 (30) | 179 | 69 | 8 | 6 |
 | 2026-12-06 | 24 / 12 | Rust 24, JS 10 (34) | 183 | 128 | 8 | 7 |
 | 2026-12-13 | 27 / 14 | Rust 24, JS 12 (36) | 183 | 130 | 8 | 8 |
+| 2026-12-19 | 27 / 14 | Rust 25, JS 12 (37) | 185 | 131 | 8 | 11 |
 
-The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend. The 2026-12-13 counts use the same scripts as 2026-12-06; its JS 12 includes one test file (`queue_covered_demos.test.js`), 11 without it.
+The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend. The 2026-12-13 counts use the same scripts as 2026-12-06; its JS 12 includes one test file (`queue_covered_demos.test.js`), 11 without it. Those scripts were lost with their worktree, so the 2026-12-19 counts come from rewrites of the same rules (JS 12 again with that test file); `let _ =` may differ by a few from the old script's.
 
 ## 8. CI and tests
 
-- **Wall-clock:** compare the longest job against the target in CLAUDE.md ("Changing CI"): `gh run list --branch dev --workflow ci.yml --limit 5`, then `gh run view <id> --json jobs`.
+- **Wall-clock:** compare the longest job against the target in docs/ci_rules.md ("Changing CI"): `gh run list --branch dev --workflow ci.yml --limit 5`, then `gh run view <id> --json jobs`.
 - **Flaky tests:** a check that failed and then passed on a re-run with no change. Propose a fix or an issue.
 - **Skipped areas:** the `changes` job still lists every path a job reads (`.github/scripts/ci_changes.py`).
 - **Rulesets:** the required-check names in both rulesets (`dev-protection`, `main-protection`) still match the jobs' `name:`s.
-- **Caches:** `gh cache list`. Caches saved from PRs evict dev's (CLAUDE.md, CI section).
-- **Ignored tests:** the `#[ignore]`d tests that need real demos never run in CI. Run them with `DOD_ANALYSIS_DEMOS` / `DOD_ROUNDTRIP_DEMO` set (CLAUDE.md, tests that need a real demo) and report failures.
+- **Caches:** `gh cache list`. Caches saved from PRs evict dev's (docs/ci_rules.md).
+- **Ignored tests:** the `#[ignore]`d tests that need real demos never run in CI. Run them with `DOD_ANALYSIS_DEMOS` / `DOD_ROUNDTRIP_DEMO` set (CLAUDE.md, tests that need a real demo) and report failures: `cargo test --release --locked -p analysis --lib -- --ignored` and `cargo test --release --locked -p dem --lib -- --ignored --skip regenerate_fixture` (that ignored test rewrites the tracked `dem-patch/src/tests/demotest.dem`). Afterwards `git status` is clean.
 
 ## 9. Dependencies and releases
 
@@ -166,6 +167,7 @@ The process has to learn from its own misses without the owner having to ask for
 **Every full pass:**
 - **Lessons since the last pass:** the agents' notes added or changed since the last full pass in the log below (lessons and preferences especially). Each one that is a repo-wide rule moves to its home (section 11); each one that is personal stays. Check that the rules added since the last pass were followed since: a rule broken again needs a check, not more words.
 - **What this pass found late:** for each finding of this pass, ask which earlier step (a review, a test, a CI check, a section of this checklist) should have caught it, and propose that change. Things a later session turned up that the last pass missed count too.
+- **Did debugging need a log line that wasn't there?** Read the agents' notes and the fix PRs and bug issues since the last pass for a debugging session that lacked an activity-log line, or had one without its duration, path, count or error, and ask the owner once. Each yes becomes a fix in that area (#2142). This is the "could be stronger" case that reading code cannot judge and real debugging shows; `source-checks/tests/command_logging.rs` only catches a file of Tauri commands with no `log_markdown(` call at all (per file, so one logging command covers its file's others).
 - **Read the rules end to end** once a month (every fourth pass): CLAUDE.md, this file, `step_back_reviews.md` and `coding_standards.md`, for contradictions, rules nobody follows, and rules a test could enforce (section 6).
 - **Log the pass** below, in the same docs PR as its section 7 numbers: the date, `full`, and what changed in the process. Only full passes get a row (a decline is not logged, section "When"). This log, not section 7's table, is the one the session-start check reads.
 
@@ -174,3 +176,4 @@ The process has to learn from its own misses without the owner having to ask for
 | 2026-11-29 | full | (pass 2, before this log existed) |
 | 2026-12-06 | full | Pass 3. Release drift: main → dev sync now due right after each release and checked in the light pass (PR #1800). Section 4 also lists target folders whose worktree is gone. Section 7 adds a codebase audit against `coding_standards.md` every full pass (the 6 numbers alone missed most rules); the first one filed #1806 to #1813 and reworded the rules the code had outgrown (grab-bag folders, one flag argument, doc comments by crate kind, stale counts). 30 PRs merged 11-29 to 12-02 predate the findings rule (#1631) and carry no findings comment. |
 | 2026-12-13 | full | Pass 4 (rules read end to end). All 71 PRs merged since pass 3 carry a findings comment. Seven of the eight issues pass 3's audit filed are closed (all but #1806); `coding_standards.md` now lists the unused-exports test as checked, drops the engine.rs/scanner.rs unwrap debt line, and lets a pure function take facts as bools. Found late: seven PRs merged 12-08 left their test steps as comments on #1909 when the rule moved steps into its post, and the rule change did not sweep them; missing `area:` labels are caught only weekly. Rust tests (native) now take 6-7 min, past the CI target. |
+| 2026-12-19 | full | Pass 5. All 52 PRs merged since pass 4 carry a valid findings comment. Longest CI job back to 4-4.6 min (#2103). #1936's Answered section cleared (55 lines) and #1909's merged-PR lines removed; filed #2139 (three tests flaky on dev) and #2140 (real-demo test failures). Section 8 now skips `regenerate_fixture`, which rewrote a tracked file when every ignored test ran. Found late: #1946's feature was missing from `features.md` (its review did not check it); four file ceilings were raised in a week and none lowered, which no step watches between passes; section 7's scripts lived only in a worktree and were lost. |

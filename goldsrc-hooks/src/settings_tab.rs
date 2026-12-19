@@ -1,6 +1,6 @@
 //! What the DoD Studio window's Settings tab lists (#899): every `ds_*`
 //! setting a player would change, grouped under the area its name says
-//! (`ds_hud_...` under HUD, CLAUDE.md "Console names"), and the two game
+//! (`ds_hud_...` under HUD, docs/hook_setting_rules.md "Console names"), and the two game
 //! cvars the tab always had.
 //!
 //! [`AREAS`] is the one list. `ui/Settings.res` is generated from it (the
@@ -915,7 +915,7 @@ mod tests {
     }
 
     /// Every change the hook makes to a demo's picture or sound, each with its
-    /// own switch, registered at `0` (#1822, CLAUDE.md "Stock look by
+    /// own switch, registered at `0` (#1822, docs/hook_setting_rules.md "Stock look by
     /// default"), except the fault fixes ([`FAULT_FIXES`], `lightmap_gamma`
     /// #1933 and `spectator_stuck_pitch` #1958): each with
     /// its `NAME` as `commands/install.rs` spells it and the setting static it

@@ -640,7 +640,7 @@ says why and a centre print points there. No engine code is patched.
 ### Picture fixes, off by default (#1822)
 
 Each changes what a demo looks like, so each has its own cvar, `0` by default
-(CLAUDE.md, "Stock look by default"). The environment variable beside it takes
+(docs/hook_setting_rules.md, "Stock look by default"). The environment variable beside it takes
 the fix out of the session for a diagnosis, whatever the cvar says.
 `docs/dodstudio_commands.md` has each in full.
 
@@ -653,7 +653,7 @@ the fix out of the session for a diagnosis, whatever the cvar says.
 ### Fault fixes, on by default (#1933, #1958, #2042)
 
 Each changes the picture, but fixes a fault nobody would choose rather than a
-look, so its cvar is `1` by default (CLAUDE.md, "Stock look by default"). A
+look, so its cvar is `1` by default (docs/hook_setting_rules.md, "Stock look by default"). A
 saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 
 | Module | cvar | What `1` does | Session off switch |
