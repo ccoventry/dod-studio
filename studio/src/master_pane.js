@@ -246,6 +246,20 @@ export function setMissingDemosView(view) {
   currentMissingDemos = view;
 }
 
+// queue_attention.js's panel above the table, drawn with the queue (#2065).
+let currentAttentionView = { draw: () => {} };
+
+/** Sets what draws the needs-attention panel: `draw(demos)`. */
+export function setQueueAttentionView(view) {
+  currentAttentionView = view;
+}
+
+/** What a queue row's Split and Repair buttons run, for the panel's rows
+ *  (#2065): `{ split(demo, update), repair }`, the repair's own pair or null. */
+export function getRowActionHandlers() {
+  return { split: currentOnSplitDemo, repair: currentRepairHandlers };
+}
+
 /** A queued demo is at another path now: its row keeps its tick, who recorded
  *  it and its place under Tracked only, which are all kept by path. */
 export function renameDemoPath(oldPath, newPath) {
@@ -263,7 +277,7 @@ let currentGroupBadge = () => null;
 // `viewOf(demo)` the group's view (demo_groups_logic.js's groupView) or
 // null, `isExpanded(view)` and `toggle(view)` for its ▸ / ▾, and
 // `openMenu(view, { at, row, fromKeyboard })` for its right-click menu.
-let currentGroups = { viewOf: () => null, isExpanded: () => false, toggle: () => {}, openMenu: () => {} };
+let currentGroups = { viewOf: () => null, isExpanded: () => false, toggle: () => {}, openMenu: () => {}, ungroup: () => {} };
 
 /**
  * A demo group's row (queue_group_row.js) wired to the queue: a click
@@ -301,6 +315,7 @@ function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
       view.parts.forEach((d) => (ticked ? checkedPaths.add(d.path) : checkedPaths.delete(d.path)));
       renderMasterList(currentDemos, selectedDemoIdx);
     },
+    onUngroup: () => currentGroups.ungroup(view),
     onMenu: (e, fromKeyboard) => {
       const box = tr.getBoundingClientRect();
       const at = fromKeyboard ? { x: box.left + 32, y: box.bottom } : { x: e.clientX, y: e.clientY };
@@ -440,6 +455,23 @@ export function removeQueuedDemo(demo) {
   return true;
 }
 
+/**
+ * Removes one demo from the queue the way its row's garbage can does:
+ * frictionless for an untracked demo (matches Clear Untracked/Clear Selected,
+ * nothing worth protecting); a tracked one gets the same Clear Selected/All
+ * modal (Save-First included) via main.js's callback, or a plain confirm only
+ * if that was never wired up. Resolves whether the demo was removed.
+ */
+export async function removeQueuedDemoAsking(demo) {
+  if (isDemoTracked(demo)) {
+    const proceed = currentOnRequestTrackedDeleteConfirm
+      ? await currentOnRequestTrackedDeleteConfirm(demo)
+      : await themedConfirm(STRINGS.WORKSPACE.removeDemoConfirm(demo.name || demo.path), { destructive: true });
+    if (!proceed) return false;
+  }
+  return removeQueuedDemo(demo);
+}
+
 /** Clears all row checkboxes — call after Clear Untracked/All, or any other
  *  action that changes the queue wholesale and makes the old selection
  *  meaningless. Clear Selected does NOT use this for rows it never touched —
@@ -503,6 +535,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   }
   syncTrackedOnlyControl();
   currentMissingDemos.draw(currentDemos);
+  currentAttentionView.draw(currentDemos);
 
   const tableBody = document.querySelector('#master-demo-table-body');
   if (!tableBody) return;
@@ -720,18 +753,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     deleteBtn.setAttribute('aria-label', STRINGS.WORKSPACE.REMOVE_DEMO_TITLE);
     deleteBtn.addEventListener('click', async (e) => {
       e.stopPropagation(); // do not select the row when deleting
-      // Untracked deletes stay frictionless (matches Clear Untracked/Clear
-      // Selected — nothing worth protecting). Tracked ones get the same
-      // Clear Selected/All modal (Save-First included) via main.js's
-      // callback; falls back to a plain confirm() only if that was never
-      // wired up.
-      if (demoIsTracked) {
-        const proceed = currentOnRequestTrackedDeleteConfirm
-          ? await currentOnRequestTrackedDeleteConfirm(demo)
-          : await themedConfirm(STRINGS.WORKSPACE.removeDemoConfirm(demo.name || demo.path), { destructive: true });
-        if (!proceed) return;
-      }
-      removeQueuedDemo(demo);
+      await removeQueuedDemoAsking(demo);
     });
     // A match a missing-demo search found and nobody has used yet (on load,
     // one the user left as missing; while open, a file renamed or moved):

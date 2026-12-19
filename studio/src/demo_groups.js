@@ -1,12 +1,13 @@
 // demo_groups.js
 // Demo groups (#1646): when a scan or a project load finds demos that are
 // one match half split where the recording player crashed and reconnected,
-// a toast asks whether to keep them together, with Group / Not now / Never
-// for these (a set that rests on the server clock alone is worded as
-// less sure). The answer is saved in the project (`demoGroups`), by the
+// the Master Demo Queue's needs-attention panel (queue_attention.js) asks
+// whether to keep them together, naming each demo, with Group / Never for
+// these and a dismiss for Not now (a set that rests on the server clock
+// alone is worded as less sure). The answer is saved in the project (`demoGroups`), by the
 // demos' file keys and paths, so a rename or a rewrite in place keeps it. A grouped demo shows a "Part n/N"
 // badge on its queue row, and its right-click menu ungroups it; a found set
-// that isn't grouped (Never, Not now, or a closed toast) is grouped from
+// that isn't grouped (Never, or Not now) is grouped from
 // the same menu. Nothing touches a demo on disk: the files stay as they are.
 //
 // The detection is the match grouping's (queue_match_groups.js, after every
@@ -34,12 +35,6 @@ function namesOf(demos) {
   return demos.map((d) => d.name || d.path);
 }
 
-/** The question for a found set, less sure when it rests on the clock. */
-function offerText(W, { half, demos }) {
-  const text = half.confidence === 'Strong' ? W.offer : W.offerLikely;
-  return text(demos.length, half.recorder_name, half.map, half.server);
-}
-
 /**
  * Wires demo groups. `getDemos()` is the queue, `markDirty()` the project's,
  * `renderQueue()` redraws the queue and the selected demo's Highlight
@@ -51,6 +46,9 @@ function offerText(W, { half, demos }) {
  * `isQuiet()` holds the question back while Rescan Recent Sessions opens
  * projects in the background (#1663): it would flash up and vanish with each
  * session the user isn't looking at. The session it reopens asks again.
+ * The question itself is the panel's: `offers()` lists the sets to ask
+ * about, `answer(set, DECISION.GROUPED | DECISION.NEVER | null)` records the
+ * reply (null is Not now).
  */
 export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = () => false }) {
   const W = STRINGS.DEMO_GROUPS;
@@ -60,9 +58,10 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
   // Sets put off with Not now in this window: not asked again until the
   // project is opened again.
   const putOff = new Set();
-  let prompt = null;
-  // The set the question on screen is about.
-  let asked = null;
+  // The sets already written to the activity log as offered, by setId.
+  const announced = new Set();
+  // The sets the panel last drew a question for, so a change redraws it.
+  let offeredShown = '';
 
   function badge(demo) {
     const demos = getDemos();
@@ -91,6 +90,7 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
     toggle: (view) => {
       if (!open.delete(view.id)) open.add(view.id);
     },
+    ungroup: (view) => ungroup(view.parts[0]),
     openMenu: (view, { at, row, fromKeyboard }) => {
       row.classList.add('context-target');
       menu.open({
@@ -122,40 +122,38 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
     renderQueue();
   }
 
-  function closePrompt() {
-    if (prompt?.isConnected) prompt.remove();
-    prompt = null;
+  /** The sets the panel asks about: found, whole in the queue, not decided
+   *  and not put off. Empty while the batch runs. */
+  function offers() {
+    if (isQuiet()) return [];
+    return setsToOffer(found, decisions, putOff).filter((set) => isSetWhole(set, getDemos()));
   }
 
-  // One question at a time: the next set is asked once this one is answered.
-  function offerNext() {
-    if (prompt?.isConnected || isQuiet()) return;
-    const [set] = setsToOffer(found, decisions, putOff);
-    if (!set) return;
-    asked = set;
-    logFrontendEvent(W.offerLog(namesOf(set.demos), set.half.confidence, set.half.reason));
+  /** Writes each set the panel is newly asked about to the activity log, once. */
+  function logNewOffers(sets) {
+    for (const set of sets) {
+      const id = setId(set.keys);
+      if (announced.has(id)) continue;
+      announced.add(id);
+      logFrontendEvent(W.offerLog(namesOf(set.demos), set.half.confidence, set.half.reason));
+    }
+  }
+
+  /** The reply to an offer: a decision, or null for Not now. */
+  function answer(set, decision) {
     // A part removed from the queue while the question was up: the answer
     // would save a set that is no longer there.
-    const answer = (run) => () => {
-      prompt = null;
-      if (isSetWhole(set, getDemos())) run();
-      else logFrontendEvent(W.goneLog(namesOf(set.demos)));
-      offerNext();
-    };
-    prompt = showToast(offerText(W, set), 'info', 0, {
-      sticky: true,
-      actions: [
-        { label: W.GROUP, onClick: answer(() => {
-          decide(set, DECISION.GROUPED);
-          showToast(W.groupedToast(set.demos.length), 'success', 5000);
-        }) },
-        { label: W.NOT_NOW, onClick: answer(() => {
-          putOff.add(setId(set.keys));
-          logFrontendEvent(W.decidedLog(W.NOT_NOW_LOG, namesOf(set.demos)));
-        }) },
-        { label: W.NEVER, onClick: answer(() => decide(set, DECISION.NEVER)) },
-      ],
-    });
+    if (!isSetWhole(set, getDemos())) {
+      logFrontendEvent(W.goneLog(namesOf(set.demos)));
+    } else if (decision) {
+      decide(set, decision);
+      if (decision === DECISION.GROUPED) showToast(W.groupedToast(set.demos.length), 'success', 5000);
+      return;
+    } else {
+      putOff.add(setId(set.keys));
+      logFrontendEvent(W.decidedLog(W.NOT_NOW_LOG, namesOf(set.demos)));
+    }
+    renderQueue();
   }
 
   function offer(grouping) {
@@ -167,9 +165,14 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
       markDirty();
       renderQueue();
     }
-    // The question's set may have lost a part since it was asked.
-    if (prompt?.isConnected && !found.some((f) => setId(f.keys) === setId(asked.keys))) closePrompt();
-    offerNext();
+    // The panel shows the question: draw it when what it asks changed.
+    const asked = offers();
+    logNewOffers(asked);
+    const shown = asked.map((s) => setId(s.keys)).join('\n');
+    if (shown !== offeredShown) {
+      offeredShown = shown;
+      renderQueue();
+    }
   }
 
   function ungroup(demo) {
@@ -193,9 +196,12 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
       decisions = normalizeDemoGroups(raw);
       found = [];
       putOff.clear();
-      closePrompt();
+      announced.clear();
+      offeredShown = '';
     },
     offer,
+    offers,
+    answer,
     /** `gone` is leaving the queue and `replacement`, a copy of the same
      *  recording, stays (#1963): it takes `gone`'s place in its group. The
      *  caller redraws the queue and marks the project unsaved. */
@@ -209,12 +215,8 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
       return {
         ungroup: null,
         group: () => {
-          // A question still up may be about this set: it is asked again
-          // below only if it was about another one.
-          closePrompt();
           decide(set, DECISION.GROUPED);
           showToast(W.groupedToast(set.demos.length), 'success', 5000);
-          offerNext();
         },
       };
     },

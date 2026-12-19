@@ -983,7 +983,8 @@ button.danger-btn {
 /* Find by Player (#2061): the window is a flex column, so only the results
    table scrolls (its header stays put) and the buttons below it stay on
    screen at any window height. */
-.modal-content.find-by-player {
+.modal-content.find-by-player,
+.modal-content.queue-attention-window {
   display: flex;
   flex-direction: column;
   width: 92%;
@@ -1001,7 +1002,8 @@ button.danger-btn {
   overflow: auto;
 }
 
-#find-by-player-table {
+#find-by-player-table,
+.queue-attention-table {
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
@@ -1009,7 +1011,8 @@ button.danger-btn {
   font-size: 12px;
 }
 
-#find-by-player-table th {
+#find-by-player-table th,
+.queue-attention-table th {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -1021,7 +1024,8 @@ button.danger-btn {
   white-space: nowrap;
 }
 
-#find-by-player-table td {
+#find-by-player-table td,
+.queue-attention-table td {
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-faint);
   overflow: hidden;
@@ -1741,6 +1745,134 @@ button.danger-btn {
 
 .map-builds-note {
   margin: 8px 0;
+}
+
+/* #2065: the Master Demo Queue's needs-attention bar, which stays while
+   anything needs attention, and its Review & fix window (the Find by Player
+   window's layout, so only the body scrolls). */
+.queue-attention-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-bar[hidden] {
+  display: none;
+}
+
+.queue-attention-bar-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-attention-review-btn {
+  flex-shrink: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-window > .queue-attention-body {
+  flex: 1 1 auto;
+  min-height: 100px;
+  overflow: auto;
+}
+
+.queue-attention-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.queue-attention-heading h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+}
+
+/* The window's Split and Repair are full-size buttons, not the row's badges. */
+.queue-attention-window .multimap-split-btn,
+.queue-attention-window .damaged-repair-btn {
+  flex-shrink: 0;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 2px;
+  color: var(--text-soft);
+  background: var(--surface-raised);
+  border-color: var(--border-color);
+}
+
+.queue-attention-window .multimap-split-btn:hover:not(:disabled),
+.queue-attention-window .damaged-repair-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-accent);
+  color: var(--text-strong);
+}
+
+#map-warning-banner {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 12px;
+}
+
+#map-warning-banner[hidden] {
+  display: none;
+}
+
+/* A section's table: about eight rows show, then it scrolls. */
+.queue-attention-table-wrap {
+  max-height: 300px;
+  overflow: auto;
+}
+
+.queue-attention-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.queue-attention-table th:nth-child(1) { width: 26%; }
+.queue-attention-table th:nth-child(3) { width: 200px; }
+.queue-attention-table th:nth-child(4) { width: 64px; }
+.queue-attention-maps-table th:nth-child(1) { width: 130px; }
+.queue-attention-maps-table th:nth-child(2) { width: auto; }
+.queue-attention-maps-table th:nth-child(3) { width: 26%; }
+.queue-attention-maps-table th:nth-child(4) { width: 260px; }
+.queue-attention-maps-table th:nth-child(5) { width: 64px; }
+
+.queue-attention-table td.queue-attention-x {
+  overflow: visible;
+  text-overflow: clip;
+  text-align: center;
+}
+
+.queue-attention-maps-table .map-warning-actions {
+  white-space: normal;
+}
+
+.queue-attention-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.demo-group-ungroup-btn {
+  flex-shrink: 0;
+  font-size: 0.75em;
+  font-weight: normal;
+  padding: 0 6px;
 }
 
 /* #217: a demo that recorded more than one map, above every analyzer tab. */

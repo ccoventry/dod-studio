@@ -19,14 +19,14 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 `python -I tools/agent-kit/pr_board.py` lists open PRs oldest first, with CI, behind/conflict, draft, stacked base, test DLL and "waits on the owner" lines. `python -I tools/agent-kit/pr_files.py --stale-drafts` covers old drafts.
 
-- **Ready:** green, reviewed and tested, with a finished `## Review findings` comment (CLAUDE.md). Propose a merge order, previewed with `python -I tools/agent-kit/merge_train.py --dry-run N M`.
+- **Ready:** green, reviewed and tested, with a finished `## Review findings` comment (docs/pr_rules.md). Propose a merge order, previewed with `python -I tools/agent-kit/merge_train.py --dry-run N M`.
 - **Behind:** leave it. `merge_train.py` updates each PR as it merges, and updating them all at once only wastes CI (each merge puts the rest behind again).
 - **Conflicting:** list the conflicting files and propose who resolves it.
 - **Red CI:** name the failing check and its cause, and propose a fix.
 - **Stacked on another branch:** no CI runs (CLAUDE.md). Check that local results are posted on the PR.
 - **Superseded:** the work shipped elsewhere, or its issue is closed. Propose closing it with the branch kept.
 - **Stale drafts and R&D:** propose parking it (a comment saying why and what would revive it) or closing it with the branch kept. Before a PR is closed, its issue carries the current state and a note to merge `dev` into the branch when the work is picked up again.
-- **PR text:** the body still matches the branch (test steps, test DLL, `Release note:` line), and the PR is linked to the issues it closes (CLAUDE.md, GraphQL link). The PR targets `dev`; its title follows CLAUDE.md (a plain line ending in the issue, no `feat:` prefix); and a PR changing an unreleased PR's feature carries `Supersedes release note:`.
+- **PR text:** the body still matches the branch (test steps, test DLL, `Release note:` line), and the PR is linked to the issues it closes (docs/pr_rules.md, GraphQL link). The PR targets `dev`; its title follows CLAUDE.md (a plain line ending in the issue, no `feat:` prefix); and a PR changing an unreleased PR's feature carries `Supersedes release note:`.
 
 ## 2. Issues
 
@@ -40,7 +40,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 - **Finished R&D:** an `[R&D]` issue whose finding is written up. Propose closing it, or a follow-up build issue.
 - **Every triage decision is written on the issue as it is made:** a kept issue gets a one-line comment with the reason and any priority or label change, a closed one says why and "reopen if it comes back", a moved one names where it went. An issue the owner only kept, with no note, looks unreviewed to the next pass.
 - **Questions go on one list:** the standing question list #1936 (CLAUDE.md). A new question is a line in its first post, never a new issue or a comment; answered lines move to the post's Answered section. An older issue that is only a question for the owner gets a line on #1936 linking it (the list is the one source; the `needs-decision` label is optional); it is answered there, not asked one by one mid-review, and once answered the issue is closed with the answer or becomes the work issue without the label. The standing lists #1936 and #1909 get no triage comment.
-- **Test-only issues:** an issue that only holds game or app checks from a PR merged before the test-before-merge rule goes into the standing test checklist (#1909) and closes with a link to its line (CLAUDE.md, "Test steps run before merge"); one from a PR merged since is listed in the report as a breach.
+- **Test-only issues:** an issue that only holds game or app checks from a PR merged before the test-before-merge rule goes into the standing test checklist (#1909) and closes with a link to its line (docs/pr_rules.md, "Test steps run before merge"); one from a PR merged since is listed in the report as a breach.
 - **Private details:** `source-checks/tests/private_paths.rs` covers tracked files only. Scan the week's issue and PR bodies and comments for a real user folder, email or machine name.
 
 ## 3. Decisions and specs
@@ -48,7 +48,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 - **Waiting on a decision:** one list, #1936, across PRs, issues and the agents' notes, oldest first. Each item gets the question in one line, the options, and a recommendation. A question found in a PR, an issue, a doc or an agent's notes and not yet on #1936 is added as a line (open questions in docs such as `docs/versioning_and_releases.md` are on it too). Every full pass lists, in its report, the answered lines it will clear from #1936's Answered section, and clears them only after checking that each answer's work has its issue or PR, or that a no-work answer is written where it lasts (CLAUDE.md).
 - **Not ready to start:** an issue too vague to work on gets a spec proposal: goal, scope, what is out of scope, how it will be tested, open questions.
 - **Missing issues:** work deliberately deferred and written down only in a PR comment or an agent's notes. Propose filing it (CLAUDE.md: file only deferred work, not finished fixes). Review findings are swept by the next bullet, so each is listed once.
-- **Review findings without an outcome:** for each PR merged since the last full pass, read its `## Review findings` comment, which is the record (CLAUDE.md, "Every review finding gets an outcome before merge"). The review files agents write under `local\` are extra, readable only on the machine that holds them, and zipped after two weeks (section 4). List each PR merged without the comment (or with the check waived), each finding whose Outcome is not one of the three forms, each `Filed #n` that is about the PR's own change rather than an unrelated problem, each merged PR still on #1909's in-front list, each test-step row that does not say what was seen, each `Filed #n` whose issue or PR was not open when the PR merged or was closed since without the work (the merge train checks the form, not the issue; for `Filed #1936`, find the line naming that PR in the post, its Answered section or its edit history), and each "No effect" whose reason could change behaviour, docs or tests (a missing test or a rare case is never "no effect"). Propose a fix or an issue for each.
+- **Review findings without an outcome:** for each PR merged since the last full pass, read its `## Review findings` comment, which is the record (docs/pr_rules.md, "Every review finding gets an outcome before merge"). The review files agents write under `local\` are extra, readable only on the machine that holds them, and zipped after two weeks (section 4). List each PR merged without the comment (or with the check waived), each finding whose Outcome is not one of the three forms, each `Filed #n` that is about the PR's own change rather than an unrelated problem, each merged PR still on #1909's in-front list, each test-step row that does not say what was seen, each `Filed #n` whose issue or PR was not open when the PR merged or was closed since without the work (the merge train checks the form, not the issue; for `Filed #1936`, find the line naming that PR in the post, its Answered section or its edit history), and each "No effect" whose reason could change behaviour, docs or tests (a missing test or a rare case is never "no effect"). Propose a fix or an issue for each.
 
 ## 4. Branches, worktrees and test files
 
@@ -111,11 +111,11 @@ The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept
 
 ## 8. CI and tests
 
-- **Wall-clock:** compare the longest job against the target in CLAUDE.md ("Changing CI"): `gh run list --branch dev --workflow ci.yml --limit 5`, then `gh run view <id> --json jobs`.
+- **Wall-clock:** compare the longest job against the target in docs/ci_rules.md ("Changing CI"): `gh run list --branch dev --workflow ci.yml --limit 5`, then `gh run view <id> --json jobs`.
 - **Flaky tests:** a check that failed and then passed on a re-run with no change. Propose a fix or an issue.
 - **Skipped areas:** the `changes` job still lists every path a job reads (`.github/scripts/ci_changes.py`).
 - **Rulesets:** the required-check names in both rulesets (`dev-protection`, `main-protection`) still match the jobs' `name:`s.
-- **Caches:** `gh cache list`. Caches saved from PRs evict dev's (CLAUDE.md, CI section).
+- **Caches:** `gh cache list`. Caches saved from PRs evict dev's (docs/ci_rules.md).
 - **Ignored tests:** the `#[ignore]`d tests that need real demos never run in CI. Run them with `DOD_ANALYSIS_DEMOS` / `DOD_ROUNDTRIP_DEMO` set (CLAUDE.md, tests that need a real demo) and report failures.
 
 ## 9. Dependencies and releases

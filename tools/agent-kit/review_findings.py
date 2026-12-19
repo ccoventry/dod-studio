@@ -1,4 +1,4 @@
-"""Reads a PR's `## Review findings` comment and says what is missing from it (CLAUDE.md,
+"""Reads a PR's `## Review findings` comment and says what is missing from it (docs/pr_rules.md,
 "Every review finding gets an outcome before merge"). Used by merge_train.py; pure, no `gh`.
 
 The comment's first line is exactly `## Review findings`. What follows is either the single
@@ -38,7 +38,7 @@ HEX = re.compile(r"[0-9a-f]{7,40}", re.IGNORECASE)
 PLACEHOLDER_REASONS = frozenset({"nit", "low", "medium", "high", "tbd", "todo", "owner's call", "owners call",
                                  "n/a", "none", "-", "later", "see above", "wording"})
 MIN_REASON_WORDS = 3
-# A test step put on #1909 or still waiting is not run, so it is no outcome (CLAUDE.md, "Test steps run before merge").
+# A test step put on #1909 or still waiting is not run, so it is no outcome (docs/pr_rules.md, "Test steps run before merge").
 FILED_CHECKLIST = re.compile(r"filed #1909(?!\d)", re.IGNORECASE)
 # Only a reason that STARTS by saying the step has not run: a finished row may use these words
 # later ("the bar no longer waits at 0%"). Plain cases only; a passing row is no proof the step ran,
