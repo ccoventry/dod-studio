@@ -291,6 +291,51 @@ mod damaged {
         assert_eq!(back.demo_info.damage, damaged.demo_info.damage);
     }
 
+    /// The fixture's first `keep` bytes, then zeros to its full size: a copy
+    /// that stopped after Windows gave the file its full size, its directory
+    /// among the zeros.
+    fn padded(bytes: &[u8], keep: usize) -> Vec<u8> {
+        let mut padded = bytes[..keep].to_vec();
+        padded.resize(bytes.len(), 0);
+        padded
+    }
+
+    /// The zeros read as an empty directory, and the analysis was empty
+    /// (#2059); then the frame the copy stopped in read with zeros for its
+    /// rest, one frame more than a plain cut (at 2,406,312 bytes a zeroed
+    /// clock made it "read up to 0:00"). The padded copy now reads exactly
+    /// as the same cut without the zeros, at every cut point.
+    #[test]
+    fn a_copy_cut_off_at_full_size_reads_as_the_same_cut() {
+        let bytes = fixture();
+        let named = 2_406_312;
+        let points = (0..24).map(|k| bytes.len() / 5 + k * (bytes.len() * 3 / 5) / 24);
+        for keep in std::iter::once(named).chain(points) {
+            let damaged = Analysis::try_from_bytes(&padded(&bytes, keep))
+                .unwrap_or_else(|e| panic!("{keep}: {e}"));
+            // Recording that ends in zero bytes can't be told from the
+            // padding: the cut is where the last non-zero byte ends.
+            let end = bytes[..keep].iter().rposition(|&b| b != 0).unwrap() + 1;
+            let cut = Analysis::try_from_bytes(&bytes[..end]).unwrap();
+            assert_eq!(damaged.demo_info.damage, cut.demo_info.damage, "{keep}");
+            // The whole state, maps compared by key whatever their order.
+            assert_eq!(
+                serde_json::to_value(&damaged).unwrap(),
+                serde_json::to_value(&cut).unwrap(),
+                "{keep}"
+            );
+        }
+    }
+
+    /// At two thirds the copy has kills and highlights before the cut.
+    #[test]
+    fn a_copy_cut_off_at_full_size_lists_its_highlights_up_to_the_cut() {
+        let bytes = fixture();
+        let damaged = Analysis::try_from_bytes(&padded(&bytes, bytes.len() * 2 / 3)).unwrap();
+        assert!(total_kills(&damaged) > 0);
+        assert!(!crate::highlights::highlights(&damaged).all.is_empty());
+    }
+
     #[test]
     fn summary_reads_in_words() {
         let damage = DemoDamage {
