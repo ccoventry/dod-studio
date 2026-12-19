@@ -110,13 +110,20 @@ impl LaunchPlan {
         }
     }
 
-    /// What the poll loop sends the game once it is up, when anything is.
+    /// What the poll loop sends the game once it is up, when anything is. A
+    /// launched game settles before the start; one that is already open
+    /// started up long ago, so it only waits until it has run the early
+    /// lines (#2121).
     pub(super) fn handoff(&mut self) -> Option<crate::game_handoff::GameHandoff> {
+        use crate::game_handoff::GameHandoff;
         (!self.first_lines.is_empty()).then(|| {
-            crate::game_handoff::GameHandoff::with_early(
-                std::mem::take(&mut self.early_lines),
-                std::mem::take(&mut self.first_lines),
-            )
+            let early = std::mem::take(&mut self.early_lines);
+            let first = std::mem::take(&mut self.first_lines);
+            if self.reuse_game.is_some() {
+                GameHandoff::after_echo(early, first)
+            } else {
+                GameHandoff::with_early(early, first)
+            }
         })
     }
 }
@@ -373,6 +380,26 @@ mod tests {
         assert_eq!(
             plan.early_lines,
             lines(&["ds_capture_run_in_background 1", "ds_capture_stay_behind 0"])
+        );
+    }
+
+    /// #2121: a launched game keeps its settle before the start; the open
+    /// game starts once it has echoed back its early lines.
+    #[test]
+    fn only_a_launched_game_settles_before_the_start() {
+        let dir = crate::test_support::Scratch::new("capture_engine_plan_settle");
+        let cfg = config(&dir.path().join("hooks.dll"));
+        let launched = LaunchPlan::new(&cfg, Some(&batch(None)), &[])
+            .handoff()
+            .expect("lines to send");
+        assert!(!launched.waits_on_echo());
+        let reused = LaunchPlan::new(&cfg, Some(&batch(Some(4242))), &[])
+            .handoff()
+            .expect("lines to send");
+        assert!(reused.waits_on_echo());
+        assert_eq!(
+            reused.lines,
+            lines(&["ds_capture_batch start \"D:/batch.txt\""])
         );
     }
 
