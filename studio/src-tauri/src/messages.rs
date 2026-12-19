@@ -51,6 +51,7 @@ pub mod review;
 pub mod scan;
 pub mod setting_values;
 pub mod settings;
+pub mod split;
 pub mod take_cleanup;
 pub mod take_delete;
 pub mod take_tidy;
@@ -904,6 +905,15 @@ pub fn failed_to_discard_render_autosave(err: impl Display) -> String {
 
 pub fn menu_size_check_stopped(err: impl Display) -> String {
     format!("menu size check stopped: {err}")
+}
+
+/// The activity log's line for a menu size switch: what it did, or why not.
+pub fn menu_size_logged(on: bool, outcome: &Result<(), String>) -> String {
+    let what = if on { "on" } else { "off" };
+    match outcome {
+        Ok(()) => format!("[menu size] turned {what}"),
+        Err(e) => format!("[menu size] turning {what} failed: {e}"),
+    }
 }
 
 pub fn menu_size_change_stopped(err: impl Display) -> String {

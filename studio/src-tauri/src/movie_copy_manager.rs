@@ -76,8 +76,15 @@ pub async fn start_movie_copy(
     let cancel = Arc::clone(&state.cancel);
     cancel.store(false, Ordering::SeqCst);
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let root = game_root(&game_path)?;
+        let root = game_root(&game_path).inspect_err(|e| {
+            native::log_markdown(&crate::messages::movie_copy::copy_failed(e));
+        })?;
         let started = std::time::Instant::now();
+        native::log_markdown(&crate::messages::movie_copy::copy_started(
+            root.join(movie_copy::SOURCE_FOLDER).display(),
+            root.join(&name).display(),
+            include_demos,
+        ));
         let last = AtomicU32::new(0);
         let mut progress = |p: &movie_copy::CopyProgress| {
             let now = started.elapsed().as_millis() as u32;
@@ -88,7 +95,17 @@ pub async fn start_movie_copy(
             last.store(now, Ordering::Relaxed);
             let _ = app_handle.emit("movie_copy_progress", p);
         };
-        movie_copy::copy_movie_folder(&root, &name, include_demos, &cancel, &mut progress)
+        let outcome =
+            movie_copy::copy_movie_folder(&root, &name, include_demos, &cancel, &mut progress);
+        let secs = started.elapsed().as_secs_f64();
+        native::log_markdown(&match &outcome {
+            Ok(CopyOutcome::Done { files, bytes, .. }) => {
+                crate::messages::movie_copy::copy_done(*files, *bytes, secs)
+            }
+            Ok(CopyOutcome::Cancelled) => crate::messages::movie_copy::copy_cancelled(secs),
+            Err(e) => crate::messages::movie_copy::copy_failed(e),
+        });
+        outcome
     }))
     .await;
     running.store(false, Ordering::SeqCst);

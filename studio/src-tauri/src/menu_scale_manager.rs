@@ -41,7 +41,14 @@ pub async fn set_menu_scale(
     on: bool,
 ) -> Result<MenuScaleStatus, String> {
     let dir = game_dir(&game_path, &game_folder)?;
-    tokio::task::spawn_blocking(move || native::menu_scale::set(Path::new(&game_path), &dir, on))
-        .await
-        .map_err(crate::messages::menu_size_change_stopped)?
+    let result = tokio::task::spawn_blocking(move || {
+        native::menu_scale::set(Path::new(&game_path), &dir, on)
+    })
+    .await
+    .map_err(crate::messages::menu_size_change_stopped)?;
+    native::log_markdown(&crate::messages::menu_size_logged(
+        on,
+        &result.as_ref().map(|_| ()).map_err(Clone::clone),
+    ));
+    result
 }
