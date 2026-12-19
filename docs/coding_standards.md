@@ -104,6 +104,7 @@ Today, all in CI (#1179):
 - `source-checks/tests/test_attribute_scan.rs` (CLAUDE.md, #743): a `fn` in a `#[cfg(test)] mod` with no `#[test]` that nothing calls fails the build. The heuristic is written at the top of the file.
 - Guideline tests for file size, like `main_js_budget.test.js`: `source-checks/tests/file_ceilings.rs` and `studio/src/file_ceilings.test.js` hold a non-test line ceiling per hot file. A prompt to look, not a limit: raise a number with a reason in the PR.
 - `source-checks/tests/silent_catches.rs` (#1836): an empty catch handler in any tracked script (`.catch(() => {})` in any of its forms, or a `try`/`catch` block holding nothing or only `return;`) needs a reason comment inside it or after it on the same line (section 5). A fallback value (`.catch(() => null)`) is not a swallow.
+- `source-checks/tests/command_logging.rs` (#2142, #873): a Rust file of `#[tauri::command]`s with no `log_markdown(` call before its tests fails unless it is on the allow list with a reason (and, when the reason says the work logs elsewhere, the file that logs). Per file, not per command.
 - `studio/src/unused_exports.test.js` (#1809, #1828): a JS export no other module imports fails the unit tests. It matches names as words, so a local variable of the same name elsewhere can hide one.
 - ESLint on `studio/src` (`npm run lint`, CI job "Frontend lint"): `no-unused-vars` is an error, `max-params` (5) a warning. A leading underscore marks a name taken only to be left out.
 
