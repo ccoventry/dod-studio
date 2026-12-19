@@ -85,7 +85,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## 7. Coding standards: trend
 
-`coding_standards.md` is mostly checked in review: each PR's review checks the diff against it and lists breaches separately from bugs. This section tracks whether the code as a whole is moving the right way. Re-measure each full pass. The workspace build needs the hook DLL first in a fresh worktree (CLAUDE.md, build traps).
+`coding_standards.md` is mostly checked in review: each PR's review checks the diff against it and lists breaches separately from bugs. This section tracks whether the code as a whole is moving the right way. Re-measure each full pass. The workspace build needs the hook DLL first in a fresh worktree (CLAUDE.md, build traps). Keep the counting scripts beside the pass's report, not in a worktree that gets removed, so the next pass reuses them and its numbers compare.
 
 | Measure | How |
 |---|---|
@@ -106,8 +106,9 @@ When a list gets short, propose turning it into a CI gate (coding standards, "Ca
 | 2026-11-29 | 24 / 12 | Rust 20, JS 10 (30) | 179 | 69 | 8 | 6 |
 | 2026-12-06 | 24 / 12 | Rust 24, JS 10 (34) | 183 | 128 | 8 | 7 |
 | 2026-12-13 | 27 / 14 | Rust 24, JS 12 (36) | 183 | 130 | 8 | 8 |
+| 2026-12-19 | 27 / 14 | Rust 25, JS 12 (37) | 185 | 131 | 8 | 11 |
 
-The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend. The 2026-12-13 counts use the same scripts as 2026-12-06; its JS 12 includes one test file (`queue_covered_demos.test.js`), 11 without it.
+The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept outside the repo that applies the rule in the table above (non-test lines, sends, emits and removals of our own files dropped, no comment on or above the line; 20 of the 128 are bare `let _ = x;` silencers). The earlier counts were made by hand, so the jump is not a trend. The 2026-12-13 counts use the same scripts as 2026-12-06; its JS 12 includes one test file (`queue_covered_demos.test.js`), 11 without it. Those scripts were lost with their worktree, so the 2026-12-19 counts come from rewrites of the same rules (JS 12 again with that test file); `let _ =` may differ by a few from the old script's.
 
 ## 8. CI and tests
 
@@ -116,7 +117,7 @@ The 2026-12-06 `let _ =` count is the first one made by a script, a one-off kept
 - **Skipped areas:** the `changes` job still lists every path a job reads (`.github/scripts/ci_changes.py`).
 - **Rulesets:** the required-check names in both rulesets (`dev-protection`, `main-protection`) still match the jobs' `name:`s.
 - **Caches:** `gh cache list`. Caches saved from PRs evict dev's (docs/ci_rules.md).
-- **Ignored tests:** the `#[ignore]`d tests that need real demos never run in CI. Run them with `DOD_ANALYSIS_DEMOS` / `DOD_ROUNDTRIP_DEMO` set (CLAUDE.md, tests that need a real demo) and report failures.
+- **Ignored tests:** the `#[ignore]`d tests that need real demos never run in CI. Run them with `DOD_ANALYSIS_DEMOS` / `DOD_ROUNDTRIP_DEMO` set (CLAUDE.md, tests that need a real demo) and report failures: `cargo test --release --locked -p analysis --lib -- --ignored` and `cargo test --release --locked -p dem --lib -- --ignored --skip regenerate_fixture` (that ignored test rewrites the tracked `dem-patch/src/tests/demotest.dem`). Afterwards `git status` is clean.
 
 ## 9. Dependencies and releases
 
@@ -174,3 +175,4 @@ The process has to learn from its own misses without the owner having to ask for
 | 2026-11-29 | full | (pass 2, before this log existed) |
 | 2026-12-06 | full | Pass 3. Release drift: main → dev sync now due right after each release and checked in the light pass (PR #1800). Section 4 also lists target folders whose worktree is gone. Section 7 adds a codebase audit against `coding_standards.md` every full pass (the 6 numbers alone missed most rules); the first one filed #1806 to #1813 and reworded the rules the code had outgrown (grab-bag folders, one flag argument, doc comments by crate kind, stale counts). 30 PRs merged 11-29 to 12-02 predate the findings rule (#1631) and carry no findings comment. |
 | 2026-12-13 | full | Pass 4 (rules read end to end). All 71 PRs merged since pass 3 carry a findings comment. Seven of the eight issues pass 3's audit filed are closed (all but #1806); `coding_standards.md` now lists the unused-exports test as checked, drops the engine.rs/scanner.rs unwrap debt line, and lets a pure function take facts as bools. Found late: seven PRs merged 12-08 left their test steps as comments on #1909 when the rule moved steps into its post, and the rule change did not sweep them; missing `area:` labels are caught only weekly. Rust tests (native) now take 6-7 min, past the CI target. |
+| 2026-12-19 | full | Pass 5. All 52 PRs merged since pass 4 carry a valid findings comment. Longest CI job back to 4-4.6 min (#2103). #1936's Answered section cleared (55 lines) and #1909's merged-PR lines removed; filed #2139 (three tests flaky on dev) and #2140 (real-demo test failures). Section 8 now skips `regenerate_fixture`, which rewrote a tracked file when every ignored test ran. Found late: #1946's feature was missing from `features.md` (its review did not check it); four file ceilings were raised in a week and none lowered, which no step watches between passes; section 7's scripts lived only in a worktree and were lost. |
