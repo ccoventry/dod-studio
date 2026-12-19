@@ -1655,6 +1655,45 @@ button.danger-btn {
   justify-content: flex-end;
 }
 
+#analyzer-choice-modal .analyzer-choice-content {
+  max-width: 560px;
+  padding: 20px;
+}
+
+.analyzer-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.analyzer-choice-demo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  word-break: break-word;
+}
+
+.analyzer-choice-name {
+  font-weight: 600;
+}
+
+.analyzer-choice-folder,
+.analyzer-choice-note {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.analyzer-choice-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+
 .modal-content {
   width: 80%;
   max-width: 900px;
