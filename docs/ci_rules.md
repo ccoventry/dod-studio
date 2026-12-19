@@ -1,0 +1,13 @@
+# Changing CI (`.github/workflows/`, rulesets)
+
+Keep checks thorough and wall-clock short; the reasons live as comments in `ci.yml` (#346, #348, #334, #654). Moved here from `CLAUDE.md`, which keeps a summary.
+
+Keep checks thorough and wall-clock short; the reasons live as comments in `ci.yml` (#346, #348, #334, #654).
+- **New checks go in their own parallel job**, not appended to an existing one: CI time is the longest job (`Rust tests (studio)` 3.6-4.0 and `Rust tests (native)` 3.3-4.2 min and e2e 2.5-3.7 min per shard, 3 shards, three runs of #2105 on 2026-12-17, plus one shard at 5.9 min whose set-up alone took 2.5 min; the 2026-12-17 median of 30 dev runs before it was 6.0-6.4 and 4.1-4.7: `docs/dev_workflow.md`), not the sum.
+- **Cache Rust with `Swatinem/rust-cache`, saved only from dev** (`save-if: github.ref == 'refs/heads/dev'`). A PR can only restore its base branch's cache, so PR-saved caches are dead weight that evicts the useful ones.
+- **Every cargo command takes `--locked`.** Test builds set `CARGO_PROFILE_{DEV,TEST}_DEBUG=0`. Clippy and rustfmt stay pinned to the toolchain in `ci.yml`.
+- **Prefer prebuilt tools to building them** (`taiki-e/install-action` over `cargo install`), and skip installers that are slow for no gain (Playwright's `--with-deps` on Windows). Don't cache a download that is faster than restoring the cache.
+- **Use ubuntu for jobs that don't need Windows.** Anything touching the app, the hooks or `#[cfg(windows)]` code stays on windows.
+- **No `paths-ignore` on a workflow with required checks.** A PR it skips never gets the check and can't merge.
+- **Skip untouched areas per job, not per workflow.** `ci.yml`'s `changes` job (`.github/scripts/ci_changes.py`) lists what a PR changes, and Rust tests, Clippy, Hooks 32-bit, the e2e shards and Web analyzer and Python each run only when their area did: a job skipped by its `if:` counts as passing a required check, and the two aggregators accept a skip only when `changes` succeeded. Everything runs on the push to dev, on PRs into main, when `changes` fails, and when a PR touches `Cargo.toml`, `Cargo.lock`, `package.json`/lockfile, `.github/`, `rust-toolchain*`, `.cargo/` or `test-fixtures/`. Source checks and Frontend lint (with the Vitest unit tests) always run. A test that reads a file outside its own area (a Rust test reading a `.js` mirror) adds that path to the area's list in `ci_changes.py`.
+- **A new required check:** add it to both rulesets (`dev-protection`, `main-protection`) only after the workflow that produces it is on dev, with the exact job `name:`. Put before/after job times in the PR body.

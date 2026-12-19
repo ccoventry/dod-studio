@@ -545,6 +545,19 @@ pub fn take_frames_no_length(video: impl Display) -> String {
     format!("FFmpeg can't tell how long {video} is, so no frames were picked")
 }
 
+/// Activity-log line: frames were made for a take's stream.
+pub fn take_frames_made(take: impl Display, stream: &str, frames: usize, secs: f64) -> String {
+    format!(
+        "[take frames] made {frames} frame(s) of {stream} in {take} in {}",
+        crate::utils::duration_text::duration_text(secs)
+    )
+}
+
+/// Activity-log line: making a take's frames failed.
+pub fn take_frames_failed(take: impl Display, stream: &str, err: impl Display) -> String {
+    format!("[take frames] {stream} in {take} failed: {err}")
+}
+
 pub fn take_frames_no_frame(at: &str, source: impl Display) -> String {
     format!("FFmpeg made no picture at {at} in {source}")
 }

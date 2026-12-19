@@ -13,6 +13,7 @@
 import { isDamagedDemo, repairProgressBar } from './repair_view.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { offersRepair, repairMaps, repairableStatus } from './repair_status.js';
+import { JOB, jobOutcome } from './queue_multimap.js';
 import { clockFloor } from './time_format.js';
 import { pathKey, fileNameOf } from './path_display.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -151,32 +152,54 @@ function jobButton(label, title, demo, run, hint) {
   btn.className = 'damaged-repair-btn';
   btn.textContent = label;
   btn.title = title;
-  btn.addEventListener('click', async (e) => {
+  btn.addEventListener('click', (e) => {
     e.stopPropagation(); // do not select the row
-    const key = pathKey(demo.path);
-    if (jobs.has(key)) return;
-    const job = { hints: new Set(), last: undefined };
-    jobs.set(key, job);
-    // The clicked hint is always in its own job, whatever the path's other
-    // hints are; the rest of the path's live hints join it.
-    for (const h of new Set([hint, ...liveHints(key)])) {
-      job.hints.add(h);
-      beginRunning(h);
-    }
-    const update = (p) => {
-      job.last = p;
-      job.hints.forEach((h) => showProgress(h, p));
-    };
-    try {
-      await run(demo, update);
-    } catch (err) {
-      // The repair reports its own failures; this is a scan or a carry that threw after it.
-      logFrontendEvent(R.queueFailed(fileNameOf(demo.path), err));
-    } finally {
-      jobs.delete(key);
-      job.hints.forEach(endRunning);
-      liveHints(key);
-    }
+    runJob(demo, run, hint);
   });
   return btn;
+}
+
+/** Whether a repair of the demo at `path` is running. */
+export function isRepairing(path) {
+  return jobs.has(pathKey(path));
+}
+
+/**
+ * Runs `run(demo, update)` as the demo's one job, every hint of its path
+ * (`hint`, the clicked one, and the others alive) showing the bar. Resolves
+ * a JOB outcome: BUSY when a job runs already (nothing started); FAILED for
+ * a handler answering false or throwing (the throw is logged here).
+ */
+async function runJob(demo, run, hint) {
+  const key = pathKey(demo.path);
+  if (jobs.has(key)) return JOB.BUSY;
+  const job = { hints: new Set(), last: undefined };
+  jobs.set(key, job);
+  // The clicked hint is always in its own job, whatever the path's other
+  // hints are; the rest of the path's live hints join it.
+  for (const h of new Set([hint, ...liveHints(key)].filter(Boolean))) {
+    job.hints.add(h);
+    beginRunning(h);
+  }
+  const update = (p) => {
+    job.last = p;
+    job.hints.forEach((h) => showProgress(h, p));
+  };
+  try {
+    return jobOutcome(await run(demo, update));
+  } catch (err) {
+    // The repair reports its own failures; this is a scan or a carry that threw after it.
+    logFrontendEvent(R.queueFailed(fileNameOf(demo.path), err));
+    return JOB.FAILED;
+  } finally {
+    jobs.delete(key);
+    job.hints.forEach(endRunning);
+    liveHints(key);
+  }
+}
+
+/** Repairs `demo` with `run(demo, update)` as its one job (Repair all runs it
+ *  for each demo); resolves a JOB outcome. */
+export function startRepair(demo, run) {
+  return runJob(demo, run, null);
 }

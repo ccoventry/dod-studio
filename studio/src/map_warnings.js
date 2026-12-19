@@ -50,6 +50,24 @@ export function listLibraryUses() {
   return [...libraryUses.values()];
 }
 let dismissed = false;
+/** Problem key -> the demo paths its row listed when the user hid it with ×
+ *  (#2065): a demo added since brings the row back. Forgotten with the queue. */
+let dismissedKeys = new Map();
+let onChange = () => {};
+
+/** The problems still to fix: not hidden by Dismiss or a row's ×, with the
+ *  demos they are about (the Needs attention bar counts these, #2065). */
+export function visibleMapProblems() {
+  if (dismissed) return [];
+  return [...problems]
+    .filter(([key, p]) => !dismissedKeys.has(key) || p.demoPaths.some((path) => !dismissedKeys.get(key).has(path)))
+    .map(([key, p]) => ({ ...p, key }));
+}
+
+/** Calls `fn` after every redraw of the maps list, with its rows changed or not. */
+export function onMapProblemsChange(fn) {
+  onChange = fn;
+}
 /** The banner's own downloads while they run (#1616): their job id, whether
  *  Cancel was pressed, and the abort for a WAD row's Get WADs. */
 let bannerRun = null;
@@ -164,6 +182,7 @@ export function resetMapWarnings() {
   problems = new Map();
   libraryUses = new Map();
   dismissed = false;
+  dismissedKeys = new Map();
   render();
 }
 
@@ -227,41 +246,41 @@ function render() {
   // While the banner's downloads run, a redraw (a scan ending, a WAD
   // arriving) would drop the step line and Cancel and enable the buttons
   // again; the click draws once its downloads end (#1639).
-  if (bannerRun) return;
+  // The bar's counts are not what #1639 protects: they stay live.
+  if (bannerRun) {
+    onChange();
+    return;
+  }
   renderLibraryNote();
+  drawBanner();
+  onChange();
+}
+
+function drawBanner() {
   const el = bannerEl();
   if (!el) return;
-
-  if (dismissed || problems.size === 0) {
+  const entries = visibleMapProblems();
+  if (entries.length === 0) {
     el.hidden = true;
     el.innerHTML = '';
     return;
   }
-
-  const entries = [...problems].map(([key, p]) => ({ ...p, key }));
   const demoCount = entries.reduce((n, p) => n + p.demos.length, 0);
 
   el.hidden = false;
-  el.style.cssText =
-    'margin: 8px 0; padding: 10px 12px; border: 1px solid var(--warn-note-border); ' +
-    'border-radius: 4px; background: var(--warn-note-bg); color: var(--warn-note-text); font-size: 12px;';
 
   const rows = entries
-    .map((p) => {
-      const demos = STRINGS.MAPS.demoCount(p.demos.length);
-      return `
-        <div class="map-warning-row" data-map="${p.mapName}"
-             style="display:flex; align-items:center; gap:8px; padding:3px 0;">
-          <span style="flex:1">
-            <strong>${p.mapName}</strong>
-            <span style="opacity:.75"> — ${escapeHtml(label(p))}, ${demos}</span>
-            ${addonFileNote(p)}
-          </span>
-          ${rowButtons(p)}
-        </div>`;
-    })
+    .map((p) => `
+        <tr class="map-warning-row" data-map="${escapeHtml(p.mapName)}">
+          <td class="map-name"><strong>${escapeHtml(p.mapName)}</strong></td>
+          <td>${escapeHtml(label(p))}${addonFileNote(p)}</td>
+          <td class="map-warning-demos" title="${escapeHtml(p.demos.join('\n'))}">${escapeHtml(STRINGS.MAPS.demoNames(p.demos))}</td>
+          <td class="map-warning-actions">${rowButtons(p)}</td>
+          <td class="queue-attention-x"><button class="map-row-dismiss" data-key="${escapeHtml(p.key)}" title="${escapeHtml(STRINGS.MAPS.ROW_DISMISS_TITLE)}">${STRINGS.MAPS.ROW_DISMISS}</button></td>
+        </tr>`)
     .join('');
 
+  // The same table look as the window's other sections (queue_attention.js).
   el.innerHTML = `
     <div style="display:flex; align-items:center; gap:8px; margin-bottom:6px;">
       <strong style="flex:1">${STRINGS.MAPS.BANNER_TITLE}</strong>
@@ -269,7 +288,15 @@ function render() {
       <button id="map-download-all-btn">${STRINGS.MAPS.DOWNLOAD_ALL_BUTTON}</button>
       <button id="map-dismiss-btn">${STRINGS.MAPS.DISMISS_BUTTON}</button>
     </div>
-    ${rows}`;
+    <div class="table-wrapper queue-attention-table-wrap">
+      <table class="queue-attention-table queue-attention-maps-table">
+        <thead><tr>
+          <th>${STRINGS.MAPS.COLUMN_MAP}</th><th>${STRINGS.MAPS.COLUMN_PROBLEM}</th>
+          <th>${STRINGS.MAPS.COLUMN_DEMOS}</th><th>${STRINGS.MAPS.COLUMN_ACTION}</th><th></th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
 }
 
 /** A problem row's Add a build… or Use <copy> click (#1547): adds the file to
@@ -361,6 +388,12 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       return;
     }
 
+    if (target.classList.contains('map-row-dismiss')) {
+      dismissedKeys.set(target.dataset.key, new Set(problems.get(target.dataset.key)?.demoPaths));
+      render();
+      return;
+    }
+
     if (target.id === 'map-dismiss-btn') {
       dismissed = true;
       render();
@@ -374,7 +407,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
 
     const wanted =
       target.id === 'map-download-all-btn'
-        ? [...problems.keys()]
+        ? visibleMapProblems().map((p) => p.key)
         : target.classList.contains('map-download-btn')
           ? [target.dataset.key]
           : [];
@@ -431,6 +464,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       if (!usesBannerStatus(problem)) {
         const missing = await fetchWads(problem.wads, gamePath, { signal: run.wads.signal });
         if (missing.length === 0) problems.delete(key);
+        onChange();
         continue;
       }
       const mapName = problem.mapName;
@@ -439,6 +473,7 @@ export function initMapWarnings(getGamePath, { mapBuildActions = null } = {}) {
       try {
         const result = await downloadMap(mapName, problem.expectedChecksum, gamePath, run.job);
         problems.delete(key);
+        onChange(); // the bar's count, while the banner itself waits for the run's end
         (problem.demoPaths || []).forEach((p) => recheck.add(p));
         showToast(
           result.alreadyCorrect

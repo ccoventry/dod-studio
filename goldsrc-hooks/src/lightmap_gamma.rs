@@ -49,7 +49,7 @@
 //! Its own switch, [`NAME`], on by default (#1933): the dark first map is a
 //! fault, not a look anyone picks. The fix only builds that map from the
 //! gamma the player's own config sets, as the engine builds every later map,
-//! so it is a function fix under CLAUDE.md's "Stock look by default", not one
+//! so it is a function fix under docs/hook_setting_rules.md's "Stock look by default", not one
 //! of the opt-in changes to a demo's picture (#1822). The detour
 //! is in either way and reads the cvar at each map load, so the cvar must be
 //! on before the map loads to reach it (the Settings tab saves it for the
