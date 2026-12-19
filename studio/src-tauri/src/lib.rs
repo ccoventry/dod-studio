@@ -96,11 +96,13 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
 mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
+mod watch_in_game;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -321,6 +323,7 @@ pub fn run() {
             obs_test_manager::obs_test_analyze,
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
+            watch_in_game::watch_in_game,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,

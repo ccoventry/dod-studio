@@ -3353,6 +3353,17 @@ input[type="checkbox"].hd-box-pattern {
   width: 30%;
 }
 
+/* Watch in Game and Test Capture (#2113): two small buttons, side by side. */
+#detail-streaks-table td.col-try {
+  white-space: nowrap;
+}
+#detail-streaks-table .streak-try-btn {
+  padding: 0 5px;
+  min-width: 0;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+
 /* Clip names are long (demo, player, kills), so the Clip Name column grows
    with the row instead of staying at the input's minimum (#46). */
 #detail-streaks-table th.col-clip-name {
@@ -3456,6 +3467,16 @@ input[type="checkbox"].hd-box-pattern {
 
   #detail-streaks-table .col-details {
     display: none;
+  }
+
+  /* The Try buttons stack (#2113): side by side they pushed a 699 px pane
+     23 px past its edge. */
+  #detail-streaks-table td.col-try {
+    white-space: normal;
+  }
+
+  #detail-streaks-table .streak-try-btn {
+    display: block;
   }
 }
 

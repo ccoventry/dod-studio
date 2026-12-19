@@ -297,6 +297,33 @@ pub fn build_batch_queue(
     )
 }
 
+/// [`build_batch_queue`] for a batch that records nothing: Watch in Game
+/// (#2113), which plays a highlight as its capture would. The plan is the
+/// capture's, but no drive needs room for a take, so none is refused for
+/// lack of it, and the `_route_<N>` junctions and session folders the plan
+/// made under `config.capture_directories` (which the caller points at a
+/// scratch folder of its own) are taken out again at once: the watch's batch
+/// file has no line that records through them (`patch::watch_batch`).
+pub fn build_watch_queue(
+    raw_streaks: Vec<CaptureStreak>,
+    config: &PatcherConfig,
+) -> Result<Vec<PatchJob>, std::io::Error> {
+    // Room on every drive, far from overflowing any sum the planner makes.
+    const ROOM: u64 = u64::MAX / 4;
+    let planned = build_batch_queue_with(
+        raw_streaks,
+        config,
+        &std::collections::HashMap::new(),
+        |_| Some(ROOM),
+    );
+    let root = game_root(config);
+    for idx in 0..config.capture_directories.len() {
+        let _ = std::fs::remove_dir(root.join(drive_route(idx)));
+    }
+    remove_take_links(&root);
+    planned.map(|(jobs, _)| jobs)
+}
+
 /// [`build_batch_queue`] with each capture directory's free bytes read from
 /// `free_of`, so the golden tests plan against a drive of a known size and
 /// don't depend on the free space of the machine running them.

@@ -79,3 +79,21 @@ Most of each watch is the demo load (`viewdemo` with `ds_demo_fast_load`): 8-17.
 Five of the 16 single-frame streams recorded with the game in front had an unrendered or part-rendered first frame (four all or mostly black, one with a black band at the top); none of the 24 recorded behind the other windows did, and every test capture's first frame was whole. A test capture is read past its first frame to be safe.
 
 **What it means for a build.** Studio already has the parts: the batch file (`runtime_batch`), running it in a game that is already open (`batch_reuse`, #725), and the take checks. A Watch in Game is a different batch, not a capture with lines removed: it leaves out the record lines, the take route alias, the done-path `end` line and the stay-behind and run-in-background lines, brings the game to the front, and leaves the demo playing at the clip's end. A Test Capture keeps a 1 s record window at the first kill and does not render. Neither needs a new game command. `batch_reuse` refuses OBS mode, so in that mode either would launch a game.
+
+## As built: Watch in Game and Test Capture (#2113)
+
+Both are buttons on each Highlight Details row ([`features.md`](features.md), Highlights). Times through Studio itself, from the click to the strip's last line (the pre-roll for a watch, the take checked on disk for a Test Capture), Studio passing `-addons`, the hook's defaults, 2026-12-17. Demos: `solifotw-gaul1` (POV, 98 MB), `solifotw-dyelife` (POV, 113 MB) and `ktps9qf-dice_clinic_m1_armory_h1_hltv` (HLTV, 85 MB, the spike's), read in the PRE install's `dod` folder by both installs. A CPU sampler ran beside the later runs; runs while another agent's build used the CPU are kept out of the table and named below it.
+
+| Click to pre-roll, or to the take checked (s) | PRE, POV | PRE, HLTV | POST, POV | POST, HLTV | Bar |
+|---|---|---|---|---|---|
+| Watch, open game | gaul1: 14.8, 13.9, 12.3, 11.7, 12.2, 11.6 | 12.8, 13.8, 14.4, 13.4 | dyelife: 12.7, 13.1 | 10.4, 10.4, 10.6 | 20 |
+| Watch, cold start | gaul1: 18.4 | 23.9 | dyelife: 27.3, 21.6 | 26.1 | |
+| Test Capture, open game, game kept behind | gaul1: 28.4, 26.3, 29.0; dyelife: 31.7, 28.5 | 26.3, 26.4 | dyelife: 25.9, 26.4 | 24.0, 24.0 | 30 |
+| Test Capture, open game, game in front | gaul1: 25.8, 25.8 | | | | 30 |
+| Test Capture, cold start | gaul1: 37.4 | | dyelife: 33.8 | | |
+
+- **Watch, open game: all 15 runs meet 20 s** (10.4-14.8 s), POV and HLTV, both installs.
+- **Test Capture, open game: 13 of the 14 runs in the table meet 30 s** (24.0-29.0 s); one PRE `dyelife` run took 31.7 s. Two more PRE HLTV runs, taken while another agent's build kept up to 13 cores busy, took 55.1 and 38.6 s: their demo loads ran 35.2 and 20.8 s against 10.8-11.1 s idle.
+- **A cold start misses the watch's 20 s in 4 of 5 runs** (18.4-27.3 s; #2113 sets no bar for it): the first demo load after a launch is the slow one (14-25 s against about 11 s). A cold Test Capture took 33.8-37.4 s. Under a build's load the same cold runs took 28.5 and 43.8 s (watch) and 52.7 s (Test Capture), and one cold PRE `dyelife` Test Capture from before the sampler ran took 87.6 s (its clip is 1,102 s into the demo).
+
+Where a Test Capture's ~26 s in an open game goes, read from the activity and hook logs: about 5 s of `game_handoff::SETTLE` before the capture engine sends to a game it reuses (the spike sent at once; older than #2113, #2121 is the issue), the demo load (about 11 s), the seek, fast-forward and 5 s pre-roll (about 8 s), 1 s of recording, and about 1 s for the batch's end and the take check (the spike stopped its clock at the first frame on disk). A watch skips the settle: it sends 0.3-1.4 s after the click. Keeping the game behind the other windows showed no difference beyond the run-to-run spread (2 runs in front against 3 behind, on POV).
