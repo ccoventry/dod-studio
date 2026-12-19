@@ -154,7 +154,6 @@ test.describe('Queue ticks leave the list as it is (#2064, #2063)', () => {
     });
     expect((await ticked(page)).filter(Boolean).length).toBeGreaterThan(4000);
     // The redraw this replaced took about 930 ms at this size.
-    console.log(`5000-row range: ${ms.toFixed(0)} ms`);
     expect(ms).toBeLessThan(400);
   });
 
@@ -218,7 +217,7 @@ test.describe('Queue ticks with a demo group', () => {
     await page.goto('/tests/e2e/demo-groups.html');
     await page.waitForFunction(() => window.__harnessReady === true);
     await page.evaluate(() => window.__regroup());
-    await page.locator('#toast-container .toast').getByRole('button', { name: 'Group', exact: true }).click();
+    await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).click();
     await expect(page.locator('.queue-group-row')).toHaveCount(1);
   }
 
@@ -255,12 +254,137 @@ test.describe('Queue ticks with a demo group', () => {
 
   test('ticking a group box or opening it keeps the row that was clicked highlighted', async ({ page }) => {
     await gotoGrouped(page);
+    // As in the app, selecting a row does not redraw the queue.
+    await page.evaluate(() => { window.__redrawOnSelect = false; });
     await page.locator('#master-demo-table-body tr', { hasText: 'whole.dem' }).locator('.queue-name-cell').click();
     await groupCb(page).check();
     await page.locator('.demo-group-toggle').click();
     const rows = await page.locator('#master-demo-table-body tr.table-row-selected').allTextContents();
     expect(rows).toHaveLength(1);
     expect(rows[0]).toContain('whole.dem');
+  });
+});
+
+test.describe('Select All and the boxes around it (#2064, #2063)', () => {
+  const selectAll = (page) => page.locator('#master-select-all-cb');
+  const state = (box) => box.evaluate((b) => [b.checked, b.indeterminate]);
+  const clearBtn = (page) => page.locator('#clear-selected-btn');
+  const search = async (page, text) => {
+    await page.locator('#demo-search-input').fill(text);
+    await page.locator('#demo-search-input').dispatchEvent('input');
+  };
+
+  test('ticks only the shown rows in place, keeps the highlighted row and the row nodes', async ({ page }) => {
+    await gotoQueue(page);
+    await expect(clearBtn(page)).toBeDisabled();
+    await search(page, 'h1_');
+    await page.locator('#master-demo-table-body tr', { hasText: 'h1_hltv.dem' }).locator('.queue-name-cell').click();
+    await page.evaluate(() => { window.__row = document.querySelector('#master-demo-table-body tr'); });
+    await selectAll(page).check();
+    await expect(page.locator('#master-demo-table-body tr.table-row-selected')).toContainText('h1_hltv.dem');
+    expect(await page.evaluate(() => window.__row === document.querySelector('#master-demo-table-body tr'))).toBe(true);
+    await search(page, '');
+    expect(await ticked(page)).toEqual([false, false, true, true]);
+    expect(await state(selectAll(page))).toEqual([false, true]);
+    await expect(clearBtn(page)).toBeEnabled();
+    await selectAll(page).click();
+    expect(await ticked(page)).toEqual([true, true, true, true]);
+    await selectAll(page).click();
+    expect(await ticked(page)).toEqual([false, false, false, false]);
+    await expect(clearBtn(page)).toBeDisabled();
+  });
+
+  test('with no rows shown it stays as clicked and the earlier ticks are kept', async ({ page }) => {
+    await gotoQueue(page);
+    await rowCb(page, 'other.dem').check();
+    await search(page, 'no-such-demo');
+    await selectAll(page).click();
+    expect(await state(selectAll(page))).toEqual([false, false]);
+    await search(page, '');
+    expect(await ticked(page)).toEqual([false, true, false, false]);
+  });
+
+  test('the row boxes are named after their demo', async ({ page }) => {
+    await gotoQueue(page);
+    await expect(page.getByRole('checkbox', { name: /h1_pov/ })).toHaveCount(1);
+  });
+
+  test('sets a folded group\'s box, and ticking a group box or its arrow keeps the highlight', async ({ page }) => {
+    await page.addInitScript((grouping) => {
+      window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+      window.__mockInvokeHandlers.queue_match_groups = () => grouping;
+    }, {
+      matches: [], demos: [],
+      split_halves: [{
+        paths: ['C:\\demos\\h1_p1.dem', 'C:\\demos\\h1_p2.dem', 'C:\\demos\\h1_p3.dem'],
+        map: 'dod_saints2_b2', recorder: '76561197963360241', recorder_name: 'stealth',
+        server: 'K@R', confidence: 'Strong', reason: 'part 2 starts 15 s after part 1',
+      }],
+    });
+    await page.goto('/tests/e2e/demo-groups.html');
+    await page.waitForFunction(() => window.__harnessReady === true);
+    await page.evaluate(() => window.__regroup());
+    await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).click();
+    await expect(page.locator('.queue-group-row')).toHaveCount(1);
+    await page.evaluate(() => { window.__redrawOnSelect = false; });
+    const group = page.locator('.queue-group-row .demo-group-cb');
+    await page.locator('#master-demo-table-body tr', { hasText: 'whole.dem' }).locator('.queue-name-cell').click();
+    await selectAll(page).check();
+    expect(await state(group)).toEqual([true, false]);
+    await expect(page.locator('#master-demo-table-body tr.table-row-selected')).toContainText('whole.dem');
+    await group.uncheck();
+    expect(await state(selectAll(page))).toEqual([false, true]);
+    await expect(page.locator('#master-demo-table-body tr.table-row-selected')).toContainText('whole.dem');
+  });
+});
+
+test.describe('Queue ticks with a heading over a demo group', () => {
+  const GROUPED = {
+    matches: [], demos: [],
+    split_halves: [{
+      paths: ['C:\\demos\\h1_p1.dem', 'C:\\demos\\h1_p2.dem', 'C:\\demos\\h1_p3.dem'],
+      map: 'dod_saints2_b2', recorder: '76561197963360241', recorder_name: 'stealth',
+      server: 'K@R', confidence: 'Strong', reason: 'part 2 starts 15 s after part 1',
+    }],
+  };
+  const groupCb = (page) => page.locator('.queue-group-row .demo-group-cb');
+  const partCbs = (page) => page.locator('#master-demo-table-body tr:not(.queue-group-row) td:first-child input[type=checkbox]:not(.queue-heading-cb)');
+  const state = (box) => box.evaluate((b) => [b.checked, b.indeterminate]);
+
+  async function gotoGrouped(page) {
+    await page.addInitScript((grouping) => {
+      window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+      window.__mockInvokeHandlers.queue_match_groups = () => grouping;
+    }, GROUPED);
+    await page.goto('/tests/e2e/demo-groups.html');
+    await page.waitForFunction(() => window.__harnessReady === true);
+    await page.evaluate(() => window.__regroup());
+    await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).click();
+    await expect(page.locator('.queue-group-row')).toHaveCount(1);
+  }
+
+  test('the heading ticks the folded group row, and untick one opened part leaves both mixed', async ({ page }) => {
+    await gotoGrouped(page);
+    await page.selectOption('#master-group-by-select', 'map');
+    await expect(headingCb(page, 0)).toBeVisible();
+    await headingCb(page, 0).check();
+    expect(await state(groupCb(page))).toEqual([true, false]);
+    expect(await state(headingCb(page, 0))).toEqual([true, false]);
+    await page.locator('.demo-group-toggle').click();
+    await partCbs(page).nth(0).uncheck();
+    expect(await state(headingCb(page, 0))).toEqual([false, true]);
+    expect(await state(groupCb(page))).toEqual([false, true]);
+  });
+
+  test('a range starting at a part hidden in a folded group starts at the whole group row', async ({ page }) => {
+    await gotoGrouped(page);
+    await page.locator('.demo-group-toggle').click();
+    await partCbs(page).nth(1).check();
+    await page.locator('.demo-group-toggle').click();
+    await page.locator('#master-demo-table-body tr', { hasText: 'whole.dem' }).locator('td:first-child input[type=checkbox]').click({ modifiers: ['Shift'] });
+    expect(await state(groupCb(page))).toEqual([true, false]);
+    await page.locator('.demo-group-toggle').click();
+    expect(await partCbs(page).evaluateAll((b) => b.map((x) => x.checked))).toEqual([true, true, true, true]);
   });
 });
 
@@ -329,6 +453,11 @@ test.describe('Highlight Details shift-click', () => {
     await page.selectOption('#detail-player-filter', '');
     await expect(boxes(page)).toHaveCount(5);
     expect(await selected(page)).toEqual([true, false, false, false, true]);
+  });
+
+  test('the highlight boxes are named by their row number', async ({ page }) => {
+    await gotoDetail(page);
+    await expect(page.getByRole('checkbox', { name: 'Select highlight 2' })).toHaveCount(1);
   });
 
   test('the highlight boxes say that Shift-click ranges', async ({ page }) => {

@@ -45,6 +45,13 @@ export function createQueueRowTicks({ checkedPaths, afterChange }) {
     refreshGroups();
   }
 
+  /** The parts a folded group row stands for, when `path` is one of them. */
+  function partsOfFoldedGroup(path) {
+    if (rowBoxes.has(path)) return null;
+    const group = groupBoxes.find(({ parts }) => parts.some((d) => d.path === path));
+    return group ? group.parts.map((d) => d.path) : null;
+  }
+
   return {
     /** A redraw starts: `paths` are the demos in the order it shows them. */
     startDraw(paths) {
@@ -58,27 +65,25 @@ export function createQueueRowTicks({ checkedPaths, afterChange }) {
     addGroup(cb, parts) {
       groupBoxes.push({ cb, parts });
     },
-    /** Puts the group boxes right after one row's own tick. */
-    refreshGroups,
+    /** A row's own box changed (its `checkedPaths` entry is already set). */
+    rowChanged() {
+      refreshGroups();
+      afterChange();
+    },
     /**
      * A click on a row's box. With Shift held every demo between it and the
      * last one clicked takes the box's new state; `logLine(count, ticked)`
-     * is the activity log's line. Returns whether a range was ticked.
+     * is the activity log's line.
      */
     clickRow(path, e, logLine) {
-      const paths = range.pick(order, path, e.shiftKey);
-      if (paths.length < 2) return false;
-      const ticked = e.target.checked;
-      setTicked(paths, ticked);
-      logFrontendEvent(logLine(paths.length, ticked));
-      refreshBoxes();
-      afterChange();
-      return true;
+      const paths = range.pick(order, path, e.shiftKey, partsOfFoldedGroup);
+      if (paths.length < 2) return;
+      this.tickPaths(paths, e.target.checked, logLine);
     },
-    /** A heading's or a group row's box: ticks `paths`; `logLine` is optional. */
+    /** A heading's, a group row's or Select All's box: ticks `paths`; `logLine(count, ticked)` is optional. */
     tickPaths(paths, ticked, logLine) {
       setTicked(paths, ticked);
-      if (logLine) logFrontendEvent(logLine);
+      if (logLine) logFrontendEvent(logLine(paths.length, ticked));
       refreshBoxes();
       afterChange();
     },

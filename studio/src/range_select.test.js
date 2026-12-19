@@ -72,4 +72,14 @@ describe('createRangeSelect', () => {
     r.pick(order, 'c', false);
     expect(r.pick(order, 'c', true)).toEqual(['c']);
   });
+
+  it('starts at the end of the anchor\'s span nearest the click', () => {
+    const span = (k) => (k === 'c' ? ['b', 'c', 'd'] : null);
+    const down = createRangeSelect();
+    down.pick(order, 'c', false);
+    expect(down.pick(order, 'e', true, span)).toEqual(['b', 'c', 'd', 'e']);
+    const up = createRangeSelect();
+    up.pick(order, 'c', false);
+    expect(up.pick(order, 'a', true, span)).toEqual(['a', 'b', 'c', 'd']);
+  });
 });

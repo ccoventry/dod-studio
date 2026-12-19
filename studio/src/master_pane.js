@@ -562,6 +562,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     tableBody.innerHTML =
       `<tr><td colspan="7" class="table-empty">${STRINGS.WORKSPACE.TABLE_EMPTY_NO_DEMOS_IN_DIRS}</td></tr>`;
     renderQueueTotals([], 0);
+    shownDemos = [];
+    ticks.startDraw([]);
     // Notify only on the transition INTO empty, not on every re-render of an
     // already-empty queue. Without this guard, a currentOnSelectDemo(null,
     // null) implementation that calls renderDetailView (Load Session's does)
@@ -589,6 +591,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   if (filteredDemos.length === 0) {
     tableBody.innerHTML =
       `<tr><td colspan="7" class="table-empty">${STRINGS.WORKSPACE.TABLE_EMPTY_NO_MATCH_SEARCH}</td></tr>`;
+    shownDemos = [];
+    ticks.startDraw([]);
     syncClearSelectedButtonState();
     return;
   }
@@ -610,9 +614,9 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
 
   // A demo group is one row, its parts under it while it is open (#1646).
   const arranged = arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+  shownDemos = filteredDemos;
   // What a shift-click covers: the demos in the order drawn (a folded
   // group's parts count, a part listed twice once).
-  shownDemos = filteredDemos;
   ticks.startDraw([...new Set(arranged.flatMap(({ demo, group, shown }) => (group ? shown : demo ? [demo] : [])).map((d) => d.path))]);
   let headingCount = 0;
   arranged.forEach(({ header, demo, group, shown, part }) => {
@@ -624,7 +628,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       tableBody.appendChild(headingRow(header, {
         index: headingCount++,
         isChecked: (p) => checkedPaths.has(p),
-        onTick: (paths, ticked) => ticks.tickPaths(paths, ticked, STRINGS.WORKSPACE.headingCheckLog(header.text, paths.length, ticked)),
+        onTick: (paths, ticked) => ticks.tickPaths(paths, ticked, (n, t) => STRINGS.WORKSPACE.headingCheckLog(header.text, n, t)),
       }));
       return;
     }
@@ -653,6 +657,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     rowCb.type = 'checkbox';
     rowCb.checked = checkedPaths.has(demo.path);
     rowCb.title = STRINGS.WORKSPACE.ROW_CHECK_TITLE;
+    rowCb.setAttribute('aria-label', STRINGS.WORKSPACE.rowCheckLabel(demo.name));
     ticks.addRow(demo.path, rowCb);
     rowCb.addEventListener('click', (e) => {
       e.stopPropagation(); // don't select the row
@@ -661,10 +666,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     rowCb.addEventListener('change', (e) => {
       if (e.target.checked) checkedPaths.add(demo.path);
       else checkedPaths.delete(demo.path);
-      syncSelectAllCheckboxState(filteredDemos);
-      syncHeadingChecks(tableBody, (p) => checkedPaths.has(p));
-      syncClearSelectedButtonState();
-      ticks.refreshGroups();
+      ticks.rowChanged();
     });
     tdCheck.appendChild(rowCb);
 
