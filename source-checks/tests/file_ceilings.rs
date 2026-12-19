@@ -68,8 +68,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // file's one job. Then to 1380 by #1569: a third DemoPlayer.dll build
     // (2017, 7561) in its table. Then to 1400 by #1720: the module docs name
     // all three builds and how each is verified (its test helpers live in
-    // `demo_seek_tests.rs`).
-    ("goldsrc-hooks/src/demo_seek.rs", 1400),
+    // `demo_seek_tests.rs`). Lowered to 1100 by #2113, which moved the calls
+    // into DemoPlayer.dll's interface (the x86 `player` module) to
+    // `demo_seek/player.rs`.
+    ("goldsrc-hooks/src/demo_seek.rs", 1100),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
 ];
