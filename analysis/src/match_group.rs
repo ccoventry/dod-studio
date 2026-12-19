@@ -58,8 +58,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Fewest shared players, over the smaller roster, for two demos to be the
 /// same game at all. A 6v6 half seen by two recorders shares about all of
 /// them; two games between one clan and two opponents share that clan's
-/// half (0.46-0.67 in WSOD25, where one clan played every match).
-const MIN_SHARE: f64 = 0.6;
+/// half (0.46-0.67 in WSOD25, where one clan played every match). Find by
+/// Player's same-match test uses it too (`native::player_search::same_match`).
+pub const MIN_SHARE: f64 = 0.6;
 /// Share of the shared players on the same side (same half) or the other
 /// side (other half). Measured 0.93-1.00 within a half.
 const SIDE_AGREEMENT: f64 = 0.8;

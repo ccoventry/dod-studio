@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
+import { playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
+import { STRINGS } from './strings.js';
 
 describe('playerQuery', () => {
   it('turns a SteamID in any form into its SteamID64', () => {
@@ -277,5 +278,41 @@ describe('split pieces in the project (#2076)', () => {
   it('a piece written beside an older one, " (2)", counts', () => {
     const second = [piece('match_split1_charlie (2)', 'dod_charlie'), piece('match_split2_flash (3)', 'dod_flash')];
     expect(rowsFor([uncut], second)[0].inProject).toBe(true);
+  });
+});
+
+describe('rows of one match (#2119)', () => {
+  const rows = [
+    { path: 'a.dem', sameMatch: 1 },
+    { path: 'b.dem', sameMatch: 1 },
+    { path: 'c.dem', sameMatch: null },
+    { path: 'd.dem', sameMatch: 2 },
+    { path: 'e.dem', sameMatch: 2 },
+    { path: 'f.dem', sameMatch: 3 },
+    { path: 'g.dem', sameMatch: 3 },
+  ];
+
+  it('labels each row with its match and gives neighbouring matches different bands', () => {
+    const cells = rows.map(sameMatchCell);
+    expect(cells.map((c) => c.text)).toEqual(['Match 1', 'Match 1', '', 'Match 2', 'Match 2', 'Match 3', 'Match 3']);
+    expect(cells[0].band).toBe(cells[1].band);
+    expect(cells[3].band).not.toBe(cells[1].band);
+    expect(cells[5].band).not.toBe(cells[3].band);
+    expect(cells[2]).toEqual({ text: '', title: '', band: '' });
+    expect(cells[0].title).toContain('same map, server and players');
+    // A quick test before any scan; the queue's grouping is the full one.
+    expect(cells[0].title).toContain("the queue's Group by: Match, after a scan, is the full one");
+  });
+
+  it('says in the legend what a band means and the one rematch it cannot tell', () => {
+    const legend = STRINGS.FIND_BY_PLAYER.MATCH_LEGEND;
+    expect(legend).toContain('Rows with the same Match number sit together, with a band on their left');
+    expect(legend).toContain('A rematch gets its own number unless it was played straight after on the same server.');
+  });
+
+  it('counts the matches in the summary line, and says nothing when there are none', () => {
+    expect(sameMatchCount(rows)).toBe(3);
+    expect(summaryText({ demosFound: 7 }, rowsFor(rows, []), '1 s')).toContain('3 matches with more than one recording listed together');
+    expect(summaryText({ demosFound: 1 }, rowsFor([{ path: 'x.dem' }], []), '1 s')).not.toContain('listed together');
   });
 });

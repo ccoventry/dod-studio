@@ -1033,14 +1033,31 @@ button.danger-btn {
   white-space: nowrap;
 }
 
-/* The checkbox, Type, Map, Length, Their name and In project columns have
-   fixed widths; the File column takes the rest and wraps long names. */
+/* The checkbox, Type, Map, Length, Their name, In project and Same match
+   columns have fixed widths; the File column takes the rest and wraps long
+   names. */
 #find-by-player-table th:nth-child(1) { width: 32px; }
 #find-by-player-table th:nth-child(2) { width: 84px; }
 #find-by-player-table th:nth-child(3) { width: 120px; }
 #find-by-player-table th:nth-child(4) { width: 62px; }
 #find-by-player-table th:nth-child(5) { width: 150px; }
 #find-by-player-table th:nth-child(7) { width: 82px; }
+#find-by-player-table th:nth-child(8) { width: 86px; }
+
+/* Rows of one match (#2119) share a band down their left edge, in one of
+   two tints taken in turn, so two matches listed one after the other read
+   apart. Both are over 3:1 against the window (WCAG 1.4.11): --info-light
+   7.5:1, --text-subtle 7.2:1. */
+#find-by-player-table tr.find-by-player-match-odd td:first-child {
+  box-shadow: inset 3px 0 0 var(--info-light);
+}
+#find-by-player-table tr.find-by-player-match-even td:first-child {
+  box-shadow: inset 3px 0 0 var(--text-subtle);
+}
+
+.find-by-player-match-legend {
+  margin: 4px 0 0;
+}
 
 #find-by-player-table td:nth-child(6) {
   white-space: normal;
