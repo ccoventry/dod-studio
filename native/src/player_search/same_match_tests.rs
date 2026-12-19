@@ -596,6 +596,147 @@ fn two_user_ids_in_common_of_two_join_a_renamed_server() {
     assert_eq!(shown(&rows), [("a_h1.dem", Some(1)), ("b_h1.dem", Some(1))]);
 }
 
+/// `compared` of the twelve players carry a user id in both starts, `agreeing`
+/// of them the same one.
+fn run_of(compared: usize, agreeing: usize) -> Run {
+    let players = twelve("gsk ", "ih ");
+    let steam = |i: usize| players[i].0.as_str();
+    let a: Vec<(&str, i32)> = (0..compared).map(|i| (steam(i), 1 + i as i32)).collect();
+    let b: Vec<(&str, i32)> = (0..compared)
+        .map(|i| {
+            (
+                steam(i),
+                if i < agreeing {
+                    1 + i as i32
+                } else {
+                    100 + i as i32
+                },
+            )
+        })
+        .collect();
+    let one = with_ids(
+        roster(HARRINGTON, Some(("KTP - Chicago 1", 3)), &players),
+        &a,
+    );
+    let two = with_ids(
+        roster(HARRINGTON, Some(("KTP - Chicago 1", 3)), &players),
+        &b,
+    );
+    let (fa, fb) = (Facts::of(&one).unwrap(), Facts::of(&two).unwrap());
+    let (_, common) = fa.shared(&fb);
+    fa.run(&fb, &common)
+}
+
+#[test]
+fn the_user_id_thresholds_hold_at_their_boundaries() {
+    // (compared, agreeing, what the user ids say).
+    let table = [
+        (1, 1, Run::Unknown), // below MIN_IDS compared
+        (2, 2, Run::Same),    // MIN_USER_IDS_AGREEING, all of them
+        (2, 1, Run::Unknown), // one chance agreement
+        (3, 1, Run::Unknown),
+        (4, 1, Run::Unknown), // exactly OTHER_RUN: `<`, not `<=`
+        (5, 1, Run::Other),   // 0.2
+        (6, 3, Run::Same),    // exactly SAME_RUN
+        (6, 2, Run::Unknown), // 1 in 3 with 2 agreeing: not enough alone
+        (9, 3, Run::Same),    // 3 agreeing at 1 in 3
+        (12, 4, Run::Same),
+        (12, 3, Run::Unknown), // 3 agreeing at 1 in 4
+        (11, 3, Run::Unknown), // 3 agreeing, 3 of 11 is under 1 in 3
+        (12, 0, Run::Other),
+    ];
+    for (compared, agreeing, want) in table {
+        assert_eq!(run_of(compared, agreeing), want, "{agreeing} of {compared}");
+    }
+}
+
+#[test]
+fn a_small_comparison_with_one_agreeing_user_id_lets_the_names_decide() {
+    // A restarted server counting from 1 again: same name, same count, the
+    // same twelve players. With 2 to 4 user ids compared, one chance
+    // agreement reads `Unknown`, and the server name and the names then join
+    // the two days (the limit the module doc states); with 12 compared and
+    // none agreeing, they stay apart.
+    let players = twelve("gsk ", "ih ");
+    let steam = |i: usize| players[i].0.as_str();
+    for compared in 2..=4 {
+        let a: Vec<(&str, i32)> = (0..compared).map(|i| (steam(i), 1 + i as i32)).collect();
+        let b: Vec<(&str, i32)> = (0..compared)
+            .map(|i| (steam(i), if i == 0 { 1 } else { 50 + i as i32 }))
+            .collect();
+        let rows = grouped(vec![
+            (
+                "day1.dem",
+                DemoType::Pov,
+                with_ids(
+                    roster(HARRINGTON, Some(("KTP - Chicago 1", 3)), &players),
+                    &a,
+                ),
+            ),
+            (
+                "day2.dem",
+                DemoType::Pov,
+                with_ids(
+                    roster(HARRINGTON, Some(("KTP - Chicago 1", 3)), &players),
+                    &b,
+                ),
+            ),
+        ]);
+        assert_eq!(
+            shown(&rows),
+            [("day1.dem", Some(1)), ("day2.dem", Some(1))],
+            "{compared} compared"
+        );
+    }
+}
+
+#[test]
+fn three_user_ids_at_one_in_three_join_a_server_renamed_outright() {
+    // A draft half: the HLTV demo's server name shares nothing with its
+    // POV's, 4 of the 12 players' user ids agree (the rest reconnected).
+    let players = twelve("gsk ", "ih ");
+    let ids = |agree: usize| -> Vec<(&str, i32)> {
+        (0..12)
+            .map(|i| {
+                (
+                    players[i].0.as_str(),
+                    if i < agree {
+                        1 + i as i32
+                    } else {
+                        100 + i as i32
+                    },
+                )
+            })
+            .collect()
+    };
+    let start: Vec<(&str, i32)> = (0..12)
+        .map(|i| (players[i].0.as_str(), 1 + i as i32))
+        .collect();
+    for (agree, joined) in [(4, true), (3, false), (2, false)] {
+        let rows = grouped(vec![
+            (
+                "pov.dem",
+                DemoType::Pov,
+                with_ids(
+                    roster(HARRINGTON, Some(("Cory's BBJ - New York", 4)), &players),
+                    &start,
+                ),
+            ),
+            (
+                "hltv.dem",
+                DemoType::Hltv,
+                with_ids(
+                    roster(HARRINGTON, Some(("CORY'S BBJ - NY - HLTV", 4)), &players),
+                    &ids(agree),
+                ),
+            ),
+        ]);
+        let labels: Vec<Option<usize>> = rows.iter().map(|(_, n)| *n).collect();
+        let want = if joined { Some(1) } else { None };
+        assert_eq!(labels, [want, want], "{agree} of 12");
+    }
+}
+
 /// `players` on `server` at each spawn count, one POV row each, named by
 /// `names` in that order, every row with the same user ids.
 fn loads<'a>(names: &[&'a str], counts: &[i32]) -> Vec<(&'a str, DemoType, Roster)> {

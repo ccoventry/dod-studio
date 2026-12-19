@@ -175,7 +175,10 @@ fn add_user_ids(bytes: &[u8], into: &mut BTreeMap<String, i32>) {
 
 /// What the key is made of, and where each part sits in the file (the
 /// offsets are for the tests, which edit those bytes).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the offsets are read only by the tests")
+)]
 pub(super) struct Start {
     pub(super) server_info: Vec<u8>,
     pub(super) server_info_at: u64,

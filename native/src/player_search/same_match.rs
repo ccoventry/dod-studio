@@ -7,7 +7,8 @@
 //!
 //! - **One server run:** at least [`SAME_RUN`] of the players two
 //!   recordings share, and whose user ids both starts give, carry the same
-//!   user id, and at least [`MIN_USER_IDS_AGREEING`] of them do. A user id
+//!   user id and at least [`MIN_USER_IDS_AGREEING`] of them do, or at least
+//!   [`MANY_USER_IDS_AGREEING`] of them do on 1 in [`MANY_ONE_IN`] or more. A user id
 //!   is the server's connection counter: a player keeps it across map loads
 //!   while they stay connected, and gets another after a reconnect or a
 //!   server restart. One server run needs no name check, of the server or
@@ -57,6 +58,15 @@
 //!   match when only those two halves are listed; with both halves of both
 //!   games listed, they pair in time order.
 //! - **A match moved to another server:** two server runs, two matches.
+//! - **Two days of a restarted server with a small comparison:** a server
+//!   restarted daily (counting user ids from 1 again), with the same name,
+//!   the same map at the same spawn count and the same players, where only 2
+//!   to 4 of the shared players carry a user id in both starts and one agrees
+//!   by chance (1 of 2 to 4 reads "cannot tell", not "another run"): the
+//!   server name and the names then join the two days. The survey found no
+//!   such pair (no pair of other occasions had fewer than 5 compared ids);
+//!   `a_small_comparison_with_one_agreeing_user_id_lets_the_names_decide`
+//!   pins it.
 //! - **A demo recorded across several map loads** is placed by its first.
 //! - **A false start beside both halves and a fourth load of the map** with
 //!   the same players (overtime, or a rematch's first half): pairing the
@@ -83,12 +93,13 @@
 //! `--per-player` run groups each player's own rows (166 players in 10 or
 //! more recordings): with every recording they are in listed, none of the
 //! 68,399 pairs the whole library holds together comes apart; with the
-//! default ticks (their own POV demos and the HLTV demos), 4 of 3,269 do,
-//! all one HLTV demo of a draft half whose server name differs outright
-//! (`CORY'S BBJ - NY - HLTV` against `Cory's BBJ - New York -
-//! nineteeneleven.org`) and on which 4 of 12 user ids agree. The POST and
-//! stock installs' 683 recordings give the same: 0 of 29,077 and those 4
-//! of 865.
+//! default ticks (their own POV demos and the HLTV demos), none of the 3,269
+//! does either: one HLTV demo of a draft half, whose server name differs
+//! outright (`CORY'S BBJ - NY - HLTV` against `Cory's BBJ - New York -
+//! nineteeneleven.org`), is held to its POVs by 4 of 12 user ids agreeing
+//! ([`MANY_USER_IDS_AGREEING`]), a rule that changes no other match in the
+//! library (the match lists with and without it are identical). The POST and
+//! stock installs' 683 recordings give the same: 0 of 29,077 and 0 of 865.
 //!
 //! A demo without a server (its start has no recording key), or with fewer
 //! than [`MIN_IDS`] SteamIDs, is never put with another.
@@ -123,6 +134,15 @@ const OTHER_RUN: f64 = 0.25;
 /// user ids are small numbers (a restarted server counts from 1 again), so
 /// one player with the same id on two occasions can be chance.
 const MIN_USER_IDS_AGREEING: usize = 2;
+/// With this many user ids agreeing, a share of 1 in [`MANY_ONE_IN`] is one
+/// server run (#2119): three players with the same small id on two
+/// occasions is not chance the way one is. In the survey, pairs at one spawn
+/// count of other occasions never had 3 agreeing; the one pair kind this
+/// joins is a draft half whose HLTV demo's server name differs outright from
+/// its POVs' (4 of 12 agree).
+const MANY_USER_IDS_AGREEING: usize = 3;
+/// The share, as 1 in this many, that [`MANY_USER_IDS_AGREEING`] needs.
+const MANY_ONE_IN: usize = 3;
 /// The most map loads between a match's two halves.
 pub const MAX_HALF_GAP: u32 = 3;
 /// Fewer SteamIDs than this and a recording is put with no other; fewer
@@ -210,7 +230,11 @@ impl<'a> Facts<'a> {
         }
         let same = pairs.iter().filter(|(a, b)| a == b).count();
         let of = pairs.len() as f64;
-        if same >= MIN_USER_IDS_AGREEING && same as f64 >= SAME_RUN * of {
+        let by_share = same >= MIN_USER_IDS_AGREEING && same as f64 >= SAME_RUN * of;
+        // Integer test: 4 of 12 is exactly 1 in 3, which a float share of
+        // 0.333... would miss.
+        let by_many = same >= MANY_USER_IDS_AGREEING && same * MANY_ONE_IN >= pairs.len();
+        if by_share || by_many {
             Run::Same
         } else if (same as f64) < OTHER_RUN * of {
             Run::Other
@@ -368,7 +392,10 @@ struct Halves {
     links: Vec<OtherHalfLink>,
     /// How many pairs of rows were compared (for the tests, which bound the
     /// work by it).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read only by the tests that bound the work")
+    )]
     compared: usize,
 }
 
