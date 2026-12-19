@@ -29,7 +29,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // mark_cut_short giving the batch's end as the reason of a salvaged take;
     // 2276 for the `ObsSalvaged` event's arm, which hands the salvage to
     // Render While Capturing and the take check as `ObsStartedLate`'s does.
-    ("studio/src-tauri/src/capture_manager.rs", 2276),
+    // 2281 by #2115: mark_cut_short writing the cut OBS clip into its take's
+    // state (the writing is `native::obs::take_state::note_cut_by_batch_end`).
+    ("studio/src-tauri/src/capture_manager.rs", 2281),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
