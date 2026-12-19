@@ -37,7 +37,7 @@ export function checkState(parts, isChecked) {
   return ticked === parts.length ? 'all' : 'some';
 }
 
-function nameCell(view, { expanded, attention, onToggle }) {
+function nameCell(view, { expanded, attention, onToggle, onUngroup }) {
   const W = STRINGS.DEMO_GROUPS;
   const td = cell(undefined, { center: false });
   td.className = 'queue-name-cell';
@@ -69,6 +69,19 @@ function nameCell(view, { expanded, attention, onToggle }) {
     flag.style.cssText = 'flex-shrink:0;font-size:0.75em;font-weight:normal;color:var(--warn-deep);border:1px solid var(--warn-deep);border-radius:2px;padding:0 4px;cursor:help;';
     td.appendChild(flag);
   }
+  if (onUngroup) {
+    // A visible way out when the guess was wrong (#2065); the menu has it too.
+    const ungroup = document.createElement('button');
+    ungroup.type = 'button';
+    ungroup.className = 'demo-group-ungroup-btn';
+    ungroup.textContent = W.UNGROUP_BUTTON;
+    ungroup.title = W.UNGROUP_TITLE;
+    ungroup.addEventListener('click', (e) => {
+      e.stopPropagation(); // do not select the row
+      onUngroup();
+    });
+    td.appendChild(ungroup);
+  }
   return td;
 }
 
@@ -93,11 +106,11 @@ function checkCell(checked, onCheck) {
  * stands for the selected demo; `expanded` whether its parts show;
  * `attention` how many parts show a warning on their own rows; `checked`
  * its checkbox ('all', 'some', 'none'). `onSelect()` runs on a click,
- * `onToggle()` on the ▸ / ▾, `onCheck(ticked)` on the checkbox and
+ * `onToggle()` on the ▸ / ▾, `onUngroup()` on its Ungroup button, `onCheck(ticked)` on the checkbox and
  * `onMenu(event, fromKeyboard)` on a right-click or the Menu key. Returns
  * the `<tr>`.
  */
-export function groupRow(view, { shown, same, selected, expanded, attention = 0, checked, onSelect, onToggle, onCheck, onMenu }) {
+export function groupRow(view, { shown, same, selected, expanded, attention = 0, checked, onSelect, onToggle, onCheck, onMenu, onUngroup }) {
   const streaks = shown.flatMap((demo) => listedStreaks(demo));
   const tr = document.createElement('tr');
   tr.className = 'queue-group-row';
@@ -111,7 +124,7 @@ export function groupRow(view, { shown, same, selected, expanded, attention = 0,
   tdSelected.style.color = selectedCount > 0 ? 'var(--info-light)' : 'var(--text-dim)';
   tr.append(
     checkCell(checked, onCheck),
-    nameCell(view, { expanded, attention, onToggle }),
+    nameCell(view, { expanded, attention, onToggle, onUngroup }),
     cell(String(streaks.length)),
     tdSelected,
     countsCell(statusCounts(streaks)),

@@ -58,7 +58,20 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
 
   // The file is kept; its row goes, and its highlights' work moves to the
   // pieces. Resolves whether it split.
+  // A second split of a demo already being split would write its pieces
+  // twice (#2065).
+  const splitting = new Set();
   async function splitQueuedDemo(demo, { update } = {}) {
+    if (splitting.has(demo.path)) return false;
+    splitting.add(demo.path);
+    try {
+      return await splitOne(demo, update);
+    } finally {
+      splitting.delete(demo.path);
+    }
+  }
+
+  async function splitOne(demo, update) {
     const name = fileNameOf(demo.path);
     const line = STRINGS.MAIN.queueSplitHead(name);
     const job = progress.begin({ text: line });
