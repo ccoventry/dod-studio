@@ -1252,6 +1252,19 @@ fn first_banned_command_error(
     })
 }
 
+/// Whether a batch renders its takes as they land (Render While Capturing,
+/// #861): the setting is `enabled`, the batch is not AGR, and it is not a
+/// Test Capture, whose take is never rendered or deleted (#2113).
+fn renders_while_capturing(
+    enabled: bool,
+    mode: native::patch::CaptureMode,
+    session_id: &str,
+) -> bool {
+    enabled
+        && mode != native::patch::CaptureMode::Agr
+        && !crate::test_capture::keeps_its_take(session_id)
+}
+
 /// Async entry point called by the Tauri `start_capture_batch` command.
 pub async fn start_capture_batch_impl(
     app_handle: tauri::AppHandle,
@@ -1313,9 +1326,11 @@ pub async fn start_capture_batch_impl(
     // batch the hook runs can hold for space, and only deleted takes free
     // any, so only then may the planner route more than the drives hold now.
     // A Test Capture's take is never rendered or deleted (#2113).
-    let render_while_capturing = crate::capture_room_manager::enabled(&app_handle)
-        && patcher_config.capture_mode != native::patch::CaptureMode::Agr
-        && !crate::test_capture::keeps_its_take(&payload.session_id);
+    let render_while_capturing = renders_while_capturing(
+        crate::capture_room_manager::enabled(&app_handle),
+        patcher_config.capture_mode,
+        &payload.session_id,
+    );
     patcher_config.render_while_capturing = render_while_capturing
         && patcher_config.hook_runs_batch
         && saved_settings(&app_handle).take_after_finish == "delete";

@@ -134,19 +134,20 @@ struct ClipEnd {
     seconds: f64,
 }
 
-/// The capture file's [`ClipEnd`], `None` when it records nothing.
+/// The capture file's [`ClipEnd`], `None` when it records nothing or its
+/// last stop's time does not parse (never an earlier clip's stop).
 fn clip_end(capture_file: &str) -> Option<ClipEnd> {
-    capture_file.lines().rev().find_map(|line| {
+    let at = capture_file.lines().rev().find_map(|line| {
         let mut fields = line.split('\t');
         if fields.next() != Some("at") {
             return None;
         }
         let at = fields.next()?;
-        (fields.next()?.trim() == "sys_record_stop").then_some(())?;
-        Some(ClipEnd {
-            text: at.to_string(),
-            seconds: at.parse().ok()?,
-        })
+        (fields.next()?.trim() == "sys_record_stop").then_some(at)
+    })?;
+    Some(ClipEnd {
+        text: at.to_string(),
+        seconds: at.parse().ok()?,
     })
 }
 
@@ -497,6 +498,18 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("away"))
         );
+    }
+
+    #[test]
+    fn the_clip_end_is_the_last_stop_and_never_an_earlier_one() {
+        let two = "at\t100.000\tsys_record_stop\nat\t132.500\tsys_record_stop\n";
+        let end = clip_end(two).unwrap();
+        assert_eq!(end.text, "132.500");
+        assert_eq!(end.seconds, 132.5);
+        // A last stop whose time does not parse: no pause, not the first clip's.
+        let bad = "at\t100.000\tsys_record_stop\nat\tsoon\tsys_record_stop\n";
+        assert!(clip_end(bad).is_none());
+        assert!(clip_end("at\t5.000\tmirv_fov 90\n").is_none());
     }
 
     #[test]

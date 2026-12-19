@@ -385,29 +385,45 @@ impl SendTo {
     /// since this watch was clicked; `Ok(false)` when the game takes no
     /// commands yet.
     fn send(&self, pid: u32) -> Result<bool, String> {
-        send_if_newest(self.id, || {
-            // A running review's lock refuses `disconnect` until the review
-            // has ended, a frame after its stop line: stop it on its own
-            // first, or the review warns that it refused a command.
-            let ended = stop_review_first(
-                || crate::review_manager::review_running_in(pid),
-                || {
-                    native::sys::game_remote::send_console_commands(pid, &[REVIEW_STOP.to_string()])
-                        == Ok(Sent::Delivered)
-                },
-                REVIEW_STOP_LIMIT,
-            );
-            if !ended {
-                log_markdown(text::REVIEW_STILL_RUNNING);
-            }
-            send(pid, &self.lines, &self.originals)
-        })
+        send_if_newest(
+            self.id,
+            || {
+                // A running review's lock refuses `disconnect` until the
+                // review has ended, a frame after its stop line: stop it on
+                // its own first, or the review warns that it refused a
+                // command.
+                let ended = stop_review_first(
+                    || crate::review_manager::review_running_in(pid),
+                    || {
+                        native::sys::game_remote::send_console_commands(
+                            pid,
+                            &[REVIEW_STOP.to_string()],
+                        ) == Ok(Sent::Delivered)
+                    },
+                    REVIEW_STOP_LIMIT,
+                );
+                if !ended {
+                    log_markdown(text::REVIEW_STILL_RUNNING);
+                }
+            },
+            || send(pid, &self.lines, &self.originals),
+        )
     }
 }
 
-/// Runs `send` only while watch `id` is the newest user of the game: a
-/// review or a newer watch that took the game since the click wins.
-fn send_if_newest(id: u64, send: impl FnOnce() -> Result<bool, String>) -> Result<bool, String> {
+/// Runs `before`, then `send`, only while watch `id` is the newest user of
+/// the game: a review or a newer watch that took the game since the click,
+/// or during `before` (which can wait up to [`REVIEW_STOP_LIMIT`] for a
+/// review to end), wins.
+fn send_if_newest(
+    id: u64,
+    before: impl FnOnce(),
+    send: impl FnOnce() -> Result<bool, String>,
+) -> Result<bool, String> {
+    if !is_newest(id) {
+        return Err(text::TAKEN_BEFORE_SENT.to_string());
+    }
+    before();
     if !is_newest(id) {
         return Err(text::TAKEN_BEFORE_SENT.to_string());
     }
@@ -416,7 +432,7 @@ fn send_if_newest(id: u64, send: impl FnOnce() -> Result<bool, String>) -> Resul
 
 /// Ends a review `running` in the game before a watch's batch: `stop` it and
 /// wait until it has ended, at most `limit`. Nothing is sent when none runs.
-/// Whether no review runs any more.
+/// Returns whether no review runs any more.
 fn stop_review_first(
     running: impl Fn() -> bool,
     stop: impl FnOnce() -> bool,
@@ -683,12 +699,16 @@ mod tests {
         let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
         let sends = std::sync::atomic::AtomicU32::new(0);
         let send = |_pid: u32| {
-            send_if_newest(id, || {
-                sends.fetch_add(1, Ordering::SeqCst);
-                // The game takes no commands yet; then a review starts.
-                let_go_of_the_game();
-                Ok(false)
-            })
+            send_if_newest(
+                id,
+                || {},
+                || {
+                    sends.fetch_add(1, Ordering::SeqCst);
+                    // The game takes no commands yet; then a review starts.
+                    let_go_of_the_game();
+                    Ok(false)
+                },
+            )
         };
         let ended = wait_and_send(|| false, || vec![1], send, Duration::from_secs(5));
         assert_eq!(ended.err().as_deref(), Some(text::TAKEN_BEFORE_SENT));
@@ -697,6 +717,29 @@ mod tests {
             1,
             "nothing reaches the game after the hand-over"
         );
+    }
+
+    #[test]
+    fn a_review_or_newer_watch_taking_the_game_during_the_review_wait_wins() {
+        let _one = lock_or_recover(&CURRENT_TESTS);
+        let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
+        let sent = std::cell::Cell::new(false);
+        let ended = send_if_newest(
+            id,
+            // A newer watch or a review starts while the old review ends.
+            || {
+                CURRENT.fetch_add(1, Ordering::SeqCst);
+            },
+            || {
+                sent.set(true);
+                Ok(true)
+            },
+        );
+        assert_eq!(ended.err().as_deref(), Some(text::TAKEN_BEFORE_SENT));
+        assert!(!sent.get(), "the older watch's batch is not sent over it");
+        // Nobody else took it: the batch goes out.
+        let id = CURRENT.fetch_add(1, Ordering::SeqCst) + 1;
+        assert_eq!(send_if_newest(id, || {}, || Ok(true)), Ok(true));
     }
 
     #[test]

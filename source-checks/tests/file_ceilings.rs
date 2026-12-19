@@ -30,8 +30,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // 2276 for the `ObsSalvaged` event's arm, which hands the salvage to
     // Render While Capturing and the take check as `ObsStartedLate`'s does.
     // Raised to 2277 by #2113: Render While Capturing's rule stays here with
-    // one more condition, that a Test Capture keeps its take.
-    ("studio/src-tauri/src/capture_manager.rs", 2277),
+    // one more condition, that a Test Capture keeps its take. Raised to 2292
+    // by #2113's round-5 review: that rule is its own small fn,
+    // renders_while_capturing, so its three conditions have a test.
+    ("studio/src-tauri/src/capture_manager.rs", 2292),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
