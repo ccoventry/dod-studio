@@ -2,6 +2,7 @@
 
 use std::fmt::Display;
 
+use native::demo_split::Written;
 use native::utils::duration_text::duration_text;
 
 /// A multi-map scan starts.
@@ -37,6 +38,16 @@ pub fn split_started(demo: impl Display, what: &str) -> String {
     format!("[split] splitting {demo} ({what})")
 }
 
+/// What a split was asked for: the ticked maps.
+pub fn ticked_maps(n: usize) -> String {
+    format!("{n} map(s) ticked")
+}
+
+/// What a split was asked for: every map of at least `secs` seconds.
+pub fn maps_of_at_least(secs: f32) -> String {
+    format!("every map of {secs} s or more")
+}
+
 /// A split of one demo ends.
 pub fn split_ended(
     demo: impl Display,
@@ -54,6 +65,20 @@ pub fn split_ended(
         "[split] {demo} {how} {}: {pieces} piece(s) written, {bytes} bytes",
         duration_text(secs)
     )
+}
+
+/// The one line a split's result leaves: its end, or its failure.
+pub fn end_line(demo: &str, result: &Result<(Vec<Written>, bool), String>, secs: f64) -> String {
+    match result {
+        Ok((written, cancelled)) => split_ended(
+            demo,
+            written.len(),
+            written.iter().map(|w| w.size_bytes).sum(),
+            secs,
+            *cancelled,
+        ),
+        Err(e) => split_failed(demo, e),
+    }
 }
 
 /// A split of one demo failed.
@@ -92,5 +117,32 @@ mod tests {
         assert!(done.ends_with("2 piece(s) written, 1024 bytes"), "{done}");
         assert!(split_ended("a.dem", 1, 1, 1.0, true).contains("cancelled after"));
         assert_eq!(split_failed("a.dem", "boom"), "[split] a.dem failed: boom");
+        assert_eq!(ticked_maps(2), "2 map(s) ticked");
+        assert_eq!(maps_of_at_least(60.0), "every map of 60 s or more");
+    }
+
+    fn piece(bytes: u64) -> Written {
+        Written {
+            index: 0,
+            path: "p".into(),
+            map: "m".into(),
+            seconds: 1.0,
+            size_bytes: bytes,
+        }
+    }
+
+    #[test]
+    fn the_end_line_covers_done_cancelled_and_failed() {
+        let done = end_line("a.dem", &Ok((vec![piece(10), piece(5)], false)), 1.0);
+        assert!(
+            done.contains("done in") && done.ends_with("2 piece(s) written, 15 bytes"),
+            "{done}"
+        );
+        let cut = end_line("a.dem", &Ok((vec![piece(10)], true)), 1.0);
+        assert!(cut.contains("cancelled after"), "{cut}");
+        assert_eq!(
+            end_line("a.dem", &Err("boom".into()), 1.0),
+            "[split] a.dem failed: boom"
+        );
     }
 }

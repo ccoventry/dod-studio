@@ -208,8 +208,8 @@ fn split_events_cancellable(
 ) -> Result<(Vec<Written>, bool), String> {
     let started = std::time::Instant::now();
     let what = match &keep {
-        Keep::These(maps) => format!("{} map(s) ticked", maps.len()),
-        Keep::AtLeast(secs) => format!("every map of {secs} s or more"),
+        Keep::These(maps) => crate::messages::split::ticked_maps(maps.len()),
+        Keep::AtLeast(secs) => crate::messages::split::maps_of_at_least(*secs),
     };
     native::log_markdown(&crate::messages::split::split_started(path, &what));
     let last = AtomicU32::new(0);
@@ -235,16 +235,10 @@ fn split_events_cancellable(
         },
         cancel,
     );
-    let secs = started.elapsed().as_secs_f64();
-    native::log_markdown(&match &result {
-        Ok((written, cancelled)) => crate::messages::split::split_ended(
-            path,
-            written.len(),
-            written.iter().map(|w| w.size_bytes).sum(),
-            secs,
-            *cancelled,
-        ),
-        Err(e) => crate::messages::split::split_failed(path, e),
-    });
+    native::log_markdown(&crate::messages::split::end_line(
+        path,
+        &result,
+        started.elapsed().as_secs_f64(),
+    ));
     result
 }

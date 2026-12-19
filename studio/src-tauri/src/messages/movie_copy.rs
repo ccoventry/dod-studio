@@ -23,6 +23,19 @@ pub fn copy_done(files: usize, bytes: u64, secs: f64) -> String {
     )
 }
 
+/// The one line a copy's result leaves: its end, its cancel or its failure.
+pub fn end_line(
+    outcome: &Result<native::shared::movie_copy::CopyOutcome, String>,
+    secs: f64,
+) -> String {
+    use native::shared::movie_copy::CopyOutcome;
+    match outcome {
+        Ok(CopyOutcome::Done { files, bytes, .. }) => copy_done(*files, *bytes, secs),
+        Ok(CopyOutcome::Cancelled) => copy_cancelled(secs),
+        Err(e) => copy_failed(e),
+    }
+}
+
 /// Cancel stopped the copy and the half-made folder was removed.
 pub fn copy_cancelled(secs: f64) -> String {
     format!(
@@ -57,5 +70,15 @@ mod tests {
         assert!(done.ends_with("12 file(s), 2048 bytes copied"), "{done}");
         assert!(copy_cancelled(1.0).starts_with("[movie copy] cancelled after "));
         assert_eq!(copy_failed("boom"), "[movie copy] failed: boom");
+        use native::shared::movie_copy::CopyOutcome;
+        let done = CopyOutcome::Done {
+            folder: "f".into(),
+            target: "t".into(),
+            files: 3,
+            bytes: 9,
+        };
+        assert!(end_line(&Ok(done), 1.0).ends_with("3 file(s), 9 bytes copied"));
+        assert!(end_line(&Ok(CopyOutcome::Cancelled), 1.0).contains("cancelled after"));
+        assert_eq!(end_line(&Err("x".into()), 1.0), "[movie copy] failed: x");
     }
 }

@@ -374,10 +374,21 @@ async fn flatten_spawn_blocking_reports_a_panic_as_a_crashed_task() {
 fn small_manager_messages_match_their_original_inline_text() {
     assert_eq!(menu_size_check_stopped("x"), "menu size check stopped: x");
     assert_eq!(menu_size_change_stopped("x"), "menu size change stopped: x");
-    assert_eq!(menu_size_logged(true, &Ok(())), "[menu size] turned on");
     assert_eq!(
-        menu_size_logged(false, &Err("nope".into())),
-        "[menu size] turning off failed: nope"
+        menu_size_logged(true, "D:/hl/dod", &Ok(())),
+        "[menu size] turned on for D:/hl/dod"
+    );
+    assert_eq!(
+        menu_size_logged(false, "D:/hl/dod", &Err("nope".into())),
+        "[menu size] turning off failed for D:/hl/dod: nope"
+    );
+    assert_eq!(
+        crash_map_forgot_logged("de_x", &Ok(())),
+        "[crash maps] forgot the crashes remembered on de_x"
+    );
+    assert_eq!(
+        crash_map_forgot_logged("de_x", &Err("busy".into())),
+        "[crash maps] could not forget de_x: busy"
     );
     assert_eq!(
         could_not_list_to_copy("D:/dod", "denied"),

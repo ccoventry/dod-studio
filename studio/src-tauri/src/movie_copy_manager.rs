@@ -70,7 +70,9 @@ pub async fn start_movie_copy(
     include_demos: bool,
 ) -> Result<CopyOutcome, String> {
     if state.running.swap(true, Ordering::SeqCst) {
-        return Err(crate::messages::MOVIE_COPY_ALREADY_RUNNING.to_string());
+        let why = crate::messages::MOVIE_COPY_ALREADY_RUNNING.to_string();
+        native::log_markdown(&crate::messages::movie_copy::copy_failed(&why));
+        return Err(why);
     }
     let running = Arc::clone(&state.running);
     let cancel = Arc::clone(&state.cancel);
@@ -98,13 +100,7 @@ pub async fn start_movie_copy(
         let outcome =
             movie_copy::copy_movie_folder(&root, &name, include_demos, &cancel, &mut progress);
         let secs = started.elapsed().as_secs_f64();
-        native::log_markdown(&match &outcome {
-            Ok(CopyOutcome::Done { files, bytes, .. }) => {
-                crate::messages::movie_copy::copy_done(*files, *bytes, secs)
-            }
-            Ok(CopyOutcome::Cancelled) => crate::messages::movie_copy::copy_cancelled(secs),
-            Err(e) => crate::messages::movie_copy::copy_failed(e),
-        });
+        native::log_markdown(&crate::messages::movie_copy::end_line(&outcome, secs));
         outcome
     }))
     .await;

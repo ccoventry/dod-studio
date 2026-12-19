@@ -521,7 +521,56 @@ pub async fn extract_frame(
 /// The take's frames for `stream`: the cached set when it is current, else a
 /// new one, `progress(done, total)` after each frame. `fps` is the take's
 /// recorded rate, when known, for a sequence's times.
+///
+/// Frames made are logged once, with the time they took, and every failure
+/// with its error; a cache read-back and a cancel write nothing.
 pub async fn make_sheet(
+    ffmpeg: &Path,
+    take_folder: &Path,
+    stream: &str,
+    fps: Option<f64>,
+    cancel: Arc<AtomicBool>,
+    progress: impl FnMut(usize, usize),
+) -> Result<(Sheet, bool), String> {
+    let started = Instant::now();
+    let result = build_sheet(ffmpeg, take_folder, stream, fps, cancel, progress).await;
+    if let Some(line) = sheet_log_line(
+        take_folder,
+        stream,
+        &result,
+        started.elapsed().as_secs_f64(),
+    ) {
+        crate::log_markdown(&line);
+    }
+    result
+}
+
+/// The activity-log line for a [`make_sheet`] result: one for frames just
+/// made, one for a failure, none for a cache read-back or a cancel.
+pub fn sheet_log_line(
+    take_folder: &Path,
+    stream: &str,
+    result: &Result<(Sheet, bool), String>,
+    secs: f64,
+) -> Option<String> {
+    match result {
+        Ok((_, true)) => None,
+        Ok((sheet, false)) => Some(crate::messages::take_frames_made(
+            take_folder.display(),
+            stream,
+            sheet.frames.len(),
+            secs,
+        )),
+        Err(e) if is_cancelled(e) => None,
+        Err(e) => Some(crate::messages::take_frames_failed(
+            take_folder.display(),
+            stream,
+            e,
+        )),
+    }
+}
+
+async fn build_sheet(
     ffmpeg: &Path,
     take_folder: &Path,
     stream: &str,
@@ -625,6 +674,49 @@ pub fn frame_data_uri(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::test_support::test_ffmpeg;
+
+    fn sheet_of(frames: usize) -> Sheet {
+        Sheet {
+            version: MANIFEST_VERSION,
+            stream: "s".into(),
+            kind: "video".into(),
+            source: SourceStamp {
+                len: 0,
+                modified_ms: 0,
+                frame_count: 0,
+            },
+            duration_secs: None,
+            fps: None,
+            frames: (0..frames)
+                .map(|i| SheetFrame {
+                    file: format!("frame_{i}.jpg"),
+                    frame: None,
+                    secs: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn frames_made_log_one_line_and_a_cache_hit_or_cancel_none() {
+        let take = Path::new("T/take0");
+        let made = sheet_log_line(take, "video", &Ok((sheet_of(6), false)), 2.0).unwrap();
+        assert!(
+            made.starts_with("[take frames] made 6 frame(s) of video in "),
+            "{made}"
+        );
+        assert_eq!(
+            sheet_log_line(take, "video", &Ok((sheet_of(6), true)), 0.0),
+            None
+        );
+        assert_eq!(
+            sheet_log_line(take, "video", &Err(cancelled_error()), 1.0),
+            None
+        );
+        let failed = sheet_log_line(take, "video", &Err("no ffmpeg".into()), 1.0).unwrap();
+        assert!(failed.starts_with("[take frames] video in "), "{failed}");
+        assert!(failed.ends_with("failed: no ffmpeg"), "{failed}");
+    }
 
     #[test]
     fn rates_as_ffmpeg_prints_them() {

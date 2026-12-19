@@ -27,6 +27,7 @@
 // `deleteTakeRefused`) and the demo preview (`previewFailed`). Check the JS
 // caller before wrapping.
 
+pub mod audit_delete;
 pub mod batch;
 pub mod blender;
 pub mod capture;
@@ -38,6 +39,7 @@ pub mod game_setup;
 pub mod hd;
 pub mod hook_batch;
 pub mod movie_copy;
+pub mod obs_test;
 pub mod open_with;
 pub mod overview;
 pub mod preview;
@@ -907,12 +909,21 @@ pub fn menu_size_check_stopped(err: impl Display) -> String {
     format!("menu size check stopped: {err}")
 }
 
-/// The activity log's line for a menu size switch: what it did, or why not.
-pub fn menu_size_logged(on: bool, outcome: &Result<(), String>) -> String {
+/// The activity log's line for a menu size switch in `game_dir`: what it
+/// did, or why not.
+pub fn menu_size_logged(on: bool, game_dir: impl Display, outcome: &Result<(), String>) -> String {
     let what = if on { "on" } else { "off" };
     match outcome {
-        Ok(()) => format!("[menu size] turned {what}"),
-        Err(e) => format!("[menu size] turning {what} failed: {e}"),
+        Ok(()) => format!("[menu size] turned {what} for {game_dir}"),
+        Err(e) => format!("[menu size] turning {what} failed for {game_dir}: {e}"),
+    }
+}
+
+/// The activity log's line for forgetting a map's remembered crashes.
+pub fn crash_map_forgot_logged(map: &str, outcome: &Result<(), String>) -> String {
+    match outcome {
+        Ok(()) => format!("[crash maps] forgot the crashes remembered on {map}"),
+        Err(e) => format!("[crash maps] could not forget {map}: {e}"),
     }
 }
 
