@@ -145,10 +145,14 @@ jobs:
           node -e "
             const fs = require('fs');
             const version = process.env.RELEASE_VERSION;
+            if (!version) throw new Error('RELEASE_VERSION is not set');
             for (const path of ['studio/src-tauri/tauri.conf.json', 'studio/package.json']) {
               const json = JSON.parse(fs.readFileSync(path, 'utf8'));
               json.version = version;
               fs.writeFileSync(path, JSON.stringify(json, null, 2) + '\n');
+              // Read back, so a stamp that didn't land fails here, not in the app (#2189).
+              const stamped = JSON.parse(fs.readFileSync(path, 'utf8')).version;
+              if (stamped !== version) throw new Error(path + ' has version ' + stamped + ', not ' + version);
             }
           "
           # tauri.conf.json's version is a display/manifest value only — Rust
@@ -156,6 +160,8 @@ jobs:
           # which is what tauri-action actually uses for bundle filenames and
           # the published latest.json, so it needs the same stamp.
           sed -i "s/^version = \".*\"/version = \"${RELEASE_VERSION}\"/" studio/src-tauri/Cargo.toml
+          grep -qxF "version = \"${RELEASE_VERSION}\"" studio/src-tauri/Cargo.toml \
+            || { echo "::error::studio/src-tauri/Cargo.toml lacks version ${RELEASE_VERSION}"; exit 1; }
 
       - name: Build, sign, and publish release
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
