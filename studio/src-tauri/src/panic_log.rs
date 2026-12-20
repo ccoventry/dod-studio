@@ -48,12 +48,14 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
 
+    /// The panic hook is process-wide: tests that swap it hold this.
+    static HOOK_GUARD: Mutex<()> = Mutex::new(());
+
     /// What `describe` makes of a real panic, caught on a test thread.
     fn described(f: impl FnOnce() + Send + 'static) -> String {
-        // The hook is process-wide: hold the guard while it is swapped, and
-        // only record the probe thread's panic so another test's panic (an
-        // assertion failing elsewhere) can't overwrite or be swallowed by it.
-        static HOOK_GUARD: Mutex<()> = Mutex::new(());
+        // Hold the guard while the hook is swapped, and only record the probe
+        // thread's panic so another test's panic (an assertion failing
+        // elsewhere) can't overwrite or be swallowed by it.
         let _guard = HOOK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let seen = Arc::new(Mutex::new(String::new()));
         let keep = Arc::clone(&seen);
@@ -74,6 +76,30 @@ mod tests {
             .join();
         std::panic::set_hook(Box::new(move |info| previous(info)));
         seen.lock().unwrap().clone()
+    }
+
+    /// `install` writes the line to the activity log (the test build's
+    /// redirected one) and still calls the hook that was there before.
+    #[test]
+    fn install_logs_the_panic_and_hands_over_to_the_previous_hook() {
+        let _guard = HOOK_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let original = std::panic::take_hook();
+        let handed_over = Arc::new(Mutex::new(false));
+        let mark = Arc::clone(&handed_over);
+        std::panic::set_hook(Box::new(move |_| *mark.lock().unwrap() = true));
+        install();
+        let _ = std::thread::Builder::new()
+            .name("probe".into())
+            .spawn(|| panic!("install probe 4d2"))
+            .unwrap()
+            .join();
+        std::panic::set_hook(original);
+        assert!(*handed_over.lock().unwrap());
+        let log = std::fs::read_to_string(native::activity_log_path()).unwrap_or_default();
+        assert!(
+            log.contains("PANIC: install probe 4d2 at "),
+            "not in the activity log"
+        );
     }
 
     /// One test: the panic hook is process-wide, so two tests swapping it in
