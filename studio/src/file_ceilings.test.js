@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 // A line ceiling per hot frontend file (#1179), beside main_js_budget.test.js
 // and the Rust twin source-checks/tests/file_ceilings.rs. A prompt to look, not a
@@ -7,21 +7,55 @@ import { readFileSync } from 'node:fs';
 // has one job (docs/coding_standards.md, section 1). Move the code that
 // belongs to another area into its own module, or raise the number with the
 // reason in the PR. Each is the size on the day it was set plus about 3%.
+// Ceilings come down as well as up (#2172): one more than about 5% above its
+// file's size fails, so a PR that moves code out lowers the number to the new
+// size plus 3%. Every file over PROMPT_LINES has one.
+const PROMPT_LINES = 1000;
+const MAX_ROOM_PERCENT = 5;
 const CEILINGS = {
   'capture_pane.js': 1418, // +2: skipped_demos_line's import and its one startSkippedDemosLine wiring line, its logic in skipped_demos_line.js (#2025); +9: configCheckRequest, the config checks' request shared with the setting values view (#478); +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
-  'hd_pane.js': 1350,
+  'hd_pane.js': 1315, // lowered from 1350 to its size (1277) plus 3% (#2172)
   'render_pane.js': 1203, // +2: Tidy Take Folders' import and its one startTakeTidy wiring line, its logic in take_tidy.js (#1527); +1: the import of render_clear_refusals' toastRenderFailure for the Clear Queue refusal warnings (#1881)
   'overviews_pane.js': 1150,
   'analyzer_report.js': 1160, // +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
-  'analyzer_browser.js': 900,
+  'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
   'detail_pane.js': 794, // +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
+  // Every frontend call into the backend goes through it, one thin wrapper per
+  // command (#2172: its size, 2313, plus 3%).
+  'ipc_bridge.js': 2382,
 };
+
+/** A file's line count as these ceilings measure it (a trailing newline counts one more). */
+function lineCount(file) {
+  return readFileSync(new URL(`./${file}`, import.meta.url), 'utf8').split('\n').length;
+}
+
+/** True when `ceiling` sits more than MAX_ROOM_PERCENT above `lines`. */
+function hasTooMuchRoom(ceiling, lines) {
+  return ceiling * 100 > lines * (100 + MAX_ROOM_PERCENT);
+}
 
 describe('hot frontend files', () => {
   for (const [file, ceiling] of Object.entries(CEILINGS)) {
     it(`${file} stays under ${ceiling} lines`, () => {
-      const lines = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8').split('\n').length;
-      expect(lines).toBeLessThanOrEqual(ceiling);
+      expect(lineCount(file)).toBeLessThanOrEqual(ceiling);
+    });
+
+    it(`${file}'s ceiling of ${ceiling} leaves at most ${MAX_ROOM_PERCENT}% unused room`, () => {
+      const lines = lineCount(file);
+      expect(hasTooMuchRoom(ceiling, lines), `${lines} lines: lower the ceiling to ${Math.round(lines * 1.03)}`).toBe(false);
     });
   }
+
+  it(`every file over ${PROMPT_LINES} lines has a ceiling`, () => {
+    const missing = readdirSync(new URL('./', import.meta.url))
+      .filter((f) => f.endsWith('.js') && !f.endsWith('.test.js') && !(f in CEILINGS))
+      .filter((f) => lineCount(f) > PROMPT_LINES);
+    expect(missing).toEqual([]);
+  });
+
+  it('measures room against the file\'s size', () => {
+    expect(hasTooMuchRoom(1050, 1000)).toBe(false);
+    expect(hasTooMuchRoom(1051, 1000)).toBe(true);
+  });
 });

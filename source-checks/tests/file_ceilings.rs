@@ -10,10 +10,23 @@
 //! prompt: everything before the file's first top-level `#[cfg(test)]`, and
 //! nothing for `tests.rs` / `*_tests.rs` files. Each ceiling is the size on the
 //! day it was set plus about 3%.
+//!
+//! Ceilings come down as well as up (#2172): one more than about 5% above its
+//! file's size fails, so a PR that moves code out lowers the number to the new
+//! size plus 3%, and the room it leaves is not spent later without a reason.
+//! Every file over the 1,000-line prompt has a ceiling, the vendored
+//! `dem-patch` (upstream's code, kept close to it) aside.
 
 mod source_tree;
 
-use source_tree::{non_test_lines, read, relative, workspace_root};
+use source_tree::{non_test_lines, read, relative, rust_files, workspace_root};
+
+/// The size prompt of `docs/coding_standards.md` section 1, in non-test lines.
+const PROMPT_LINES: usize = 1000;
+/// A ceiling may sit at most this many percent above its file's size.
+const MAX_ROOM_PERCENT: usize = 5;
+/// Folders whose files need no ceiling: vendored code kept close to upstream.
+const NO_CEILING_NEEDED: &[&str] = &["dem-patch/"];
 
 const CEILINGS: &[(&str, usize)] = &[
     // The Tauri managers: each wraps `native` for the UI; decisions belong in
@@ -44,17 +57,30 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
-    // progress event lives in `scan_events.rs` (#1737).
-    ("studio/src-tauri/src/scan_manager.rs", 1325),
+    // progress event lives in `scan_events.rs` (#1737). Lowered to 1161 by
+    // #2172, its size (1127) plus 3%.
+    ("studio/src-tauri/src/scan_manager.rs", 1161),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
     ("studio/src-tauri/src/settings_manager.rs", 860),
+    // Added by #2172 at its size (1209) plus 3%: decides whether the next
+    // capture fits on the drive (Continue / Hold / CannotFit).
+    ("studio/src-tauri/src/capture_room_manager.rs", 1245),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),
-    ("goldsrc-hooks/src/deathmsg.rs", 1750),
+    // Lowered from 1750 to 1667 by #2172, its size (1618) plus 3%.
+    ("goldsrc-hooks/src/deathmsg.rs", 1667),
+    // Added by #2172, each at its size plus 3%: the kill feed's own font, its
+    // even layout, Review's key handling, the batch runner and the sprays.
+    ("goldsrc-hooks/src/deathmsg/font.rs", 1970),
+    ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
+    ("goldsrc-hooks/src/review_keys.rs", 1096),
+    ("goldsrc-hooks/src/batch.rs", 1099),
+    ("goldsrc-hooks/src/spray_hltv.rs", 1054),
+    ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
     // Lowered from 1500 by #1400, which moved the Review tab's idle state
     // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
@@ -70,6 +96,14 @@ const CEILINGS: &[(&str, usize)] = &[
     ("goldsrc-hooks/src/demo_seek.rs", 1400),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
+    // Added by #2172, each at its size plus 3%. messages.rs is the text
+    // catalog for every `native` area, so it grows with the app.
+    ("native/src/messages.rs", 2314),
+    ("native/src/decals/decal_probe.rs", 1763),
+    ("native/src/obs/client.rs", 1271),
+    ("native/src/hlcr/renderer.rs", 1199),
+    ("native/src/maps/bsp.rs", 1139),
+    ("native/src/patch/types.rs", 1082),
 ];
 
 #[test]
@@ -96,6 +130,74 @@ fn hot_files_stay_under_their_ceiling() {
          another area out, or raise the number with a reason in the PR):\n{}",
         over.join("\n")
     );
+}
+
+#[test]
+fn no_ceiling_leaves_more_than_five_percent_unused_room() {
+    let root = workspace_root();
+    let loose: Vec<String> = CEILINGS
+        .iter()
+        .filter_map(|(rel, ceiling)| {
+            let path = root.join(rel);
+            let lines = non_test_lines(&path, &read(&path));
+            has_too_much_room(*ceiling, lines).then(|| {
+                format!(
+                    "{rel}: {lines} non-test lines, ceiling {ceiling}: lower it to {}",
+                    size_plus_three_percent(lines)
+                )
+            })
+        })
+        .collect();
+    assert!(
+        loose.is_empty(),
+        "a ceiling more than {MAX_ROOM_PERCENT}% above its file's size: code moved out, so the \
+         ceiling comes down to the new size plus 3% (#2172):\n{}",
+        loose.join("\n")
+    );
+}
+
+#[test]
+fn every_file_over_the_size_prompt_has_a_ceiling() {
+    let listed: Vec<&str> = CEILINGS.iter().map(|(rel, _)| *rel).collect();
+    let missing: Vec<String> = rust_files()
+        .into_iter()
+        .filter_map(|path| {
+            let rel = relative(&path);
+            let exempt = NO_CEILING_NEEDED.iter().any(|dir| rel.starts_with(dir));
+            let lines = non_test_lines(&path, &read(&path));
+            (lines > PROMPT_LINES && !exempt && !listed.contains(&rel.as_str())).then(|| {
+                format!(
+                    "{rel}: {lines} non-test lines; add it at {}",
+                    size_plus_three_percent(lines)
+                )
+            })
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "over {PROMPT_LINES} non-test lines with no ceiling in file_ceilings.rs (check it still has \
+         one job, docs/coding_standards.md section 1, then list it, #2172):\n{}",
+        missing.join("\n")
+    );
+}
+
+/// True when `ceiling` sits more than `MAX_ROOM_PERCENT` above `lines`.
+fn has_too_much_room(ceiling: usize, lines: usize) -> bool {
+    ceiling * 100 > lines * (100 + MAX_ROOM_PERCENT)
+}
+
+/// The ceiling the header's rule gives a file of `lines` lines, rounded.
+fn size_plus_three_percent(lines: usize) -> usize {
+    (lines * 103 + 50) / 100
+}
+
+#[test]
+fn room_is_measured_against_the_files_size() {
+    assert!(!has_too_much_room(1050, 1000));
+    assert!(has_too_much_room(1051, 1000));
+    assert!(!has_too_much_room(1000, 1000));
+    assert_eq!(size_plus_three_percent(1618), 1667);
+    assert_eq!(size_plus_three_percent(1000), 1030);
 }
 
 #[test]
