@@ -1018,6 +1018,157 @@ fn one_rename_in_a_three_a_side_is_still_one_match() {
 }
 
 #[test]
+fn name_keys_keep_letters_and_digits_only() {
+    assert_eq!(name_key("pb&j m00cat #dpk"), name_key("pb j m00cat #dpk"));
+    assert_eq!(name_key("Hildebrand?"), "hildebrand");
+    assert_eq!(name_key("clinicMANSION   тωὶﮐт~"), "clinicmansionтωὶﮐт");
+    assert_eq!(name_key("~ ! :D"), "d");
+    assert_eq!(name_key("[: :] ~~"), "");
+}
+
+#[test]
+fn players_with_symbol_only_names_do_not_agree_by_their_names() {
+    // Both halves' only name for each player is symbols: empty keys never
+    // match each other, so the names cannot join the halves.
+    let first: Vec<(String, String)> = ids("11").into_iter().map(|id| (id, "~~".into())).collect();
+    let second: Vec<(String, String)> =
+        ids("11").into_iter().map(|id| (id, "!!!".into())).collect();
+    let rows = grouped(vec![
+        (
+            "h1.dem",
+            DemoType::Pov,
+            with_user_ids(roster(ARMORY, Some(("S", 5)), &first), 2),
+        ),
+        (
+            "h2.dem",
+            DemoType::Pov,
+            with_user_ids(roster(ARMORY, Some(("S", 6)), &second), 20),
+        ),
+    ]);
+    assert_eq!(shown(&rows), [("h1.dem", None), ("h2.dem", None)]);
+}
+
+#[test]
+fn halves_of_one_match_whose_team_changed_its_tag_punctuation_are_one_match() {
+    // The owner's `k4-phillyday1-draft-map1-lennon-axis2.dem` (spawn 3) and
+    // `-allies.dem` (spawn 6), `Philly Lan Server 5`: every player
+    // reconnected (user ids 19-28 against 36-46, none the same; 0 below is a
+    // player with no user id at that start), one team's tag went from `pb&j `
+    // to `pb j `, so only half the names matched as written.
+    const LENNON: &str = "dod_lennon2";
+    type Names = &'static [&'static str];
+    /// A player: SteamID, the names in the first and in the second recording.
+    fn player(
+        id: &'static str,
+        first: Names,
+        second: Names,
+        uids: (i32, i32),
+    ) -> (&'static str, Names, Names, (i32, i32)) {
+        (id, first, second, uids)
+    }
+    let team = [
+        player(
+            "76561197960299694",
+            &["icyhot ~ vertex", "clinicMANSION   vertex"],
+            &["clinicMANSION   vertex"],
+            (26, 42),
+        ),
+        player("76561197960391597", &["pb&j ddro"], &["pb j ddro"], (0, 46)),
+        player(
+            "76561197961765158",
+            &["NoGo ! тωὶﮐт~", "clinicMANSION   тωὶﮐт~"],
+            &["clinicMANSION   тωὶﮐт~"],
+            (24, 38),
+        ),
+        player(
+            "76561197972576011",
+            &["dicE[: :]m00cat :D", "pb&j m00cat #dpk"],
+            &["pb j m00cat #dpk"],
+            (28, 43),
+        ),
+        player(
+            "76561197977739760",
+            &["SwAvE", "clinicMANSION   SwAvE"],
+            &["clinicMANSION   SwAvE"],
+            (25, 0),
+        ),
+        player(
+            "76561197980727224",
+            &["hildebrand?", "clinicMANSION   hildebrand?"],
+            &["clinicMANSION   hildebrand?"],
+            (19, 36),
+        ),
+        player(
+            "76561197989314451",
+            &["pb&j shred"],
+            &["pb j shred"],
+            (0, 39),
+        ),
+        player(
+            "76561198116134166",
+            &["u^ pb_", "pb&j pb_"],
+            &["pb j pb_"],
+            (23, 37),
+        ),
+        player(
+            "76561198169165944",
+            &["pb&j reppoh"],
+            &["pb j reppoh"],
+            (0, 45),
+        ),
+        player(
+            "76561198869413586",
+            &["big ALaska", "clinicMANSION   big ALaska"],
+            &["clinicMANSION   big ALaska"],
+            (21, 41),
+        ),
+        player(
+            "76561199883394153",
+            &["s i k", "clinicMANSION   s i k"],
+            &["clinicMANSION   s i k"],
+            (22, 40),
+        ),
+        player(
+            "76561199884258826",
+            &["pb&j monday"],
+            &["pb j monday"],
+            (0, 44),
+        ),
+    ];
+    let build = |spawn: i32, second: bool| {
+        let mut r = roster(LENNON, Some(("Philly Lan Server 5", spawn)), &[]);
+        let mut user_ids = BTreeMap::new();
+        for (id, first_names, second_names, (a, b)) in &team {
+            let (names, uid) = if second {
+                (second_names, *b)
+            } else {
+                (first_names, *a)
+            };
+            r.players.push(RosterPlayer {
+                steam_id: Some(id.to_string()),
+                names: names.iter().map(|n| n.to_string()).collect(),
+                recorder: false,
+            });
+            if uid != 0 {
+                user_ids.insert(id.to_string(), uid);
+            }
+        }
+        if let Some(server) = r.server.as_mut() {
+            server.user_ids = user_ids;
+        }
+        r
+    };
+    let rows = grouped(vec![
+        ("axis2.dem", DemoType::Pov, build(3, false)),
+        ("allies.dem", DemoType::Pov, build(6, true)),
+    ]);
+    assert_eq!(
+        shown(&rows),
+        [("axis2.dem", Some(1)), ("allies.dem", Some(1))]
+    );
+}
+
+#[test]
 fn a_two_player_recording_does_not_join_two_matches() {
     // Two occasions at one count on a restarted server, kept apart, and a
     // short recording holding two players who kept their names: it relates

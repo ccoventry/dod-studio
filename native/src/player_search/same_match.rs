@@ -22,7 +22,9 @@
 //!   [`OTHER_RUN`] and [`SAME_RUN`]: most of the players reconnected between
 //!   the two recordings' starts), the same server name and at least
 //!   [`SAME_NAMES_WITHOUT_KILLS`] of the shared players with a name in
-//!   common instead.
+//!   common instead. Names are compared by their letters and digits only,
+//!   lower-cased ([`name_key`]): a team that changes its tag's punctuation
+//!   between halves (`pb&j m00cat`, `pb j m00cat`) keeps its names.
 //! - **Other half of the same match:** as above, but the spawn counts 1 to
 //!   [`MAX_HALF_GAP`] apart (the map is loaded again between halves). Players
 //!   often reconnect between halves, so user ids that differ do not keep two
@@ -79,7 +81,9 @@
 //! recordings after copies and trims (1,300 POV, 339 HLTV from 51 proxies;
 //! KTP seasons 5-10, the WSOD25 and WSOD26 LANs, drafts and community
 //! sets). Grouped all at once, the library holds 343 matches of 2 or more
-//! recordings (1,484 recordings). 22 of them hold a server renamed
+//! recordings (1,485 recordings; the name rule joined one WSOD25 draft half,
+//! whose team's tag lost an `&`, to its other half, the only change in any
+//! match list). 22 of them hold a server renamed
 //! mid-match (`KTP DOD Match In Progress`, `TPG DOD Match In Progress` and
 //! others, mostly a recorder's own two halves) and are one match only by
 //! the user ids; a 19-second recording from before a server restart is
@@ -92,14 +96,14 @@
 //! other recordings can come apart in a shorter list. The survey's
 //! `--per-player` run groups each player's own rows (166 players in 10 or
 //! more recordings): with every recording they are in listed, none of the
-//! 68,399 pairs the whole library holds together comes apart; with the
-//! default ticks (their own POV demos and the HLTV demos), none of the 3,269
+//! 68,423 pairs the whole library holds together comes apart; with the
+//! default ticks (their own POV demos and the HLTV demos), none of the 3,271
 //! does either: one HLTV demo of a draft half, whose server name differs
 //! outright (`CORY'S BBJ - NY - HLTV` against `Cory's BBJ - New York -
 //! nineteeneleven.org`), is held to its POVs by 4 of 12 user ids agreeing
 //! ([`MANY_USER_IDS_AGREEING`]), a rule that changes no other match in the
 //! library (the match lists with and without it are identical). The POST and
-//! stock installs' 683 recordings give the same: 0 of 29,077 and 0 of 865.
+//! stock installs' 683 recordings give the same: 0 of 29,101 and 0 of 867.
 //!
 //! A demo without a server (its start has no recording key), or with fewer
 //! than [`MIN_IDS`] SteamIDs, is never put with another.
@@ -194,7 +198,13 @@ impl<'a> Facts<'a> {
             .iter()
             .filter_map(|p| {
                 let id = p.steam_id.as_deref()?;
-                Some((id, p.names.iter().map(|n| n.to_lowercase()).collect()))
+                let names = p
+                    .names
+                    .iter()
+                    .map(|n| name_key(n))
+                    .filter(|n| !n.is_empty())
+                    .collect();
+                Some((id, names))
             })
             .collect();
         (ids.len() >= MIN_IDS).then(|| Self {
@@ -287,6 +297,17 @@ enum Relation {
     SameHalf,
     /// The other half, this many map loads apart.
     OtherHalf(u32),
+}
+
+/// A player's name as the test compares it: its letters and digits,
+/// lower-cased, without punctuation, symbols or spaces. A team renames its tag
+/// between halves (`pb&j m00cat` and `pb j m00cat`), and a name of symbols
+/// only has no key (empty), which never agrees with another.
+fn name_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// A server name's [`SERVER_PART_SEPARATOR`] parts, lower-cased, each as its

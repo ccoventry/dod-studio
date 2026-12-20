@@ -455,7 +455,13 @@ test('rows of one match are labelled with one number and one band, with a legend
   expect(await bandOf(0)).toContain(infoLight);
   expect(await bandOf(2)).toContain('inset');
   expect(await bandOf(2)).not.toContain(infoLight);
+  await expect(rows.nth(0).locator('td').first()).toHaveAttribute('title', /Light blue and grey only alternate/);
+  await expect(rows.nth(4).locator('td').first()).not.toHaveAttribute('title', /.+/);
   await expect(legend).toBeVisible();
+  await expect(legend).toContainText('light blue and grey take turns so two matches side by side are easy to tell apart. The colour means nothing else.');
+  // The legend sits above the table, in view before the rows.
+  const above = await page.evaluate(() => document.querySelector('#find-by-player-match-legend').compareDocumentPosition(document.querySelector('#find-by-player-table')) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(above).toBeTruthy();
   await expect(legend).toContainText('A rematch gets its own number unless it was played straight after on the same server.');
   await expect(page.locator('#find-by-player-status')).toContainText('2 matches with more than one recording listed together');
 });

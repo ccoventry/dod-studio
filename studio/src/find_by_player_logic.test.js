@@ -298,7 +298,8 @@ describe('rows of one match (#2119)', () => {
     expect(cells[0].band).toBe(cells[1].band);
     expect(cells[3].band).not.toBe(cells[1].band);
     expect(cells[5].band).not.toBe(cells[3].band);
-    expect(cells[2]).toEqual({ text: '', title: '', band: '' });
+    expect(cells[2]).toEqual({ text: '', title: '', band: '', bandTitle: '' });
+    expect(cells[0].bandTitle).toContain('Light blue and grey only alternate');
     expect(cells[0].title).toContain('same map, server and players');
     // A quick test before any scan; the queue's grouping is the full one.
     expect(cells[0].title).toContain("the queue's Group by: Match, after a scan, is the full one");
@@ -306,7 +307,8 @@ describe('rows of one match (#2119)', () => {
 
   it('says in the legend what a band means and the one rematch it cannot tell', () => {
     const legend = STRINGS.FIND_BY_PLAYER.MATCH_LEGEND;
-    expect(legend).toContain('Rows with the same Match number sit together, with a band on their left');
+    expect(legend).toContain('Rows with the same Match number are recordings of one match');
+    expect(legend).toContain('light blue and grey take turns so two matches side by side are easy to tell apart. The colour means nothing else.');
     expect(legend).toContain('A rematch gets its own number unless it was played straight after on the same server.');
   });
 

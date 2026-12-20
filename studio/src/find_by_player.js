@@ -116,6 +116,8 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
       const tick = document.createElement('td');
       box.setAttribute('aria-label', s.tickRowLabel(fileNameOf(row.path)));
       tick.append(box);
+      // The band is drawn on this first cell.
+      if (sameMatch.bandTitle) tick.title = sameMatch.bandTitle;
       const copies = row.copies || [];
       const others = row.otherLengths || [];
       const lengthText = (secs) => (secs == null ? s.LENGTH_UNKNOWN : clockLong(secs));

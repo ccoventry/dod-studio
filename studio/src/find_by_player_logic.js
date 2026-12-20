@@ -174,15 +174,15 @@ export function sameMatchCount(rows) {
   return new Set((rows || []).map((r) => r.sameMatch).filter(Boolean)).size;
 }
 
-/** A row's Same match cell (#2119), as `{ text, title, band }`: the match's
- *  number, and the band class its rows share, the two tints taken in turn so
- *  neighbouring matches read apart. Empty for a row no other row shares a
- *  match with. */
+/** A row's Same match cell (#2119), as `{ text, title, band, bandTitle }`: the
+ *  match's number, the band class its rows share (the two tints taken in turn
+ *  so neighbouring matches read apart) and the tooltip on the band. Empty for
+ *  a row no other row shares a match with. */
 export function sameMatchCell(row) {
   const n = row?.sameMatch;
-  if (!n) return { text: '', title: '', band: '' };
+  if (!n) return { text: '', title: '', band: '', bandTitle: '' };
   const s = STRINGS.FIND_BY_PLAYER;
-  return { text: s.matchLabel(n), title: s.MATCH_TITLE, band: n % 2 === 1 ? 'find-by-player-match-odd' : 'find-by-player-match-even' };
+  return { text: s.matchLabel(n), title: s.MATCH_TITLE, band: n % 2 === 1 ? 'find-by-player-match-odd' : 'find-by-player-match-even', bandTitle: s.MATCH_BAND_TITLE };
 }
 
 /** What a row's Type cell says: `POV` when the player recorded the demo,
