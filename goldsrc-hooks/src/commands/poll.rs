@@ -551,9 +551,7 @@ fn log_level_changes() {
     if name.is_empty() {
         return;
     }
-    let hash = name.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
+    let hash = analysis::fnv1a::fnv1a32(&[name]);
     if LAST.swap(hash, Ordering::Relaxed) != hash {
         unsafe { crate::debug::report(&format!("level: {}", String::from_utf8_lossy(name))) };
     }

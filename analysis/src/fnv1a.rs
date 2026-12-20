@@ -1,10 +1,14 @@
-//! FNV-1a, the workspace's one copy. 64-bit: demo keys
+//! FNV-1a, shared by the workspace. 64-bit: demo keys
 //! (`hl_demo_auditor`), analyzer cache entry names, the demo bar `.res`
-//! marker, the open-files pipe name, take records and capture settings all
-//! hash with it. 32-bit ([`fnv1a32`]): the HD texture keys, which must match
-//! the texture pipeline's Python byte for byte, and the hook's map-change
-//! and saved-layout stamps (#2174). Lives here because every crate that
-//! needs it already depends on `analysis`. The values are stored on disk
+//! marker, the open-files pipe name, take records, capture settings and the
+//! hook's kill-feed line and atlas file keys all hash with it. 32-bit
+//! ([`fnv1a32`]): the HD texture keys, which must match the texture
+//! pipeline's Python byte for byte, and the hook's map-change, level,
+//! player-name and saved-layout stamps (#2174). Lives here because every
+//! crate that needs it already depends on `analysis`. Three copies stay
+//! apart: the hook's `hud_sprite_edges::atlas_key` (it lowercases as it
+//! hashes), Studio's `messages::render::custom_args_hash`, and the
+//! `dem-patch` probes (`dem-patch` sits under `analysis`). The values are stored on disk
 //! (cache file names, project files' demo keys, HD texture file names), so
 //! the algorithms must never change.
 
