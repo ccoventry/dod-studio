@@ -234,3 +234,48 @@ fn a_protocol_47_demo_with_no_server_info_is_patched_and_left_at_47() {
         Some(NETWORK_PROTOCOL_47)
     );
 }
+
+/// A directory count that is garbage (a damaged demo the batch lets through)
+/// is read only up to the file's end, not entry by entry for two billion
+/// failing reads (#2148): the patch finishes at once and keeps the frames.
+#[test]
+fn a_garbage_directory_count_does_not_spin_the_patch() {
+    let scratch = Scratch::new("patch_directory_garbage_count");
+    let input = scratch.path().join("in.dem");
+    let output = scratch.path().join("out.dem");
+    let mut original = two_segment_demo();
+    let directory = i32::from_le_bytes(
+        original[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    original[directory..directory + 4].copy_from_slice(&i32::MAX.to_le_bytes());
+    std::fs::write(&input, &original).unwrap();
+
+    let job = PatchJob {
+        source_demo: input.to_string_lossy().to_string(),
+        output_demo: output.clone(),
+        streaks: Vec::new(),
+        target_player: None,
+        init_commands: vec!["sys_autodir".to_string()],
+        scheduled_commands: Vec::new(),
+        director_events: Vec::new(),
+        block_routes: Vec::new(),
+        blocks: Vec::new(),
+    };
+    let config = PatcherConfig {
+        decal_flush: false,
+        ..PatcherConfig::default()
+    };
+    let started = std::time::Instant::now();
+    StreamPatcher::new(&input, &output)
+        .patch(&job, &config, &Arc::new(AtomicBool::new(false)))
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    let patched = std::fs::read(&output).unwrap();
+    assert!(patched.len() >= original.len(), "the frames were kept");
+}

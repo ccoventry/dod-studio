@@ -28,6 +28,11 @@ pub const FRAME_HEADER_SIZE: usize = 9;
 pub const NETMSG_INFO_SIZE: usize = 464;
 pub const NETWORK_HEADER_ALIGNMENT: usize = 468;
 pub const DIR_ENTRY_SIZE: usize = 92;
+/// The most directory entries the patcher reads: a real demo has two or three,
+/// so a count past this is garbage, and reading it entry by entry would spin
+/// the batch's preparation for minutes (#2148). `demo_split`'s quick walk
+/// refuses the same.
+pub const MAX_DIR_ENTRIES: i32 = 1024;
 pub const SCANNER_SECTION_BOUNDARY: u8 = 5;
 
 // Frame Type Payload Sizes

@@ -269,14 +269,17 @@ impl StreamPatcher {
             reader.seek(SeekFrom::Start(original_offset as u64))?;
             let mut dir_count_buf = [0u8; 4];
             if reader.read_exact(&mut dir_count_buf).is_ok() {
-                let dir_count = i32::from_le_bytes(dir_count_buf);
+                let dir_count =
+                    i32::from_le_bytes(dir_count_buf).clamp(0, crate::patch::MAX_DIR_ENTRIES);
                 for _ in 0..dir_count {
                     let mut entry = [0u8; crate::patch::DIR_ENTRY_SIZE];
-                    if reader.read_exact(&mut entry).is_ok() {
-                        let offset = le_i32(&entry, 84)?;
-                        let file_length = le_i32(&entry, 88)?;
-                        dir_entries.push((offset, file_length));
+                    // The file ends before the count does: the rest is gone.
+                    if reader.read_exact(&mut entry).is_err() {
+                        break;
                     }
+                    let offset = le_i32(&entry, 84)?;
+                    let file_length = le_i32(&entry, 88)?;
+                    dir_entries.push((offset, file_length));
                 }
             }
             reader.seek(SeekFrom::Start(crate::patch::DEMO_HEADER_SIZE as u64))?;
@@ -571,33 +574,36 @@ impl StreamPatcher {
         let mut dir_count_buf = [0u8; 4];
         if reader.read_exact(&mut dir_count_buf).is_ok() {
             writer.write_all(&dir_count_buf)?;
-            let dir_count = i32::from_le_bytes(dir_count_buf);
+            let dir_count =
+                i32::from_le_bytes(dir_count_buf).clamp(0, crate::patch::MAX_DIR_ENTRIES);
 
             let mut accumulated_shift = 0i32;
 
             for i in 0..dir_count {
                 let mut entry = [0u8; 92];
-                if reader.read_exact(&mut entry).is_ok() {
-                    let idx = i as usize;
-                    let inj_bytes = *injected_per_entry.get(idx).unwrap_or(&0);
-                    let inj_frames = *frames_per_entry.get(idx).unwrap_or(&0);
-
-                    let mut frame_count = le_i32(&entry, 80)?;
-                    frame_count += inj_frames;
-                    entry[80..84].copy_from_slice(&frame_count.to_le_bytes());
-
-                    let mut offset = le_i32(&entry, 84)?;
-                    offset += accumulated_shift;
-                    entry[84..88].copy_from_slice(&offset.to_le_bytes());
-
-                    let mut file_length = le_i32(&entry, 88)?;
-                    file_length += inj_bytes;
-                    entry[88..92].copy_from_slice(&file_length.to_le_bytes());
-
-                    accumulated_shift += inj_bytes;
-
-                    writer.write_all(&entry)?;
+                // Past the file's end: the copy below takes whatever is left.
+                if reader.read_exact(&mut entry).is_err() {
+                    break;
                 }
+                let idx = i as usize;
+                let inj_bytes = *injected_per_entry.get(idx).unwrap_or(&0);
+                let inj_frames = *frames_per_entry.get(idx).unwrap_or(&0);
+
+                let mut frame_count = le_i32(&entry, 80)?;
+                frame_count += inj_frames;
+                entry[80..84].copy_from_slice(&frame_count.to_le_bytes());
+
+                let mut offset = le_i32(&entry, 84)?;
+                offset += accumulated_shift;
+                entry[84..88].copy_from_slice(&offset.to_le_bytes());
+
+                let mut file_length = le_i32(&entry, 88)?;
+                file_length += inj_bytes;
+                entry[88..92].copy_from_slice(&file_length.to_le_bytes());
+
+                accumulated_shift += inj_bytes;
+
+                writer.write_all(&entry)?;
             }
         }
         let _ = std::io::copy(&mut reader, &mut writer); // Catch any trailing garbage
