@@ -105,6 +105,23 @@ fn a_state_file_that_isnt_one_is_an_error_not_a_silent_reset() {
     ));
 }
 
+#[test]
+fn only_a_file_that_isnt_a_state_file_starts_afresh() {
+    let dir = Scratch::new("crash_notices_afresh");
+    let path = dir.path().join(STATE_FILE_NAME);
+    std::fs::write(&path, "{\"prompt\": \"of").unwrap();
+    let (state, error) = load_or_start_afresh(&path).unwrap();
+    assert_eq!(state, CrashNoticeState::default());
+    assert!(matches!(error, Some(CrashNoticeError::Parse { .. })));
+    // A path that can't be read as a file, as a locked one can't.
+    let unreadable = dir.path().join("held");
+    std::fs::create_dir(&unreadable).unwrap();
+    assert!(matches!(
+        load_or_start_afresh(&unreadable),
+        Err(CrashNoticeError::Read { .. })
+    ));
+}
+
 const H: &str = "[02:11:43.132] [demo     4.912] [dodstudio_goldsrc_hooks] ";
 
 fn hook_log(after: &[&str]) -> String {
@@ -140,6 +157,30 @@ fn a_bracket_in_a_demo_name_doesnt_cut_the_crash_line_short() {
     assert_eq!(
         detail.as_deref(),
         Some("access violation at client.dll+0x225cc -- reading [x] 0x1")
+    );
+}
+
+#[test]
+fn a_dump_of_the_blocks_fault_gets_the_blocks_first_line() {
+    let log = hook_log(&[]).replace(
+        "(31.4 MB)",
+        "(31.4 MB); fault (0xc0000005) at client.dll+0x225cc (0x1)",
+    );
+    assert_eq!(
+        crash_detail(&log, "crash_20261220_021143_42.dmp").as_deref(),
+        Some("access violation (0xc0000005) at client.dll+0x225cc (0x1)")
+    );
+}
+
+#[test]
+fn a_dump_of_another_fault_than_the_block_above_names_its_own() {
+    let log = hook_log(&[]).replace(
+        "(31.4 MB)",
+        "(31.4 MB); fault (0xe06d7363) at KERNELBASE.dll+0x12a (0x2)",
+    );
+    assert_eq!(
+        crash_detail(&log, "crash_20261220_021143_42.dmp").as_deref(),
+        Some("exception 0xe06d7363 at KERNELBASE.dll+0x12a (0x2)")
     );
 }
 

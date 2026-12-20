@@ -5,6 +5,7 @@ use std::fmt::Display;
 
 use native::messages::problem_report::megabytes;
 use native::problem_report::BundleSummary;
+use native::problem_report::crash_notices::CrashPrompt;
 
 /// The line logged when a save starts: how many files, how much to read,
 /// and where it goes.
@@ -48,11 +49,10 @@ pub fn crash_notice_dismissed(id: &str) -> String {
 }
 
 /// The line logged when the user turns the crash prompt on or off.
-pub fn crash_prompt_set(asks: bool) -> String {
-    let choice = if asks {
-        "ask me to report it"
-    } else {
-        "don't ask"
+pub fn crash_prompt_set(prompt: CrashPrompt) -> String {
+    let choice = match prompt {
+        CrashPrompt::Ask => "ask me to report it",
+        CrashPrompt::Off => "don't ask",
     };
     format!("[report] After a crash: {choice}")
 }
@@ -61,6 +61,12 @@ pub fn crash_prompt_set(asks: bool) -> String {
 /// goes on as on its first look.
 pub fn crash_notices_unreadable(err: impl Display) -> String {
     format!("[report] {err}; starting the crash notices afresh")
+}
+
+/// The line logged when the crash notices' file is there but could not be
+/// read; nothing is saved over it.
+pub fn crash_notices_not_read(err: impl Display) -> String {
+    format!("[report] {err}; left as it is, the crash prompt will look again later")
 }
 
 /// The line logged when the crash notices could not be saved.

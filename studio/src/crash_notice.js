@@ -2,8 +2,9 @@
 // when it comes back to the front (the game may have just closed), it looks
 // for crashes since its last look (crash_notice_cmd.rs). With some waiting
 // and the prompt on, a toast names the newest: Review opens Help > Report a
-// problem filled in for it, Not now leaves it until Studio next starts, and
-// Don't ask again turns the prompt off. The report dialog's "After a crash" choice
+// problem filled in for it, Not now (or closing the toast) leaves the crashes
+// it asked about until Studio next starts, and Don't ask again turns the
+// prompt off. The report dialog's "After a crash" choice
 // turns it on or off too. Nothing is sent: Review only opens the dialog.
 
 import { STRINGS } from './strings.js';
@@ -25,8 +26,9 @@ const PROMPT_INPUTS = 'input[name="report-crash-prompt"]';
  * toast's element), `log(line)`, `now()` (a Date), `promptInputs()` (the
  * dialog's "After a crash" radios).
  *
- * A crash set aside with Not now, or reviewed, is not asked about again
- * until Studio starts again (the backend forgets a reviewed one for good).
+ * The crashes a toast asked about, once it is answered or closed, are not
+ * asked about again until Studio starts again (the backend forgets a
+ * reviewed one for good). Choices are saved in the order they were made.
  * A look that was running when the user chose in the toast or the dialog
  * is not applied: it read the choice from before.
  */
@@ -34,8 +36,10 @@ export function createCrashNotice(deps) {
   const R = STRINGS.REPORT;
   let lastLookMs = -Infinity;
   let shown = null; // the toast on screen, until it is answered or closed
+  let shownIds = []; // the crashes that toast asked about
   let prompt = 'ask';
   let choices = 0; // bumped by each choice, so an older look is dropped
+  let saving = Promise.resolve(); // choices are saved one after another, in order
   const setAside = new Set(); // ids not to ask about again this session
 
   function drawPrompt(value) {
@@ -45,14 +49,19 @@ export function createCrashNotice(deps) {
 
   function ask(pending) {
     if (shown?.isConnected) return;
+    // The toast went away, answered or closed with its x: what it asked
+    // about waits until Studio next starts, like Not now.
+    for (const id of shownIds) setAside.add(id);
+    shownIds = [];
     const waiting = (pending || []).filter((n) => !setAside.has(n.id));
     const notice = newestCrash(waiting);
     if (!notice) return;
+    shownIds = waiting.map((n) => n.id);
     shown = deps.toast(crashToastText(waiting, deps.now()), 'warning', 0, {
       sticky: true,
       actions: [
         { label: R.CRASH_REVIEW, onClick: () => review(notice) },
-        { label: R.CRASH_NOT_NOW, onClick: () => { setAside.add(notice.id); deps.log(R.crashNotNowLog(notice.id)); } },
+        { label: R.CRASH_NOT_NOW, onClick: () => { deps.log(R.crashNotNowLog(notice.id)); } },
         { label: R.CRASH_NEVER, onClick: () => { choose('off'); } },
       ],
     });
@@ -69,10 +78,11 @@ export function createCrashNotice(deps) {
     choices += 1;
     const before = prompt;
     drawPrompt(value);
-    return deps.setPrompt(value).catch((err) => {
+    saving = saving.then(() => deps.setPrompt(value)).catch((err) => {
       drawPrompt(before);
       deps.toast(R.crashPromptFailed(err), 'error', 8000);
     });
+    return saving;
   }
 
   /** Looks for crashes (at most every LOOK_EVERY_MS unless `force`) and asks

@@ -41,6 +41,9 @@ const HOOK_LOG_TAG: &str = "[dodstudio_goldsrc_hooks] ";
 const CRASH_MARK: &str = "CRASH: ";
 const CRASH_CONTINUED: &str = "CRASH:   ";
 const CRASH_DUMP_MARK: &str = "CRASH:   dump ";
+/// What comes before the fault at the end of a `CRASH:   dump` line
+/// (`goldsrc-hooks`' `crash_dump::with_fault`).
+const DUMP_FAULT_MARK: &str = "; fault ";
 
 /// Whether to ask about crashes at all: the user's choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -156,6 +159,22 @@ pub fn load_state(path: &Path) -> Result<CrashNoticeState, CrashNoticeError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// The saved state for a command about to change and save it. A file this
+/// version can't make sense of (`Parse`) starts afresh, and the error comes
+/// back beside the fresh state to be logged. A file that couldn't be read at
+/// all stays an error: it may be whole and only held for a moment by another
+/// program (a virus scan, a cloud sync), and starting afresh would save over
+/// the user's choice and the crashes waiting.
+pub fn load_or_start_afresh(
+    path: &Path,
+) -> Result<(CrashNoticeState, Option<CrashNoticeError>), CrashNoticeError> {
+    match load_state(path) {
+        Ok(state) => Ok((state, None)),
+        Err(e @ CrashNoticeError::Parse { .. }) => Ok((CrashNoticeState::default(), Some(e))),
+        Err(e) => Err(e),
+    }
 }
 
 /// Writes `state` to `path`, creating its folder: to a `.part` file first,
@@ -340,19 +359,50 @@ fn hook_message(line: &str) -> Option<&str> {
     line.split_once(HOOK_LOG_TAG).map(|(_, message)| message)
 }
 
-/// The first line of the crash block whose `CRASH:   dump` line names
-/// `dump_name` in `hook_log`, after `CRASH: `, or `None` when no line names
-/// it.
+/// What the crash whose `CRASH:   dump` line names `dump_name` in
+/// `hook_log` was, or `None` when no line names it.
+///
+/// The dump line ends with `; fault (<code>) at <place>`. The `CRASH:` block
+/// above it describes the same fault only when its first line has that code
+/// and place: the hook logs a block only for some codes and only for its
+/// first few faults, so the nearest block may be an earlier fault's. Then
+/// that first line, after `CRASH: `, is the answer; otherwise the dump
+/// line's own fault, as `exception <code> at <place>`. A dump line without
+/// the fault (an older hook) takes the nearest block.
 fn crash_detail(hook_log: &str, dump_name: &str) -> Option<String> {
     let lines: Vec<&str> = hook_log.lines().collect();
-    let dump_at = lines.iter().position(|line| {
-        hook_message(line).is_some_and(|m| m.starts_with(CRASH_DUMP_MARK) && m.contains(dump_name))
+    let (dump_at, dump_line) = lines.iter().enumerate().find_map(|(at, line)| {
+        let message = hook_message(line)?;
+        (message.starts_with(CRASH_DUMP_MARK) && message.contains(dump_name))
+            .then_some((at, message))
     })?;
-    lines[..dump_at].iter().rev().find_map(|line| {
+    let fault = dump_line
+        .rsplit_once(DUMP_FAULT_MARK)
+        .map(|(_, fault)| fault.trim());
+    let block = lines[..dump_at].iter().rev().find_map(|line| {
         let message = hook_message(line)?;
         (message.starts_with(CRASH_MARK) && !message.starts_with(CRASH_CONTINUED))
             .then(|| message[CRASH_MARK.len()..].to_owned())
-    })
+    });
+    match fault {
+        None => block,
+        Some(fault) => match block {
+            Some(block) if block.contains(fault) => Some(block),
+            _ => Some(fault_text(fault)),
+        },
+    }
+}
+
+/// `(0xe06d7363) at x.dll+0x1 (0x2)` as `exception 0xe06d7363 at x.dll+0x1
+/// (0x2)`, for a dump with no block of its own.
+fn fault_text(fault: &str) -> String {
+    match fault
+        .strip_prefix('(')
+        .and_then(|rest| rest.split_once(") at "))
+    {
+        Some((code, place)) => format!("exception {code} at {place}"),
+        None => format!("exception {fault}"),
+    }
 }
 
 /// Studio's `PANIC:` lines in one day's activity log (`date`), as notices.

@@ -75,6 +75,37 @@ describe('the crash prompt', () => {
     advance(LOOK_EVERY_MS);
     await notice.look();
     expect(deps.toast).toHaveBeenCalledTimes(2);
+    expect(deps.toast.mock.calls[1][0]).not.toContain(R.crashMore(1));
+  });
+
+  it('Not now, or closing the toast, waits for the next start for every crash it asked about', async () => {
+    const OLDER = { ...CRASH, id: 'crash_0.dmp', at_unix_secs: CRASH.at_unix_secs - 60 };
+    for (const close of ['not now', 'x']) {
+      const { notice, deps, advance } = setUp({ prompt: 'ask', pending: [OLDER, CRASH] });
+      await notice.look({ force: true });
+      if (close === 'not now') actionsOf(deps)[1].onClick();
+      deps.toast.mock.results[0].value.isConnected = false;
+      advance(LOOK_EVERY_MS);
+      await notice.look();
+      expect(deps.toast).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('two quick choices are saved one after the other, in order', async () => {
+    const { notice, deps } = setUp({ prompt: 'ask', pending: [] });
+    let finishFirst;
+    const saved = [];
+    deps.setPrompt
+      .mockImplementationOnce((v) => new Promise((resolve) => { finishFirst = () => { saved.push(v); resolve(); }; }))
+      .mockImplementationOnce((v) => { saved.push(v); return Promise.resolve(); });
+    const first = notice.choose('off');
+    const second = notice.choose('ask');
+    await Promise.resolve();
+    expect(deps.setPrompt).toHaveBeenCalledTimes(1);
+    finishFirst();
+    await first;
+    await second;
+    expect(saved).toEqual(['off', 'ask']);
   });
 
   it('a look that was running when the user chose is dropped', async () => {
@@ -102,6 +133,7 @@ describe('the crash prompt', () => {
     const { notice, deps, inputs } = setUp({ prompt: 'ask', pending: [CRASH] });
     await notice.look({ force: true });
     actionsOf(deps)[2].onClick();
+    await Promise.resolve(); // saves wait their turn behind earlier ones
     expect(deps.setPrompt).toHaveBeenCalledWith('off');
     expect(inputs[1].checked).toBe(true);
   });
@@ -129,6 +161,7 @@ describe('the crash prompt', () => {
     const { deps, inputs } = setUp({ prompt: 'ask', pending: [] });
     inputs[1].checked = true;
     inputs[1].dispatchEvent(new Event('change'));
+    await Promise.resolve();
     expect(deps.setPrompt).toHaveBeenCalledWith('off');
   });
 });

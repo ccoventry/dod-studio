@@ -26,12 +26,21 @@ pub struct CrashNotices {
     pending: Vec<CrashNotice>,
 }
 
-/// The saved state; an unreadable file is logged and read as a first look.
-fn load(path: &Path) -> CrashNoticeState {
-    notices::load_state(path).unwrap_or_else(|e| {
-        native::log_markdown(&msg::crash_notices_unreadable(&e));
-        CrashNoticeState::default()
-    })
+/// The saved state. A file that isn't one is logged and starts afresh; one
+/// that couldn't be read is logged and the command stops, saving nothing.
+fn load(path: &Path) -> Result<CrashNoticeState, String> {
+    match notices::load_or_start_afresh(path) {
+        Ok((state, error)) => {
+            if let Some(e) = error {
+                native::log_markdown(&msg::crash_notices_unreadable(&e));
+            }
+            Ok(state)
+        }
+        Err(e) => {
+            native::log_markdown(&msg::crash_notices_not_read(&e));
+            Err(e.to_string())
+        }
+    }
 }
 
 /// Saves `state`, logging a failure, which goes back to the page as text.
@@ -49,7 +58,7 @@ fn save(path: &Path, state: &CrashNoticeState) -> Result<(), String> {
 pub fn crash_notices() -> Result<CrashNotices, String> {
     let _held = lock_or_recover(&STATE_LOCK);
     let path = notices::state_path();
-    let mut state = load(&path);
+    let mut state = load(&path)?;
     let new = notices::look_now(&mut state, &crate::report_cmd::sources());
     save(&path, &state)?;
     if new > 0 {
@@ -66,7 +75,7 @@ pub fn crash_notices() -> Result<CrashNotices, String> {
 pub fn dismiss_crash_notice(id: String) -> Result<(), String> {
     let _held = lock_or_recover(&STATE_LOCK);
     let path = notices::state_path();
-    let mut state = load(&path);
+    let mut state = load(&path)?;
     if notices::dismiss(&mut state, &id) {
         save(&path, &state)?;
         native::log_markdown(&msg::crash_notice_dismissed(&id));
@@ -79,9 +88,9 @@ pub fn dismiss_crash_notice(id: String) -> Result<(), String> {
 pub fn set_crash_prompt(prompt: CrashPrompt) -> Result<(), String> {
     let _held = lock_or_recover(&STATE_LOCK);
     let path = notices::state_path();
-    let mut state = load(&path);
+    let mut state = load(&path)?;
     notices::set_prompt(&mut state, prompt);
     save(&path, &state)?;
-    native::log_markdown(&msg::crash_prompt_set(prompt == CrashPrompt::Ask));
+    native::log_markdown(&msg::crash_prompt_set(prompt));
     Ok(())
 }
