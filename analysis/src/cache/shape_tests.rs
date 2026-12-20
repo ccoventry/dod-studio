@@ -12,6 +12,10 @@
 //! holds (`.state.rounds[].Completed.end_time`), a list's items share
 //! `[]`, and a map keyed by data (a weapon, a player) shows `{}` for its
 //! keys. Only leaves are listed; the fields that hold them are implied.
+//!
+//! It catches a change to a field's path only. A change to what a cached
+//! field holds (#1091, #1541, #1555, #1591: a kill moved between streaks, a
+//! time worked out another way) needs the bump too, and no test catches it.
 
 use std::collections::BTreeSet;
 
