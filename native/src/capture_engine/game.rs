@@ -108,10 +108,18 @@ pub(super) fn wait_for_hl_exe_to_exit(procs: &mut dyn Processes, game: &BatchGam
     let Some(own) = game.seen() else {
         return;
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    const WAIT_SECS: u64 = 3;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(WAIT_SECS);
     loop {
         procs.refresh();
-        if !procs.games().contains(&own) || std::time::Instant::now() >= deadline {
+        if !procs.games().contains(&own) {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            // Left running past the batch's end: say so (#2148).
+            log_markdown(&crate::messages::game_still_running_after_kill(
+                own.pid, WAIT_SECS,
+            ));
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
