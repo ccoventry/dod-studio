@@ -879,10 +879,6 @@ fn failed_to(action: &str, err: impl Display) -> String {
     format!("Failed to {action}: {cause}")
 }
 
-pub fn failed_to_forget_crash_map(err: impl Display) -> String {
-    failed_to("forget the crashed map", err)
-}
-
 pub fn failed_to_set_blender_exe(err: impl Display) -> String {
     failed_to("use that Blender", err)
 }
@@ -916,14 +912,6 @@ pub fn menu_size_logged(on: bool, game_dir: impl Display, outcome: &Result<(), S
     match outcome {
         Ok(()) => format!("[menu size] turned {what} for {game_dir}"),
         Err(e) => format!("[menu size] turning {what} failed for {game_dir}: {e}"),
-    }
-}
-
-/// The activity log's line for forgetting a map's remembered crashes.
-pub fn crash_map_forgot_logged(map: &str, outcome: &Result<(), String>) -> String {
-    match outcome {
-        Ok(()) => format!("[crash maps] forgot the crashes remembered on {map}"),
-        Err(e) => format!("[crash maps] could not forget {map}: {e}"),
     }
 }
 

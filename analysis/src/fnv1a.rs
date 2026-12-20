@@ -1,8 +1,12 @@
-//! 64-bit FNV-1a, the workspace's one copy: demo keys (`hl_demo_auditor`),
-//! analyzer cache entry names, the demo bar `.res` marker and the open-files
-//! pipe name all hash with it. Lives here because every crate that needs it
-//! already depends on `analysis`. The values are stored on disk (cache file
-//! names, project files' demo keys), so the algorithm must never change.
+//! FNV-1a, the workspace's one copy. 64-bit: demo keys
+//! (`hl_demo_auditor`), analyzer cache entry names, the demo bar `.res`
+//! marker, the open-files pipe name, take records and capture settings all
+//! hash with it. 32-bit ([`fnv1a32`]): the HD texture keys, which must match
+//! the texture pipeline's Python byte for byte, and the hook's map-change
+//! and saved-layout stamps (#2174). Lives here because every crate that
+//! needs it already depends on `analysis`. The values are stored on disk
+//! (cache file names, project files' demo keys, HD texture file names), so
+//! the algorithms must never change.
 
 /// FNV-1a over `data` in one call.
 pub fn fnv1a_hash(data: &[u8]) -> u64 {
@@ -41,6 +45,19 @@ impl Fnv1a {
     }
 }
 
+/// 32-bit FNV-1a over `parts` in order: the same as one call over them
+/// joined. `hdcommon.fnv1a32` in the HD texture pipeline computes the same.
+pub fn fnv1a32(parts: &[&[u8]]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for part in parts {
+        for &byte in *part {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(0x0100_0193);
+        }
+    }
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,6 +66,13 @@ mod tests {
     fn matches_the_published_test_vectors() {
         assert_eq!(fnv1a_hash(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a_hash(b"a"), 0xaf63_dc4c_8601_ec8c);
+    }
+
+    #[test]
+    fn the_32_bit_hash_matches_the_published_test_vectors() {
+        assert_eq!(fnv1a32(&[b""]), 0x811c_9dc5);
+        assert_eq!(fnv1a32(&[b"a"]), 0xe40c_292c);
+        assert_eq!(fnv1a32(&[b"foo", b"bar"]), fnv1a32(&[b"foobar"]));
     }
 
     #[test]
