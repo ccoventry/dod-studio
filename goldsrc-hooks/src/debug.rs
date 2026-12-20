@@ -104,6 +104,45 @@ fn log_file_name() -> String {
 /// schedule rather than one quietly outliving the other.
 const MAX_RETAINED_HOOK_LOG_DAYS: usize = 30;
 
+/// The most one day's log grows to. Past it one line says so and nothing
+/// more is written that day, so the 30 days kept stay under about 1.5 GB
+/// however busy a day is (#2164). A day that size is a log line repeating
+/// every frame, which the first 50 MB already shows.
+const MAX_LOG_BYTES_PER_DAY: u64 = 50 * 1024 * 1024;
+
+/// What a line may do to a day's file, by [`day_room`].
+#[derive(Debug, PartialEq, Eq)]
+enum DayRoom {
+    /// Write the line.
+    Write,
+    /// Write the line, then the line that says the day is full.
+    WriteAndCap,
+    /// The day is full: write nothing.
+    Full,
+}
+
+/// Whether a line of `line_bytes` goes into a day's file of `size_bytes`
+/// whose cap is `cap_bytes`. The line that reaches the cap is written with
+/// the cap line after it, so the cap line is written once and the file ends
+/// at most one line and the cap line past `cap_bytes`.
+fn day_room(size_bytes: u64, line_bytes: usize, cap_bytes: u64) -> DayRoom {
+    if size_bytes >= cap_bytes {
+        DayRoom::Full
+    } else if size_bytes.saturating_add(line_bytes as u64) >= cap_bytes {
+        DayRoom::WriteAndCap
+    } else {
+        DayRoom::Write
+    }
+}
+
+/// The line that ends a full day's log.
+fn cap_message(cap_bytes: u64) -> String {
+    format!(
+        "this log reached its {} MB cap for today; nothing more is written to it until tomorrow (#2164)",
+        cap_bytes / (1024 * 1024)
+    )
+}
+
 /// Deletes dated log files beyond [`MAX_RETAINED_HOOK_LOG_DAYS`] -- filenames
 /// are zero-padded `YYYYMMDD` dates, so lexical sort order is chronological
 /// order, the same trick `native`'s `prune_old_activity_logs` uses.
@@ -153,13 +192,35 @@ pub unsafe fn report(message: &str) {
 /// covers the real write path (#1777).
 fn append_line(path: &std::path::Path, timestamp: &str, demo: &str, message: &str) {
     let line = format_line(timestamp, demo, message);
+    append_within_cap(path, timestamp, &line, MAX_LOG_BYTES_PER_DAY);
+}
+
+/// Appends `line` to the file at `path` unless the file has reached
+/// `cap_bytes` ([`day_room`]); the line that reaches it goes out with the
+/// cap line, in the same single write.
+fn append_within_cap(path: &std::path::Path, timestamp: &str, line: &str, cap_bytes: u64) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
     {
+        // A size that can't be read counts as empty: the cap guards the
+        // disk, and must never be why a line is lost.
+        let size_bytes = file.metadata().map_or(0, |m| m.len());
+        let capped;
+        let out = match day_room(size_bytes, line.len(), cap_bytes) {
+            DayRoom::Full => return,
+            DayRoom::Write => line,
+            DayRoom::WriteAndCap => {
+                capped = format!(
+                    "{line}{}",
+                    format_line(timestamp, "", &cap_message(cap_bytes))
+                );
+                capped.as_str()
+            }
+        };
         // Ignored on purpose: a failed log write must not disturb the game.
-        let _ = write_line(&mut file, &line);
+        let _ = write_line(&mut file, out);
     }
 }
 
@@ -371,6 +432,43 @@ mod tests {
             );
         }
         assert_eq!(count, LINES * 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_day_takes_lines_until_one_reaches_the_cap_then_none() {
+        assert_eq!(day_room(0, 80, 1000), DayRoom::Write);
+        assert_eq!(day_room(919, 80, 1000), DayRoom::Write);
+        // The line that reaches the cap, exactly or past it.
+        assert_eq!(day_room(920, 80, 1000), DayRoom::WriteAndCap);
+        assert_eq!(day_room(999, 80, 1000), DayRoom::WriteAndCap);
+        // At or past the cap (the last line and the cap line ran over it).
+        assert_eq!(day_room(1000, 1, 1000), DayRoom::Full);
+        assert_eq!(day_room(1150, 80, 1000), DayRoom::Full);
+    }
+
+    #[test]
+    fn the_daily_cap_is_50_mb() {
+        assert_eq!(MAX_LOG_BYTES_PER_DAY, 50 * 1024 * 1024);
+        assert!(cap_message(MAX_LOG_BYTES_PER_DAY).contains("50 MB"));
+    }
+
+    /// The real write path with a small cap: lines go in until one reaches
+    /// it, the cap line follows that one once, and later lines are dropped.
+    #[test]
+    fn a_full_day_gets_one_cap_line_and_nothing_after_it() {
+        let dir = scratch("cap");
+        let path = dir.join("log.txt");
+        let line = format_line("t", "", &"x".repeat(50));
+        for _ in 0..10 {
+            append_within_cap(&path, "t", &line, 200);
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        // Lines of 81 bytes: the third reaches 200, then the cap line.
+        assert_eq!(lines.len(), 4, "{text}");
+        assert!(lines[..3].iter().all(|l| l.ends_with(&"x".repeat(50))));
+        assert!(lines[3].contains("cap for today"), "{}", lines[3]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
