@@ -21,6 +21,8 @@ const HOOK_SUFFIX: &str = ".log";
 const DUMP_SUFFIX: &str = ".dmp";
 /// The hook's own freeze dumps (`hang_<date>_<time>_<pid>.dmp`, hang.rs).
 const HANG_DUMP_PREFIX: &str = "hang_";
+/// The hook's own crash dumps (`crash_<date>_<time>_<pid>.dmp`, crash_dump.rs).
+const CRASH_DUMP_PREFIX: &str = "crash_";
 
 /// What a file in a report is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -116,13 +118,15 @@ fn log_date(name: &str) -> Option<(ReportFileKind, NaiveDate)> {
         .map(|d| (kind, d))
 }
 
-/// Whether `name` is a crash dump of one of `programs`, or a hook freeze dump.
+/// Whether `name` is a crash dump of one of `programs`, or a hook freeze or
+/// crash dump.
 fn is_dump_of(name: &str, programs: &[String]) -> bool {
     let lower = name.to_ascii_lowercase();
     if !lower.ends_with(DUMP_SUFFIX) {
         return false;
     }
     lower.starts_with(HANG_DUMP_PREFIX)
+        || lower.starts_with(CRASH_DUMP_PREFIX)
         || programs.iter().any(|p| lower.starts_with(&format!("{p}.")))
 }
 
@@ -358,8 +362,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_freeze_dump_counts_as_a_crash_dump() {
+    fn a_hook_freeze_or_crash_dump_counts_as_a_crash_dump() {
         assert!(is_dump_of("hang_20261128_024953_28116.dmp", &[]));
+        assert!(is_dump_of("crash_20261220_090507_42.dmp", &[]));
         assert!(!is_dump_of("hang_notes.txt", &[]));
     }
 

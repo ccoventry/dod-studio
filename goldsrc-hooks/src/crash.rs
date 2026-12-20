@@ -16,6 +16,10 @@
 //! address is worthless after the fact — modules land wherever the loader put
 //! them that session, and an RVA is what a disassembler can be pointed at.
 //!
+//! The first crash of a session also gets a minidump, written by
+//! `crash_dump.rs`'s own thread while this handler waits, and named on a
+//! `CRASH:   dump` line at the end of the block.
+//!
 //! ## Breakpoints get their own, quieter line
 //!
 //! A breakpoint exception (`0x80000003`, an `int3`) is usually harmless: the
@@ -75,6 +79,7 @@ pub fn install() {
         "installed"
     };
     unsafe { crate::debug::report(&format!("crash recorder: {how}")) };
+    crate::crash_dump::start();
 }
 
 /// Only genuinely fatal codes. First-chance C++ exceptions (`0xe06d7363`), the
@@ -383,6 +388,7 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     }
     unsafe { crate::debug::report(&line) };
     record_context("CRASH", info);
+    crate::crash_dump::write_for(info);
 
     INSIDE.store(false, Ordering::Release);
     EXCEPTION_CONTINUE_SEARCH

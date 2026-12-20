@@ -498,7 +498,7 @@ fn report_hang(
 fn write_dump(dumper: Option<&Dumper>, kind: &DumpKind) {
     let line = match dumper {
         None => "HANG:   no dump: dbghelp.dll's MiniDumpWriteDump did not load".to_string(),
-        Some(dumper) => match dumper.write(kind) {
+        Some(dumper) => match dumper.write(kind, None) {
             Ok((path, bytes)) => format!(
                 "HANG:   dump {} ({:.1} MB)",
                 path.display(),

@@ -337,6 +337,7 @@ mod commands;
 mod connect_guard;
 mod console_tokens;
 mod crash;
+mod crash_dump;
 mod crosshair;
 mod crosshair_gap;
 mod crosshair_outline;

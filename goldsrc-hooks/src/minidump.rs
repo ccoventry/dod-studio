@@ -76,6 +76,18 @@ type MiniDumpWriteDumpFn = unsafe extern "system" fn(
     callback: *const c_void,
 ) -> i32;
 
+/// `MINIDUMP_EXCEPTION_INFORMATION`: the thread that faulted and its
+/// exception, so a debugger opens a crash dump at the fault. Packed to 4 as
+/// `dbghelp.h` declares it.
+#[repr(C, packed(4))]
+pub(crate) struct ExceptionInfo {
+    pub(crate) thread_id: u32,
+    /// The `EXCEPTION_POINTERS` the fault handler was given, in this process.
+    pub(crate) pointers: *mut c_void,
+    /// `FALSE`: `pointers` is an address in this process, not another's.
+    pub(crate) client_pointers: i32,
+}
+
 /// What the dump holds: every thread's stack and context (always), the
 /// modules' data sections (`DemoPlayer.dll`'s and the engine's globals), the
 /// memory the stacks point into, handles, and thread and unloaded-module
@@ -110,8 +122,13 @@ impl Dumper {
         Some(Self { write_dump })
     }
 
-    /// Writes a dump of this process; returns its path and size.
-    pub(crate) fn write(&self, kind: &DumpKind) -> Result<(std::path::PathBuf, u64), String> {
+    /// Writes a dump of this process; returns its path and size. With
+    /// `exception`, the dump opens at that thread's fault in a debugger.
+    pub(crate) fn write(
+        &self,
+        kind: &DumpKind,
+        exception: Option<&ExceptionInfo>,
+    ) -> Result<(std::path::PathBuf, u64), String> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
 
@@ -126,15 +143,19 @@ impl Dumper {
         let path = dir.join(dump_file_name(kind.prefix, &now, pid));
         let file = std::fs::File::create(&path)
             .map_err(|e| format!("could not create {}: {e}", path.display()))?;
+        let exception = exception.map_or(std::ptr::null(), |e| {
+            (e as *const ExceptionInfo).cast::<c_void>()
+        });
         // Safety: a valid process pseudo-handle and an open file handle; the
-        // three optional pointers are null.
+        // exception information, when given, outlives the call, and the
+        // other two optional pointers are null.
         let ok = unsafe {
             (self.write_dump)(
                 GetCurrentProcess(),
                 pid,
                 file.as_raw_handle(),
                 DUMP_TYPE,
-                std::ptr::null(),
+                exception,
                 std::ptr::null(),
                 std::ptr::null(),
             )
