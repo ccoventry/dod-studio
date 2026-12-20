@@ -1049,6 +1049,26 @@ fn players_with_symbol_only_names_do_not_agree_by_their_names() {
 }
 
 #[test]
+fn players_with_the_same_symbol_only_name_in_both_halves_agree_by_it() {
+    // Five shared players, all named `~~` in both halves, same server, no
+    // user ids: the names alone join the halves.
+    let players: Vec<(String, String)> = ids("5").into_iter().map(|id| (id, "~~".into())).collect();
+    let rows = grouped(vec![
+        (
+            "h1.dem",
+            DemoType::Pov,
+            roster(ARMORY, Some(("S", 5)), &players),
+        ),
+        (
+            "h2.dem",
+            DemoType::Pov,
+            roster(ARMORY, Some(("S", 6)), &players),
+        ),
+    ]);
+    assert_eq!(shown(&rows), [("h1.dem", Some(1)), ("h2.dem", Some(1))]);
+}
+
+#[test]
 fn halves_of_one_match_whose_team_changed_its_tag_punctuation_are_one_match() {
     // The owner's `k4-phillyday1-draft-map1-lennon-axis2.dem` (spawn 3) and
     // `-allies.dem` (spawn 6), `Philly Lan Server 5`: every player

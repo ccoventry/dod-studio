@@ -308,7 +308,7 @@ describe('rows of one match (#2119)', () => {
   it('says in the legend what a band means and the one rematch it cannot tell', () => {
     const legend = STRINGS.FIND_BY_PLAYER.MATCH_LEGEND;
     expect(legend).toContain('Rows with the same Match number are recordings of one match');
-    expect(legend).toContain('light blue and grey take turns so two matches side by side are easy to tell apart. The colour means nothing else.');
+    expect(legend).toContain('The coloured bar on the left of those rows only tells two matches next to each other apart: light blue and grey take turns. The colour means nothing else.');
     expect(legend).toContain('A rematch gets its own number unless it was played straight after on the same server.');
   });
 

@@ -8,8 +8,8 @@
 //! - **One server run:** at least [`SAME_RUN`] of the players two
 //!   recordings share, and whose user ids both starts give, carry the same
 //!   user id and at least [`MIN_USER_IDS_AGREEING`] of them do, or at least
-//!   [`MANY_USER_IDS_AGREEING`] of them do on 1 in [`MANY_ONE_IN`] or more. A user id
-//!   is the server's connection counter: a player keeps it across map loads
+//!   [`MANY_USER_IDS_AGREEING`] of them do on 1 in [`MANY_ONE_IN`] or more. A
+//!   user id is the server's connection counter: a player keeps it across map loads
 //!   while they stay connected, and gets another after a reconnect or a
 //!   server restart. One server run needs no name check, of the server or
 //!   of the players: a server renamed mid-match stays one match.
@@ -201,7 +201,10 @@ impl<'a> Facts<'a> {
                 let names = p
                     .names
                     .iter()
-                    .map(|n| name_key(n))
+                    .map(|n| match name_key(n) {
+                        key if key.is_empty() => n.trim().to_lowercase(),
+                        key => key,
+                    })
                     .filter(|n| !n.is_empty())
                     .collect();
                 Some((id, names))
@@ -301,8 +304,9 @@ enum Relation {
 
 /// A player's name as the test compares it: its letters and digits,
 /// lower-cased, without punctuation, symbols or spaces. A team renames its tag
-/// between halves (`pb&j m00cat` and `pb j m00cat`), and a name of symbols
-/// only has no key (empty), which never agrees with another.
+/// between halves (`pb&j m00cat` and `pb j m00cat`). A name of symbols only
+/// has an empty key; [`Facts::of`] then falls back to the trimmed, lower-cased
+/// name, so the same symbols agree and different ones do not.
 fn name_key(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_alphanumeric())

@@ -458,7 +458,7 @@ test('rows of one match are labelled with one number and one band, with a legend
   await expect(rows.nth(0).locator('td').first()).toHaveAttribute('title', /Light blue and grey only alternate/);
   await expect(rows.nth(4).locator('td').first()).not.toHaveAttribute('title', /.+/);
   await expect(legend).toBeVisible();
-  await expect(legend).toContainText('light blue and grey take turns so two matches side by side are easy to tell apart. The colour means nothing else.');
+  await expect(legend).toContainText('The coloured bar on the left of those rows only tells two matches next to each other apart: light blue and grey take turns. The colour means nothing else.');
   // The legend sits above the table, in view before the rows.
   const above = await page.evaluate(() => document.querySelector('#find-by-player-match-legend').compareDocumentPosition(document.querySelector('#find-by-player-table')) & Node.DOCUMENT_POSITION_FOLLOWING);
   expect(above).toBeTruthy();
