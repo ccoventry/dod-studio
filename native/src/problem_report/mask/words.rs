@@ -191,15 +191,43 @@ fn is_label_gap(unit: u16) -> bool {
     u8::try_from(unit).is_ok_and(|b| b" \t\"'=:".contains(&b))
 }
 
-/// Whether one of [`ACCOUNT_LABELS`], starting a word, ends right before
-/// the gap ([`is_label_gap`]) that ends at `at`.
-fn follows_an_account_label(units: &Units<'_>, at: usize) -> bool {
+/// Where a label ends when blanks and the word `name` stand between it
+/// and the gap that starts at `gap_at` (`Computer name:`, `User name:`,
+/// Windows' `Host Name:`, #2193 review); else `gap_at`.
+fn before_the_word_name(units: &Units<'_>, gap_at: usize) -> usize {
     let step = units.width.bytes();
-    let mut label_end = at;
-    while units.before(label_end).is_some_and(is_label_gap) {
+    let literal = units.width.encode("name");
+    let Some(name_at) = gap_at
+        .checked_sub(literal.len() * step)
+        .filter(|&start| match_literal(units, start, &literal) == Some(gap_at))
+    else {
+        return gap_at;
+    };
+    let mut label_end = name_at;
+    while units
+        .before(label_end)
+        .is_some_and(|u| u == u16::from(b' ') || u == u16::from(b'\t'))
+    {
         label_end -= step;
     }
-    label_end < at
+    if label_end < name_at {
+        label_end
+    } else {
+        gap_at
+    }
+}
+
+/// Whether one of [`ACCOUNT_LABELS`], starting a word, ends right before
+/// the gap ([`is_label_gap`]) that ends at `at`, or before the word `name`
+/// in front of that gap ([`before_the_word_name`]).
+fn follows_an_account_label(units: &Units<'_>, at: usize) -> bool {
+    let step = units.width.bytes();
+    let mut gap_at = at;
+    while units.before(gap_at).is_some_and(is_label_gap) {
+        gap_at -= step;
+    }
+    let label_end = before_the_word_name(units, gap_at);
+    gap_at < at
         && ACCOUNT_LABELS.iter().any(|label| {
             let literal = units.width.encode(label);
             label_end
@@ -211,19 +239,59 @@ fn follows_an_account_label(units: &Units<'_>, at: usize) -> bool {
         })
 }
 
+/// Whether `unit` is a blank or a line break, or there is none (the end).
+fn is_blank_or_end(unit: Option<u16>) -> bool {
+    unit.is_none_or(|u| u8::try_from(u).is_ok_and(|b| b" \t\r\n".contains(&b)))
+}
+
+/// Whether a folder's name ends at `end`: a separator, a quote, a
+/// backtick, `)`, `]`, `,`, `;`, a line break or the end follows it, or a
+/// `.` or `:` that a blank, a line break or the end follows. The activity
+/// log writes a path in backticks (`` `D:\Games\fragmaster42` could not be
+/// read ``, #2193 review). A blank alone does not end one: an unquoted
+/// path runs on past it (`C:\demos\fragmaster42 vs clan.dem`).
+fn ends_a_folder(units: &Units<'_>, end: usize, encoded: &[Vec<u16>]) -> bool {
+    let step = units.width.bytes();
+    match_separators(units, end, encoded).is_some()
+        || units
+            .get(end)
+            .is_none_or(|u| u8::try_from(u).is_ok_and(|b| b"\"'`)],;\r\n".contains(&b)))
+        || ((unit_is(units, end, b'.') || unit_is(units, end, b':'))
+            && is_blank_or_end(units.get(end + step)))
+}
+
+/// Whether the PC name from `at` to `end` starts Windows' `PC\user`
+/// account form (`Access is denied: AVALANCHE\Chris`, #2193 review): a
+/// `\` right after it, and a blank, a quote, a line break or the start
+/// right before it.
+fn starts_a_pc_and_user(units: &Units<'_>, at: usize, end: usize) -> bool {
+    unit_is(units, end, b'\\')
+        && (is_blank_or_end(units.before(at))
+            || units
+                .before(at)
+                .is_some_and(|u| u == u16::from(b'"') || u == u16::from(b'\'')))
+}
+
 /// Whether, in a text file, the word from `at` to `end` names the PC or an
 /// account rather than a demo, a map or a player that happens to share it
-/// (#2156 review): a whole folder in a path (a separator before it, and a
-/// separator, a quote, a line break or the end after it), after `@`, or
-/// after one of [`ACCOUNT_LABELS`]. A share's host is masked apart from
-/// this ([`is_share_host`]).
-fn names_the_pc_or_account(units: &Units<'_>, at: usize, end: usize, encoded: &[Vec<u16>]) -> bool {
-    let whole_folder = separators_before(units, at, encoded).1 > 0
-        && (match_separators(units, end, encoded).is_some()
-            || units
-                .get(end)
-                .is_none_or(|u| u8::try_from(u).is_ok_and(|b| b"\"'\r\n".contains(&b))));
-    whole_folder || units.before(at) == Some(u16::from(b'@')) || follows_an_account_label(units, at)
+/// (#2156 review): a whole folder in a path (a separator before it, and
+/// [`ends_a_folder`] after it), after `@`, after one of [`ACCOUNT_LABELS`],
+/// or, for the PC's name (`is_pc`), in the `PC\user` form
+/// ([`starts_a_pc_and_user`]). A share's host is masked apart from this
+/// ([`is_share_host`]).
+fn names_the_pc_or_account(
+    units: &Units<'_>,
+    at: usize,
+    end: usize,
+    is_pc: bool,
+    encoded: &[Vec<u16>],
+) -> bool {
+    let whole_folder =
+        separators_before(units, at, encoded).1 > 0 && ends_a_folder(units, end, encoded);
+    whole_folder
+        || units.before(at) == Some(u16::from(b'@'))
+        || follows_an_account_label(units, at)
+        || (is_pc && starts_a_pc_and_user(units, at, end))
 }
 
 /// Masks each of `words` wherever it stands as a word of its own, in the
@@ -261,7 +329,7 @@ pub(super) fn mask_words(
                 Mode::Dump => w.place == WordPlace::Anywhere || host,
                 Mode::Text => {
                     host || (w.place == WordPlace::Anywhere
-                        && names_the_pc_or_account(units, at, end, &encoded))
+                        && names_the_pc_or_account(units, at, end, w.names_a_host, &encoded))
                 }
             };
             let stands_alone = is_whole_word(units, at, end, &encoded)

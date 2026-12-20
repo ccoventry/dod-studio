@@ -93,10 +93,11 @@ pub fn mask_bytes(bytes: &mut [u8], identity: &Identity) -> usize {
 /// A log names demos, maps and players, any of which can be the same word
 /// as the PC name or a sign-in, so in text ([`Mode::Text`]) a PC name or
 /// sign-in is masked only where it names the PC or the account: a whole
-/// folder or a share's host in a path, after `@`, or after a user,
-/// account, login or computer label; and a variable's value ends at a
-/// blank, `&`, `;`, `,` or a quote, as in a URL or a sentence (#2156
-/// review).
+/// folder or a share's host in a path, the PC in `PC\user`, after `@`, or
+/// after a user, account, login, computer or host label (or `User name`,
+/// `Host Name`); and a variable's value ends at a blank, `&`, `;`, `,` or a
+/// quote, as in a URL or a sentence, or at its closing quote when quoted
+/// (#2156 and #2193 reviews).
 pub fn mask_text(text: String, identity: &Identity) -> String {
     let text_identity = Identity {
         ansi_name: None,
@@ -795,6 +796,13 @@ mod tests {
                 "\"AccountName\"\t\t\"FragMaster42\"",
                 "\"AccountName\"\t\t\"xxxxxxxxxxxx\"",
             ),
+            // The activity log writes a path in backticks (#2193 review).
+            (
+                r"`D:\Games\fragmaster42` could not be read",
+                r"`D:\Games\xxxxxxxxxxxx` could not be read",
+            ),
+            (r"(D:\fragmaster42)", r"(D:\xxxxxxxxxxxx)"),
+            (r"Saved to D:\fragmaster42.", r"Saved to D:\xxxxxxxxxxxx."),
         ] {
             assert_eq!(mask_text(text.to_string(), &ident), want, "{text}");
         }
@@ -813,6 +821,66 @@ mod tests {
         assert_eq!(
             mask_text("computername=AVALANCHE, then more".to_string(), &identity()),
             "computername=xxxxxxxxx, then more"
+        );
+    }
+
+    #[test]
+    fn text_masks_an_account_variables_quoted_or_spaced_value() {
+        // A value that starts with a quote or a blank is still masked: the
+        // quoted value, or the next token (#2193 review).
+        for (text, want) in [
+            ("username=\"bob smith\" then", "username=\"xxxxxxxxx\" then"),
+            ("USERNAME= chris", "USERNAME= xxxxx"),
+            ("computername='AVALANCHE' ok", "computername='xxxxxxxxx' ok"),
+        ] {
+            assert_eq!(mask_text(text.to_string(), &identity()), want, "{text}");
+        }
+        // A quoted Steam sign-in also feeds the word pass, which masks it
+        // where it names the account later in the text.
+        assert_eq!(
+            mask_text(
+                r#"SteamUser="fragmaster42" in D:\Games\fragmaster42\dod"#.to_string(),
+                &identity()
+            ),
+            r#"SteamUser="xxxxxxxxxxxx" in D:\Games\xxxxxxxxxxxx\dod"#
+        );
+    }
+
+    #[test]
+    fn text_counts_a_label_followed_by_the_word_name() {
+        // `Host Name:` is Windows' systeminfo form (#2193 review).
+        let ident = Identity {
+            computer_name: Some("AVALANCHE".to_string()),
+            steam_logins: vec!["fragmaster42".to_string()],
+            ..identity()
+        };
+        for (text, want) in [
+            ("Computer name: AVALANCHE", "Computer name: xxxxxxxxx"),
+            ("User name: fragmaster42", "User name: xxxxxxxxxxxx"),
+            (
+                "Steam account name: fragmaster42",
+                "Steam account name: xxxxxxxxxxxx",
+            ),
+            (
+                "Host Name:                 AVALANCHE",
+                "Host Name:                 xxxxxxxxx",
+            ),
+        ] {
+            assert_eq!(mask_text(text.to_string(), &ident), want, "{text}");
+        }
+        let kept = "the player name fragmaster42";
+        assert_eq!(mask_text(kept.to_string(), &ident), kept);
+    }
+
+    #[test]
+    fn text_masks_the_pc_name_in_windows_pc_backslash_user_form() {
+        let ident = Identity {
+            computer_name: Some("AVALANCHE".to_string()),
+            ..identity()
+        };
+        assert_eq!(
+            mask_text(r"Access is denied: AVALANCHE\Name".to_string(), &ident),
+            r"Access is denied: xxxxxxxxx\xxxx"
         );
     }
 }
