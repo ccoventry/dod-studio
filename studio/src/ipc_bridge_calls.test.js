@@ -87,30 +87,33 @@ function closeParen(code, open) {
   return code.length;
 }
 
-/** Where the statement that holds `from` ends: its `;`, or the `}` that
- *  closes the block it sits in. */
-function statementEnd(code, from) {
-  let braces = 0;
-  let parens = 0;
+/** Where the expression that holds the call ending at `from` ends: a `;` or
+ *  `,` at its own level, or the `]` or `}` that closes the bracket it sits in
+ *  (a `.catch` past those belongs to another call, #2170). A `)` that closes
+ *  an enclosing paren is climbed past, so `q.then(() => invoke(...)).catch(`
+ *  still counts. */
+function callEnd(code, from) {
+  let depth = 0;
   for (let k = from; k < code.length; k++) {
     const c = code[k];
-    if (c === '{') braces++;
-    else if (c === '}' && --braces < 0) return k;
-    else if (c === '(' || c === '[') parens++;
-    else if (c === ')' || c === ']') parens--;
-    else if (c === ';' && braces === 0 && parens <= 0) return k;
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')') depth = Math.max(depth - 1, 0);
+    else if (c === ']' || c === '}') {
+      if (depth === 0) return k;
+      depth--;
+    } else if ((c === ';' || c === ',') && depth === 0) return k;
   }
   return code.length;
 }
 
 /** Every `invoke(` call in the bridge: where it starts, the rest of its
- *  statement after its own argument list, and the line, for the message. */
+ *  expression after its own argument list, and the line, for the message. */
 function invokeCalls() {
   return [...CODE.matchAll(/(?<![.\w$])invoke\s*\(/g)].map((m) => {
     const afterArgs = closeParen(CODE, m.index + m[0].length - 1);
     return {
       index: m.index + m[0].length,
-      rest: CODE.slice(afterArgs, statementEnd(CODE, afterArgs)),
+      rest: CODE.slice(afterArgs, callEnd(CODE, afterArgs)),
       line: BRIDGE.slice(0, m.index).split('\n').length,
     };
   });
@@ -170,7 +173,7 @@ function defaultMockCommands() {
 }
 
 describe('ipc_bridge.js', () => {
-  it('gives every invoke(...) statement its .catch(', () => {
+  it('gives every invoke(...) call its own .catch(', () => {
     const calls = invokeCalls();
     expect(calls.length).toBeGreaterThan(100);
     const bare = calls.filter((call) => !/\.\s*catch\s*\(/.test(call.rest)).map((call) => `line ${call.line}`);
@@ -202,7 +205,7 @@ describe('the scanners themselves', () => {
     const code = codeOnly(src);
     const at = code.search(/invoke\s*\(/);
     const after = closeParen(code, code.indexOf('(', at));
-    return code.slice(after, statementEnd(code, after));
+    return code.slice(after, callEnd(code, after));
   };
 
   it('see a .catch on a later line, and none past the statement', () => {
@@ -210,6 +213,14 @@ describe('the scanners themselves', () => {
     expect(restOf("q = q.then(() => invoke('a', { m })).catch(() => {});")).toMatch(/\.catch\(/);
     expect(restOf("{ return invoke('a') }\nfoo.catch(() => {});")).not.toMatch(/\.catch\(/);
     expect(restOf("return invoke('a');\nb.catch(() => {});")).not.toMatch(/\.catch\(/);
+  });
+
+  it('see no .catch that belongs to another call in the same statement', () => {
+    expect(restOf("export const both = () => Promise.all([invoke('a', {}), invoke('a', {}).catch(() => null)]);")).not.toMatch(/\.catch\(/);
+    expect(restOf("const p = invoke('a', {}), q = invoke('b').catch(() => null); return p;")).not.toMatch(/\.catch\(/);
+    expect(restOf("export const api = {\n  a: () => invoke('a'),\n  b: () => invoke('b').catch(() => null),\n};")).not.toMatch(/\.catch\(/);
+    expect(restOf("const p = wrap(invoke('a')), q = b.catch(() => null);")).not.toMatch(/\.catch\(/);
+    expect(restOf("return [invoke('a')].concat(x).catch(() => null);")).not.toMatch(/\.catch\(/);
   });
 
   it('ignore a .catch or a semicolon inside strings and comments', () => {
