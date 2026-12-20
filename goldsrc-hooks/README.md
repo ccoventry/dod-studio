@@ -512,6 +512,11 @@ Studio and `tools/game_probe.py` do:
 
    `-addons` lets the game read the DoD Studio menu entry the DLL writes into
    `dod_addon`.
+
+   Adding `-ds_crash_test` to `-cmdLine` crashes the game on purpose about
+   300 frames after it reaches the main menu (`src/crash_test.rs`), to check
+   the crash recorder's `CRASH:` block and its dump on an install. Studio
+   never adds it.
 3. Check `%APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_<YYYYMMDD>.log`
    for its own diagnostics (it never pops a dialog: it is meant to run inside
    an unattended capture pipeline). `ds_debug_status` in the console lists

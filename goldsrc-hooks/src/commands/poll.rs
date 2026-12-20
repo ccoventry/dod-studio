@@ -299,6 +299,7 @@ pub fn poll() {
     // not the fallback timer thread's ticks.
     if engine::on_engine_thread() {
         crate::hang::beat();
+        crate::crash_test::poll();
     }
     // Cvar-backed polling: each reads a `CVAR_*` pointer that stays null
     // when its cvar did not register, and then does nothing.
