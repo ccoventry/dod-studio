@@ -3,8 +3,9 @@
 //! (#1621 review: a 3-byte character right before a driveless path did).
 
 use super::identity::Identity;
-use super::mask::mask_bytes;
+use super::mask::{mask_bytes, mask_text};
 use super::scrub::scrub_text;
+use super::secrets::hide_secret_values;
 
 /// Pieces a path to a profile is made of, whole driveless paths, and
 /// multi-byte characters of 2, 3 and 4 bytes to put around and between
@@ -129,6 +130,57 @@ fn the_mask_never_panics_and_keeps_the_length() {
                 mask_bytes(&mut copy, identity);
                 assert_eq!(copy.len(), bytes.len());
             }
+        }
+    }
+}
+
+/// Pieces of a log line that names a setting: secret names, the quotes,
+/// escapes, `=` and `:` around a value, and multi-byte characters.
+const SETTING_FRAGMENTS: [&str; 22] = [
+    "password",
+    "rcon_password",
+    "_pw",
+    "key",
+    "pass",
+    "secret",
+    "\"",
+    "\\\"",
+    "\\",
+    "=",
+    ":",
+    " ",
+    "\t",
+    "\n",
+    ";",
+    "abc",
+    "username=",
+    "@",
+    "user ",
+    "é",
+    "日",
+    "😀",
+];
+
+#[test]
+fn the_password_blanking_and_the_text_mask_never_panic() {
+    // A panic while saving a report aborts Studio in a release build
+    // (#2156 review).
+    let mut rng = Lcg(2156);
+    let identities = identities();
+    for _ in 0..20_000 {
+        let pieces = 1 + rng.next() % 12;
+        let text: String = (0..pieces)
+            .map(|_| {
+                if rng.next().is_multiple_of(2) {
+                    SETTING_FRAGMENTS[rng.next() % SETTING_FRAGMENTS.len()]
+                } else {
+                    FRAGMENTS[rng.next() % FRAGMENTS.len()]
+                }
+            })
+            .collect();
+        let blanked = hide_secret_values(&text);
+        for identity in &identities {
+            mask_text(blanked.clone(), identity);
         }
     }
 }
