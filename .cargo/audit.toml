@@ -24,7 +24,7 @@ ignore = [
     # tabled_derive (tabled, native's tables); no unsafety reported, and it
     # runs only at compile time on our own code.
     "RUSTSEC-2026-0173",
-    # zbus_names, zvariant, zvariant_derive 5: unmaintained. Linux-only
+    # zbus_names 4, zvariant and zvariant_derive 5: unmaintained. Linux-only
     # (D-Bus, through Tauri's Linux stack); no Windows build compiles them.
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0370",
@@ -37,9 +37,6 @@ ignore = [
     "RUSTSEC-2024-0429",
     # rustix 1: unsound. Linux-only; no Windows build compiles it.
     "RUSTSEC-2026-0486",
-    # tokio 1.52: unsound, in tokio::io::unix::AsyncFd only, which is not
-    # compiled on Windows and which nothing here calls. tokio 1.53.3 fixes it.
-    "RUSTSEC-2026-0386",
 ]
 
 [output]
