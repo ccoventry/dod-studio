@@ -488,20 +488,23 @@ pub fn log_markdown_from_panic(msg: &str) {
     }
 }
 
-/// One `* [HH:MM:SS] msg` line appended to today's file, nothing else.
+/// `msg` as one activity-log line, `* [HH:MM:SS] msg`, with its newline.
+fn timestamped_line(msg: &str) -> String {
+    format!("* [{}] {}\n", chrono::Local::now().format("%H:%M:%S"), msg)
+}
+
+/// One timestamped line appended to today's file, nothing else.
 fn append_bare_line(msg: &str) {
     use std::io::Write;
-    let dir = activity_log_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    // Best effort throughout: this runs as the process ends, with nowhere
+    // left to report a folder or a write that failed.
+    let _ = std::fs::create_dir_all(activity_log_dir());
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
         .open(activity_log_path())
     {
-        let time_str = chrono::Local::now().format("%H:%M:%S").to_string();
-        // Best effort: this runs as the process ends, with nowhere left to
-        // report a failed write.
-        let _ = writeln!(f, "* [{}] {}", time_str, msg);
+        let _ = f.write_all(timestamped_line(msg).as_bytes());
         let _ = f.sync_all();
     }
 }
@@ -579,8 +582,7 @@ fn write_log_line(msg: &str) {
                     let _ = writeln!(f, "* {}", notice);
                 }
             }
-            let time_str = Local::now().format("%H:%M:%S").to_string();
-            let _ = writeln!(f, "* [{}] {}", time_str, msg);
+            let _ = f.write_all(timestamped_line(msg).as_bytes());
             let _ = f.sync_all();
         }
     }

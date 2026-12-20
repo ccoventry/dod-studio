@@ -1,7 +1,7 @@
 //! Minidumps of the game's own process, in the hook log's `dumps\` folder:
 //! loading `MiniDumpWriteDump`, naming each dump so file order is time
 //! order, and keeping only the newest few of each kind. `hang.rs` writes one
-//! when the game stops drawing frames.
+//! when the game stops drawing frames, `crash_dump.rs` when it crashes.
 
 use std::ffi::c_void;
 
@@ -13,6 +13,8 @@ pub(crate) struct DumpKind {
 }
 
 const DUMP_SUFFIX: &str = ".dmp";
+/// A dump being written: `<name>.part` until it is whole.
+const PART_EXTENSION: &str = "dmp.part";
 
 /// Where the dumps go: `dumps\` in the hook log's folder
 /// (`<data folder>\logs\dumps\`, or under `DOD_STUDIO_LOG_DIR`), so
@@ -22,7 +24,7 @@ fn dump_dir() -> Option<std::path::PathBuf> {
     crate::debug::log_dir().map(|dir| dir.join("dumps"))
 }
 
-/// `<prefix>YYYYMMDD_HHMMSS_<pid>.dmp` (`hang_`, `hangtest_`), so file order
+/// `<prefix>YYYYMMDD_HHMMSS_<pid>.dmp` (`hang_`, `hangtest_`, `crash_`), so file order
 /// is time order.
 pub(crate) fn dump_file_name(
     prefix: &str,
@@ -59,9 +61,9 @@ pub(crate) fn prune_dumps(dir: &std::path::Path, prefix: &str, keep: usize) {
     }
 }
 
-/// `MiniDumpWriteDump`, from the system's `dbghelp.dll`, loaded at the
-/// watchdog's start (while nothing is stuck) rather than imported, so the
-/// DLL's own load never depends on it.
+/// `MiniDumpWriteDump`, from the system's `dbghelp.dll`, loaded when the
+/// hang watchdog or the crash dump writer starts (while nothing is wrong)
+/// rather than imported, so the DLL's own load never depends on it.
 pub(crate) struct Dumper {
     write_dump: MiniDumpWriteDumpFn,
 }
@@ -141,8 +143,12 @@ impl Dumper {
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
         let pid = unsafe { GetCurrentProcessId() };
         let path = dir.join(dump_file_name(kind.prefix, &now, pid));
-        let file = std::fs::File::create(&path)
-            .map_err(|e| format!("could not create {}: {e}", path.display()))?;
+        // Written under a `.part` name and renamed when whole, so a dump cut
+        // off mid-write (the process ending) is never taken for a finished
+        // one by Report a problem or Studio's crash prompt.
+        let part = path.with_extension(PART_EXTENSION);
+        let file = std::fs::File::create(&part)
+            .map_err(|e| format!("could not create {}: {e}", part.display()))?;
         let exception = exception.map_or(std::ptr::null(), |e| {
             (e as *const ExceptionInfo).cast::<c_void>()
         });
@@ -164,10 +170,34 @@ impl Dumper {
             let error = std::io::Error::last_os_error();
             drop(file);
             // Best-effort cleanup of the empty file this wrote.
-            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&part);
             return Err(format!("MiniDumpWriteDump failed: {error}"));
         }
         let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        drop(file);
+        std::fs::rename(&part, &path).map_err(|e| {
+            format!(
+                "could not rename {} to {}: {e}",
+                part.display(),
+                path.display()
+            )
+        })?;
         Ok((path, bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `dbghelp.h` packs `MINIDUMP_EXCEPTION_INFORMATION` to 4: a DWORD, a
+    /// pointer and a BOOL, 12 bytes on the 32-bit game.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn exception_info_has_dbghelps_layout() {
+        assert_eq!(std::mem::size_of::<ExceptionInfo>(), 12);
+        assert_eq!(std::mem::align_of::<ExceptionInfo>(), 4);
+        assert_eq!(std::mem::offset_of!(ExceptionInfo, pointers), 4);
+        assert_eq!(std::mem::offset_of!(ExceptionInfo, client_pointers), 8);
     }
 }
