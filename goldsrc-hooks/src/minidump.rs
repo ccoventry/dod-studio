@@ -186,13 +186,14 @@ impl Dumper {
     }
 }
 
-#[cfg(test)]
+// The layout only matters in the 32-bit game, and CI also runs the hook's
+// tests on the 64-bit host, where this module would be empty.
+#[cfg(all(test, target_arch = "x86"))]
 mod tests {
     use super::*;
 
     /// `dbghelp.h` packs `MINIDUMP_EXCEPTION_INFORMATION` to 4: a DWORD, a
     /// pointer and a BOOL, 12 bytes on the 32-bit game.
-    #[cfg(target_arch = "x86")]
     #[test]
     fn exception_info_has_dbghelps_layout() {
         assert_eq!(std::mem::size_of::<ExceptionInfo>(), 12);
