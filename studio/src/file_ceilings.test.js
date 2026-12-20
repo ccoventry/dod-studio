@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
 // A line ceiling per hot frontend file (#1179), beside main_js_budget.test.js
 // and the Rust twin source-checks/tests/file_ceilings.rs. A prompt to look, not a
@@ -9,8 +11,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 // reason in the PR. Each is the size on the day it was set plus about 3%.
 // Ceilings come down as well as up (#2172): one more than about 5% above its
 // file's size fails, so a PR that moves code out lowers the number to the new
-// size plus 3%. Every file over PROMPT_LINES has one.
+// size plus 3%. Every file over PROMPT_LINES has one, in subfolders too
+// (`strings/`), keyed by its path under src/.
 const PROMPT_LINES = 1000;
+const SRC = path.dirname(fileURLToPath(import.meta.url));
 const MAX_ROOM_PERCENT = 5;
 const CEILINGS = {
   'capture_pane.js': 1418, // +2: skipped_demos_line's import and its one startSkippedDemosLine wiring line, its logic in skipped_demos_line.js (#2025); +9: configCheckRequest, the config checks' request shared with the setting values view (#478); +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
@@ -27,7 +31,18 @@ const CEILINGS = {
 
 /** A file's line count as these ceilings measure it (a trailing newline counts one more). */
 function lineCount(file) {
-  return readFileSync(new URL(`./${file}`, import.meta.url), 'utf8').split('\n').length;
+  return readFileSync(path.join(SRC, file), 'utf8').split('\n').length;
+}
+
+/** Every non-test `.js` file under src/, as its path from there with `/`
+ *  separators; test fixtures are data, not code. */
+function sourceFiles(dir = SRC) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.name === 'test_fixtures') return [];
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) return sourceFiles(p);
+    return e.name.endsWith('.js') && !e.name.endsWith('.test.js') ? [path.relative(SRC, p).split(path.sep).join('/')] : [];
+  });
 }
 
 /** True when `ceiling` sits more than MAX_ROOM_PERCENT above `lines`. */
@@ -48,10 +63,16 @@ describe('hot frontend files', () => {
   }
 
   it(`every file over ${PROMPT_LINES} lines has a ceiling`, () => {
-    const missing = readdirSync(new URL('./', import.meta.url))
-      .filter((f) => f.endsWith('.js') && !f.endsWith('.test.js') && !(f in CEILINGS))
+    const missing = sourceFiles()
+      .filter((f) => !(f in CEILINGS))
       .filter((f) => lineCount(f) > PROMPT_LINES);
     expect(missing).toEqual([]);
+  });
+
+  it('measures the files in subfolders too', () => {
+    expect(sourceFiles()).toContain('strings/capture_config.js');
+    expect(sourceFiles()).toContain('ipc_bridge.js');
+    expect(sourceFiles().some((f) => f.includes('test_fixtures') || f.endsWith('.test.js'))).toBe(false);
   });
 
   it('measures room against the file\'s size', () => {
