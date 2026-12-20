@@ -6,9 +6,9 @@
 //! on the PC, the app's own copy of one (see [`super::python`]).
 //!
 //! Safe to run again: anything already there is skipped. Every download is
-//! checked against its SHA-256 (#2148) and goes
-//! to a `.part` file first and is renamed only once complete, so a cancelled
-//! or failed run never leaves a truncated model that looks installed.
+//! checked against its SHA-256 (#2148) and goes to a `.part` file first,
+//! renamed only once complete, so a cancelled or failed run never leaves a
+//! truncated model that looks installed.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -29,62 +29,50 @@ pub const REALESRGAN_ZIP_URL: &str = "https://github.com/xinntao/Real-ESRGAN/rel
 const REALESRGAN_ZIP_SHA256: &str =
     "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d";
 /// The two Upscayl repositories at a fixed commit, not a branch, so the
-/// files behind these URLs never change under [`MODEL_SHA256`] (#2148).
+/// files behind these URLs never change under [`MODELS`]' hashes (#2148).
 const UPSCAYL: &str = "https://raw.githubusercontent.com/upscayl/upscayl/a00d55fee90e0f9435d5eaa86e76700df8199af8/resources/models/";
 const CUSTOM: &str = "https://raw.githubusercontent.com/upscayl/custom-models/4b6d2cfa59c7442af115dfc6e50fd8d7d40b96ef/models/";
 
-/// The models not in the zip: (base URL, model file stem), as `setup_tools.py`.
-pub const MODELS: [(&str, &str); 4] = [
-    (UPSCAYL, "ultrasharp-4x"),
-    (UPSCAYL, "remacri-4x"),
-    (CUSTOM, "4x_NMKD-Siax_200k"),
-    (CUSTOM, "RealESRGAN_General_x4_v3"),
-];
-
-/// Each model file's SHA-256 at the commits [`UPSCAYL`] and [`CUSTOM`] pin:
-/// a file that isn't this one is never kept (#2148).
-const MODEL_SHA256: [(&str, &str); 8] = [
+/// The models not in the zip: (base URL, model file stem, SHA-256 of its
+/// `.param` and `.bin` at the commits [`UPSCAYL`] and [`CUSTOM`] pin), as
+/// `setup_tools.py`. A file whose hash differs is never kept (#2148).
+pub const MODELS: [(&str, &str, [&str; 2]); 4] = [
     (
-        "ultrasharp-4x.param",
-        "0136ca83686809a8f17f7111f11b951e8db93610e24b7f4137c9ffe4dbc4a806",
+        UPSCAYL,
+        "ultrasharp-4x",
+        [
+            "0136ca83686809a8f17f7111f11b951e8db93610e24b7f4137c9ffe4dbc4a806",
+            "fb3e279d40d4cddb44db4e684d59e68d0aa39852c8cc14dc3f23ccc7e6eee9c1",
+        ],
     ),
     (
-        "ultrasharp-4x.bin",
-        "fb3e279d40d4cddb44db4e684d59e68d0aa39852c8cc14dc3f23ccc7e6eee9c1",
+        UPSCAYL,
+        "remacri-4x",
+        [
+            "859ecba5b3592ecf3e76c93bed65e9f627b5236dd696aae5a84ecf8c93ab65ce",
+            "a43be595c0d743314c30b50fe7ef188be0c61cc55c46ce81adb79ba4b3c3fb7a",
+        ],
     ),
     (
-        "remacri-4x.param",
-        "859ecba5b3592ecf3e76c93bed65e9f627b5236dd696aae5a84ecf8c93ab65ce",
+        CUSTOM,
+        "4x_NMKD-Siax_200k",
+        [
+            "519bffb4912e295155d3cb5d6a29639d217ccca55f80962d8f677ef777a65b7a",
+            "b2abdffa30fb15be752ac681e0c0edf8b543745c33a989aadc9d7d3394dd3110",
+        ],
     ),
     (
-        "remacri-4x.bin",
-        "a43be595c0d743314c30b50fe7ef188be0c61cc55c46ce81adb79ba4b3c3fb7a",
-    ),
-    (
-        "4x_NMKD-Siax_200k.param",
-        "519bffb4912e295155d3cb5d6a29639d217ccca55f80962d8f677ef777a65b7a",
-    ),
-    (
-        "4x_NMKD-Siax_200k.bin",
-        "b2abdffa30fb15be752ac681e0c0edf8b543745c33a989aadc9d7d3394dd3110",
-    ),
-    (
-        "RealESRGAN_General_x4_v3.param",
-        "22174924330297357434ad21ed0af7f4b820008d2a502b492754d130d4142714",
-    ),
-    (
-        "RealESRGAN_General_x4_v3.bin",
-        "85ee266b632a765a725425ba6a5620c088c8aa2939a03063b2d83b3462724cc1",
+        CUSTOM,
+        "RealESRGAN_General_x4_v3",
+        [
+            "22174924330297357434ad21ed0af7f4b820008d2a502b492754d130d4142714",
+            "85ee266b632a765a725425ba6a5620c088c8aa2939a03063b2d83b3462724cc1",
+        ],
     ),
 ];
 
-/// [`MODEL_SHA256`]'s hash for a model file name.
-fn model_sha256(file: &str) -> Option<&'static str> {
-    MODEL_SHA256
-        .iter()
-        .find(|(name, _)| *name == file)
-        .map(|(_, sha)| *sha)
-}
+/// A model's two files, in [`MODELS`]' hash order.
+const MODEL_EXTENSIONS: [&str; 2] = ["param", "bin"];
 
 const EXE_NAME: &str = "realesrgan-ncnn-vulkan.exe";
 
@@ -174,8 +162,8 @@ fn jobs(hd_tools: &Path, need_upscaler: bool, need_python: bool) -> Vec<Job> {
             staged: false,
         });
     }
-    for (base, model) in MODELS {
-        for ext in ["param", "bin"] {
+    for (base, model, sums) in MODELS {
+        for (ext, sha256) in MODEL_EXTENSIONS.into_iter().zip(sums) {
             let file = format!("{model}.{ext}");
             let target = dir.join("models").join(&file);
             if need_upscaler && !target.is_file() {
@@ -183,7 +171,7 @@ fn jobs(hd_tools: &Path, need_upscaler: bool, need_python: bool) -> Vec<Job> {
                     url: format!("{base}{file}"),
                     target,
                     unpack_to: None,
-                    sha256: model_sha256(&file),
+                    sha256: Some(sha256),
                     staged: false,
                 });
             }
@@ -614,7 +602,6 @@ mod tests {
                 job.url
             );
         }
-        assert_eq!(MODEL_SHA256.len(), MODELS.len() * 2);
     }
 
     /// A branch can change under a pinned hash; a commit can't.
@@ -655,14 +642,15 @@ mod tests {
         let (head, tail) = REALESRGAN_ZIP_URL.split_at(REALESRGAN_ZIP_URL.rfind('/').unwrap() + 1);
         assert!(flat.contains(head) && flat.contains(tail));
         assert!(script.contains(UPSCAYL) && script.contains(CUSTOM));
-        for (base, model) in MODELS {
+        assert!(script.contains(REALESRGAN_ZIP_SHA256));
+        for (base, model, sums) in MODELS {
             let var = if base == UPSCAYL { "UPSCAYL" } else { "CUSTOM" };
             assert!(script.contains(&format!("({var}, \"{model}\")")), "{model}");
-        }
-        // And the script checks the same hashes.
-        assert!(script.contains(REALESRGAN_ZIP_SHA256));
-        for (file, sum) in MODEL_SHA256 {
-            assert!(script.contains(&format!("\"{file}\": \"{sum}\"")), "{file}");
+            // And the script checks the same hashes.
+            for (ext, sum) in MODEL_EXTENSIONS.into_iter().zip(sums) {
+                let line = format!("\"{model}.{ext}\": \"{sum}\"");
+                assert!(script.contains(&line), "{line}");
+            }
         }
     }
 
@@ -674,7 +662,7 @@ mod tests {
             if let Some(model) = style.model
                 && model != "realesrgan-x4plus"
             {
-                assert!(MODELS.iter().any(|(_, m)| *m == model), "{model}");
+                assert!(MODELS.iter().any(|(_, m, _)| *m == model), "{model}");
             }
         }
     }
@@ -724,7 +712,7 @@ mod tests {
         assert_eq!(steps_seen.len(), outcome.fetched.len());
         assert!(upscaler_exe(&dir).is_file());
         assert!(model_present(&dir, "realesrgan-x4plus"), "from the zip");
-        for (_, model) in MODELS {
+        for (_, model, _) in MODELS {
             assert!(model_present(&dir, model), "{model}");
         }
         // Nothing half-written left behind, and the zip is gone.
@@ -748,7 +736,7 @@ mod tests {
         let dir = realesrgan_dir(&tools);
         std::fs::create_dir_all(dir.join("models")).unwrap();
         std::fs::write(upscaler_exe(&dir), b"").unwrap();
-        for (_, model) in MODELS {
+        for (_, model, _) in MODELS {
             for ext in ["param", "bin"] {
                 std::fs::write(dir.join(format!("models/{model}.{ext}")), b"").unwrap();
             }
@@ -836,7 +824,7 @@ mod tests {
         let dir = realesrgan_dir(&tools);
         std::fs::create_dir_all(dir.join("models")).unwrap();
         std::fs::write(upscaler_exe(&dir), b"").unwrap();
-        for (_, model) in MODELS {
+        for (_, model, _) in MODELS {
             for ext in ["param", "bin"] {
                 std::fs::write(dir.join(format!("models/{model}.{ext}")), b"").unwrap();
             }
