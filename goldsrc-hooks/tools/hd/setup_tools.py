@@ -35,9 +35,21 @@ class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
 
 
+def download(url):
+    """The bytes at `url`, over https only: a plain http URL, a redirect to one
+    or any other failure ends the script with one line naming the URL (#2188).
+    Kept apart from `fetch` so `fetch` can add its own checks around it."""
+    if urllib.parse.urlsplit(url).scheme != "https":
+        sys.exit(f"{url}: refused a non-https URL")
+    try:
+        with OPENER.open(url) as r:
+            return r.read()
+    except urllib.error.URLError as err:
+        sys.exit(f"{url}: {err}")
+
+
 def fetch(url):
-    with OPENER.open(url) as r:
-        return r.read()
+    return download(url)
 
 
 def main():
