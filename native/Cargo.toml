@@ -73,6 +73,9 @@ test-log-redirect = []
 # Self dev-dependency: `native/tests/*.rs` and examples link this crate without
 # `cfg(test)`, so they get the redirect through the feature instead.
 native = { path = ".", features = ["test-log-redirect"] }
+# The https test server in `test_support::http_server` (#2162). ureq already
+# pulls in this rustls with these features, so it adds no crate to the build.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 # ── Binaries ────────────────────────────────────────────────────────────────
 # Real tools, not probes. Anything exploratory belongs in native/examples/,

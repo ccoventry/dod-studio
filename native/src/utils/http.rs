@@ -93,19 +93,27 @@ mod tests {
         assert!(!starts_on_https("not a url"));
     }
 
-    /// The agent an https download gets refuses a plain-http hop. A redirect
-    /// to http is such a hop: ureq runs the same check on the first request
-    /// and on every redirect it follows (#2162). The local server can't speak
-    /// TLS, so the test sends the agent to the plain-http hop directly.
+    /// The agent an https download gets follows a 302 from an https server
+    /// to a plain-http one and refuses the hop, so the plain-http server is
+    /// never asked (#2162). ureq checks `https_only` on every redirect it
+    /// follows; this pins that through a version bump.
     #[test]
-    fn an_https_download_refuses_a_plain_http_hop() {
-        use crate::test_support::http_server::{headers, serve};
+    fn an_https_download_refuses_a_redirect_to_plain_http() {
+        use crate::test_support::http_server::{TLS_CERT_PEM, headers, redirect, serve, serve_tls};
         let plain_http = serve(|mut stream| headers(&mut stream, 0));
-        let config = ureq::Agent::config_builder();
-        let agent = agent_for("https://fastdl.example/dod/maps/dod_anzio.bsp", config);
-        let result = agent.get(&plain_http).call();
+        let location = plain_http.clone();
+        let https = serve_tls(move |stream| redirect(stream, &location));
+        let local_cert = ureq::tls::Certificate::from_pem(TLS_CERT_PEM).unwrap();
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::Specific(std::sync::Arc::new(vec![
+                local_cert,
+            ])))
+            .build();
+        let config = ureq::Agent::config_builder().tls_config(tls).proxy(None);
+        let agent = agent_for(&https, config);
+        let result = agent.get(&https).call();
         assert!(
-            matches!(result, Err(ureq::Error::RequireHttpsOnly(_))),
+            matches!(&result, Err(ureq::Error::RequireHttpsOnly(hop)) if *hop == plain_http),
             "{result:?}"
         );
     }
