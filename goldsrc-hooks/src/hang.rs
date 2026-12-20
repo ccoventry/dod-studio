@@ -90,6 +90,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::minidump::{DumpKind, Dumper};
 use crate::names::console_name;
 use crate::setting::Cvar;
 
@@ -159,13 +160,6 @@ const MAX_SCAN_FRAMES: usize = 24;
 /// a hang has time to be thorough).
 const SCAN_DWORDS: usize = 1024;
 
-/// One kind of dump in [`dump_dir`]: its file name prefix and how many of
-/// its kind are kept, the oldest going first.
-struct DumpKind {
-    prefix: &'static str,
-    keep: usize,
-}
-
 /// A real freeze's dump: the newest [`MAX_DUMPS`] are kept.
 const REAL_DUMPS: DumpKind = DumpKind {
     prefix: "hang_",
@@ -178,8 +172,6 @@ const TEST_DUMPS: DumpKind = DumpKind {
     keep: 1,
 };
 const MAX_DUMPS: usize = 5;
-const DUMP_SUFFIX: &str = ".dmp";
-
 /// Set by `ds_debug_hang_test` for as long as it holds the engine thread, so
 /// the report says the freeze was made on purpose and its dump is a test's.
 pub(crate) static TEST_STALL: AtomicBool = AtomicBool::new(false);
@@ -518,51 +510,6 @@ fn write_dump(dumper: Option<&Dumper>, kind: &DumpKind) {
     unsafe { crate::debug::report(&line) };
 }
 
-/// Where the dumps go: `dumps\` in the hook log's folder
-/// (`<data folder>\logs\dumps\`, or under `DOD_STUDIO_LOG_DIR`), so
-/// the log line that names a dump and the dump travel together when the
-/// logs folder is zipped for a bug report.
-fn dump_dir() -> Option<std::path::PathBuf> {
-    crate::debug::log_dir().map(|dir| dir.join("dumps"))
-}
-
-/// `<prefix>YYYYMMDD_HHMMSS_<pid>.dmp` (`hang_`, `hangtest_`), so file order
-/// is time order.
-fn dump_file_name(
-    prefix: &str,
-    time: &windows_sys::Win32::Foundation::SYSTEMTIME,
-    pid: u32,
-) -> String {
-    format!(
-        "{prefix}{:04}{:02}{:02}_{:02}{:02}{:02}_{pid}{DUMP_SUFFIX}",
-        time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond
-    )
-}
-
-/// Deletes all but the newest `keep` dumps of ours whose names start with
-/// `prefix` in `dir`; other kinds' dumps are left alone.
-fn prune_dumps(dir: &std::path::Path, prefix: &str, keep: usize) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut dumps: Vec<std::path::PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(prefix) && n.ends_with(DUMP_SUFFIX))
-        })
-        .collect();
-    dumps.sort();
-    if dumps.len() > keep {
-        for old in &dumps[..dumps.len() - keep] {
-            // Best-effort cleanup of a dump this module wrote.
-            let _ = std::fs::remove_file(old);
-        }
-    }
-}
-
 /// Return addresses up the saved-`ebp` chain, read from `stack`, a copy of
 /// the stack starting at `esp`. Stops at the first frame pointer outside the
 /// copy, misaligned, or not above the one before (a chain must climb).
@@ -762,98 +709,6 @@ fn copy_stack(esp: usize, out: &mut [u8]) -> usize {
         )
     };
     if ok == 0 { 0 } else { read.min(len) }
-}
-
-/// `MiniDumpWriteDump`, from the system's `dbghelp.dll`, loaded at the
-/// watchdog's start (while nothing is stuck) rather than imported, so the
-/// DLL's own load never depends on it.
-struct Dumper {
-    write_dump: MiniDumpWriteDumpFn,
-}
-
-type MiniDumpWriteDumpFn = unsafe extern "system" fn(
-    process: windows_sys::Win32::Foundation::HANDLE,
-    process_id: u32,
-    file: windows_sys::Win32::Foundation::HANDLE,
-    dump_type: u32,
-    exception: *const c_void,
-    user_streams: *const c_void,
-    callback: *const c_void,
-) -> i32;
-
-/// What the dump holds: every thread's stack and context (always), the
-/// modules' data sections (`DemoPlayer.dll`'s and the engine's globals), the
-/// memory the stacks point into, handles, and thread and unloaded-module
-/// lists. Not the whole heap: that is hundreds of MB per dump.
-const DUMP_TYPE: u32 = 0x0000_0001 // MiniDumpWithDataSegs
-    | 0x0000_0004 // MiniDumpWithHandleData
-    | 0x0000_0020 // MiniDumpWithUnloadedModules
-    | 0x0000_0040 // MiniDumpWithIndirectlyReferencedMemory
-    | 0x0000_0100 // MiniDumpWithProcessThreadData
-    | 0x0000_1000; // MiniDumpWithThreadInfo
-
-impl Dumper {
-    fn load() -> Option<Self> {
-        use windows_sys::Win32::System::LibraryLoader::{
-            GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExA,
-        };
-        // Safety: loads a system DLL by name; null on failure.
-        let module = unsafe {
-            LoadLibraryExA(
-                c"dbghelp.dll".as_ptr().cast(),
-                std::ptr::null_mut(),
-                LOAD_LIBRARY_SEARCH_SYSTEM32,
-            )
-        };
-        if module.is_null() {
-            return None;
-        }
-        // Safety: looks up an export; None when it is missing.
-        let proc = unsafe { GetProcAddress(module, c"MiniDumpWriteDump".as_ptr().cast()) }?;
-        // Safety: MiniDumpWriteDump has this signature on every Windows.
-        let write_dump: MiniDumpWriteDumpFn = unsafe { std::mem::transmute(proc) };
-        Some(Self { write_dump })
-    }
-
-    /// Writes a dump of this process; returns its path and size.
-    fn write(&self, kind: &DumpKind) -> Result<(std::path::PathBuf, u64), String> {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
-
-        let dir = dump_dir().ok_or("no log folder")?;
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-        prune_dumps(&dir, kind.prefix, kind.keep.saturating_sub(1));
-        // Safety: fills a plain struct we own; cannot fail.
-        let mut now = unsafe { std::mem::zeroed() };
-        unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
-        let pid = unsafe { GetCurrentProcessId() };
-        let path = dir.join(dump_file_name(kind.prefix, &now, pid));
-        let file = std::fs::File::create(&path)
-            .map_err(|e| format!("could not create {}: {e}", path.display()))?;
-        // Safety: a valid process pseudo-handle and an open file handle; the
-        // three optional pointers are null.
-        let ok = unsafe {
-            (self.write_dump)(
-                GetCurrentProcess(),
-                pid,
-                file.as_raw_handle(),
-                DUMP_TYPE,
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        if ok == 0 {
-            let error = std::io::Error::last_os_error();
-            drop(file);
-            // Best-effort cleanup of the empty file this wrote.
-            let _ = std::fs::remove_file(&path);
-            return Err(format!("MiniDumpWriteDump failed: {error}"));
-        }
-        let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
-        Ok((path, bytes))
-    }
 }
 
 #[cfg(test)]
@@ -1102,6 +957,7 @@ mod tests {
 
     #[test]
     fn dump_names_sort_by_time_and_only_ours_are_pruned() {
+        use crate::minidump::{dump_file_name, prune_dumps};
         let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
         t.wYear = 2026;
         t.wMonth = 11;

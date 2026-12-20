@@ -410,6 +410,7 @@ mod map_text;
 mod map_weather;
 mod map_wind;
 mod mg_reload_hint;
+mod minidump;
 mod missing_shots;
 mod msglog;
 mod nameplates;
