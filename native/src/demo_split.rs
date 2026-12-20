@@ -451,7 +451,7 @@ pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, St
         Some(segs) => Ok(segs),
         None => {
             let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-            Ok(segments(&demo))
+            found_segments(&demo)
         }
     }
 }
@@ -615,7 +615,18 @@ pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> 
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-    Ok(segments(&demo))
+    found_segments(&demo)
+}
+
+/// [`segments`], or an error for a demo whose directory lists no entries:
+/// its signons still mark it as multi-map (the scan reads the bytes, not the
+/// directory), so "no maps" would read as a split with nothing in it
+/// (#2148).
+fn found_segments(demo: &Demo) -> Result<Vec<MapSegment>, String> {
+    if demo.directory.entries.is_empty() {
+        return Err(crate::messages::demo_split::demo_directory_is_empty());
+    }
+    Ok(segments(demo))
 }
 
 /// One demo a split wrote.
@@ -739,7 +750,7 @@ pub fn split_file_cancellable(
         })
     })
     .map_err(|e| read_error(&bytes, e))?;
-    let segs = segments(&demo);
+    let segs = found_segments(&demo)?;
     let keep: Vec<usize> = match keep {
         Keep::These(k) => k.to_vec(),
         Keep::AtLeast(min) => keep_at_least(&segs, min),
