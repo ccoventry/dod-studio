@@ -4,7 +4,7 @@ Upscayl project. Safe to run again: anything already there is skipped.
 
 usage: python setup_tools.py
 """
-import io, os, sys, urllib.request, zipfile
+import io, os, sys, urllib.error, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEST = os.path.join(HERE, "realesrgan")
@@ -20,8 +20,23 @@ MODELS = {  # style: (base URL, model file name)
 }
 
 
+class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to another https URL. urllib's own handler
+    follows https to plain http, where anyone on the path could swap the
+    upscaler for something else (#2188, as the app's download, #2162)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise urllib.error.HTTPError(
+                req.full_url, code, f"refused a redirect to a non-https URL: {newurl}", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
+
+
 def fetch(url):
-    with urllib.request.urlopen(url) as r:
+    with OPENER.open(url) as r:
         return r.read()
 
 
