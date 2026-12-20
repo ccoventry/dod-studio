@@ -54,6 +54,13 @@ jobs:
           MANUAL_VERSION: ${{ github.event.inputs.version }}
         run: |
           if [ -n "$MANUAL_VERSION" ]; then
+            # A plain X.Y.Z only: Studio reads a pre-release suffix as an
+            # experimental build, and would then offer this stable build any
+            # version, an older one included (#2163).
+            if ! [[ "$MANUAL_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::The version override must be X.Y.Z (digits only, no 'v', no suffix), not '${MANUAL_VERSION}'."
+              exit 1
+            fi
             echo "RELEASE_VERSION=${MANUAL_VERSION}" >> "$GITHUB_OUTPUT"
             exit 0
           fi

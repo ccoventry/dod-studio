@@ -29,7 +29,7 @@ Four files carry a `version` field, but they don't all mean the same thing:
 
 So a routine merge to `main` just becomes the next patch automatically — `0.1.0` → `0.1.1` → `0.1.2` → ... with zero manual steps. This is why "main is 0.1.1" even though `Cargo.toml` still says `0.1.0` on disk: `0.1.1` is a tag/release that happened, not a file edit that landed.
 
-The workflow also accepts an optional `workflow_dispatch` `version` input — a manual override for the rare case that needs one (e.g. skipping a patch number, or re-cutting a release). Leave it blank for the normal auto-computed path.
+The workflow also accepts an optional `workflow_dispatch` `version` input — a manual override for the rare case that needs one (e.g. skipping a patch number, or re-cutting a release). Leave it blank for the normal auto-computed path. An override must be a plain `X.Y.Z`: the workflow refuses a suffix, since Studio reads a pre-release suffix as an experimental build and would then offer that stable build any version, an older one included (#2163).
 
 **No release with unchecked test steps (#1909).** Before a `dev` → `main` release PR, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked (these are steps of PRs merged before the test-before-merge rule, docs/pr_rules.md, "Test steps run before merge"; no new step is added for a merged PR): run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands before the release.
 
@@ -49,9 +49,9 @@ Published as a real (non-draft, non-prerelease) GitHub Release tagged `v<version
 
 **Version entry is currently required, and free-text:**
 - The `version` input asks for "the version this build is heading toward" (e.g. `0.1.2`) — your own guess at what the *next* stable version will eventually be, not a value read from anywhere.
-- Never enter a lower version than the previous experimental build's: on its own channel Studio offers only a higher version (#2163), so a build numbered below the one experimental users run is never offered to them.
+- Never enter a lower version than the previous experimental build's: on its own channel Studio offers only a higher version (#2163), so a build numbered below the one experimental users run is never offered to them. The workflow refuses such an input, and one that isn't a plain `X.Y.Z`.
 - The workflow appends `-<GitHub run number>` automatically (e.g. `0.1.2-47`). This isn't cosmetic — it's load-bearing for three reasons documented in the workflow itself:
-  1. A semver pre-release suffix (`-47`) always sorts *below* the plain version it's attached to, so an experimental build only ever offers itself as an update to someone already on an older experimental build — never to someone on the matching stable release.
+  1. A semver pre-release suffix (`-47`) always sorts *below* the plain version it's attached to, so an experimental build only ever offers itself as an update to someone already on an older experimental build — never to a stable build checking the Stable channel.
   2. The run number is monotonically increasing across dispatches, unlike a git short-SHA (which sorts alphabetically, not chronologically) — so a second experimental build always looks newer than the first.
   3. The MSI/WiX bundler Tauri uses on Windows only accepts a single, purely-numeric pre-release segment. `-dev.<sha>` and `-dev.<run number>` were both tried and rejected by real builds before landing on the current bare `-<run number>` — see the workflow's own comment and [this Tauri discussion](https://github.com/tauri-apps/tauri/discussions/7600) for the failure mode.
 

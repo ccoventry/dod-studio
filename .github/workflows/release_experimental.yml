@@ -132,8 +132,39 @@ jobs:
         shell: bash
         env:
           RELEASE_VERSION: ${{ github.event.inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must be X.Y.Z (digits only, no 'v', no suffix), not '${RELEASE_VERSION}'."
+            exit 1
+          fi
           EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
+          # Studio offers only a higher version on the build's own channel
+          # (#2163), so a build below the one experimental users run would
+          # never reach them: it must be above the current experimental
+          # release's version (its latest.json), when there is one.
+          if gh release view experimental-latest > /dev/null 2>&1; then
+            CURRENT=$(gh release download experimental-latest --pattern latest.json --output - \
+              | node -e "let s = ''; process.stdin.on('data', d => (s += d)).on('end', () => process.stdout.write(String(JSON.parse(s).version)))")
+            # Both are X.Y.Z-N with a numeric N, where semver's order is the
+            # order of the four numbers.
+            NEXT="$EXPERIMENTAL_VERSION" CURRENT="$CURRENT" node -e "
+              const parts = (v) => /^(\d+)\.(\d+)\.(\d+)-(\d+)$/.exec(v)?.slice(1).map(Number);
+              const next = parts(process.env.NEXT);
+              const current = parts(process.env.CURRENT);
+              if (!current) {
+                console.log('::error::The current experimental release\'s version, ' + process.env.CURRENT + ', is not X.Y.Z-N.');
+                process.exit(1);
+              }
+              const i = next.findIndex((n, k) => n !== current[k]);
+              if (i < 0 || next[i] < current[i]) {
+                console.log('::error::' + process.env.NEXT + ' is not above the current experimental release, ' + process.env.CURRENT + ': Studio would never offer it to experimental users. Enter a version at least as high as the current one.');
+                process.exit(1);
+              }
+            "
+          else
+            echo "No experimental-latest release yet: nothing to compare the version with."
+          fi
           node -e "
             const fs = require('fs');
             const version = process.env.EXPERIMENTAL_VERSION;
