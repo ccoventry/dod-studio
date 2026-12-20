@@ -22,6 +22,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 50
     steps:
       - name: Checkout dev
         uses: actions/checkout@v7
