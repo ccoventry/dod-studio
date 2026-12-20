@@ -122,8 +122,9 @@ def main(argv=None):
     result = decide(args.event, args.base, paths)
     for name in OUTPUTS:
         print(f"{name}={'true' if result[name] else 'false'}")
-    print(f"{len([p for p in paths if p.strip()])} changed files: "
-          + ", ".join(n for n in OUTPUTS if result[n]), file=sys.stderr)
+    # "none" so a docs-only PR's line doesn't end in nothing (#2175).
+    areas = ", ".join(n for n in OUTPUTS if result[n]) or "none"
+    print(f"{len([p for p in paths if p.strip()])} changed files: {areas}", file=sys.stderr)
     return 0
 
 
