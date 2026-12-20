@@ -1016,6 +1016,7 @@ dependencies = [
  "lock-recover",
  "log",
  "native",
+ "semver",
  "serde",
  "serde_json",
  "sysinfo",
