@@ -118,16 +118,22 @@ fn log_date(name: &str) -> Option<(ReportFileKind, NaiveDate)> {
         .map(|d| (kind, d))
 }
 
-/// Whether `name` is a crash dump of one of `programs`, or a hook freeze or
-/// crash dump.
-fn is_dump_of(name: &str, programs: &[String]) -> bool {
+/// Whether `name` is a crash dump of one of `programs`, or, in the hook's
+/// own dumps folder (`in_hook_dir`), a hook freeze or crash dump. Windows'
+/// `CrashDumps` folder holds every program's dumps, so a `crash_` or
+/// `hang_` name there is someone else's.
+fn is_dump_of(name: &str, programs: &[String], in_hook_dir: bool) -> bool {
     let lower = name.to_ascii_lowercase();
     if !lower.ends_with(DUMP_SUFFIX) {
         return false;
     }
-    lower.starts_with(HANG_DUMP_PREFIX)
-        || lower.starts_with(CRASH_DUMP_PREFIX)
+    (in_hook_dir && (lower.starts_with(HANG_DUMP_PREFIX) || lower.starts_with(CRASH_DUMP_PREFIX)))
         || programs.iter().any(|p| lower.starts_with(&format!("{p}.")))
+}
+
+/// Whether `dir` is the hook's own dumps folder, `<logs>\dumps`.
+fn is_hook_dump_dir(sources: &ReportSources, dir: &Path) -> bool {
+    dir == sources.logs_dir.join("dumps")
 }
 
 fn report_file(path: PathBuf, kind: ReportFileKind) -> Option<ReportFile> {
@@ -188,12 +194,13 @@ fn newest_dump(sources: &ReportSources) -> Option<ReportFile> {
     sources
         .dump_dirs
         .iter()
-        .flat_map(|dir| entries(dir))
-        .filter(|path| {
+        .flat_map(|dir| entries(dir).map(move |path| (is_hook_dump_dir(sources, dir), path)))
+        .filter(|(in_hook_dir, path)| {
             path.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| is_dump_of(n, &sources.dump_programs))
+                .is_some_and(|n| is_dump_of(n, &sources.dump_programs, *in_hook_dir))
         })
+        .map(|(_, path)| path)
         .filter_map(|path| report_file(path, ReportFileKind::CrashDump))
         .max_by_key(|f| f.modified_unix_secs)
 }
@@ -221,7 +228,13 @@ fn is_offered(sources: &ReportSources, path: &Path, today: NaiveDate) -> Option<
         return (date >= oldest && date <= today).then_some(kind);
     }
     let in_dump_dir = sources.dump_dirs.iter().any(|d| d == parent);
-    (in_dump_dir && is_dump_of(name, &sources.dump_programs)).then_some(ReportFileKind::CrashDump)
+    (in_dump_dir
+        && is_dump_of(
+            name,
+            &sources.dump_programs,
+            is_hook_dump_dir(sources, parent),
+        ))
+    .then_some(ReportFileKind::CrashDump)
 }
 
 /// The files a dialog showed, checked again just before a save.
@@ -363,9 +376,16 @@ mod tests {
 
     #[test]
     fn a_hook_freeze_or_crash_dump_counts_as_a_crash_dump() {
-        assert!(is_dump_of("hang_20261128_024953_28116.dmp", &[]));
-        assert!(is_dump_of("crash_20261220_090507_42.dmp", &[]));
-        assert!(!is_dump_of("hang_notes.txt", &[]));
+        assert!(is_dump_of("hang_20261128_024953_28116.dmp", &[], true));
+        assert!(is_dump_of("crash_20261220_090507_42.dmp", &[], true));
+        assert!(!is_dump_of("hang_notes.txt", &[], true));
+    }
+
+    #[test]
+    fn a_hook_style_name_in_windows_crash_dumps_is_another_programs() {
+        assert!(!is_dump_of("crash_20261220_090507_42.dmp", &[], false));
+        assert!(!is_dump_of("hang_20261128_024953_28116.dmp", &[], false));
+        assert!(is_dump_of("hl.exe.5328.dmp", &["hl.exe".into()], false));
     }
 
     #[test]

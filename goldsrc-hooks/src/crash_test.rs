@@ -54,16 +54,18 @@ fn crash_now(launch_option: bool, at_menu: bool, frames: u32) -> bool {
 /// frame on the engine thread by `commands::poll`; after the option is
 /// found missing, one atomic load and one cached read.
 pub fn poll() {
-    if FRAMES.load(Ordering::Relaxed) > MENU_FRAMES || !launched_with_option() {
+    let launch_option = launched_with_option();
+    if FRAMES.load(Ordering::Relaxed) > MENU_FRAMES || !launch_option {
         return;
     }
     let at_menu = !crate::engine::playing_demo() && crate::map_text::level_name().is_none();
-    if !at_menu {
+    let frames = if at_menu {
+        FRAMES.fetch_add(1, Ordering::Relaxed) + 1
+    } else {
         FRAMES.store(0, Ordering::Relaxed);
-        return;
-    }
-    let frames = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
-    if !crash_now(true, at_menu, frames) {
+        0
+    };
+    if !crash_now(launch_option, at_menu, frames) {
         return;
     }
     unsafe {

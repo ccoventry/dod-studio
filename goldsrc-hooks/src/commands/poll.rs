@@ -300,6 +300,7 @@ pub fn poll() {
     if engine::on_engine_thread() {
         crate::hang::beat();
         crate::crash_test::poll();
+        crate::crash_dump::keep_filter();
     }
     // Cvar-backed polling: each reads a `CVAR_*` pointer that stays null
     // when its cvar did not register, and then does nothing.

@@ -383,6 +383,11 @@ fn watch() {
         match state.step(count, loads, epoch.elapsed(), threshold(CVAR.value())) {
             Event::Nothing => {}
             Event::Hung(stalled) => {
+                // A crash's dump being written stops frames too; that is
+                // not a freeze, and dbghelp can't write two dumps at once.
+                if crate::crash_dump::writing() {
+                    continue;
+                }
                 // Safety: no arguments.
                 if unsafe { windows_sys::Win32::System::Diagnostics::Debug::IsDebuggerPresent() }
                     != 0
