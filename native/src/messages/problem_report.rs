@@ -30,6 +30,10 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
+/// What a password-like setting's value is replaced with in a report's
+/// logs (`problem_report::secrets`, #2156).
+pub const HIDDEN_VALUE: &str = "<hidden>";
+
 /// The engine build line of a report when the game's path isn't set.
 pub const ENGINE_GAME_NOT_SET: &str = "game not set";
 
