@@ -110,7 +110,7 @@ pub(super) unsafe extern "thiscall" fn demo_list_on_command(this: *mut c_void, r
                 return;
             }
             Some(row) if !row.trim_end_matches('"').ends_with('/') => {
-                let line = match crate::review_load::viewdemo_row_line(&row) {
+                let line = match crate::studio_panel::demos_tab::viewdemo_row_line(&row) {
                     Ok(line) => line,
                     Err(why) => {
                         crate::commands::console_print(&format!("{NAME}: {why}\n"));

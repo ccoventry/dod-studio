@@ -268,6 +268,17 @@ fn rows_are_parent_folders_then_demos_with_spaces_quoted() {
     );
 }
 
+/// The demo bar runs `viewdemo <row>` as it is, so a `;` left bare would end
+/// the command there and run the rest (#2148).
+#[test]
+fn a_demo_row_with_a_semicolon_is_quoted() {
+    let entries = [("t;quit.dem".to_string(), false)];
+    assert_eq!(
+        rows("demos/", entries, |_, _| true, false),
+        vec!["\"demos/t;quit.dem\""]
+    );
+}
+
 #[test]
 fn a_name_in_two_search_paths_is_listed_once() {
     let entries = [

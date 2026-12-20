@@ -252,30 +252,3 @@ fn the_three_minutes_start_again_when_fast_load_is_turned_on() {
     );
     assert_eq!(load_since(since, Pace::Fast, Pace::SettingOff, now), since);
 }
-
-#[test]
-fn a_demos_tab_row_is_always_quoted_so_a_semicolon_runs_nothing() {
-    // Bare, the engine would end the command at the `;` and run `quit`.
-    assert_eq!(
-        viewdemo_row_line("pug;unbindall;quit.dem").unwrap(),
-        "viewdemo \"pug;unbindall;quit.dem\"\n"
-    );
-    assert_eq!(
-        viewdemo_row_line("demos/a b.dem").unwrap(),
-        "viewdemo \"demos/a b.dem\"\n"
-    );
-    // A row the list already quoted keeps one pair of quotes.
-    assert_eq!(
-        viewdemo_row_line(" \"demos/a b.dem\" ").unwrap(),
-        "viewdemo \"demos/a b.dem\"\n"
-    );
-}
-
-#[test]
-fn a_demos_tab_row_with_a_quote_or_a_line_break_is_refused() {
-    assert!(viewdemo_row_line("a\"; quit; \"b.dem").is_err());
-    assert!(viewdemo_row_line("a.dem\nquit").is_err());
-    assert!(viewdemo_row_line("a.dem\rquit").is_err());
-    assert!(viewdemo_row_line("  ").is_err());
-    assert!(viewdemo_row_line("\"\"").is_err());
-}

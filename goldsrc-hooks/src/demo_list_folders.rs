@@ -22,7 +22,7 @@
 //!   fill is the only code that passes it -- gets this module's listing of the
 //!   current folder instead: `../`, each subfolder as `name/`, then the demos.
 //!   Every row is a full path from `dod/`, so a demo row is already what
-//!   `viewdemo` needs; one with a space is wrapped in quotes, which the
+//!   `viewdemo` needs; one with a space, `:` or `;` is wrapped in quotes, which the
 //!   demo bar passes through unchanged. Every other call goes straight to the
 //!   file system.
 //! - **The window's `OnCommand`** (slot 87). `load` on a row ending in `/`
@@ -866,9 +866,11 @@ fn rows(
             out.push(format!("{folder}{name}/"));
         } else if name.to_ascii_lowercase().ends_with(".dem") {
             let path = format!("{folder}{name}");
-            // The demo bar runs `viewdemo <row>` unquoted, and the console
-            // splits an unquoted `D:/...` at the `:`.
-            demos.push(if path.contains(' ') || path.contains(':') {
+            // The demo bar runs `viewdemo <row>` unquoted: the console
+            // splits an unquoted `D:/...` at the `:`, and its command buffer
+            // ends the command at an unquoted `;`, so `t;quit.dem` would run
+            // `quit` (#2148).
+            demos.push(if path.contains([' ', ':', ';']) {
                 format!("\"{path}\"")
             } else {
                 path
