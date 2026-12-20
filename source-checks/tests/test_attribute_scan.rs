@@ -25,6 +25,12 @@
 //! What it can miss: an un-attributed test whose name is also used elsewhere in
 //! its module, or (when `pub`) anywhere in the workspace. Zero false positives
 //! on today's tree is the bar; widen the heuristic only with that kept.
+//!
+//! A second check: every `#[ignore]` gives its reason, `#[ignore = "needs
+//! ..."]` (#2159). An ignored test never runs in CI, so the reason is what
+//! tells the weekly run of every ignored test (`docs/housekeeping.md` section
+//! 8), and the next reader, what it needs. A bare `#[ignore]`, one that
+//! `cfg_attr` adds, or an empty reason fails, with the place.
 
 mod source_tree;
 
@@ -403,6 +409,92 @@ fn external_module_files(file: &Path, module: &ExternalMod) -> Vec<PathBuf> {
         base.join(format!("{name}.rs")),
         base.join(name).join("mod.rs"),
     ]
+}
+
+/// The 1-based lines of `raw` (a file's text) where an `#[ignore]` gives no
+/// reason: a bare `#[ignore]`, `#[cfg_attr(.., ignore)]`, or `#[ignore = ""]`.
+/// Attributes are read from the blanked text, so one in a comment or string
+/// doesn't count.
+fn ignores_without_a_reason(raw: &str) -> Vec<usize> {
+    let text = blank_comments_and_strings(raw);
+    let mut lines = Vec::new();
+    let mut from = 0;
+    while let Some(p) = text[from..].find("#[") {
+        let at = from + p;
+        from = at + 2;
+        let Some(end) = text[at..].find(']').map(|e| at + e + 1) else {
+            break;
+        };
+        let attr: String = text[at..end].split_whitespace().collect();
+        let bare =
+            attr == "#[ignore]" || (attr.starts_with("#[cfg_attr(") && attr.ends_with(",ignore)]"));
+        // Blanking empties every string, so the reason is read from `raw`.
+        let empty = attr.starts_with("#[ignore=")
+            && raw_span(raw, &text, at, end)
+                .split('"')
+                .nth(1)
+                .is_some_and(|reason| reason.trim().is_empty());
+        if bare || empty {
+            lines.push(text[..at].matches('\n').count() + 1);
+        }
+    }
+    lines
+}
+
+/// The text of `raw` at the byte span `from..to` of its blanked copy `text`.
+/// Blanking replaces characters one for one, so the spans match by
+/// character, not by byte (a blanked `é` is one byte shorter).
+fn raw_span<'a>(raw: &'a str, text: &str, from: usize, to: usize) -> &'a str {
+    let skip = text[..from].chars().count();
+    let take = text[from..to].chars().count();
+    let start = raw.char_indices().nth(skip).map_or(raw.len(), |(b, _)| b);
+    let end = raw[start..]
+        .char_indices()
+        .nth(take)
+        .map_or(raw.len(), |(b, _)| start + b);
+    &raw[start..end]
+}
+
+#[test]
+fn every_ignore_gives_its_reason() {
+    let mut findings = Vec::new();
+    for file in rust_files() {
+        for line in ignores_without_a_reason(&read(&file)) {
+            findings.push(format!("{}:{line}", relative(&file)));
+        }
+    }
+    assert!(
+        findings.is_empty(),
+        "#[ignore] with no reason: write what the test needs, #[ignore = \"needs ...\"] \
+         (the demo and its variable, or why it only runs by hand), #2159:\n{}",
+        findings.join("\n")
+    );
+}
+
+#[test]
+fn flags_a_bare_ignore_and_passes_one_with_its_reason() {
+    let src = [
+        "#[test]",
+        "#[ignore]",
+        "fn a() {}",
+        "#[test]",
+        "#[ignore = \"needs a demo: DOD_ANALYSIS_DEMOS\"]",
+        "fn b() {}",
+        "#[test]",
+        "#[cfg_attr(windows, ignore)]",
+        "fn c() {}",
+        "#[test]",
+        "#[ignore = \" \"]",
+        "fn d() {}",
+        "// é in a comment before the next one shifts no span",
+        "// #[ignore] in a comment, and \"#[ignore]\" in a string",
+        "#[cfg_attr(windows, ignore = \"needs the WMI service\")]",
+        "fn e() {}",
+        "#[ignore = \"\"]",
+        "fn f() {}",
+    ]
+    .join("\n");
+    assert_eq!(ignores_without_a_reason(&src), vec![2, 8, 11, 17]);
 }
 
 #[test]
