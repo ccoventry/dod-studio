@@ -1,5 +1,6 @@
 //! Masks the Windows account in a crash dump a problem report attaches
-//! (#934).
+//! (#934), and the PC name and Steam sign-ins in its text files
+//! ([`mask_text`], #2156).
 //!
 //! A dump is binary: a longer replacement would shift every offset after
 //! it, so what is hidden is overwritten with as many `x`s instead and the
@@ -79,6 +80,24 @@ impl<'a> Ticker<'a> {
 /// Returns how many places were masked.
 pub fn mask_bytes(bytes: &mut [u8], identity: &Identity) -> usize {
     mask_bytes_with_progress(bytes, identity, &mut |_| {})
+}
+
+/// [`mask_bytes`] over a text file's UTF-8, for the logs and the report's
+/// own text (#2156): a UNC path names this PC (`\\PC\share`) and a log can
+/// name a Steam sign-in, so the identity list a dump is masked for covers
+/// the text files too. The ANSI forms are left out, since the text is
+/// UTF-8 and their bytes could match the middle of another character. A
+/// variable's value cut at its longest can end mid-character, so a broken
+/// character comes back as U+FFFD.
+pub fn mask_text(text: String, identity: &Identity) -> String {
+    let text_identity = Identity {
+        ansi_name: None,
+        home_ansi: None,
+        ..identity.clone()
+    };
+    let mut bytes = text.into_bytes();
+    mask_bytes(&mut bytes, &text_identity);
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
 /// The words the word pass masks: this PC's name and every Steam sign-in,
