@@ -57,6 +57,19 @@ class PinTests(unittest.TestCase):
                 with self.subTest(file=path.name, uses=ref):
                     self.assertRegex(ref, PINNED)
 
+    def test_each_action_is_pinned_to_one_commit_everywhere(self):
+        # One bump moves them all, and the releases build with the commit CI tested.
+        commits = {}
+        for path in FILES:
+            for ref in uses_lines(path.read_text(encoding="utf-8")):
+                m = re.match(r"^([\w.-]+/[\w.-]+)(?:/[\w./-]+)?@([0-9a-f]{40})", ref)
+                if m:
+                    commits.setdefault(m.group(1), set()).add(m.group(2))
+        self.assertTrue(commits)
+        for action, shas in commits.items():
+            with self.subTest(action=action):
+                self.assertEqual(len(shas), 1, sorted(shas))
+
     def test_rust_toolchain_is_pinned_to_its_master_branch(self):
         # Upstream deletes and remakes its `stable` and per-version branches on
         # every update, so a commit of theirs stops being on any branch; master's
