@@ -78,9 +78,7 @@ WEB_AND_PYTHON = [
     "studio/src/", "studio/tests/web/", "studio/vite.config.web.js", "studio/playwright.config.web.js",
 ]
 
-DOCS = ["docs/", "*.md"]
-
-OUTPUTS = ["everything", "docs_only", "rust", "hooks", "frontend", "web_python"]
+OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python"]
 
 
 def matches(path, pattern):
@@ -103,16 +101,14 @@ def decide(event, base, paths):
     paths = [p.strip().replace("\\", "/") for p in paths if p.strip()]
     everything = event != "pull_request" or base != "dev" or not paths or any_match(paths, ALWAYS_ALL)
     if everything:
-        return {name: name != "docs_only" for name in OUTPUTS}
+        return {name: True for name in OUTPUTS}
     areas = {
         "rust": any_match(paths, RUST),
         "hooks": any_match(paths, HOOKS),
         "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE),
         "web_python": any_match(paths, WEB_AND_PYTHON),
     }
-    # Only a report line: a README inside a crate still runs that crate's jobs.
-    docs_only = not any(areas.values()) and all(any(matches(p, d) for d in DOCS) for p in paths)
-    return {"everything": False, "docs_only": docs_only, **areas}
+    return {"everything": False, **areas}
 
 
 def main(argv=None):

@@ -134,9 +134,9 @@ jobs:
       # 64-bit here only lengthened the slowest job.
       #
       # --lib --bins --tests: a plain `cargo test` also builds and links every
-      # example (114 R&D probes in native/ and analysis/), which run no tests;
-      # Clippy's --all-targets still checks that they compile. The doc tests
-      # (only dem-patch has any) run in a step of their own.
+      # example (the R&D probes: 146 in native/ and analysis/, 2026-12), which
+      # run no tests; Clippy's --all-targets still checks that they compile.
+      # The doc tests (only dem-patch has any) run in a step of their own.
       - name: cargo test (${{ matrix.part }})
         run: cargo test ${{ matrix.packages }} --lib --bins --tests --locked
 
