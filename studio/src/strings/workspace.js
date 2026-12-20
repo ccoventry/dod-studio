@@ -82,6 +82,13 @@ export const WORKSPACE_STRINGS = {
     CLEAR_ALL_BUTTON: 'Clear All',
     CLEAR_ALL_TITLE_TOOLTIP: 'Remove every demo matching the current search — the whole queue if search is empty.',
     SELECT_ALL_CB_TITLE: 'Select/deselect all visible demos',
+    // A group heading's own box (#2063) and a shift-click over a range of rows (#2064).
+    ROW_CHECK_TITLE: 'Tick this demo. Shift-click another box to tick or untick every demo between the two.',
+    rowCheckLabel: (demoName) => `Select ${demoName}`,
+    HEADING_CHECK_TITLE: 'Tick or untick every demo shown in this group',
+    headingCheckLabel: (heading) => `Select every demo in ${heading}`,
+    headingCheckLog: (heading, count, ticked) => `[queue] Group box: ${ticked ? 'ticked' : 'unticked'} ${count} demos under "${heading}"`,
+    rangeCheckLog: (count, ticked) => `[queue] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${count} demos in a row`,
     TABLE_HEADER_DEMO_FILE: 'Demo File',
     TABLE_HEADER_HIGHLIGHTS: 'Highlights',
     TABLE_HEADER_SELECTED: 'Selected',
