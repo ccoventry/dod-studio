@@ -1023,13 +1023,14 @@ fn name_keys_keep_letters_and_digits_only() {
     assert_eq!(name_key("Hildebrand?"), "hildebrand");
     assert_eq!(name_key("clinicMANSION   тωὶﮐт~"), "clinicmansionтωὶﮐт");
     assert_eq!(name_key("~ ! :D"), "d");
-    assert_eq!(name_key("[: :] ~~"), "");
+    assert_eq!(name_key("[: :] ~~"), "[: :] ~~");
 }
 
 #[test]
 fn players_with_symbol_only_names_do_not_agree_by_their_names() {
-    // Both halves' only name for each player is symbols: empty keys never
-    // match each other, so the names cannot join the halves.
+    // Both halves' only name for each player is symbols, and different ones:
+    // different symbol-only names do not agree, so the names cannot join the
+    // halves.
     let first: Vec<(String, String)> = ids("11").into_iter().map(|id| (id, "~~".into())).collect();
     let second: Vec<(String, String)> =
         ids("11").into_iter().map(|id| (id, "!!!".into())).collect();

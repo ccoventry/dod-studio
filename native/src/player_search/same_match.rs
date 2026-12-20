@@ -24,7 +24,8 @@
 //!   [`SAME_NAMES_WITHOUT_KILLS`] of the shared players with a name in
 //!   common instead. Names are compared by their letters and digits only,
 //!   lower-cased ([`name_key`]): a team that changes its tag's punctuation
-//!   between halves (`pb&j m00cat`, `pb j m00cat`) keeps its names.
+//!   between halves (`pb&j m00cat`, `pb j m00cat`) keeps its names. A name of symbols only keeps its trimmed,
+//!   lower-cased text, so the same symbols agree and different ones do not.
 //! - **Other half of the same match:** as above, but the spawn counts 1 to
 //!   [`MAX_HALF_GAP`] apart (the map is loaded again between halves). Players
 //!   often reconnect between halves, so user ids that differ do not keep two
@@ -110,7 +111,7 @@
 
 use super::DemoMatch;
 use super::roster::{DemoType, Roster};
-use analysis::MIN_SHARE;
+use analysis::{MIN_SHARE, name_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -201,10 +202,7 @@ impl<'a> Facts<'a> {
                 let names = p
                     .names
                     .iter()
-                    .map(|n| match name_key(n) {
-                        key if key.is_empty() => n.trim().to_lowercase(),
-                        key => key,
-                    })
+                    .map(|n| name_key(n))
                     .filter(|n| !n.is_empty())
                     .collect();
                 Some((id, names))
@@ -300,18 +298,6 @@ enum Relation {
     SameHalf,
     /// The other half, this many map loads apart.
     OtherHalf(u32),
-}
-
-/// A player's name as the test compares it: its letters and digits,
-/// lower-cased, without punctuation, symbols or spaces. A team renames its tag
-/// between halves (`pb&j m00cat` and `pb j m00cat`). A name of symbols only
-/// has an empty key; [`Facts::of`] then falls back to the trimmed, lower-cased
-/// name, so the same symbols agree and different ones do not.
-fn name_key(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
 }
 
 /// A server name's [`SERVER_PART_SEPARATOR`] parts, lower-cased, each as its

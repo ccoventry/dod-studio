@@ -326,6 +326,14 @@ fn known_risk_a_rematch_with_unchanged_names_merges() {
 }
 
 #[test]
+fn name_keys_keep_letters_and_digits_and_fall_back_for_symbols() {
+    assert_eq!(name_key("pb&j X"), name_key("pb j x"));
+    assert_eq!(name_key("Hildebrand?"), "hildebrand");
+    assert_eq!(name_key("Ünï~Cödé9"), "ünïcödé9");
+    assert_eq!(name_key("  ~~ "), "~~");
+}
+
+#[test]
 fn a_changed_tag_punctuation_between_halves_keeps_the_names_agreeing() {
     // `alpha|ace` in the first half, `alpha&|ace` in the second: the same
     // players, so the halves are one match of two halves.

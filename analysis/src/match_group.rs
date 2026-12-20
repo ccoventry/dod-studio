@@ -487,7 +487,7 @@ pub(crate) enum Relation {
 /// a team that changes its tag's punctuation between halves (`pb&j x`,
 /// `pb j x`) keeps its names. A name of symbols only keeps its trimmed,
 /// lower-cased text.
-fn name_key(name: &str) -> String {
+pub fn name_key(name: &str) -> String {
     let key: String = name
         .chars()
         .filter(|c| c.is_alphanumeric())
