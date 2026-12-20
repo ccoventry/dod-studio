@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import {
+  registeredCommands as commandsIn,
+  registeredPlugins,
+  unknownCommands,
+} from '../tests/e2e/mocks/registered_commands.js';
 
 // Two guards on the bridge every backend call goes through (#2170;
 // ipc_bridge_only.test.js keeps `invoke` inside it). Each `invoke(...)`
@@ -11,6 +16,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const BRIDGE = read('./ipc_bridge.js');
 const LIB_RS = read('../src-tauri/src/lib.rs');
 const E2E_CORE_MOCK = read('../tests/e2e/mocks/tauri-core.js');
+const registeredCommands = () => commandsIn(LIB_RS);
 
 /** The source with comments and the text inside string literals turned to
  *  spaces (newlines kept), so every index still points at the same place and a
@@ -151,20 +157,6 @@ function invokedCommands() {
   return names;
 }
 
-/** The commands lib.rs hands to `tauri::generate_handler!`, by the name the
- *  frontend uses (the function's name, without its module path). */
-function registeredCommands() {
-  const list = LIB_RS.match(/generate_handler!\s*\[([\s\S]*?)\]/);
-  expect(list, 'generate_handler! not found in lib.rs').not.toBeNull();
-  return new Set(
-    list[1]
-      .replace(/\/\/.*$/gm, '')
-      .split(',')
-      .map((path) => path.trim().split('::').pop())
-      .filter(Boolean),
-  );
-}
-
 /** The command names the e2e harness answers by default (DEFAULT_HANDLERS). */
 function defaultMockCommands() {
   const block = E2E_CORE_MOCK.match(/const DEFAULT_HANDLERS = \{([\s\S]*?)\n\};/);
@@ -195,6 +187,15 @@ describe('the e2e tauri-core mock', () => {
     const mocked = defaultMockCommands();
     expect(mocked.length).toBeGreaterThan(0);
     expect(mocked.filter((name) => !registered.has(name)).sort()).toEqual([]);
+  });
+
+  // The mock throws for these at run time, so a spec's own stale handler fails
+  // its test (app-boot.spec.js shows it end to end).
+  it('refuses a handler for a command or plugin lib.rs does not register', () => {
+    const plugins = registeredPlugins(LIB_RS);
+    expect([...plugins].sort()).toEqual(expect.arrayContaining(['dialog', 'opener']));
+    const names = ['cache_demos', 'plugin:dialog|open', 'no_such_command', 'plugin:no_such_plugin|open'];
+    expect(unknownCommands(names, registeredCommands(), plugins)).toEqual(['no_such_command', 'plugin:no_such_plugin|open']);
   });
 });
 
