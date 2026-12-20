@@ -36,6 +36,20 @@ jobs:
         shell: bash
         run: echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      # X.Y.Z only, before anything is built or the old experimental-latest is
+      # deleted. The stamp appends `-<run number>`, so a blank or `v0.11.0`
+      # input passed every later check and failed only inside tauri-action,
+      # after the delete, leaving the channel with no release (#2189).
+      - name: Check the version input
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '${RELEASE_VERSION}' is not X.Y.Z (digits only, no leading 'v')"
+            exit 1
+          fi
+
       # The release body: the `Release note:` lines of the PRs merged since
       # the latest stable vX.Y.Z tag, grouped New / Fixed / Changed, then every
       # PR title (.github/scripts/release_notes.py, docs/versioning_and_releases.md).

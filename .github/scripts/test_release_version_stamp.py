@@ -30,6 +30,12 @@ INPUTS = {
     "${{ github.event.inputs.version }}": "0.11.0",
     "${{ steps.version.outputs.RELEASE_VERSION }}": "0.11.7",
 }
+# Each release workflow's step that checks the version input, and the variable
+# that carries the input there.
+VERSION_CHECKS = {
+    "release_experimental.yml": ("Check the version input", "RELEASE_VERSION"),
+    "release_stable.yml": ("Compute release version", "MANUAL_VERSION"),
+}
 
 
 def step(workflow, name):
@@ -56,9 +62,10 @@ def step(workflow, name):
 
 @unittest.skipUnless(shutil.which("node") and shutil.which("bash"), "needs node and bash")
 class StampTests(unittest.TestCase):
-    def run_step(self, workflow, edit=None):
-        """Run `workflow`'s stamp step in a scratch copy; (finished process, {manifest: text})."""
-        env, script = step(workflow, STEPS[workflow][0])
+    def run_step(self, workflow, edit=None, name=None, env_over=None):
+        """Run `workflow`'s stamp step (or step `name`) in a scratch copy; (finished process, {manifest: text})."""
+        env, script = step(workflow, name or STEPS[workflow][0])
+        env.update(env_over or {})
         with tempfile.TemporaryDirectory() as tmp:
             for rel in MANIFESTS:
                 (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -94,6 +101,27 @@ class StampTests(unittest.TestCase):
                 done, _ = self.run_step(workflow, drop_cargo_version)
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn("lacks version", done.stdout)
+
+    def test_a_version_that_is_not_x_y_z_is_refused_before_the_build(self):
+        # Blank (experimental only: stable computes a version when it's blank),
+        # a leading `v`, a space, and two parts all fail the check, which runs
+        # before the hook DLL is built or experimental-latest is deleted.
+        bad = {
+            "release_experimental.yml": ["", "v0.11.0", " 0.11.0", "0.11"],
+            "release_stable.yml": ["v0.11.0", " 0.11.0", "0.11"],
+        }
+        for workflow, (name, var) in VERSION_CHECKS.items():
+            text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+            self.assertLess(text.index(f"- name: {name}"), text.index("- name: Build goldsrc-hooks"), workflow)
+            for version in bad[workflow]:
+                with self.subTest(workflow=workflow, version=version):
+                    done, _ = self.run_step(workflow, name=name, env_over={var: version})
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn("is not X.Y.Z", done.stdout)
+            with self.subTest(workflow=workflow, version="0.11.0"):
+                done, _ = self.run_step(workflow, name=name, env_over={var: "0.11.0"})
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
