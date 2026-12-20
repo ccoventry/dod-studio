@@ -2564,6 +2564,12 @@
           <h3 data-str="REPORT.VERSIONS_LABEL">Always included</h3>
           <ul id="report-versions" class="report-versions"></ul>
           <p class="report-privacy" data-str="REPORT.PRIVACY"></p>
+          <!-- Whether Studio asks to report a crash it finds (crash_notice.js). -->
+          <fieldset class="report-choice" id="report-crash-prompt">
+            <legend data-str="REPORT.CRASH_PROMPT_LABEL">After a crash</legend>
+            <label><input type="radio" name="report-crash-prompt" value="ask" checked /> <span data-str="REPORT.CRASH_PROMPT_ASK">Ask me to report it</span></label>
+            <label><input type="radio" name="report-crash-prompt" value="off" /> <span data-str="REPORT.CRASH_PROMPT_OFF">Don't ask</span></label>
+          </fieldset>
           <div id="report-progress" class="report-progress" hidden>
             <div class="progress-bar-container"><div class="progress-bar-fill"></div></div>
             <p id="report-progress-text" class="status-text"></p>

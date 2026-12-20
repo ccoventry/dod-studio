@@ -37,6 +37,26 @@ pub fn failed(err: impl Display) -> String {
     format!("[report] Saving the report failed: {err}")
 }
 
+/// The line logged when a look for crashes finds new ones to ask about.
+pub fn crashes_found(new: usize, pending: usize) -> String {
+    format!("[report] Found {new} new crash(es) to ask about; {pending} waiting")
+}
+
+/// The line logged when the user reviews or sets aside a crash notice.
+pub fn crash_notice_dismissed(id: &str) -> String {
+    format!("[report] Crash notice {id} answered")
+}
+
+/// The line logged when the user turns the crash prompt on or off.
+pub fn crash_prompt_set(prompt: impl std::fmt::Debug) -> String {
+    format!("[report] Asking about crashes: {prompt:?}")
+}
+
+/// The line logged when the crash notices could not be saved.
+pub fn crash_notices_failed(err: impl Display) -> String {
+    format!("[report] The crash notices could not be saved: {err}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

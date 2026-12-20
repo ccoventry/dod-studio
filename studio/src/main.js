@@ -40,6 +40,7 @@ import { initOsNotifications, updateNotificationSettings } from './os_notificati
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
 import { startProblemReport } from './report_problem.js';
+import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
 import { initClipNameSettings, getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
@@ -278,7 +279,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // present. Not awaited: a background check shouldn't block startup.
   initUpdater(settings, persistAppSettings, batchGuard);
   startWhatsNew();
-  startProblemReport();
+  startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
 

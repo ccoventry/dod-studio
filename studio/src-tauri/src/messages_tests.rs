@@ -417,3 +417,9 @@ async fn spawn_blocking_result_reports_a_panic_as_a_crashed_task() {
         "expected the \"Background task crashed: {{}}\" prefix, got {err:?}"
     );
 }
+
+#[test]
+fn studios_panic_line_starts_with_the_mark_the_crash_prompt_finds_it_by() {
+    let line = studio_panicked("index 7 out of range", "src/x.rs:1:2", "main");
+    assert!(line.starts_with(native::messages::problem_report::STUDIO_PANIC_MARK));
+}

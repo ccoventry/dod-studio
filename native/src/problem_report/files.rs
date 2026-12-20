@@ -120,7 +120,7 @@ fn log_date(name: &str) -> Option<(ReportFileKind, NaiveDate)> {
 
 /// Whether `name` is a crash dump of one of `programs`, or a hook freeze or
 /// crash dump.
-fn is_dump_of(name: &str, programs: &[String]) -> bool {
+pub(super) fn is_dump_of(name: &str, programs: &[String]) -> bool {
     let lower = name.to_ascii_lowercase();
     if !lower.ends_with(DUMP_SUFFIX) {
         return false;
