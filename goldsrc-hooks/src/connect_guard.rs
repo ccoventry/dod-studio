@@ -369,14 +369,32 @@ fn start_check(command: Command, address: String) {
         "DoD Studio is checking whether {address} is an HLTV proxy before joining...\n"
     ));
     unsafe { crate::debug::report(&format!("connect_guard: checking `{line}`")) };
-    std::thread::spawn(move || {
-        let answer = server_query::query(&address, QUERY_TIMEOUT);
-        if let Ok(mut check) = CHECK.lock()
-            && let Some(check) = check.as_mut()
-        {
-            check.answer = Some(answer);
+    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
+    // is an error here, not a panic that ends the game (#2168).
+    let asked = address.clone();
+    let spawned = std::thread::Builder::new()
+        .name("ds_connect_check".into())
+        .spawn(move || {
+            let answer = server_query::query(&asked, QUERY_TIMEOUT);
+            if let Ok(mut check) = CHECK.lock()
+                && let Some(check) = check.as_mut()
+            {
+                check.answer = Some(answer);
+            }
+        });
+    if let Err(e) = spawned {
+        // An unchecked server is refused, as any failed check is, and the
+        // slot is freed: no answer would ever come to clear it, and every
+        // later connect would be told a check is still running.
+        if let Ok(mut check) = CHECK.lock() {
+            *check = None;
         }
-    });
+        refuse(
+            command,
+            Some(&address),
+            &format!("DoD Studio could not start the check ({e})"),
+        );
+    }
 }
 
 /// Acts on a finished check: reissues the command, approved, or refuses it.

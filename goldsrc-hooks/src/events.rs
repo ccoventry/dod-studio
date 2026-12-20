@@ -147,8 +147,19 @@ pub fn install() {
     if SENDER.set(sender).is_err() {
         return;
     }
+    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
+    // is an error here, not a panic that ends the game (#2168).
     #[cfg(target_arch = "x86")]
-    std::thread::spawn(move || server::serve(receiver));
+    if let Err(e) = std::thread::Builder::new()
+        .name("ds_events_pipe".into())
+        .spawn(move || server::serve(receiver))
+    {
+        unsafe {
+            crate::debug::report(&format!(
+                "events: the pipe thread did not start ({e}); Studio reads qconsole.log instead"
+            ))
+        };
+    }
     #[cfg(not(target_arch = "x86"))]
     drop(receiver);
     if try_wrap() {

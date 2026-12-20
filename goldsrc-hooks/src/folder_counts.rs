@@ -246,7 +246,7 @@ pub fn count_later(listing: &str, folders: Vec<PathBuf>, up: Option<(PathBuf, Pa
     DONE.store(0, Ordering::Release);
     RUNNING.store(true, Ordering::Release);
     let listing = listing.to_string();
-    std::thread::spawn(move || {
+    let count = move || {
         let started = Instant::now();
         for folder in &todo {
             if JOB.load(Ordering::Acquire) != job {
@@ -288,7 +288,21 @@ pub fn count_later(listing: &str, folders: Vec<PathBuf>, up: Option<(PathBuf, Pa
             );
             unsafe { crate::debug::report(&line) };
         }
-    });
+    };
+    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
+    // is an error here, not a panic that ends the game (#2168).
+    let spawned = std::thread::Builder::new()
+        .name("ds_folder_counts".into())
+        .spawn(count);
+    if let Err(e) = spawned {
+        // The next fill tries again; the folders show no counts till then.
+        RUNNING.store(false, Ordering::Release);
+        unsafe {
+            crate::debug::report(&format!(
+                "folder_counts: the counting thread did not start ({e})"
+            ))
+        };
+    }
 }
 
 /// How far the running job has got, `(done, total)`, or `None` when none runs.

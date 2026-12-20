@@ -609,7 +609,19 @@ pub fn start_behind_if_asked() {
     ));
     crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
     crate::behind_imports::install_loaded();
-    std::thread::spawn(watch_start);
+    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
+    // is an error here, not a panic that ends the game (#2168).
+    let spawned = std::thread::Builder::new()
+        .name("ds_start_behind".into())
+        .spawn(watch_start);
+    if let Err(e) = spawned {
+        // Nothing else ends the start-up hold, which would keep the window
+        // behind for good.
+        crate::behind_imports::STARTING_BEHIND.store(false, Ordering::Release);
+        report(&format!(
+            "the start-up watch did not start ({e}); the window is not kept behind"
+        ));
+    }
 }
 
 fn cursor() -> Option<Point> {

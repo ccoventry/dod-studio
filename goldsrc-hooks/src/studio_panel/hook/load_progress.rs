@@ -105,15 +105,28 @@ fn loaded_span_of_current_demo() -> Option<f32> {
     }
     *known = Some((path.clone(), None));
     drop(known);
-    std::thread::spawn(move || {
-        let span = crate::demo_file::loaded_span(&path);
-        let mut known = lock_or_recover(&SPAN);
-        if let Some((demo, slot)) = known.as_mut()
-            && *demo == path
-        {
-            *slot = span;
-        }
-    });
+    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
+    // is an error here, not a panic that ends the game (#2168).
+    let spawned = std::thread::Builder::new()
+        .name("ds_loaded_span".into())
+        .spawn(move || {
+            let span = crate::demo_file::loaded_span(&path);
+            let mut known = lock_or_recover(&SPAN);
+            if let Some((demo, slot)) = known.as_mut()
+                && *demo == path
+            {
+                *slot = span;
+            }
+        });
+    if let Err(e) = spawned {
+        // Logged once per demo: the slot above stays this demo's, so the
+        // directory's estimate stands for it.
+        unsafe {
+            crate::debug::report(&format!(
+                "studio_panel: Playback tab: the loaded-span thread did not start ({e}); showing the estimate"
+            ))
+        };
+    }
     None
 }
 

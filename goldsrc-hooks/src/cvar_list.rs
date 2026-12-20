@@ -223,10 +223,34 @@ pub fn start() {
     if ANSWERS.set(sender).is_err() {
         return;
     }
+    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
+    // is an error here, not a panic that ends the game (#2168).
     #[cfg(target_arch = "x86")]
     {
-        let serving = std::thread::spawn(move || server::serve(receiver));
-        std::thread::spawn(move || server::watch(serving));
+        let serving = match std::thread::Builder::new()
+            .name("ds_cvars_pipe".into())
+            .spawn(move || server::serve(receiver))
+        {
+            Ok(serving) => serving,
+            Err(e) => {
+                unsafe {
+                    crate::debug::report(&format!(
+                        "cvars: the pipe thread did not start ({e}); Studio lists values from the config files"
+                    ))
+                };
+                return;
+            }
+        };
+        let watching = std::thread::Builder::new()
+            .name("ds_cvars_watch".into())
+            .spawn(move || server::watch(serving));
+        if let Err(e) = watching {
+            unsafe {
+                crate::debug::report(&format!(
+                    "cvars: the watch thread did not start ({e}); a client that stops reading is not cut off"
+                ))
+            };
+        }
     }
     #[cfg(not(target_arch = "x86"))]
     drop(receiver);
