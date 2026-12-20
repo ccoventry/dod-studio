@@ -609,8 +609,14 @@ impl StreamPatcher {
         let mut out_file = writer.into_inner()?;
         out_file.seek(SeekFrom::Start(crate::patch::DIRECTORY_OFFSET_POS as u64))?;
 
-        // 4e: Calculate new offset.
-        let new_offset = original_offset + bytes_injected;
+        // 4e: Calculate new offset. A demo with no directory (offset 0, a
+        // recording that was never finalised) keeps 0: adding the injected
+        // bytes would point the copy's header at frame data (#2166).
+        let new_offset = if original_offset > 0 {
+            original_offset + bytes_injected
+        } else {
+            0
+        };
 
         // 4f: Write the new_offset (as Little Endian bytes).
         out_file.write_all(&new_offset.to_le_bytes())?;

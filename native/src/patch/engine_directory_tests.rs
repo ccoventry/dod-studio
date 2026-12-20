@@ -145,6 +145,40 @@ fn every_directory_entry_still_points_at_its_segment_after_injection() {
     assert_eq!(directory + 4 + 2 * DIR_ENTRY_SIZE, patched.len());
 }
 
+/// A demo with no directory (header offset 0) keeps 0 in its patched copy's
+/// header, though the patch injected frames: `0 + injected bytes` would
+/// point the header at frame data as if it were the directory (#2166).
+#[test]
+fn a_demo_with_no_directory_keeps_a_zero_offset_after_injection() {
+    let scratch = Scratch::new("patch_no_directory");
+    let input = scratch.path().join("in.dem");
+    let output = scratch.path().join("out.dem");
+    let original = protocol_47_demo(&[1, 1, 1]);
+    std::fs::write(&input, &original).unwrap();
+    let job = PatchJob {
+        source_demo: input.to_string_lossy().to_string(),
+        output_demo: output.clone(),
+        streaks: Vec::new(),
+        target_player: None,
+        init_commands: vec!["sys_autodir".to_string()],
+        scheduled_commands: Vec::new(),
+        director_events: Vec::new(),
+        block_routes: Vec::new(),
+        blocks: Vec::new(),
+    };
+    let config = PatcherConfig {
+        decal_flush: false,
+        ..PatcherConfig::default()
+    };
+    StreamPatcher::new(&input, &output)
+        .patch(&job, &config, &Arc::new(AtomicBool::new(false)))
+        .unwrap();
+
+    let patched = std::fs::read(&output).unwrap();
+    assert!(patched.len() > original.len(), "the patch injected frames");
+    assert_eq!(&patched[DIRECTORY_OFFSET_POS..DEMO_HEADER_SIZE], &[0u8; 4]);
+}
+
 /// A protocol-47 demo whose sign-on frame holds `sign_on`, then a few
 /// network frames; no directory.
 fn protocol_47_demo(sign_on: &[u8]) -> Vec<u8> {
