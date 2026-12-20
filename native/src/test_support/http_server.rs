@@ -41,6 +41,7 @@ pub(crate) fn hold(stream: TcpStream) {
 
 /// A 302 reply's headers, sending the client on to `location`.
 pub(crate) fn redirect(stream: &mut dyn Write, location: &str) {
+    // A client that hung up early is the test's to notice, not the server's.
     let _ = write!(
         stream,
         "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -79,9 +80,12 @@ pub(crate) fn serve_tls(reply: impl Fn(&mut dyn Write) + Send + Sync + 'static) 
                 let connection = rustls::ServerConnection::new(config).unwrap();
                 let mut stream = rustls::StreamOwned::new(connection, tcp);
                 let mut request = [0u8; 2048];
+                // The request is read only to complete the handshake; a test
+                // whose client never sends one (a refused hop) still ends.
                 let _ = stream.read(&mut request);
                 reply(&mut stream);
                 stream.conn.send_close_notify();
+                // As in `serve`: a client already gone is the test's to see.
                 let _ = stream.flush();
             });
         }
