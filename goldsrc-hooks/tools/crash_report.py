@@ -166,8 +166,9 @@ HANG_TEST_MARK = "made on purpose by ds_debug_hang_test"
 HANG_TEST_WHERE = "ds_debug_hang_test (a freeze made on purpose)"
 KNOWN[HANG_TEST_WHERE] = "a test of the hang reporter, not a bug: ds_debug_hang_test stopped the game"
 HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
-# The first crash of a session gets a minidump too (crash_dump.rs).
-CRASH_DUMP = re.compile(r"CRASH:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
+# The first crash of a session gets a minidump too (crash_dump.rs); the line
+# ends with the fault the dump is of, which may not be the block's above it.
+CRASH_DUMP = re.compile(r"CRASH:\s+dump (?P<path>.+?) \([\d.]+ MB\)(?:; fault .*)?$")
 HANG_END = re.compile(r"HANG-END: frames resumed after (?P<secs>[\d.]+) s")
 # A stall where the engine kept loading textures (#1557): one line, no stack.
 # Listed only when the session ended inside it: a SLOW-LOAD-END says it came

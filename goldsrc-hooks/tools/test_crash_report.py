@@ -182,6 +182,12 @@ class MainReportTests(unittest.TestCase):
         self.assertEqual(found[0][5], "reading 0x25; dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp")
         self.assertEqual(len(found[0][6]), 3)
 
+    def test_a_dump_line_that_names_its_fault_still_names_the_dump(self):
+        dumped = UCRT_BLOCK + [H + "   dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp (31.4 MB); "
+                                   "fault (0xc0000005) at ucrtbase.dll+0x1c3 (0x7a0001c3)"]
+        found = log_crashes(dumped, "2026-12-20", 8)
+        self.assertEqual(found[0][5], "reading 0x25; dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp")
+
     def test_an_engine_error_is_reported_with_its_known_note(self):
         text = self.run_main([], {"Cannot continue without model x": ["demo1"]})
         self.assertIn("a demo needs a file that is missing", text)
