@@ -389,6 +389,35 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_dump_name_is_offered_only_from_the_hooks_own_folder() {
+        let logs = Scratch::new("report_files_hook_dumps");
+        let hook_dumps = logs.path().join("dumps");
+        let windows = Scratch::new("report_files_windows_dumps");
+        std::fs::create_dir_all(&hook_dumps).unwrap();
+        let ours = hook_dumps.join("crash_20261220_090507_42.dmp");
+        let theirs = windows.path().join("crash_20261220_100000_7.dmp");
+        std::fs::write(&ours, "MDMP").unwrap();
+        std::fs::write(&theirs, "MDMP").unwrap();
+        // Another program's, and newer, so a scan that took it would pick it.
+        let now = std::time::SystemTime::now();
+        filetime::set_file_mtime(
+            &ours,
+            filetime::FileTime::from_system_time(now - std::time::Duration::from_secs(100)),
+        )
+        .unwrap();
+        let sources = ReportSources {
+            logs_dir: logs.path().to_path_buf(),
+            dump_dirs: vec![windows.path().to_path_buf(), hook_dumps.clone()],
+            dump_programs: vec!["hl.exe".into()],
+        };
+        let files = list_report_files(&sources, day(2026, 12, 20));
+        assert_eq!(names(&files), ["crash_20261220_090507_42.dmp"]);
+        let checked = check_report_files(&sources, &[ours, theirs], day(2026, 12, 20));
+        assert_eq!(names(&checked.files), ["crash_20261220_090507_42.dmp"]);
+        assert_eq!(checked.missing, ["crash_20261220_100000_7.dmp"]);
+    }
+
+    #[test]
     fn a_check_keeps_what_is_still_there_and_names_what_is_gone() {
         let logs = Scratch::new("report_check_logs");
         let dumps = Scratch::new("report_check_dumps");
