@@ -61,6 +61,35 @@ pub(crate) fn prune_dumps(dir: &std::path::Path, prefix: &str, keep: usize) {
     }
 }
 
+/// Deletes `kind`'s dumps that were never finished (`.dmp.part`), left when
+/// the game ended while one was being written.
+pub(crate) fn remove_unfinished(kind: &DumpKind) {
+    let Some(dir) = dump_dir() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| is_unfinished(n, kind.prefix))
+        {
+            // Best-effort cleanup of a dump this module started.
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Whether `name` is an unfinished dump of the kind with `prefix`.
+fn is_unfinished(name: &str, prefix: &str) -> bool {
+    name.starts_with(prefix)
+        && name
+            .strip_suffix(PART_EXTENSION)
+            .is_some_and(|stem| stem.ends_with('.'))
+}
+
 /// `MiniDumpWriteDump`, from the system's `dbghelp.dll`, loaded when the
 /// hang watchdog or the crash dump writer starts (while nothing is wrong)
 /// rather than imported, so the DLL's own load never depends on it.
@@ -186,14 +215,22 @@ impl Dumper {
     }
 }
 
-// The layout only matters in the 32-bit game, and CI also runs the hook's
-// tests on the 64-bit host, where this module would be empty.
-#[cfg(all(test, target_arch = "x86"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_an_unfinished_dump_of_the_kind_is_unfinished() {
+        assert!(is_unfinished("crash_20261220_090507_42.dmp.part", "crash_"));
+        assert!(!is_unfinished("crash_20261220_090507_42.dmp", "crash_"));
+        assert!(!is_unfinished("hang_20261220_090507_42.dmp.part", "crash_"));
+        assert!(!is_unfinished("crash_notes.txtdmp.part", "crash_"));
+    }
+
     /// `dbghelp.h` packs `MINIDUMP_EXCEPTION_INFORMATION` to 4: a DWORD, a
-    /// pointer and a BOOL, 12 bytes on the 32-bit game.
+    /// pointer and a BOOL, 12 bytes on the 32-bit game. The layout only
+    /// matters there.
+    #[cfg(target_arch = "x86")]
     #[test]
     fn exception_info_has_dbghelps_layout() {
         assert_eq!(std::mem::size_of::<ExceptionInfo>(), 12);

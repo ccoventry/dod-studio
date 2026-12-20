@@ -13,6 +13,10 @@
 //! exits quietly from it, so ours goes in front of it and hands over to it
 //! once the dump is written. Something that sets a filter after ours would
 //! push it out, so [`keep_filter`] puts it back in front every few seconds.
+//! A filter that does that and then passes on to the one before it (a C
+//! runtime's, a crash reporter's) would call ours again, so a second call on
+//! the same thread goes straight to the filter that was in front before ours
+//! ever was ([`FIRST_PREVIOUS`]), never round the loop again.
 //!
 //! The faulting thread is the worst place to write a dump: it may hold the
 //! heap's or the loader's lock, and `MiniDumpWriteDump` takes both. So a
@@ -22,7 +26,11 @@
 //! On the faulting thread the filter stores two values and signals an
 //! event: it allocates nothing and takes no Rust lock.
 //!
-//! One dump per session ([`WRITTEN`]). Dumps are
+//! One dump per session ([`WRITTEN`]); a second thread that crashes while it
+//! is written waits for it before ending the game. The dump's line names the
+//! fault it is of (code and place), because `crash.rs` logs only some codes
+//! and only its first few faults, so the `CRASH:` block above it may be
+//! another fault's. Dumps are
 //! `crash_<date>_<time>_<pid>.dmp` in the same folder as the freeze dumps,
 //! the newest [`MAX_DUMPS`] kept.
 
@@ -34,7 +42,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     EXCEPTION_POINTERS, LPTOP_LEVEL_EXCEPTION_FILTER, SetUnhandledExceptionFilter,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThreadId, INFINITE, SetEvent, WaitForMultipleObjects,
+    CreateEventW, GetCurrentThreadId, INFINITE, SetEvent, Sleep, WaitForMultipleObjects,
     WaitForSingleObject,
 };
 
@@ -55,6 +63,10 @@ const DUMP_WAIT_MS: u32 = 20_000;
 /// `EXCEPTION_CONTINUE_SEARCH`: let the next filter, or Windows, decide.
 const CONTINUE_SEARCH: i32 = 0;
 
+/// How often a second crashing thread looks whether the first one's dump is
+/// written.
+const SECOND_CRASH_POLL_MS: u32 = 50;
+
 /// Frames between two checks that our filter is still in front.
 const KEEP_FILTER_EVERY_FRAMES: u32 = 600;
 
@@ -74,6 +86,12 @@ static WRITING: AtomicBool = AtomicBool::new(false);
 /// The filter that was in front before ours (an address, 0 for none), which
 /// ours hands over to.
 static PREVIOUS_FILTER: AtomicUsize = AtomicUsize::new(0);
+/// The filter that was in front when [`start`] first put ours there: it was
+/// set before ours, so it never passes back to ours. A call that came round
+/// to ours again goes here.
+static FIRST_PREVIOUS: AtomicUsize = AtomicUsize::new(0);
+/// The id of the thread inside [`filter`] now, 0 for none.
+static IN_FILTER: AtomicU32 = AtomicU32::new(0);
 /// Frames since the last [`keep_filter`] check.
 static FRAMES: AtomicU32 = AtomicU32::new(0);
 
@@ -99,7 +117,9 @@ pub fn start() {
             WRITER.store(handle.into_raw_handle(), Ordering::Release);
             DONE.store(done, Ordering::Release);
             REQUEST.store(request, Ordering::Release);
-            put_filter_in_front();
+            if let Some(before) = put_filter_in_front() {
+                FIRST_PREVIOUS.store(before, Ordering::Release);
+            }
         }
         Err(e) => unsafe {
             crate::debug::report(&format!("crash dump writer: could not start: {e}"))
@@ -108,16 +128,16 @@ pub fn start() {
 }
 
 /// Puts [`filter`] in front, keeping whatever was there to hand over to.
-/// Returns whether something else had taken its place.
-fn put_filter_in_front() -> bool {
+/// Returns that filter's address (0 for none) when it wasn't ours already.
+fn put_filter_in_front() -> Option<usize> {
     // Safety: a valid filter function for the process's life.
     let before = unsafe { SetUnhandledExceptionFilter(Some(filter)) };
     let before = before.map_or(0, |f| f as *const () as usize);
     if before == filter as *const () as usize {
-        return false;
+        return None;
     }
     PREVIOUS_FILTER.store(before, Ordering::Release);
-    true
+    Some(before)
 }
 
 /// Checks every [`KEEP_FILTER_EVERY_FRAMES`] frames that our filter is still
@@ -131,11 +151,12 @@ pub fn keep_filter() {
     {
         return;
     }
-    if put_filter_in_front() {
+    if let Some(before) = put_filter_in_front() {
         unsafe {
-            crate::debug::report(
-                "crash dump writer: another unhandled-exception filter had replaced ours; put back in front",
-            )
+            crate::debug::report(&format!(
+                "crash dump writer: another unhandled-exception filter, at {}, had replaced ours; put back in front",
+                crate::crash::describe_address(before)
+            ))
         };
     }
 }
@@ -149,13 +170,43 @@ pub fn writing() -> bool {
 /// The unhandled-exception filter: dumps the fault once per session, then
 /// hands over to the filter that was in front before.
 unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
-    write_for(info.cast_mut());
-    let previous = PREVIOUS_FILTER.load(Ordering::Acquire);
+    // Safety: returns the calling thread's id; cannot fail.
+    let me = unsafe { GetCurrentThreadId() };
+    match IN_FILTER.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => {
+            write_for(info.cast_mut());
+            let handed = unsafe { hand_over(PREVIOUS_FILTER.load(Ordering::Acquire), info) };
+            IN_FILTER.store(0, Ordering::Release);
+            handed
+        }
+        // Back in ours on the same thread: the filter we handed over to had
+        // replaced ours and passed on to it. Going round again would never
+        // end, so skip to the one that was there before ours.
+        Err(owner) if owner == me => unsafe {
+            hand_over(FIRST_PREVIOUS.load(Ordering::Acquire), info)
+        },
+        // Another thread is in ours, maybe waiting for its dump. Handing
+        // over now would end the game half-way through writing it.
+        Err(_) => {
+            let mut waited = 0;
+            while WRITING.load(Ordering::Acquire) && waited < DUMP_WAIT_MS {
+                // Safety: plain sleep.
+                unsafe { Sleep(SECOND_CRASH_POLL_MS) };
+                waited += SECOND_CRASH_POLL_MS;
+            }
+            unsafe { hand_over(PREVIOUS_FILTER.load(Ordering::Acquire), info) }
+        }
+    }
+}
+
+/// Calls the filter at `previous` (an address, 0 for none) with `info`.
+///
+/// Safety: `previous` is 0 or an address `SetUnhandledExceptionFilter`
+/// returned, a filter with this signature that the process still has loaded.
+unsafe fn hand_over(previous: usize, info: *const EXCEPTION_POINTERS) -> i32 {
     if previous == 0 {
         return CONTINUE_SEARCH;
     }
-    // Safety: the address `SetUnhandledExceptionFilter` returned, a filter
-    // with this signature that the process still has loaded.
     let previous: LPTOP_LEVEL_EXCEPTION_FILTER = unsafe { std::mem::transmute(previous) };
     match previous {
         Some(previous) => unsafe { previous(info) },
@@ -170,17 +221,22 @@ fn writer(request: usize, done: usize) {
     let request = request as HANDLE;
     let done = done as HANDLE;
     let dumper = Dumper::load();
+    // A crash on another thread can end the game mid-dump; nothing else
+    // would ever delete what that leaves.
+    crate::minidump::remove_unfinished(&CRASH_DUMPS);
     loop {
         // Safety: a valid event handle this module owns for the process's life.
         let woke = unsafe { WaitForSingleObject(request, INFINITE) };
         if woke != WAIT_OBJECT_0 {
             return;
         }
+        let pointers = POINTERS.load(Ordering::Acquire);
         let info = ExceptionInfo {
             thread_id: THREAD_ID.load(Ordering::Acquire),
-            pointers: POINTERS.load(Ordering::Acquire).cast(),
+            pointers: pointers.cast(),
             client_pointers: 0,
         };
+        let fault = unsafe { fault_of(pointers) };
         let line = match &dumper {
             None => "CRASH:   no dump: dbghelp.dll's MiniDumpWriteDump did not load".to_string(),
             Some(dumper) => match dumper.write(&CRASH_DUMPS, Some(&info)) {
@@ -192,9 +248,40 @@ fn writer(request: usize, done: usize) {
                 Err(why) => format!("CRASH:   no dump: {why}"),
             },
         };
-        unsafe { crate::debug::report(&line) };
+        unsafe { crate::debug::report(&with_fault(line, fault.as_deref())) };
         // Safety: as above.
         unsafe { SetEvent(done) };
+    }
+}
+
+/// `<code> at <place>` for the fault in `pointers`, in the form `crash.rs`'s
+/// `CRASH:` line has them, or `None` when there is no exception record.
+///
+/// Safety: `pointers` is null or the faulting thread's, which is waiting in
+/// [`write_for`] and keeps them alive.
+unsafe fn fault_of(pointers: *const EXCEPTION_POINTERS) -> Option<String> {
+    if pointers.is_null() {
+        return None;
+    }
+    let record = unsafe { (*pointers).ExceptionRecord };
+    if record.is_null() {
+        return None;
+    }
+    let code = unsafe { (*record).ExceptionCode } as u32;
+    let address = unsafe { (*record).ExceptionAddress } as usize;
+    Some(format!(
+        "({code:#010x}) at {}",
+        crate::crash::describe_address(address)
+    ))
+}
+
+/// The dump's line with the fault it is of, `"<line>; fault (<code>) at
+/// <place>"`, so a reader can tell whether the `CRASH:` block above is the
+/// same fault (`tools/crash_report.py`, Studio's crash prompt).
+fn with_fault(line: String, fault: Option<&str>) -> String {
+    match fault {
+        Some(fault) => format!("{line}; fault {fault}"),
+        None => line,
     }
 }
 
@@ -233,6 +320,41 @@ fn write_for(pointers: *mut EXCEPTION_POINTERS) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A filter that replaced ours and passes on to it, as a C runtime's or a
+    /// crash reporter's does once `keep_filter` puts ours back in front.
+    unsafe extern "system" fn passes_back(info: *const EXCEPTION_POINTERS) -> i32 {
+        PASSED_BACK.fetch_add(1, Ordering::Relaxed);
+        unsafe { filter(info) }
+    }
+    static PASSED_BACK: AtomicU32 = AtomicU32::new(0);
+
+    #[test]
+    fn a_filter_that_passes_back_to_ours_is_called_once() {
+        // No `start`: no writer, so `write_for` does nothing.
+        PREVIOUS_FILTER.store(passes_back as *const () as usize, Ordering::Release);
+        FIRST_PREVIOUS.store(0, Ordering::Release);
+        let handed = unsafe { filter(std::ptr::null()) };
+        PREVIOUS_FILTER.store(0, Ordering::Release);
+        assert_eq!(handed, CONTINUE_SEARCH);
+        assert_eq!(PASSED_BACK.load(Ordering::Relaxed), 1);
+        assert_eq!(IN_FILTER.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn the_dump_line_names_its_fault() {
+        assert_eq!(
+            with_fault(
+                "CRASH:   dump x.dmp (1.0 MB)".to_string(),
+                Some("(0xc0000005) at client.dll+0x225cc (0x1a225cc)")
+            ),
+            "CRASH:   dump x.dmp (1.0 MB); fault (0xc0000005) at client.dll+0x225cc (0x1a225cc)"
+        );
+        assert_eq!(
+            with_fault("CRASH:   no dump: why".to_string(), None),
+            "CRASH:   no dump: why"
+        );
+    }
 
     #[test]
     fn crash_dumps_have_their_own_prefix() {
