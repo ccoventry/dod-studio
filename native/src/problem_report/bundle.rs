@@ -408,7 +408,7 @@ mod tests {
             ..Identity::from_profile(PROFILE)
         };
         let bundle = ReportBundle {
-            report_text: "Sent from GAMINGRIG7 as fragmaster42; password abc",
+            report_text: "Sent from \\\\GAMINGRIG7\\share as user fragmaster42; password abc",
             files: &files,
             identity: &identity,
         };
@@ -423,7 +423,7 @@ mod tests {
         // read the text before saving it.
         assert_eq!(
             String::from_utf8(entry(&dest, "report.txt")).unwrap(),
-            "Sent from xxxxxxxxxx as xxxxxxxxxxxx; password abc"
+            "Sent from \\\\xxxxxxxxxx\\share as user xxxxxxxxxxxx; password abc"
         );
     }
 
