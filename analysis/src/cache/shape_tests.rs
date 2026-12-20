@@ -8,10 +8,11 @@
 //! fails when either differs.
 //!
 //! The paths are the fixture's, not the types': a field inside an empty
-//! list or a `None` has no path, an enum shows the variants the fixture
-//! holds (`.state.rounds[].Completed.end_time`), a list's items share
-//! `[]`, and a map keyed by data (a weapon, a player) shows `{}` for its
-//! keys. Only leaves are listed; the fields that hold them are implied.
+//! list or a `None` has no path, except in the structs [`sampled`] fills
+//! in, an enum shows the variants the fixture holds
+//! (`.state.rounds[].Completed.end_time`), a list's items share `[]`, and
+//! a map keyed by data (a weapon, a player) shows `{}` for its keys. Only
+//! leaves are listed; the fields that hold them are implied.
 //!
 //! It catches a change to a field's path only. A change to what a cached
 //! field holds (#1091, #1541, #1555, #1591: a kill moved between streaks, a
@@ -20,12 +21,44 @@
 use std::collections::BTreeSet;
 
 use super::{EntryRef, FileInfo, PlayersEntry, SCHEMA_VERSION, players_in};
+use crate::demo_info::DemoDamage;
+use crate::pause_replay::PauseReplay;
 
 /// The snapshot, beside this file.
 const SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/cache/cached_shape.txt");
 
 /// Set to `1` to rewrite [`SNAPSHOT`] from the current shape and version.
 const UPDATE_VAR: &str = "UPDATE_CACHED_SHAPE";
+
+/// The cached fields that hold a map keyed by data (a weapon, a team):
+/// their keys always show as `{}`, however many the fixture holds, so a
+/// player with one weapon doesn't read as an enum's variant (#2160 review).
+const DATA_MAPS: [&str; 3] = ["weapon_breakdown", "weapon_stats", "current_scores"];
+
+/// Where a struct the fixture holds only as `None` or in an empty list sits
+/// in the entry, and a default-filled one of it: its fields get paths from
+/// that, so a field added to it changes the snapshot (#2160 review).
+fn sampled() -> [(&'static str, serde_json::Value); 2] {
+    [
+        (
+            ".analysis.demo_info.damage",
+            serde_json::to_value(DemoDamage::default()).unwrap(),
+        ),
+        (
+            ".analysis.state.pause_replays[]",
+            serde_json::to_value(PauseReplay::default()).unwrap(),
+        ),
+    ]
+}
+
+/// Adds the paths of the [`sampled`] structs to the entry's `paths`, in
+/// place of the fixture's empty leaf for them.
+fn add_sampled_paths(paths: &mut BTreeSet<String>) {
+    for (at, value) in sampled() {
+        paths.remove(at.trim_end_matches("[]"));
+        leaf_paths(&value, at, paths);
+    }
+}
 
 /// Whether `key` is a struct's field name (the cache's types use
 /// snake_case), not an enum variant or a map's key.
@@ -52,7 +85,8 @@ fn is_data_map(map: &serde_json::Map<String, serde_json::Value>) -> bool {
 fn leaf_paths(value: &serde_json::Value, at: &str, out: &mut BTreeSet<String>) {
     match value {
         serde_json::Value::Object(map) if !map.is_empty() => {
-            let data_map = is_data_map(map);
+            let field = at.rsplit('.').next().unwrap_or_default();
+            let data_map = DATA_MAPS.contains(&field) || is_data_map(map);
             for (key, child) in map {
                 let step = if data_map { "{}" } else { key.as_str() };
                 leaf_paths(child, &format!("{at}.{step}"), out);
@@ -94,6 +128,9 @@ fn current_snapshot() -> String {
     ] {
         let mut paths = BTreeSet::new();
         leaf_paths(&value, "", &mut paths);
+        if file == "entry" {
+            add_sampled_paths(&mut paths);
+        }
         for path in paths {
             text.push_str(&format!("{file} {path}\n"));
         }
@@ -149,6 +186,7 @@ fn the_cached_shape_matches_the_snapshot_for_this_schema_version() {
 fn a_map_keyed_by_data_shows_braces_and_an_enum_keeps_its_variant() {
     let value = serde_json::json!({
         "weapons": {"Garand": {"kills": 1}, "Kabar": {"kills": 2}},
+        "weapon_breakdown": {"M1Carbine": [1, 0]},
         "by_id": {"76561197961831029": 3},
         "round": {"Completed": {"winner": "Allies"}},
         "times": [{"secs": 1}, {"secs": 2, "nanos": 0}],
@@ -166,6 +204,7 @@ fn a_map_keyed_by_data_shows_braces_and_an_enum_keeps_its_variant() {
             ".round.Completed.winner",
             ".times[].nanos",
             ".times[].secs",
+            ".weapon_breakdown.{}[]",
             ".weapons.{}.kills",
         ]
     );

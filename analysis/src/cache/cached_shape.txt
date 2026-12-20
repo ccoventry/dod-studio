@@ -1,7 +1,11 @@
 # The analyzer cache's field paths at this SCHEMA_VERSION: see
 # analysis/src/cache/shape_tests.rs before changing this file.
 schema_version 21
-entry .analysis.demo_info.damage
+entry .analysis.demo_info.damage.byte_offset
+entry .analysis.demo_info.damage.bytes_unread
+entry .analysis.demo_info.damage.frame_index
+entry .analysis.demo_info.damage.read_up_to_secs
+entry .analysis.demo_info.damage.reason
 entry .analysis.demo_info.demo_protocol
 entry .analysis.demo_info.demo_type
 entry .analysis.demo_info.game_directory
@@ -122,7 +126,18 @@ entry .analysis.state.objectives.flags[].entity_index
 entry .analysis.state.objectives.flags[].name
 entry .analysis.state.objectives.flags[].origin[]
 entry .analysis.state.objectives.flags[].owner
-entry .analysis.state.pause_replays
+entry .analysis.state.pause_replays[].end.frame_index
+entry .analysis.state.pause_replays[].end.real_offset.nanos
+entry .analysis.state.pause_replays[].end.real_offset.secs
+entry .analysis.state.pause_replays[].end.viewdemo_offset.nanos
+entry .analysis.state.pause_replays[].end.viewdemo_offset.secs
+entry .analysis.state.pause_replays[].offset.nanos
+entry .analysis.state.pause_replays[].offset.secs
+entry .analysis.state.pause_replays[].start.frame_index
+entry .analysis.state.pause_replays[].start.real_offset.nanos
+entry .analysis.state.pause_replays[].start.real_offset.secs
+entry .analysis.state.pause_replays[].start.viewdemo_offset.nanos
+entry .analysis.state.pause_replays[].start.viewdemo_offset.secs
 entry .analysis.state.players[].accumulated_stats[]
 entry .analysis.state.players[].cap_breaks
 entry .analysis.state.players[].cap_credits
@@ -157,7 +172,6 @@ entry .analysis.state.players[].teamkills
 entry .analysis.state.players[].travel.distance
 entry .analysis.state.players[].travel.seconds
 entry .analysis.state.players[].weapon_breakdown
-entry .analysis.state.players[].weapon_breakdown.M1Carbine[]
 entry .analysis.state.players[].weapon_breakdown.{}[]
 entry .analysis.state.pov_player_index
 entry .analysis.state.pov_stats.current_weapon
