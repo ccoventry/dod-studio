@@ -46,7 +46,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Above deploy-pages' own 10-minute wait, so the action reports a slow
+    # deployment and cancels it before the job is killed (#2155).
+    timeout-minutes: 15
     steps:
       - name: Setup Pages
         uses: actions/configure-pages@v6
