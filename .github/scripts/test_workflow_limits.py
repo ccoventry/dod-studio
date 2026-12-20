@@ -39,6 +39,34 @@ class TimeoutTests(unittest.TestCase):
                     self.assertLessEqual(int(limit.group(1)), 60)
 
 
+class ReleaseWaitTests(unittest.TestCase):
+    # The slowest release build was 23.2 min (experimental, 23 runs to 2026-12-20).
+    SLOWEST_BUILD = 25
+
+    def test_release_jobs_outlast_the_ci_wait_plus_the_build(self):
+        # require_ci_passed.py waits for running checks before the build. If the
+        # wait plus the build passes the job limit, the job is killed mid-release,
+        # after release_experimental.yml has deleted experimental-latest (#2155).
+        script = (WORKFLOWS.parent / "scripts" / "require_ci_passed.py").read_text(encoding="utf-8")
+        default = re.search(r'"--timeout", type=float, default=(\d+)', script)
+        self.assertIsNotNone(default, "require_ci_passed.py's --timeout default not found")
+        for name in ("release_experimental.yml", "release_stable.yml"):
+            text = without_comments((WORKFLOWS / name).read_text(encoding="utf-8"))
+            for job, body in jobs(text).items():
+                if "require_ci_passed.py" not in body:
+                    continue
+                with self.subTest(workflow=name, job=job):
+                    wait = re.search(r"require_ci_passed\.py[^\n]*--timeout (\d+)", body)
+                    minutes = int(wait.group(1) if wait else default.group(1))
+                    limit = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", body).group(1))
+                    self.assertGreaterEqual(limit, minutes + self.SLOWEST_BUILD)
+
+    def test_both_release_workflows_wait_for_ci(self):
+        for name in ("release_experimental.yml", "release_stable.yml"):
+            with self.subTest(workflow=name):
+                self.assertIn("require_ci_passed.py", (WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
 class ConcurrencyTests(unittest.TestCase):
     def setUp(self):
         text = without_comments((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
