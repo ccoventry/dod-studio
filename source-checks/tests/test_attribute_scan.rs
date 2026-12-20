@@ -30,7 +30,8 @@
 //! ..."]` (#2159). An ignored test never runs in CI, so the reason is what
 //! tells the weekly run of every ignored test (`docs/housekeeping.md` section
 //! 8), and the next reader, what it needs. A bare `#[ignore]`, one that
-//! `cfg_attr` adds, or an empty reason fails, with the place.
+//! `cfg_attr` adds anywhere in its list, or an empty reason fails, with the
+//! place.
 
 mod source_tree;
 
@@ -426,8 +427,7 @@ fn ignores_without_a_reason(raw: &str) -> Vec<usize> {
             break;
         };
         let attr: String = text[at..end].split_whitespace().collect();
-        let bare =
-            attr == "#[ignore]" || (attr.starts_with("#[cfg_attr(") && attr.ends_with(",ignore)]"));
+        let bare = attr == "#[ignore]" || cfg_attr_adds_a_bare_ignore(&attr);
         // Blanking empties every string, so the reason is read from `raw`.
         let empty = attr.starts_with("#[ignore=")
             && raw_span(raw, &text, at, end)
@@ -439,6 +439,36 @@ fn ignores_without_a_reason(raw: &str) -> Vec<usize> {
         }
     }
     lines
+}
+
+/// True when `attr` (an attribute with its whitespace removed) is a
+/// `#[cfg_attr(predicate, ...)]` with a bare `ignore` anywhere in its list,
+/// not only last: `#[cfg_attr(windows, ignore, should_panic)]` ignores the
+/// test as surely as `#[cfg_attr(windows, ignore)]` (#2200's review).
+fn cfg_attr_adds_a_bare_ignore(attr: &str) -> bool {
+    let Some(list) = attr
+        .strip_prefix("#[cfg_attr(")
+        .and_then(|rest| rest.strip_suffix(")]"))
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    let mut args = Vec::new();
+    let mut start = 0;
+    for (i, c) in list.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(&list[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    args.push(&list[start..]);
+    // The first argument is the predicate, never an attribute.
+    args.iter().skip(1).any(|arg| *arg == "ignore")
 }
 
 /// The text of `raw` at the byte span `from..to` of its blanked copy `text`.
@@ -492,9 +522,17 @@ fn flags_a_bare_ignore_and_passes_one_with_its_reason() {
         "fn e() {}",
         "#[ignore = \"\"]",
         "fn f() {}",
+        "#[cfg_attr(windows, ignore, allow(dead_code))]",
+        "fn g() {}",
+        "#[cfg_attr(windows, ignore, should_panic)]",
+        "fn h() {}",
+        "#[cfg_attr(all(windows, not(miri)), should_panic, ignore = \"needs the WMI service\")]",
+        "fn i() {}",
+        "#[cfg_attr(windows, allow(dead_code))]",
+        "fn j() {}",
     ]
     .join("\n");
-    assert_eq!(ignores_without_a_reason(&src), vec![2, 8, 11, 17]);
+    assert_eq!(ignores_without_a_reason(&src), vec![2, 8, 11, 17, 19, 21]);
 }
 
 #[test]
