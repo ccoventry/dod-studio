@@ -50,3 +50,18 @@ jobs:
       # .cargo/audit.toml.
       - name: cargo audit
         run: cargo audit
+
+      # cargo-audit doesn't report an ignore entry that matches nothing, and a
+      # stale one would hide the same advisory if the crate came back. So this
+      # audits again with no ignore list (run from outside the repo, where
+      # .cargo/audit.toml isn't read; the advisory database is already here;
+      # yanked crates skipped, as they carry no advisory ID) and fails on any listed ID the report lacks. `|| true` because that
+      # report exits 1 on any vulnerability; the script refuses a report that
+      # isn't JSON. Runs after a red `cargo audit` too, so both show (#2171).
+      - name: Every ignore in .cargo/audit.toml still matches an advisory
+        if: success() || failure()
+        working-directory: ${{ runner.temp }}
+        run: |
+          cargo audit --json --no-fetch --no-yanked --file "$GITHUB_WORKSPACE/Cargo.lock" > audit_report.json || true
+          python3 "$GITHUB_WORKSPACE/.github/scripts/audit_ignores_in_use.py" \
+            --config "$GITHUB_WORKSPACE/.cargo/audit.toml" --report audit_report.json

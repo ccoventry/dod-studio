@@ -4,8 +4,9 @@
 #
 # A vulnerability always fails. So does any warning (unmaintained, unsound,
 # yanked) not listed below, so a new one is read and given a reason here, or
-# fixed, rather than scrolling past. Each entry says why it stays. Remove an
-# entry once `cargo audit` no longer reports it.
+# fixed, rather than scrolling past. Each entry says why it stays. An entry
+# `cargo audit` no longer reports fails the job too (audit_ignores_in_use.py),
+# so it is removed rather than left to hide the advisory if the crate returns.
 
 [advisories]
 ignore = [
