@@ -13,6 +13,9 @@ on:
       version:
         description: "Version this build is heading toward (e.g. 0.11.0 — no leading 'v'); the actual build gets '-<run number>' appended so it always compares as newer than the last experimental build and never collides with a stable release of the same number."
         required: true
+      ref:
+        description: "Branch, tag or commit to build. Leave blank for dev."
+        required: false
 
 permissions:
   contents: write
@@ -26,7 +29,8 @@ jobs:
       - name: Checkout dev
         uses: actions/checkout@v7
         with:
-          ref: dev
+          # dev unless the run names another ref (#2158).
+          ref: ${{ github.event.inputs.ref || 'dev' }}
           fetch-depth: 0 # all tags and history: the release notes span the last stable tag..dev
 
       # The commit actually built. `github.sha` is the commit of the branch the
@@ -81,13 +85,16 @@ jobs:
           SHA: ${{ steps.commit.outputs.SHA }}
         run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev
 
+      # The Rust CI's Clippy and Hooks 32-bit jobs pin (ci.yml), so a release
+      # is built by the compiler its code was checked with, and an old tag
+      # rebuilds with the same one (#2158).
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: 1.98.1
           targets: i686-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target"
 
@@ -96,15 +103,15 @@ jobs:
       # app builds for the host's native 64-bit target. Built before
       # tauri-action so tauri.conf.json's `bundle.resources` entry for it
       # already exists on disk when bundling runs.
-      # `--locked` here but not on tauri-action's build: the version stamp below
-      # rewrites studio/src-tauri/Cargo.toml, so Cargo.lock no longer matches it.
+      # `--locked`, as before the version stamp below; tauri-action's build has
+      # no `--locked` of its own, so the step after the stamp checks the lock.
       - name: Build goldsrc-hooks (32-bit DoD/GoldSrc companion DLL)
         run: cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --locked
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: "24" # as CI's frontend jobs (#2158)
           cache: npm
           cache-dependency-path: studio/package-lock.json
 
@@ -149,6 +156,18 @@ jobs:
           # the published latest.json, so it needs the same stamp.
           sed -i "s/^version = \".*\"/version = \"${EXPERIMENTAL_VERSION}\"/" studio/src-tauri/Cargo.toml
           echo "EXPERIMENTAL_VERSION=${EXPERIMENTAL_VERSION}" >> "$GITHUB_OUTPUT"
+
+      # The stamp above changes desktop-studio's version, which Cargo.lock
+      # records too: stamp it there as well, then prove the lock matches every
+      # manifest, so tauri-action's build (which can't take `--locked`) uses
+      # exactly the dependencies CI tested and never re-resolves them (#2158).
+      - name: Stamp the version into Cargo.lock and check the lock
+        shell: bash
+        env:
+          EXPERIMENTAL_VERSION: ${{ steps.version.outputs.EXPERIMENTAL_VERSION }}
+        run: |
+          python .github/scripts/stamp_lock_version.py --package desktop-studio --version "$EXPERIMENTAL_VERSION"
+          cargo fetch --locked
 
       # As late as possible: the CI check, the hook DLL and the frontend install
       # have all passed by here, so a failure that early no longer leaves the
