@@ -27,8 +27,10 @@ on:
 permissions:
   contents: read
 
+# Keyed by what is built, so two manual runs for different refs don't queue
+# behind (or cancel) each other (#2158).
 concurrency:
-  group: release-build-check-${{ github.event_name }}-${{ github.ref }}
+  group: release-build-check-${{ github.event_name }}-${{ github.event.inputs.ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
@@ -51,7 +53,9 @@ jobs:
           toolchain: 1.98.1
           targets: i686-pc-windows-msvc
 
-      # The release workflows' cache layout; saved only from dev (docs/ci_rules.md).
+      # This job's own cache: rust-cache keys it by job id, so the release
+      # workflows' `release` jobs never restore it, nor this job theirs. Only
+      # the workspace layout is the same. Saved only from dev (docs/ci_rules.md).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target"
