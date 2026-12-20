@@ -7,11 +7,34 @@
 // backend. See tests/e2e/README.md.
 import { defineConfig } from 'vite';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Studio's content security policy, as tauri.conf.json gives it (#2157).
+const STUDIO_CSP = JSON.parse(readFileSync(path.resolve(__dirname, 'src-tauri/tauri.conf.json'), 'utf8')).app
+  .security.csp;
+
+/** Sends the real app shell (index.html) with Studio's policy, as the built
+ *  app's window loads it; the specs' own harness pages keep their inline
+ *  module scripts and get none. tests/e2e/fixtures.js fails a test on any
+ *  refusal the browser logs. */
+function studioCsp() {
+  return {
+    name: 'studio-csp',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const { pathname } = new URL(req.url ?? '/', 'http://localhost');
+        if (pathname === '/' || pathname === '/index.html') res.setHeader('Content-Security-Policy', STUDIO_CSP);
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
+  plugins: [studioCsp()],
   resolve: {
     alias: {
       '@tauri-apps/api/core': path.resolve(__dirname, 'tests/e2e/mocks/tauri-core.js'),

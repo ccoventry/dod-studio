@@ -5,24 +5,14 @@
 //
 // Import `test` and `expect` from here, never from '@playwright/test'.
 import { test as base, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import { trackRequests } from './boot_requests.js';
 
-// Studio's content security policy, as tauri.conf.json gives it (#2157). The
-// real app shell is served with it, so a spec that boots index.html fails on
+// The e2e server sends the real app shell with Studio's content security
+// policy (vite.config.e2e.js, #2157), so a spec that boots index.html fails on
 // anything the built app's window would refuse: an inline script or event
 // handler, an image or request from a source the policy leaves out.
 // `npm run tauri dev` loads the dev server directly and applies no policy, so
 // these specs are where a refusal shows before a release build.
-const STUDIO_CSP = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
-  .app.security.csp;
-
-/** True for the address of the real app shell (index.html), not a spec's own harness page. */
-function isAppShell(url) {
-  // no-waitForBoot: only compares an address; it loads nothing.
-  const { pathname } = new URL(url);
-  return pathname === '/' || pathname === '/index.html';
-}
 
 /** True for a console line in which the browser refused something under the page's policy. */
 function isCspRefusal(text) {
@@ -50,10 +40,6 @@ export const test = base.extend({
   cspRefusals: [
     async ({ page }, use) => {
       const refusals = [];
-      await page.route((url) => isAppShell(url.href), async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': STUDIO_CSP } });
-      });
       page.on('console', (msg) => {
         if (isCspRefusal(msg.text())) refusals.push(msg.text());
       });
