@@ -109,18 +109,29 @@ pub(super) fn wait_for_hl_exe_to_exit(procs: &mut dyn Processes, game: &BatchGam
         return;
     };
     const WAIT_SECS: u64 = 3;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(WAIT_SECS);
+    if !wait_for_game_to_go(procs, &own, std::time::Duration::from_secs(WAIT_SECS)) {
+        // Left running past the batch's end: say so (#2148).
+        log_markdown(&crate::messages::game_still_running_after_kill(
+            own.pid, WAIT_SECS,
+        ));
+    }
+}
+
+/// Polls the process list until `own` is gone, for at most `wait`: true when
+/// it went.
+fn wait_for_game_to_go(
+    procs: &mut dyn Processes,
+    own: &GameProcess,
+    wait: std::time::Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + wait;
     loop {
         procs.refresh();
-        if !procs.games().contains(&own) {
-            return;
+        if !procs.games().contains(own) {
+            return true;
         }
         if std::time::Instant::now() >= deadline {
-            // Left running past the batch's end: say so (#2148).
-            log_markdown(&crate::messages::game_still_running_after_kill(
-                own.pid, WAIT_SECS,
-            ));
-            return;
+            return false;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
@@ -194,6 +205,42 @@ mod tests {
         );
         withdraw(&slot, 12);
         assert_eq!(slot.load(Ordering::SeqCst), 0);
+    }
+
+    /// A process list that never changes, for the wait.
+    struct Still(Vec<GameProcess>);
+
+    impl Processes for Still {
+        fn refresh(&mut self) {}
+        fn games(&self) -> Vec<GameProcess> {
+            self.0.clone()
+        }
+        fn injectors_of(&self, _launcher: u32) -> Vec<u32> {
+            Vec::new()
+        }
+        fn launcher_status(
+            &self,
+            _launcher: &mut crate::sys::launcher::Launcher,
+        ) -> std::io::Result<Option<String>> {
+            Ok(None)
+        }
+        fn kill_pid(&mut self, _pid: u32) {}
+        fn release_cursor(&mut self) -> bool {
+            false
+        }
+    }
+
+    /// A game still listed when the wait runs out is reported as left
+    /// running, so the batch can log it (#2148); one gone is not.
+    #[test]
+    fn the_wait_says_whether_the_game_went() {
+        let game = GameProcess {
+            pid: 4_000_003,
+            started: 1,
+        };
+        let wait = std::time::Duration::from_millis(150);
+        assert!(!wait_for_game_to_go(&mut Still(vec![game]), &game, wait));
+        assert!(wait_for_game_to_go(&mut Still(Vec::new()), &game, wait));
     }
 
     /// The batch publishes the game it runs in from the start, and the first
