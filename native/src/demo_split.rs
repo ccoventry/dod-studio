@@ -206,8 +206,13 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     last.unwrap_or(count.saturating_sub(1))
 }
 
-/// The maps of a parsed demo.
+/// The maps of a parsed demo: none for a demo whose directory lists no
+/// entries, which the strict parse accepts from a zero-filled directory
+/// (#2059's file shape; #2148).
 pub fn segments(demo: &Demo) -> Vec<MapSegment> {
+    let Some(first) = demo.directory.entries.first() else {
+        return Vec::new();
+    };
     let starts = starts(demo);
     let header_map = header_map(&demo.header.map_name.0);
     let last = last_playback_entry(demo.directory.entries.iter().map(|e| e.type_));
@@ -245,7 +250,7 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
             };
             let end = end_of(i);
             let frames = if i == 0 {
-                demo.directory.entries[0].frames.len() + if end.0 >= 1 { end.1 } else { 0 }
+                first.frames.len() + if end.0 >= 1 { end.1 } else { 0 }
             } else {
                 end.1.saturating_sub(fi)
             };

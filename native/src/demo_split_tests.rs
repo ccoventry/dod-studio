@@ -385,3 +385,33 @@ fn split_names_match_the_table_the_studio_matches_pieces_by() {
         assert_eq!(old_split_name_at(&stem, &maps, index), text("old_name"));
     }
 }
+
+/// A directory whose count reads 0 (a zero-filled directory, #2059's file
+/// shape): the strict parse gives a demo with no entries, and its maps are
+/// none rather than a read of an entry that isn't there (#2148).
+#[test]
+fn a_demo_whose_directory_lists_nothing_has_no_maps() {
+    let mut bytes = ci_fixture();
+    let directory = usize::try_from(dod::le::i32_at(&bytes, 540).unwrap()).unwrap();
+    bytes[directory..directory + 4].copy_from_slice(&0i32.to_le_bytes());
+    assert!(
+        quick_segments(&bytes).is_none(),
+        "the quick walk refuses it"
+    );
+    if let Ok(demo) = dem::open_demo_from_bytes(&bytes) {
+        assert!(demo.directory.entries.is_empty());
+        assert!(segments(&demo).is_empty());
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "dodstudio-split-empty-directory-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let demo = dir.join("empty.dem");
+    std::fs::write(&demo, &bytes).unwrap();
+    // Read as no maps or refused with a message: either way, no panic.
+    if let Ok(segs) = quick_demo_segments(&demo) {
+        assert!(segs.is_empty());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
