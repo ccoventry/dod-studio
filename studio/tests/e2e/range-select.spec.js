@@ -252,6 +252,16 @@ test.describe('Queue ticks with a demo group', () => {
     expect(await partCbs(page).evaluateAll((b) => b.map((x) => x.checked))).toEqual([true, true, true, false]);
   });
 
+  test('the group row\'s box is a start: a shift-click on the box below runs from the group\'s last part', async ({ page }) => {
+    await gotoGrouped(page);
+    await rowCb(page, 'whole.dem').check();
+    await groupCb(page).check();
+    // Unticks whole.dem, and the range from the group to it unticks the parts too.
+    await rowCb(page, 'whole.dem').click({ modifiers: ['Shift'] });
+    await page.locator('.demo-group-toggle').click();
+    expect(await partCbs(page).evaluateAll((b) => b.map((x) => x.checked))).toEqual([false, false, false, false]);
+  });
+
   test('ticking a group box or opening it keeps the row that was clicked highlighted', async ({ page }) => {
     await gotoGrouped(page);
     // As in the app, selecting a row does not redraw the queue.
@@ -427,7 +437,7 @@ test.describe('A heading box is the start of the next shift-click (#2064, #2063)
     expect(await ticked(page)).toEqual([false, true, true, true]);
   });
 
-  test('Clear Selected and the queue clear forget the start too', async ({ page }) => {
+  test('Clear Selected\'s restore of the survivors forgets the start (setCheckedDemoPaths)', async ({ page }) => {
     await gotoMapGroups(page);
     await headingCb(page, 1).check();
     await page.evaluate(async () => { (await import('/src/master_pane.js')).setCheckedDemoPaths([]); });
@@ -435,6 +445,42 @@ test.describe('A heading box is the start of the next shift-click (#2064, #2063)
     const paths = await page.evaluate(async () => [...(await import('/src/master_pane.js')).getCheckedDemoPaths()]);
     expect(paths).toHaveLength(1);
     expect(paths[0]).toContain('h2_pov.dem');
+  });
+
+  test('the queue clear (clearCheckedPaths, what Clear Selected, Clear All and Clear Untracked run) forgets the start', async ({ page }) => {
+    await gotoMapGroups(page);
+    await headingCb(page, 1).check();
+    await page.evaluate(async () => { (await import('/src/master_pane.js')).clearCheckedPaths(); });
+    await rowCb(page, 'h2_pov.dem').click({ modifiers: ['Shift'] });
+    // The set is what counts: the caller redraws the boxes after a queue clear.
+    const paths = await page.evaluate(async () => [...(await import('/src/master_pane.js')).getCheckedDemoPaths()]);
+    expect(paths).toHaveLength(1);
+    expect(paths[0]).toContain('h2_pov.dem');
+  });
+
+  test('a heading is not a start any more once Group by scatters its demos', async ({ page }) => {
+    await gotoMapGroups(page);
+    await headingCb(page, 0).check();
+    await page.selectOption('#master-group-by-select', 'player');
+    // Group by Player: h2_pov, other, h1_pov, h1_hltv: the old heading's demos are scattered.
+    const before = await ticked(page);
+    await rowCb(page, 'h1_pov.dem').click({ modifiers: ['Shift'] });
+    const after = await ticked(page);
+    // A plain click changes only the clicked box.
+    expect(after.filter((v, i) => v !== before[i])).toHaveLength(1);
+  });
+
+  test('a heading partly hidden by a filter: a shift-click inside what is left covers the drawn demos of the group', async ({ page }) => {
+    await gotoMapGroups(page);
+    await headingCb(page, 0).check();
+    await page.locator('#demo-search-input').fill('h1_');
+    await page.locator('#demo-search-input').dispatchEvent('input');
+    // Drawn now: h1_hltv, h1_pov (anzio), both of the heading's group. The partly hidden
+    // start from outside the group is covered by the unit tests (range_select.test.js).
+    const before = await ticked(page);
+    expect(before).toEqual([true, true]);
+    await rowCb(page, 'h1_hltv.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([false, false]);
   });
 });
 

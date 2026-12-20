@@ -125,4 +125,25 @@ describe('createRangeSelect', () => {
     r.reset();
     expect(r.pick(order, 'd', true)).toEqual(['d']);
   });
+
+  it('a heading\'s demos scattered by a regroup or re-sort make the next shift-click a plain one', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['a', 'c']);
+    expect(r.pick(order, 'e', true)).toEqual(['e']);
+  });
+
+  it('a heading whose group is partly hidden by a filter starts at the nearest drawn end', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['b', 'c', 'd']);
+    const filtered = ['a', 'b', 'd', 'e'];
+    expect(r.pick(filtered, 'e', true)).toEqual(['b', 'd', 'e']);
+    r.anchorOn(['b', 'c', 'd']);
+    expect(r.pick(filtered, 'a', true)).toEqual(['a', 'b', 'd']);
+  });
+
+  it('a shift-click inside the heading\'s own group runs from the far end of it to the click', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['b', 'c', 'd']);
+    expect(r.pick(order, 'c', true)).toEqual(['c', 'd']);
+  });
 });

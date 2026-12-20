@@ -32,7 +32,14 @@ export function createRangeSelect() {
       const span = anchorKeys ?? (from !== -1 && spanOf ? spanOf(anchor) : null);
       if (span && span.length > 0) {
         const at = span.map((k) => order.indexOf(k)).filter((i) => i !== -1);
-        if (at.length > 0) from = to > Math.max(...at) ? Math.min(...at) : Math.max(...at);
+        if (at.length > 0) {
+          const lo = Math.min(...at);
+          const hi = Math.max(...at);
+          // A heading's demos that a regroup or re-sort scattered are no
+          // longer one block: the heading is gone, so the click is a plain one.
+          const scattered = anchorKeys !== null && hi - lo + 1 !== at.length;
+          from = scattered ? -1 : to > hi ? lo : hi;
+        }
       }
       anchor = key;
       anchorKeys = null;
