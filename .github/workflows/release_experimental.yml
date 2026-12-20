@@ -13,9 +13,6 @@ on:
       version:
         description: "Version this build is heading toward (e.g. 0.11.0 — no leading 'v'); the actual build gets '-<run number>' appended so it always compares as newer than the last experimental build and never collides with a stable release of the same number."
         required: true
-      ref:
-        description: "Branch, tag or commit to build. Leave blank for dev."
-        required: false
 
 permissions:
   contents: write
@@ -29,8 +26,7 @@ jobs:
       - name: Checkout dev
         uses: actions/checkout@v7
         with:
-          # dev unless the run names another ref (#2158).
-          ref: ${{ github.event.inputs.ref || 'dev' }}
+          ref: dev
           fetch-depth: 0 # all tags and history: the release notes span the last stable tag..dev
 
       # The commit actually built. `github.sha` is the commit of the branch the
@@ -86,8 +82,7 @@ jobs:
         run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev
 
       # The Rust CI's Clippy and Hooks 32-bit jobs pin (ci.yml), so a release
-      # is built by the compiler its code was checked with, and an old tag
-      # rebuilds with the same one (#2158).
+      # is built by the compiler its code was checked with (#2158).
       - name: Install Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -103,8 +98,8 @@ jobs:
       # app builds for the host's native 64-bit target. Built before
       # tauri-action so tauri.conf.json's `bundle.resources` entry for it
       # already exists on disk when bundling runs.
-      # `--locked`, as before the version stamp below; tauri-action's build has
-      # no `--locked` of its own, so the step after the stamp checks the lock.
+      # `--locked`, as is tauri-action's build below (its `args`); the step after
+      # the version stamp makes the lock match the stamped manifest first.
       - name: Build goldsrc-hooks (32-bit DoD/GoldSrc companion DLL)
         run: cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --locked
 
@@ -159,8 +154,8 @@ jobs:
 
       # The stamp above changes desktop-studio's version, which Cargo.lock
       # records too: stamp it there as well, then prove the lock matches every
-      # manifest, so tauri-action's build (which can't take `--locked`) uses
-      # exactly the dependencies CI tested and never re-resolves them (#2158).
+      # manifest, so tauri-action's `--locked` build uses exactly the
+      # dependencies CI tested; this fails in seconds, not after the build (#2158).
       - name: Stamp the version into Cargo.lock and check the lock
         shell: bash
         env:
@@ -188,6 +183,12 @@ jobs:
         with:
           projectPath: studio
           tagName: experimental-latest
+          # The tag goes on the commit built (dev's head), not on `github.sha`,
+          # the branch the run was dispatched from (#2158).
+          releaseCommitish: ${{ steps.commit.outputs.SHA }}
+          # After `--`, to cargo: the build uses the lock checked above and
+          # never re-resolves it (#2158).
+          args: "-- --locked"
           releaseName: "DoD Studio ${{ steps.version.outputs.EXPERIMENTAL_VERSION }} (experimental)"
           # Starts with the "On-demand experimental build ..." line; built by
           # the Collect release notes step, in place of GitHub's generated notes.
