@@ -57,9 +57,19 @@ class PinTests(unittest.TestCase):
                 with self.subTest(file=path.name, uses=ref):
                     self.assertRegex(ref, PINNED)
 
+    def test_rust_toolchain_is_pinned_to_its_master_branch(self):
+        # Upstream deletes and remakes its `stable` and per-version branches on
+        # every update, so a commit of theirs stops being on any branch; master's
+        # commits stay.
+        for path in FILES:
+            for ref in uses_lines(path.read_text(encoding="utf-8")):
+                if ref.startswith("dtolnay/rust-toolchain@"):
+                    with self.subTest(file=path.name, uses=ref):
+                        self.assertRegex(ref, r"@[0-9a-f]{40} # master$")
+
     def test_rust_toolchain_always_names_its_toolchain(self):
-        # The pinned commit is the action's `stable` branch, whose default is
-        # stable: a job meant for the pinned 1.98.1 must say so.
+        # Master's action requires `toolchain:`; naming it in every use also
+        # keeps a job meant for the pinned 1.98.1 from getting another Rust.
         for path in FILES:
             lines = path.read_text(encoding="utf-8").split("\n")
             for i, line in enumerate(lines):
