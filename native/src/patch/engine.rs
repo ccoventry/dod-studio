@@ -581,7 +581,8 @@ impl StreamPatcher {
 
             for i in 0..dir_count {
                 let mut entry = [0u8; 92];
-                // Past the file's end: the copy below takes whatever is left.
+                // Past the file's end. A partial last entry is dropped, as it
+                // always was: the failed read has already taken its bytes.
                 if reader.read_exact(&mut entry).is_err() {
                     break;
                 }
