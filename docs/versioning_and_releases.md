@@ -49,6 +49,7 @@ Published as a real (non-draft, non-prerelease) GitHub Release tagged `v<version
 
 **Version entry is currently required, and free-text:**
 - The `version` input asks for "the version this build is heading toward" (e.g. `0.1.2`) — your own guess at what the *next* stable version will eventually be, not a value read from anywhere.
+- Never enter a lower version than the previous experimental build's: on its own channel Studio offers only a higher version (#2163), so a build numbered below the one experimental users run is never offered to them.
 - The workflow appends `-<GitHub run number>` automatically (e.g. `0.1.2-47`). This isn't cosmetic — it's load-bearing for three reasons documented in the workflow itself:
   1. A semver pre-release suffix (`-47`) always sorts *below* the plain version it's attached to, so an experimental build only ever offers itself as an update to someone already on an older experimental build — never to someone on the matching stable release.
   2. The run number is monotonically increasing across dispatches, unlike a git short-SHA (which sorts alphabetically, not chronologically) — so a second experimental build always looks newer than the first.

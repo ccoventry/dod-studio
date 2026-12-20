@@ -26,6 +26,28 @@ fn endpoint_for_channel(channel: &str) -> Result<url::Url, String> {
     url::Url::parse(raw).map_err(crate::messages::invalid_updater_endpoint_url)
 }
 
+/// Whether a build whose version has (or hasn't) a pre-release suffix is
+/// being checked against the other channel. Experimental builds carry a
+/// `-<run number>` suffix (release_experimental.yml) and stable ones never
+/// do, so the running build's own channel shows in its version.
+fn is_channel_switch(checked_channel: &str, current_has_prerelease: bool) -> bool {
+    (checked_channel == "experimental") != current_has_prerelease
+}
+
+/// Whether `remote` is offered as an update over the running `current`.
+/// Switching channel is a deliberate choice, not a version target, so any
+/// different version is offered then: going from experimental back to
+/// stable is a lower version (experimental's number is always ahead). On
+/// the build's own channel only a higher version counts, so an older signed
+/// release's manifest can't roll a user back (#2163).
+fn is_offered<V: PartialOrd>(current: &V, remote: &V, switching_channel: bool) -> bool {
+    if switching_channel {
+        remote != current
+    } else {
+        remote > current
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateInfo {
     pub version: String,
@@ -49,16 +71,15 @@ pub async fn check_for_update(
     channel: String,
 ) -> Result<Option<UpdateInfo>, String> {
     let endpoint = endpoint_for_channel(&channel)?;
+    let channel_checked = channel.clone();
     let updater = app
         .updater_builder()
         .endpoints(vec![endpoint])
         .map_err(crate::messages::failed_to_set_updater_endpoint)?
-        // Default semver comparison only offers upgrades, but a channel is a
-        // deliberate choice, not a version target — switching from
-        // experimental back to stable is a legitimate "downgrade"
-        // (experimental's version number is always ahead) that should still
-        // be offered, not silently blocked.
-        .version_comparator(|current, remote| remote.version != current)
+        .version_comparator(move |current, remote| {
+            let switching = is_channel_switch(&channel_checked, !current.pre.is_empty());
+            is_offered(&current, &remote.version, switching)
+        })
         .build()
         .map_err(crate::messages::failed_to_build_updater)?;
 
@@ -337,5 +358,49 @@ mod pending_update_tests {
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&Mutex::new(None::<&str>)), None);
+    }
+}
+
+#[cfg(test)]
+mod update_offer_tests {
+    use super::{is_channel_switch, is_offered};
+
+    /// Stand-ins for versions, as (major, minor, patch, run number) tuples:
+    /// this crate has no `semver` of its own. The updater hands
+    /// `is_offered` semver versions, whose order puts a pre-release below its
+    /// plain version; the cases here never compare across that line.
+    type V = (u32, u32, u32, u32);
+
+    #[test]
+    fn a_build_checked_against_its_own_channel_is_not_a_switch() {
+        assert!(!is_channel_switch("stable", false));
+        assert!(!is_channel_switch("experimental", true));
+    }
+
+    #[test]
+    fn a_build_checked_against_the_other_channel_is_a_switch() {
+        assert!(is_channel_switch("stable", true));
+        assert!(is_channel_switch("experimental", false));
+    }
+
+    #[test]
+    fn a_higher_version_on_the_same_channel_is_offered() {
+        let current: V = (0, 2, 0, 0);
+        assert!(is_offered(&current, &(0, 2, 1, 0), false));
+    }
+
+    #[test]
+    fn an_older_release_on_the_same_channel_is_not_offered() {
+        let current: V = (0, 2, 0, 47);
+        assert!(!is_offered(&current, &(0, 1, 9, 0), false));
+        assert!(!is_offered(&current, &(0, 2, 0, 46), false));
+        assert!(!is_offered(&current, &current, false));
+    }
+
+    #[test]
+    fn a_lower_version_is_offered_after_a_channel_switch() {
+        let current: V = (0, 2, 0, 47);
+        assert!(is_offered(&current, &(0, 1, 9, 0), true));
+        assert!(!is_offered(&current, &current, true));
     }
 }
