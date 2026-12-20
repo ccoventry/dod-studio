@@ -32,7 +32,8 @@
 //! tag, so a marker parser ignores it and a logger can note it.
 //!
 //! Same access rules as the inbound pipe (`remote.rs`): no remote clients,
-//! the default security descriptor. On by default;
+//! and only this user and SYSTEM may open it (`pipe_security`, #2161). On by
+//! default;
 //! `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 
 use std::sync::OnceLock;
@@ -286,12 +287,26 @@ mod server {
         pub fn serve(receiver: Receiver<String>) {
             let name = events_pipe_name(unsafe { GetCurrentProcessId() });
             let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            unsafe { crate::debug::report(&format!("events: serving {name} (#434)")) };
+            // Only this user and SYSTEM may open it: the default descriptor
+            // lets any account on the PC read the markers, or take the one
+            // connection and blind Studio's batch tracking (#2161).
+            let Some(security) = crate::pipe_security::OwnerOnly::new() else {
+                unsafe {
+                    crate::debug::report(&format!(
+                        "events: could not limit {name} to this user (error {}); not served, Studio reads qconsole.log instead",
+                        GetLastError()
+                    ))
+                };
+                return;
+            };
+            unsafe {
+                crate::debug::report(&format!("events: serving {name}, this user only (#434)"))
+            };
             // A line taken off the channel but not yet written.
             let mut retry: VecDeque<String> = VecDeque::new();
             loop {
-                // Safety: a NUL-terminated name and plain flags; the default
-                // security descriptor.
+                // Safety: a NUL-terminated name, plain flags and a descriptor
+                // that outlives the call.
                 let pipe = unsafe {
                     CreateNamedPipeW(
                         wide.as_ptr(),
@@ -304,7 +319,7 @@ mod server {
                         64 * 1024,
                         0,
                         0,
-                        std::ptr::null(),
+                        security.attributes(),
                     )
                 };
                 if pipe == INVALID_HANDLE_VALUE {
@@ -396,6 +411,7 @@ mod tests {
     #[test]
     fn readers_get_everything_once_and_the_next_one_gets_in_at_once() {
         use std::io::BufRead;
+        use std::os::windows::io::AsRawHandle;
         use std::time::{Duration, Instant};
         let (sender, receiver) = channel::<String>();
         let send = |line: &str| {
@@ -420,6 +436,9 @@ mod tests {
             }
         };
         let (pipe, _) = open(Duration::from_secs(5));
+        // Only this user and SYSTEM may open it (#2161).
+        let entries = crate::pipe_security::testing::entries_of_handle(pipe.as_raw_handle());
+        assert_eq!(entries.map(|e| e.len()), Some(2), "the user and SYSTEM");
         let mut lines = std::io::BufReader::new(pipe).lines();
         assert_eq!(lines.next().unwrap().unwrap(), HELLO);
         assert_eq!(

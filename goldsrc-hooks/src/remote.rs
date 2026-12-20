@@ -16,10 +16,12 @@
 //!
 //! ## Who can talk to it
 //!
-//! The pipe refuses remote clients (`PIPE_REJECT_REMOTE_CLIENTS`), and with
-//! the default security descriptor only this user (and administrators and
-//! SYSTEM) may write to it -- the same people who can type into the console.
-//! No network port is opened.
+//! The pipe refuses remote clients (`PIPE_REJECT_REMOTE_CLIENTS`), and its
+//! DACL lets only this user and SYSTEM open it, to write (`pipe_security`).
+//! The default descriptor already kept other accounts from writing, but let
+//! any of them open the pipe to read, which takes its one instance and keeps
+//! Studio's commands out for as long as they hold it (#2161). No network port
+//! is opened.
 //!
 //! It only exists in a game launched by Studio, the only way this DLL is
 //! loaded. On by default; `GOLDSRC_HOOKS_REMOTE=0` turns it off.
@@ -132,12 +134,13 @@ mod server {
 
     use super::*;
 
-    /// The pipe's one instance, or `INVALID_HANDLE_VALUE`. A client can open
-    /// it from here on, before [`next_message`] waits for one.
-    pub(super) fn make_pipe(name: &str) -> HANDLE {
+    /// The pipe's one instance, open to `security`'s accounts on this PC
+    /// only, or `INVALID_HANDLE_VALUE`. A client can open it from here on,
+    /// before [`next_message`] waits for one.
+    pub(super) fn make_pipe(name: &str, security: &crate::pipe_security::OwnerOnly) -> HANDLE {
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // Safety: a NUL-terminated name and plain flags; the default
-        // security descriptor.
+        // Safety: a NUL-terminated name, plain flags and a descriptor that
+        // outlives the call.
         unsafe {
             CreateNamedPipeW(
                 wide.as_ptr(),
@@ -147,7 +150,7 @@ mod server {
                 0,
                 4096,
                 0,
-                std::ptr::null(),
+                security.attributes(),
             )
         }
     }
@@ -192,9 +195,22 @@ mod server {
     /// One client at a time: accept, read to the end, queue, repeat.
     pub(super) fn serve(sender: Sender<String>) {
         let name = pipe_name(unsafe { GetCurrentProcessId() });
-        unsafe { crate::debug::report(&format!("remote: listening on {name} (#413)")) };
+        let Some(security) = crate::pipe_security::OwnerOnly::for_writers() else {
+            unsafe {
+                crate::debug::report(&format!(
+                    "remote: could not limit {name} to this user (error {}); no commands from Studio this session",
+                    GetLastError()
+                ))
+            };
+            return;
+        };
+        unsafe {
+            crate::debug::report(&format!(
+                "remote: listening on {name}, this user only (#413)"
+            ))
+        };
         loop {
-            let pipe = make_pipe(&name);
+            let pipe = make_pipe(&name, &security);
             if pipe == INVALID_HANDLE_VALUE {
                 unsafe {
                     crate::debug::report(&format!(
@@ -343,19 +359,69 @@ mod tests {
     }
 
     /// The real pipe, with a client that has written and gone before the
-    /// server waits for one (#1989). 32-bit only, like the server.
+    /// server waits for one (#1989). Studio's own write-only open gets
+    /// through the pipe's access list (#2161). 32-bit only, like the server.
     #[cfg(target_arch = "x86")]
     #[test]
     fn a_client_that_left_before_the_wait_is_still_read() {
+        use crate::pipe_security::{OwnerOnly, testing};
+        use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        let security = OwnerOnly::for_writers().expect("a descriptor");
         let name = format!("{}-early-client-test", pipe_name(std::process::id()));
-        let pipe = server::make_pipe(&name);
+        let pipe = server::make_pipe(&name, &security);
         assert_ne!(pipe, INVALID_HANDLE_VALUE);
         let mut client = std::fs::OpenOptions::new().write(true).open(&name).unwrap();
+        let entries = testing::entries_of_handle(client.as_raw_handle());
+        assert_eq!(entries.map(|e| e.len()), Some(2), "the user and SYSTEM");
         std::io::Write::write_all(&mut client, b"echo a\necho b\n").unwrap();
         drop(client);
         assert_eq!(server::next_message(pipe), b"echo a\necho b\n");
         // Safety: the test's own handle, done with.
         unsafe { CloseHandle(pipe) };
+    }
+
+    /// Another account can't open the pipe at all, so it can't hold the one
+    /// instance and keep Studio out; the default descriptor let it in to
+    /// read (#2161). Asks only for `FILE_READ_ATTRIBUTES`, which the
+    /// default grants everyone and an inbound pipe allows. 32-bit only, like
+    /// the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn another_identity_cannot_take_the_pipe() {
+        use crate::pipe_security::{OwnerOnly, testing};
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, PIPE_ACCESS_INBOUND};
+        use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+
+        let security = OwnerOnly::for_writers().expect("a descriptor");
+        let name = format!("{}-other-identity-test", pipe_name(std::process::id()));
+        let ours = server::make_pipe(&name, &security);
+        assert_ne!(ours, INVALID_HANDLE_VALUE);
+        let refused = testing::open_error_as_anonymous_for(&name, FILE_READ_ATTRIBUTES);
+        // Safety: the test's own handle, done with.
+        unsafe { CloseHandle(ours) };
+        assert_eq!(refused, testing::ERROR_ACCESS_DENIED);
+
+        // The control: the same open gets in on a pipe with the default
+        // descriptor.
+        let control_name = format!("{name}-control");
+        // Safety: a NUL-terminated name and a handle this test owns.
+        unsafe {
+            let control = CreateNamedPipeW(
+                testing::wide(&control_name).as_ptr(),
+                PIPE_ACCESS_INBOUND,
+                0,
+                1,
+                0,
+                64,
+                0,
+                std::ptr::null(),
+            );
+            assert_ne!(control, INVALID_HANDLE_VALUE);
+            let error = testing::open_error_as_anonymous_for(&control_name, FILE_READ_ATTRIBUTES);
+            CloseHandle(control);
+            assert_eq!(error, 0, "the default lets another identity in");
+        }
     }
 }
