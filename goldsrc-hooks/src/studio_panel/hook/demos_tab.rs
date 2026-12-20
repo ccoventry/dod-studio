@@ -110,7 +110,18 @@ pub(super) unsafe extern "thiscall" fn demo_list_on_command(this: *mut c_void, r
                 return;
             }
             Some(row) if !row.trim_end_matches('"').ends_with('/') => {
-                let line = viewdemo_line(&row);
+                let line = match crate::review_load::viewdemo_row_line(&row) {
+                    Ok(line) => line,
+                    Err(why) => {
+                        crate::commands::console_print(&format!("{NAME}: {why}\n"));
+                        unsafe {
+                            crate::debug::report(&format!(
+                                "studio_panel: Demos tab did not load a row: {why}"
+                            ))
+                        };
+                        return;
+                    }
+                };
                 let ran = std::ffi::CString::new(line.clone())
                     .is_ok_and(|l| crate::engine::client_cmd(&l));
                 unsafe {

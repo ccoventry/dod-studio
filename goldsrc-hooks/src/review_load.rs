@@ -1,6 +1,6 @@
 //! How the hook loads a demo by its full path and waits for it: the
 //! `viewdemo` line ([`viewdemo_line`], used by the review, the capture batch
-//! and the protocol-47 copies), when a load counts as read, stopped by
+//! and the protocol-47 copies; [`viewdemo_row_line`] for the Demos tab), when a load counts as read, stopped by
 //! itself, or out of time, and what the review says about a slow one
 //! (#1994). `review.rs` acts on it; `batch.rs` stops its own slow loads with
 //! the same [`STOP_LOAD_LINE`].
@@ -189,6 +189,30 @@ fn viewdemo_line_with(
         ));
     }
     Ok(format!("viewdemo \"{path}\"\n"))
+}
+
+/// The `viewdemo` line for a row of the in-game Load Demo list (the Demos
+/// tab): the row's path from `dod/`, always quoted. A row is a file name
+/// anyone who shares a demo chooses, and the engine's command buffer ends a
+/// command at an unquoted `;` or a line break, so `pug;quit.dem` left bare
+/// would run `quit` (#2148). Inside quotes a `;` is part of the name; a quote
+/// or a line break can't be, so such a row is refused.
+pub(crate) fn viewdemo_row_line(row: &str) -> Result<String, String> {
+    let row = row.trim();
+    let name = row
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(row);
+    if name.is_empty() {
+        return Err("the row has no demo name".to_string());
+    }
+    if name.contains('"') || name.chars().any(char::is_control) {
+        return Err(format!(
+            "{} has a quote or a line break in its name, which viewdemo can't take",
+            name.escape_debug()
+        ));
+    }
+    Ok(format!("viewdemo \"{name}\"\n"))
 }
 
 /// Where a load the review waits for is, `frames` after it began.
