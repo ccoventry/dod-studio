@@ -97,7 +97,13 @@ pub(super) fn demo_percent() -> Option<u32> {
 static SPAN: std::sync::Mutex<Option<(PathBuf, Option<f32>)>> = std::sync::Mutex::new(None);
 
 fn loaded_span_of_current_demo() -> Option<f32> {
-    let path = crate::demo_locate::playing(&crate::demo_reload::current_demo()?);
+    loaded_span_of(crate::demo_locate::playing(
+        &crate::demo_reload::current_demo()?,
+    ))
+}
+
+/// [`loaded_span_of_current_demo`] for the demo at `path`.
+fn loaded_span_of(path: PathBuf) -> Option<f32> {
     let mut known = SPAN.try_lock().ok()?;
     match known.as_ref() {
         Some((demo, span)) if *demo == path => return *span,
@@ -105,19 +111,15 @@ fn loaded_span_of_current_demo() -> Option<f32> {
     }
     *known = Some((path.clone(), None));
     drop(known);
-    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
-    // is an error here, not a panic that ends the game (#2168).
-    let spawned = std::thread::Builder::new()
-        .name("ds_loaded_span".into())
-        .spawn(move || {
-            let span = crate::demo_file::loaded_span(&path);
-            let mut known = lock_or_recover(&SPAN);
-            if let Some((demo, slot)) = known.as_mut()
-                && *demo == path
-            {
-                *slot = span;
-            }
-        });
+    let spawned = crate::threads::spawn("ds_loaded_span", move || {
+        let span = crate::demo_file::loaded_span(&path);
+        let mut known = lock_or_recover(&SPAN);
+        if let Some((demo, slot)) = known.as_mut()
+            && *demo == path
+        {
+            *slot = span;
+        }
+    });
     if let Err(e) = spawned {
         // Logged once per demo: the slot above stays this demo's, so the
         // directory's estimate stands for it.
@@ -142,4 +144,21 @@ fn length_of_current_demo() -> Option<crate::demo_file::DemoLength> {
     let length = crate::demo_file::length(&path);
     *known = Some((path, length));
     length
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A span read whose thread didn't start leaves the directory's estimate
+    /// standing, and is tried, and logged, once per demo (#2168).
+    #[test]
+    fn a_span_read_that_did_not_start_keeps_the_estimate_and_is_tried_once() {
+        let demo = PathBuf::from("C:/demos/no_thread.dem");
+        let (spans, refused) = crate::threads::failing(|| {
+            [loaded_span_of(demo.clone()), loaded_span_of(demo.clone())]
+        });
+        assert_eq!(spans, [None, None]);
+        assert_eq!(refused, 1, "one try, so one log line, for the demo");
+    }
 }

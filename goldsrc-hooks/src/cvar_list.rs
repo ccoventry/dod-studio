@@ -223,13 +223,9 @@ pub fn start() {
     if ANSWERS.set(sender).is_err() {
         return;
     }
-    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
-    // is an error here, not a panic that ends the game (#2168).
     #[cfg(target_arch = "x86")]
     {
-        let serving = match std::thread::Builder::new()
-            .name("ds_cvars_pipe".into())
-            .spawn(move || server::serve(receiver))
+        let serving = match crate::threads::spawn("ds_cvars_pipe", move || server::serve(receiver))
         {
             Ok(serving) => serving,
             Err(e) => {
@@ -241,9 +237,7 @@ pub fn start() {
                 return;
             }
         };
-        let watching = std::thread::Builder::new()
-            .name("ds_cvars_watch".into())
-            .spawn(move || server::watch(serving));
+        let watching = crate::threads::spawn("ds_cvars_watch", move || server::watch(serving));
         if let Err(e) = watching {
             unsafe {
                 crate::debug::report(&format!(

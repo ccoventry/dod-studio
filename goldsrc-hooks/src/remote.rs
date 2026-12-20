@@ -254,13 +254,8 @@ pub fn start() {
     if let Ok(mut queue) = QUEUE.lock() {
         *queue = Some(receiver);
     }
-    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
-    // is an error here, not a panic that ends the game (#2168).
     #[cfg(target_arch = "x86")]
-    if let Err(e) = std::thread::Builder::new()
-        .name("ds_remote_pipe".into())
-        .spawn(move || server::serve(sender))
-    {
+    if let Err(e) = crate::threads::spawn("ds_remote_pipe", move || server::serve(sender)) {
         unsafe {
             crate::debug::report(&format!(
                 "remote: the pipe thread did not start ({e}); no commands from Studio this session"

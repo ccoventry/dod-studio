@@ -491,6 +491,7 @@ mod studio_pipe;
 mod teammate_info;
 mod tempent_fix;
 mod texture_hires;
+mod threads;
 mod voice;
 mod voice_menus;
 mod weapon_list;

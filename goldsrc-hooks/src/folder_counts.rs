@@ -289,12 +289,7 @@ pub fn count_later(listing: &str, folders: Vec<PathBuf>, up: Option<(PathBuf, Pa
             unsafe { crate::debug::report(&line) };
         }
     };
-    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
-    // is an error here, not a panic that ends the game (#2168).
-    let spawned = std::thread::Builder::new()
-        .name("ds_folder_counts".into())
-        .spawn(count);
-    if let Err(e) = spawned {
+    if let Err(e) = crate::threads::spawn("ds_folder_counts", count) {
         // The next fill tries again; the folders show no counts till then.
         RUNNING.store(false, Ordering::Release);
         unsafe {
@@ -321,6 +316,10 @@ pub fn take_finished() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Held by the tests that start jobs: a new job stops the one running,
+    /// so two at once would stop each other's.
+    static ONE_JOB: Mutex<()> = Mutex::new(());
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("dodstudio_{name}_{}", std::process::id()));
@@ -408,6 +407,7 @@ mod tests {
 
     #[test]
     fn a_job_counts_in_the_background_then_says_so() {
+        let _one_job = lock_recover::lock_or_recover(&ONE_JOB);
         let root = scratch("job");
         let (rounds, empty) = (root.join("rounds"), root.join("empty"));
         assert_eq!(counts(&rounds), None, "not counted yet");
@@ -436,6 +436,24 @@ mod tests {
         assert!(!known_empty(&rounds));
         // Counted lately: a second fill starts nothing.
         count_later("test", vec![rounds, empty], None);
+        assert_eq!(progress(), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A job whose thread didn't start leaves none running (#2168): no
+    /// progress shows, and the next fill of the same folder tries again
+    /// instead of leaving a job that isn't there alone.
+    #[test]
+    fn a_job_whose_thread_did_not_start_leaves_none_running() {
+        let _one_job = lock_recover::lock_or_recover(&ONE_JOB);
+        let root = scratch("no_thread");
+        let folders = vec![root.join("rounds")];
+        let fill = || count_later("no thread", folders.clone(), None);
+        let ((), refused) = crate::threads::failing(fill);
+        assert_eq!(refused, 1);
+        assert_eq!(progress(), None);
+        let ((), refused) = crate::threads::failing(fill);
+        assert_eq!(refused, 1, "the next fill of the same folder tried again");
         assert_eq!(progress(), None);
         let _ = std::fs::remove_dir_all(&root);
     }

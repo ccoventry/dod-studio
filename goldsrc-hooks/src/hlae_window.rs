@@ -609,14 +609,14 @@ pub fn start_behind_if_asked() {
     ));
     crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
     crate::behind_imports::install_loaded();
-    // `Builder::spawn`, not `thread::spawn`: a thread Windows can't create
-    // is an error here, not a panic that ends the game (#2168).
-    let spawned = std::thread::Builder::new()
-        .name("ds_start_behind".into())
-        .spawn(watch_start);
-    if let Err(e) = spawned {
-        // Nothing else ends the start-up hold, which would keep the window
-        // behind for good.
+    start_watch(watch_start);
+}
+
+/// Runs `watch` (the start-up watch) on its own thread. If the thread can't
+/// start, the start-up hold is lifted: nothing else ends it, and it would
+/// keep the window behind for good (#2168).
+fn start_watch(watch: fn()) {
+    if let Err(e) = crate::threads::spawn("ds_start_behind", watch) {
         crate::behind_imports::STARTING_BEHIND.store(false, Ordering::Release);
         report(&format!(
             "the start-up watch did not start ({e}); the window is not kept behind"
@@ -900,5 +900,15 @@ mod tests {
             Point { x: 2000, y: 900 },
             &small
         ));
+    }
+
+    /// A start-up watch whose thread didn't start lifts the start-up hold,
+    /// which nothing else would end (#2168).
+    #[test]
+    fn a_start_up_watch_that_did_not_start_lifts_the_hold() {
+        crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
+        let ((), refused) = crate::threads::failing(|| start_watch(|| {}));
+        assert_eq!(refused, 1);
+        assert!(!crate::behind_imports::STARTING_BEHIND.load(Ordering::Acquire));
     }
 }
