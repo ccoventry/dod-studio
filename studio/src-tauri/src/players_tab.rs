@@ -18,11 +18,18 @@ const PIPE_WAIT: Duration = Duration::from_secs(120);
 /// Between two looks for the pipe: only watching a process come up.
 const PIPE_POLL: Duration = Duration::from_millis(500);
 
-/// Writes the Players table where the hook DLL reads it. A failure is said
-/// in the activity log rather than failing the save: the rest of the
-/// settings are already written, and the hook keeps its last copy.
+/// Writes the Players table where the hook DLL reads it, when its text
+/// changed. A failure is said in the activity log rather than failing the
+/// save: the rest of the settings are already written, and the hook keeps
+/// its last copy.
 pub fn mirror_table(settings: &AppSettings) {
-    if let Err(e) = player_overrides::write_table(&settings.players) {
+    let path = player_overrides::table_path();
+    let Some(text) = player_overrides::changed_table_text(&path, &settings.players) else {
+        return;
+    };
+    // Replaced whole: the hook rereads the table when its modified time
+    // moves, and a write in place could let it read half of it (#2169).
+    if let Err(e) = crate::file_replace::replace_file(&path, &text) {
         native::log_markdown(&crate::messages::settings::players_table_not_written(e));
     }
 }
