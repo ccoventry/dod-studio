@@ -4,7 +4,8 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The composite actions hold SHA pins too; "/" alone may not reach them.
+    directories: ["/", "/.github/actions/*"]
     # Every PR targets dev (CLAUDE.md); main only takes dev releases.
     target-branch: dev
     schedule:

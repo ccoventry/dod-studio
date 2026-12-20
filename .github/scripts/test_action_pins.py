@@ -84,6 +84,14 @@ class PinTests(unittest.TestCase):
                     self.assertRegex("\n".join(step), r"(?m)^\s+toolchain: \S+$")
 
 
+class DependabotTests(unittest.TestCase):
+    def test_dependabot_reads_the_composite_actions(self):
+        # Their SHA pins move only by Dependabot; if it skips them they freeze.
+        text = (GITHUB / "dependabot.yml").read_text(encoding="utf-8")
+        self.assertRegex(text, r'(?m)^    directories: \[.*"/\.github/actions/\*".*\]$')
+        self.assertTrue(sorted((GITHUB / "actions").glob("*/action.yml")))
+
+
 class ScriptInjectionTests(unittest.TestCase):
     def test_no_run_step_pastes_pr_author_text_into_its_script(self):
         for path in FILES:
