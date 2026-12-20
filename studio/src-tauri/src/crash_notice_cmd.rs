@@ -3,10 +3,20 @@
 //! the user's answer to one, and whether to be asked at all. Nothing here
 //! sends anything; Review opens Help > Report a problem filled in.
 
-use native::problem_report::crash_notices::{self as notices, CrashNotice, CrashPrompt};
+use std::path::Path;
+use std::sync::Mutex;
+
+use lock_recover::lock_or_recover;
+use native::problem_report::crash_notices::{
+    self as notices, CrashNotice, CrashNoticeState, CrashPrompt,
+};
 use serde::Serialize;
 
 use crate::messages::report as msg;
+
+/// Held across each command's read, change and save of the state file, so a
+/// look that runs while the user answers can't save over their answer.
+static STATE_LOCK: Mutex<()> = Mutex::new(());
 
 /// What the page shows: whether to ask, and the crashes waiting, oldest
 /// first.
@@ -16,8 +26,16 @@ pub struct CrashNotices {
     pending: Vec<CrashNotice>,
 }
 
+/// The saved state; an unreadable file is logged and read as a first look.
+fn load(path: &Path) -> CrashNoticeState {
+    notices::load_state(path).unwrap_or_else(|e| {
+        native::log_markdown(&msg::crash_notices_unreadable(&e));
+        CrashNoticeState::default()
+    })
+}
+
 /// Saves `state`, logging a failure, which goes back to the page as text.
-fn save(path: &std::path::Path, state: &notices::CrashNoticeState) -> Result<(), String> {
+fn save(path: &Path, state: &CrashNoticeState) -> Result<(), String> {
     notices::save_state(path, state).map_err(|e| {
         native::log_markdown(&msg::crash_notices_failed(&e));
         e.to_string()
@@ -29,8 +47,9 @@ fn save(path: &std::path::Path, state: &notices::CrashNoticeState) -> Result<(),
 /// off the window's thread.
 #[tauri::command(async)]
 pub fn crash_notices() -> Result<CrashNotices, String> {
+    let _held = lock_or_recover(&STATE_LOCK);
     let path = notices::state_path();
-    let mut state = notices::load_state(&path);
+    let mut state = load(&path);
     let new = notices::look_now(&mut state, &crate::report_cmd::sources());
     save(&path, &state)?;
     if new > 0 {
@@ -42,12 +61,12 @@ pub fn crash_notices() -> Result<CrashNotices, String> {
     })
 }
 
-/// The user reviewed or set aside the crash `id`: it is not asked about
-/// again.
+/// The user reviewed the crash `id`: it is not asked about again.
 #[tauri::command(async)]
 pub fn dismiss_crash_notice(id: String) -> Result<(), String> {
+    let _held = lock_or_recover(&STATE_LOCK);
     let path = notices::state_path();
-    let mut state = notices::load_state(&path);
+    let mut state = load(&path);
     if notices::dismiss(&mut state, &id) {
         save(&path, &state)?;
         native::log_markdown(&msg::crash_notice_dismissed(&id));
@@ -58,10 +77,11 @@ pub fn dismiss_crash_notice(id: String) -> Result<(), String> {
 /// Whether to ask about crashes; off drops what is waiting.
 #[tauri::command(async)]
 pub fn set_crash_prompt(prompt: CrashPrompt) -> Result<(), String> {
+    let _held = lock_or_recover(&STATE_LOCK);
     let path = notices::state_path();
-    let mut state = notices::load_state(&path);
+    let mut state = load(&path);
     notices::set_prompt(&mut state, prompt);
     save(&path, &state)?;
-    native::log_markdown(&msg::crash_prompt_set(prompt));
+    native::log_markdown(&msg::crash_prompt_set(prompt == CrashPrompt::Ask));
     Ok(())
 }

@@ -86,11 +86,23 @@ fn dismissing_removes_only_that_notice() {
 fn the_state_reads_back_as_saved_and_a_missing_file_as_a_first_look() {
     let dir = Scratch::new("crash_notices_state");
     let path = dir.path().join("reports").join(STATE_FILE_NAME);
-    assert_eq!(load_state(&path), CrashNoticeState::default());
+    assert_eq!(load_state(&path).unwrap(), CrashNoticeState::default());
     let mut state = looked_at(100);
     take_found(&mut state, vec![notice("crash_a.dmp", 150)], 200);
     save_state(&path, &state).unwrap();
-    assert_eq!(load_state(&path), state);
+    assert_eq!(load_state(&path).unwrap(), state);
+    assert!(!path.with_extension("json.part").exists());
+}
+
+#[test]
+fn a_state_file_that_isnt_one_is_an_error_not_a_silent_reset() {
+    let dir = Scratch::new("crash_notices_corrupt");
+    let path = dir.path().join(STATE_FILE_NAME);
+    std::fs::write(&path, "{\"prompt\": \"of").unwrap();
+    assert!(matches!(
+        load_state(&path),
+        Err(CrashNoticeError::Parse { .. })
+    ));
 }
 
 const H: &str = "[02:11:43.132] [demo     4.912] [dodstudio_goldsrc_hooks] ";
@@ -106,37 +118,57 @@ fn hook_log(after: &[&str]) -> String {
 }
 
 #[test]
-fn a_crash_block_gives_its_first_line_and_a_game_that_closed() {
-    let log = hook_log(&["[02:11:45.000] [dodstudio_goldsrc_hooks] shutting down"]);
-    let block = crash_block(&log, "crash_20261220_021143_42.dmp").unwrap();
+fn a_crash_dump_gets_its_blocks_first_line() {
+    let detail = crash_detail(&hook_log(&[]), "crash_20261220_021143_42.dmp");
     assert_eq!(
-        block.detail.as_deref(),
+        detail.as_deref(),
         Some("access violation (0xc0000005) at client.dll+0x225cc (0x1)")
     );
-    assert!(!block.kept_running);
 }
 
 #[test]
-fn a_game_that_went_on_logging_handled_the_fault() {
-    let log = hook_log(&["[02:12:30.000] [dodstudio_goldsrc_hooks] level: dod_anzio"]);
-    let block = crash_block(&log, "crash_20261220_021143_42.dmp").unwrap();
-    assert!(block.kept_running);
+fn a_bracket_in_a_demo_name_doesnt_cut_the_crash_line_short() {
+    let log = format!(
+        "[02:11:40.000] [demo     4.000] [dodstudio_goldsrc_hooks] playing [clan] x.dem\n{}",
+        hook_log(&[])
+    )
+    .replace(
+        "CRASH: access violation (0xc0000005) at client.dll+0x225cc (0x1)",
+        "CRASH: access violation at client.dll+0x225cc -- reading [x] 0x1",
+    );
+    let detail = crash_detail(&log, "crash_20261220_021143_42.dmp");
+    assert_eq!(
+        detail.as_deref(),
+        Some("access violation at client.dll+0x225cc -- reading [x] 0x1")
+    );
 }
 
 #[test]
-fn a_new_game_session_after_the_crash_is_not_the_same_game_going_on() {
-    let log = hook_log(&[
-        "[02:15:00.000] [dodstudio_goldsrc_hooks] goldsrc-hooks worker thread started",
-        "[02:15:10.000] [dodstudio_goldsrc_hooks] level: dod_anzio",
-    ]);
-    let block = crash_block(&log, "crash_20261220_021143_42.dmp").unwrap();
-    assert!(!block.kept_running);
+fn a_log_that_names_another_dump_has_no_line_for_this_one() {
+    assert_eq!(
+        crash_detail(&hook_log(&[]), "crash_20261221_000000_1.dmp"),
+        None
+    );
 }
 
 #[test]
-fn a_log_that_names_another_dump_has_no_block_for_this_one() {
-    let log = hook_log(&[]);
-    assert_eq!(crash_block(&log, "crash_20261221_000000_1.dmp"), None);
+fn panics_are_looked_for_on_every_day_since_the_last_look_up_to_the_kept_days() {
+    let today = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
+    let three_days_ago = Local
+        .from_local_datetime(
+            &NaiveDate::from_ymd_opt(2026, 12, 17)
+                .unwrap()
+                .and_hms_opt(12, 0, 0)
+                .unwrap(),
+        )
+        .earliest()
+        .unwrap()
+        .timestamp();
+    let days = days_since(three_days_ago, today);
+    assert_eq!(days.first(), NaiveDate::from_ymd_opt(2026, 12, 17).as_ref());
+    assert_eq!(days.last(), Some(&today));
+    assert_eq!(days.len(), 4);
+    assert_eq!(days_since(0, today).len(), KEEP_DAYS as usize);
 }
 
 #[test]
@@ -162,30 +194,40 @@ fn studio_panic_lines_become_studio_notices_at_their_local_time() {
     assert_eq!(found[0].at_unix_secs, expected);
 }
 
-fn sources(logs: &Path, dumps: &Path) -> ReportSources {
+/// The logs folder, its `dumps\` folder (the hook's) and `windows`, a
+/// stand-in for Windows' `CrashDumps`.
+fn sources(logs: &Path, windows: &Path) -> ReportSources {
     ReportSources {
         logs_dir: logs.to_path_buf(),
-        dump_dirs: vec![dumps.to_path_buf()],
+        dump_dirs: vec![windows.to_path_buf(), logs.join("dumps")],
         dump_programs: vec!["hl.exe".into(), "dod-studio.exe".into()],
     }
 }
 
 #[test]
-fn new_crash_dumps_are_found_but_not_freeze_dumps_or_older_ones() {
+fn new_crash_dumps_are_found_but_not_freeze_dumps_unfinished_ones_others_or_older_ones() {
     let logs = Scratch::new("crash_notices_logs");
-    let dumps = Scratch::new("crash_notices_dumps");
+    let windows = Scratch::new("crash_notices_windows");
+    let hook_dumps = logs.path().join("dumps");
+    std::fs::create_dir_all(&hook_dumps).unwrap();
     for name in [
         "crash_20261220_021143_42.dmp",
         "hang_20261220_021143_42.dmp",
+        "crash_20261220_021143_42.dmp.part",
+    ] {
+        std::fs::write(hook_dumps.join(name), b"x").unwrap();
+    }
+    for name in [
         "hl.exe.900.dmp",
         "dod-studio.exe.901.dmp",
+        "crash_another_program.dmp",
         "notes.txt",
     ] {
-        std::fs::write(dumps.path().join(name), b"x").unwrap();
+        std::fs::write(windows.path().join(name), b"x").unwrap();
     }
-    std::fs::write(dumps.path().join("hl.exe.100.dmp"), b"x").unwrap();
+    std::fs::write(windows.path().join("hl.exe.100.dmp"), b"x").unwrap();
     filetime::set_file_mtime(
-        dumps.path().join("hl.exe.100.dmp"),
+        windows.path().join("hl.exe.100.dmp"),
         filetime::FileTime::from_unix_time(1000, 0),
     )
     .unwrap();
@@ -195,7 +237,7 @@ fn new_crash_dumps_are_found_but_not_freeze_dumps_or_older_ones() {
     )
     .unwrap();
     let today = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
-    let mut found = find_crashes(&sources(logs.path(), dumps.path()), 2000, today);
+    let mut found = find_crashes(&sources(logs.path(), windows.path()), 2000, today);
     found.sort_by(|a, b| a.id.cmp(&b.id));
     let ids: Vec<(&str, CrashSource)> = found.iter().map(|n| (n.id.as_str(), n.source)).collect();
     assert_eq!(

@@ -42,14 +42,25 @@ pub fn crashes_found(new: usize, pending: usize) -> String {
     format!("[report] Found {new} new crash(es) to ask about; {pending} waiting")
 }
 
-/// The line logged when the user reviews or sets aside a crash notice.
+/// The line logged when the user reviews a crash notice.
 pub fn crash_notice_dismissed(id: &str) -> String {
-    format!("[report] Crash notice {id} answered")
+    format!("[report] Crash notice {id} reviewed")
 }
 
 /// The line logged when the user turns the crash prompt on or off.
-pub fn crash_prompt_set(prompt: impl std::fmt::Debug) -> String {
-    format!("[report] Asking about crashes: {prompt:?}")
+pub fn crash_prompt_set(asks: bool) -> String {
+    let choice = if asks {
+        "ask me to report it"
+    } else {
+        "don't ask"
+    };
+    format!("[report] After a crash: {choice}")
+}
+
+/// The line logged when the crash notices' file couldn't be read; Studio
+/// goes on as on its first look.
+pub fn crash_notices_unreadable(err: impl Display) -> String {
+    format!("[report] {err}; starting the crash notices afresh")
 }
 
 /// The line logged when the crash notices could not be saved.

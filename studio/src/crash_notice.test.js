@@ -26,7 +26,7 @@ function setUp(found, nowMs = 1766292600000) {
     dismiss: vi.fn().mockResolvedValue(undefined),
     setPrompt: vi.fn().mockResolvedValue(undefined),
     openReport: vi.fn(),
-    toast: vi.fn(),
+    toast: vi.fn(() => ({ isConnected: true })),
     log: vi.fn(),
     now: () => new Date(clock),
     promptInputs: () => inputs,
@@ -54,12 +54,48 @@ describe('the crash prompt', () => {
     expect(deps.dismiss).toHaveBeenCalledWith('crash_1.dmp');
   });
 
-  it('Not now leaves the notice for the next look', async () => {
-    const { notice, deps } = setUp({ prompt: 'ask', pending: [CRASH] });
+  it('Not now keeps the notice for the next start, not the next look', async () => {
+    const { notice, deps, advance } = setUp({ prompt: 'ask', pending: [CRASH] });
     await notice.look({ force: true });
+    deps.toast.mock.results[0].value.isConnected = false;
     actionsOf(deps)[1].onClick();
     expect(deps.dismiss).not.toHaveBeenCalled();
     expect(deps.openReport).not.toHaveBeenCalled();
+    advance(LOOK_EVERY_MS);
+    await notice.look();
+    expect(deps.toast).toHaveBeenCalledTimes(1);
+  });
+
+  it('a toast closed with its x lets a later crash be asked about', async () => {
+    const OTHER = { ...CRASH, id: 'crash_2.dmp', at_unix_secs: CRASH.at_unix_secs + 60 };
+    const { notice, deps, advance } = setUp({ prompt: 'ask', pending: [CRASH] });
+    await notice.look({ force: true });
+    deps.toast.mock.results[0].value.isConnected = false;
+    deps.look.mockResolvedValue({ prompt: 'ask', pending: [CRASH, OTHER] });
+    advance(LOOK_EVERY_MS);
+    await notice.look();
+    expect(deps.toast).toHaveBeenCalledTimes(2);
+  });
+
+  it('a look that was running when the user chose is dropped', async () => {
+    let finish;
+    const { notice, deps, inputs } = setUp(null);
+    deps.look.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const looking = notice.look({ force: true });
+    await notice.choose('off');
+    finish({ prompt: 'ask', pending: [CRASH] });
+    await looking;
+    expect(deps.toast).not.toHaveBeenCalled();
+    expect(inputs[1].checked).toBe(true);
+  });
+
+  it('a choice that fails to save puts the radio back and says so', async () => {
+    const { notice, deps, inputs } = setUp({ prompt: 'ask', pending: [] });
+    await notice.look({ force: true });
+    deps.setPrompt.mockRejectedValue('disk full');
+    await notice.choose('off');
+    expect(inputs[0].checked).toBe(true);
+    expect(deps.toast).toHaveBeenCalledWith(R.crashPromptFailed('disk full'), 'error', 8000);
   });
 
   it('Don\'t ask again turns the prompt off and ticks Don\'t ask in the dialog', async () => {
@@ -78,7 +114,7 @@ describe('the crash prompt', () => {
     }
   });
 
-  it('looks again only after a minute, and shows no second toast while one is up', async () => {
+  it('looks again only after a short wait, and shows no second toast while one is up', async () => {
     const { notice, deps, advance } = setUp({ prompt: 'ask', pending: [CRASH] });
     await notice.look({ force: true });
     await notice.look();

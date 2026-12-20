@@ -2,8 +2,8 @@
 // when it comes back to the front (the game may have just closed), it looks
 // for crashes since its last look (crash_notice_cmd.rs). With some waiting
 // and the prompt on, a toast names the newest: Review opens Help > Report a
-// problem filled in for it, Not now leaves it for the next look, and Don't
-// ask again turns the prompt off. The report dialog's "After a crash" choice
+// problem filled in for it, Not now leaves it until Studio next starts, and
+// Don't ask again turns the prompt off. The report dialog's "After a crash" choice
 // turns it on or off too. Nothing is sent: Review only opens the dialog.
 
 import { STRINGS } from './strings.js';
@@ -11,51 +11,66 @@ import { showToast } from './toast.js';
 import { crashNotices, dismissCrashNotice, setCrashPrompt, logFrontendEvent } from './ipc_bridge.js';
 import { crashToastText, crashReportForm, newestCrash } from './crash_notice_logic.js';
 
-/** Looks no more often than this when Studio keeps coming to the front. */
-export const LOOK_EVERY_MS = 60000;
+/** Looks no more often than this when Studio keeps coming to the front:
+ *  short, since the look that matters is the one right after the game
+ *  closes. */
+export const LOOK_EVERY_MS = 10000;
 
 const PROMPT_INPUTS = 'input[name="report-crash-prompt"]';
 
 /**
  * The prompt's state and toast. `deps`: `look()` resolves `{ prompt,
  * pending }` or null, `dismiss(id)`, `setPrompt(prompt)`, `openReport({
- * where, description })`, `toast(text, kind, ms, options)`, `log(line)`,
- * `now()` (a Date), `promptInputs()` (the dialog's "After a crash" radios).
+ * where, description })`, `toast(text, kind, ms, options)` (returns the
+ * toast's element), `log(line)`, `now()` (a Date), `promptInputs()` (the
+ * dialog's "After a crash" radios).
+ *
+ * A crash set aside with Not now, or reviewed, is not asked about again
+ * until Studio starts again (the backend forgets a reviewed one for good).
+ * A look that was running when the user chose in the toast or the dialog
+ * is not applied: it read the choice from before.
  */
 export function createCrashNotice(deps) {
   const R = STRINGS.REPORT;
   let lastLookMs = -Infinity;
-  let asking = false; // a toast is up: a second look shows no second one
+  let shown = null; // the toast on screen, until it is answered or closed
+  let prompt = 'ask';
+  let choices = 0; // bumped by each choice, so an older look is dropped
+  const setAside = new Set(); // ids not to ask about again this session
 
-  function drawPrompt(prompt) {
-    for (const input of deps.promptInputs()) input.checked = input.value === prompt;
+  function drawPrompt(value) {
+    prompt = value;
+    for (const input of deps.promptInputs()) input.checked = input.value === value;
   }
 
   function ask(pending) {
-    const notice = newestCrash(pending);
-    if (!notice || asking) return;
-    asking = true;
-    const done = () => { asking = false; };
-    deps.toast(crashToastText(pending, deps.now()), 'warning', 0, {
+    if (shown?.isConnected) return;
+    const waiting = (pending || []).filter((n) => !setAside.has(n.id));
+    const notice = newestCrash(waiting);
+    if (!notice) return;
+    shown = deps.toast(crashToastText(waiting, deps.now()), 'warning', 0, {
       sticky: true,
       actions: [
-        { label: R.CRASH_REVIEW, onClick: () => { done(); review(notice); } },
-        { label: R.CRASH_NOT_NOW, onClick: () => { done(); deps.log(R.crashNotNowLog(notice.id)); } },
-        { label: R.CRASH_NEVER, onClick: () => { done(); choose('off'); } },
+        { label: R.CRASH_REVIEW, onClick: () => review(notice) },
+        { label: R.CRASH_NOT_NOW, onClick: () => { setAside.add(notice.id); deps.log(R.crashNotNowLog(notice.id)); } },
+        { label: R.CRASH_NEVER, onClick: () => { choose('off'); } },
       ],
     });
   }
 
   function review(notice) {
+    setAside.add(notice.id);
     deps.log(R.crashReviewLog(notice.id));
     deps.openReport(crashReportForm(notice, deps.now()));
-    // Asked about once: Not now is the way to leave it for later.
     deps.dismiss(notice.id).catch(() => {}); // the backend logs a failed save, and the notice is only asked about again
   }
 
-  function choose(prompt) {
-    drawPrompt(prompt);
-    return deps.setPrompt(prompt).catch((err) => {
+  function choose(value) {
+    choices += 1;
+    const before = prompt;
+    drawPrompt(value);
+    return deps.setPrompt(value).catch((err) => {
+      drawPrompt(before);
       deps.toast(R.crashPromptFailed(err), 'error', 8000);
     });
   }
@@ -66,8 +81,9 @@ export function createCrashNotice(deps) {
     const nowMs = deps.now().getTime();
     if (!force && nowMs - lastLookMs < LOOK_EVERY_MS) return null;
     lastLookMs = nowMs;
+    const seen = choices;
     const found = await deps.look();
-    if (!found) return null;
+    if (!found || seen !== choices) return null;
     drawPrompt(found.prompt);
     if (found.prompt === 'ask') ask(found.pending);
     return found;

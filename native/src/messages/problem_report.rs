@@ -95,3 +95,8 @@ pub const STUDIO_PANIC_MARK: &str = "💥 **Studio** — PANIC: ";
 pub fn cant_save_crash_notices(path: impl Display, err: impl Display) -> String {
     format!("Couldn't save the crash notices to {path}: {err}")
 }
+
+/// The crash notices' state file that could not be read.
+pub fn cant_read_crash_notices(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't read the crash notices from {path}: {err}")
+}
