@@ -35,6 +35,11 @@ The e2e server (`vite.config.e2e.js`) sends the real app shell (`index.html`)
 with the content security policy from `src-tauri/tauri.conf.json`, and the same
 fixtures fail a test in which the browser refuses anything under it (#2157);
 the harness pages keep their inline module scripts and get no policy.
+`csp-refusal.spec.js` shows the fixture catches a refusal, and
+`built-shell.spec.js` boots the bundle `vite build` makes, served by
+`npm run preview:e2e` on port 5184 under the same policy, since the bundle
+differs from the dev server's modules (inlined assets, module preload, hashed
+paths).
 A test that boots `index.html` and is not about the first-run Setup window
 saves `setup_dismissed: true`, or that window covers the page.
 

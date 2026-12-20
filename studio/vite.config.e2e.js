@@ -19,22 +19,24 @@ const STUDIO_CSP = JSON.parse(readFileSync(path.resolve(__dirname, 'src-tauri/ta
 /** Sends the real app shell (index.html) with Studio's policy, as the built
  *  app's window loads it; the specs' own harness pages keep their inline
  *  module scripts and get none. tests/e2e/fixtures.js fails a test on any
- *  refusal the browser logs. */
+ *  refusal the browser logs. The preview server does the same for the built
+ *  shell (`npm run preview:e2e`), whose bundle differs from the dev server's
+ *  modules: inlined assets, the module preload, hashed paths (#2195's review). */
 function studioCsp() {
-  return {
-    name: 'studio-csp',
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        const { pathname } = new URL(req.url ?? '/', 'http://localhost');
-        if (pathname === '/' || pathname === '/index.html') res.setHeader('Content-Security-Policy', STUDIO_CSP);
-        next();
-      });
-    },
+  const sendPolicy = (server) => {
+    server.middlewares.use((req, res, next) => {
+      const { pathname } = new URL(req.url ?? '/', 'http://localhost');
+      if (pathname === '/' || pathname === '/index.html') res.setHeader('Content-Security-Policy', STUDIO_CSP);
+      next();
+    });
   };
+  return { name: 'studio-csp', configureServer: sendPolicy, configurePreviewServer: sendPolicy };
 }
 
 export default defineConfig({
   plugins: [studioCsp()],
+  // The built shell for the e2e suite, kept apart from the app's own `dist`.
+  build: { outDir: 'dist-e2e' },
   resolve: {
     alias: {
       '@tauri-apps/api/core': path.resolve(__dirname, 'tests/e2e/mocks/tauri-core.js'),
