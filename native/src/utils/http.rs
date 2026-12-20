@@ -43,8 +43,10 @@ pub fn get_with_read_limit(
 /// Builds the agent for a GET of `url`. When `url` is https, the agent is
 /// `https_only`, which ureq checks on the first request and again on every
 /// redirect it follows, so a redirect to plain http fails (#2162). Every real
-/// download starts on https (`map_url` refuses anything else); the local test
-/// servers speak plain http, so a plain-http start is left as it was.
+/// download starts on https: `map_url` and `wad_url` refuse a mirror that
+/// isn't, and the HD Textures tools' and the release list's URLs are https
+/// constants. The local test servers speak plain http, so a plain-http start
+/// is left as it was.
 fn agent_for(
     url: &str,
     config: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
