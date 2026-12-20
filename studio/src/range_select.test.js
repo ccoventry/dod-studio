@@ -82,4 +82,47 @@ describe('createRangeSelect', () => {
     up.pick(order, 'c', false);
     expect(up.pick(order, 'a', true, span)).toEqual(['a', 'b', 'c', 'd']);
   });
+
+  it('a heading box is the start: a shift-click below runs from the end of its group', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['b', 'c']);
+    expect(r.pick(order, 'e', true)).toEqual(['b', 'c', 'd', 'e']);
+  });
+
+  it('a heading box is the start: a shift-click above runs to the far end of its group', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['c', 'd']);
+    expect(r.pick(order, 'a', true)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('a heading box replaces an earlier row anchor (the owner\'s sequence)', () => {
+    const o = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    const r = createRangeSelect();
+    r.pick(o, 'g', false);
+    r.anchorOn(['a', 'b']);
+    expect(r.pick(o, 'd', true)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('a heading anchor is used once: the shift-click becomes the anchor', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['a', 'b']);
+    r.pick(order, 'c', true);
+    expect(r.pick(order, 'e', true)).toEqual(['c', 'd', 'e']);
+  });
+
+  it('a heading with no demo drawn any more makes the next shift-click a plain one', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['x', 'y']);
+    expect(r.pick(order, 'c', true)).toEqual(['c']);
+  });
+
+  it('reset forgets the anchor, a heading\'s too', () => {
+    const r = createRangeSelect();
+    r.anchorOn(['a', 'b']);
+    r.reset();
+    expect(r.pick(order, 'e', true)).toEqual(['e']);
+    r.pick(order, 'a', false);
+    r.reset();
+    expect(r.pick(order, 'd', true)).toEqual(['d']);
+  });
 });

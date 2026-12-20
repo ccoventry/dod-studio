@@ -13,6 +13,8 @@
 /** A range selector with its own anchor (the row last clicked). */
 export function createRangeSelect() {
   let anchor;
+  // Set when a group heading's box was the last click: the keys it stands for.
+  let anchorKeys = null;
   return {
     /**
      * Registers a click on `key` and returns the keys it covers, in order.
@@ -26,14 +28,31 @@ export function createRangeSelect() {
     pick(order, key, shift, spanOf) {
       const to = order.indexOf(key);
       let from = anchor === undefined ? -1 : order.indexOf(anchor);
-      const span = from !== -1 && spanOf ? spanOf(anchor) : null;
+      // A heading's group is drawn even when its first demo is not (a folded part).
+      const span = anchorKeys ?? (from !== -1 && spanOf ? spanOf(anchor) : null);
       if (span && span.length > 0) {
         const at = span.map((k) => order.indexOf(k)).filter((i) => i !== -1);
         if (at.length > 0) from = to > Math.max(...at) ? Math.min(...at) : Math.max(...at);
       }
       anchor = key;
+      anchorKeys = null;
       if (!shift || from === -1 || to === -1) return [key];
       return order.slice(Math.min(from, to), Math.max(from, to) + 1);
+    },
+    /**
+     * Makes a group heading's box the anchor: `keys` are the rows it covers.
+     * The next shift-click runs from the end of them nearest the click (so
+     * the whole group is covered), up or down. Rows of `keys` no longer
+     * drawn are ignored; with none drawn the next shift-click is a plain one.
+     */
+    anchorOn(keys) {
+      anchor = keys[0];
+      anchorKeys = keys.length > 0 ? keys : null;
+    },
+    /** Forgets the anchor: the next shift-click acts as a plain click. */
+    reset() {
+      anchor = undefined;
+      anchorKeys = null;
     },
   };
 }

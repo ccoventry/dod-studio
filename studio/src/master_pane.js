@@ -332,7 +332,7 @@ function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
       renderMasterList(currentDemos, openedDemoIdx());
     },
     onCheck: (ticked) => {
-      ticks.tickPaths(view.parts.map((d) => d.path), ticked);
+      ticks.tickGroup(view.parts.map((d) => d.path), ticked);
     },
     onUngroup: () => currentGroups.ungroup(view),
     onMenu: (e, fromKeyboard) => {
@@ -410,6 +410,7 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
       // demos that are hidden right now.
       const visiblePaths = getVisibleDemos().map(d => d.path);
       ticks.tickPaths(visiblePaths, e.target.checked);
+      ticks.forgetAnchor();
     });
   }
 
@@ -493,6 +494,7 @@ export async function removeQueuedDemoAsking(demo) {
  *  see setCheckedDemoPaths below. */
 export function clearCheckedPaths() {
   checkedPaths.clear();
+  ticks.forgetAnchor();
   const selectAllCb = document.querySelector('#master-select-all-cb');
   if (selectAllCb) { selectAllCb.checked = false; selectAllCb.indeterminate = false; }
   syncClearSelectedButtonState();
@@ -505,6 +507,7 @@ export function clearCheckedPaths() {
  *  same click (it resets everything, including rows the action never saw). */
 export function setCheckedDemoPaths(paths) {
   checkedPaths.clear();
+  ticks.forgetAnchor();
   (paths || []).forEach((p) => checkedPaths.add(p));
   syncClearSelectedButtonState();
 }
@@ -628,7 +631,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       tableBody.appendChild(headingRow(header, {
         index: headingCount++,
         isChecked: (p) => checkedPaths.has(p),
-        onTick: (paths, ticked) => ticks.tickPaths(paths, ticked, (n, t) => STRINGS.WORKSPACE.headingCheckLog(header.text, n, t)),
+        onTick: (paths, ticked) => ticks.tickGroup(paths, ticked, (n, t) => STRINGS.WORKSPACE.headingCheckLog(header.text, n, t)),
       }));
       return;
     }

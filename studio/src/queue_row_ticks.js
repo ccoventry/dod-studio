@@ -80,7 +80,19 @@ export function createQueueRowTicks({ checkedPaths, afterChange }) {
       if (paths.length < 2) return;
       this.tickPaths(paths, e.target.checked, logLine);
     },
-    /** A heading's, a group row's or Select All's box: ticks `paths`; `logLine(count, ticked)` is optional. */
+    /**
+     * A heading's or a folded group row's box: ticks `paths` and makes them
+     * the start of the next Shift-click (#2064).
+     */
+    tickGroup(paths, ticked, logLine) {
+      this.tickPaths(paths, ticked, logLine);
+      range.anchorOn(paths);
+    },
+    /** Select All and Clear Selected: the next Shift-click acts as a plain click. */
+    forgetAnchor() {
+      range.reset();
+    },
+    /** Ticks `paths` (Select All's box, or what the two above call); `logLine(count, ticked)` is optional. */
     tickPaths(paths, ticked, logLine) {
       setTicked(paths, ticked);
       if (logLine) logFrontendEvent(logLine(paths.length, ticked));

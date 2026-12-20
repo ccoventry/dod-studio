@@ -388,6 +388,56 @@ test.describe('Queue ticks with a heading over a demo group', () => {
   });
 });
 
+test.describe('A heading box is the start of the next shift-click (#2064, #2063)', () => {
+  // Group by Map: dod_anzio = h2_pov, h1_hltv, h1_pov; dod_avalanche = other.
+  async function gotoMapGroups(page) {
+    await gotoQueue(page);
+    await page.selectOption('#master-group-by-select', 'map');
+    await expect(page.locator('.queue-heading-cb')).toHaveCount(2);
+  }
+
+  test('heading, then a shift-click below, runs from the heading\'s group', async ({ page }) => {
+    await gotoMapGroups(page);
+    await headingCb(page, 0).check();
+    await rowCb(page, 'other.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([true, true, true, true]);
+  });
+
+  test('heading, then a shift-click above, runs up to the group\'s far end', async ({ page }) => {
+    await gotoMapGroups(page);
+    await headingCb(page, 1).check();
+    await rowCb(page, 'h2_pov.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([true, true, true, true]);
+  });
+
+  test('a row low in the list, then a heading, then a shift-click between: the heading\'s group through that row only', async ({ page }) => {
+    await gotoMapGroups(page);
+    await rowCb(page, 'other.dem').check();
+    await headingCb(page, 0).check();
+    // Takes the clicked box's new state: h1_hltv was ticked, so the range unticks.
+    await rowCb(page, 'h1_hltv.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([true, false, false, true]);
+  });
+
+  test('Select All forgets the start: the next shift-click is a plain click', async ({ page }) => {
+    await gotoMapGroups(page);
+    await headingCb(page, 1).check();
+    await page.locator('#master-select-all-cb').check();
+    await rowCb(page, 'h2_pov.dem').click({ modifiers: ['Shift'] });
+    expect(await ticked(page)).toEqual([false, true, true, true]);
+  });
+
+  test('Clear Selected and the queue clear forget the start too', async ({ page }) => {
+    await gotoMapGroups(page);
+    await headingCb(page, 1).check();
+    await page.evaluate(async () => { (await import('/src/master_pane.js')).setCheckedDemoPaths([]); });
+    await rowCb(page, 'h2_pov.dem').click({ modifiers: ['Shift'] });
+    const paths = await page.evaluate(async () => [...(await import('/src/master_pane.js')).getCheckedDemoPaths()]);
+    expect(paths).toHaveLength(1);
+    expect(paths[0]).toContain('h2_pov.dem');
+  });
+});
+
 test.describe('Highlight Details shift-click', () => {
   const boxes = (page) => page.locator('#detail-streaks-table .streak-select-cb');
   const selected = (page) => page.evaluate(() => window.__demo.streaks.map((s) => s.selected));
