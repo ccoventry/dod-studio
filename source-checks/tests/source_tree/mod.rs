@@ -218,3 +218,65 @@ pub fn non_test_lines(path: &Path, src: &str) -> usize {
     }
     count
 }
+
+/// Where test code may live, as the failure message tells an author.
+pub const TEST_PLACES: &str = "a module under a top-level #[cfg(test)] (any visibility, inline or \
+                           its own file), or a tests.rs / *_tests.rs file";
+
+/// Whether `rel` is a test file as a whole: `tests.rs`, `*_tests.rs`, or
+/// anything under a `tests/` folder.
+pub fn is_test_file(rel: &str) -> bool {
+    let file = rel.rsplit('/').next().unwrap_or(rel);
+    file == "tests.rs" || file.ends_with("_tests.rs") || rel.contains("/tests/")
+}
+
+/// Whether `line` declares a module, with or without a visibility:
+/// `mod x;`, `pub(crate) mod x {`.
+pub fn declares_mod(line: &str) -> bool {
+    let rest = match line.strip_prefix("pub") {
+        Some(after) => match after.strip_prefix('(') {
+            Some(inner) => inner.split_once(')').map_or("", |(_, r)| r),
+            None => after,
+        },
+        None => line,
+    };
+    rest.trim_start().starts_with("mod ")
+}
+
+/// `code` (comments and strings already blanked) without its test modules:
+/// under a top-level `#[cfg(test)]`, a `mod x;` drops only its own lines
+/// and an inline `mod x {` drops through its closing `}` at column 0.
+/// Everything after a test module is still kept, wherever the module sits.
+pub fn without_test_modules(code: &str) -> String {
+    let lines: Vec<&str> = code.lines().collect();
+    let mut kept = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if lines[at].trim_end() == "#[cfg(test)]" {
+            // Attributes between the cfg and the item (`#[path = ...]`).
+            let item = (at + 1..lines.len()).find(|&i| !lines[i].starts_with("#["));
+            if let Some(item) = item.filter(|&i| declares_mod(lines[i])) {
+                at = if lines[item].trim_end().ends_with(';') {
+                    item + 1
+                } else {
+                    (item + 1..lines.len())
+                        .find(|&i| lines[i].trim_end() == "}")
+                        .map_or(lines.len(), |close| close + 1)
+                };
+                continue;
+            }
+        }
+        kept.push(lines[at]);
+        at += 1;
+    }
+    kept.join("\n")
+}
+
+/// The non-test code of a file: nothing for a test file, else the file
+/// without its test modules, comments and strings.
+pub fn non_test_code(rel: &str, src: &str) -> String {
+    if is_test_file(rel) {
+        return String::new();
+    }
+    without_test_modules(&blank_comments_and_strings(src))
+}
