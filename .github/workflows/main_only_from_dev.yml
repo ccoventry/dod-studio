@@ -23,8 +23,14 @@ jobs:
     steps:
       - name: Refuse any head branch other than dev
         if: github.head_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository
+        # Through env, not `${{ }}` in the script: the head label is the PR
+        # author's branch name, and an expression in `run:` is pasted into the
+        # shell script before it runs (#2165).
+        env:
+          HEAD_LABEL: ${{ github.event.pull_request.head.label }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          echo "::error::PRs into main must come from dev (this one is from '${{ github.event.pull_request.head.label }}'). Retarget it: gh pr edit ${{ github.event.pull_request.number }} --base dev"
+          echo "::error::PRs into main must come from dev (this one is from '${HEAD_LABEL}'). Retarget it: gh pr edit ${PR_NUMBER} --base dev"
           exit 1
       - name: Head branch is dev
         run: echo "OK"
