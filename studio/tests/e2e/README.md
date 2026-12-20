@@ -31,6 +31,10 @@ auto fixture fails any test whose page throws or leaves a promise rejection
 unhandled, except what `ALLOWED_PAGE_ERRORS` lists (each entry says why).
 The IPC mock answers an unstubbed command with `undefined`; `DEFAULT_HANDLERS`
 in `mocks/tauri-core.js` gives the boot-time commands an empty answer instead.
+The same fixtures serve the real app shell (`index.html`) with the content
+security policy from `src-tauri/tauri.conf.json` and fail a test in which the
+browser refuses anything under that policy (#2157); the harness pages keep
+their inline module scripts and get no policy.
 A test that boots `index.html` and is not about the first-run Setup window
 saves `setup_dismissed: true`, or that window covers the page.
 

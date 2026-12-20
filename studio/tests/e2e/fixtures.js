@@ -5,7 +5,29 @@
 //
 // Import `test` and `expect` from here, never from '@playwright/test'.
 import { test as base, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { trackRequests } from './boot_requests.js';
+
+// Studio's content security policy, as tauri.conf.json gives it (#2157). The
+// real app shell is served with it, so a spec that boots index.html fails on
+// anything the built app's window would refuse: an inline script or event
+// handler, an image or request from a source the policy leaves out.
+// `npm run tauri dev` loads the dev server directly and applies no policy, so
+// these specs are where a refusal shows before a release build.
+const STUDIO_CSP = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8'))
+  .app.security.csp;
+
+/** True for the address of the real app shell (index.html), not a spec's own harness page. */
+function isAppShell(url) {
+  // no-waitForBoot: only compares an address; it loads nothing.
+  const { pathname } = new URL(url);
+  return pathname === '/' || pathname === '/index.html';
+}
+
+/** True for a console line in which the browser refused something under the page's policy. */
+function isCspRefusal(text) {
+  return /Content Security Policy/.test(text);
+}
 
 // Errors a test may leave behind. Each entry says why; keep this list short and
 // fix the cause instead of adding to it. `pattern` is matched against the
@@ -22,6 +44,21 @@ export const test = base.extend({
     async ({ page }, use) => {
       trackRequests(page);
       await use(null);
+    },
+    { auto: true },
+  ],
+  cspRefusals: [
+    async ({ page }, use) => {
+      const refusals = [];
+      await page.route((url) => isAppShell(url.href), async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': STUDIO_CSP } });
+      });
+      page.on('console', (msg) => {
+        if (isCspRefusal(msg.text())) refusals.push(msg.text());
+      });
+      await use(refusals);
+      expect(refusals, "the app shell used something Studio's content security policy refuses").toEqual([]);
     },
     { auto: true },
   ],
