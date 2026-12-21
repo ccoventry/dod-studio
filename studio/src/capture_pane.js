@@ -978,8 +978,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         if (cancelBtn) cancelBtn.disabled = payload.stage === 'checking';
       } else {
         capturingInFlight = false;
-        // The close prompt's cancel waits for the take check's marks (#1981).
-        batchStopped(!testBatch && payload.no_take_check !== true);
+        batchStopped(!testBatch && payload.no_take_check !== true); // the close prompt's cancel waits for the take check's marks (#1981)
         // The line says how it ended; the toasts below say it too.
         captureProgress.end(payload);
         setBatchRunning(false);
