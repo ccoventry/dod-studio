@@ -1,6 +1,7 @@
 use super::*;
 use crate::fast_load::Pace;
 use crate::review_keys::clock_text;
+use crate::review_queue_file::{KILL_SEP, PART_SEP, QUEUE_HEADER, parse_details, parse_options};
 
 fn queue_text(lines: &[&str]) -> String {
     std::iter::once(QUEUE_HEADER)

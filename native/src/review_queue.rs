@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The queue file's first line. Must match `review::QUEUE_HEADER`.
+/// The queue file's first line. Must match `review_queue_file::QUEUE_HEADER`.
 pub const QUEUE_HEADER: &str = "dodstudio-review 1";
 
 /// What the events pipe's lines carry in front of every marker.
@@ -55,7 +55,7 @@ pub struct ReviewKill {
 /// Between two kills in the queue's kill-details field, and between a
 /// kill's victim and weapon. Control characters, so no name can hold one:
 /// [`field`] turns every control character in a name into a space. Must
-/// match `review::KILL_SEP` and `review::PART_SEP`.
+/// match `review_queue_file::KILL_SEP` and `PART_SEP`.
 pub const KILL_SEP: char = '\u{1f}';
 pub const PART_SEP: char = '\u{1e}';
 
