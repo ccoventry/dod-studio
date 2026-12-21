@@ -353,12 +353,15 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     }
     let from = PathBuf::from(&pair.from);
     let to = PathBuf::from(&pair.to);
-    let kept = kept::kept_originals_of(&from);
     // The record is rewritten below whenever it names this demo: no convert
     // or Undo, in this Studio or another, may write it meanwhile (two
-    // writers' temporary files and snapshots would clash).
-    let on_record = !kept.is_empty() || record::names(convert_records, &from);
-    let _lock = match on_record {
+    // writers' temporary files and snapshots would clash). The lock is taken
+    // before the record and the kept originals are read, whenever a convert
+    // could be running: one that is about to swap a demo no record names yet
+    // would otherwise see it renamed away right after (#1945). With no record
+    // folder no convert has ever run, so a plain rename creates none.
+    let may_be_converting = convert_records.is_dir() || !kept::kept_originals_of(&from).is_empty();
+    let _lock = match may_be_converting {
         false => None,
         true => Some(lock::try_hold(convert_records).map_err(|e| NotDone {
             retry: match e {
@@ -368,6 +371,8 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
             why: e.to_string(),
         })?),
     };
+    let kept = kept::kept_originals_of(&from);
+    let on_record = !kept.is_empty() || record::names(convert_records, &from);
     // Where each file goes, worked out first: the record is written for
     // those names before the first file moves, so a Studio cut off anywhere
     // in between leaves what recovery needs to finish or drop it (#1561).
@@ -548,9 +553,27 @@ pub fn apply_reporting(
 ) -> RenameOutcome {
     let mut outcome = RenameOutcome::default();
     let todo: Vec<&RenamePair> = pairs.iter().filter(|p| p.from != p.to).collect();
+    let mut log = RenameLog {
+        created_unix_secs: now_unix_secs(),
+        renames: Vec::new(),
+        undone: false,
+        retrying: false,
+    };
+    let mut log_path: Option<PathBuf> = None;
+    let mut log_saved = true;
     for (i, pair) in todo.iter().enumerate() {
         match rename_one(pair, convert_records) {
-            Ok(()) => outcome.renamed.push((*pair).clone()),
+            Ok(()) => {
+                outcome.renamed.push((*pair).clone());
+                // Saved after each rename, so a batch cut off (Studio closed,
+                // a crash) keeps the Undo for the renames it did (#1945).
+                // After a failed save the rest wait for the one at the end,
+                // so a log that can't be written is said once, not per demo.
+                log.renames.push((*pair).clone());
+                if log_saved {
+                    log_saved = save_batch_log(log_dir, &mut log_path, &log);
+                }
+            }
             Err(not_done) => outcome.failed.push(RenameFailure {
                 from: pair.from.clone(),
                 to: pair.to.clone(),
@@ -559,16 +582,32 @@ pub fn apply_reporting(
         }
         on_done(i + 1, todo.len());
     }
-    if !outcome.renamed.is_empty() {
-        let log = RenameLog {
-            created_unix_secs: now_unix_secs(),
-            renames: outcome.renamed.clone(),
-            undone: false,
-            retrying: false,
-        };
-        outcome.log = write_log(log_dir, &log).map(|p| p.to_string_lossy().to_string());
+    if !log_saved {
+        save_batch_log(log_dir, &mut log_path, &log);
     }
+    outcome.log = log_path.map(|p| p.to_string_lossy().to_string());
     outcome
+}
+
+/// Saves the batch's `log` after another rename (#1945): over the batch's
+/// own log at `path` once it has one, else to a new log in `log_dir`, whose
+/// path is kept in `path`. Whether it was saved; a failure is in the
+/// activity log.
+fn save_batch_log(log_dir: &Path, path: &mut Option<PathBuf>, log: &RenameLog) -> bool {
+    let Some(existing) = path else {
+        *path = write_log(log_dir, log);
+        return path.is_some();
+    };
+    match save_log(existing, log) {
+        Ok(()) => true,
+        Err(e) => {
+            crate::log_markdown(&crate::messages::rename_log_not_saved(
+                existing.display(),
+                e,
+            ));
+            false
+        }
+    }
 }
 
 fn now_unix_secs() -> u64 {

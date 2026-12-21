@@ -140,6 +140,35 @@ fn apply_and_undo_count_every_file_they_try() {
     assert!(dir.join("a.dem").exists());
 }
 
+/// The Undo log is saved after each rename, not once the batch ends, so a
+/// batch cut off partway (Studio closed, a crash) keeps the Undo for the
+/// renames it did; the batch still has one log (#1945).
+#[test]
+fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
+    let dir = Scratch::new("demo_rename_log_each");
+    let logs = dir.join("logs");
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    std::fs::write(dir.join("taken.dem"), b"t").unwrap();
+    let mut on_disk = Vec::new();
+    apply_reporting(
+        &[
+            pair(&dir, "a.dem", "x.dem"),
+            // Refused (never replaces a file): the log keeps the first.
+            pair(&dir, "b.dem", "taken.dem"),
+            pair(&dir, "b.dem", "y.dem"),
+        ],
+        &logs,
+        &dir.join("p47"),
+        &mut |_, _| on_disk.push(undoable(&logs).map(|b| b.count)),
+    );
+    assert_eq!(on_disk, vec![Some(1), Some(1), Some(2)]);
+    assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
+    let undone = undo_last(&logs, &dir.join("p47"));
+    assert_eq!(undone.renamed.len(), 2, "{undone:?}");
+    assert!(dir.join("a.dem").exists() && dir.join("b.dem").exists());
+}
+
 #[test]
 fn undo_reaches_the_batch_before_once_the_newest_is_undone() {
     let dir = Scratch::new("demo_rename_two_batches");
@@ -278,6 +307,40 @@ fn a_converted_demo_is_not_renamed_while_a_convert_runs() {
     drop(held);
     assert_eq!(outcome.failed.len(), 1);
     assert!(dir.join("match.dem").exists() && dir.join("match_p47.dem").exists());
+}
+
+/// While a convert holds the record lock, a demo no record names yet is
+/// not renamed either: the convert may be about to swap it, and its
+/// record entry would then stay on the old name (#1945).
+#[test]
+fn a_demo_no_record_names_is_not_renamed_while_a_convert_runs() {
+    let dir = Scratch::new("demo_rename_plain_locked");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("match.dem"), b"m").unwrap();
+    let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    drop(held);
+    assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+    assert_eq!(
+        outcome.failed[0].error,
+        crate::patch::protocol47_files::lock::LockError::Held.to_string()
+    );
+    assert!(dir.join("match.dem").exists() && !dir.join("final.dem").exists());
+    // Free, it is renamed.
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+}
+
+/// A rename on a PC that never converted a demo makes no convert record
+/// folder: no convert can be running there (#1945).
+#[test]
+fn a_plain_rename_makes_no_convert_record_folder() {
+    let dir = Scratch::new("demo_rename_no_records");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("x.dem"), b"x").unwrap();
+    let outcome = apply(&[pair(&dir, "x.dem", "y.dem")], &logs, &records);
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    assert!(!records.exists());
 }
 
 /// A record entry naming `demo` (its kept original `kept`) in `records`,
@@ -461,8 +524,9 @@ fn a_rename_leaves_another_sticks_entry_at_the_same_path_alone() {
 }
 
 /// Rename's Undo refused for a pair it can still do later (a convert
-/// holds the record) keeps that pair on offer; a pair that can never
-/// go back (its file gone) is dropped, and the rest are undone (#1561).
+/// holds the record lock, which a plain rename waits for too, #1945)
+/// keeps that pair on offer; a pair that can never go back (its file
+/// gone) is dropped, and the rest are undone once the convert ends (#1561).
 #[test]
 fn a_rename_undo_refused_for_now_can_be_tried_again() {
     let dir = Scratch::new("demo_rename_undo_retry");
@@ -486,11 +550,17 @@ fn a_rename_undo_refused_for_now_can_be_tried_again() {
     let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
     let undone = undo_last(&logs, &records);
     drop(held);
-    assert_eq!(undone.renamed, vec![pair(&dir, "b.dem", "a.dem")]);
-    assert_eq!(undone.failed.len(), 2, "{undone:?}");
-    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+    assert!(undone.renamed.is_empty(), "{undone:?}");
+    assert_eq!(undone.failed.len(), 3, "{undone:?}");
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(2));
     let again = undo_last(&logs, &records);
-    assert_eq!(again.renamed, vec![pair(&dir, "final.dem", "match.dem")]);
+    assert_eq!(
+        again.renamed,
+        vec![
+            pair(&dir, "b.dem", "a.dem"),
+            pair(&dir, "final.dem", "match.dem")
+        ]
+    );
     assert_eq!(std::fs::read(dir.join("match.dem")).unwrap(), p48);
     assert_eq!(undoable(&logs), None);
 }
