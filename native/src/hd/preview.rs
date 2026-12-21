@@ -321,7 +321,13 @@ mod tests {
     #[ignore = "needs a Python 3 that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_sheet_is_made_for_real() {
         let tools = Scratch::new("hd_preview_real_tools");
-        let using = python::resolve(&tools).using.expect("no Python 3 with numpy, Pillow and SciPy: check `py -3 -c \"import numpy, PIL, scipy\"`");
+        let status = python::resolve(&tools);
+        let using = status.using.clone().unwrap_or_else(|| {
+            panic!(
+                "no Python 3 with numpy, Pillow and SciPy (tried py -3, then python.exe on PATH); unusable: {:?}",
+                status.found_unusable
+            )
+        });
         let game = Scratch::new("hd_preview_real_game");
         let maps = game.join("dod").join("maps");
         std::fs::create_dir_all(&maps).unwrap();

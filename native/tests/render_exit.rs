@@ -121,7 +121,7 @@ async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
     }
     assert!(
         partial.exists(),
-        "no partial render appeared in the export folder (is the drive under its Keep free margin? set DOD_RENDER_TEST_DIR): files {:?}, messages {:?}",
+        "no partial render after 10 s (an FFmpeg without libx264, or a drive under Keep free? set DOD_RENDER_TEST_DIR): files {:?}, messages {:?}",
         files_in(&export_dir),
         rx.try_iter().collect::<Vec<_>>()
     );

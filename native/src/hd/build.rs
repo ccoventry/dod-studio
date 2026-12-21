@@ -540,9 +540,12 @@ anime = realesrgan-x4plus-anime
     fn a_plain_build_runs_for_real() {
         let tools = Scratch::new("hd_build_real_tools");
         let status = python::resolve(&tools);
-        let using = status
-            .using
-            .expect("no Python 3 with numpy, Pillow and SciPy: check `py -3 -c \"import numpy, PIL, scipy\"`");
+        let using = status.using.clone().unwrap_or_else(|| {
+            panic!(
+                "no Python 3 with numpy, Pillow and SciPy (tried py -3, then python.exe on PATH); unusable: {:?}",
+                status.found_unusable
+            )
+        });
 
         let game = Scratch::new("hd_build_real_game");
         let maps = game.join("dod").join("maps");
