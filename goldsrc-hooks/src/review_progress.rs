@@ -59,7 +59,8 @@ pub(crate) struct DemoPlace {
 }
 
 /// Each highlight's [`DemoPlace`], in queue order. A demo whose highlights
-/// come back later in the queue (an HLTV review played one player at a time)
+/// come back later in the queue (only a hand-written queue: Studio writes
+/// each demo's highlights together, `buildReviewQueue`)
 /// counts once, at its first appearance, and its highlights are counted
 /// across the whole queue.
 pub(crate) fn demo_places(queue: &[Highlight]) -> Vec<DemoPlace> {
@@ -173,38 +174,39 @@ fn overall_spans(p: &Progress, left_word: &str) -> Vec<Span> {
     spans
 }
 
-/// Where the next demo starts (#1601): the first highlight after `at` from
-/// another demo than `at`'s, or `None` in the last. The highlights between
-/// are skipped unanswered, as Next skips one. "Demo" is a run of one demo's
-/// highlights in queue order, so an HLTV demo reviewed one player at a time
-/// and played again later is a stop each time.
-pub(crate) fn next_demo_start(queue: &[Highlight], at: usize) -> Option<usize> {
-    let demo = &queue.get(at)?.demo;
-    let after = at + 1;
-    queue
-        .get(after..)?
+/// Where the next demo starts (#1601): the first highlight of the demo
+/// numbered one after `at`'s in [`demo_places`], or `None` in the last. The
+/// highlights between are skipped unanswered, as Next skips one. "Demo" is
+/// the box's `Demo 2 of 3`, so the keys and the box agree: "this is the last
+/// demo" is said where the box says the last. Studio writes each demo's
+/// highlights together (`buildReviewQueue`), so the next demo's first
+/// highlight is the first after `at`'s demo; only a hand-written queue can
+/// bring a demo back later, and there it counts once, as on the box.
+pub(crate) fn next_demo_start(places: &[DemoPlace], at: usize) -> Option<usize> {
+    let demo = places.get(at)?.demo;
+    places.iter().position(|p| p.demo == demo + 1)
+}
+
+/// Where the previous demo starts (#1601): the first highlight of the demo
+/// numbered one before `at`'s in [`demo_places`], or `None` in the first.
+pub(crate) fn previous_demo_start(places: &[DemoPlace], at: usize) -> Option<usize> {
+    let demo = places.get(at)?.demo.checked_sub(1)?;
+    places.iter().position(|p| p.demo == demo)
+}
+
+/// How many highlights a jump from `at` to `to` leaves behind unanswered
+/// (#1601): the one being left and those between, never the one it lands
+/// on, whichever way it goes.
+pub(crate) fn passed_over(queue: &[Highlight], at: usize, to: usize) -> usize {
+    let rows = if to >= at {
+        queue.get(at..to)
+    } else {
+        queue.get(to + 1..=at)
+    };
+    rows.unwrap_or_default()
         .iter()
-        .position(|h| &h.demo != demo)
-        .map(|i| after + i)
-}
-
-/// Where the previous demo starts (#1601): the first highlight of the run
-/// before the one `at` is in, or `None` in the first.
-pub(crate) fn previous_demo_start(queue: &[Highlight], at: usize) -> Option<usize> {
-    let start = run_start(queue, at)?;
-    run_start(queue, start.checked_sub(1)?)
-}
-
-/// The first highlight of the run of one demo's highlights `at` is in.
-fn run_start(queue: &[Highlight], at: usize) -> Option<usize> {
-    let demo = &queue.get(at)?.demo;
-    let before = queue.get(..at)?;
-    Some(
-        before
-            .iter()
-            .rposition(|h| &h.demo != demo)
-            .map_or(0, |i| i + 1),
-    )
+        .filter(|h| h.verdict.is_none())
+        .count()
 }
 
 /// The words of `spans`, joined.
@@ -392,33 +394,52 @@ mod tests {
 
     #[test]
     fn next_demo_goes_to_the_first_highlight_of_the_next_demo() {
-        let q = queue(&["a", "a", "a", "b", "b", "c"]);
-        assert_eq!(next_demo_start(&q, 0), Some(3));
-        assert_eq!(next_demo_start(&q, 2), Some(3));
-        assert_eq!(next_demo_start(&q, 4), Some(5));
-        assert_eq!(next_demo_start(&q, 5), None);
-        assert_eq!(next_demo_start(&q, 6), None);
+        let p = demo_places(&queue(&["a", "a", "a", "b", "b", "c"]));
+        assert_eq!(next_demo_start(&p, 0), Some(3));
+        assert_eq!(next_demo_start(&p, 2), Some(3));
+        assert_eq!(next_demo_start(&p, 4), Some(5));
+        assert_eq!(next_demo_start(&p, 5), None);
+        assert_eq!(next_demo_start(&p, 6), None);
     }
 
     #[test]
     fn previous_demo_goes_to_the_first_highlight_of_the_demo_before() {
-        let q = queue(&["a", "a", "a", "b", "b", "c"]);
-        assert_eq!(previous_demo_start(&q, 4), Some(0));
-        assert_eq!(previous_demo_start(&q, 3), Some(0));
-        assert_eq!(previous_demo_start(&q, 5), Some(3));
-        assert_eq!(previous_demo_start(&q, 2), None);
-        assert_eq!(previous_demo_start(&q, 0), None);
-        assert_eq!(previous_demo_start(&q, 9), None);
+        let p = demo_places(&queue(&["a", "a", "a", "b", "b", "c"]));
+        assert_eq!(previous_demo_start(&p, 4), Some(0));
+        assert_eq!(previous_demo_start(&p, 3), Some(0));
+        assert_eq!(previous_demo_start(&p, 5), Some(3));
+        assert_eq!(previous_demo_start(&p, 2), None);
+        assert_eq!(previous_demo_start(&p, 0), None);
+        assert_eq!(previous_demo_start(&p, 9), None);
     }
 
     #[test]
-    fn a_demo_played_again_later_is_a_stop_of_its_own() {
-        // An HLTV review one player at a time: a, then b, then a again.
-        let q = queue(&["a", "a", "b", "a", "a"]);
-        assert_eq!(next_demo_start(&q, 0), Some(2));
-        assert_eq!(next_demo_start(&q, 2), Some(3));
-        assert_eq!(previous_demo_start(&q, 4), Some(2));
-        assert_eq!(previous_demo_start(&q, 2), Some(0));
+    fn a_demo_played_again_later_is_the_demo_the_box_names() {
+        // A hand-written queue: a, then b, then a again. The box calls the
+        // last two "Demo 1 of 2", so the keys treat them as demo 1 too:
+        // from "Demo 2 of 2" there is no next demo.
+        let p = demo_places(&queue(&["a", "a", "b", "a", "a"]));
+        assert_eq!(next_demo_start(&p, 0), Some(2));
+        assert_eq!(next_demo_start(&p, 2), None);
+        assert_eq!(next_demo_start(&p, 4), Some(2));
+        assert_eq!(previous_demo_start(&p, 2), Some(0));
+        assert_eq!(previous_demo_start(&p, 4), None);
+    }
+
+    #[test]
+    fn a_jump_passes_over_the_one_it_leaves_never_the_one_it_lands_on() {
+        let mut q = queue(&["a", "a", "a", "b", "b"]);
+        // Forward from 1 to 3: 1 and 2 are left behind.
+        assert_eq!(passed_over(&q, 1, 3), 2);
+        // Back from 4 to 0: 4 (being left) down to 1; 0 is where it lands.
+        assert_eq!(passed_over(&q, 4, 0), 4);
+        // Answered ones don't count, whichever way.
+        q[4].verdict = Some(Verdict::Yes);
+        q[1].verdict = Some(Verdict::No);
+        assert_eq!(passed_over(&q, 4, 0), 2);
+        assert_eq!(passed_over(&q, 0, 3), 2);
+        assert_eq!(passed_over(&q, 2, 2), 0);
+        assert_eq!(passed_over(&q, 9, 0), 0);
     }
 
     #[test]

@@ -321,4 +321,18 @@ describe('what the game box shows for a highlight (#1601)', () => {
     expect(row.kill_seconds).toEqual([10, 12, 15]);
     expect(row.kill_times).toEqual([40.5, 42.5, 45.5]);
   });
+
+  it('sends no recording times unless every kill has one, so a bad kill cannot fail the queue', () => {
+    const bad = [
+      [[100, 10, 'K98'], [200]],
+      [[100, 10, 'K98'], [200, 'x', 'K98']],
+      [[100, 10, 'K98'], [200, null, 'K98']],
+    ];
+    bad.forEach((kills) => {
+      const [row] = rows([demo('p.dem', [streak({ kills, viewdemo_times: [40.5, 42.5] })])]);
+      expect(row.kill_seconds).toEqual([]);
+      // What goes over IPC: no null for Rust's Vec<f64> to refuse.
+      expect(JSON.stringify(row.kill_seconds)).toBe('[]');
+    });
+  });
 });

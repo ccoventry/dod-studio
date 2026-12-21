@@ -96,7 +96,7 @@ pub(crate) fn header(
     ];
     header.extend(player_line(&h.player));
     header.extend(demo_line(&h.demo));
-    header.push(range_and_duration_line(h));
+    header.push(kill_range_line(h));
     header.extend(note_lines(&h.note));
     header.extend(clock.map(|c| now_line(c, speed)));
     header
@@ -153,7 +153,7 @@ pub(crate) fn demo_line(path: &str) -> Option<Line> {
 /// `Kills 2-3 (was 1-4) | Duration 4.2 s`: the kill range, then how long it
 /// lasts when it holds more than one kill (#1601). E's form changes the
 /// range, and the box is built again every frame, so both follow it.
-fn range_and_duration_line(h: &Highlight) -> Line {
+fn kill_range_line(h: &Highlight) -> Line {
     let mut line = range_line(h.from, h.to, h.kills.len());
     if let Some(seconds) = range_seconds(h) {
         line.spans.extend([
@@ -458,16 +458,16 @@ mod tests {
         let mut h = highlight(&[100.0, 103.25, 110.0, 160.0]);
         assert_eq!(range_seconds(&h), Some(60.0));
         assert_eq!(
-            range_and_duration_line(&h).text(),
+            kill_range_line(&h).text(),
             "Kills 1-4 | Duration 1 min 0 s"
         );
         (h.from, h.to) = (2, 3);
         assert_eq!(
-            range_and_duration_line(&h).text(),
+            kill_range_line(&h).text(),
             "Kills 2-3 (was 1-4) | Duration 6.8 s"
         );
         assert_eq!(
-            tones(&range_and_duration_line(&h)),
+            tones(&kill_range_line(&h)),
             vec![
                 Tone::Label,
                 Tone::Value,
@@ -480,7 +480,7 @@ mod tests {
         // One kill: no duration.
         (h.from, h.to) = (3, 3);
         assert_eq!(range_seconds(&h), None);
-        assert_eq!(range_and_duration_line(&h).text(), "Kill 3 (was 1-4)");
+        assert_eq!(kill_range_line(&h).text(), "Kill 3 (was 1-4)");
     }
 
     #[test]
@@ -491,7 +491,7 @@ mod tests {
         h.kill_seconds = vec![500.2, 502.8];
         assert_eq!(range_seconds(&h), Some(502.8 - 500.2));
         assert!(
-            range_and_duration_line(&h)
+            kill_range_line(&h)
                 .text()
                 .ends_with("Duration 2.6 s")
         );
@@ -511,6 +511,30 @@ mod tests {
         assert_eq!(duration_text(3725.0), "1 h 2 min 5 s");
         assert_eq!(duration_text(-3.0), "0.0 s");
         assert_eq!(duration_text(f64::NAN), "0.0 s");
+    }
+
+    #[test]
+    fn the_duration_is_the_one_highlight_details_shows_on_the_shared_table() {
+        // studio/src/highlight_time.test.js checks Dur. against the same
+        // rows; native's review_queue tests check the queue carries each
+        // time unchanged. The times arrive as the queue's eleventh field.
+        let table = include_str!("../../test-fixtures/review_durations.tsv");
+        let mut rows = 0;
+        for row in table
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        {
+            let cols: Vec<&str> = row.split('\t').collect();
+            let mut h = highlight(&[1.0, 2.0]);
+            h.kill_seconds = crate::review_queue_file::parse_kill_seconds(
+                Some(&format!("{},{}", cols[0], cols[1])),
+                2,
+            );
+            let line = kill_range_line(&h).text();
+            assert_eq!(line, format!("Kills 1-2 | Duration {}", cols[2]), "{row}");
+            rows += 1;
+        }
+        assert!(rows > 0);
     }
 
     #[test]

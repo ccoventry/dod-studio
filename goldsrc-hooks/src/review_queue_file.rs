@@ -114,7 +114,7 @@ pub(crate) fn parse_queue(text: &str) -> Result<(Vec<Highlight>, Options), Strin
         let fields: Vec<&str> = line.split('\t').collect();
         if fields.len() < 7 {
             return Err(format!(
-                "line {} has {} fields, not 8 or 9",
+                "line {} has {} fields, fewer than the 7 a highlight needs",
                 n + 2,
                 fields.len()
             ));

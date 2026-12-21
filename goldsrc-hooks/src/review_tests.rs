@@ -413,10 +413,12 @@ fn a_bad_queue_says_why() {
             .unwrap_err()
             .contains("kill times")
     );
+    // A line may have 7 to 11 fields: the error names the least, not a
+    // count a newer line no longer has.
     assert!(
         parse_queue(&queue_text(&["d.dem\t1"]))
             .unwrap_err()
-            .contains("fields")
+            .ends_with("has 2 fields, fewer than the 7 a highlight needs")
     );
 }
 

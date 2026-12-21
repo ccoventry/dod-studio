@@ -80,13 +80,16 @@ fn kill_details(h: &ReviewHighlight) -> Option<String> {
 }
 
 /// The eleventh field: each kill's time in the recording, or `None` when
-/// there is not one finite time per kill.
+/// there is not one finite time per kill. Written in full (Rust's shortest
+/// form that reads back as the same number), so the game subtracts exactly
+/// the numbers Highlight Details' Dur. subtracts: cut to 3 decimals, about
+/// one range in 200 showed a tenth more or less than Dur. (#1601).
 fn kill_seconds(h: &ReviewHighlight) -> Option<String> {
     let fits = !h.kill_seconds.is_empty()
         && h.kill_seconds.len() == h.kill_times.len()
         && h.kill_seconds.iter().all(|t| t.is_finite());
     fits.then(|| {
-        let times: Vec<String> = h.kill_seconds.iter().map(|t| format!("{t:.3}")).collect();
+        let times: Vec<String> = h.kill_seconds.iter().map(|t| format!("{t}")).collect();
         times.join(",")
     })
 }
@@ -306,7 +309,7 @@ mod tests {
         // A POV highlight with no details: `-` and an empty tenth before it.
         assert_eq!(fields.len(), 11);
         assert_eq!((fields[8], fields[9]), ("-", ""));
-        assert_eq!(fields[10], "500.250,503.500");
+        assert_eq!(fields[10], "500.25,503.5");
         // With details and an HLTV camera, each in its own place.
         h.kills = vec![kill("a", "K98"), kill("b", "Colt")];
         h.spectate = Some(3);
@@ -317,7 +320,32 @@ mod tests {
             fields[9],
             format!("a{PART_SEP}K98{KILL_SEP}b{PART_SEP}Colt")
         );
-        assert_eq!(fields[10], "500.250,503.500");
+        assert_eq!(fields[10], "500.25,503.5");
+    }
+
+    #[test]
+    fn kill_seconds_are_written_so_they_read_back_as_the_same_numbers() {
+        // The table the box's Duration and Studio's Dur. are both checked
+        // against (#1601): every time must reach the game unchanged, or the
+        // game's subtraction is not the one Dur. makes.
+        let table = include_str!("../../test-fixtures/review_durations.tsv");
+        let mut rows = 0;
+        for row in table.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+            let cols: Vec<&str> = row.split('\t').collect();
+            let times: Vec<f64> = cols[..2].iter().map(|t| t.parse().unwrap()).collect();
+            let mut h = highlight();
+            h.kill_seconds = times.clone();
+            let line = second_line(h);
+            let field = line.split('\t').nth(10).expect("an eleventh field");
+            let back: Vec<f64> = field.split(',').map(|t| t.parse().unwrap()).collect();
+            assert_eq!(
+                back.iter().map(|t| t.to_bits()).collect::<Vec<_>>(),
+                times.iter().map(|t| t.to_bits()).collect::<Vec<_>>(),
+                "{row}"
+            );
+            rows += 1;
+        }
+        assert!(rows > 0);
     }
 
     #[test]

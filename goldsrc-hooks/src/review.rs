@@ -1143,23 +1143,23 @@ fn previous_demo() {
     );
 }
 
-/// Moves to the highlight `target` picks from the queue and the current
-/// place, saying `none` when it picks none. The highlights passed over keep
-/// no answer, so they still count as left to answer.
-fn jump_to_demo(target: fn(&[Highlight], usize) -> Option<usize>, none: &str) {
+/// Moves to the highlight `target` picks from the demo places and the
+/// current place, saying `none` when it picks none. The highlights passed
+/// over keep no answer, so they still count as left to answer.
+fn jump_to_demo(
+    target: fn(&[crate::review_progress::DemoPlace], usize) -> Option<usize>,
+    none: &str,
+) {
     let mut guard = lock();
     let Some(review) = guard.as_mut() else {
         say("no review running");
         return;
     };
-    let Some(to) = target(&review.queue, review.at) else {
+    let Some(to) = target(&review.places, review.at) else {
         say(none);
         return;
     };
-    let skipped = review.queue[review.at.min(to)..review.at.max(to)]
-        .iter()
-        .filter(|h| h.verdict.is_none())
-        .count();
+    let skipped = crate::review_progress::passed_over(&review.queue, review.at, to);
     let demo = review.places.get(to).map_or(String::new(), |p| {
         format!("demo {} of {}, ", p.demo, p.demos)
     });
