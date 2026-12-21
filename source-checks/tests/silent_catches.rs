@@ -24,8 +24,8 @@
 //! ends on, in the same statement (not after a `;` and more code, or a new
 //! `{`). Comments, strings, template text (templates nest; `${...}` is read
 //! as code) and regex literals are blanked before matching, and the tree scan
-//! fails a file whose blanked text has unpaired brackets, the sign that this
-//! reader lost its place.
+//! fails a file whose blanked text has unpaired brackets or ends inside one of
+//! those, the signs that this reader lost its place.
 //!
 //! An `.html` file is read as its inline scripts: a `<script>` with no `type`,
 //! `type="module"` or a JavaScript type, with the rest of the file blanked so
@@ -42,8 +42,9 @@
 //!   spellings (`function* () {}`, `=> void(0)`, a parameter named `async`).
 //!   A regex right after `)` or `}`, or a division after a variable named
 //!   `in` or `of`, is misread as the other; when that hides a handler it
-//!   usually also unpairs the brackets, which fails the tree scan loudly
-//!   rather than passing silently;
+//!   usually also unpairs the brackets or leaves the file ending inside a
+//!   string, template, regex or comment, either of which fails the tree scan
+//!   loudly rather than passing silently;
 //! - stricter than it needs to be: a reason between `catch` and its block
 //!   (`catch /* why */ {}`) is not seen, and a reason after a handler that is
 //!   followed on its line by a new `{` is refused; the failure says where to
@@ -65,18 +66,46 @@ const SCRIPTS: &[&str] = &["js", "mjs", "cjs", "ts"];
 /// Page extensions whose inline scripts the check reads (#1873).
 const PAGES: &[&str] = &["html", "htm"];
 
-/// `<script>` types that hold code: none given, a module, or JavaScript. Any
-/// other (`application/json`, a template) holds data the reader would misread.
-const CODE_SCRIPT_TYPES: &[&str] = &["", "module", "text/javascript", "application/javascript"];
+/// `<script>` types that hold code: none given, a module, or one of the HTML
+/// spec's JavaScript MIME types. Any other (`application/json`, a template)
+/// holds data the reader would misread.
+const CODE_SCRIPT_TYPES: &[&str] = &[
+    "",
+    "module",
+    "application/ecmascript",
+    "application/javascript",
+    "application/x-ecmascript",
+    "application/x-javascript",
+    "text/ecmascript",
+    "text/javascript",
+    "text/javascript1.0",
+    "text/javascript1.1",
+    "text/javascript1.2",
+    "text/javascript1.3",
+    "text/javascript1.4",
+    "text/javascript1.5",
+    "text/jscript",
+    "text/livescript",
+    "text/x-ecmascript",
+    "text/x-javascript",
+];
 
-/// Whether a lowercased `<script ...>` opening tag holds code.
+/// Whether a lowercased `<script ...>` opening tag holds code. The type is
+/// compared by its essence, the part before any `;` parameter, as browsers do.
 fn is_code_script(tag: &str) -> bool {
     let attributes = tag.trim_start_matches("<script").trim_end_matches('>');
-    let kind = attributes
-        .split_whitespace()
-        .find_map(|attribute| attribute.strip_prefix("type="))
-        .map_or("", |value| value.trim_matches(|c| c == '"' || c == '\''));
-    CODE_SCRIPT_TYPES.contains(&kind)
+    let value = attributes
+        .match_indices("type=")
+        .find(|&(at, _)| at == 0 || attributes.as_bytes()[at - 1].is_ascii_whitespace())
+        .map_or("", |(at, _)| {
+            let rest = &attributes[at + "type=".len()..];
+            match rest.chars().next() {
+                Some(quote @ ('"' | '\'')) => rest[1..].split(quote).next().unwrap_or(""),
+                _ => rest.split_whitespace().next().unwrap_or(""),
+            }
+        });
+    let essence = value.split(';').next().unwrap_or("").trim();
+    CODE_SCRIPT_TYPES.contains(&essence)
 }
 
 /// An HTML page's inline scripts: the page with everything outside the code
@@ -90,6 +119,13 @@ fn inline_scripts(page: &str) -> String {
         .collect();
     let mut from = 0;
     while let Some(open) = lower[from..].find("<script").map(|p| from + p) {
+        // A `<script>` inside an HTML comment is not one: skip the comment.
+        if let Some(comment) = lower[from..open].find("<!--").map(|p| from + p) {
+            from = lower[comment + "<!--".len()..]
+                .find("-->")
+                .map_or(page.len(), |p| comment + "<!--".len() + p + "-->".len());
+            continue;
+        }
         let after_name = open + "<script".len();
         // `<scripts>` or `<script-x>` is another element.
         if !lower[after_name..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()) {
@@ -125,6 +161,9 @@ struct Comment {
 struct Masked {
     code: Vec<u8>,
     comments: Vec<Comment>,
+    /// The text ends inside a comment, string, template or regex: a sign the
+    /// reader lost its place that unpaired brackets can miss (#1873).
+    ends_inside: bool,
 }
 
 /// A byte of an identifier; any non-ASCII byte counts, since JS allows
@@ -186,25 +225,26 @@ fn blank(code: &mut [u8], from: usize, to: usize) {
 
 /// Reads a template literal's text from `from` (just past a backtick, or past
 /// the `}` that closes a `${...}`), blanking it. Returns where code resumes and
-/// whether that is inside a new `${...}` (true) or after the closing backtick.
-fn template_text(bytes: &[u8], code: &mut [u8], from: usize) -> (usize, bool) {
+/// whether that is inside a new `${...}` (true) or after the closing backtick,
+/// or `None` when the text runs to the end unclosed.
+fn template_text(bytes: &[u8], code: &mut [u8], from: usize) -> Option<(usize, bool)> {
     let mut at = from;
     while at < bytes.len() {
         match bytes[at] {
             b'\\' => at += 2,
             b'`' => {
                 blank(code, from, at);
-                return (at + 1, false);
+                return Some((at + 1, false));
             }
             b'$' if bytes.get(at + 1) == Some(&b'{') => {
                 blank(code, from, at);
-                return (at + 2, true);
+                return Some((at + 2, true));
             }
             _ => at += 1,
         }
     }
     blank(code, from, bytes.len());
-    (bytes.len(), false)
+    None
 }
 
 fn mask(src: &str) -> Masked {
@@ -215,6 +255,7 @@ fn mask(src: &str) -> Masked {
     // the template's text goes on, so templates nest to any level.
     let mut templates: Vec<usize> = Vec::new();
     let mut depth = 0usize;
+    let mut ends_inside = false;
     let mut at = 0;
     while at < bytes.len() {
         let next = bytes.get(at + 1).copied();
@@ -226,7 +267,10 @@ fn mask(src: &str) -> Masked {
             }
             (b'}', _) if templates.last() == Some(&depth) => {
                 templates.pop();
-                let (resume, in_expr) = template_text(bytes, &mut code, at + 1);
+                let Some((resume, in_expr)) = template_text(bytes, &mut code, at + 1) else {
+                    ends_inside = true;
+                    break;
+                };
                 if in_expr {
                     templates.push(depth);
                 }
@@ -239,7 +283,10 @@ fn mask(src: &str) -> Masked {
                 continue;
             }
             (b'`', _) => {
-                let (resume, in_expr) = template_text(bytes, &mut code, at + 1);
+                let Some((resume, in_expr)) = template_text(bytes, &mut code, at + 1) else {
+                    ends_inside = true;
+                    break;
+                };
                 if in_expr {
                     templates.push(depth);
                 }
@@ -259,9 +306,10 @@ fn mask(src: &str) -> Masked {
                 end
             }
             (b'/', Some(b'*')) => {
-                let (text_end, end) = src[at + 2..]
-                    .find("*/")
-                    .map_or((bytes.len(), bytes.len()), |p| (at + 2 + p, at + 2 + p + 2));
+                let closed = src[at + 2..].find("*/");
+                ends_inside |= closed.is_none();
+                let (text_end, end) =
+                    closed.map_or((bytes.len(), bytes.len()), |p| (at + 2 + p, at + 2 + p + 2));
                 let text =
                     src[at + 2..text_end].trim_matches(|c: char| c == '*' || c.is_whitespace());
                 comments.push(Comment {
@@ -275,6 +323,7 @@ fn mask(src: &str) -> Masked {
                 while end < bytes.len() && bytes[end] != quote && bytes[end] != b'\n' {
                     end += if bytes[end] == b'\\' { 2 } else { 1 };
                 }
+                ends_inside |= end >= bytes.len();
                 (end + 1).min(bytes.len())
             }
             (b'/', _) if slash_starts_regex(&code[..at]) => {
@@ -289,6 +338,7 @@ fn mask(src: &str) -> Masked {
                     }
                     end += 1;
                 }
+                ends_inside |= end >= bytes.len();
                 (end + 1).min(bytes.len())
             }
             _ => {
@@ -304,7 +354,11 @@ fn mask(src: &str) -> Masked {
         }
         at = end;
     }
-    Masked { code, comments }
+    Masked {
+        code,
+        comments,
+        ends_inside: ends_inside || !templates.is_empty(),
+    }
 }
 
 /// The position just past the whitespace (line breaks too) at `at`.
@@ -532,7 +586,7 @@ fn same_statement(gap: &[u8]) -> bool {
 
 /// Line numbers (1-based) of empty catch handlers in `src` that give no reason.
 fn silent_catches(src: &str) -> Vec<usize> {
-    let Masked { code, comments } = mask(src);
+    let Masked { code, comments, .. } = mask(src);
     let starts_word = |at: usize, word: &str| {
         eat_word(&code, at, word).is_some() && (at == 0 || !is_ident_byte(code[at - 1]))
     };
@@ -589,16 +643,23 @@ fn brackets_pair_up(code: &[u8]) -> bool {
     stack.is_empty()
 }
 
+/// Whether this reader lost its place in `text`: the blanked brackets do not
+/// pair up, or the text ends inside a comment, string, template or regex.
+fn reader_lost_its_place(text: &str) -> bool {
+    let masked = mask(text);
+    masked.ends_inside || !brackets_pair_up(&masked.code)
+}
+
 #[test]
 fn every_empty_catch_handler_says_why() {
     let mut report = Vec::new();
     for path in tracked_files() {
-        let is_ext = |list: &[&str]| {
+        let has_extension_in = |list: &[&str]| {
             path.extension()
                 .is_some_and(|e| list.iter().any(|s| e == *s))
         };
-        let is_page = is_ext(PAGES);
-        if !is_ext(SCRIPTS) && !is_page {
+        let is_page = has_extension_in(PAGES);
+        if !has_extension_in(SCRIPTS) && !is_page {
             continue;
         }
         let Ok(bytes) = std::fs::read(&path) else {
@@ -606,7 +667,7 @@ fn every_empty_catch_handler_says_why() {
         };
         let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
         let text = if is_page { inline_scripts(&text) } else { text };
-        if !brackets_pair_up(&mask(&text).code) {
+        if reader_lost_its_place(&text) {
             report.push(format!(
                 "{}: this check lost its place reading the file (a string, template or regex it \
                  misread); fix the masker in silent_catches.rs",
@@ -762,6 +823,22 @@ fn templates_nest_and_their_expressions_are_code() {
 }
 
 #[test]
+fn an_unterminated_template_at_the_end_of_a_file_fails_the_tree_guard() {
+    // The `/` after `)` reads as a division, so the backtick opens a template
+    // that runs to the end and hides both handlers with the brackets still
+    // paired (#1873).
+    let lost = "if (x) /`/.test(y);\np.catch(() => {});\nq.catch(() => {});";
+    assert!(silent_catches(lost).is_empty());
+    assert!(brackets_pair_up(&mask(lost).code));
+    assert!(reader_lost_its_place(lost));
+    for unclosed in ["let s = 'open", "let r = x = /open", "/* open"] {
+        assert!(reader_lost_its_place(unclosed), "{unclosed}");
+    }
+    let read = "const t = `a ${b} c`;\np.catch(() => {});";
+    assert!(!reader_lost_its_place(read));
+}
+
+#[test]
 fn an_empty_rejection_handler_given_to_then_is_found() {
     for bare in [
         "p.then(ok, () => {});",
@@ -800,6 +877,15 @@ fn an_inline_script_in_a_page_is_read_and_found_on_the_pages_line() {
     assert_eq!(silent_catches(&inline_scripts(page)), vec![4]);
     let classic = "<SCRIPT>\np.catch(() => {});\n</SCRIPT>";
     assert_eq!(silent_catches(&inline_scripts(classic)), vec![2]);
+    // A type is compared by its essence, and every JavaScript MIME type counts.
+    for tag in [
+        "<script type=\"text/javascript; charset=utf-8\">",
+        "<script type='application/x-javascript'>",
+        "<script type=text/ecmascript>",
+    ] {
+        let page = format!("{tag}\np.catch(() => {{}});\n</script>");
+        assert_eq!(silent_catches(&inline_scripts(&page)), vec![2], "{tag}");
+    }
 }
 
 #[test]
@@ -810,6 +896,9 @@ fn a_pages_text_and_data_scripts_are_not_read() {
         "<script type=\"text/template\"><b>p.catch(() => {})</b></script>",
         "<scripts>p.catch(() => {})</scripts>",
         "<script src=\"/x.js\"></script>\n<p>p.catch(() => {})</p>",
+        // A `<script>` inside an HTML comment starts no code (#1873).
+        "<!-- <script> -->\n<p>p.catch(() => {})</p>",
+        "<!--\n<script>\np.catch(() => {});\n</script>\n-->\n<p>text</p>",
     ] {
         let scripts = inline_scripts(fine);
         assert!(silent_catches(&scripts).is_empty(), "{fine}");
