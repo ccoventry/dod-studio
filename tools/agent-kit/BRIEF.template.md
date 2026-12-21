@@ -26,8 +26,16 @@ Anything that truly needs the user goes in your results file; a question for the
 your prompt: don't re-open them.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
 of theirs means wait, and never stop a process you didn't start.
-Before reporting a game crash, check memory known-game-crashes.md (e.g. any dod_lennon2 HLTV demo crashes
-PRE, #207): pick a demo on another map instead.
+A crash, hang or error you meet in a test (the game, Studio, OBS, the hook or the test kit, or an error in a
+console or log the step did not ask about) is a finding, never a quiet reason to switch map, demo or method or
+to pass the step around it. First keep the evidence (the hook log's CRASH or HANG block, the dump's name, the
+console lines) and look it up by its address and two or three key words in memory known-game-crashes.md and
+the open issues (e.g. any dod_lennon2 HLTV demo crashes PRE, #207). Name the matching issue; with none, file one
+with the evidence, or, where your prompt allows no issues, put it in your results file for the main session to
+file. Only then pick another demo, map or method. Your results and your final report say what failed, where
+(map, demo, address), the issue number and what you switched to. Never call it "unrelated" or "not this PR"
+without that issue or a run on dev that shows it, and never tell another agent to avoid a map, demo or step
+without the issue number beside it (docs/pr_rules.md, "A crash, hang or error met during a test step").
 EVERY path absolute under your worktree: the shell's cwd resets to the main checkout. Any process a test
 spawns gets CREATE_NO_WINDOW and stdout to a file, so no console windows pop up. COPY node_modules.
 
