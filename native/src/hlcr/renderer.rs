@@ -79,19 +79,26 @@ fn uncompressed_rgb_extra_bytes(clip: &ClipData) -> u64 {
 /// this just measures it). For every other codec: what finished renders of
 /// the same codec, frame size and frame rate (#1918) actually wrote per
 /// frame, plus a margin, once there is one to learn from (#120); until then
-/// the same conservative
-/// raw-frame estimate as `estimate_reservation_bytes` above, which also caps
-/// the learned figure. Shared by `run_render_job`'s own JIT drive routing
-/// (only ever called there for a job about to start) and the Render footer's
+/// the same conservative raw-frame estimate as `estimate_reservation_bytes`
+/// above, which also caps the learned figure. For the Render footer's
 /// whole-queue "Required (Estimated)" figure (called for every
-/// Queued/Rendering job, not just the one about to run). `fps` is the rate
-/// the job reads its frames at (`take_meta::render_fps`).
+/// Queued/Rendering job) and the room made before a batch. `setting_fps` is
+/// Render Settings' Source FPS: the rate is the one the render reads the
+/// frames at (`take_meta::render_fps`), decided here so no caller decides
+/// it its own way (#1918).
 pub fn job_reservation_estimate(
     clip: &ClipData,
     codec: RenderCodec,
     custom_args: &str,
-    fps: u32,
+    setting_fps: u32,
 ) -> u64 {
+    let (fps, _) = super::take_meta::render_fps(Path::new(&clip.take_folder), setting_fps);
+    reservation_at_rate(clip, codec, custom_args, fps)
+}
+
+/// [`job_reservation_estimate`] for frames read at `fps`, for a caller that
+/// has read the rate already, like `run_render_job`'s drive routing.
+fn reservation_at_rate(clip: &ClipData, codec: RenderCodec, custom_args: &str, fps: u32) -> u64 {
     if codec == RenderCodec::SourceCopy {
         let take_folder = PathBuf::from(&clip.take_folder);
         let video_name = clip.video_file.as_deref().unwrap_or_default();
@@ -223,21 +230,12 @@ fn learned_rates() -> &'static Mutex<HashMap<RateKey, f64>> {
     RATES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Records what a finished render of `clip` actually wrote, for later jobs'
-/// reservations. Keeps the largest rate per key, so one small clip can't
-/// talk the estimate down for a bigger one. `fps` is the rate the render
-/// read the frames at.
-fn record_output_size(
-    clip: &ClipData,
-    codec: RenderCodec,
-    custom_args: &str,
-    fps: u32,
-    bytes: u64,
-) {
-    let Some(key) = rate_key(clip, codec, custom_args, fps) else {
-        return;
-    };
-    let rate = bytes as f64 / clip.frame_count as f64;
+/// Records what a finished render of `frames` frames actually wrote under
+/// `key` ([`rate_key`]), for later jobs' reservations. Keeps the largest
+/// rate per key, so one small clip can't talk the estimate down for a bigger
+/// one.
+fn record_output_size(key: RateKey, frames: usize, bytes: u64) {
+    let rate = bytes as f64 / frames as f64;
     if let Ok(mut rates) = learned_rates().lock() {
         let entry = rates.entry(key).or_insert(rate);
         *entry = entry.max(rate);
@@ -402,15 +400,13 @@ pub async fn run_render_job(
         return;
     }
     let job = RenderJob::new(job_id, clip, config, tx, cancel_rx);
-    // The take's own capture rate when its `dodstudio_take.json` says, else
-    // Render Settings' Source FPS (`take_meta::render_fps`).
-    let (fps_used, fps_from_take) = super::take_meta::render_fps(&job.take_folder, job.config.fps);
+    let fps_used = job.fps_used;
 
     if let Err(reason) = check_inputs(&job) {
         job.refuse(reason);
         return;
     }
-    log_render_fps(&job, fps_used, fps_from_take);
+    log_render_fps(&job, fps_used, job.fps_from_take);
     // A deleted take's segments go whatever this render is (#1451), the
     // setting off included: turning it off to save space gets the space back.
     segmented::remove_orphans(&job).await;
@@ -418,7 +414,7 @@ pub async fn run_render_job(
     // The guard releases this job's reservation on every exit path below —
     // see `ReservationGuard`'s own doc comment.
     let Some((output_folder, _reservation_guard, segments)) =
-        reserve_room(&job, &reservations, fps_used).await
+        reserve_room(&job, &reservations).await
     else {
         return;
     };
@@ -487,14 +483,13 @@ fn available_threads() -> Option<usize> {
 async fn reserve_room(
     job: &RenderJob,
     reservations: &Arc<Mutex<HashMap<PathBuf, u64>>>,
-    fps_used: u32,
 ) -> Option<(PathBuf, ReservationGuard, Option<segmented::Prepared>)> {
-    let mut prepared = segmented::prepare(job, fps_used);
-    let one_piece_bytes = job_reservation_estimate(
+    let mut prepared = segmented::prepare(job, job.fps_used);
+    let one_piece_bytes = reservation_at_rate(
         &job.clip,
         job.config.target_codec,
         &job.config.custom_codec_args,
-        fps_used,
+        job.fps_used,
     );
     let mut asks = prepared
         .as_ref()
@@ -576,7 +571,7 @@ pub fn job_peak_reservation_estimate(
     setting_fps: u32,
 ) -> u64 {
     let (fps_used, _) = super::take_meta::render_fps(Path::new(&clip.take_folder), setting_fps);
-    let one_piece = job_reservation_estimate(clip, codec, custom_args, fps_used);
+    let one_piece = reservation_at_rate(clip, codec, custom_args, fps_used);
     if codec == RenderCodec::SourceCopy {
         return one_piece;
     }
@@ -594,6 +589,12 @@ struct RenderJob {
     tx: mpsc::Sender<RenderUpdate>,
     cancel: Arc<AtomicBool>,
     take_folder: PathBuf,
+    /// The rate the frames are read at, read once as the job starts
+    /// (`take_meta::render_fps`), and whether it is the take's own. A take's
+    /// file can be written while it renders (#2010): its size is still
+    /// learned at this rate (#1918).
+    fps_used: u32,
+    fps_from_take: bool,
     is_hud: bool,
     /// "Skip" — leave an OBS take as OBS wrote it. No FFmpeg involved at
     /// all, just a copy into the export pool with the pipeline's naming applied.
@@ -609,6 +610,7 @@ impl RenderJob {
         cancel: Arc<AtomicBool>,
     ) -> Self {
         let take_folder = PathBuf::from(&clip.take_folder);
+        let (fps_used, fps_from_take) = super::take_meta::render_fps(&take_folder, config.fps);
         let is_hud = clip.clip_type == ClipType::HudOnly;
         let is_source_copy = config.target_codec == RenderCodec::SourceCopy;
         Self {
@@ -618,6 +620,8 @@ impl RenderJob {
             tx,
             cancel,
             take_folder,
+            fps_used,
+            fps_from_take,
             is_hud,
             is_source_copy,
         }

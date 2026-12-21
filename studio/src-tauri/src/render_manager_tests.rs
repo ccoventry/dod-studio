@@ -150,6 +150,26 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
     assert_eq!(fallback, Some(pieces));
 }
 
+/// #1918 review: the footer's estimate counts the Queued and Rendering rows
+/// and hands each its Render Settings rate, as the room made before a batch
+/// does, so `native` reads the rate the render will. A row whose `take_fps`
+/// is the batch's rate (no take file yet) is not estimated at that rate.
+#[test]
+fn the_footer_reads_a_takes_rate_as_the_room_before_a_batch_does() {
+    let manager = RenderManager::new();
+    let mut rendering = ended_job(100, Some(60), false);
+    rendering.fps = 300;
+    let mut finished = ended_job(100, Some(60), false);
+    finished.status = "Finished".to_string();
+    *lock_or_recover(&manager.jobs) = vec![rendering, finished];
+    let takes = manager.takes_in(&["Queued", "Rendering"]);
+    assert_eq!(takes.len(), 1, "a finished row needs no room");
+    assert_eq!(takes[0].fps, 300, "Render Settings' rate, not the batch's");
+    let (pieces, _) = first_wave_pieces(&takes, 1, PieceRoom::ClipAlone);
+    let one_piece = job_reservation_estimate(&takes[0].clip, RenderCodec::ProRes, "", 300);
+    assert_eq!(pieces, [one_piece]);
+}
+
 /// Segment room is only planned for when the setting is on and an
 /// export folder's path is short enough for a segment folder (#1451
 /// review): otherwise no take goes for room the render won't use.

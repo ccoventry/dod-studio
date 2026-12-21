@@ -463,7 +463,7 @@ async fn with_resumable_renders_off_a_take_is_not_segmented() {
 /// What `reserve_room` reserved for `job`, and whether it is segmented.
 async fn reserved_for(job: &RenderJob) -> (u64, bool) {
     let ledger = Arc::new(Mutex::new(HashMap::new()));
-    let (_, _guard, segments) = super::super::reserve_room(job, &ledger, FPS)
+    let (_, _guard, segments) = super::super::reserve_room(job, &ledger)
         .await
         .expect("room on the test drive");
     let reserved = ledger.lock().unwrap().values().sum();

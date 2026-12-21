@@ -13,7 +13,9 @@ use tokio::time::Interval;
 
 use super::partial_output::{self, Reserved};
 use super::segment_board::CombinedProgress;
-use super::{RenderJob, RenderUpdate, is_exiting, record_output_size, remove_partial_output};
+use super::{
+    RenderJob, RenderUpdate, is_exiting, rate_key, record_output_size, remove_partial_output,
+};
 
 /// Runs FFmpeg with `args` for `job` and sends every update up to its
 /// `Finished`. `output.partial` is the file the last argument names: renamed
@@ -57,17 +59,17 @@ pub(super) fn finish_render(job: &RenderJob, output: &Reserved<'_>) {
 /// name for the user to rename, and the error says where.
 pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<String, String> {
     let partial = output.partial.as_path();
-    if let Ok(meta) = std::fs::metadata(partial) {
+    if let Ok(meta) = std::fs::metadata(partial)
         // The rate `run_render_job` read the frames at, so the key matches
         // the one later jobs' reservations look up (#1918).
-        let (fps_used, _) = crate::hlcr::take_meta::render_fps(&job.take_folder, job.config.fps);
-        record_output_size(
+        && let Some(key) = rate_key(
             &job.clip,
             job.config.target_codec,
             &job.config.custom_codec_args,
-            fps_used,
-            meta.len(),
-        );
+            job.fps_used,
+        )
+    {
+        record_output_size(key, job.clip.frame_count, meta.len());
     }
     partial_output::in_flight()
         .finish(output)
