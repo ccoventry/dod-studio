@@ -536,11 +536,13 @@ anime = realesrgan-x4plus-anime
     /// `build_all.py` against a tiny fake install (one embedded-texture map,
     /// nothing else), with the plain style, so no GPU or upscaler is needed.
     #[test]
-    #[ignore = "needs a Python with numpy, Pillow and SciPy"]
+    #[ignore = "needs a Python 3 that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_plain_build_runs_for_real() {
         let tools = Scratch::new("hd_build_real_tools");
         let status = python::resolve(&tools);
-        let using = status.using.expect("a usable Python on this PC");
+        let using = status
+            .using
+            .expect("no Python 3 with numpy, Pillow and SciPy: check `py -3 -c \"import numpy, PIL, scipy\"`");
 
         let game = Scratch::new("hd_build_real_game");
         let maps = game.join("dod").join("maps");

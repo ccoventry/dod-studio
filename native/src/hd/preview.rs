@@ -318,10 +318,10 @@ mod tests {
     /// The real thing, against the tiny fake install `build.rs`'s test
     /// uses: build its one texture in plain, then compare.
     #[test]
-    #[ignore = "needs a Python with numpy, Pillow and SciPy"]
+    #[ignore = "needs a Python 3 that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_sheet_is_made_for_real() {
         let tools = Scratch::new("hd_preview_real_tools");
-        let using = python::resolve(&tools).using.expect("a usable Python");
+        let using = python::resolve(&tools).using.expect("no Python 3 with numpy, Pillow and SciPy: check `py -3 -c \"import numpy, PIL, scipy\"`");
         let game = Scratch::new("hd_preview_real_game");
         let maps = game.join("dod").join("maps");
         std::fs::create_dir_all(&maps).unwrap();
