@@ -162,6 +162,17 @@ class Gh:
         return (review_findings.comments_from_view(data),
                 {c["oid"] for c in data.get("commits") or [] if c.get("oid")})
 
+    def pr_opened(self, pr):
+        """When the PR was opened, as GitHub's ISO 8601 UTC time."""
+        return self._ok(["pr", "view", str(pr), "--json", "createdAt", "--jq", ".createdAt"]).strip()
+
+    def issue_opened(self, number):
+        """(when the issue or PR was opened, whether it is a PR)."""
+        out = self._ok(["api", f"repos/{{owner}}/{{repo}}/issues/{number}", "--jq",
+                        '[.created_at, (.pull_request != null)] | @tsv'])
+        created, is_pr = out.strip().split("\t")
+        return created, is_pr == "true"
+
     def checks(self, pr):
         # Exit codes: 0 all passed, 8 some pending, 1 some failed or none reported. The
         # JSON says which, so the code is not trusted on its own.
@@ -269,10 +280,26 @@ class Train:
         return missing
 
     def findings_problem(self, pr):
-        problem = review_findings.findings_problem(*self.gh.findings_inputs(pr))
+        comments, commits = self.gh.findings_inputs(pr)
+        problem = review_findings.findings_problem(comments, commits) or self.small_issue_problem(pr, comments)
         if problem:
             return (f"{problem} (docs/pr_rules.md, review findings). Only the owner can waive it:"
                     f" --skip-findings-check {pr}")
+        return None
+
+    def small_issue_problem(self, pr, comments):
+        """A low or nit row `Filed` on an issue opened after the PR: a new issue for a small find,
+        which belongs on the noticed list (docs/pr_rules.md, "Where an unrelated finding goes").
+        An older issue that got a comment, or an open PR that fixes it, passes."""
+        numbers = review_findings.small_filed_numbers(comments)
+        if not numbers:
+            return None
+        opened = self.gh.pr_opened(pr)
+        for number in numbers:
+            created, is_pr = self.gh.issue_opened(number)
+            if not is_pr and created > opened:
+                return (f"a low or nit row is `Filed #{number}`, an issue opened after this PR: a small unrelated"
+                        " find goes on the noticed list #2273 (`Filed #2273`), never a new issue")
         return None
 
     def ride(self, pr, required):

@@ -42,6 +42,7 @@ class FakeGh:
         self.required = required
         self.calls = []
         self.after_merge = None  # called with the PR number: what happens while the train runs
+        self.issues = {}
 
     def required_checks(self):
         return self.required
@@ -88,6 +89,13 @@ class FakeGh:
 
     def disable_auto(self, pr):
         self.calls.append(("disable-auto", pr))
+
+    def pr_opened(self, pr):
+        return self.prs[pr].get("opened", "2026-12-01T00:00:00Z")
+
+    def issue_opened(self, number):
+        """`issues`: {number: (created_at, is_pr)} set on the FakeGh."""
+        return self.issues[number]
 
     def retarget_after_views(self, pr, views):
         """After this many view() calls of `pr`, its base becomes dev (GitHub retargeting)."""
@@ -369,6 +377,28 @@ class TrainTests(unittest.TestCase):
         result = mt.Train(gh, mt.Options(interval_secs=30, timeout_secs=600), clock=clock, sleep=clock.sleep,
                           out=lambda _l: None).run([1, 2])
         self.assertEqual((result.stopped_at, result.merged, gh.calls), (2, [], []))
+
+    def small_filed(self, number, severity="low"):
+        return ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
+                f"| 1 | a stale doc (unrelated) | {severity} | Filed #{number} |\n")
+
+    def findings_of(self, body, issues):
+        gh = FakeGh({1: {"checks": [(GREEN, "")], "comments": [body], "opened": "2026-12-10T00:00:00Z"}})
+        gh.issues = issues
+        return mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None).findings_problem(1)
+
+    def test_a_low_row_filed_as_an_issue_opened_after_the_pr_is_refused(self):
+        problem = self.findings_of(self.small_filed(3000), {3000: ("2026-12-11T00:00:00Z", False)})
+        self.assertIn("Filed #3000", problem)
+        self.assertIn("noticed list #2273", problem)
+
+    def test_a_nit_row_on_an_older_issue_or_an_open_pr_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(1500, "nit"), {1500: ("2026-11-01T00:00:00Z", False)}))
+        self.assertIsNone(self.findings_of(self.small_filed(3001), {3001: ("2026-12-11T00:00:00Z", True)}))
+
+    def test_a_medium_row_and_the_noticed_list_are_not_checked(self):
+        self.assertIsNone(self.findings_of(self.small_filed(3000, "medium"), {}))
+        self.assertIsNone(self.findings_of(self.small_filed(2273), {}))
 
     def test_a_merged_pr_without_findings_is_not_reported(self):
         _gh, result, _lines = run_train({1: pr([(GREEN, "")], state="MERGED", comments=[])}, [1], dry_run=True)

@@ -47,6 +47,12 @@ WAITING_REASON = re.compile(
     r"^(waiting|waits|awaiting|pending|not (yet )?run|not run yet|still open|to be run|deferred|owner will run|on #1909)\b",
     re.IGNORECASE)
 OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason>`"
+# The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
+# the noticed list #2273 (docs/pr_rules.md, "Where an unrelated finding goes").
+STANDING_LISTS = frozenset({1909, 1936, 2273})
+SMALL_SEVERITIES = frozenset({"low", "nit"})
+FILED_NUMBER = re.compile(r"filed #([1-9]\d*)(?!\w)", re.IGNORECASE)
+SEVERITY_WORD = re.compile(r"[a-z]+")
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
 LOOSE_HEADING = re.compile(r"^\s*#{1,6}\s*review findings\b", re.IGNORECASE | re.MULTILINE)
 SEPARATOR_CELL = re.compile(r"^:?-+:?$")
@@ -219,6 +225,30 @@ def body_problem(body, commits=None):
             return f"`{HEADING}` {problem}"
     problem = after_table_problem(rest)
     return f"`{HEADING}` {problem}" if problem else None
+
+
+def is_small(severity):
+    """A Severity cell that names only low or nit (`low`, `low, nit`)."""
+    words = SEVERITY_WORD.findall(severity.lower())
+    return bool(words) and all(w in SMALL_SEVERITIES for w in words)
+
+
+def small_filed_numbers(comments):
+    """The issue or PR numbers that the newest findings comment's low and nit rows are `Filed`
+    on, the standing lists left out. merge_train.py checks each against the PR's age: a low or
+    nit unrelated find goes on the noticed list, so one filed as an issue opened after the PR is
+    the old habit the rule ends."""
+    numbers = set()
+    for comment in newest_findings(comments):
+        rows, _rest = split_table(unfenced_lines(comment.body.lstrip("\ufeff"))[1:])
+        for row in rows[2:]:
+            parts = cells(row)
+            if len(parts) != len(HEADER):
+                continue
+            filed = FILED_NUMBER.match(parts[3])
+            if filed and is_small(parts[2]) and int(filed.group(1)) not in STANDING_LISTS:
+                numbers.add(int(filed.group(1)))
+    return sorted(numbers)
 
 
 def findings_problem(comments, commits=None):

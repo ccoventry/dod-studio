@@ -277,3 +277,20 @@ class ViewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SmallFiledNumbersTest(unittest.TestCase):
+    def body(self, *rows):
+        return "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n" + "".join(rows)
+
+    def numbers(self, body):
+        return rf.small_filed_numbers([rf.Comment(datetime(2026, 12, 1, tzinfo=timezone.utc), body)])
+
+    def test_low_and_nit_rows_filed_off_the_standing_lists_are_listed(self):
+        body = self.body("| 1 | a | low | Filed #3000 |\n", "| 2 | b | low, nit | Filed #3001 (a comment) |\n",
+                         "| 3 | c | medium | Filed #3002 |\n", "| 4 | d | nit | Filed #2273 (2 lines) |\n",
+                         "| 5 | e | low | Fixed in abc1234: x |\n")
+        self.assertEqual(self.numbers(body), [3000, 3001])
+
+    def test_no_findings_comment_lists_nothing(self):
+        self.assertEqual(rf.small_filed_numbers([]), [])
