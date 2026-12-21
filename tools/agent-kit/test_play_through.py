@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -88,6 +89,37 @@ class PlanTests(unittest.TestCase):
         steps = pt.probe_steps("viewdemo", "../x", 60)
         self.assertLess(steps.index("cmd ds_capture_batch away"), steps.index('cmd viewdemo "../x"'))
         self.assertTrue(steps[-3].endswith(" 60"))
+
+
+class EndPatternTests(unittest.TestCase):
+    # demo_damage.rs's start-up line, as each build logs it (#2069, #1979).
+    HOOK_START_UP = [
+        "demo_damage: watching Host_EndGame (+0x55ea0) and Host_Error (+0x55f60) for a damaged demo's end"
+        " (pre-Anniversary hw.dll) (#1373)",
+        "demo_damage: watching Host_EndGame (+0x1d26e0) and Host_Error (+0x1d27c0) for a damaged demo's end"
+        " (25th Anniversary hw.dll) (#1373)",
+    ]
+
+    def test_the_hooks_start_up_line_is_not_the_demos_end(self):
+        for line in self.HOOK_START_UP:
+            with self.subTest(line=line):
+                self.assertIsNone(re.search(pt.END_WAIT, line))
+                self.assertEqual(pt.END_LINE.findall(line), [])
+
+    def test_the_engines_host_endgame_line_is_the_demos_end(self):
+        line = "Host_EndGame: Demo message > MAX_POSSIBLE_MSG"
+        self.assertIsNotNone(re.search(pt.END_WAIT, line))
+        self.assertEqual(pt.END_LINE.findall(line), [line])
+
+    def test_the_engines_host_error_line_is_the_demos_end(self):
+        line = "Host_Error: CL_ParseServerMessage: Illegible server message - svc_bad"
+        self.assertIsNotNone(re.search(pt.END_WAIT, line))
+        self.assertEqual(pt.END_LINE.findall(line), [line])
+
+    def test_a_hook_start_up_line_in_the_hook_log_leaves_the_end_line_to_the_console(self):
+        s = pt.summarize({"hook_log": self.HOOK_START_UP[0], "console_log": pt.NEXT_DEMO,
+                          "steps": [], "crashes": []})
+        self.assertTrue(s["end_line"].startswith("end of file"))
 
 
 class SummaryTests(unittest.TestCase):
