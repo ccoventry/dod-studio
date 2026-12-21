@@ -84,6 +84,7 @@ describe('config text in the banners', () => {
     ['a command too long', { tooLongInit: [`echo ${MARKUP}`] }],
     ['an unseen cvar value', { unseen: [{ cvar: 'mirv_fov', value: MARKUP, file: 'movie.cfg', line: 4 }] }],
     ['an unseen cvar file', { unseen: [{ cvar: 'mirv_fov', value: '105', file: MARKUP, line: 4 }] }],
+    ['an unseen cvar name', { unseen: [{ cvar: MARKUP, value: '1', file: 'movie.cfg', line: 4 }] }],
     ['a no-op command', { noopInit: [{ command: `mirv_movie_filename ${MARKUP}`, cvar: 'mirv_movie_filename', source: 'Initial Commands' }] }],
   ])('shows %s under Initial Commands as text', async (_, report) => {
     scanGameConfigs.mockResolvedValue(report);
