@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ locateMissingDemos: vi.fn(), matchDemoFiles: vi.fn(), changedDemos: vi.fn(), logFrontendEvent: vi.fn() }));
-vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(), isThemedConfirmOpen: () => false }));
+vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(), isThemedConfirmOpen: vi.fn(() => false) }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./take_index.js', () => ({ renameDemoInTakeIndex: vi.fn() }));
 
 const { createProjectDemos, mergeOffered, mergeKeptGroups } = await import('./project_demos.js');
 const { locateMissingDemos, matchDemoFiles, changedDemos } = await import('./ipc_bridge.js');
-const { themedConfirm } = await import('./themed_confirm.js');
+const { themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js');
 const { showToast } = await import('./toast.js');
 const { pickPath } = await import('./pick_path.js');
 const { renameDemoInTakeIndex } = await import('./take_index.js');
@@ -439,14 +439,22 @@ describe('Start Capture Batch', () => {
 
 describe('identical copies from scans that end close together (#2130)', () => {
   /** themedConfirm as the app's one dialog: a call answers the open one with
-   *  its replacedAnswer, when it gave one. */
+   *  its replacedAnswer, when it gave one, and isThemedConfirmOpen follows it. */
   function oneDialog() {
     let open = null;
     themedConfirm.mockImplementation((message, options = {}) => new Promise((resolve) => {
       if (open && open.options.replacedAnswer !== undefined) open.resolve(open.options.replacedAnswer);
       open = { message, options, resolve };
     }));
-    return { shown: () => open, answer: (a) => open.resolve(a) };
+    isThemedConfirmOpen.mockImplementation(() => open !== null);
+    return {
+      shown: () => open,
+      answer: (a) => {
+        const answered = open;
+        open = null;
+        answered.resolve(a);
+      },
+    };
   }
   const copy = (name, sameAs) => ({ demo: { path: `E:/split/${name}` }, sameAs, queued: true });
 
@@ -492,6 +500,41 @@ describe('identical copies from scans that end close together (#2130)', () => {
     expect(dialog.shown().options.details.map((d) => d.primary)).toEqual(['x.dem', 'y.dem']);
     dialog.answer(true);
     await Promise.all([first, second]);
+  });
+
+  it('a row that left the queue before Use is not relocated, and the toast counts only the rows that moved', async () => {
+    const dialog = oneDialog();
+    const [a, b] = [row('a.dem'), row('b.dem')];
+    const demos = [a, b];
+    const app = setUp(demos);
+    const asked = app.offerIdenticalCopies([copy('a_1.dem', a), copy('b_1.dem', b)], true);
+    await settle();
+    expect(dialog.shown().options.details).toHaveLength(2);
+    demos.splice(0, 1);
+    dialog.answer(true);
+    await asked;
+    expect([a.path, b.path]).toEqual(['C:/old/a.dem', 'E:/split/b_1.dem']);
+    expect(renameDemoInTakeIndex).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 1 moved demo(s).', 'success');
+  });
+
+  it("one scan's copies notice and another scan's switch question wait for each other, and both scans go on", async () => {
+    const dialog = oneDialog();
+    const b = row('b.dem');
+    const x = { name: 'x.dem', path: 'E:/split/x.dem' };
+    const app = setUp([b]);
+    const first = app.offerIdenticalCopies([{ demo: { path: 'E:/split/x copy.dem' }, sameAs: x, queued: false }], true);
+    await settle();
+    const second = app.offerIdenticalCopies([copy('b_1.dem', b)], true);
+    await settle();
+    expect(dialog.shown().options.title).toBe('Identical copies picked');
+    dialog.answer(true);
+    await first;
+    await vi.waitFor(() => expect(dialog.shown()?.options.title).toBe('Already in the queue'));
+    expect(themedConfirm.mock.calls.map(([, options]) => options.title)).toEqual(['Identical copies picked', 'Already in the queue']);
+    dialog.answer(true);
+    await second;
+    expect(b.path).toBe('E:/split/b_1.dem');
   });
 
   it('a second copy of a row already offered is named on its entry', () => {

@@ -311,6 +311,7 @@ export function createProjectDemos({
   // as a run of splits' do: a scan's entries join the question already open,
   // and one answer settles every scan waiting on it (#2130).
   const askPickedCopies = createMergedQuestion({
+    name: STRINGS.MAIN.PICKED_COPIES_TITLE,
     ask: (groups, replacedAnswer) => themedConfirm(STRINGS.MAIN.PICKED_COPIES_MESSAGE, {
       title: STRINGS.MAIN.PICKED_COPIES_TITLE,
       confirmLabel: STRINGS.MAIN.PICKED_COPIES_OK,
@@ -325,6 +326,7 @@ export function createProjectDemos({
     merge: mergeKeptGroups,
   });
   const askSwitchToCopies = createMergedQuestion({
+    name: STRINGS.MAIN.IDENTICAL_COPIES_TITLE,
     ask: (offered, replacedAnswer) => themedConfirm(STRINGS.MAIN.IDENTICAL_COPIES_MESSAGE, {
       title: STRINGS.MAIN.IDENTICAL_COPIES_TITLE,
       confirmLabel: STRINGS.MAIN.IDENTICAL_COPIES_SWITCH,
@@ -334,8 +336,11 @@ export function createProjectDemos({
       replacedAnswer,
     }),
     merge: mergeOffered,
+    // A row that left the queue while the question waited (a project opened
+    // over it, a row removed) is neither asked about nor relocated.
+    keep: (offered) => offered.filter((c) => isQueued(c.sameAs)),
     onAnswer: (ok, offered) => {
-      if (!ok) return;
+      if (!ok || offered.length === 0) return;
       offered.forEach((c) => relocateDemo(c.sameAs, c.demo.path));
       refreshQueue(true);
       showToast(STRINGS.MAIN.relocatedDemosToast(offered.length), 'success');

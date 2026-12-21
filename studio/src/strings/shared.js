@@ -28,6 +28,11 @@ export const SHARED_STRINGS = {
     TITLE_DEFAULT: 'Confirm',
     CONFIRM_BUTTON: 'Confirm',
     CANCEL_BUTTON: 'Cancel',
+    // One question more callers add to (themed_confirm_merge.js, #2130):
+    // `name` is the question's title.
+    mergedLog: (name, count, callers) => `[dialog] "${name}" now lists ${count} item(s), added by ${callers} scans`,
+    mergedAskedAgainLog: (name, count) => `[dialog] "${name}" asked again with ${count} item(s), after another dialog took its place`,
+    mergedDroppedLog: (name) => `[dialog] "${name}" not asked: nothing it listed is in the queue any more`,
   },
   // ── Unsaved-changes prompt on window close ─────────────
   UNSAVED_CHANGES_MODAL: {
