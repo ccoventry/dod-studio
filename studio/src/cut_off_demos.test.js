@@ -152,6 +152,38 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(R.cutOffRepairsCancelled(2)).toBe('Not started: Repair first was cancelled. The 2 demos it repaired before that are in the queue in place of the originals.');
   });
 
+  it('takes the result of a repair that ended while the ask was open, and does not repair that demo again (#2046)', async () => {
+    const copy = { path: 'C:/demos/cut_match_repaired.dem' };
+    const rowRepair = vi.fn(async () => copy);
+    const repair = vi.fn(async () => ({ path: 'C:/demos/cut_two_repaired.dem' }));
+    // Repair all repairs CUT (start to end) while the ask is open; the answer comes after.
+    const confirm = vi.fn(async () => { await runRepairJob({ path: CUT }, rowRepair); return 'repair'; });
+    const log = vi.fn();
+    const out = await confirmCutOffDemos([CUT, CUT2], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT, CUT2]), confirm, log, repair });
+    expect(rowRepair).toHaveBeenCalledTimes(1);
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(repair.mock.calls[0][0].path).toBe(CUT2);
+    expect(out.go).toBe(true);
+    expect([...out.repaired]).toEqual([[CUT, copy], [CUT2, { path: 'C:/demos/cut_two_repaired.dem' }]]);
+  });
+
+  it('a Repair & Split that ended while the ask was open stops it, as one it waited on does (#2046)', async () => {
+    const confirm = vi.fn(async () => { await runRepairJob({ path: CUT }, async () => true, null, 'repairSplit'); return 'repair'; });
+    const repair = vi.fn();
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), repair });
+    expect(repair).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ go: false, tried: true, cancelled: false, split: ['cut_match.dem'] });
+  });
+
+  it('a repair that ended before the ask opened is not taken: the demo is repaired as asked (#2046)', async () => {
+    await runRepairJob({ path: CUT }, async () => false);
+    const repair = vi.fn(async () => ({ path: 'C:/demos/cut_match_repaired.dem' }));
+    const confirm = vi.fn().mockResolvedValue('repair');
+    const out = await confirmCutOffDemos([CUT], { demos: QUEUE, find: vi.fn().mockResolvedValue([CUT]), confirm, log: vi.fn(), repair });
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(out.go).toBe(true);
+  });
+
   it('stops, saying so, when the row job it waited on was a Repair & Split: the demo is its pieces now', async () => {
     let release;
     const gate = new Promise((r) => { release = r; });

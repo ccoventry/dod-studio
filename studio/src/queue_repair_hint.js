@@ -92,6 +92,11 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
  *  (undefined before the first; null is the repair's own first report), what
  *  it resolves to and what it runs ('repair' or 'repairSplit'). */
 const jobs = new Map();
+/** The last job that ended for each path, `{ seq, kind, result }` (result
+ *  null when it threw), numbered by `ended`: Repair first (#1983) asks for a
+ *  job that ended after its ask opened (repairEndedSince). */
+const lastEnded = new Map();
+let ended = 0;
 /** Every hint built for a path (weakly held, so a hint nothing shows any more
  *  is collected), so a job started from one reaches the others. */
 const hintsByPath = new Map();
@@ -187,6 +192,7 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
   if (running) return running.promise;
   const job = { hints: new Set(), last: undefined, promise: null, kind };
   jobs.set(key, job);
+  lastEnded.delete(key);
   // The clicked hint is always in its own job, whatever the path's other
   // hints are; the rest of the path's live hints join it.
   for (const h of new Set([hint, ...liveHints(key)].filter(Boolean))) {
@@ -198,13 +204,16 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
     job.hints.forEach((h) => showProgress(h, p));
   };
   job.promise = (async () => {
+    let result = null;
     try {
-      return await run(demo, update);
+      result = await run(demo, update);
+      return result;
     } catch (err) {
       // The repair reports its own failures; this is a scan or a carry that threw after it.
       logFrontendEvent(R.queueFailed(fileNameOf(demo.path), err));
       throw err;
     } finally {
+      lastEnded.set(key, { seq: ++ended, kind, result });
       jobs.delete(key);
       job.hints.forEach(endRunning);
       liveHints(key);
@@ -220,6 +229,20 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
 export function repairJobFor(path) {
   const job = jobs.get(pathKey(path));
   return job ? { promise: job.promise, kind: job.kind } : null;
+}
+
+/** How many repair jobs have ended so far: what repairEndedSince counts from. */
+export function repairJobsEnded() {
+  return ended;
+}
+
+/** The repair job for `path` that ended after `seq` (repairJobsEnded),
+ *  `{ kind, result }`, or null: a Repair all that repaired a demo between
+ *  Repair first's ask and its answer has swapped the demo's row for its copy,
+ *  so Repair first takes that result rather than repairing it again (#2046). */
+export function repairEndedSince(path, seq) {
+  const last = lastEnded.get(pathKey(path));
+  return last && last.seq > seq ? { kind: last.kind, result: last.result } : null;
 }
 
 /** Whether a repair of the demo at `path` is running. */

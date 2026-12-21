@@ -13,7 +13,7 @@ function fakeElement() {
 }
 globalThis.document = { createElement: () => fakeElement() };
 
-const { damagedRepairHint, startRepair, runRepairJob, repairJobFor, isRepairing } = await import('./queue_repair_hint.js');
+const { damagedRepairHint, startRepair, runRepairJob, repairJobFor, isRepairing, repairJobsEnded, repairEndedSince } = await import('./queue_repair_hint.js');
 const { JOB } = await import('./queue_multimap.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
@@ -81,5 +81,27 @@ describe('startRepair, Repair all over the row job runner (#2065 on #1983)', () 
     expect(await job.promise).toBe('C:/d/c_repaired.dem');
     expect(await all).toBe(JOB.DONE);
     expect(repairJobFor('C:/d/c.dem')).toBe(null);
+  });
+});
+
+describe('repairEndedSince, the job that ended after a point (#2046)', () => {
+  it('gives the kind and result of a job that ended after the count, nothing before it, and nothing once a new job starts', async () => {
+    const before = repairJobsEnded();
+    expect(repairEndedSince('C:/d/e.dem', before)).toBe(null);
+    await runRepairJob({ path: 'C:/d/e.dem' }, async () => 'copy', null, 'repairSplit');
+    expect(repairEndedSince('C:/d/E.dem', before)).toEqual({ kind: 'repairSplit', result: 'copy' });
+    expect(repairEndedSince('C:/d/e.dem', repairJobsEnded())).toBe(null);
+    let release;
+    const job = runRepairJob({ path: 'C:/d/e.dem' }, () => new Promise((r) => { release = r; }));
+    expect(repairEndedSince('C:/d/e.dem', before)).toBe(null);
+    release(false);
+    await job;
+    expect(repairEndedSince('C:/d/e.dem', before)).toEqual({ kind: 'repair', result: false });
+  });
+
+  it('gives a null result for a job that threw', async () => {
+    const before = repairJobsEnded();
+    await runRepairJob({ path: 'C:/d/f.dem' }, async () => { throw new Error('x'); }).catch(() => { /* the throw is the point: the job ends with a null result */ });
+    expect(repairEndedSince('C:/d/f.dem', before)).toEqual({ kind: 'repair', result: null });
   });
 });

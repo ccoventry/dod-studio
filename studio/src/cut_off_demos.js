@@ -14,7 +14,7 @@
 
 import { cancelDemoRepair, demosWithoutDirectory, logFrontendEvent } from './ipc_bridge.js';
 import { themedConfirm } from './themed_confirm.js';
-import { repairJobFor, runRepairJob } from './queue_repair_hint.js';
+import { repairEndedSince, repairJobFor, repairJobsEnded, runRepairJob } from './queue_repair_hint.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { durationTextMs } from './time_format.js';
 import { STRINGS } from './strings.js';
@@ -158,7 +158,7 @@ function waitOnRowJob(run, job) {
  *  of its repaired copy (null when the scan did not add it, or threw: a
  *  repair throws only after it wrote the copy and took the original's row
  *  out); the ones not repaired are logged and played as they are. */
-async function repairEach(found, demos, { preview, repair, log, onRepair, now }) {
+async function repairEach(found, demos, { preview, repair, log, onRepair, now, endedSince }) {
   const R = STRINGS.REPAIR;
   const started = now();
   const repaired = new Map();
@@ -173,15 +173,18 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
       const name = fileNameOf(path);
       const demo = (demos || []).find((d) => samePath(d.path, path));
       const rowJob = demo ? repairJobFor(path) : null;
+      // A row job (Repair all's too) that ended after the ask opened: its
+      // result stands, as a waited-on job's does (#2046).
+      const ended = demo && !rowJob ? endedSince(path) : null;
       let copy;
-      if (rowJob) {
-        copy = await waitOnRowJob(run, rowJob);
+      if (rowJob || ended) {
+        copy = rowJob ? await waitOnRowJob(run, rowJob) : ended.result;
         if (copy === STOPPED) {
           log(R.cutOffWaitStoppedLog(preview, name));
           break;
         }
         // null: the job threw (runRepairJob logged it), so nothing was split.
-        if (rowJob.kind === 'repairSplit' && copy !== false && copy !== null) {
+        if ((rowJob || ended).kind === 'repairSplit' && copy !== false && copy !== null) {
           split.push(name);
           continue;
         }
@@ -224,8 +227,10 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now })
  * in it); `tried` true when Repair first ran, so the queue may have changed.
  * Every answer is logged.
  */
-export async function confirmCutOffDemos(paths, { preview = false, demos, onRepair = () => {}, find = demosWithoutDirectory, confirm = themedConfirm, log = logFrontendEvent, repair = repairQueued, now = () => Date.now() } = {}) {
+export async function confirmCutOffDemos(paths, { preview = false, demos, onRepair = () => {}, find = demosWithoutDirectory, confirm = themedConfirm, log = logFrontendEvent, repair = repairQueued, now = () => Date.now(), jobsEnded = repairJobsEnded, endedSince = repairEndedSince } = {}) {
   const none = { go: true, repaired: new Map() };
+  // A repair job that ends from here on, while the ask is open, counts.
+  const since = jobsEnded();
   const found = await cutOff(paths, find, log, preview ? 'preview' : 'batch');
   if (found.length === 0) return none;
   const R = STRINGS.REPAIR;
@@ -242,7 +247,9 @@ export async function confirmCutOffDemos(paths, { preview = false, demos, onRepa
   log(R.cutOffAskedLog(preview, names, answer));
   if (answer === 'anyway') return none;
   if (answer !== 'repair') return { go: false, repaired: new Map() };
-  const { repaired, split, cancelled } = await repairEach(found, demos, { preview, repair, log, onRepair, now });
+  const { repaired, split, cancelled } = await repairEach(found, demos, {
+    preview, repair, log, onRepair, now, endedSince: (path) => endedSince(path, since),
+  });
   if (!cancelled && split.length > 0) {
     log(R.cutOffPicksLostLog(preview, R.cutOffSplitWhileWaiting(split, preview)));
     return { go: false, tried: true, cancelled: false, repaired, split };
