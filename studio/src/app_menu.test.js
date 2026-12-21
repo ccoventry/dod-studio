@@ -120,6 +120,15 @@ describe('focusAfterPick (#2060)', () => {
     expect(back.focus).toHaveBeenCalled();
   });
 
+  it('an item whose place before the menu takes no focus lets go of it, not left on the hidden item', () => {
+    const item = { blur: vi.fn() };
+    const doc = { activeElement: item };
+    const back = { focus: vi.fn() };
+    focusAfterPick({ doc, panel: { contains: (el) => el === item }, back });
+    expect(back.focus).toHaveBeenCalled();
+    expect(item.blur).toHaveBeenCalled();
+  });
+
   it('an item that moved the focus itself, or a menu the mouse opened, keeps it where it is', () => {
     const back = { focus: vi.fn() };
     focusAfterPick({ doc: { activeElement: { dialog: true } }, panel: { contains: () => false }, back });

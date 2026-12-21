@@ -74,12 +74,16 @@ export function startOpenMenuKeys({ win, doc, openItems, escape }) {
   );
 }
 
-/** After an item is picked, the focus goes back to where it was before the
- *  keys opened the menu, as Windows menus do, rather than staying on the
- *  hidden item. An item that moved the focus itself (one that opened a
- *  dialog) keeps it, as does a menu opened by the mouse (`back` null). */
+/** After an item is picked, or Esc closes a menu the keys opened, the focus
+ *  goes back to where it was before the keys opened the menu, as Windows
+ *  menus do, rather than staying on the hidden item. Where that place can't
+ *  take the focus (the page itself, the usual case), the item lets go of it.
+ *  An item that moved the focus itself (one that opened a dialog) keeps it,
+ *  as does a menu opened by the mouse (`back` null). */
 export function focusAfterPick({ doc, panel, back }) {
-  if (back && panel.contains(doc.activeElement)) back.focus?.();
+  if (!back || !panel.contains(doc.activeElement)) return;
+  back.focus?.();
+  if (panel.contains(doc.activeElement)) doc.activeElement.blur?.();
 }
 
 export function initAppMenu() {
@@ -151,8 +155,9 @@ export function initAppMenu() {
     openItems,
     escape: () => {
       const back = focusBeforeKeys;
+      const panel = document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
       closeAll();
-      back?.focus?.();
+      if (panel) focusAfterPick({ doc: document, panel, back });
     },
   });
   startAltMenuKeys({ win: window, doc: document, openMenu: openByKey });

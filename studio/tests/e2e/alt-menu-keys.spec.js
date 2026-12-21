@@ -49,3 +49,13 @@ test('on the Studio tab, Alt + F then ArrowDown moves in File and leaves the que
   await expect(first).toHaveClass(/table-row-selected/);
   await expect(page.locator('#master-demo-table-body tr', { hasText: 'second.dem' })).not.toHaveClass(/table-row-selected/);
 });
+
+test('Esc closes a menu the keys opened and leaves no focus on its hidden items', async ({ page }) => {
+  await page.keyboard.press('Alt+h');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  await expect(help).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  const inMenu = await page.evaluate(() => !!document.activeElement?.closest('.menu-dropdown'));
+  expect(inMenu).toBe(false);
+});
