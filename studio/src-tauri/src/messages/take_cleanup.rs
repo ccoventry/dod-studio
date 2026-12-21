@@ -35,6 +35,26 @@ pub fn take_cleanup_stays_unfinished(take_folder: impl Display) -> String {
     )
 }
 
+/// A partial OBS take left alone after its clip finished (#2110): only the
+/// user deletes it.
+pub fn take_cleanup_stays_partial(
+    take_folder: impl Display,
+    partial: native::obs::take_state::PartialTake,
+) -> String {
+    use native::obs::take_state::PartialTake;
+    let why = match partial {
+        PartialTake::StartedLate { ms } => {
+            format!("OBS started recording {ms} ms after the clip began")
+        }
+        PartialTake::Salvaged => "OBS's stop failed at the clip's end".to_string(),
+        PartialTake::NotStopped => "Studio never saw OBS stop this recording".to_string(),
+        PartialTake::Unreadable => "its OBS state file can't be read".to_string(),
+    };
+    format!(
+        "[take-cleanup] {take_folder} stays: a partial take ({why}), so it is only deleted by hand (Delete Take)."
+    )
+}
+
 /// A take left alone for the reason in `why` (a refused deletion or a list
 /// that wouldn't let go of it).
 pub fn take_cleanup_stays(take_folder: impl Display, why: impl Display) -> String {
@@ -109,6 +129,27 @@ mod tests {
         assert_eq!(
             take_cleanup_room_cancelled("a capture", 2, 5),
             "[take-cleanup] Making room for a capture stopped: cancelled after 2 of 5 takes."
+        );
+    }
+
+    #[test]
+    fn a_partial_take_says_why_it_stays() {
+        use native::obs::take_state::PartialTake;
+        assert_eq!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::StartedLate { ms: 605 }),
+            "[take-cleanup] D:/takes/b0 stays: a partial take (OBS started recording 605 ms after the clip began), so it is only deleted by hand (Delete Take)."
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::Salvaged)
+                .contains("(OBS's stop failed at the clip's end)")
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::NotStopped)
+                .contains("(Studio never saw OBS stop this recording)")
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::Unreadable)
+                .contains("(its OBS state file can't be read)")
         );
     }
 }

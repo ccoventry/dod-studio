@@ -570,14 +570,20 @@ fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
 fn finish(guard: &mut Option<Batch>) {
     let Some(batch) = guard.take() else { return };
     say(&format!(
-        "done: {} demo(s) in {:.0} s{}",
+        "done: {} demo(s) in {:.0} s{}{}",
         batch.plan.demos.len(),
         batch.started.elapsed().as_secs_f64(),
         if batch.skipped.is_empty() {
             String::new()
         } else {
             format!(", {} skipped", batch.skipped.len())
-        }
+        },
+        // Where the last demo is as the `end` lines run: a Watch in Game
+        // pauses here (#2113).
+        crate::demo_seek::clock()
+            .filter(|c| c.active)
+            .map(|c| format!(", clock {:.3}", c.now))
+            .unwrap_or_default()
     ));
     for line in &batch.plan.end {
         run(line);

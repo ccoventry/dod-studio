@@ -80,38 +80,19 @@ pub(super) fn settle_with(
     None
 }
 
-/// What a settled take is: only a whole one is handed to the Render tab.
-/// The others are partial: never rendered (and so never deleted) from here,
-/// nor learned from.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Verdict {
-    Whole,
-    /// OBS started recording it after its first frame (#1109).
-    StartedLate,
-    /// Its own files show it partial, with why (#1105, #2014).
-    Partial(PartialTake),
-}
-
-/// [`Verdict`] for the settled take at `folder`, captured at `capture_fps`.
-/// `started_late`: OBS said so; `drive_went`: its drive was seen gone
-/// between its clip's start and its settling. The files decide first, read
-/// once (`take_length::partial_take`): a sound file HLAE never finished,
-/// which a drive that went and came back leaves whether or not a look saw
-/// it go (#2014), then a video short of its sound or with no frames; an AGR
+/// Whether the settled take at `folder`, captured at `capture_fps`, is
+/// partial by its own files, and why: only a whole one is handed to the
+/// Render tab (`capture_room_partial::held_back` also asks what OBS said of
+/// it). `drive_went`: its drive was seen gone between its clip's start and
+/// its settling. The files decide first, read once
+/// (`take_length::partial_take`): a sound file HLAE never finished, which a
+/// drive that went and came back leaves whether or not a look saw it go
+/// (#2014), then a video short of its sound or with no frames; an AGR
 /// take's sound is judged so too, before the batch's end moves it. Only a
 /// take they prove nothing about (OBS, no sound) needs `drive_went`, and
 /// is then partial unless they show it whole.
-pub(super) fn judge(
-    folder: &Path,
-    capture_fps: i32,
-    started_late: bool,
-    drive_went: bool,
-) -> Verdict {
-    if started_late {
-        return Verdict::StartedLate;
-    }
+pub(super) fn judge(folder: &Path, capture_fps: i32, drive_went: bool) -> Option<PartialTake> {
     native::hlcr::take_length::partial_take(folder, capture_fps, drive_went)
-        .map_or(Verdict::Whole, Verdict::Partial)
 }
 
 /// HLAE writes the take into a numbered folder inside the block's.

@@ -79,13 +79,9 @@ fn a_look_at_a_gone_drive_is_said() {
     assert_eq!((settled, gone.get()), (None, 1));
 }
 
-/// The cause `judge` gives the take at `folder` (`None`: whole, or started
-/// late), at 10 fps.
+/// The cause `judge` gives the take at `folder` (`None`: whole), at 10 fps.
 fn cause(folder: &Path, drive_went: bool) -> Option<PartialCause> {
-    match judge(folder, 10, false, drive_went) {
-        Verdict::Partial(p) => Some(p.cause),
-        Verdict::Whole | Verdict::StartedLate => None,
-    }
+    judge(folder, 10, drive_went).map(|p| p.cause)
 }
 
 /// #2014, the owner's step 20b: the drive pulled a second into clip 1 left
@@ -142,8 +138,8 @@ fn a_whole_take_is_whole_even_after_its_drive_went() {
     let dir = Scratch::new("settle_judge_whole_2014");
     let whole = dir.join("b0");
     hlae_take(&whole, 30, 3, TakeSound::Finished);
-    assert_eq!(judge(&whole, 10, false, false), Verdict::Whole);
-    assert_eq!(judge(&whole, 10, false, true), Verdict::Whole);
+    assert_eq!(judge(&whole, 10, false), None);
+    assert_eq!(judge(&whole, 10, true), None);
 }
 
 /// An OBS take's files prove nothing: whole unless its drive was seen gone,
@@ -157,13 +153,4 @@ fn an_obs_take_is_partial_only_when_its_drive_was_seen_gone() {
     std::fs::write(stream.join("video.mp4"), b"mp4").unwrap();
     assert_eq!(cause(&obs, false), None);
     assert_eq!(cause(&obs, true), Some(PartialCause::DriveWent));
-}
-
-/// OBS's late start is said first, before anything its files show.
-#[test]
-fn a_late_obs_start_is_said_before_what_the_files_show() {
-    let dir = Scratch::new("settle_judge_late_2014");
-    let cut = dir.join("b0");
-    hlae_take(&cut, 30, 3, TakeSound::Unfinished);
-    assert_eq!(judge(&cut, 10, true, true), Verdict::StartedLate);
 }

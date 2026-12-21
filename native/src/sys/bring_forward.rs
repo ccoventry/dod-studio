@@ -201,6 +201,17 @@ impl Watch {
     }
 }
 
+/// Brings the open game `pid`'s window to the front now, when Studio is the
+/// window in front: Watch in Game (#2113) plays its clip in a game that is
+/// already running, which no launch brings forward. `NoWindow` when the game
+/// shows none.
+pub fn bring_open_game(pid: u32) -> Outcome {
+    match win::visible_window(pid) {
+        Some(window) => win::bring(window),
+        None => Outcome::NoWindow,
+    }
+}
+
 /// What [`decide`] looks at once the game's window has shown.
 #[derive(Debug, Clone, Copy)]
 struct Foreground {

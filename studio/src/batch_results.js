@@ -70,9 +70,17 @@ export function resultsOf(payload, dispatch) {
     // failed / short_plan: what the game reported about the clip (#1401).
     // not_reached: the batch ended before it got to the clip (#1434).
     // skipped: the game skipped the clip's demo, and said why (#2025).
+    // no_video: a direct-to-video take with sound and no video, its FFmpeg
+    // never started (#2082).
     // rendered: Render While Capturing rendered the take and deleted it
-    // before the take check looked (#861, #2014): nothing left to render.
+    // before the take check looked (#861, #2014, #2111): nothing left to
+    // check or render. A take rendered and kept is still on disk and
+    // renderable, so it stays 'ok'.
+    // obs_salvaged: an OBS take salvaged after OBS's stop failed, cut off
+    // where OBS's recording ended (#2066).
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
+      : b.obs_salvaged ? 'obs_salvaged'
+      : b.no_video ? 'no_video'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
@@ -176,8 +184,8 @@ function render() {
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
-      // No take to size or open: nothing was written, or it was rendered
-      // and deleted.
+      // No take to size or open: nothing was written, or (rendered) the take
+      // was deleted and its folder holds only Studio's own file.
       const noTake = ['missing', 'not_reached', 'skipped', 'rendered'].includes(row.status);
       size.textContent = noTake ? '—' : gbOrMbText(row.bytes);
       const open = document.createElement('td');

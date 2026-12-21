@@ -283,6 +283,34 @@ fn the_wait_line_is_the_batch_command_studio_writes() {
     assert_eq!(lines, ["echo a", WAIT_FOR_RECORDING_LINE]);
 }
 
+/// A Watch in Game batch (#2113, `native::patch::watch_batch`): its `next`
+/// is the clip's last recorded frame, so the clip's own lines at that time
+/// run first, the batch is done on that frame, and its `end` lines, the
+/// pause, run then.
+#[test]
+fn a_watch_batch_is_done_on_the_clips_last_frame_and_ends_in_its_pause() {
+    let plan = parse(&file(&[
+        "demo\tD:/x.dem",
+        "at\t108.000\tr_drawviewmodel 0",
+        "at\t104.000\techo \"[dod-studio] SPEED_FLUSH - Tick 4\"",
+        "next\t108.000",
+        "end\tdem_pause 1",
+        "end\techo \"[dod-studio] WATCH_PAUSED 108.000\"",
+    ]))
+    .unwrap();
+    assert_eq!(
+        plan.end,
+        ["dem_pause 1", "echo \"[dod-studio] WATCH_PAUSED 108.000\""]
+    );
+    let e = &plan.demos[0].entries;
+    let mut cursor = Cursor { next: 0 };
+    assert_eq!(cursor.due(e, 107.99).1, Then::Play);
+    assert_eq!(
+        cursor.due(e, 108.004),
+        (vec!["r_drawviewmodel 0".to_string()], Then::Next)
+    );
+}
+
 #[test]
 fn next_stops_the_frame_at_the_demo_end() {
     let e = entries(&["at\t1\ta", "next\t2", "at\t3\tafter"]);

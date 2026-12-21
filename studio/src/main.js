@@ -14,6 +14,7 @@ import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from 
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
+import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
@@ -60,10 +61,12 @@ import { createMissingDemos } from './missing_demos.js';
 import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
 import { createQueueScan } from './queue_scan.js';
+import { startFindByPlayer } from './find_by_player.js';
 import { createProjectRescan } from './project_rescan.js';
 import { createRescanRecent, isRescanRecentRunning } from './rescan_recent.js';
 import { createQueueMatchGroups } from './queue_match_groups.js';
 import { createDemoGroups } from './demo_groups.js';
+import { createQueueAttention } from './queue_attention.js';
 import { createQueueGroupBy, isGroupedByMatch } from './queue_group_by.js';
 import { createQueueSortBy } from './queue_sort_by.js';
 import { createProjectSession } from './project_session.js';
@@ -155,6 +158,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const batchGuard = createBatchGuard({ isStarting: isCaptureStarting });
   // One half split by reconnects, kept as a group in the project (#1646): demo_groups.js.
   const demoGroups = createDemoGroups({ getDemos: queue.getDemos, markDirty: () => markProjectDirty(), renderQueue: () => { queue.renderQueue(); queue.redrawSelected(); }, isQuiet: isRescanRecentRunning });
+  const queueAttention = createQueueAttention({ getDemos: queue.getDemos, groups: demoGroups }); // the needs-attention bar and window (#2065)
   const projectSession = createProjectSession({
     getDemos: queue.getDemos,
     replaceDemos: (demos) => queue.replace(demos),
@@ -172,7 +176,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     onProjectRenamed: (oldPath, newPath) => recentProjects.rename(oldPath, newPath),
     refuseDuringBatch: batchGuard.refuseDuringBatch,
     onStatusChange: () => { queue.renderQueue(); queue.redrawSelected(); },
-    getDemoGroups: demoGroups.getState, setDemoGroups: demoGroups.setState,
+    getDemoGroups: demoGroups.getState, setDemoGroups: (raw) => { demoGroups.setState(raw); queueAttention.reset(); },
     offerCopies: () => coveredDemos.offerOnOpen(), getKeptCopies: () => coveredDemos.getKept(), setKeptCopies: (raw) => coveredDemos.setKept(raw),
   });
   const { markProjectDirty: markSessionDirty, saveProjectSession, needsSavePrompt, requestUnsavedChangesConfirmation, openProject } = projectSession;
@@ -448,6 +452,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     projectPath: projectSession.currentPath(),
   }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
@@ -583,6 +588,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   startOpenFromExplorer({ openProject, isScanning, persist: () => persistAppSettings(),
     addDemosToQueue: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
+  startFindByPlayer({ getDemos: queue.getDemos, getPinnedFolders: demoFolders.pinned, addDemos: (paths) => triggerAutoScan(paths, { pickedFiles: true, leaveOutCopies: true }) });
 
   // Ctrl+N/O/S, swallowed reload keys, no browser context menu: app_shortcuts.js.
   startAppShortcuts();

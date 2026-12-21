@@ -352,6 +352,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                     date: String::new(),
                     video_file: None,
                     alpha_folder: None,
+                    partial: None,
                 }),
                 status,
                 speed: String::new(),
@@ -394,6 +395,7 @@ pub(super) mod fixtures {
             date: String::new(),
             video_file: None,
             alpha_folder: None,
+            partial: None,
         }
     }
 

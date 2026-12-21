@@ -615,7 +615,7 @@ impl Default for AppSettings {
             fast_forward_speed: default_fast_forward_speed(),
             target_drives: Vec::new(),
             // Empty, so a fresh install plays demos as the stock game does
-            // (#1820, CLAUDE.md "Stock look by default"). `Default` stands in
+            // (#1820, docs/hook_setting_rules.md "Stock look by default"). `Default` stands in
             // only when there is no settings file Studio can read (or for a
             // saved value that no longer parses), so a saved list, the
             // `r_decals 256` and `mirv_fov 90` older installs started with

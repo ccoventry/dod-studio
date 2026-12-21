@@ -247,7 +247,7 @@ rush (326 frames with the crosshair), where the spectated view of them in
 recorded entity state) are recorded and always showed.
 
 At the default `0` the hook leaves the call alone and a POV demo keeps that
-stock resting gap: a moving crosshair changes the demo's look (CLAUDE.md,
+stock resting gap: a moving crosshair changes the demo's look (docs/hook_setting_rules.md,
 "Stock look by default"). While a POV demo plays with the setting on, the
 gap call goes to a hook that puts the view's
 velocity (`ref_params_s.simvel` at `V_CalcRefdef`, the recorder's predicted

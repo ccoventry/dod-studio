@@ -14,6 +14,7 @@ mod capture_guards;
 mod capture_history_manager;
 mod capture_manager;
 mod capture_room_manager;
+mod capture_room_partial;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
@@ -53,6 +54,7 @@ mod menu_scale_manager;
 mod messages;
 mod missing_drive_takes;
 mod movie_copy_manager;
+mod no_video_takes;
 mod obs_manager;
 mod obs_test_manager;
 mod open_files;
@@ -61,6 +63,7 @@ mod packet_limit_manager;
 mod partial_takes;
 mod pick_paths;
 mod player_index_cmd;
+mod player_search_cmd;
 mod players_tab;
 mod preview_in_place;
 mod project_convert;
@@ -77,6 +80,7 @@ mod report_cmd;
 mod review_copies;
 mod review_library;
 mod review_manager;
+mod salvaged_obs_takes;
 mod scan_cmd;
 mod scan_events;
 mod scan_manager;
@@ -94,11 +98,13 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
 mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
+mod watch_in_game;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -286,6 +292,8 @@ pub fn run() {
             demo_cache_cmd::cache_demos,
             drop_paths::sort_dropped_paths,
             demo_cache_cmd::cancel_demo_cache,
+            player_search_cmd::find_demos_by_player,
+            player_search_cmd::cancel_player_search,
             activity_log_cmd::log_frontend_event,
             activity_log_cmd::get_activity_log_path,
             executable_paths_cmd::validate_paths,
@@ -317,6 +325,7 @@ pub fn run() {
             obs_test_manager::obs_test_analyze,
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
+            watch_in_game::watch_in_game,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,

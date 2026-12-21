@@ -53,6 +53,8 @@ mod tests {
             ramped_gaps: 0,
             not_reached,
             skipped_by_game: None,
+            no_video: false,
+            obs_salvaged: false,
         }
     }
 

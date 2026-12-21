@@ -36,6 +36,7 @@ const rows = (page) => page.locator('.rescan-recent-row');
 test('lists each recent session with its outdated demos and time, and a missing file as skipped', async ({ page }) => {
   await gotoHarness(page, TWO);
   await openFromMenu(page);
+  await expect(page.locator('#rescan-recent-cancel-btn')).toHaveText('Not now');
   await expect(rows(page)).toHaveCount(3);
   await expect(rows(page).nth(0)).toContainText('wsod25.json');
   await expect(rows(page).nth(0)).toContainText('2 demos · About 6 s: 2 need a full read.');

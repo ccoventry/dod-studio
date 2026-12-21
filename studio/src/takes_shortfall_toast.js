@@ -3,7 +3,8 @@
 // capture_takes_verified. Each clip without a captured take falls into one
 // bucket: cut short by the batch's end (#1081), video that stops early
 // (#1105), cut off mid-recording or its capture drive gone (#2014), OBS
-// started late (#1109), failed in the game (#1401), never reached
+// started late (#1109), OBS's stop failed (#2066), failed in the game
+// (#1401), no video because HLAE's FFmpeg never started (#2082), never reached
 // because the batch ended first (#1434), or missing. Only a real problem makes
 // it an error toast: a user's Cancel that cut one clip and left the rest
 // unreached is what they asked for, so it is an info toast. A stop for lack of
@@ -34,12 +35,16 @@ export function takeShortfall(payload, captured, total) {
     driveWent: partial('drive_went'),
     // OBS started recording after the clip did (#1109).
     startedLate: blocks.filter((b) => b.started_late_ms && !b.cut_short).length,
+    // An OBS take salvaged after OBS's stop failed (#2066).
+    obsSalvaged: blocks.filter((b) => b.obs_salvaged && !b.captured).length,
     failed: failedClipCount(payload),
+    // A direct-to-video take with sound and no video (#2082).
+    noVideo: blocks.filter((b) => b.no_video && !b.captured).length,
     notReached: blocks.filter((b) => b.not_reached).length,
     endedBy: payload?.ended_by,
   };
   counts.missing = total - captured - counts.cutShort - counts.stoppedEarly - counts.cutOff - counts.driveWent
-    - counts.startedLate - counts.failed - counts.notReached;
+    - counts.startedLate - counts.obsSalvaged - counts.failed - counts.noVideo - counts.notReached;
   return counts;
 }
 
@@ -56,7 +61,7 @@ const isAppStop = (by) => by === 'room' || by === 'drive_gone';
 export function takesShortfallToast(payload, captured, total) {
   const s = takeShortfall(payload, captured, total);
   const problem = s.missing > 0 || s.stoppedEarly > 0 || s.cutOff > 0 || s.driveWent > 0
-    || s.startedLate > 0 || s.failed > 0
+    || s.startedLate > 0 || s.obsSalvaged > 0 || s.failed > 0 || s.noVideo > 0
     || (s.cutShort > 0 && !isCancel(s.cutBy) && !isAppStop(s.cutBy))
     || (s.notReached > 0 && !isCancel(s.endedBy) && !isAppStop(s.endedBy));
   const roomStop = isAppStop(s.endedBy) && (s.cutShort > 0 || s.notReached > 0);

@@ -28,7 +28,9 @@ import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
+import { shiftTickStreaks } from './streak_range_tick.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
+import { tryHeaderHtml, tryCellHtml, wireTryButtons } from './watch_in_game_cell.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -464,6 +466,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
         <th>${STRINGS.HIGHLIGHTS.COL_ROW_NUM}</th>
         <th>${STRINGS.HIGHLIGHTS.COL_SEL} <input type="checkbox" id="detail-select-all-cb" title="${STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE}" /></th>
         <th>${STRINGS.HIGHLIGHTS.COL_KILL_RANGE}</th>
+        ${tryHeaderHtml()}
         <th>${STRINGS.HIGHLIGHTS.COL_KILLS}</th>
         <th title="${STRINGS.HIGHLIGHTS.COL_HEADSHOTS_TITLE}">${STRINGS.HIGHLIGHTS.COL_HEADSHOTS}</th>
         ${showPlayer ? `<th class="col-wide" title="${STRINGS.HIGHLIGHTS.COL_PLAYER_TITLE}">${STRINGS.HIGHLIGHTS.COL_PLAYER}</th>` : ''}
@@ -501,6 +504,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     box.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
   };
 
+  const tickBoxes = [];
   rows.forEach(({ part, partIdx, streak, streakIdx }) => {
     // The filter lives in isVisibleStreak so Select All applies exactly the
     // same rule. They disagreed once, and the result was five chained demos
@@ -565,7 +569,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     tr.innerHTML = `
       <td>${rowNum}</td>
       <td>
-        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : (handTitle ? `title="${escapeHtml(handTitle)}"` : '')} />
+        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" aria-label="${STRINGS.HIGHLIGHTS.rowCheckLabel(rowNum)}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : `title="${escapeHtml(handTitle || STRINGS.HIGHLIGHTS.ROW_CHECK_TITLE)}"`} />
       </td>
       <td>
         <div style="display:flex;align-items:center;gap:4px;${isRangeModified ? 'color:var(--warn-deep);' : ''}">
@@ -577,6 +581,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
+      ${tryCellHtml()}
       <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}<div class="same-highlight-slot">${repeatBadge}</div>${partChip}</td>
       <td class="streak-headshots">${headshotsCell(streak)}</td>
       ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
@@ -611,9 +616,14 @@ export function renderDetailView(demo, selectedDemoIdx) {
       <td class="details-cell col-details" title="${escapeHtml(timelineText)}">${escapeHtml(timelineText)}</td>
     `;
 
+    wireTryButtons(tr, part, streak); // Watch in Game and Test Capture (#2113)
+
     const cb = tr.querySelector('.streak-select-cb');
+    tickBoxes.push({ streak, cb });
+    cb.addEventListener('click', (e) => shiftTickStreaks(tickBoxes, streak, e, { same: currentSame, afterChange: syncSelectAllHeader }));
     cb.addEventListener('change', (e) => {
       streak.selected = e.target.checked;
+      syncSelectAllHeader();
       updatePreviewButtonStates();
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();

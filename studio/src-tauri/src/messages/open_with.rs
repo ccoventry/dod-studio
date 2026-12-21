@@ -33,6 +33,27 @@ pub fn open_with_changed(enabled: bool, exe: impl Display) -> String {
     )
 }
 
+/// A second copy handed files to this one (`open_files.rs`, #1989).
+pub fn files_handed_over(count: usize) -> String {
+    format!("Open from Explorer: {count} file(s) handed over by another copy")
+}
+
+/// The first pipe instance was refused: another copy serves the name, or the
+/// call failed.
+pub fn first_pipe_refused(code: u32) -> String {
+    format!(
+        "Open from Explorer: could not take the pipe (error {code}); files from other copies will not arrive"
+    )
+}
+
+pub fn pipe_create_failed(code: u32) -> String {
+    format!("Open from Explorer: could not make the next pipe instance (error {code}); retrying")
+}
+
+pub fn pipe_wait_failed(code: u32) -> String {
+    format!("Open from Explorer: waiting for another copy failed (error {code})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +77,16 @@ mod tests {
             OPEN_WITH_WINDOWS_ONLY,
             "Open With for .dem files is Windows-only"
         );
+    }
+
+    #[test]
+    fn open_from_explorer_text_names_the_count_and_the_error() {
+        assert_eq!(
+            files_handed_over(3),
+            "Open from Explorer: 3 file(s) handed over by another copy"
+        );
+        assert!(first_pipe_refused(5).contains("error 5"));
+        assert!(pipe_create_failed(6).contains("error 6"));
+        assert!(pipe_wait_failed(7).contains("error 7"));
     }
 }

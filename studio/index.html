@@ -107,6 +107,7 @@
               <div class="row-inputs">
                 <button id="add-files-btn" data-str="WORKSPACE.ADD_FILES_BUTTON">+ Add Demo Files</button>
                 <button id="add-folder-btn" data-str="WORKSPACE.ADD_FOLDER_BUTTON">+ Add Folder</button>
+                <button id="find-by-player-btn" data-str="FIND_BY_PLAYER.BUTTON" data-str-title="FIND_BY_PLAYER.BUTTON_TITLE">+ Find by Player</button>
                 <label class="scan-subfolders" data-str-title="WORKSPACE.INCLUDE_SUBFOLDERS_TITLE" title="Ticked: + Add Folder also reads the demos in the folder's subfolders, up to 6 levels down. Unticked: only the demos directly in the folder.">
                   <input type="checkbox" id="scan-include-subfolders" checked />
                   <span data-str="WORKSPACE.INCLUDE_SUBFOLDERS_LABEL">Include subfolders</span>
@@ -222,10 +223,13 @@
             </div>
             <!-- missing_demos.js: how many demos are missing, and Look again (#1964). -->
             <div id="missing-demos-line" class="missing-demos-line" hidden></div>
-            <!-- Populated by map_warnings.js when a scanned demo needs a map
-                 that is missing or is a different build than it was recorded
-                 on. Stays hidden when the library is complete. -->
-            <div id="map-warning-banner" hidden></div>
+            <!-- The needs-attention bar (#2065), filled by queue_attention.js;
+                 hidden while nothing needs attention. Review & fix opens the
+                 window at the end of this page. -->
+            <div id="queue-attention-bar" class="queue-attention-bar" hidden>
+              <span id="queue-attention-text" class="queue-attention-bar-text"></span>
+              <button id="queue-attention-review-btn" class="primary-btn queue-attention-review-btn" data-str="QUEUE_ATTENTION.BAR_BUTTON" data-str-title="QUEUE_ATTENTION.BAR_BUTTON_TITLE">Review &amp; fix</button>
+            </div>
             <!-- map_warnings.js: which queued demos play on an old map build
                  from Studio's map builds (#1547). -->
             <div id="map-builds-note" class="map-builds-note" hidden></div>
@@ -281,6 +285,11 @@
                 <p id="preview-progress-text" class="status-indicator"></p>
               </div>
               <div id="preview-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            </div>
+            <!-- Watch in Game and Test Capture's steps: watch_in_game.js (#2113). -->
+            <div id="watch-progress" class="preview-progress" role="status" hidden>
+              <p id="watch-progress-text" class="status-indicator"></p>
+              <div id="watch-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
             </div>
             <div id="detail-streaks-container">
               <p class="placeholder-text" style="color: var(--text-muted);" data-str="HIGHLIGHTS.EMPTY_SELECT_DEMO">Select a demo in the Master List to view its killstreak details.</p>
@@ -2340,6 +2349,79 @@
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="clear-previews-delete-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="CLEAR_PREVIEWS_MODAL.DELETE_SELECTED_BUTTON">Delete Selected</button>
           <button id="clear-previews-close-btn" data-str="CLEAR_PREVIEWS_MODAL.CLOSE_BUTTON">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Review & fix (#2065): every demo that needs something, grouped by
+         issue; filled by queue_attention.js. The maps part is map_warnings.js's:
+         populated when a scanned demo needs a map that is missing or is a
+         different build than it was recorded on, hidden when the library is
+         complete. -->
+    <div id="queue-attention-modal" class="modal" style="display: none;">
+      <div class="modal-content find-by-player queue-attention-window" style="max-width: 980px; padding: 20px;">
+        <h2 data-str="QUEUE_ATTENTION.TITLE">Needs attention</h2>
+        <p class="status-text" data-str="QUEUE_ATTENTION.INTRO"></p>
+        <div class="queue-attention-body">
+          <div id="map-warning-banner" hidden></div>
+          <div id="queue-attention-rows"></div>
+          <p id="queue-attention-clear" class="status-text" hidden data-str="QUEUE_ATTENTION.ALL_CLEAR"></p>
+        </div>
+        <div class="find-by-player-actions find-by-player-footer">
+          <button id="queue-attention-close-btn" data-str="QUEUE_ATTENTION.CLOSE">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Find by Player (#2061): every demo a player is in, under the
+         project's folders and any added; filled by find_by_player.js. -->
+    <div id="find-by-player-modal" class="modal" style="display: none;">
+      <div class="modal-content find-by-player" style="max-width: 980px; padding: 20px;">
+        <h2 data-str="FIND_BY_PLAYER.TITLE">Find by Player</h2>
+        <p class="status-text" data-str="FIND_BY_PLAYER.INTRO"></p>
+        <div class="find-by-player-grid">
+          <label for="find-by-player-query" data-str="FIND_BY_PLAYER.QUERY_LABEL">Player</label>
+          <input type="text" id="find-by-player-query" spellcheck="false" data-str-placeholder="FIND_BY_PLAYER.QUERY_PLACEHOLDER" />
+        </div>
+        <div class="find-by-player-kinds">
+          <label><input type="checkbox" class="find-by-player-kind" value="recorded" checked /> <span data-str="FIND_BY_PLAYER.KIND_RECORDED"></span></label>
+          <label><input type="checkbox" class="find-by-player-kind" value="inHltv" checked /> <span data-str="FIND_BY_PLAYER.KIND_IN_HLTV"></span></label>
+          <label><input type="checkbox" class="find-by-player-kind" value="inPov" /> <span data-str="FIND_BY_PLAYER.KIND_IN_POV"></span></label>
+        </div>
+        <div class="panel-header flex-between">
+          <h3 data-str="FIND_BY_PLAYER.FOLDERS_LABEL">Folders</h3>
+          <button id="find-by-player-add-folder-btn" data-str="FIND_BY_PLAYER.ADD_FOLDER_BUTTON">Add Folder…</button>
+        </div>
+        <ul id="find-by-player-folders" class="find-by-player-folders"></ul>
+        <label class="find-by-player-cloud"><input type="checkbox" id="find-by-player-cloud" /> <span data-str="FIND_BY_PLAYER.CLOUD_LABEL"></span></label>
+        <div class="find-by-player-actions">
+          <button id="find-by-player-search-btn" data-str="FIND_BY_PLAYER.SEARCH_BUTTON">Search</button>
+          <button id="find-by-player-cancel-btn" disabled data-str="FIND_BY_PLAYER.CANCEL_BUTTON">Cancel</button>
+          <span id="find-by-player-status" class="status-text"></span>
+        </div>
+        <div id="find-by-player-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+        <p id="find-by-player-match-legend" class="status-text find-by-player-match-legend" hidden data-str="FIND_BY_PLAYER.MATCH_LEGEND"></p>
+        <div class="table-wrapper find-by-player-table-wrap">
+          <table id="find-by-player-table">
+            <thead>
+              <tr>
+                <th></th>
+                <th data-str="FIND_BY_PLAYER.HEADER_TYPE">Type</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_MAP">Map</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_LENGTH">Length</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_AS">Their name</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_FILE">File</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_IN_PROJECT">In project</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_MATCH" data-str-title="FIND_BY_PLAYER.MATCH_TITLE">Same match</th>
+              </tr>
+            </thead>
+            <tbody id="find-by-player-body"></tbody>
+          </table>
+        </div>
+        <div class="find-by-player-actions find-by-player-footer">
+          <button id="find-by-player-select-new-btn" disabled data-str="FIND_BY_PLAYER.SELECT_NEW_BUTTON" data-str-title="FIND_BY_PLAYER.SELECT_NEW_TITLE">Select all not in project</button>
+          <button id="find-by-player-add-btn" disabled>Add to Project</button>
+          <button id="find-by-player-close-btn" data-str="FIND_BY_PLAYER.CLOSE_BUTTON">Close</button>
         </div>
       </div>
     </div>

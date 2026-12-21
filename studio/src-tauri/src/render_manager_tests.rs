@@ -132,6 +132,7 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
         video_file: None,
         alpha_folder: None,
         clip_name: None,
+        partial: None,
     };
     let queued: Vec<QueuedTake> = [100, 300]
         .into_iter()
@@ -1068,9 +1069,19 @@ fn settling_an_emptied_list_holds_the_list_while_it_resets_the_batch_state() {
         let path = path.clone();
         move || settle_batch_state_to(&manager, &path)
     });
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    // Wait for the settler to take the list (it then blocks on the config this
+    // test holds), rather than a fixed sleep a loaded PC can outlast (#2053).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while manager.jobs.try_lock().is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the settler never took the list"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     // A scan merging rows in waits for the list: it can't land between the
-    // empty check and the resets.
+    // empty check and the resets. The settler is stuck on the config we hold,
+    // so the list is still held now.
     assert!(
         manager.jobs.try_lock().is_err(),
         "the list was let go before the batch state was reset"

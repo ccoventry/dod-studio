@@ -1217,3 +1217,23 @@ test.describe('Add Scripts to VEGAS', () => {
     await expect(page.locator('#vegas-script-install-btn')).toBeEnabled();
   });
 });
+
+test.describe('partial OBS take (#2110)', () => {
+  test("a partial take's row says Partial beside its name, and a whole one says nothing", async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [
+      job({ id: '0', name: 'whole' }),
+      job({ id: '1', name: 'cut off', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000', partial: { why: 'salvaged' } }),
+    ]);
+    await expect(page.locator('tr[data-job-id="0"] .rj-name')).toHaveText('whole');
+    await expect(page.locator('tr[data-job-id="0"] .rj-partial')).toHaveCount(0);
+    const mark = page.locator('tr[data-job-id="1"] .rj-partial');
+    await expect(mark).toHaveText('Partial');
+    await expect(mark).toHaveAttribute('title', /OBS's stop failed at the clip's end.*never removes it by itself/);
+
+    // The same row read again once the take is whole loses its mark.
+    await emitSnapshot(page, [job({ id: '1', name: 'cut off', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000' })]);
+    await expect(page.locator('tr[data-job-id="1"] .rj-name')).toHaveText('cut off');
+    await expect(page.locator('tr[data-job-id="1"] .rj-partial')).toHaveCount(0);
+  });
+});
