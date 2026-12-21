@@ -324,7 +324,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    renderQueue: queue.renderQueue,
+    renderQueue: queue.renderQueue, replaceInGroup: demoGroups.replacePart,
   });
   const repairHandlers = {
     repair: (demo, update) => repairQueuedDemo(demo, { update }),

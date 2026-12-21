@@ -206,8 +206,14 @@ export function createQueueScan({
   }
 
   // `onScanId(id)` tells the caller which scan it is waiting for, so it can
-  // tell that scan's progress events from any other's.
-  async function runScan(pathsToScan, { pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null } = {}) {
+  // tell that scan's progress events from any other's. `beforeGrouping(demos)`
+  // is handed the demos the scan put in the queue, in the scan's turn before
+  // the match grouping runs: a demo that stands in for another (a repair's,
+  // #2081) takes its place in its demo group before demo groups asks about
+  // the sets the grouping finds. It must not wait for a scan.
+  async function runScan(pathsToScan, {
+    pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, beforeGrouping = null,
+  } = {}) {
     const failed = { ok: false, addedNothingCancelled: false, copies: [], pickedFiles };
     cancelling = false;
 
@@ -354,7 +360,10 @@ export function createQueueScan({
       // the scan just warmed: the scan's last step, on its bar (#951). It
       // takes a moment, more when the queue is grouped by match and some
       // queued demos aren't cached yet.
-      if (newlyScanned.length > 0) await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
+      if (newlyScanned.length > 0) {
+        beforeGrouping?.(newlyScanned.filter((d) => getDemos().includes(d)));
+        await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
+      }
       if (!cancelled) rememberLastRun(foldersKey, mine.foldersSeen);
       const seconds = durationTextMs(Date.now() - startedAt);
       const added = addedDemos.length - leftOut.length;

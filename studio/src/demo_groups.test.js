@@ -104,3 +104,22 @@ describe('answering the group question in the panel', () => {
     demos.push(demo(2));
   });
 });
+
+describe('a grouped part replaced by its repaired demo (#2081)', () => {
+  const repaired = { path: 'C:/demos/p2_repaired.dem', name: 'p2_repaired.dem', file_key: '2002-fixed' };
+  const regrouped = {
+    split_halves: [{ ...grouping.split_halves[0], paths: [demo(1).path, repaired.path] }],
+  };
+
+  it('keeps the group, and the question does not come back', () => {
+    let queue = [demo(1), demo(2)];
+    const groups = createDemoGroups({ getDemos: () => queue, markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    queue = [demo(1), repaired];
+    groups.replacePart(demo(2), repaired);
+    groups.offer(regrouped);
+    expect(groups.offers()).toEqual([]);
+    expect(groups.getState()).toEqual([{ keys: [demo(1).file_key, repaired.file_key], paths: [demo(1).path, repaired.path], decision: DECISION.GROUPED }]);
+  });
+});
