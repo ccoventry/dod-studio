@@ -176,8 +176,8 @@ impl RepairReport {
 
     /// Seconds of recording lost to all holes, 0 when there are none.
     pub fn seconds_lost(&self) -> f32 {
-        // Folds from +0.0, not `.sum()`: std's float sum starts from -0.0, so
-        // a report with no holes came out as -0.0 and logged "-0 s" (#2138).
+        // Folds from +0.0, not `.sum()`: std's float sum starts from -0.0,
+        // which an empty report would return and log as "-0 s" (#2138).
         self.holes.iter().fold(0.0, |total, h| total + h.lost_secs)
     }
 }

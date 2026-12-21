@@ -19,16 +19,28 @@ pub fn repair_started(path: &str) -> String {
     format!("[repair] started: {path}")
 }
 
+/// `ends_at_break`: the recording breaks and never resumes, so the repair
+/// ends there. That break is not one of the `holes`, so a repair with none
+/// says only that, not "0 gap(s) cut out" (#2138).
 pub fn repair_done(
     path: &str,
     written: &str,
     holes: usize,
     seconds_lost: f32,
+    ends_at_break: bool,
     took: &str,
 ) -> String {
-    format!(
-        "[repair] done in {took}: {path} -> {written}, {holes} gap(s) cut out, {seconds_lost:.0} s of recording lost"
-    )
+    let cut = if holes == 0 {
+        String::new()
+    } else {
+        format!(", {holes} gap(s) cut out, {seconds_lost:.0} s of recording lost")
+    };
+    let ends = match (ends_at_break, holes) {
+        (false, _) => "",
+        (true, 0) => ", the recording breaks and never resumes, so the repair ends there",
+        (true, _) => "; the recording breaks and never resumes, so the repair ends there",
+    };
+    format!("[repair] done in {took}: {path} -> {written}{cut}{ends}")
 }
 
 pub fn repair_not_damaged(path: &str, took: &str) -> String {
@@ -66,8 +78,20 @@ mod tests {
     #[test]
     fn a_repair_logs_its_gaps_and_how_long_it_took() {
         assert_eq!(
-            repair_done("a.dem", "a_repaired.dem", 2, 42.4, "3 s"),
+            repair_done("a.dem", "a_repaired.dem", 2, 42.4, false, "3 s"),
             "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost"
+        );
+    }
+
+    #[test]
+    fn a_repair_that_ends_at_a_break_says_so_in_the_log() {
+        assert_eq!(
+            repair_done("a.dem", "a_repaired.dem", 0, 0.0, true, "3 s"),
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, the recording breaks and never resumes, so the repair ends there"
+        );
+        assert_eq!(
+            repair_done("a.dem", "a_repaired.dem", 2, 42.4, true, "3 s"),
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost; the recording breaks and never resumes, so the repair ends there"
         );
     }
 }
