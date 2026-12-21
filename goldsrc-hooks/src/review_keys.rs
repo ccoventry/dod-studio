@@ -868,7 +868,8 @@ pub unsafe fn draw() {
     }
 }
 
-#[cfg(target_arch = "x86")]
+// The host builds it for its layout's tests; only the draw needs the engine.
+#[cfg(any(target_arch = "x86", test))]
 #[path = "review_keys_draw.rs"]
 mod draw;
 

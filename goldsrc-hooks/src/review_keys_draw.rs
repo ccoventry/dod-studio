@@ -1,11 +1,14 @@
 //! The review box's draw (`review_keys::draw`, #660): the panel's lines in
 //! their colours, on a dark box, through the engine's console-string calls.
-//! 32-bit only, as the engine's calls are.
+//! The draw is 32-bit only, as the engine's calls are; the layout before it
+//! also builds for the host's tests.
 
 use std::ffi::CString;
 
 use super::{Action, KEYS_LIST, KillState, LAST_LINE, Panel};
-use crate::review_header::{NOTE_LABEL, Tone};
+#[cfg(target_arch = "x86")]
+use crate::review_header::NOTE_LABEL;
+use crate::review_header::Tone;
 
 const WHITE: (f32, f32, f32) = (1.0, 1.0, 1.0);
 const GREY: (f32, f32, f32) = (0.75, 0.75, 0.75);
@@ -31,7 +34,9 @@ const NO: (f32, f32, f32) = (1.0, 0.15, 0.15);
 /// lines in step with it.
 const NEXT_MARK: &str = "> ";
 const NO_MARK: &str = "   ";
+#[cfg(target_arch = "x86")]
 const PADDING: i32 = 8;
+#[cfg(target_arch = "x86")]
 const GAP: i32 = 4;
 /// Between two keys on a key line.
 const KEY_GAP: &str = "    ";
@@ -62,25 +67,26 @@ fn colour(tone: Tone) -> (f32, f32, f32) {
 struct BoxLine {
     runs: Vec<Run>,
     under_note: bool,
-    /// A key line: its runs are each key then its word, with no gap
-    /// between keys yet; [`fit_keys`] puts the gaps in and breaks it into
-    /// rows when it is wider than the screen (#1601).
-    keys: bool,
+    /// A key line's keys, each with its word, and no runs yet;
+    /// [`fit_keys`] turns them into runs with the gaps put in, broken into
+    /// rows when the line is wider than the screen (#1601). Kept as pairs
+    /// so a key can never be shown with another key's word.
+    keys: Vec<(Run, Run)>,
 }
 
 fn plain(runs: Vec<Run>) -> BoxLine {
     BoxLine {
         runs,
         under_note: false,
-        keys: false,
+        keys: Vec::new(),
     }
 }
 
-fn key_line(runs: Vec<Run>) -> BoxLine {
+fn key_line(keys: Vec<(Run, Run)>) -> BoxLine {
     BoxLine {
-        runs,
+        runs: Vec::new(),
         under_note: false,
-        keys: true,
+        keys,
     }
 }
 
@@ -94,7 +100,7 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
                 .filter_map(|s| run(&s.text, colour(s.tone)))
                 .collect(),
             under_note: line.under_note,
-            keys: false,
+            keys: Vec::new(),
         });
     }
     if !panel.status.is_empty() {
@@ -123,8 +129,8 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
             } else {
                 (DIM, DIM)
             };
-            keys.extend(run(k.label, key));
-            keys.extend(run(&format!(" {}", k.word), word));
+            // A key and its word go in together or not at all.
+            keys.extend(run(k.label, key).zip(run(&format!(" {}", k.word), word)));
         }
         lines.push(key_line(keys));
         // E, X and the speed keys stay lit through the lockout (#1744)
@@ -143,8 +149,7 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
             } else {
                 word.to_string()
             };
-            last.extend(run(key, key_colour));
-            last.extend(run(&format!(" {word}"), word_colour));
+            last.extend(run(key, key_colour).zip(run(&format!(" {word}"), word_colour)));
         }
         lines.push(key_line(last));
     }
@@ -157,21 +162,17 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
 fn fit_keys(lines: Vec<BoxLine>, max: i32, measure: impl Fn(&CString) -> i32) -> Vec<BoxLine> {
     let mut out = Vec::with_capacity(lines.len() + 1);
     for line in lines {
-        if !line.keys {
+        if line.keys.is_empty() {
             out.push(line);
             continue;
         }
         let gap = CString::new(KEY_GAP).unwrap_or_default();
-        let mut pairs = Vec::new();
-        let mut runs = line.runs.into_iter();
-        while let Some(key) = runs.next() {
-            pairs.push((key, runs.next()));
-        }
-        let widths: Vec<i32> = pairs
+        let widths: Vec<i32> = line
+            .keys
             .iter()
-            .map(|(k, w)| measure(&k.text) + w.as_ref().map_or(0, |w| measure(&w.text)))
+            .map(|(k, w)| measure(&k.text) + measure(&w.text))
             .collect();
-        let mut pairs = pairs.into_iter();
+        let mut pairs = line.keys.into_iter();
         for count in super::key_rows(&widths, measure(&gap), max) {
             let mut row = Vec::new();
             for (i, (key, word)) in pairs.by_ref().take(count).enumerate() {
@@ -182,7 +183,7 @@ fn fit_keys(lines: Vec<BoxLine>, max: i32, measure: impl Fn(&CString) -> i32) ->
                     });
                 }
                 row.push(key);
-                row.extend(word);
+                row.push(word);
             }
             out.push(plain(row));
         }
@@ -193,6 +194,7 @@ fn fit_keys(lines: Vec<BoxLine>, max: i32, measure: impl Fn(&CString) -> i32) ->
 /// # Safety
 ///
 /// On the engine's thread, inside `HUD_Redraw`.
+#[cfg(target_arch = "x86")]
 pub(super) unsafe fn panel(panel: &Panel) {
     if panel.header.is_empty() {
         return;
@@ -268,3 +270,7 @@ pub(super) unsafe fn panel(panel: &Panel) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "review_keys_draw_tests.rs"]
+mod tests;
