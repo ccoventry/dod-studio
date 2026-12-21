@@ -164,7 +164,7 @@ function jobButton(label, title, demo, hint, { run, kind }) {
   btn.addEventListener('click', (e) => {
     e.stopPropagation(); // do not select the row
     // A second start is refused: the click does nothing while a job runs.
-    if (jobs.has(pathKey(demo.path))) return;
+    if (isRepairing(demo.path)) return;
     runRepairJob(demo, run, hint, kind).catch(() => {
       // runRepairJob has logged the failure (queueFailed) and reset the bars.
     });
@@ -233,7 +233,7 @@ export async function startRepair(demo, run) {
   // Repair all (#2065) gets a JOB outcome: BUSY when a job already runs for
   // the path (it starts nothing), FAILED for a handler answering false or
   // throwing (runRepairJob has logged the throw).
-  if (jobs.has(pathKey(demo.path))) return JOB.BUSY;
+  if (isRepairing(demo.path)) return JOB.BUSY;
   try {
     return jobOutcome(await runRepairJob(demo, run));
   } catch {

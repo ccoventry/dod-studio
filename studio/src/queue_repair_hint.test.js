@@ -13,7 +13,9 @@ function fakeElement() {
 }
 globalThis.document = { createElement: () => fakeElement() };
 
-const { damagedRepairHint } = await import('./queue_repair_hint.js');
+const { damagedRepairHint, startRepair, runRepairJob, repairJobFor, isRepairing } = await import('./queue_repair_hint.js');
+const { JOB } = await import('./queue_multimap.js');
+const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
 
 const R = STRINGS.REPAIR;
@@ -41,5 +43,43 @@ describe('damagedRepairHint', () => {
     const { el, offers } = hint('C:/demos/gap.dem', false);
     expect(el.children[0].title).toBe(R.queueButtonTitle('6:50'));
     expect(offers).toEqual(['offered']);
+  });
+});
+
+describe('startRepair, Repair all over the row job runner (#2065 on #1983)', () => {
+  it("gives each handler answer's JOB outcome", async () => {
+    expect(await startRepair({ path: 'C:/d/a.dem' }, async () => true)).toBe(JOB.DONE);
+    expect(await startRepair({ path: 'C:/d/a.dem' }, async () => false)).toBe(JOB.FAILED);
+    expect(await startRepair({ path: 'C:/d/a.dem' }, async () => 'cancelled')).toBe(JOB.CANCELLED);
+  });
+
+  it('calls a throw FAILED, logs it once and leaves no job running', async () => {
+    logFrontendEvent.mockClear();
+    expect(await startRepair({ path: 'C:/d/t.dem' }, async () => { throw new Error('x'); })).toBe(JOB.FAILED);
+    expect(logFrontendEvent).toHaveBeenCalledTimes(1);
+    expect(isRepairing('C:/d/t.dem')).toBe(false);
+  });
+
+  it("is BUSY and starts nothing while a row's job runs for the path", async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const rowJob = runRepairJob({ path: 'C:/d/b.dem' }, async () => { await gate; return true; });
+    const second = vi.fn();
+    expect(await startRepair({ path: 'C:/d/b.dem' }, second)).toBe(JOB.BUSY);
+    expect(second).not.toHaveBeenCalled();
+    open();
+    await rowJob;
+  });
+
+  it('is the job Repair first finds and waits on: kind repair, resolving to the copy', async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const all = startRepair({ path: 'C:/d/c.dem' }, async () => { await gate; return 'C:/d/c_repaired.dem'; });
+    const job = repairJobFor('C:/d/c.dem');
+    expect(job.kind).toBe('repair');
+    open();
+    expect(await job.promise).toBe('C:/d/c_repaired.dem');
+    expect(await all).toBe(JOB.DONE);
+    expect(repairJobFor('C:/d/c.dem')).toBe(null);
   });
 });
