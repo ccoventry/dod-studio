@@ -47,6 +47,14 @@ const WEAPON_KEYS: &[(Weapon, &str)] = &[
     (Weapon::EnfieldBayonet, "weapon.enfieldbayonet"),
 ];
 
+/// The word a highlight's timeline shows for a kill with no weapon name,
+/// here so both the Highlights page (`native::messages::highlights::
+/// WEAPON_UNKNOWN`, which points at this) and the in-game Highlights tab
+/// (`goldsrc-hooks`' `Streak::new`, which can't reach `native`) use it
+/// (#2203). The same word as Studio's `STRINGS.ANALYZER.WEAPON_UNKNOWN`: all
+/// three are tested on `test-fixtures/streak_visuals.json`.
+pub const WEAPON_UNKNOWN: &str = "Unknown";
+
 /// Resolves a weapon's real display name from the loc files (e.g.
 /// `ScopedK98` -> "Scoped K98"). The single source of truth for weapon
 /// text — `native::patch::scanner`'s kill-streak timeline and the frontend's

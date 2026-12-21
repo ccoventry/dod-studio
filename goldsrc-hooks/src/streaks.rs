@@ -64,7 +64,8 @@ impl Streak {
         }
         let mut weapons: Vec<&str> = Vec::new();
         for (_, weapon) in kills {
-            if !weapons.contains(&weapon.as_str()) {
+            let weapon = weapon_text(weapon);
+            if !weapons.contains(&weapon) {
                 weapons.push(weapon);
             }
         }
@@ -74,8 +75,12 @@ impl Streak {
             .iter()
             .enumerate()
             .map(|(i, (time, weapon))| match i {
-                0 => weapon.clone(),
-                _ => format!("(+{}) {weapon}", gap_text(*time - in_order[i - 1].0)),
+                0 => weapon_text(weapon).to_string(),
+                _ => format!(
+                    "(+{}) {}",
+                    gap_text(*time - in_order[i - 1].0),
+                    weapon_text(weapon)
+                ),
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -159,6 +164,17 @@ pub fn with_damage(text: String, found: &Found) -> String {
     match &found.damage {
         Some(damage) => format!("{damage} {text}"),
         None => text,
+    }
+}
+
+/// A kill's weapon as the tab shows it, as the Highlights page writes it
+/// (`CaptureStreak::update_visuals`): a `Weapon::` prefix dropped, the name
+/// trimmed, and "Unknown" for a kill with none, never a blank between two
+/// commas (#2203).
+fn weapon_text(weapon: &str) -> &str {
+    match weapon.strip_prefix("Weapon::").unwrap_or(weapon).trim() {
+        "" => analysis::WEAPON_UNKNOWN,
+        name => name,
     }
 }
 
@@ -722,6 +738,54 @@ mod tests {
                 .seek_secs(),
             0.0
         );
+    }
+
+    /// The in-game tab's Details and Dur. columns match the Highlights page's
+    /// on the table Studio and `CaptureStreak::update_visuals` are tested on
+    /// (#2203). Each case's kills are chosen by its indexes as
+    /// `update_visuals` chooses them. The tab lists a streak's kills by time
+    /// and the page keeps them as given, so a case with kills out of time
+    /// order is not the tab's to match.
+    #[test]
+    fn details_match_the_highlights_pages_table() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../test-fixtures/streak_visuals.json")).unwrap();
+        let mut checked = Vec::new();
+        for case in table.as_array().unwrap() {
+            let name = case["case"].as_str().unwrap();
+            let all: Vec<(i32, f32, String)> =
+                serde_json::from_value(case["kills"].clone()).unwrap();
+            let index = |key: &str| case[key].as_u64().unwrap() as usize;
+            let end = index("end_index").min(all.len() - 1);
+            let start = index("start_index").min(end);
+            let chosen: Vec<(f32, String)> = all[start..=end]
+                .iter()
+                .map(|(_, time, weapon)| (*time, weapon.clone()))
+                .collect();
+            if chosen.windows(2).any(|w| w[1].0 < w[0].0) {
+                continue;
+            }
+            let streak = Streak::new("milo", &chosen).unwrap();
+            assert_eq!(streak.kills, index("kill_count"), "{name}");
+            assert_eq!(
+                streak.details,
+                case["timeline_string"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(
+                streak.duration_text(),
+                case["duration_string"].as_str().unwrap(),
+                "{name}"
+            );
+            checked.push(name);
+        }
+        assert!(
+            checked.iter().any(|name| name.contains("no weapon name")),
+            "{checked:?}"
+        );
+        // The weapons column names a kill with no weapon the same way.
+        let streak = Streak::new("milo", &kills(&[(1.0, ""), (2.0, "K98"), (3.0, " ")])).unwrap();
+        assert_eq!(streak.weapons, "Unknown, K98");
     }
 
     #[test]
