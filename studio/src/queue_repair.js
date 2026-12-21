@@ -157,6 +157,15 @@ export function createQueueRepair({
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_REPAIR_SPLIT_ADDING}`),
+        // The original stood for its first map only (queue_split.js), so the
+        // piece written for map 0 is the same part: it takes the original's
+        // place in its group, as a repair's demo does (#2081); later maps'
+        // pieces are rows of their own.
+        beforeGrouping: (added) => {
+          const first = written.find((w) => w.index === 0);
+          const piece = first && added.find((d) => samePath(d.path, first.path));
+          if (piece) replaceInGroup(demo, piece);
+        },
       });
       carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
     } finally {
