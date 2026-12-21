@@ -25,12 +25,18 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub mod migrations;
+#[cfg(test)]
+mod shape_tests;
 
 /// Bump whenever `AnalyzerState`/`Player`/related computed fields change, so
 /// caches written by an older schema are treated as a miss instead of
 /// silently deserializing with new fields missing/defaulted. When the new
 /// fields can be worked out from an old entry, add a step to
 /// [`migrations::MIGRATIONS`] too, and old entries are upgraded instead.
+/// `cache/shape_tests.rs` fails on a change to the cached field paths until
+/// this is bumped and `cache/cached_shape.txt` is written again (#2160). A
+/// change to what a cached field holds (#1091, #1541, #1555, #1591) needs
+/// the bump too, and no test catches it.
 pub const SCHEMA_VERSION: u32 = 21;
 
 /// The demo file an analysis came from.
