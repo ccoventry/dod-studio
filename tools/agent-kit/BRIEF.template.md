@@ -26,8 +26,8 @@ Anything that truly needs the user goes in your results file; a question for the
 your prompt: don't re-open them.
 A problem you notice that your item did not cause (in a test run too) follows docs/pr_rules.md, "Where an
 unrelated finding goes": search the issues, and when an open issue covers it, put that number on its
-line in your results file (the main session comments there; a find already on the noticed list #2273 needs
-only its number, no comment). Open an issue of its own only when it meets
+line in your results file (the main session comments there; a find already on the noticed list #2273 is marked `already listed`,
+with no comment and no new line). Open an issue of its own only when it meets
 the bar in that bullet's step 3. Write
 anything smaller, and any other agent-kit problem, in your results file under "Noticed in passing", one line
 each, for the main session to add to the noticed list #2273.

@@ -16,7 +16,8 @@ resolved is inside. For the whole PR, the range is its diff and the code it reac
 of what changed, and its tests and docs. A problem the PR causes is a finding wherever it shows. Don't go
 looking elsewhere. A problem the PR did not cause, outside the lines it changes, that you come across (in
 the range or elsewhere) is a finding only when it meets the bar in docs/pr_rules.md, "Where an unrelated finding goes", step 3 (it would get an issue of its
-own); anything smaller goes under "Noticed in passing" (below), not in the findings.
+own); anything smaller goes under "Noticed in passing" (below), not in the findings. A problem already in
+the lines the PR changes is a finding of the PR too.
 
 ## What to report
 
