@@ -33,6 +33,8 @@ const NEXT_MARK: &str = "> ";
 const NO_MARK: &str = "   ";
 const PADDING: i32 = 8;
 const GAP: i32 = 4;
+/// Between two keys on a key line.
+const KEY_GAP: &str = "    ";
 
 /// One run of text in one colour.
 struct Run {
@@ -60,12 +62,25 @@ fn colour(tone: Tone) -> (f32, f32, f32) {
 struct BoxLine {
     runs: Vec<Run>,
     under_note: bool,
+    /// A key line: its runs are each key then its word, with no gap
+    /// between keys yet; [`fit_keys`] puts the gaps in and breaks it into
+    /// rows when it is wider than the screen (#1601).
+    keys: bool,
 }
 
 fn plain(runs: Vec<Run>) -> BoxLine {
     BoxLine {
         runs,
         under_note: false,
+        keys: false,
+    }
+}
+
+fn key_line(runs: Vec<Run>) -> BoxLine {
+    BoxLine {
+        runs,
+        under_note: false,
+        keys: true,
     }
 }
 
@@ -79,6 +94,7 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
                 .filter_map(|s| run(&s.text, colour(s.tone)))
                 .collect(),
             under_note: line.under_note,
+            keys: false,
         });
     }
     if !panel.status.is_empty() {
@@ -101,24 +117,22 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
     if panel.keys {
         let mut keys = Vec::new();
         // Each key in the key colour, then its button's word.
-        for (i, k) in KEYS_LIST.iter().enumerate() {
-            let gap = if i == 0 { "" } else { "    " };
+        for k in KEYS_LIST.iter() {
             let (key, word) = if panel.key_live(k.action) {
                 (KEY, WHITE)
             } else {
                 (DIM, DIM)
             };
-            keys.extend(run(&format!("{gap}{}", k.label), key));
+            keys.extend(run(k.label, key));
             keys.extend(run(&format!(" {}", k.word), word));
         }
-        lines.push(plain(keys));
+        lines.push(key_line(keys));
         // E, X and the speed keys stay lit through the lockout (#1744)
         // but are greyed with the rest while a highlight loads, the
         // speed keys at the end too; the demo keys wait out the lockout
         // as Back and Next do; ESC always works.
         let mut last = Vec::new();
-        for (i, (key, word, action)) in LAST_LINE.iter().enumerate() {
-            let gap = if i == 0 { "" } else { "    " };
+        for (key, word, action) in LAST_LINE.iter() {
             let (key_colour, word_colour) = if action.is_none_or(|a| panel.key_live(a)) {
                 (KEY, WHITE)
             } else {
@@ -129,12 +143,51 @@ fn lines(panel: &Panel) -> Vec<BoxLine> {
             } else {
                 word.to_string()
             };
-            last.extend(run(&format!("{gap}{key}"), key_colour));
+            last.extend(run(key, key_colour));
             last.extend(run(&format!(" {word}"), word_colour));
         }
-        lines.push(plain(last));
+        lines.push(key_line(last));
     }
     lines
+}
+
+/// The lines with each key line's gaps put in, a key line wider than `max`
+/// broken into rows between keys (`review_keys::key_rows`). `measure` gives
+/// a text's width on screen.
+fn fit_keys(lines: Vec<BoxLine>, max: i32, measure: impl Fn(&CString) -> i32) -> Vec<BoxLine> {
+    let mut out = Vec::with_capacity(lines.len() + 1);
+    for line in lines {
+        if !line.keys {
+            out.push(line);
+            continue;
+        }
+        let gap = CString::new(KEY_GAP).unwrap_or_default();
+        let mut pairs = Vec::new();
+        let mut runs = line.runs.into_iter();
+        while let Some(key) = runs.next() {
+            pairs.push((key, runs.next()));
+        }
+        let widths: Vec<i32> = pairs
+            .iter()
+            .map(|(k, w)| measure(&k.text) + w.as_ref().map_or(0, |w| measure(&w.text)))
+            .collect();
+        let mut pairs = pairs.into_iter();
+        for count in super::key_rows(&widths, measure(&gap), max) {
+            let mut row = Vec::new();
+            for (i, (key, word)) in pairs.by_ref().take(count).enumerate() {
+                if i > 0 {
+                    row.push(Run {
+                        text: gap.clone(),
+                        colour: key.colour,
+                    });
+                }
+                row.push(key);
+                row.extend(word);
+            }
+            out.push(plain(row));
+        }
+    }
+    out
 }
 
 /// # Safety
@@ -161,7 +214,14 @@ pub(super) unsafe fn panel(panel: &Panel) {
         if info.width <= 0 || info.height <= 0 {
             return;
         }
-        let lines = lines(panel);
+        let x = info.width / 40;
+        // The box keeps the same margin on the right as on the left.
+        let max = info.width - 2 * (x + PADDING);
+        let lines = fit_keys(lines(panel), max, |text| {
+            let (mut w, mut h) = (0, 0);
+            (e.pfn_draw_console_string_len)(text.as_ptr(), &mut w, &mut h);
+            w
+        });
         // A wrapped note's later lines start where its first line's text
         // does, after the label.
         let note_indent = CString::new(NOTE_LABEL).map_or(0, |label| {
@@ -186,7 +246,6 @@ pub(super) unsafe fn panel(panel: &Panel) {
         // Left, a fifth of the way down: clear of the HLTV bars at the
         // top, the chat at the bottom left and the kill feed at the
         // top right.
-        let x = info.width / 40;
         let y = info.height / 5;
         crate::deathmsg::fill_box(
             [

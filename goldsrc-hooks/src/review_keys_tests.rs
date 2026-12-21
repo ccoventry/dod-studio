@@ -561,6 +561,19 @@ fn the_key_line_lists_the_demo_keys() {
 }
 
 #[test]
+fn a_key_line_too_wide_for_the_screen_goes_on_two_rows() {
+    // Three keys, 10 apart: 100 + 10 + 50 + 10 + 50 = 220 fits in 220.
+    assert_eq!(key_rows(&[100, 50, 50], 10, 220), vec![3]);
+    // At 200 the last key moves to a row of its own.
+    assert_eq!(key_rows(&[100, 50, 50], 10, 200), vec![2, 1]);
+    // A key wider than the screen still gets a row; none, no rows.
+    assert_eq!(key_rows(&[300, 50], 10, 200), vec![1, 1]);
+    assert_eq!(key_rows(&[], 10, 200), Vec::<usize>::new());
+    // The gap only counts between keys, not before a row's first.
+    assert_eq!(key_rows(&[100, 100, 100], 10, 210), vec![2, 1]);
+}
+
+#[test]
 fn a_key_mode_survives_its_atomic() {
     for mode in [
         KeyMode::Off,

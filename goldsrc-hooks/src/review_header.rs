@@ -457,10 +457,7 @@ mod tests {
     fn the_duration_follows_the_kill_range() {
         let mut h = highlight(&[100.0, 103.25, 110.0, 160.0]);
         assert_eq!(range_seconds(&h), Some(60.0));
-        assert_eq!(
-            kill_range_line(&h).text(),
-            "Kills 1-4 | Duration 1 min 0 s"
-        );
+        assert_eq!(kill_range_line(&h).text(), "Kills 1-4 | Duration 1 min 0 s");
         (h.from, h.to) = (2, 3);
         assert_eq!(
             kill_range_line(&h).text(),
@@ -490,11 +487,7 @@ mod tests {
         let mut h = highlight(&[10.0, 13.0]);
         h.kill_seconds = vec![500.2, 502.8];
         assert_eq!(range_seconds(&h), Some(502.8 - 500.2));
-        assert!(
-            kill_range_line(&h)
-                .text()
-                .ends_with("Duration 2.6 s")
-        );
+        assert!(kill_range_line(&h).text().ends_with("Duration 2.6 s"));
         // Not one per kill (an older Studio's, or a bad queue): the clock.
         h.kill_seconds = vec![500.2];
         assert_eq!(range_seconds(&h), Some(3.0));

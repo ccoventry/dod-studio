@@ -826,6 +826,28 @@ pub(crate) const LAST_LINE: [(&str, &str, Option<Action>); 5] = [
     ("ESC", "Review tab", None),
 ];
 
+/// How many of a key line's keys go on each row when the line is wider than
+/// `max` (#1601): `widths` are each key and its word, `gap` the space
+/// between two. A key is never split from its word, and one wider than
+/// `max` still gets a row. At 640x480 the last line ran off the screen.
+pub(crate) fn key_rows(widths: &[i32], gap: i32, max: i32) -> Vec<usize> {
+    let mut rows = Vec::new();
+    let (mut count, mut width) = (0, 0);
+    for &w in widths {
+        let wider = width + gap + w;
+        if count > 0 && wider > max {
+            rows.push(count);
+            (count, width) = (1, w);
+        } else {
+            (count, width) = (count + 1, if count == 0 { w } else { wider });
+        }
+    }
+    if count > 0 {
+        rows.push(count);
+    }
+    rows
+}
+
 /// X-ray's word on the box: whether it is on.
 pub(crate) fn xray_word(on: bool) -> String {
     format!("{} {}", XRAY_KEY.word, if on { "on" } else { "off" })

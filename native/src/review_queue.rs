@@ -330,7 +330,10 @@ mod tests {
         // game's subtraction is not the one Dur. makes.
         let table = include_str!("../../test-fixtures/review_durations.tsv");
         let mut rows = 0;
-        for row in table.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {
+        for row in table
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        {
             let cols: Vec<&str> = row.split('\t').collect();
             let times: Vec<f64> = cols[..2].iter().map(|t| t.parse().unwrap()).collect();
             let mut h = highlight();
