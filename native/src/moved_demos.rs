@@ -135,15 +135,18 @@ pub fn follow_cache_entries(demos: &[RelocatedDemo]) -> usize {
 }
 
 fn follow_cache_entries_in(root: &Path, demos: &[RelocatedDemo]) -> usize {
-    demos
-        .iter()
-        .filter(|d| {
-            let to = Path::new(&d.to);
-            !d.file_key.is_empty()
-                && demo_key_text(to).as_deref() == Some(d.file_key.as_str())
-                && analysis::cache::follow_moved_demo(root, Path::new(&d.from), to)
-        })
-        .count()
+    // A loop, not a filter: following writes and removes cache files.
+    let mut followed = 0;
+    for d in demos {
+        let to = Path::new(&d.to);
+        if !d.file_key.is_empty()
+            && demo_key_text(to).as_deref() == Some(d.file_key.as_str())
+            && analysis::cache::follow_moved_demo(root, Path::new(&d.from), to)
+        {
+            followed += 1;
+        }
+    }
+    followed
 }
 
 /// The most folder entries one search for moved demos reads.
