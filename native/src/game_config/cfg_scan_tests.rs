@@ -145,6 +145,42 @@ fn a_comment_is_not_a_setting_and_a_semicolon_separates_commands() {
     assert_eq!(scan.effective("r_decals").unwrap().value, "128");
 }
 
+/// The game splits at `;` before it looks for comments (#1960, checked in
+/// both builds): text after a semicolon in a comment runs.
+#[test]
+fn a_semicolon_after_a_comment_still_starts_a_command_as_in_the_game() {
+    assert_eq!(commands_in("// old value; fps_max 60"), ["fps_max 60"]);
+    assert_eq!(
+        commands_in("fps_max 100 // high; r_decals 64"),
+        ["fps_max 100", "r_decals 64"]
+    );
+}
+
+#[test]
+fn a_double_slash_inside_a_value_is_part_of_it_as_in_the_game() {
+    assert_eq!(commands_in("name a//b"), ["name a//b"]);
+}
+
+#[test]
+fn a_line_that_is_only_a_comment_is_no_command() {
+    assert!(commands_in("// note").is_empty());
+    assert!(commands_in("  // note // more").is_empty());
+}
+
+#[test]
+fn the_scan_reads_a_config_line_the_way_the_game_splits_it() {
+    let dir = scratch("comment_order");
+    std::fs::write(
+        dir.join("config.cfg"),
+        "// old value; mirv_fov 60\nsv_contact a//b // mine\n",
+    )
+    .unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "60");
+    assert_eq!(scan.effective("sv_contact").unwrap().value, "a//b");
+}
+
 #[test]
 fn a_subcommand_is_not_an_assignment() {
     // `mirv_fov handleZoom enabled 1` appears in real movie configs.

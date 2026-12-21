@@ -41,7 +41,7 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// something pathological, not a working limit.
 const MAX_SETTINGS: usize = 4096;
 
-use super::console_line::{assignment, console_words, name_and_value};
+use super::console_line::{assignment, console_words, name_and_value, without_comment};
 
 /// Commands whose arguments are stored, not run.
 const NOT_EXECUTED: &[&str] = &["bind", "unbind", "alias", "bindtoggle", "+bind"];
@@ -1257,21 +1257,23 @@ fn read_config(
     }
 }
 
-/// Split one config line into the commands the engine would run: comments
-/// stripped, `;` separating commands, and semicolons inside quotes left alone.
+/// Split one config line into the commands the engine would run, in the
+/// engine's order (#1960): `Cbuf_Execute` splits at `;` outside quotes with no
+/// look at comments, and `COM_Parse` then ends a command at a `//` only where
+/// a word would start ([`without_comment`]). So `// old; fps_max 60` runs
+/// `fps_max 60`, `name a//b` sets `a//b`, and a command that is only a comment
+/// is no command. Each command comes back trimmed, its comment cut off.
 pub(crate) fn commands_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
 
-    while let Some(c) = chars.next() {
+    for c in line.chars() {
         match c {
             '"' => {
                 in_quotes = !in_quotes;
                 current.push(c);
             }
-            '/' if !in_quotes && chars.peek() == Some(&'/') => break,
             ';' if !in_quotes => {
                 out.push(std::mem::take(&mut current));
             }
@@ -1280,8 +1282,8 @@ pub(crate) fn commands_in(line: &str) -> Vec<String> {
     }
     out.push(current);
 
-    out.into_iter()
-        .map(|s| s.trim().to_string())
+    out.iter()
+        .map(|s| without_comment(s).trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
 }
