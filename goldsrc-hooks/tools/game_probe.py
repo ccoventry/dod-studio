@@ -95,8 +95,8 @@ the DS_TEST_OUT environment variable, else the system temp
 folder's dodstudio-tests. The game gets <that folder>\dod-studio as the hook's
 data folder (DOD_STUDIO_DATA_DIR: its log, players table, analyzer cache,
 window layout and Studio's settings it reads), so a probe never reads or
-writes the user's own; `--owner-data`, or DOD_STUDIO_DATA_DIR already set,
-keeps that (#2038). Exit code 0 when every expect passed and the
+writes the user's own; `--owner-data`, or DOD_STUDIO_DATA_DIR already set
+to a full path, keeps that (#2038). Exit code 0 when every expect passed and the
 game neither crashed nor exited early; 1 otherwise; 2 when it refused to run.
 Needs Pillow for screenshots.
 """
@@ -257,15 +257,23 @@ def hook_log_path(env=os.environ):
     return folder / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
 
 
-def game_env(out, owner_data, env=os.environ):
+def game_env(out, *, owner_data, env=os.environ):
     """The environment the game is launched with: `env`, plus SteamAppId (without it
     the game fails Steam's authentication at start-up, as Studio's launch knows) and,
-    unless `owner_data` is set or `env` already names one, `DOD_STUDIO_DATA_DIR` as
-    `<out>\\dod-studio`, so the hook's files go to the run's folder rather than the
+    unless `owner_data` is set or `env` already names a full path, `DOD_STUDIO_DATA_DIR`
+    as `<out>\\dod-studio`, so the hook's files go to the run's folder rather than the
     user's (#2038). `out` is the run's absolute output folder."""
     game = {**env, "SteamAppId": "30"}
-    if not owner_data and not env.get("DOD_STUDIO_DATA_DIR"):
-        game["DOD_STUDIO_DATA_DIR"] = str(Path(out) / "dod-studio")
+    if owner_data:
+        return game
+    inherited = env.get("DOD_STUDIO_DATA_DIR")
+    if inherited and PureWindowsPath(inherited).is_absolute():
+        return game
+    game["DOD_STUDIO_DATA_DIR"] = str(Path(out) / "dod-studio")
+    if inherited:
+        # The hook refuses a relative value and falls back to %APPDATA%, the user's folder.
+        print(f"DOD_STUDIO_DATA_DIR={inherited} is not a full path, so the hook would use the user's "
+              f"own folder: using {game['DOD_STUDIO_DATA_DIR']} instead")
     return game
 
 
@@ -805,7 +813,7 @@ def run(args):
     out.mkdir(parents=True, exist_ok=True)
 
     console = Tail(install / "qconsole.log")
-    env = game_env(out, args.owner_data)
+    env = game_env(out, owner_data=args.owner_data)
     hooklog = Tail(hook_log_path(env))
     # The same line Studio builds (native::patch::types::build_hlae_process).
     mode = "-full" if args.fullscreen else "-windowed"

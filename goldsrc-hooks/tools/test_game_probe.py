@@ -3,8 +3,12 @@
 usage: python -m unittest test_game_probe   (from this folder; any OS: CI runs
 it on Linux, as game_probe keeps its Win32 setup behind a check, #1780)
 """
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import game_probe
@@ -123,29 +127,67 @@ class GameEnvTests(unittest.TestCase):
     OUT = "G:/tests/game-probe/run1"
 
     def test_the_game_gets_a_data_folder_under_the_probes_output_by_default(self):
-        env = game_probe.game_env(self.OUT, False, {"APPDATA": "C:/Roaming"})
+        env = game_probe.game_env(self.OUT, owner_data=False, env={"APPDATA": "C:/Roaming"})
         self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(game_probe.Path(self.OUT) / "dod-studio"))
 
     def test_owner_data_leaves_the_data_folder_unset(self):
-        env = game_probe.game_env(self.OUT, True, {"APPDATA": "C:/Roaming"})
+        env = game_probe.game_env(self.OUT, owner_data=True, env={"APPDATA": "C:/Roaming"})
         self.assertNotIn("DOD_STUDIO_DATA_DIR", env)
 
     def test_a_data_folder_the_environment_already_names_is_kept(self):
-        env = game_probe.game_env(self.OUT, False, {"DOD_STUDIO_DATA_DIR": "G:/tests/live/dod-studio"})
+        env = game_probe.game_env(self.OUT, owner_data=False, env={"DOD_STUDIO_DATA_DIR": "G:/tests/live/dod-studio"})
         self.assertEqual(env["DOD_STUDIO_DATA_DIR"], "G:/tests/live/dod-studio")
 
     def test_the_game_always_gets_steams_app_id(self):
         for owner_data in (False, True):
-            self.assertEqual(game_probe.game_env(self.OUT, owner_data, {})["SteamAppId"], "30")
+            self.assertEqual(game_probe.game_env(self.OUT, owner_data=owner_data, env={})["SteamAppId"], "30")
 
     def test_the_hook_log_is_read_from_the_probes_data_folder(self):
-        env = game_probe.game_env(self.OUT, False, {})
+        env = game_probe.game_env(self.OUT, owner_data=False, env={})
         self.assertEqual(game_probe.hook_log_path(env).parent,
                          game_probe.Path(self.OUT) / "dod-studio" / "logs")
 
     def test_a_log_dir_still_moves_the_log_out_of_the_probes_data_folder(self):
-        env = game_probe.game_env(self.OUT, False, {"DOD_STUDIO_LOG_DIR": "/tests/logs"})
+        env = game_probe.game_env(self.OUT, owner_data=False, env={"DOD_STUDIO_LOG_DIR": "/tests/logs"})
         self.assertEqual(game_probe.hook_log_path(env).parent, game_probe.Path("/tests/logs"))
+
+
+    def test_a_relative_data_folder_in_the_environment_is_replaced_by_the_runs(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            env = game_probe.game_env(self.OUT, owner_data=False, env={"DOD_STUDIO_DATA_DIR": "rel\\dod-studio"})
+        self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(game_probe.Path(self.OUT) / "dod-studio"))
+        self.assertIn("not a full path", out.getvalue())
+
+
+class RunLaunchTests(unittest.TestCase):
+    """#2038: run() launches the game with game_env's folder and reads the hook log from it."""
+
+    def test_the_game_is_launched_with_the_runs_data_folder_and_its_hook_log_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = game_probe.Path(tmp)
+            args = SimpleNamespace(out=str(root / "run1"), owner_data=False, fullscreen=False, game="dod",
+                                   width=1280, height=720, addons=False, demoedit=False, launch_args="",
+                                   demo=None, at_launch=False, install="pre", account_label="test")
+            paths = (root, root / "hl.exe", root / "hlae" / "HLAE.exe", root / "afx.dll", root / "hooks.dll")
+            clean = {k: v for k, v in game_probe.os.environ.items()
+                     if k not in ("DOD_STUDIO_DATA_DIR", "DOD_STUDIO_LOG_DIR")}
+            # The hook's full-path test, on this OS's paths, so a temp folder counts as one.
+            with mock.patch.dict(game_probe.os.environ, clean, clear=True), \
+                    mock.patch.object(game_probe, "PureWindowsPath", game_probe.Path), \
+                    mock.patch.object(game_probe, "preflight", return_value=paths), \
+                    mock.patch.object(game_probe, "check_account"), \
+                    mock.patch.object(game_probe, "pids_named", return_value=set()), \
+                    mock.patch.object(game_probe, "find_new_hl", return_value=None), \
+                    mock.patch.object(game_probe.time, "sleep"), \
+                    mock.patch.object(game_probe.subprocess, "Popen") as popen, \
+                    mock.patch.object(game_probe, "Tail", wraps=game_probe.Tail) as tail:
+                game_probe.run(args)
+            data = root / "run1" / "dod-studio"
+            env = popen.call_args.kwargs["env"]
+            self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(data))
+            self.assertEqual(env["SteamAppId"], "30")
+            self.assertIn(data / "logs", [call.args[0].parent for call in tail.call_args_list])
 
 
 class PreflightTests(unittest.TestCase):
