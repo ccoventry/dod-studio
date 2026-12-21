@@ -453,8 +453,10 @@ fn prune_old_activity_logs(dir: &std::path::Path) {
 }
 
 /// The local date (`yyyymmdd`) of the activity log file a line written now
-/// goes to, for state that must restart with each day's file (#1886).
-pub fn activity_log_day() -> String {
+/// goes to. Private: state that must restart with each day's file (#1886)
+/// takes the day from [`log_markdown_on_day`], since a day read here and a
+/// line logged after it can fall either side of midnight (#2000).
+fn activity_log_day() -> String {
     log_day(chrono::Local::now())
 }
 
@@ -468,7 +470,7 @@ pub fn log_markdown(msg: &str) {
 }
 
 /// [`log_markdown`] for a line that depends on the day file it goes to:
-/// `line` gets that file's day ([`activity_log_day`]'s form) and returns the
+/// `line` gets that file's day (`yyyymmdd`, as in its name) and returns the
 /// line, or `None` to write nothing. The day is read once, under the log's
 /// lock, so once-per-day state and the file it is about agree across
 /// midnight (#2000). `line` must not log.
@@ -673,30 +675,53 @@ mod activity_log_tests {
                 .earliest()
                 .expect("a local time on 1-2 January 2000")
         };
-        // Unique per run: the test log folder is kept between runs.
-        let probe = format!(
-            "midnight probe {:?}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-        );
+        let probe = "midnight probe";
         let mut seen = std::collections::HashSet::new();
-        for clock in [at(1, 23, 59, 59), at(2, 0, 0, 0), at(2, 0, 0, 1)] {
-            log_line_at(
-                || clock,
-                |day: &str| seen.insert(day.to_string()).then(|| probe.clone()),
-            );
+        let days = with_scratch_log_dir("midnight_log", |dir| {
+            for clock in [at(1, 23, 59, 59), at(2, 0, 0, 0), at(2, 0, 0, 1)] {
+                log_line_at(
+                    || clock,
+                    |day: &str| seen.insert(day.to_string()).then_some(probe),
+                );
+            }
+            ["20000101", "20000102"].map(|day| {
+                let path = dir.join(format!("activity_{day}.md"));
+                std::fs::read_to_string(&path).unwrap_or_default()
+            })
+        });
+        for (day, body) in ["20000101", "20000102"].iter().zip(days) {
+            assert_eq!(body.matches(probe).count(), 1, "{day}: {body}");
         }
-        for day in ["20000101", "20000102"] {
-            let path = activity_log_dir().join(format!("activity_{day}.md"));
-            let body = std::fs::read_to_string(&path).unwrap_or_default();
-            assert_eq!(
-                body.matches(probe.as_str()).count(),
-                1,
-                "{}",
-                path.display()
-            );
+    }
+
+    /// A line decided as `None` writes nothing: no day file is made.
+    #[test]
+    fn a_line_decided_as_none_writes_no_file() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let clock = chrono::Local::now();
+        let written = with_scratch_log_dir("none_log", |dir| {
+            log_line_at(|| clock, |_: &str| None::<&str>);
+            dir.join(format!("activity_{}.md", log_day(clock))).exists()
+        });
+        assert!(!written, "a None line made a day file");
+    }
+
+    /// Runs `body` with the activity log in its own scratch folder, then puts
+    /// `DOD_STUDIO_LOG_DIR` and the last line's day back, so the year-2000
+    /// files stay out of the kept test log folder and today's test log gets
+    /// no "continued from" pointer to them. Hold `ENV_VAR_TEST_MUTEX`.
+    fn with_scratch_log_dir<T>(tag: &str, body: impl FnOnce(&std::path::Path) -> T) -> T {
+        let scratch = crate::test_support::Scratch::new(tag);
+        let previous_dir = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        let previous_day = lock_or_recover(&LAST_LOG_DATE).clone();
+        unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", scratch.path()) };
+        let out = body(scratch.path());
+        match previous_dir {
+            Some(p) => unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) },
+            None => unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") },
         }
+        *lock_or_recover(&LAST_LOG_DATE) = previous_day;
+        out
     }
 
     /// No logger backend is registered, so a `log::` macro in the desktop
