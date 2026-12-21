@@ -80,16 +80,22 @@ pub fn capture_fov_resolved(config: &PatcherConfig) -> f32 {
         return stated;
     }
 
-    let Some(dir) = game_dir_for(config) else {
-        return config.capture_fov;
-    };
+    fov_from_game_config(config).unwrap_or(config.capture_fov)
+}
+
+/// The FOV the configs the game executes leave it drawing at, if they state
+/// one [`fov_from`] reads: `capture_fov_resolved`'s config step, on its own so
+/// the game-configs log line can tell an adopted FOV from an unreadable one
+/// (#2057). Reads config files. Never writes one.
+pub fn fov_from_game_config(config: &PatcherConfig) -> Option<f32> {
+    let dir = game_dir_for(config)?;
     let scan = cfg_scan::scan_cached(&dir);
     let executed = scan
         .settings
         .iter()
         .filter(|s| s.auto_executed)
         .map(|s| (s.cvar.as_str(), s.value.as_str()));
-    fov_from(executed).unwrap_or(config.capture_fov)
+    fov_from(executed)
 }
 
 #[cfg(test)]

@@ -24,9 +24,11 @@ pub fn too_long_commands(commands: &[String]) -> Vec<String> {
 ///
 /// Extracted so it can be asked ahead of a capture as well as during one. The
 /// app's own additions override whatever the game's configs set — `capture_fps`
-/// beats a `mirv_movie_fps` in `movie.cfg`, and the decal pin beats an
-/// `r_decals` there — and a user is entitled to know that before it happens
-/// rather than by noticing the result.
+/// beats a `mirv_movie_fps` in `movie.cfg` — and a user is entitled to know
+/// that before it happens rather than by noticing the result. The decal pin is
+/// the exception: it is added only when neither Initial Commands nor an
+/// executed config state an `r_decals` the pipeline reads (see `decal_pin`,
+/// #2057).
 pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     let mut out = config.init_commands.clone();
     out.push("sys_autodir".to_string());
@@ -99,7 +101,7 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
 
 /// The `r_decals` command [`final_init_commands`] adds for the decal flush, if
 /// it adds one (its comment says when).
-fn decal_pin(config: &PatcherConfig) -> Option<String> {
+pub(super) fn decal_pin(config: &PatcherConfig) -> Option<String> {
     if !config.decal_flush
         || super::ring_limit_stated_by_init(config).is_some()
         || super::ring_limit_from_game_config(config).is_some()

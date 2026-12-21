@@ -229,7 +229,11 @@ fn decal_flush_log_lines_match_their_original_inline_text() {
 
 #[test]
 fn the_game_cfgs_line_says_a_configs_r_decals_is_the_ring_and_not_overridden() {
-    let line = decal_flush_game_cfgs_set_values("`r_decals 300` in `movie.cfg` line 2");
+    let line = decal_flush_game_cfgs_set_values(
+        "`r_decals 300` in `movie.cfg` line 2",
+        GAME_CFGS_RING_IS_THE_CONFIGS,
+        GAME_CFGS_FOV_IS_THE_CONFIGS,
+    );
     assert!(
         line.contains("`r_decals 300` in `movie.cfg` line 2"),
         "{line}"
