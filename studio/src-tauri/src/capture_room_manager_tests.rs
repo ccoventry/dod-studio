@@ -1,4 +1,6 @@
-use super::lines::{hold_reason, slip_line};
+use super::lines::{hold_reason, partial_on, room_look, slip_line, stuck_reason};
+use super::watch::Stuck;
+use super::watch_env::{space_need, stop_allowed, stop_hint, stop_with};
 use super::*;
 use native::hlcr::capture_room::{RoomDecision, RoomInputs, decide};
 use std::path::Path;
