@@ -526,10 +526,14 @@ impl FailedDeletes {
     }
 
     /// The takes whose delete failed within [`FAILED_TRIED_LAST_FOR`] of
-    /// `now`, by `folder_key`.
-    pub fn lately(&mut self, now: Instant) -> HashSet<String> {
-        self.forget_before(now);
-        self.failed.iter().map(|(key, _)| key.clone()).collect()
+    /// `now`, by `folder_key`. Only reads: [`FailedDeletes::note`] forgets the
+    /// older ones.
+    pub fn lately(&self, now: Instant) -> HashSet<String> {
+        self.failed
+            .iter()
+            .filter(|(_, at)| now.saturating_duration_since(*at) < FAILED_TRIED_LAST_FOR)
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     fn forget_before(&mut self, now: Instant) {
@@ -556,7 +560,8 @@ pub enum RoomPlan {
     /// A drive's free space can't be read, so nothing is deleted on a guess.
     Unknown,
     /// Delete these, oldest first (one whose delete failed lately last), and
-    /// the job fits.
+    /// the job fits. The delete tries one that failed lately first
+    /// (`take_cleanup_manager::delete_chosen`).
     Delete(Vec<TakeDeletion>),
     /// Even with every finished take on the job's drives deleted, a piece
     /// has no drive with room for it, so none is deleted for a job that won't
@@ -613,7 +618,8 @@ pub fn plan_room(
         .filter(|t| ledger.counts(&volume_of(&t.take_folder)))
         .collect();
     // Stable: the rest stay oldest first, and so do the failed ones after them.
-    candidates.sort_by_key(|t| {
+    // Cached, so each take's key is worked out once, not once per comparison.
+    candidates.sort_by_cached_key(|t| {
         aside
             .failed_lately
             .contains(&folder_key(&t.take_folder.to_string_lossy()))

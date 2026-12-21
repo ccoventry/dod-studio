@@ -109,10 +109,11 @@ pub fn take_cleanup_room_cancelled(job: impl Display, done: usize, total: usize)
 }
 
 /// A take making room failed to delete, said once while it keeps failing
-/// (#1988): the next plans try the takes behind it first.
-pub fn take_cleanup_tried_last(take_folder: impl Display) -> String {
+/// (#1988): for `secs` (`FAILED_TRIED_LAST_FOR`) the next plans try the takes
+/// behind it first.
+pub fn take_cleanup_tried_last(take_folder: impl Display, secs: u64) -> String {
     format!(
-        "[take-cleanup] {take_folder} couldn't be deleted, so for the next minute making room tries the other finished takes before it."
+        "[take-cleanup] {take_folder} couldn't be deleted, so for the next {secs} s making room tries the other finished takes before it."
     )
 }
 
@@ -138,6 +139,17 @@ mod tests {
             take_cleanup_room_cancelled("a capture", 2, 5),
             "[take-cleanup] Making room for a capture stopped: cancelled after 2 of 5 takes."
         );
+    }
+
+    /// #1988 review: the line says how long the take is tried last from the
+    /// value it is given, so it follows `FAILED_TRIED_LAST_FOR`.
+    #[test]
+    fn the_tried_last_line_says_how_long_from_the_value_it_is_given() {
+        assert_eq!(
+            take_cleanup_tried_last("E:/caps/s/b0/take0000", 60),
+            "[take-cleanup] E:/caps/s/b0/take0000 couldn't be deleted, so for the next 60 s making room tries the other finished takes before it."
+        );
+        assert!(take_cleanup_tried_last("t", 90).contains("for the next 90 s"));
     }
 
     #[test]

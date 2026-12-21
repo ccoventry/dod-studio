@@ -14,7 +14,8 @@
 //! - **A capture or finish job is about to start** (`capture_manager`,
 //!   `start_queued_render`): with "Only when space is needed", the oldest
 //!   finished takes are deleted until the job fits, any whose delete failed
-//!   in the last minute after the rest (#1988).
+//!   in the last minute planned after the rest, and tried first when the plan
+//!   still needs it, so failing again costs none of the others (#1988).
 //!
 //! Which takes may go is `native::hlcr::take_cleanup`'s (a verified render of
 //! every stream, its clip file still there, nothing queued or rendering), and
@@ -30,8 +31,9 @@ use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::take_cleanup::{
-    AfterFinish, CleanupPolicy, FailedDeletes, KeptAfterFinish, RoomPlan, RoomStep, SpaceNeed,
-    TakesAside, folder_key, format_gb, kept_after_finish, plan_room,
+    AfterFinish, CleanupPolicy, FAILED_TRIED_LAST_FOR, FailedDeletes, KeptAfterFinish, RoomPlan,
+    RoomStep, SpaceNeed, TakesAside, folder_key, format_gb, kept_after_finish, plan_room,
+    volume_of,
 };
 use native::hlcr::take_delete::{
     TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
@@ -39,6 +41,7 @@ use native::hlcr::take_delete::{
 };
 use native::log_markdown;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
@@ -593,44 +596,83 @@ fn end_report(short: bool, shown: bool, say_short: bool) -> EndReport {
 /// room the others would make from coming (#1988).
 static FAILED_DELETES: Mutex<FailedDeletes> = Mutex::new(FailedDeletes::new());
 
-/// Notes the takes [`make_room`] couldn't delete in [`FAILED_DELETES`], and
-/// writes each to the activity log the first time it fails lately.
-fn note_failed_deletes(failed: &[PathBuf]) {
+/// Notes the takes [`make_room`] couldn't delete in `lately` (the static
+/// [`FAILED_DELETES`]), and hands `say` each the first time it fails lately,
+/// for the activity log.
+fn note_failed_deletes(
+    lately: &Mutex<FailedDeletes>,
+    failed: &[PathBuf],
+    mut say: impl FnMut(&Path),
+) {
     let now = Instant::now();
-    let mut lately = lock_or_recover(&FAILED_DELETES);
+    let mut lately = lock_or_recover(lately);
     for folder in failed {
         if lately.note(folder, now) {
-            log_markdown(&crate::messages::take_cleanup::take_cleanup_tried_last(
-                folder.display(),
-            ));
+            say(folder);
         }
     }
 }
 
-/// Deletes the takes [`make_room`] chose, in order, each on [`DELETING`] (room
-/// coming back) and leaving (`take_leaving`: a scan leaves it out, #2022) from
-/// before its rows go until its delete returns; returns the ones that could
-/// not be deleted. `go_on(i)` is asked
-/// before take `i`: false stops there. `take_out` takes its rows out of the
+/// The takes [`make_room`]'s plan leaves out (`busy`) or puts last (those
+/// `lately` holds, the static [`FAILED_DELETES`]).
+fn takes_aside(busy: HashSet<String>, lately: &Mutex<FailedDeletes>) -> TakesAside {
+    TakesAside {
+        busy,
+        failed_lately: lock_or_recover(lately).lately(Instant::now()),
+    }
+}
+
+/// The order [`delete_chosen`] tries the plan's takes in: those in
+/// `failed_lately` first, then the rest as planned. The plan holds one of them
+/// only when the takes ahead of it on its drive can't make the room alone, so
+/// trying it first means a repeat failure costs none of them (#1988 review).
+fn deletion_order(chosen: &[TakeDeletion], failed_lately: &HashSet<String>) -> Vec<usize> {
+    let tried_later =
+        |i: &usize| !failed_lately.contains(&folder_key(&chosen[*i].take_folder.to_string_lossy()));
+    let mut order: Vec<usize> = (0..chosen.len()).collect();
+    // Stable: each half keeps the plan's order.
+    order.sort_by_key(tried_later);
+    order
+}
+
+/// Deletes the takes [`make_room`] chose, in [`deletion_order`], each on
+/// [`DELETING`] (room coming back) and leaving (`take_leaving`: a scan leaves
+/// it out, #2022) from before its rows go until its delete returns; returns
+/// the ones that could not be deleted. A take in `failed_lately` that fails
+/// again skips the rest of the plan on its drive, which can't make the room
+/// without it; takes on other drives still go. `go_on(n)` is asked before the
+/// `n`th take tried: false stops there. `take_out` takes its rows out of the
 /// Render tab: an `Err` keeps the take (queued again meanwhile), unmarked, so
 /// an open scan still lists it. `delete` deletes it: false when it couldn't.
 fn delete_chosen(
     chosen: &[TakeDeletion],
+    failed_lately: &HashSet<String>,
     mut go_on: impl FnMut(usize) -> bool,
     mut take_out: impl FnMut(&Path) -> Result<(), String>,
     mut delete: impl FnMut(&Path) -> bool,
 ) -> Vec<PathBuf> {
     let mut failed = Vec::new();
-    for (i, plan) in chosen.iter().enumerate() {
-        if !go_on(i) {
+    let mut stuck_drives: HashSet<String> = HashSet::new();
+    for (n, i) in deletion_order(chosen, failed_lately)
+        .into_iter()
+        .enumerate()
+    {
+        if !go_on(n) {
             break;
         }
-        let folder = &plan.take_folder;
+        let folder = &chosen[i].take_folder;
+        let drive = volume_of(folder);
+        if stuck_drives.contains(&drive) {
+            continue;
+        }
         let _deleting = Deleting::start(folder);
         let Ok((_leaving, ())) = leave_then([folder.as_path()], || take_out(folder)) else {
             continue;
         };
         if !delete(folder) {
+            if failed_lately.contains(&folder_key(&folder.to_string_lossy())) {
+                stuck_drives.insert(drive);
+            }
             failed.push(folder.clone());
         }
     }
@@ -663,10 +705,7 @@ pub(crate) fn make_room(
         return MadeRoom::Nothing;
     }
     let render = app.state::<RenderManager>();
-    let aside = TakesAside {
-        busy: render.busy_take_keys(),
-        failed_lately: lock_or_recover(&FAILED_DELETES).lately(Instant::now()),
-    };
+    let aside = takes_aside(render.busy_take_keys(), &FAILED_DELETES);
     let why = Why::Room(room_for);
     let mut progress = Progress::new(app.clone(), why);
 
@@ -749,6 +788,7 @@ pub(crate) fn make_room(
     let total = chosen.len();
     let failed = delete_chosen(
         &chosen,
+        &aside.failed_lately,
         |i| {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 log_markdown(&crate::messages::take_cleanup::take_cleanup_room_cancelled(
@@ -783,7 +823,12 @@ pub(crate) fn make_room(
             deleted
         },
     );
-    note_failed_deletes(&failed);
+    note_failed_deletes(&FAILED_DELETES, &failed, |folder| {
+        log_markdown(&crate::messages::take_cleanup::take_cleanup_tried_last(
+            folder.display(),
+            FAILED_TRIED_LAST_FOR.as_secs(),
+        ));
+    });
     done.log_tidied();
     // The job's own space check runs next, within the free-space cache's 2 s,
     // and would still see the deleted takes' bytes as taken.
@@ -860,10 +905,15 @@ mod tests {
     }
 
     fn chosen(names: &[&str]) -> Vec<TakeDeletion> {
-        names
-            .iter()
-            .map(|name| TakeDeletion {
-                take_folder: PathBuf::from("dod_test_chosen_1489").join(name),
+        let folder = |name: &&str| PathBuf::from("dod_test_chosen_1489").join(name);
+        chosen_at(names.iter().map(folder).collect())
+    }
+
+    fn chosen_at(folders: Vec<PathBuf>) -> Vec<TakeDeletion> {
+        folders
+            .into_iter()
+            .map(|take_folder| TakeDeletion {
+                take_folder,
                 take_key: String::new(),
                 recycle: vec![],
                 size_bytes: 1,
@@ -872,6 +922,96 @@ mod tests {
                 session_folder: None,
             })
             .collect()
+    }
+
+    fn keys(takes: &[&TakeDeletion]) -> HashSet<String> {
+        takes
+            .iter()
+            .map(|t| folder_key(&t.take_folder.to_string_lossy()))
+            .collect()
+    }
+
+    /// #1988 review: a take whose delete failed lately is planned last but
+    /// tried first, and failing again leaves the good takes on its drive,
+    /// which can't make the room without it. A take on another drive still
+    /// goes, as it may be for another piece.
+    #[test]
+    fn a_take_that_failed_lately_is_tried_first_and_failing_again_keeps_the_takes_on_its_drive() {
+        let drive = PathBuf::from("dod_test_stuck_1988");
+        let mut folders: Vec<PathBuf> = ["a", "b", "c", "stuck"]
+            .iter()
+            .map(|name| drive.join(name))
+            .collect();
+        folders.push(PathBuf::from(r"Q:\dod_test_stuck_1988\other"));
+        let takes = chosen_at(folders);
+        let failed_lately = keys(&[&takes[3]]);
+        assert_eq!(deletion_order(&takes, &failed_lately), vec![3, 0, 1, 2, 4]);
+
+        let mut tried = Vec::new();
+        let failed = delete_chosen(
+            &takes,
+            &failed_lately,
+            |_| true,
+            |_| Ok(()),
+            |folder| {
+                tried.push(folder.to_path_buf());
+                !folder.ends_with("stuck")
+            },
+        );
+        assert_eq!(failed, vec![takes[3].take_folder.clone()]);
+        assert_eq!(
+            tried,
+            vec![takes[3].take_folder.clone(), takes[4].take_folder.clone()],
+            "the stuck take first, then only the other drive's"
+        );
+    }
+
+    /// #1988 review: a take that failed lately and now deletes lets the rest
+    /// of the plan go, in the plan's order.
+    #[test]
+    fn a_take_that_failed_lately_and_now_deletes_lets_the_rest_go() {
+        let takes = chosen(&["a", "b", "stuck"]);
+        let failed_lately = keys(&[&takes[2]]);
+        let mut tried = Vec::new();
+        let failed = delete_chosen(
+            &takes,
+            &failed_lately,
+            |_| true,
+            |_| Ok(()),
+            |folder| {
+                tried.push(folder.to_path_buf());
+                true
+            },
+        );
+        assert!(failed.is_empty());
+        let order: Vec<PathBuf> = [2, 0, 1]
+            .iter()
+            .map(|&i| takes[i].take_folder.clone())
+            .collect();
+        assert_eq!(tried, order);
+    }
+
+    /// #1988 review: what `make_room` failed to delete is noted, said once,
+    /// and put last by the next plan's aside.
+    #[test]
+    fn a_failed_delete_is_noted_and_the_next_plan_puts_it_last() {
+        let lately = Mutex::new(FailedDeletes::new());
+        let take = PathBuf::from("E:/caps/s/b0/take0000");
+        let mut said = Vec::new();
+        note_failed_deletes(&lately, std::slice::from_ref(&take), |folder| {
+            said.push(folder.to_path_buf())
+        });
+        note_failed_deletes(&lately, std::slice::from_ref(&take), |folder| {
+            said.push(folder.to_path_buf())
+        });
+        assert_eq!(said, vec![take], "said once while it keeps failing");
+        let busy = HashSet::from(["busy".to_string()]);
+        let aside = takes_aside(busy.clone(), &lately);
+        assert_eq!(aside.busy, busy);
+        assert_eq!(
+            aside.failed_lately,
+            HashSet::from([folder_key("E:/caps/s/b0/take0000")])
+        );
     }
 
     /// #1489: the room that didn't come is the takes whose delete failed. One
@@ -883,6 +1023,7 @@ mod tests {
         let scan = crate::take_leaving::scan_window();
         let failed = delete_chosen(
             &takes,
+            &HashSet::new(),
             |_| true,
             |folder| {
                 // Marked before its rows go (#2022, review 2 finding 11).
@@ -924,6 +1065,7 @@ mod tests {
         let mut tried = 0;
         let failed = delete_chosen(
             &takes,
+            &HashSet::new(),
             |i| i < 1,
             |_| Ok(()),
             |_| {
