@@ -505,3 +505,13 @@ fn a_resume_point_is_never_taken_at_a_negative_time() {
     };
     assert_eq!(find_first_hole(&bytes), None);
 }
+
+#[test]
+fn a_repair_with_no_holes_loses_zero_seconds_not_minus_zero() {
+    let report = RepairReport {
+        ends_at_last_hole: true,
+        ..RepairReport::default()
+    };
+    assert!(report.seconds_lost().is_sign_positive());
+    assert_eq!(format!("{:.0}", report.seconds_lost()), "0");
+}
