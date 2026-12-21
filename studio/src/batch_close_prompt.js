@@ -4,8 +4,7 @@
 // in the patched demos, or the hook runs it -- but nothing checks the takes
 // at the end until Studio next opens. A local `tauri dev` build starts the game
 // outside cargo's job object, so it survives that Studio closing too
-// (`native::sys::launcher`, #545 part 4). Stopping the batch stays Cancel
-// Batch's job.
+// (`native::sys::launcher`, #545 part 4).
 //
 // The game only keeps capturing once the batch's start has reached it: after
 // Start, Studio launches the game, waits for the hook's pipe and sends the
@@ -14,6 +13,11 @@
 // it never gets there, says the batch has not started and cancels it. If the
 // cancel is refused, or the batch is still running 15 s later, Studio stays
 // open and says so; a second close of that same batch quits anyway (#1835).
+//
+// A batch running in the game can also be cancelled from the question, in one
+// click, through that same cancel (#1981). An OBS batch is never left running:
+// Studio starts and stops OBS for each clip, so without it nothing records and
+// the game ends the batch, and its close only offers the cancel.
 
 import { themedConfirm, dismissThemedConfirm, setThemedConfirmMessage } from './themed_confirm.js';
 import { waitForBatchStart, cancelCaptureBatch, logFrontendEvent } from './ipc_bridge.js';
@@ -33,6 +37,9 @@ function batchRunsWithoutStudio(state) {
 }
 
 const KEPT_OPEN = Symbol('kept open');
+
+/** The answers to the question about a batch running in the game (#1981). */
+const CHOICE = Object.freeze({ CANCEL_AND_CLOSE: 'cancel_and_close', CLOSE: 'close' });
 
 /**
  * Shows a wait in the themed dialog while `work` runs, counting down from
@@ -70,12 +77,13 @@ async function untilStopped(isRunning, ms) {
 
 /**
  * Whether the window may close. True at once when no batch is running;
- * otherwise asks, and only "Close DoD Studio" (or, before the batch has
- * started in the game, "Cancel batch and close" once the batch has stopped)
- * says yes. When the cancel is refused or the batch is still running after
- * `CANCEL_WAIT_MS` the answer is no with a sticky error toast, and the next
- * close of that same batch answers yes without a question (#1835). When that
- * batch stops by itself the offer and the toast go.
+ * otherwise asks, and only "Close, keep capturing" (offered once the batch
+ * runs in the game, not in OBS mode) or "Cancel batch and close" once the
+ * batch has stopped says yes. When the cancel is refused or the batch is
+ * still running after `CANCEL_WAIT_MS` the answer is no with a sticky error
+ * toast, and the next close of that same batch answers yes without a
+ * question (#1835). When that batch stops by itself the offer and the toast
+ * go.
  *
  * `batchId()` names the running batch (batch_serial's batchSerial); a
  * failed cancel only lets that batch's next close through.
@@ -168,23 +176,46 @@ async function askBeforeClose({
   if (state === 'not_running' || !isRunning()) return true;
 
   if (batchRunsWithoutStudio(state)) {
-    return themedConfirm(s.MESSAGE, {
+    // No confirm button: Enter and Esc pick nothing, so neither can land on
+    // the red one (#1981).
+    const answer = await themedConfirm(s.MESSAGE, {
       title: s.TITLE,
-      confirmLabel: s.CLOSE_BUTTON,
       cancelLabel: s.KEEP_OPEN_BUTTON,
+      choices: [
+        // Red: it ends the batch, and the clip recording is cut short (#880).
+        { id: CHOICE.CANCEL_AND_CLOSE, label: s.CANCEL_AND_CLOSE_BUTTON, destructive: true },
+        { id: CHOICE.CLOSE, label: s.CLOSE_BUTTON },
+      ],
     });
+    if (answer === CHOICE.CLOSE) return true;
+    if (answer !== CHOICE.CANCEL_AND_CLOSE) return false;
+    logFrontendEvent(s.CANCEL_RUNNING_AND_CLOSE_LOG);
+    return cancelThenClose({ isRunning, cancelBatch, onCancelFailed });
   }
 
-  const close = await themedConfirm(s.NOT_STARTED_MESSAGE, {
-    title: s.NOT_STARTED_TITLE,
+  const obs = state === 'needs_studio';
+  const close = await themedConfirm(obs ? s.OBS_MESSAGE : s.NOT_STARTED_MESSAGE, {
+    title: obs ? s.TITLE : s.NOT_STARTED_TITLE,
     confirmLabel: s.CANCEL_AND_CLOSE_BUTTON,
     cancelLabel: s.KEEP_OPEN_BUTTON,
     // Red: yes cancels the batch, so its captures never happen (#880).
     destructive: true,
   });
   if (!close) return false;
+  if (obs) logFrontendEvent(s.CANCEL_RUNNING_AND_CLOSE_LOG);
+  return cancelThenClose({ isRunning, cancelBatch, onCancelFailed });
+}
+
+/**
+ * Cancels the batch and resolves true once it has stopped. When the cancel
+ * is refused or the batch still runs after `CANCEL_WAIT_MS`, resolves false
+ * with a sticky error toast, handed to `onCancelFailed` (#1835).
+ */
+async function cancelThenClose({ isRunning, cancelBatch, onCancelFailed }) {
+  const s = STRINGS.BATCH_CLOSE_MODAL;
   // Cancelled, the batch closes the game and records itself as cancelled,
-  // so the next start has nothing to catch up on.
+  // so the next start has nothing to catch up on. The takes already recorded
+  // are checked while it still reports running.
   let refusal = null;
   await whileWaiting(async () => {
     try {

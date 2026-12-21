@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // The themed dialog, stood in for: a question answers with the next of
-// `answers`; a wait (no confirm button) stays open until the code dismisses
-// it, or answers Keep Studio open at once with `keepOpenDuringWait`.
+// `answers` (`{ pick: label }` clicks the choice with that label); a wait (no
+// confirm button) stays open until the code dismisses it, or answers Keep
+// Studio open at once with `keepOpenDuringWait`.
 const dialog = vi.hoisted(() => ({ answers: [], calls: [], pending: null, keepOpenDuringWait: false }));
 vi.mock('./themed_confirm.js', () => ({
   themedConfirm: vi.fn((message, opts) => new Promise((resolve) => {
@@ -12,7 +13,8 @@ vi.mock('./themed_confirm.js', () => ({
       if (dialog.keepOpenDuringWait) resolve(false);
       return;
     }
-    resolve(dialog.answers.shift());
+    const answer = dialog.answers.shift();
+    resolve(answer?.pick ? opts.choices.find((c) => c.label === answer.pick)?.id : answer);
   })),
   dismissThemedConfirm: vi.fn((result) => {
     dialog.pending?.(result);
@@ -50,6 +52,8 @@ function batch(states, { cancelStops = true } = {}) {
 }
 
 const titles = () => dialog.calls.map((c) => c.opts.title);
+/** Clicks the choice labelled `label`. */
+const pick = (label) => ({ pick: label });
 
 describe('closing Studio during a batch (#545)', () => {
   beforeEach(() => {
@@ -75,14 +79,78 @@ describe('closing Studio during a batch (#545)', () => {
     expect(await confirmCloseDuringBatch(b.args)).toBe(false);
     expect(dialog.calls).toHaveLength(1);
     expect(dialog.calls[0].message).toBe(s.MESSAGE);
-    expect(dialog.calls[0].opts.confirmLabel).toBe(s.CLOSE_BUTTON);
-    // The batch carries on without Studio: nothing is thrown away.
-    expect(dialog.calls[0].opts.destructive).toBeFalsy();
+    expect(dialog.calls[0].opts.cancelLabel).toBe(s.KEEP_OPEN_BUTTON);
+    expect(b.cancelBatch).not.toHaveBeenCalled();
+  });
+
+  it('asks a running batch with Keep Studio open, a red Cancel batch and close, and Close, keep capturing (#1981)', async () => {
+    dialog.answers = [false];
+    await confirmCloseDuringBatch(batch(['sent']).args);
+    const { opts } = dialog.calls[0];
+    expect(opts.choices.map((c) => c.label)).toEqual([s.CANCEL_AND_CLOSE_BUTTON, s.CLOSE_BUTTON]);
+    expect(opts.choices.map((c) => !!c.destructive)).toEqual([true, false]);
+    // No confirm button, nor one focused: Enter and Esc never pick the red one.
+    expect(opts.confirmLabel).toBeUndefined();
+    expect(opts.focusConfirm).toBeFalsy();
+    expect(opts.destructive).toBeFalsy();
+  });
+
+  it('the question no longer sends the user to Cancel Batch first, and says what a cancel keeps (#1981)', () => {
+    expect(s.MESSAGE).not.toContain('Cancel Batch first');
+    expect(s.MESSAGE).toContain('clips already captured');
+  });
+
+  it('Close, keep capturing closes and leaves the batch running (#1981)', async () => {
+    dialog.answers = [pick(s.CLOSE_BUTTON)];
+    const b = batch(['sent']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+    expect(b.cancelBatch).not.toHaveBeenCalled();
+    expect(titles()).toEqual([s.TITLE]);
+  });
+
+  it('Cancel batch and close cancels a running batch, waits for it to stop, then closes (#1981)', async () => {
+    dialog.answers = [pick(s.CANCEL_AND_CLOSE_BUTTON)];
+    const b = batch(['sent']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+    expect(b.cancelBatch).toHaveBeenCalledTimes(1);
+    expect(titles()).toEqual([s.TITLE, s.WAIT_TITLE]);
+    expect(dialog.calls[1].message).toBe(s.CANCELLING);
+    expect(logFrontendEvent).toHaveBeenCalledWith(s.CANCEL_RUNNING_AND_CLOSE_LOG);
+  });
+
+  it('a refused cancel of a running batch keeps Studio open, and the next close quits (#1981)', async () => {
+    dialog.answers = [pick(s.CANCEL_AND_CLOSE_BUTTON)];
+    const b = batch(['sent'], { cancelStops: false });
+    b.args.cancelBatch = vi.fn(async () => { throw new Error('pipe closed'); });
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailed(new Error('pipe closed')), 'error', 0, { sticky: true });
+    dialog.calls = [];
+    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+    expect(dialog.calls).toEqual([]);
+  });
+
+  it('an OBS batch is only offered the cancel: it cannot capture without Studio (#1981)', async () => {
+    dialog.answers = [true];
+    const b = batch(['needs_studio']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(true);
+    expect(titles()).toEqual([s.TITLE, s.WAIT_TITLE]);
+    const { message, opts } = dialog.calls[0];
+    expect(message).toBe(s.OBS_MESSAGE);
+    expect(opts.choices).toBeUndefined();
+    expect(opts.confirmLabel).toBe(s.CANCEL_AND_CLOSE_BUTTON);
+    expect(opts.destructive).toBe(true);
+    expect(b.cancelBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('Keep Studio open on an OBS batch cancels nothing (#1981)', async () => {
+    dialog.answers = [false];
+    const b = batch(['needs_studio']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
     expect(b.cancelBatch).not.toHaveBeenCalled();
   });
 
   it('a batch started from the launch line needs no wait either', async () => {
-    dialog.answers = [true];
+    dialog.answers = [pick(s.CLOSE_BUTTON)];
     const b = batch(['not_needed']);
     expect(await confirmCloseDuringBatch(b.args)).toBe(true);
     expect(titles()).toEqual([s.TITLE]);
@@ -90,7 +158,7 @@ describe('closing Studio during a batch (#545)', () => {
   });
 
   it('waits for a start still on its way, then asks as for a running batch', async () => {
-    dialog.answers = [true];
+    dialog.answers = [pick(s.CLOSE_BUTTON)];
     const b = batch(['pending', 'sent']);
     expect(await confirmCloseDuringBatch(b.args)).toBe(true);
     expect(b.waitForStart.mock.calls).toEqual([[0], [START_WAIT_MS]]);
@@ -337,7 +405,7 @@ describe('closing Studio during a batch (#545)', () => {
   });
 
   it('when Studio cannot tell, it asks as before and cancels nothing', async () => {
-    dialog.answers = [true];
+    dialog.answers = [pick(s.CLOSE_BUTTON)];
     const b = batch([new Error('ipc down')]);
     expect(await confirmCloseDuringBatch(b.args)).toBe(true);
     expect(titles()).toEqual([s.TITLE]);
@@ -345,7 +413,7 @@ describe('closing Studio during a batch (#545)', () => {
   });
 
   it('a second close during the wait opens nothing, and the first still asks', async () => {
-    dialog.answers = [true];
+    dialog.answers = [pick(s.CLOSE_BUTTON)];
     let sendStart;
     const b = batch(['pending']);
     b.waitForStart.mockImplementationOnce(async () => 'pending');
