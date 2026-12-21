@@ -12,6 +12,7 @@ import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
+import { setClosing } from './error_reporter.js';
 
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
@@ -41,8 +42,17 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       // 'save' already wrote the file inside the modal's Save button
       // handler; 'discard' falls through to close as-is either way.
     }
-    await persistAppSettings();
-    await appWindow.destroy();
+    // Studio is going now: a call racing the webview's teardown is logged
+    // without an error toast (#2012). A close that fails leaves Studio open,
+    // so its errors show again.
+    setClosing(true);
+    try {
+      await persistAppSettings();
+      await appWindow.destroy();
+    } catch (err) {
+      setClosing(false);
+      throw err;
+    }
   });
 
   // A page reload (F5, Ctrl+R, any in-place navigation) is a WebView2
