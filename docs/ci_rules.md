@@ -2,7 +2,6 @@
 
 Keep checks thorough and wall-clock short; the reasons live as comments in `ci.yml` (#346, #348, #334, #654). Moved here from `CLAUDE.md`, which keeps a summary.
 
-Keep checks thorough and wall-clock short; the reasons live as comments in `ci.yml` (#346, #348, #334, #654).
 - **New checks go in their own parallel job**, not appended to an existing one: CI time is the longest job (`Rust tests (studio)` 3.6-4.0 and `Rust tests (native)` 3.3-4.2 min and e2e 2.5-3.7 min per shard, 3 shards, three runs of #2105 on 2026-12-17, plus one shard at 5.9 min whose set-up alone took 2.5 min; the 2026-12-17 median of 30 dev runs before it was 6.0-6.4 and 4.1-4.7: `docs/dev_workflow.md`), not the sum.
 - **Cache Rust with `Swatinem/rust-cache`, saved only from dev** (`save-if: github.ref == 'refs/heads/dev'`). A PR can only restore its base branch's cache, so PR-saved caches are dead weight that evicts the useful ones.
 - **Every cargo command takes `--locked`.** Test builds set `CARGO_PROFILE_{DEV,TEST}_DEBUG=0`. Clippy and rustfmt stay pinned to the toolchain in `ci.yml`.
