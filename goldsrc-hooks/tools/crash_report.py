@@ -206,15 +206,20 @@ def first_own_frame(where, frames):
 
 def crash_group(where, detail, frames):
     """The key a crash is grouped under: where it stopped, or for a crash inside
-    a Windows module its first frame outside them (#1997). With none on the
-    stack it is the module and its known note's issue, never the module's
-    offset, which moves with every Windows update (#1851's crash)."""
-    own = first_own_frame(where, frames)
+    a Windows module its first frame outside them (#1997). A Windows module's
+    crash with a known note groups as the module and the note's issue, never
+    the module's offset, which moves with every Windows update, nor a stack
+    word, which for #1851's crash is whatever data the scan read. With no note
+    and no frame of ours it is the module alone."""
     module = where.split("+")[0]
+    if module.lower() in SYSTEM_MODULES:
+        issue = re.match(r"#\d+", known(where, detail, frames))
+        if issue:
+            return f"{module} ({issue.group(0)})"
+    own = first_own_frame(where, frames)
     if own != where or module.lower() not in SYSTEM_MODULES:
         return own
-    issue = re.match(r"#\d+", known(where, detail, frames))
-    return f"{module} (no frame of ours on the stack{'; ' + issue.group(0) if issue else ''})"
+    return f"{module} (no frame of ours on the stack)"
 
 
 def hang_outcome(lines, start):
