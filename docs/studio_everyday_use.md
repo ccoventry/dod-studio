@@ -36,7 +36,7 @@ The facelift (on hold; plan `docs/ui_facelift/build-plan.md` on branch `claude/p
 |---|---|
 | Tuning a look by capture and render | Partly. Its step 12 has "Watch in game on any row" (a one-clip batch with the record lines left out), but behind steps 4, 8, 10 and 11, and a watch can't show what only a recording makes (split streams, mattes). The config-first model changes where the look is set, not how fast it can be seen. |
 | Review time | No. Step 18 changes what Keep does, not how fast a review runs. The lever is fewer highlights answered No, which is highlight finding (area 4). |
-| Pruning a big queue | Partly, and mostly by work already merged: + Find by Player adds only the demos a player is in (#2061), one copy of each recording (#1963). Still open: select all per group heading (#2063), shift-click ranges (#2064), demo tags (#1611), search by chosen fields (a facelift idea, not drawn). |
+| Pruning a big queue | Partly, and mostly by work already merged: + Find by Player adds only the demos a player is in (#2061), one copy of each recording (#1963), a tick box on each Group by heading (#2063) and Shift-click ticking a range of rows in the queue and in Highlight Details (#2064). Still open: demo tags (#1611), search by chosen fields (a facelift idea, not drawn). |
 | Repeated messages | No. |
 | Re-ticking a clip to capture it again | Not drawn. |
 

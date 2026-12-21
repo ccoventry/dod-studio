@@ -188,7 +188,9 @@ pub struct CaptureStreak {
 impl CaptureStreak {
     /// Rebuilds `timeline_string`, `duration_string`, `kill_count`, `start_tick`,
     /// and `end_tick` from `kills[start_index..=end_index]`. Must be called after
-    /// any mutation of `start_index` or `end_index`.
+    /// any mutation of `start_index` or `end_index`. Studio's
+    /// `updateStreakVisuals` (`studio/src/streak_visuals.js`) does the same:
+    /// both are tested on `test-fixtures/streak_visuals.json` (#2173).
     pub fn update_visuals(&mut self) {
         if self.kills.is_empty() {
             return;
@@ -207,7 +209,12 @@ impl CaptureStreak {
 
         let mut parts: Vec<String> = Vec::with_capacity(slice.len());
         for (i, (_, abs_time, weapon)) in slice.iter().enumerate() {
-            let weapon_clean = weapon.trim_start_matches("Weapon::").to_string();
+            // A kill with no weapon name reads "Unknown", never a blank
+            // between two commas (#2173).
+            let weapon_clean = match weapon.strip_prefix("Weapon::").unwrap_or(weapon).trim() {
+                "" => crate::messages::highlights::WEAPON_UNKNOWN.to_string(),
+                name => name.to_string(),
+            };
             if i == 0 {
                 parts.push(weapon_clean);
             } else {
@@ -1055,3 +1062,7 @@ mod capture_codec_tests;
 #[cfg(test)]
 #[path = "types_launch_args_tests.rs"]
 mod launch_args_tests;
+
+#[cfg(test)]
+#[path = "types_visuals_tests.rs"]
+mod visuals_tests;

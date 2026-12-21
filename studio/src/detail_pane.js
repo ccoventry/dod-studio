@@ -28,6 +28,7 @@ import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
 import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
+import { shiftTickStreaks } from './streak_range_tick.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
 import { TRY_EVENT, isTryBusy, tryButtonTitle } from './watch_in_game_logic.js';
 
@@ -503,6 +504,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     box.indeterminate = selectedVisible > 0 && selectedVisible < visibleStreaks.length;
   };
 
+  const tickBoxes = [];
   rows.forEach(({ part, partIdx, streak, streakIdx }) => {
     // The filter lives in isVisibleStreak so Select All applies exactly the
     // same rule. They disagreed once, and the result was five chained demos
@@ -567,7 +569,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     tr.innerHTML = `
       <td>${rowNum}</td>
       <td>
-        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : (handTitle ? `title="${escapeHtml(handTitle)}"` : '')} />
+        <input type="checkbox" class="streak-select-cb" data-index="${streakIdx}" aria-label="${STRINGS.HIGHLIGHTS.rowCheckLabel(rowNum)}" ${streak.selected ? 'checked' : ''} ${skipped ? `disabled title="${STRINGS.HIGHLIGHTS.SKIPPED_CB_TITLE}"` : `title="${escapeHtml(handTitle || STRINGS.HIGHLIGHTS.ROW_CHECK_TITLE)}"`} />
       </td>
       <td>
         <div style="display:flex;align-items:center;gap:4px;${isRangeModified ? 'color:var(--warn-deep);' : ''}">
@@ -627,8 +629,11 @@ export function renderDetailView(demo, selectedDemoIdx) {
     });
 
     const cb = tr.querySelector('.streak-select-cb');
+    tickBoxes.push({ streak, cb });
+    cb.addEventListener('click', (e) => shiftTickStreaks(tickBoxes, streak, e, { same: currentSame, afterChange: syncSelectAllHeader }));
     cb.addEventListener('change', (e) => {
       streak.selected = e.target.checked;
+      syncSelectAllHeader();
       updatePreviewButtonStates();
       if (currentOnSelectionChange) currentOnSelectionChange();
       if (currentOnDirty) currentOnDirty();
