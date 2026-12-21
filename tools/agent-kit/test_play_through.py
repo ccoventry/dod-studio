@@ -100,11 +100,34 @@ class EndPatternTests(unittest.TestCase):
         " (25th Anniversary hw.dll) (#1373)",
     ]
 
+    DEMO_DAMAGE_RS = Path(__file__).resolve().parents[2] / "goldsrc-hooks" / "src" / "demo_damage.rs"
+
+    def hook_format(self, pattern):
+        # The line's format read from the hook's source, so a rewording there is tested here
+        # rather than a stale copy (#2069).
+        source = self.DEMO_DAMAGE_RS.read_text(encoding="utf-8")
+        found = re.search(pattern, source)
+        self.assertIsNotNone(found, f"{pattern} not in {self.DEMO_DAMAGE_RS.name}")
+        return found.group(1)
+
+    def hook_start_up_lines(self):
+        fmt = self.hook_format(r'"(demo_damage: watching [^"]*)"')
+        return [fmt.replace("{end_game:#x}", end_game).replace("{error:#x}", error).replace("{build}", build)
+                for end_game, error, build in [("0x55ea0", "0x55f60", "pre-Anniversary"),
+                                               ("0x1d26e0", "0x1d27c0", "25th Anniversary")]]
+
     def test_the_hooks_start_up_line_is_not_the_demos_end(self):
-        for line in self.HOOK_START_UP:
+        for line in self.HOOK_START_UP + self.hook_start_up_lines():
             with self.subTest(line=line):
                 self.assertIsNone(re.search(pt.END_WAIT, line))
                 self.assertEqual(pt.END_LINE.findall(line), [])
+
+    def test_the_hooks_own_end_report_is_an_end(self):
+        fmt = self.hook_format(r'"(demo_damage: \{\}: \{\} \(demo playing: \{playing\}; not a damaged-demo end\))"')
+        line = fmt.replace("{}", "Host_EndGame", 1).replace("{}", "End of demo.", 1).replace("{playing}", "true")
+        self.assertEqual(line, "demo_damage: Host_EndGame: End of demo. (demo playing: true; not a damaged-demo end)")
+        self.assertIsNotNone(re.search(pt.END_WAIT, line))
+        self.assertTrue(pt.END_LINE.findall(line))
 
     def test_the_engines_host_endgame_line_is_the_demos_end(self):
         line = "Host_EndGame: Demo message > MAX_POSSIBLE_MSG"
