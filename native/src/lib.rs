@@ -455,10 +455,32 @@ fn prune_old_activity_logs(dir: &std::path::Path) {
 /// The local date (`yyyymmdd`) of the activity log file a line written now
 /// goes to, for state that must restart with each day's file (#1886).
 pub fn activity_log_day() -> String {
-    chrono::Local::now().format("%Y%m%d").to_string()
+    log_day(chrono::Local::now())
+}
+
+/// The activity log day file a line written at `at` goes to.
+fn log_day(at: chrono::DateTime<chrono::Local>) -> String {
+    at.format("%Y%m%d").to_string()
 }
 
 pub fn log_markdown(msg: &str) {
+    log_markdown_on_day(|_| Some(msg));
+}
+
+/// [`log_markdown`] for a line that depends on the day file it goes to:
+/// `line` gets that file's day ([`activity_log_day`]'s form) and returns the
+/// line, or `None` to write nothing. The day is read once, under the log's
+/// lock, so once-per-day state and the file it is about agree across
+/// midnight (#2000). `line` must not log.
+pub fn log_markdown_on_day<S: std::fmt::Display>(line: impl FnOnce(&str) -> Option<S>) {
+    log_line_at(chrono::Local::now, line);
+}
+
+/// [`log_markdown_on_day`] with the clock passed in, for tests.
+fn log_line_at<S: std::fmt::Display>(
+    now: impl FnOnce() -> chrono::DateTime<chrono::Local>,
+    line: impl FnOnce(&str) -> Option<S>,
+) {
     {
         use chrono::Local;
         use std::io::Write;
@@ -468,7 +490,10 @@ pub fn log_markdown(msg: &str) {
 
         let dir = activity_log_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let today = activity_log_day();
+        let today = log_day(now());
+        let Some(msg) = line(&today) else {
+            return;
+        };
         let log_path_md = dir.join(format!("activity_{}.md", today));
         let is_first_write =
             !SESSION_HEADER_WRITTEN.swap(true, std::sync::atomic::Ordering::SeqCst);
@@ -633,6 +658,45 @@ mod activity_log_tests {
         assert!(path.exists(), "nothing was written to {}", path.display());
         let body = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(body.contains("activity log redirect probe"));
+    }
+
+    /// #2000: a line decided on its day file (a Custom render's definition
+    /// line, once per file) is written once in each day's file across
+    /// midnight, since the day it is decided for is the file it goes to.
+    #[test]
+    fn a_once_per_day_line_at_midnight_is_written_once_in_each_days_file() {
+        use chrono::TimeZone;
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let at = |day, h, m, s| {
+            chrono::Local
+                .with_ymd_and_hms(2000, 1, day, h, m, s)
+                .earliest()
+                .expect("a local time on 1-2 January 2000")
+        };
+        // Unique per run: the test log folder is kept between runs.
+        let probe = format!(
+            "midnight probe {:?}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+        );
+        let mut seen = std::collections::HashSet::new();
+        for clock in [at(1, 23, 59, 59), at(2, 0, 0, 0), at(2, 0, 0, 1)] {
+            log_line_at(
+                || clock,
+                |day: &str| seen.insert(day.to_string()).then(|| probe.clone()),
+            );
+        }
+        for day in ["20000101", "20000102"] {
+            let path = activity_log_dir().join(format!("activity_{day}.md"));
+            let body = std::fs::read_to_string(&path).unwrap_or_default();
+            assert_eq!(
+                body.matches(probe.as_str()).count(),
+                1,
+                "{}",
+                path.display()
+            );
+        }
     }
 
     /// No logger backend is registered, so a `log::` macro in the desktop

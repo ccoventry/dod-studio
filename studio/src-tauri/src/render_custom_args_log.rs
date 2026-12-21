@@ -37,18 +37,19 @@ pub fn take_codec(codec: &RenderCodec, custom_args: &str) -> (String, Option<Str
 
 /// Logs the definition line for a Custom render's arguments the first time
 /// they end a render in today's log file. Call it with the jobs lock released:
-/// it writes to the log.
+/// it writes to the log. The log gives the day of the file the line goes to,
+/// so a render ending at midnight can't be marked for one day and written
+/// into the next (#2000).
 pub fn log_custom_args_once(custom_args: Option<&str>) {
     static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
-    let day = native::activity_log_day();
-    let first = mark_defined(
-        lock_or_recover(&SEEN).get_or_insert_with(Seen::new),
-        &day,
-        custom_args,
-    );
-    if let (true, Some(args)) = (first, custom_args) {
-        native::log_markdown(&custom_args_defined(args));
-    }
+    native::log_markdown_on_day(|day| {
+        let first = mark_defined(
+            lock_or_recover(&SEEN).get_or_insert_with(Seen::new),
+            day,
+            custom_args,
+        );
+        custom_args.filter(|_| first).map(custom_args_defined)
+    });
 }
 
 #[cfg(test)]
