@@ -5,10 +5,10 @@
 //! is short only while nobody asked must not count as one that can never fit.
 //!
 //! So a room check that finds a clip can't fit counts what clean-up would
-//! delete there before it says so ([`count_kept`]). Clean-up takes the oldest
-//! first and tries the same one again at the next ask, so once one has failed
-//! for [`FAILED_GRACE`], no kept take on its drive counts: nothing behind it
-//! is reached. That lasts only while it keeps failing in this hold
+//! delete there before it says so ([`count_kept`]). Once clean-up has failed
+//! on a take for [`FAILED_GRACE`], that take is no room; the takes behind it
+//! still count, as clean-up tries them before one whose delete failed lately
+//! (#1988). That lasts only while it keeps failing in this hold
 //! ([`KeptTakes::asked`], [`KeptTakes::start_hold`]).
 //!
 //! Finding those takes walks every Destinations folder, so one walk serves
@@ -126,12 +126,13 @@ impl KeptTakes {
         Asked::Other
     }
 
-    /// Clean-up has failed on a take on `volume` for [`FAILED_GRACE`], so it
-    /// gets to no finished take there, this batch's own included.
-    pub(super) fn stuck_on(&self, volume: &str) -> bool {
-        self.failed
-            .values()
-            .any(|failing| failing.volume == volume && failing.since.elapsed() >= FAILED_GRACE)
+    /// Clean-up has failed for [`FAILED_GRACE`] on the take at `folder`, or on
+    /// one inside it (a block's folder holds its take), so that take is no
+    /// room. Only that take: clean-up gets to the others (#1988).
+    pub(super) fn stuck_under(&self, folder: &Path) -> bool {
+        self.failed.iter().any(|(key, failing)| {
+            failing.since.elapsed() >= FAILED_GRACE && is_under(Path::new(key), folder)
+        })
     }
 
     /// Time passes: everything noted is `by` older.
@@ -149,8 +150,8 @@ impl KeptTakes {
 }
 
 /// The finished takes on `volume` clean-up will get to, oldest first, from
-/// the last walk while it is fresh, else from a new one. None while it keeps
-/// failing on one there ([`FAILED_GRACE`]).
+/// the last walk while it is fresh, else from a new one. Not one it keeps
+/// failing on ([`KeptTakes::stuck_under`]).
 fn kept_on(state: &Mutex<State>, volume: &str, drive: &impl RoomDrive) -> Vec<KeptTake> {
     let fresh = lock_or_recover(state)
         .kept
@@ -163,12 +164,10 @@ fn kept_on(state: &Mutex<State>, volume: &str, drive: &impl RoomDrive) -> Vec<Ke
         lock_or_recover(state).kept.listed = Some((Instant::now(), Arc::clone(&takes)));
         takes
     });
-    if lock_or_recover(state).kept.stuck_on(volume) {
-        return vec![];
-    }
+    let state = lock_or_recover(state);
     takes
         .iter()
-        .filter(|t| t.volume == volume)
+        .filter(|t| t.volume == volume && !state.kept.stuck_under(&t.folder))
         .cloned()
         .collect()
 }

@@ -108,6 +108,14 @@ pub fn take_cleanup_room_cancelled(job: impl Display, done: usize, total: usize)
     )
 }
 
+/// A take making room failed to delete, said once while it keeps failing
+/// (#1988): the next plans try the takes behind it first.
+pub fn take_cleanup_tried_last(take_folder: impl Display) -> String {
+    format!(
+        "[take-cleanup] {take_folder} couldn't be deleted, so for the next minute making room tries the other finished takes before it."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

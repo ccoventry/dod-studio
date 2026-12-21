@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
@@ -476,6 +477,67 @@ pub struct SpaceNeed {
     pub headroom_bytes: u64,
 }
 
+/// Finished takes `plan_room` doesn't take oldest first, by `folder_key`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TakesAside {
+    /// Queued or rendering (`finished_takes`): never planned.
+    pub busy: HashSet<String>,
+    /// Their delete failed lately ([`FailedDeletes`]): planned only after
+    /// every other take on their drive, so a file left open in the oldest
+    /// take doesn't keep every plan from the takes behind it (#1988).
+    pub failed_lately: HashSet<String>,
+}
+
+/// How long a take whose delete failed is planned last: a few of a hold's
+/// asks, so the takes behind it make the room, and then it is tried in its
+/// turn again, as what held its files open may be gone (#1988).
+pub const FAILED_TRIED_LAST_FOR: Duration = Duration::from_secs(60);
+
+/// The takes clean-up failed to delete lately, for
+/// [`TakesAside::failed_lately`]. Each counts for [`FAILED_TRIED_LAST_FOR`]
+/// from its latest failure.
+#[derive(Debug, Default)]
+pub struct FailedDeletes {
+    /// `folder_key` and when its delete last failed.
+    failed: Vec<(String, Instant)>,
+}
+
+impl FailedDeletes {
+    /// None noted.
+    pub const fn new() -> Self {
+        Self { failed: Vec::new() }
+    }
+
+    /// Notes that deleting `take_folder` failed at `now`. True when it wasn't
+    /// already counted as failed lately, so the caller says so once.
+    pub fn note(&mut self, take_folder: &Path, now: Instant) -> bool {
+        let key = folder_key(&take_folder.to_string_lossy());
+        self.forget_before(now);
+        match self.failed.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, at)) => {
+                *at = now;
+                false
+            }
+            None => {
+                self.failed.push((key, now));
+                true
+            }
+        }
+    }
+
+    /// The takes whose delete failed within [`FAILED_TRIED_LAST_FOR`] of
+    /// `now`, by `folder_key`.
+    pub fn lately(&mut self, now: Instant) -> HashSet<String> {
+        self.forget_before(now);
+        self.failed.iter().map(|(key, _)| key.clone()).collect()
+    }
+
+    fn forget_before(&mut self, now: Instant) {
+        self.failed
+            .retain(|(_, at)| now.saturating_duration_since(*at) < FAILED_TRIED_LAST_FOR);
+    }
+}
+
 /// Where `plan_room` is, for a progress line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoomStep {
@@ -493,7 +555,8 @@ pub enum RoomPlan {
     Enough,
     /// A drive's free space can't be read, so nothing is deleted on a guess.
     Unknown,
-    /// Delete these, oldest first, and the job fits.
+    /// Delete these, oldest first (one whose delete failed lately last), and
+    /// the job fits.
     Delete(Vec<TakeDeletion>),
     /// Even with every finished take on the job's drives deleted, a piece
     /// has no drive with room for it, so none is deleted for a job that won't
@@ -509,7 +572,8 @@ pub enum RoomPlan {
 
 /// Works out which finished takes to delete, oldest first, so the job in
 /// `need` fits: with its `pieces`, else with its `fallback_pieces`. Nothing
-/// is deleted here.
+/// is deleted here. `aside` leaves the busy takes out and puts the ones whose
+/// delete failed lately after the rest.
 ///
 /// `free_of` is the free-space query (`sys::disk::get_available_bytes`, whose
 /// `None` means "can't tell"); `capture_dirs` are the Destinations
@@ -518,7 +582,7 @@ pub enum RoomPlan {
 pub fn plan_room(
     need: &SpaceNeed,
     capture_dirs: &[PathBuf],
-    busy: &HashSet<String>,
+    aside: &TakesAside,
     free_of: impl Fn(&Path) -> Option<u64>,
     mut progress: impl FnMut(RoomStep),
 ) -> RoomPlan {
@@ -543,11 +607,17 @@ pub fn plan_room(
         .map(|pieces| RoomLedger::new(drives, need.headroom_bytes, pieces.clone()));
 
     progress(RoomStep::Looking);
-    let (finished, moved) = scan_takes(capture_dirs, busy);
-    let candidates: Vec<FinishedTake> = finished
+    let (finished, moved) = scan_takes(capture_dirs, &aside.busy);
+    let mut candidates: Vec<FinishedTake> = finished
         .into_iter()
         .filter(|t| ledger.counts(&volume_of(&t.take_folder)))
         .collect();
+    // Stable: the rest stay oldest first, and so do the failed ones after them.
+    candidates.sort_by_key(|t| {
+        aside
+            .failed_lately
+            .contains(&folder_key(&t.take_folder.to_string_lossy()))
+    });
     let moved_takes = moved
         .iter()
         .filter(|t| ledger.counts(&volume_of(t)))

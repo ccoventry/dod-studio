@@ -13,7 +13,8 @@
 //!   can't aim at a folder that's gone.
 //! - **A capture or finish job is about to start** (`capture_manager`,
 //!   `start_queued_render`): with "Only when space is needed", the oldest
-//!   finished takes are deleted until the job fits.
+//!   finished takes are deleted until the job fits, any whose delete failed
+//!   in the last minute after the rest (#1988).
 //!
 //! Which takes may go is `native::hlcr::take_cleanup`'s (a verified render of
 //! every stream, its clip file still there, nothing queued or rendering), and
@@ -29,8 +30,8 @@ use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::take_cleanup::{
-    AfterFinish, CleanupPolicy, KeptAfterFinish, RoomPlan, RoomStep, SpaceNeed, folder_key,
-    format_gb, kept_after_finish, plan_room,
+    AfterFinish, CleanupPolicy, FailedDeletes, KeptAfterFinish, RoomPlan, RoomStep, SpaceNeed,
+    TakesAside, folder_key, format_gb, kept_after_finish, plan_room,
 };
 use native::hlcr::take_delete::{
     TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
@@ -39,8 +40,8 @@ use native::hlcr::take_delete::{
 use native::log_markdown;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -587,6 +588,25 @@ fn end_report(short: bool, shown: bool, say_short: bool) -> EndReport {
     }
 }
 
+/// The takes [`make_room`] failed to delete lately: its next plans try the
+/// takes behind them first, so one with a file held open doesn't keep the
+/// room the others would make from coming (#1988).
+static FAILED_DELETES: Mutex<FailedDeletes> = Mutex::new(FailedDeletes::new());
+
+/// Notes the takes [`make_room`] couldn't delete in [`FAILED_DELETES`], and
+/// writes each to the activity log the first time it fails lately.
+fn note_failed_deletes(failed: &[PathBuf]) {
+    let now = Instant::now();
+    let mut lately = lock_or_recover(&FAILED_DELETES);
+    for folder in failed {
+        if lately.note(folder, now) {
+            log_markdown(&crate::messages::take_cleanup::take_cleanup_tried_last(
+                folder.display(),
+            ));
+        }
+    }
+}
+
 /// Deletes the takes [`make_room`] chose, in order, each on [`DELETING`] (room
 /// coming back) and leaving (`take_leaving`: a scan leaves it out, #2022) from
 /// before its rows go until its delete returns; returns the ones that could
@@ -643,7 +663,10 @@ pub(crate) fn make_room(
         return MadeRoom::Nothing;
     }
     let render = app.state::<RenderManager>();
-    let busy = render.busy_take_keys();
+    let aside = TakesAside {
+        busy: render.busy_take_keys(),
+        failed_lately: lock_or_recover(&FAILED_DELETES).lately(Instant::now()),
+    };
     let why = Why::Room(room_for);
     let mut progress = Progress::new(app.clone(), why);
 
@@ -653,7 +676,7 @@ pub(crate) fn make_room(
     let plan = plan_room(
         &need,
         &dirs,
-        &busy,
+        &aside,
         |target| {
             native::sys::disk::get_available_bytes(target)
                 .map(|free| native::sys::windows_drive::free_for(target, headroom, free))
@@ -760,6 +783,7 @@ pub(crate) fn make_room(
             deleted
         },
     );
+    note_failed_deletes(&failed);
     done.log_tidied();
     // The job's own space check runs next, within the free-space cache's 2 s,
     // and would still see the deleted takes' bytes as taken.
