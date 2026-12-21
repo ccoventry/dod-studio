@@ -245,6 +245,33 @@ mod tests {
         assert_eq!(v.cut_by, Some(crate::capture_manager::CutBy::GameClosed));
     }
 
+    /// Where #2082 meets #2014: a direct-to-video take with no video whose
+    /// sound file ends inside its header (HLAE never finished it), and not
+    /// the clip the batch's end cut, is named cut off by its own files
+    /// (`partial_takes`), not "no video".
+    #[test]
+    fn a_take_whose_sound_ends_in_its_header_is_cut_off_not_no_video() {
+        let scratch = Scratch::new("no_video_take_header_fragment");
+        let block = scratch.path().join("b0");
+        take_with_sound(&block, b"RIFF");
+        let manifest = manifest("direct_to_video", &[block]);
+        let mut verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+        crate::partial_takes::mark_ended_batch_takes(
+            &manifest,
+            &mut verified,
+            None,
+            crate::capture_manager::Records::default(),
+            crate::capture_manager::CutBy::Cancel,
+            None,
+        );
+        let v = &verified[0];
+        assert!(!v.no_video && !v.captured);
+        assert_eq!(
+            v.short_take.map(|p| p.cause),
+            Some(native::hlcr::take_length::PartialCause::CutOff)
+        );
+    }
+
     /// Review of #2089: a take Render While Capturing rendered and deleted
     /// while its block keeps another file (here its sound) is captured, not
     /// "no video".
