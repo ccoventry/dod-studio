@@ -181,6 +181,12 @@ when off. Force-calls the per-frame `poll()` first, so chaining a cvar set
 and a status query on one `;`-joined console line reports the post-change
 state, not the state from before that line ran.
 
+It also shows a `demo player:` line read from DemoPlayer.dll: the demo's
+clock, its start and end, `paused` or `playing` (and `loading`) and the
+speed, or `no demo`, so Watch in Game's pause at a clip's end (#2113) can be
+read here. The `done:` line a hook-run batch writes when it finishes ends
+with `, clock <seconds>`, the demo clock it stopped at.
+
 ### `ds_hud_deathmsg`
 
 Raises DoD's four-line cap on the kill feed, moves it, hides frags, injects

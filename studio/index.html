@@ -286,6 +286,11 @@
               </div>
               <div id="preview-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
             </div>
+            <!-- Watch in Game and Test Capture's steps: watch_in_game.js (#2113). -->
+            <div id="watch-progress" class="preview-progress" role="status" hidden>
+              <p id="watch-progress-text" class="status-indicator"></p>
+              <div id="watch-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            </div>
             <div id="detail-streaks-container">
               <p class="placeholder-text" style="color: var(--text-muted);" data-str="HIGHLIGHTS.EMPTY_SELECT_DEMO">Select a demo in the Master List to view its killstreak details.</p>
             </div>
@@ -2395,6 +2400,7 @@
           <span id="find-by-player-status" class="status-text"></span>
         </div>
         <div id="find-by-player-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+        <p id="find-by-player-match-legend" class="status-text find-by-player-match-legend" hidden data-str="FIND_BY_PLAYER.MATCH_LEGEND"></p>
         <div class="table-wrapper find-by-player-table-wrap">
           <table id="find-by-player-table">
             <thead>
@@ -2406,6 +2412,7 @@
                 <th data-str="FIND_BY_PLAYER.HEADER_AS">Their name</th>
                 <th data-str="FIND_BY_PLAYER.HEADER_FILE">File</th>
                 <th data-str="FIND_BY_PLAYER.HEADER_IN_PROJECT">In project</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_MATCH" data-str-title="FIND_BY_PLAYER.MATCH_TITLE">Same match</th>
               </tr>
             </thead>
             <tbody id="find-by-player-body"></tbody>

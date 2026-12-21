@@ -71,6 +71,7 @@ pub mod source_copies;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;
 pub mod viewdemo_refresh;
+pub mod watch_batch;
 
 // ── Re-export wall ────────────────────────────────────────────────────────────
 // All items below were previously at the top level of patch.rs.
@@ -94,8 +95,8 @@ pub use engine::{PatchStage, StreamPatcher};
 
 pub use builder::{
     TakeLinksGuard, WorkspaceGuard, build_batch_queue, build_director_message,
-    build_director_stufftext, build_preview_patch_jobs, estimate_batch_capture_blocks,
-    playdemo_safe_stem, spawn_patch_batch,
+    build_director_stufftext, build_preview_patch_jobs, build_watch_queue,
+    estimate_batch_capture_blocks, playdemo_safe_stem, spawn_patch_batch,
 };
 
 pub use scanner::{
