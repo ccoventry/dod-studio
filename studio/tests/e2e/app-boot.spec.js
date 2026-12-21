@@ -4,6 +4,7 @@
 // one pane in its own harness, so this is the one that notices a main.js
 // wiring slip (#683).
 import { test, expect, waitForBoot } from './fixtures.js';
+import { trackRequests } from './boot_requests.js';
 
 const GIB = 1024 ** 3;
 
@@ -400,6 +401,20 @@ test('the boot watchdog hears the boot finish and shows nothing', async ({ page 
   await page.goto('/index.html');
   await waitForBoot(page);
   await expect(page.locator('#boot-watchdog-banner')).toHaveCount(0);
+});
+
+// The watchdog's log line reads the page's resource-timing buffer, which
+// stopped at 250 entries and so counted 246 scripts of a ~322-script boot
+// until boot_watchdog.js raised it (#1957). A boot here loads more than 250, so
+// the page's own count passes 250 only if the page raised the buffer.
+test("the page's timing buffer keeps every script a boot loads, past the default 250 (#1957)", async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const arrived = trackRequests(page).scripts();
+  const timed = await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter((entry) => /\.js(\?|$)/.test(entry.name)).length);
+  expect(arrived).toBeGreaterThan(250);
+  expect(timed).toBeGreaterThan(250);
 });
 
 test('a boot whose scripts never arrive reloads once, then says to restart', async ({ page }) => {
