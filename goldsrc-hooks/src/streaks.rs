@@ -791,6 +791,10 @@ mod tests {
             skipped,
             ["a kill timed before the one before it counts as no gap"]
         );
+    }
+
+    #[test]
+    fn the_weapons_list_names_a_kill_with_no_weapon_unknown() {
         // The weapons column names a kill with no weapon the same way.
         let streak = Streak::new("milo", &kills(&[(1.0, ""), (2.0, "K98"), (3.0, " ")])).unwrap();
         assert_eq!(streak.weapons, "Unknown, K98");
