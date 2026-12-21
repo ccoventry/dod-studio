@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
 import { queueTotals } from './queue_totals.js';
+import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { STRINGS } from './strings.js';
 
 const demos = [
@@ -35,6 +37,11 @@ describe('queueTotals', () => {
     const t = queueTotals([{ streaks: [repeat, shown, plain] }], same);
     expect(counts(t.review)).toEqual({ Unmarked: 1, Keep: 0, Maybe: 0, Skip: 1 });
     expect(t.highlights).toBe(3);
+  });
+
+  it('counts with no lookups given as with queue_same_highlights.js\'s "no copies known"', () => {
+    const mixed = [...demos, { streaks: [{ curation: undefined }, { curation: 'Maybe' }] }];
+    expect(queueTotals(mixed)).toEqual(queueTotals(mixed, NO_SAME_HIGHLIGHTS));
   });
 
   it('is all zeros for no demos', () => {
