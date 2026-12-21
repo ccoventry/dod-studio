@@ -17,10 +17,21 @@
 //! every demo under a directory and prints an FNV-1a of the result, so the
 //! same run before and after a change can be diffed.
 //!
+//! An arithmetic overflow in the parser shows as PANIC only in a dev build,
+//! which has overflow checks; in `--release` it wraps and shows as ERR or OK
+//! (#1976). So look for one with a dev build, which is fast enough because
+//! `dem` builds at opt-level 3 there:
+//!
+//!     cargo run -p dem --example mangle_probe -- <demo.dem> [count]
+//!
 //! The mutation strategies are the ones that produced #225's original crash:
 //! splice a valid header/signon onto a tail slice taken at an arbitrary byte
 //! offset, truncate mid-frame, and flip bytes in the frame headers (where a
-//! length or a frame type lives) rather than uniformly across the file.
+//! length or a frame type lives) rather than uniformly across the file. Two
+//! more join them: a header and tail slice whose directory offset points past
+//! the end, and a zeroed run of bytes past the header (#1976). Seeds reported
+//! before #1976 were drawn from four strategies, so they map to other mutants
+//! now.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
