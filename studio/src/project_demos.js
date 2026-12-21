@@ -415,7 +415,10 @@ export function createProjectDemos({
   }
 
   // Hands the moves on, not waited for: the rows are already at their new
-  // files, and the grouping that follows has its own place on the line.
+  // files, and the grouping that follows has its own place on the line. A
+  // failed follow is logged where it fails (ipc_bridge.js) and the regroup
+  // catches its own errors, so the catch only keeps a throw added later from
+  // going unhandled.
   function followMoves(moves) {
     if (moves.length === 0) return;
     Promise.resolve(onRelocated(moves)).catch((err) => logFrontendEvent(M.followFailedLog(err)));
