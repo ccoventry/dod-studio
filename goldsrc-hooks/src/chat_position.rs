@@ -474,15 +474,21 @@ fn describe(up: i32) -> String {
 
 /// The status words: the failure when there is one, else where the chat is
 /// and, when known, the y its first line starts at and the game's own.
+///
+/// The game's own y is 0 only before its first chat message: the stored y
+/// starts at 0 in client.dll's data and the game writes it only when a
+/// message arrives, while any real y is a screen height less the HUD's rows.
+/// So 0 there says the chat is not drawn yet, not that it sits at the top
+/// (#2001). The test is on the game's own y, not a flag set in
+/// [`moved_chat_y`], so a message that arrives through the stock call (the
+/// cvar back at 0) counts too.
 fn status_text(want: i32, moved: i32, failure: &str, y_now: Option<i32>) -> String {
     if !failure.is_empty() {
         return format!("{NAME} = {want}: not applied -- {failure}");
     }
-    let at = y_now.map_or(String::new(), |now| {
-        format!(
-            " (first line at y {now}, the game's own {})",
-            now.wrapping_add(moved)
-        )
+    let at = y_now.map_or(String::new(), |now| match now.wrapping_add(moved) {
+        0 => " (not drawn yet: the game sets its y at the first chat message)".to_string(),
+        own => format!(" (first line at y {now}, the game's own {own})"),
     });
     format!("{NAME} = {want}: the chat draws {}{at}", describe(moved))
 }
@@ -690,6 +696,26 @@ mod tests {
         assert!(
             failed.starts_with(&format!("{NAME} = 150: not applied -- could not find")),
             "{failed}"
+        );
+    }
+
+    /// Before the game's first chat message its stored y is still the 0 it
+    /// starts at (shifted by any move), which the status must not give as a
+    /// position (#2001).
+    #[test]
+    fn before_the_first_chat_message_the_status_says_not_drawn_yet() {
+        assert_eq!(
+            status_text(150, 150, "", Some(-150)),
+            format!(
+                "{NAME} = 150: the chat draws 150 px higher (not drawn yet: the game sets its y at the first chat message)"
+            ),
+            "before the first chat message the stored y is the game's 0 shifted by the move"
+        );
+        assert_eq!(
+            status_text(0, 0, "", Some(0)),
+            format!(
+                "{NAME} = 0: the chat draws where the game puts it (not drawn yet: the game sets its y at the first chat message)"
+            )
         );
     }
 
