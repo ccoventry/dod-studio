@@ -30,6 +30,7 @@ pub mod game_requests;
 pub mod game_reuse;
 pub mod hd;
 pub mod headshot_louder;
+pub mod highlights;
 pub mod hook_dll;
 pub mod killfeed_layout;
 pub mod map_builds;

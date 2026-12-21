@@ -18,5 +18,6 @@ pub mod take_plan;
 pub mod take_record;
 pub mod take_settings;
 pub mod take_tidy;
+pub mod test_capture;
 
 pub use autosave::{RenderJob, RenderJobStatus, RenderSessionData};

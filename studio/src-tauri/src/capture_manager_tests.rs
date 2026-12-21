@@ -29,6 +29,30 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
     assert_eq!(p["recent_skipped_pct"], 0.0);
 }
 
+/// Render While Capturing (#861) renders a batch's takes only when the
+/// setting is on, the batch is not AGR, and it is not a Test Capture (#2113).
+#[test]
+fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture() {
+    use native::patch::CaptureMode;
+    let real = "session_20261217_100000";
+    assert!(renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(
+        false,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(true, CaptureMode::Agr, real));
+    assert!(!renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        "test_capture_20261217_100000"
+    ));
+}
+
 /// An OBS clip OBS never recorded (#2027) leaves the `take0000\all`
 /// folder OBS mode made before the start, and its take state file: not
 /// captured, so its highlight stays ticked. The recorded one beside it is.
