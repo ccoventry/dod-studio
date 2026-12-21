@@ -3,7 +3,7 @@
 //!
 //! Studio no longer makes one for a user (the Link Folder to Game button went
 //! in #779). The folder-walk tests need a real link to prove a walk skips it,
-//! a capture batch links its folders beside `hl.exe` (`sys::mklink`), and a
+//! a capture batch links its folders beside `hl.exe` (`sys::folder_link`), and a
 //! Render While Capturing batch writes each clip through a link of its own
 //! that Studio may point at another drive before the clip starts (#1489,
 //! [`repoint`]). It is made through the Win32 reparse-point call rather than

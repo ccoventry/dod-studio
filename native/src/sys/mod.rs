@@ -23,6 +23,9 @@ pub mod file_move;
 pub mod file_presence;
 /// A file's version resource, read without loading it (#1492).
 pub mod file_version;
+/// The capture batch's folder links beside `hl.exe`, made without `cmd`
+/// (#1846, #1915).
+pub mod folder_link;
 /// Every folder scan goes through this walker: it skips junctions and
 /// symlinks and stops at a depth cap (#376).
 pub mod folder_walk;
@@ -57,9 +60,6 @@ pub mod launched_game;
 /// Starts the HLAE launcher outside a dev Studio's job and tracks it (#545).
 pub mod launcher;
 pub mod minimize;
-/// The capture batch's folder links beside `hl.exe`, made without `cmd`
-/// (#1846, #1915).
-pub mod mklink;
 /// The DLLs a running process has loaded: which hook DLL a game has (#725).
 pub mod modules;
 pub mod packet_limit;

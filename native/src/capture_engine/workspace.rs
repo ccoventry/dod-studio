@@ -6,7 +6,7 @@ use super::leftovers::Leftovers;
 use super::{CaptureJob, EngineEvent, abort};
 use crate::log_markdown;
 use crate::shared::paths::ScratchClear;
-use crate::sys::mklink::{MklinkError, link_junction};
+use crate::sys::folder_link::{FolderLinkError, link_junction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -250,13 +250,13 @@ fn link_capture_folders(
                 ));
                 leftovers.add_pool_junction(junction_path);
             }
-            Err(MklinkError::UnusablePath) => {
+            Err(FolderLinkError::UnusablePath) => {
                 return Err(crate::messages::capture_dir_unusable_path(
                     junction_path.display(),
                     target_dir.display(),
                 ));
             }
-            Err(MklinkError::Failed(e)) => {
+            Err(FolderLinkError::Failed(e)) => {
                 return Err(crate::messages::capture_dir_link_failed(
                     junction_path.display(),
                     target_dir.display(),

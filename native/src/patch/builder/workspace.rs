@@ -2,7 +2,7 @@
 //! channel-based patch worker.
 
 use super::*;
-use crate::sys::mklink::link_junction;
+use crate::sys::folder_link::link_junction;
 
 pub struct WorkspaceGuard {
     pub session_junction: std::path::PathBuf,
