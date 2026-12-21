@@ -299,6 +299,22 @@ fn a_demo_row_with_a_semicolon_is_left_out_of_the_games_window() {
     );
 }
 
+/// Studio's analysed demos, listed in the game's window (up row), leave out
+/// a `;` demo too, since that window's demo bar can't load it; the Demos
+/// tab's list keeps it (#2148).
+#[test]
+fn a_semicolon_demo_among_studios_analysed_demos_is_left_out_of_the_games_window() {
+    let paths = ["D:/d/t;x.dem".to_string(), "D:/d/a.dem".to_string()];
+    assert_eq!(
+        studio_rows(paths.clone(), |_| true, true),
+        vec!["studio:/../", "\"D:/d/a.dem\""]
+    );
+    assert_eq!(
+        studio_rows(paths, |_| true, false),
+        vec!["\"D:/d/a.dem\"", "\"D:/d/t;x.dem\""]
+    );
+}
+
 #[test]
 fn a_name_in_two_search_paths_is_listed_once() {
     let entries = [
