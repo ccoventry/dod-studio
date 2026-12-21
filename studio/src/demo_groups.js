@@ -203,10 +203,15 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
     offers,
     answer,
     /** `gone` is leaving the queue and `replacement`, a copy of the same
-     *  recording, stays (#1963): it takes `gone`'s place in its group. The
-     *  caller redraws the queue and marks the project unsaved. */
+     *  recording (#1963) or its repaired demo (#2081), stays: it takes
+     *  `gone`'s place in its saved answer, and the log says so, since the saved
+     *  group's keys change with no other line saying why. The caller redraws
+     *  the queue and marks the project unsaved. */
     replacePart(gone, replacement) {
-      decisions = withPartReplaced(decisions, gone, replacement);
+      const next = withPartReplaced(decisions, gone, replacement);
+      const changed = next.find((d, i) => d !== decisions[i]);
+      decisions = next;
+      if (changed) logFrontendEvent(W.partReplacedLog(changed.decision, ...namesOf([gone, replacement])));
     },
     menuActions(demo) {
       if (groupOf(decisions, demo, getDemos())) return { ungroup: () => ungroup(demo), group: null };

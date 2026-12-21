@@ -570,5 +570,6 @@ export const WORKSPACE_STRINGS = {
     goneLog: (names) => `[demo groups] not saved: a part left the queue while asked about ${names.join(', ')}`,
     NOT_NOW_LOG: 'not now',
     decidedLog: (decision, names) => `[demo groups] ${decision}: ${names.join(', ')}`,
+    partReplacedLog: (decision, gone, replacement) => `[demo groups] ${decision}: ${replacement} takes the place of ${gone}`,
   },
 };
