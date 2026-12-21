@@ -299,7 +299,7 @@ class Train:
         the PR or has no comments: a new issue for a small find, which belongs on the noticed list
         (docs/pr_rules.md, "Where an unrelated finding goes"). An issue opened before either, a newer
         one that got a comment and doesn't name the PR, or an open PR passes. A number GitHub can't
-        read is reported as a problem; a failure reading the PR itself raises ToolError as before."""
+        read is reported as a problem; a failure reading the PR itself raises ToolError."""
         numbers = review_findings.small_filed_numbers(comments)
         if not numbers:
             return None

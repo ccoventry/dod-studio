@@ -460,6 +460,7 @@ class TrainTests(unittest.TestCase):
     def test_a_number_github_cannot_read_is_a_findings_problem(self):
         problem = self.findings_of(self.small_filed(), {3000: mt.ToolError("gh: Not Found (HTTP 404)")})
         self.assertIn("can't read", problem)
+        self.assertIn("#3000", problem)
         self.assertIn("--skip-findings-check 1", problem)
 
     def test_dry_run_reports_every_pr_when_one_filed_number_is_unreadable(self):

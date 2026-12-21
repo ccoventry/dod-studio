@@ -327,7 +327,6 @@ class SmallFiledNumbersTest(unittest.TestCase):
         self.assertEqual(rf.small_filed_numbers([]), [])
 
 
-
 class StandingListsTest(unittest.TestCase):
     def test_the_close_issues_workflow_skips_exactly_the_standing_lists(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "close_issues_on_dev.yml").read_text()
