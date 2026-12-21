@@ -64,7 +64,7 @@ impl Streak {
         }
         let mut weapons: Vec<&str> = Vec::new();
         for (_, weapon) in kills {
-            let weapon = weapon_text(weapon);
+            let weapon = analysis::weapon_label(weapon);
             if !weapons.contains(&weapon) {
                 weapons.push(weapon);
             }
@@ -75,11 +75,11 @@ impl Streak {
             .iter()
             .enumerate()
             .map(|(i, (time, weapon))| match i {
-                0 => weapon_text(weapon).to_string(),
+                0 => analysis::weapon_label(weapon).to_string(),
                 _ => format!(
                     "(+{}) {}",
                     gap_text(*time - in_order[i - 1].0),
-                    weapon_text(weapon)
+                    analysis::weapon_label(weapon)
                 ),
             })
             .collect::<Vec<_>>()
@@ -164,17 +164,6 @@ pub fn with_damage(text: String, found: &Found) -> String {
     match &found.damage {
         Some(damage) => format!("{damage} {text}"),
         None => text,
-    }
-}
-
-/// A kill's weapon as the tab shows it, as the Highlights page writes it
-/// (`CaptureStreak::update_visuals`): a `Weapon::` prefix dropped, the name
-/// trimmed, and "Unknown" for a kill with none, never a blank between two
-/// commas (#2203).
-fn weapon_text(weapon: &str) -> &str {
-    match weapon.strip_prefix("Weapon::").unwrap_or(weapon).trim() {
-        "" => analysis::WEAPON_UNKNOWN,
-        name => name,
     }
 }
 
