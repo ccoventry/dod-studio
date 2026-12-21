@@ -415,3 +415,17 @@ test('a boot whose scripts never arrive reloads once, then says to restart', asy
   expect(await page.evaluate(() => window.dodStudioBoot.state())).toBe('stuck');
   expect(await page.evaluate(() => sessionStorage.getItem('dodstudio.bootReloaded'))).toBe('1');
 });
+
+// A spec's handler for a command lib.rs doesn't register is never called in the
+// built app; the mock throws for it, so the spec fails instead of passing
+// against a stale name (#2170).
+test('a handler for a command the app does not register fails the test', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.no_such_command = () => null;
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect.poll(() => pageErrors.join('\n')).toContain("a handler for 'no_such_command'");
+  // Expected here; left in place, fixtures.js would fail this test on it.
+  pageErrors.splice(0);
+});

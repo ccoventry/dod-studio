@@ -3,13 +3,16 @@
     python -m unittest discover -s .github/scripts -p "test_*.py"
 """
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_changes import OUTPUTS, decide  # noqa: E402
+from ci_changes import OUTPUTS, decide, main  # noqa: E402
 
 
 def on(paths, event="pull_request", base="dev"):
@@ -17,7 +20,7 @@ def on(paths, event="pull_request", base="dev"):
     return {name for name in OUTPUTS if result[name]}
 
 
-ALL = set(OUTPUTS) - {"docs_only"}
+ALL = set(OUTPUTS)
 
 
 class EverythingTests(unittest.TestCase):
@@ -37,7 +40,7 @@ class EverythingTests(unittest.TestCase):
 
 class AreaTests(unittest.TestCase):
     def test_docs_only_runs_nothing(self):
-        self.assertEqual(on(["docs/README.md", "CLAUDE.md", "tools/agent-kit/README.md"]), {"docs_only"})
+        self.assertEqual(on(["docs/README.md", "CLAUDE.md", "tools/agent-kit/README.md"]), set())
 
     def test_a_readme_inside_a_crate_still_counts_for_the_crate(self):
         self.assertEqual(on(["goldsrc-hooks/README.md"]), {"rust", "hooks"})
@@ -84,6 +87,36 @@ class AreaTests(unittest.TestCase):
 
     def test_windows_separators_are_normalised(self):
         self.assertEqual(on(["studio\\src\\main.js"]), {"frontend", "web_python"})
+
+
+class LogLineTests(unittest.TestCase):
+    def log_line(self, paths):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = Path(tmp) / "changed.txt"
+            files.write_text("".join(p + "\n" for p in paths), encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(main(["--event", "pull_request", "--base", "dev", "--files", str(files)]), 0)
+        return err.getvalue().strip()
+
+    def test_a_docs_only_pr_logs_none(self):
+        self.assertEqual(self.log_line(["docs/README.md"]), "1 changed files: none")
+
+    def test_the_log_lists_the_areas_that_run(self):
+        self.assertEqual(self.log_line(["studio/src/main.js"]), "1 changed files: frontend, web_python")
+
+
+class WiringTests(unittest.TestCase):
+    def test_every_area_output_is_read_by_ci(self):
+        # An output no job reads is dead code (docs_only was, #2175). `everything`
+        # is the log's summary line, not a job switch.
+        ci = (Path(__file__).resolve().parent.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for name in OUTPUTS:
+            if name == "everything":
+                continue
+            with self.subTest(output=name):
+                self.assertIn(f"{name}: ${{{{ steps.areas.outputs.{name} }}}}", ci)
+                self.assertIn(f"needs.changes.outputs.{name}", ci)
 
 
 if __name__ == "__main__":
