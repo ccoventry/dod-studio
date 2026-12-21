@@ -88,12 +88,14 @@ mod tests {
         }
     }
 
-    /// A take as HLAE leaves it: `sound.wav` in `take0000`, and the video
-    /// in `take0000\all` when FFmpeg ran.
+    /// A take as HLAE leaves it: a finished `sound.wav` in `take0000`, and
+    /// the video in `take0000\all` when FFmpeg ran. A wav that ends inside
+    /// its header is one HLAE never finished (#2014), which this leaves to
+    /// the batch's end or the take check to name.
     fn take(block: &Path, with_video: bool) {
         let take = block.join("take0000");
         std::fs::create_dir_all(take.join("all")).unwrap();
-        std::fs::write(take.join("sound.wav"), b"RIFF").unwrap();
+        std::fs::write(take.join("sound.wav"), wav(88200, 88200)).unwrap();
         if with_video {
             std::fs::write(take.join("all").join("video.avi"), b"RIFF").unwrap();
         }
