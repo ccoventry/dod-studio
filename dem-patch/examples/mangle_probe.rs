@@ -52,6 +52,8 @@ impl Rng {
 }
 
 const HEADER_SIZE: usize = 544;
+/// Bytes `Strategy::Zero` zeroes, the size of the holes that found #1976.
+const ZEROED_RUN: usize = 512;
 
 #[derive(Clone, Copy, Debug)]
 enum Strategy {
@@ -63,15 +65,19 @@ enum Strategy {
     Flip,
     /// Header + a tail slice, with the directory offset left pointing past EOF.
     DanglingDirectory,
+    /// Zero a run of bytes past the header: a zeroed length byte is the case
+    /// flipping one random byte rarely hits (#1976's director message).
+    Zero,
 }
 
 fn mutate(src: &[u8], seed: u64) -> (Strategy, Vec<u8>) {
     let mut rng = Rng(seed | 1);
-    let strategy = match rng.below(4) {
+    let strategy = match rng.below(5) {
         0 => Strategy::Splice,
         1 => Strategy::Truncate,
         2 => Strategy::Flip,
-        _ => Strategy::DanglingDirectory,
+        3 => Strategy::DanglingDirectory,
+        _ => Strategy::Zero,
     };
     let body = src.len().saturating_sub(HEADER_SIZE);
     let out = match strategy {
@@ -105,6 +111,13 @@ fn mutate(src: &[u8], seed: u64) -> (Strategy, Vec<u8>) {
                 let bogus = (HEADER_SIZE + rng.below(v.len() - HEADER_SIZE)) as u32;
                 v[540..544].copy_from_slice(&bogus.to_le_bytes());
             }
+            v
+        }
+        Strategy::Zero => {
+            let mut v = src.to_vec();
+            let at = (HEADER_SIZE + rng.below(body)).min(v.len());
+            let end = (at + ZEROED_RUN).min(v.len());
+            v[at..end].fill(0);
             v
         }
     };
