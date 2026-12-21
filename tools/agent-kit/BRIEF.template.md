@@ -30,7 +30,7 @@ line in your results file (the main session comments there). Open an issue of it
 player can hit, at medium or above; a crash, a hang or lost data; a security or privacy problem; a high or
 medium problem in CI, tests, the merge train or the release tooling that would let a bug ship. Write
 anything smaller, and any other agent-kit problem, in your results file under "Noticed in passing", one line
-each, for the main session to add to the noticed list #NOTICED.
+each, for the main session to add to the noticed list #2273.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
 of theirs means wait, and never stop a process you didn't start.
 Before reporting a game crash, check memory known-game-crashes.md (e.g. any dod_lennon2 HLTV demo crashes

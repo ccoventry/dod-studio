@@ -44,7 +44,7 @@ finding. Anything smaller goes under "Noticed in passing" (below), not in the fi
 - **Noticed in passing:** small problems the PR did not cause (low, nit, cleanup, a stale doc, a missing
   test with no known bug, a rare case no one can reach today), one line each (where, what, severity),
   five at most; past five, one line saying how many more and in which files. They are not findings: the
-  fix round writes them in its report for the main session to add to the noticed list #NOTICED, and
+  fix round writes them in its report for the main session to add to the noticed list #2273, and
   gives them one row between them.
 - **Checked and fine:** what you checked that held, so the fix round does not re-check it.
 
