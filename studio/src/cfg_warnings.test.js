@@ -69,3 +69,39 @@ describe('Launch Preview', () => {
     expect(STRINGS.CAPTURE_CONFIG.INIT_COMMANDS_INFO_TITLE).toContain("Launch Preview and Launch Game don't");
   });
 });
+
+// Config text and typed commands go into the banners as text (#2202).
+describe('config text in the banners', () => {
+  const MARKUP = '<b>x</b>&y';
+  const SHOWN = '&lt;b&gt;x&lt;/b&gt;&amp;y';
+  const schedBanner = () => elements['#scheduled-commands-warning-banner'].innerHTML;
+
+  it.each([
+    ['a conflicting value', { conflicts: [{ cvar: 'fps_max', values: [{ value: MARKUP, kind: 'config', file: 'a.cfg', line: 1 }, { value: '100', kind: 'initial' }], effective: { value: '100', kind: 'initial' }, scheduled: false }] }],
+    ['a config file name', { conflicts: [{ cvar: 'fps_max', values: [{ value: '99', kind: 'config', file: MARKUP, line: 1 }, { value: '100', kind: 'initial' }], effective: { value: '100', kind: 'initial' }, scheduled: false }] }],
+    ['a fatal value', { fatalCvars: [{ cvar: 'cl_lw', value: MARKUP, required: '1', file: 'config.cfg', line: 2 }] }],
+    ['a banned command', { bannedInit: [{ command: `host_framerate ${MARKUP}` }] }],
+    ['a command too long', { tooLongInit: [`echo ${MARKUP}`] }],
+    ['an unseen cvar value', { unseen: [{ cvar: 'mirv_fov', value: MARKUP, file: 'movie.cfg', line: 4 }] }],
+    ['an unseen cvar file', { unseen: [{ cvar: 'mirv_fov', value: '105', file: MARKUP, line: 4 }] }],
+    ['a no-op command', { noopInit: [{ command: `mirv_movie_filename ${MARKUP}`, cvar: 'mirv_movie_filename', source: 'Initial Commands' }] }],
+  ])('shows %s under Initial Commands as text', async (_, report) => {
+    scanGameConfigs.mockResolvedValue(report);
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', []);
+
+    expect(initBanner()).toContain(SHOWN);
+    expect(initBanner()).not.toContain('<b>');
+  });
+
+  it.each([
+    ['a banned command', { bannedScheduled: [{ command: `dem_speed ${MARKUP}` }] }],
+    ['a hazard command', { custom: [{ kind: 'hazard', command: `fps_max ${MARKUP}` }] }],
+    ['an asymmetric value', { asymmetric: [{ cvar: 'fps_max', baseline: { value: '100', kind: 'initial' }, after: { value: MARKUP, kind: 'after', offsetSeconds: 1 } }] }],
+  ])('shows %s under Scheduled Commands as text', async (_, report) => {
+    scanGameConfigs.mockResolvedValue(report);
+    await refreshCfgWarnings('C:/Games/Half-Life/hl.exe', []);
+
+    expect(schedBanner()).toContain(SHOWN);
+    expect(schedBanner()).not.toContain('<b>');
+  });
+});
