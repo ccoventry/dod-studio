@@ -18,7 +18,7 @@
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::log_markdown;
@@ -547,9 +547,28 @@ impl ObsSession {
     }
 
     /// Whether a block's recording is running. False after a block whose
-    /// start failed, which records nothing (#2071).
-    pub fn is_recording(&self) -> bool {
+    /// start failed, which records nothing (#2071). Not
+    /// `ObsClient::is_recording`, which asks OBS.
+    pub fn has_active_block(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// The activity-log line for the go-ahead the game got after waiting
+    /// `waited` for this clip's start. Read in the pass that ran the start, so
+    /// it describes that clip. The line says "Recording" only while a block
+    /// records; after a start that did not happen it says whether the game
+    /// plays on unrecorded or the batch ends there (a Cancel, or OBS lost or
+    /// refusing), without blaming OBS, since the start can fail on Studio's
+    /// side too (#2071).
+    pub fn go_ahead_line(&self, waited: std::time::Duration) -> String {
+        let waited_ms = waited.as_millis();
+        if self.has_active_block() {
+            crate::messages::obs_recording_game_waited(waited_ms)
+        } else if self.is_dead() || self.cancel.load(Ordering::Relaxed) {
+            crate::messages::obs_not_recording_batch_ends(waited_ms)
+        } else {
+            crate::messages::obs_not_recording_game_plays_on(waited_ms)
+        }
     }
 
     /// A session whose OBS went away and couldn't be reached again, for the
@@ -779,6 +798,7 @@ pub(super) fn fold_into_take(recorded: &Path, dest: &Path) -> Result<PathBuf, St
 
 #[cfg(test)]
 mod tests {
+    use super::super::fake_obs::{FakeObs, Reply};
     use super::*;
     use crate::test_support::Scratch;
 
@@ -870,31 +890,97 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A block whose start OBS refused records nothing, so the go-ahead's
-    /// log line must not say the clip is recording (#2071).
-    #[test]
-    fn a_block_whose_start_obs_refused_is_not_recording() {
-        use super::super::fake_obs::{Reply, serve};
-
-        let root = scratch("refused_start");
-        let obs = serve(|kind, _| match kind {
-            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": false })),
-            "SetRecordDirectory" => Reply::err("refused"),
-            _ => Reply::ok(serde_json::json!({})),
-        });
+    /// A session whose next block starts against a fake OBS answering with
+    /// `reply`, its current block already stopped.
+    fn session_starting_against(
+        root: &Path,
+        reply: impl FnMut(&str, &serde_json::Value) -> Reply + Send + 'static,
+    ) -> (ObsSession, FakeObs) {
+        let obs = super::super::fake_obs::serve(reply);
         let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
-        assert!(session.is_recording(), "a block is active");
         session.active = None;
         session.next_block = 0;
         session.take_folders = vec![root.join("chain_01_b0")];
         session.client = Arc::new(Mutex::new(Some(client)));
+        (session, obs)
+    }
+
+    const WAITED: std::time::Duration = std::time::Duration::from_millis(9);
+
+    #[test]
+    fn a_go_ahead_while_obs_records_logs_recording() {
+        let session = session_recording(Path::new("unused"), std::time::Instant::now());
+
+        assert!(session.has_active_block());
+        assert_eq!(
+            session.go_ahead_line(WAITED),
+            crate::messages::obs_recording_game_waited(9)
+        );
+    }
+
+    /// A block whose start OBS refused records nothing, so the go-ahead's
+    /// log line must not say the clip is recording (#2071). The refusal is
+    /// `SetRecordDirectory`'s, which leaves the batch going, so the line says
+    /// the game plays on.
+    #[test]
+    fn a_block_whose_start_obs_refused_is_not_recording() {
+        let root = scratch("refused_start");
+        let (mut session, obs) = session_starting_against(&root, |kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": false })),
+            "SetRecordDirectory" => Reply::err("refused"),
+            _ => Reply::ok(serde_json::json!({})),
+        });
 
         session.begin_block();
 
         assert_eq!(session.skipped.len(), 1, "got: {:?}", session.skipped);
-        assert!(!session.is_recording());
+        assert!(!session.has_active_block());
         assert_eq!(obs.sent("StartRecord"), 0);
+        assert_eq!(
+            session.go_ahead_line(WAITED),
+            crate::messages::obs_not_recording_game_plays_on(9)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A refused `StartRecord` ends the batch in the same pass
+    /// (`ObsSession::refused`), so the go-ahead's line must not say the game
+    /// plays on (#2071).
+    #[test]
+    fn a_go_ahead_after_a_refused_start_record_says_the_batch_ends() {
+        let root = scratch("refused_start_record");
+        let (mut session, _obs) = session_starting_against(&root, |kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": false })),
+            "StartRecord" => Reply::err("refused"),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+
+        session.begin_block();
+
+        assert!(session.is_dead(), "got: {:?}", session.skipped);
+        let line = session.go_ahead_line(WAITED);
+        assert_eq!(line, crate::messages::obs_not_recording_batch_ends(9));
+        assert!(!line.contains("plays on"), "{line}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A Cancel during the start's wait is the user's, not a failure, and
+    /// ends the batch in the same pass (#2071).
+    #[test]
+    fn a_go_ahead_after_a_cancelled_start_has_no_failed_wording() {
+        let root = scratch("cancelled_start_line");
+        let (mut session, _obs) = session_starting_against(&root, |kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": true })),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+        session.cancel = Arc::new(AtomicBool::new(true));
+
+        session.begin_block();
+
+        let line = session.go_ahead_line(WAITED);
+        assert_eq!(line, crate::messages::obs_not_recording_batch_ends(9));
+        assert!(!line.contains("fail"), "{line}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

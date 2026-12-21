@@ -541,12 +541,9 @@ impl<'a> BatchWatch<'a> {
         });
         if let Some(Ok(crate::sys::game_remote::Sent::Delivered)) = sent
             && let Some(waited) = self.go_ahead.sent()
+            && let Some(session) = self.obs_session.as_ref()
         {
-            let recording = self
-                .obs_session
-                .as_ref()
-                .is_some_and(crate::obs::ObsSession::is_recording);
-            log_markdown(&super::markers::go_ahead_line(recording, waited));
+            log_markdown(&session.go_ahead_line(waited));
         }
     }
 

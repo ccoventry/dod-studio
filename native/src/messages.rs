@@ -737,11 +737,22 @@ pub fn obs_recording_game_waited(waited_ms: u128) -> String {
     format!("[OBS] Recording; the game waited {waited_ms} ms for it and plays on")
 }
 
-/// The go-ahead's line when OBS's start for the clip failed (#2071).
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// goes on (#2071). Neutral on why: the start can fail on Studio's side too.
 pub fn obs_not_recording_game_plays_on(waited_ms: u128) -> String {
     format!(
-        "[OBS] Not recording: OBS's start for this clip failed; the game waited {waited_ms} ms \
-         and plays on unrecorded"
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms and plays on unrecorded"
+    )
+}
+
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// ends in the same pass (a Cancel, or OBS lost or refusing), whose own line
+/// says why (#2071).
+pub fn obs_not_recording_batch_ends(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms, and the batch ends"
     )
 }
 
