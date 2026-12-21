@@ -3,7 +3,7 @@ import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_brid
 import { createQueueSplit } from './queue_split.js';
 import { renderMasterList, initMasterPane, setRepairDemoHandlers, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
-import { resetMapWarnings } from './map_warnings.js';
+import { resetMapWarnings, keepMapWarningsFor } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
@@ -121,7 +121,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     renderList: (demos, idx, onSelect) => renderMasterList(demos, idx, onSelect),
     renderDetail: (demo, idx) => renderDetailView(demo, idx),
     clearChecked: clearCheckedPaths,
-    resetMapWarnings,
+    resetMapWarnings, keepMapWarningsFor,
     updateFooter: (demos) => updateDemoFooter(demos),
     markDirty: () => markProjectDirty(),
     // Match and half per demo (#685), from the analyzer cache; declared

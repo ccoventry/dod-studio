@@ -6,7 +6,7 @@ vi.mock('./download_progress.js', () => ({ mapDownloadLine: vi.fn(), showBytes: 
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 import { checkDemoMaps } from './ipc_bridge.js';
-import { refreshMapWarnings, resetMapWarnings, listMapProblems, listLibraryUses, dropArrivedWads, usesBannerStatus } from './map_warnings.js';
+import { refreshMapWarnings, resetMapWarnings, keepMapWarningsFor, listMapProblems, listLibraryUses, dropArrivedWads, usesBannerStatus } from './map_warnings.js';
 
 const OLD = 0xbb690c32;
 const NEW = 0xe4d5f058;
@@ -149,5 +149,57 @@ describe('the banner shows its own bar for maps only (#1617)', () => {
   it('a WAD row downloads under the bottom-left panel, a map row under the banner line', () => {
     expect(usesBannerStatus({ state: 'missingWads' })).toBe(false);
     expect(usesBannerStatus({ state: 'wrongBuild' })).toBe(true);
+  });
+});
+
+describe('the banner follows the queue when it is replaced (#2007)', () => {
+  // A missing map's row for the demo at `path`, as checkDemoMaps answers.
+  const missing = (path, mapName) => ({
+    demoPath: path, demoName: path.split('/').pop(), state: 'missing', expectedChecksum: OLD, mapName, detail: '',
+  });
+
+  beforeEach(() => {
+    globalThis.document = { querySelector: () => null };
+    resetMapWarnings();
+  });
+
+  it('drops the maps of sessions no longer in the queue', async () => {
+    // Rescan Recent Sessions scans A, then B, then reopens C.
+    checkDemoMaps.mockResolvedValue([
+      missing('D:/a/1.dem', 'dod_saints2_b2'), missing('D:/a/2.dem', 'dod_armory_b6'),
+      missing('D:/b/1.dem', 'dod_saints2_b2'), missing('D:/c/1.dem', 'dod_harrington'),
+    ]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    keepMapWarningsFor(['D:/c/1.dem', 'D:/c/2.dem']);
+    const problems = listMapProblems();
+    expect(problems.map((p) => p.mapName)).toEqual(['dod_harrington']);
+    expect(problems[0].demoPaths).toEqual(['D:/c/1.dem']);
+  });
+
+  it("keeps a map's row with only the demos still queued", async () => {
+    checkDemoMaps.mockResolvedValue([missing('D:/a/1.dem', 'dod_saints2_b2'), missing('D:/b/2.dem', 'dod_saints2_b2')]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    keepMapWarningsFor(['D:/b/2.dem']);
+    expect(listMapProblems()[0].demos).toEqual(['2.dem']);
+    expect(listMapProblems()[0].demoPaths).toEqual(['D:/b/2.dem']);
+  });
+
+  it('drops the note of demos playing on a library build once they leave the queue', async () => {
+    checkDemoMaps.mockResolvedValue([
+      { ...missing('D:/a/old.dem', 'dod_chemille'), state: 'fromLibrary' },
+      { ...missing('D:/c/older.dem', 'dod_chemille'), state: 'fromLibrary' },
+    ]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    keepMapWarningsFor(['D:/c/older.dem']);
+    expect(listLibraryUses()[0].demos).toEqual(['older.dem']);
+    keepMapWarningsFor(['D:/c/other.dem']);
+    expect(listLibraryUses()).toEqual([]);
+  });
+
+  it('leaves every problem whose demos are all still queued', async () => {
+    checkDemoMaps.mockResolvedValue([missing('D:/c/1.dem', 'dod_harrington')]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    keepMapWarningsFor(['D:/c/1.dem', 'D:/c/2.dem']);
+    expect(listMapProblems()).toHaveLength(1);
   });
 });

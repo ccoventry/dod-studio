@@ -177,6 +177,39 @@ function syncWadProblem(row) {
   });
 }
 
+/** Keeps each problem, and each demo in the note under the banner, to the
+ *  demos still in the queue (`demoPaths`), dropping one left with none: the
+ *  banner is about the queue's demos, and a queue replaced in place (Rescan
+ *  Recent Sessions opening one project after another, #2007) otherwise kept
+ *  the maps of demos no longer in it. Redraws only when something went. An
+ *  empty queue is resetMapWarnings's. */
+export function keepMapWarningsFor(demoPaths) {
+  const queued = new Set(demoPaths);
+  const queuedNames = new Set([...queued].map(fileName));
+  let changed = false;
+  for (const [key, problem] of problems) {
+    const kept = problem.demoPaths.filter((path) => queued.has(path));
+    if (kept.length === problem.demoPaths.length) continue;
+    changed = true;
+    if (kept.length === 0) {
+      problems.delete(key);
+      continue;
+    }
+    const keptNames = new Set(kept.map(fileName));
+    problem.demoPaths = kept;
+    problem.demos = problem.demos.filter((name) => keptNames.has(name));
+  }
+  // The note's uses hold names alone (map_builds_logic.js's addLibraryUse).
+  for (const [key, use] of libraryUses) {
+    const kept = use.demos.filter((name) => queuedNames.has(name));
+    if (kept.length === use.demos.length) continue;
+    changed = true;
+    if (kept.length === 0) libraryUses.delete(key);
+    else use.demos = kept;
+  }
+  if (changed) render();
+}
+
 /** Forget everything — used when the queue is cleared. */
 export function resetMapWarnings() {
   problems = new Map();
