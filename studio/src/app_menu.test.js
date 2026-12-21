@@ -1,7 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { altMenuFor, isTextEntry, menuItemAfter, startAltMenuKeys } from './app_menu.js';
-import { STRINGS } from './strings.js';
+import { focusAfterPick, startAltMenuKeys, startOpenMenuKeys } from './app_menu.js';
 
 /** A key event as the page gets it: Node has Event but no KeyboardEvent. */
 function key(type, init) {
@@ -10,44 +8,18 @@ function key(type, init) {
 
 /** A window and document that take listeners, and a body whose classes can
  *  be read back. */
-function page(activeElement = null) {
+function page(activeElement = null, dialogOpen = undefined) {
   const classes = new Set();
   const doc = new EventTarget();
   doc.activeElement = activeElement;
   doc.body = { classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) } };
   const win = new EventTarget();
   const openMenu = vi.fn();
-  startAltMenuKeys({ win, doc, openMenu });
+  startAltMenuKeys({ win, doc, openMenu, dialogOpen });
   return { win, doc, openMenu, held: () => classes.has('alt-held') };
 }
 
 describe('Alt + a letter opens a menu (#2060)', () => {
-  it('Alt + F opens File and Alt + H opens Help, either case', () => {
-    expect(altMenuFor({ altKey: true, key: 'f' })).toBe('file');
-    expect(altMenuFor({ altKey: true, key: 'F', shiftKey: true })).toBe('file');
-    expect(altMenuFor({ altKey: true, key: 'h' })).toBe('help');
-  });
-
-  it('a letter without Alt, another letter, or Ctrl + Alt (AltGr) opens nothing', () => {
-    expect(altMenuFor({ altKey: false, key: 'f' })).toBeNull();
-    expect(altMenuFor({ altKey: true, key: 'x' })).toBeNull();
-    expect(altMenuFor({ altKey: true, ctrlKey: true, key: 'f' })).toBeNull();
-    expect(altMenuFor({ altKey: true, metaKey: true, key: 'h' })).toBeNull();
-    expect(altMenuFor({ altKey: true })).toBeNull();
-  });
-
-  it('each menu in the page opens by the first letter of its label, no letter twice', () => {
-    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-    const menus = [...html.matchAll(/data-menu="(\w+)">\s*<button[^>]*><span class="menu-label" data-str="NAV\.(\w+)">/g)];
-    expect(menus.map(([, menu]) => menu)).toEqual(['file', 'help']);
-    const letters = menus.map(([, menu, label]) => {
-      const letter = STRINGS.NAV[label][0].toLowerCase();
-      expect(altMenuFor({ altKey: true, key: letter })).toBe(menu);
-      return letter;
-    });
-    expect(new Set(letters).size).toBe(letters.length);
-  });
-
   it('Alt + F opens the menu and keeps the key from the page', () => {
     const { win, openMenu } = page();
     const event = key('keydown', { key: 'f', altKey: true });
@@ -64,6 +36,14 @@ describe('Alt + a letter opens a menu (#2060)', () => {
     expect(openMenu).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
     expect(held()).toBe(false);
+  });
+
+  it('Alt + F opens nothing while a dialog is up, since the menu would open under it', () => {
+    const { win, openMenu } = page(null, () => true);
+    const event = key('keydown', { key: 'f', altKey: true });
+    win.dispatchEvent(event);
+    expect(openMenu).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
   });
 
   it('the letters are underlined while Alt is held, until it is let go', () => {
@@ -85,34 +65,66 @@ describe('Alt + a letter opens a menu (#2060)', () => {
   });
 });
 
-describe('isTextEntry (#2060)', () => {
-  it('text inputs, text areas and editable elements take typing', () => {
-    expect(isTextEntry({ tagName: 'INPUT', type: 'text' })).toBe(true);
-    expect(isTextEntry({ tagName: 'INPUT', type: 'number' })).toBe(true);
-    expect(isTextEntry({ tagName: 'INPUT' })).toBe(true);
-    expect(isTextEntry({ tagName: 'TEXTAREA' })).toBe(true);
-    expect(isTextEntry({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+/** A window with a menu's keys started on it and a list's own key handler
+ *  after them, as master_pane.js and analyzer_browser.js add theirs. */
+function menuPage({ open = true } = {}) {
+  const items = [{ focus: vi.fn() }, { focus: vi.fn() }];
+  const doc = { activeElement: items[0] };
+  const win = new EventTarget();
+  let isOpen = open;
+  const escape = vi.fn(() => { isOpen = false; });
+  startOpenMenuKeys({ win, doc, openItems: () => (isOpen ? items : null), escape });
+  const list = vi.fn();
+  win.addEventListener('keydown', list);
+  return { win, items, escape, list };
+}
+
+describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
+  it('ArrowDown moves to the next item and reaches no list behind the menu', () => {
+    const { win, items, list } = menuPage();
+    const event = key('keydown', { key: 'ArrowDown' });
+    win.dispatchEvent(event);
+    expect(items[1].focus).toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    expect(list).not.toHaveBeenCalled();
   });
 
-  it('a checkbox, a button or no focus at all does not', () => {
-    expect(isTextEntry({ tagName: 'INPUT', type: 'checkbox' })).toBe(false);
-    expect(isTextEntry({ tagName: 'BUTTON' })).toBe(false);
-    expect(isTextEntry(null)).toBe(false);
+  it('Enter reaches no list behind the menu, and keeps its default so the focused item clicks', () => {
+    const { win, list } = menuPage();
+    const event = key('keydown', { key: 'Enter' });
+    win.dispatchEvent(event);
+    expect(list).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('Esc closes the menu and reaches nothing else', () => {
+    const { win, escape, list } = menuPage();
+    win.dispatchEvent(key('keydown', { key: 'Escape' }));
+    expect(escape).toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('with no menu open the keys go on to the page', () => {
+    const { win, escape, list } = menuPage({ open: false });
+    for (const k of ['ArrowDown', 'ArrowUp', 'Enter', 'Escape']) win.dispatchEvent(key('keydown', { key: k }));
+    expect(list).toHaveBeenCalledTimes(4);
+    expect(escape).not.toHaveBeenCalled();
   });
 });
 
-describe('menuItemAfter (#2060)', () => {
-  const items = ['new', 'load', 'save'];
-
-  it('the arrows step through the items and wrap at both ends', () => {
-    expect(menuItemAfter(items, 'new', 1)).toBe('load');
-    expect(menuItemAfter(items, 'save', 1)).toBe('new');
-    expect(menuItemAfter(items, 'new', -1)).toBe('save');
+describe('focusAfterPick (#2060)', () => {
+  it('an item picked from a menu the keys opened hands the focus back', () => {
+    const item = {};
+    const back = { focus: vi.fn() };
+    focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back });
+    expect(back.focus).toHaveBeenCalled();
   });
 
-  it('with no item focused, down starts at the first and up at the last', () => {
-    expect(menuItemAfter(items, null, 1)).toBe('new');
-    expect(menuItemAfter(items, null, -1)).toBe('save');
-    expect(menuItemAfter([], null, 1)).toBeNull();
+  it('an item that moved the focus itself, or a menu the mouse opened, keeps it where it is', () => {
+    const back = { focus: vi.fn() };
+    focusAfterPick({ doc: { activeElement: { dialog: true } }, panel: { contains: () => false }, back });
+    expect(back.focus).not.toHaveBeenCalled();
+    const item = {};
+    expect(() => focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back: null })).not.toThrow();
   });
 });

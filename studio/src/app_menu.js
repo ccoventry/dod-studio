@@ -12,51 +12,21 @@
 // .menu-dropdown-panel in index.html. Their click handlers, defined in
 // main.js/updater_pane.js, needed no changes at all.
 
-// Alt + a letter opens a menu, as in most Windows programs (#2060). The menus
-// are HTML, not a native Windows menu, so the mnemonics don't come for free.
-// Each letter is the first of its menu's label, underlined while Alt is held
-// (`body.alt-held` in styles.css), and no letter is used twice.
-const ALT_MENU_KEYS = new Map([
-  ['f', 'file'],
-  ['h', 'help'],
-]);
+import { altMenuFor, isTextEntry, menuItemAfter } from './app_menu_logic.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
 
-// <input> types that take no typing, so Alt + a letter there still opens a
-// menu: a checkbox keeps focus after a click, and must not swallow it.
-const NON_TEXT_INPUTS = new Set(['button', 'checkbox', 'radio', 'range', 'color', 'submit', 'reset', 'file', 'image']);
-
-/** The `data-menu` of the menu this keydown opens, or null. Ctrl or Meta with
- *  Alt is never a menu key: Ctrl + Alt is AltGr on many layouts, which types
- *  a letter. */
-export function altMenuFor(event) {
-  if (!event.altKey || event.ctrlKey || event.metaKey) return null;
-  // Chromium's autofill sends keydown events with no key.
-  return ALT_MENU_KEYS.get((event.key || '').toLowerCase()) ?? null;
-}
-
-/** Whether keys typed into `el` are text, which Alt + a letter is left to. */
-export function isTextEntry(el) {
-  if (!el) return false;
-  if (el.isContentEditable) return true;
-  if (el.tagName === 'TEXTAREA') return true;
-  return el.tagName === 'INPUT' && !NON_TEXT_INPUTS.has((el.type || 'text').toLowerCase());
-}
-
-/** The item `step` places after `current` in `items` (-1 goes back), wrapping
- *  at both ends; the first (or, going back, the last) when none has focus. */
-export function menuItemAfter(items, current, step) {
-  if (items.length === 0) return null;
-  const at = items.indexOf(current);
-  if (at < 0) return step > 0 ? items[0] : items[items.length - 1];
-  return items[(at + step + items.length) % items.length];
-}
+// The keys an open menu keeps from the rest of the page (#2060).
+const OPEN_MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Enter', 'Escape']);
 
 /** Listens for Alt + a menu's letter on `win` and calls `openMenu(name)`,
- *  unless the focus is in a text field. While Alt is held (outside a text
- *  field) `doc.body` carries `alt-held`, which underlines the letters; it
- *  goes when Alt is let go, the window loses focus (Alt + Tab never sends the
- *  key-up) or the page is hidden. */
-export function startAltMenuKeys({ win, doc, openMenu }) {
+ *  unless the focus is in a text field or a dialog is up. A dialog's `.modal`
+ *  scrim covers the menu bar, so a menu opened there would sit unseen under
+ *  it and take the focus off the dialog; the mouse can't reach it there, and
+ *  the keys don't either. `dialogOpen` is for tests. While Alt is held
+ *  (outside a text field) `doc.body` carries `alt-held`, which underlines the
+ *  letters; it goes when Alt is let go, the window loses focus (Alt + Tab
+ *  never sends the key-up) or the page is hidden. */
+export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyDialogOpen(doc, win) }) {
   const setHeld = (held) => doc.body?.classList.toggle('alt-held', held);
   win.addEventListener('keydown', (e) => {
     if (isTextEntry(doc.activeElement)) return;
@@ -65,7 +35,7 @@ export function startAltMenuKeys({ win, doc, openMenu }) {
       return;
     }
     const menu = altMenuFor(e);
-    if (!menu) return;
+    if (!menu || dialogOpen()) return;
     e.preventDefault();
     openMenu(menu);
   });
@@ -74,6 +44,42 @@ export function startAltMenuKeys({ win, doc, openMenu }) {
   });
   win.addEventListener('blur', () => setHeld(false));
   doc.addEventListener('visibilitychange', () => setHeld(false));
+}
+
+/** While a menu is open it owns Up, Down, Enter and Esc. They are heard on
+ *  `win` in the capture phase, before any pane's own key handler, and go no
+ *  further: the Studio tab's queue and the Demo Analyzer's list listen for
+ *  the same keys, and would also move their selection, load a demo, or take
+ *  the click that closes the menu (#2060). Enter keeps its default, so the
+ *  focused item still clicks. `openItems()` gives the open menu's items the
+ *  arrows reach, or null when no menu is open; `escape()` closes it. */
+export function startOpenMenuKeys({ win, doc, openItems, escape }) {
+  win.addEventListener(
+    'keydown',
+    (e) => {
+      if (!OPEN_MENU_KEYS.has(e.key)) return;
+      const items = openItems();
+      if (!items) return;
+      // Immediate, so a later capture listener on `win` doesn't hear it either.
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        escape();
+        return;
+      }
+      if (e.key === 'Enter') return;
+      e.preventDefault();
+      menuItemAfter(items, doc.activeElement, e.key === 'ArrowDown' ? 1 : -1)?.focus();
+    },
+    true,
+  );
+}
+
+/** After an item is picked, the focus goes back to where it was before the
+ *  keys opened the menu, as Windows menus do, rather than staying on the
+ *  hidden item. An item that moved the focus itself (one that opened a
+ *  dialog) keeps it, as does a menu opened by the mouse (`back` null). */
+export function focusAfterPick({ doc, panel, back }) {
+  if (back && panel.contains(doc.activeElement)) back.focus?.();
 }
 
 export function initAppMenu() {
@@ -86,11 +92,11 @@ export function initAppMenu() {
     focusBeforeKeys = null;
   }
 
-  /** The open menu's own items a key can reach: Open Recent's submenu rows
-   *  open on hover and are left out. */
+  /** The open menu's own items a key can reach, or null when no menu is
+   *  open: Open Recent's submenu rows open on hover and are left out. */
   function openItems() {
     const panel = document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
-    if (!panel) return [];
+    if (!panel) return null;
     return [...panel.querySelectorAll(':scope > button.menu-dropdown-item')].filter((b) => !b.disabled);
   }
 
@@ -106,7 +112,7 @@ export function initAppMenu() {
       menu.classList.add('open');
     }
     // The first item takes focus, so Enter or the arrows go on from the keys.
-    menuItemAfter(openItems(), null, 1)?.focus();
+    menuItemAfter(openItems() ?? [], null, 1)?.focus();
   }
 
   menus.forEach((menu) => {
@@ -130,22 +136,24 @@ export function initAppMenu() {
     });
     // Any click inside the panel — including on an item — closes the menu
     // after the item's own listener (registered elsewhere) has run.
-    menu.querySelector('.menu-dropdown-panel')?.addEventListener('click', () => closeAll());
+    const panel = menu.querySelector('.menu-dropdown-panel');
+    panel?.addEventListener('click', () => {
+      const back = focusBeforeKeys;
+      closeAll();
+      focusAfterPick({ doc: document, panel, back });
+    });
   });
 
   document.addEventListener('click', () => closeAll());
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
+  startOpenMenuKeys({
+    win: window,
+    doc: document,
+    openItems,
+    escape: () => {
       const back = focusBeforeKeys;
       closeAll();
       back?.focus?.();
-      return;
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const items = openItems();
-    if (items.length === 0) return;
-    e.preventDefault();
-    menuItemAfter(items, document.activeElement, e.key === 'ArrowDown' ? 1 : -1)?.focus();
+    },
   });
   startAltMenuKeys({ win: window, doc: document, openMenu: openByKey });
 
