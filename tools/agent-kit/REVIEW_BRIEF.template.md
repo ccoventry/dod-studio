@@ -12,8 +12,9 @@ READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUD
 Scope: {{SCOPE}}. When the scope is a range of commits, the rest of the PR has been reviewed: check that
 the last review's findings are really fixed, look for what the fixes broke, and read other code only where
 the new commits reach it. What a merge of `dev` brought in is outside the range; how its conflicts were
-resolved is inside. Don't go looking outside the range, but report whatever you come across there, whatever
-its severity.
+resolved is inside. Don't go looking outside the range. A serious problem you come across there (a bug a
+player can hit, at medium or above; a crash, a hang or lost data; a security or privacy problem) is still a
+finding. Anything smaller goes under "Noticed in passing" (below), not in the findings.
 
 ## What to report
 
@@ -25,7 +26,10 @@ its severity.
   write "left for the owner's call" or "fine to leave"; if it needs the owner's decision, give the question in one line, the options and your recommendation, ready to go on the standing list #1936.
 - **A finding about the PR's own change is fixed or tested in the PR**, never proposed as "file it" or
   "do it later": a PR does not merge with its own bug or test deferred. Mark clearly any finding that is
-  an unrelated problem the PR did not cause (a bug, a stale doc or a missing test in code it did not touch); only those may be filed as new issues (docs/pr_rules.md, "A PR merges only once...").
+  an unrelated problem the PR did not cause (a bug, a stale doc or a missing test in code it did not touch); only those may be filed, as docs/pr_rules.md, "Where an unrelated finding goes" says. Before calling one
+  new, search open and closed issues for it (`gh issue list --state all -S "<key words>"`) and name any
+  that covers it. When it is the same bug the PR fixes, in a neighbouring place, mark it "sibling of this
+  PR's fix": the fix round fixes it in the PR.
 - **Each finding:** a number, where (file and line), the scenario that goes wrong, severity
   (high / medium / low / nit), confidence, how it was verified (read, probe, test, mutation), and
   the fix you propose, with the test that would catch it.
@@ -36,6 +40,10 @@ its severity.
   PR's author runs before merge: Brain account, game lock, a worktree build) or **owner** (it needs
   the owner's eyes, ears or own setup, such as VEGAS 14 or a real non-QWERTY keyboard). Most steps
   are agent steps; "needs the game" alone never makes one an owner step.
+- **Noticed in passing:** small problems the PR did not cause (low, nit, cleanup, a stale doc, a missing
+  test with no known bug, a rare case no one can reach today), one line each (where, what, severity),
+  five at most. They are not findings: the fix round adds them to the noticed list #NOTICED and gives
+  them one row between them.
 - **Checked and fine:** what you checked that held, so the fix round does not re-check it.
 
 Write the report to `{{OUT}}` and hand back a short summary. The fix round then posts the PR's

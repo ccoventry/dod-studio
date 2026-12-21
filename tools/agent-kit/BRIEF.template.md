@@ -24,6 +24,11 @@ Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they ap
 can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
 Anything that truly needs the user goes in your results file; a question for the owner is written there as one line, the options, a recommendation and its source (the main session puts it on the standing list #1936, CLAUDE.md), and a review finding about your own PR that needs the owner's call has the row `Waiting: #1936 "<question's first words>"` (the PR waits for the answer); `Filed #1936` is only for an unrelated question. Decisions already made for your item are in
 your prompt: don't re-open them.
+A problem you notice that your item did not cause (in a test run too) follows docs/pr_rules.md, "Where an
+unrelated finding goes": search the issues first; open an issue of its own only for a bug a player can hit
+(medium or above), a crash, a hang, lost data, or a security or privacy problem that you saw happen or read
+in the code; write anything smaller, and any agent-kit problem, in your results file under "Noticed in
+passing", one line each, for the main session to add to the noticed list #NOTICED.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
 of theirs means wait, and never stop a process you didn't start.
 Before reporting a game crash, check memory known-game-crashes.md (e.g. any dod_lennon2 HLTV demo crashes
