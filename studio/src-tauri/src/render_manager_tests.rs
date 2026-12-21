@@ -1916,15 +1916,9 @@ fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
 // a batch runs. Each test stops where Studio could close or crash and asks
 // what the next start would offer.
 
-/// A row's Cancel as `cancel_render_job` makes it: the row's cancel under
-/// the jobs lock, then the recovery file's sync.
+/// A row's Cancel through `cancel_rows_to`, as the Cancel commands make it.
 fn cancel(manager: &RenderManager, path: &Path, folder_end: char) {
-    for job in lock_or_recover(&manager.jobs).iter_mut() {
-        if job.clip.take_folder.ends_with(folder_end) {
-            manager.cancel_row(job);
-        }
-    }
-    manager.sync_idle_autosave_to(path);
+    manager.cancel_rows_to(path, |j| j.clip.take_folder.ends_with(folder_end));
 }
 
 fn has_entry(session: &RenderSessionData, name: &str) -> bool {
@@ -1988,6 +1982,78 @@ fn a_cancel_while_clear_queue_stops_the_batch_does_not_write_the_file_back() {
     cancel(&manager, &path, 'b');
     assert!(!path.exists());
     assert!(next_start_offer(&path).is_none());
+}
+
+/// Cancel on one row, as `cancel_render_job` picks it by id.
+#[test]
+fn a_cancel_of_one_rendering_row_by_id_takes_its_entry_out_of_the_file() {
+    let (manager, _dir, path) = three_row_manager("rm_1916_cancel_one_id");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    let b = id_of(&manager, 'b');
+    assert_eq!(manager.cancel_rows_to(&path, |j| j.id == b), (1, 0));
+    assert!(!has_entry(&saved(&path), "b"));
+    assert_eq!(next_start_offer(&path).map(|o| o.pending_count), Some(1));
+}
+
+/// Cancel (N) on the ticked rows, as `cancel_render_jobs` picks them: the
+/// Finished row is left alone and the Rendering one leaves the file.
+#[test]
+fn a_cancel_of_ticked_rows_takes_a_rendering_rows_entry_out_of_the_file() {
+    let (manager, _dir, path) = three_row_manager("rm_1916_cancel_ticked");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    let ticked = [id_of(&manager, 'a'), id_of(&manager, 'b')];
+    assert_eq!(
+        manager.cancel_rows_to(&path, |j| ticked.contains(&j.id)),
+        (1, 0)
+    );
+    let on_disk = saved(&path);
+    assert!(!has_entry(&on_disk, "b"));
+    assert_eq!(status_of(&on_disk, "a"), AutosaveJobStatus::Completed);
+}
+
+/// FFmpeg ended Finished just as the Cancel reached the render, which had
+/// taken the row's entry out already.
+#[test]
+fn a_rendering_row_that_finishes_as_it_is_cancelled_is_still_offered_as_finished() {
+    let (manager, _dir, path) = three_row_manager("rm_1916_finish_as_cancelled");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    cancel(&manager, &path, 'b');
+    set_status(&manager, 'b', "Finished");
+    mark_finished_in_autosave_to(
+        &path,
+        &manager.jobs,
+        &manager.render_session,
+        &id_of(&manager, 'b'),
+    );
+    assert_eq!(status_of(&saved(&path), "b"), AutosaveJobStatus::Completed);
+    let offer = next_start_offer(&path).expect("c is still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (1, 2));
+}
+
+/// An older file's Completed stub matches a row on its folder alone, so the
+/// cancel takes only the row's own Pending entry.
+#[test]
+fn a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder() {
+    let (manager, _dir, path) = three_row_manager("rm_1916_stub_kept");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    lock_or_recover(&manager.render_session)
+        .as_mut()
+        .expect("the batch's session")
+        .jobs
+        .insert(0, autosave_job("c", AutosaveJobStatus::Completed, false));
+    cancel(&manager, &path, 'c');
+    let on_disk = saved(&path);
+    let entries_for_c = on_disk
+        .jobs
+        .iter()
+        .filter(|j| j.take_folder.ends_with('c'))
+        .count();
+    assert_eq!(entries_for_c, 1);
+    assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Completed);
 }
 
 // ── A clip a running batch rendered before its hand-off arrived (#2024) ──────

@@ -147,6 +147,9 @@ pub(super) fn sync_idle_autosave_to(
 /// landed between the job's own status and this update put it back to
 /// Queued, and a Completed entry would recover it as done. The row check, the
 /// mark and the write share one jobs lock, the order `requeue_rows` takes.
+/// A row with no entry gets a Completed one: a Cancel that reached its render
+/// as FFmpeg ended took the entry out (#1916), and a recovery still lists the
+/// finished take.
 pub(super) fn mark_finished_in_autosave_to(
     path: &Path,
     jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>,
@@ -161,6 +164,8 @@ pub(super) fn mark_finished_in_autosave_to(
         if let Some(rj) = autosave_entry(session, &job.clip) {
             rj.status = AutosaveJobStatus::Completed;
             rj.output_path = job.output_path.clone();
+        } else {
+            session.jobs.push(autosave_job_of(job));
         }
         save_autosave_to(path, session);
     }
