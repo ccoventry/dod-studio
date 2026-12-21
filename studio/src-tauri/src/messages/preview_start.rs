@@ -35,6 +35,23 @@ pub fn preview_path_unplayable(name: impl Display) -> String {
     )
 }
 
+/// Studio's own copy of a demo (trimmed, #207, or converted, #1549) in a
+/// folder the game's console can't take a path to, such as a Windows user
+/// folder with an accented letter (#2269).
+pub fn preview_copy_unplayable(name: impl Display, folder: impl Display) -> String {
+    format!(
+        "DoD Studio plays {name} from its own copy in {folder}, and the game can't open that folder from where it is: its path has a character the game's console can't take (a letter with an accent or from another alphabet, a \" or a ;), or is too long. Launch Preview can't play this demo on this Windows account."
+    )
+}
+
+/// Studio's own copy of a demo on another drive than the game, and a hook DLL
+/// from before #779, which can't open it there.
+pub fn preview_copy_hook_dll_too_old(name: impl Display, folder: impl Display) -> String {
+    format!(
+        "DoD Studio plays {name} from its own copy in {folder}, on another drive than the game, and the hook DLL DoD Studio is set to is too old to open a demo there. Use the hook DLL DoD Studio comes with."
+    )
+}
+
 /// A preview refused before it started; `line` is the toast text.
 pub fn preview_not_started(line: impl Display) -> String {
     format!("⛔ **Preview not started** — {line}")
@@ -55,6 +72,12 @@ mod tests {
         assert!(unplayable.starts_with("The game can't open Grüße.dem where it is"));
         assert!(unplayable.contains("over 240 characters"), "{unplayable}");
         assert!(PREVIEW_NEEDS_HOOK_DLL.starts_with("Launch Preview needs"));
+        let copy = preview_copy_unplayable("a.dem", "D:/Gr\u{fc}\u{df}e/data");
+        assert!(
+            copy.starts_with("DoD Studio plays a.dem from its own copy in D:/Gr\u{fc}\u{df}e/data")
+        );
+        assert!(!copy.contains("Move or rename"), "{copy}");
+        assert!(preview_copy_hook_dll_too_old("a.dem", "D:/x").contains("too old"));
         assert_eq!(preview_not_started("x"), "⛔ **Preview not started** — x");
         assert!(GAME_STARTED_BY_ANOTHER_STUDIO.ends_with("(#1235)"));
     }

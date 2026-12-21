@@ -8,14 +8,15 @@
 //! protocol-47 demo, which `viewdemo` refuses: it plays from a converted copy
 //! in Studio's own folder (#1549, `protocol48_demos`). A demo the game can't
 //! reach, or a game without the hook DLL, gets no preview, and the refusal
-//! says why: the `<stem>_preview.dem` copy with a bookmark per highlight that
-//! Launch Preview used to patch instead is gone (#2269).
+//! says why (#2269).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::demo_preview::PreviewError;
 use crate::messages::preview_start::{
-    PREVIEW_NEEDS_HOOK_DLL, preview_demo_missing, preview_hook_dll_too_old, preview_path_unplayable,
+    PREVIEW_NEEDS_HOOK_DLL, preview_copy_hook_dll_too_old, preview_copy_unplayable,
+    preview_demo_missing, preview_hook_dll_too_old, preview_path_unplayable,
 };
 
 use native::patch::PatcherConfig;
@@ -39,58 +40,142 @@ const SETTLE: Duration = Duration::from_secs(5);
 /// the same message loses to it.
 const TAB_AFTER: Duration = Duration::from_secs(3);
 
-/// The `viewdemo` argument for previewing `demo` in place (the highlights'
-/// demo, or its trimmed copy, #207). `Err` is the line saying why the game
-/// can't play it: no hook DLL, no such file, an older hook DLL and a demo on
-/// another drive, or a path the console can't take (#2269).
-pub fn plan(config: &PatcherConfig, dod_dir: &Path, demo: &Path) -> Result<String, String> {
-    let Some(dll) = config.goldsrc_hooks_dll() else {
+/// Which file a refusal names: the demo the player picked, or Studio's own
+/// copy of it (trimmed, #207, or converted, #1549), which the player can't
+/// move.
+#[derive(Clone, Copy)]
+pub enum Shown<'a> {
+    Demo,
+    CopyOf(&'a Path),
+}
+
+impl Shown<'_> {
+    /// The name the line gives: the picked demo's, for a copy too.
+    fn name(self, demo: &Path) -> String {
+        let named = match self {
+            Shown::Demo => demo,
+            Shown::CopyOf(original) => original,
+        };
+        named
+            .file_name()
+            .unwrap_or(named.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// The folder Studio keeps the copy `demo` in, for a copy's line.
+    fn folder(demo: &Path) -> String {
+        demo.parent().unwrap_or(demo).display().to_string()
+    }
+
+    fn too_old(self, demo: &Path) -> String {
+        match self {
+            Shown::Demo => preview_hook_dll_too_old(self.name(demo)),
+            Shown::CopyOf(_) => preview_copy_hook_dll_too_old(self.name(demo), Self::folder(demo)),
+        }
+    }
+
+    fn unplayable(self, demo: &Path) -> String {
+        match self {
+            Shown::Demo => preview_path_unplayable(self.name(demo)),
+            Shown::CopyOf(_) => preview_copy_unplayable(self.name(demo), Self::folder(demo)),
+        }
+    }
+}
+
+/// How the game reaches a demo it can open.
+#[derive(Debug, PartialEq, Eq)]
+enum Reach {
+    /// By this `viewdemo` argument.
+    Arg(String),
+    /// By its full path, but the hook DLL is older than #779 and can't.
+    TooOldDll,
+    /// Not at all: a path the console can't take, or a network path.
+    Unreachable,
+}
+
+/// [`Reach`] from the demo's path relative to the game's folder and its full
+/// path (`native::preview_in_place::viewdemo_arg_any_drive`), each `None`
+/// when there is none the console takes. `plays_other_drives` reads the hook
+/// DLL, so it is asked only for a demo with no relative path.
+fn reach(
+    relative: Option<String>,
+    full_path: Option<String>,
+    plays_other_drives: impl FnOnce() -> bool,
+) -> Reach {
+    if let Some(arg) = relative {
+        return Reach::Arg(arg);
+    }
+    match full_path {
+        Some(arg) if plays_other_drives() => Reach::Arg(arg),
+        Some(_) => Reach::TooOldDll,
+        None => Reach::Unreachable,
+    }
+}
+
+/// The `viewdemo` argument for previewing `demo` in place with the hook DLL
+/// `dll`. `Err` is the line saying why the game can't play it: no hook DLL,
+/// no such file, an older hook DLL and a demo on another drive, or a path the
+/// console can't take (#2269). `shown` says which file the line names.
+pub fn plan(
+    dll: Option<&Path>,
+    dod_dir: &Path,
+    demo: &Path,
+    shown: Shown<'_>,
+) -> Result<String, String> {
+    let Some(dll) = dll else {
         return Err(PREVIEW_NEEDS_HOOK_DLL.to_string());
     };
-    let name = demo_name(demo);
     if !demo.is_file() {
-        return Err(preview_demo_missing(&name));
+        return Err(preview_demo_missing(shown.name(demo)));
     }
-    if let Some(arg) = viewdemo_arg_any_drive(dod_dir, demo, false) {
-        return Ok(arg);
-    }
-    // The DLL file is only read for a demo on another drive.
-    let full_path = viewdemo_arg_any_drive(dod_dir, demo, true);
-    match full_path {
-        Some(arg) if hook_plays_other_drives(&dll) => Ok(arg),
-        Some(_) => Err(preview_hook_dll_too_old(&name)),
-        None => Err(preview_path_unplayable(&name)),
+    let relative = viewdemo_arg_any_drive(dod_dir, demo, false);
+    let full_path = match relative {
+        Some(_) => None,
+        None => viewdemo_arg_any_drive(dod_dir, demo, true),
+    };
+    match reach(relative, full_path, || hook_plays_other_drives(dll)) {
+        Reach::Arg(arg) => Ok(arg),
+        Reach::TooOldDll => Err(shown.too_old(demo)),
+        Reach::Unreachable => Err(shown.unplayable(demo)),
     }
 }
 
-/// `demo`'s file name, for a refusal line.
-fn demo_name(demo: &Path) -> String {
-    demo.file_name()
-        .unwrap_or(demo.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-
-/// [`plan`] for the file the game plays for `demo`: a protocol-47 demo's
-/// converted copy, made now if there is none yet, since `viewdemo` refuses
-/// the original (#1549, `protocol48_demos`). Nothing is converted without the
-/// hook DLL or the demo. `Err` when the game can't play it, as [`plan`] says,
-/// or when a protocol-47 demo's copy can't be made: the preview must not
-/// start.
+/// [`plan`] for the file the game plays for the demo `original`: its trimmed
+/// copy `trimmed` (#207) when there is one, and a protocol-47 demo's converted
+/// copy, made now if there is none yet, since `viewdemo` refuses the original
+/// (#1549, `protocol48_demos`). Nothing is converted without the hook DLL or
+/// the demo. `Err` when the game can't play it, as [`plan`] says (refused and
+/// logged), or when a protocol-47 demo's copy can't be made (logged there):
+/// the preview must not start.
 pub fn plan_playable(
     app: &tauri::AppHandle,
     config: &PatcherConfig,
     dod_dir: &Path,
-    demo: &Path,
-) -> Result<String, String> {
-    if config.goldsrc_hooks_dll().is_none() {
-        return Err(PREVIEW_NEEDS_HOOK_DLL.to_string());
-    }
+    original: &Path,
+    trimmed: Option<&Path>,
+) -> Result<String, PreviewError> {
+    let Some(dll) = config.goldsrc_hooks_dll() else {
+        return Err(PreviewError::refused(PREVIEW_NEEDS_HOOK_DLL.to_string()));
+    };
+    let demo = trimmed.unwrap_or(original);
+    let shown = if trimmed.is_some() {
+        Shown::CopyOf(original)
+    } else {
+        Shown::Demo
+    };
     if !demo.is_file() {
-        return Err(preview_demo_missing(demo_name(demo)));
+        return Err(PreviewError::refused(preview_demo_missing(
+            shown.name(demo),
+        )));
     }
     let playing = crate::protocol48_demos::for_preview(app, demo)?;
-    let arg = plan(config, dod_dir, &playing.file)?;
+    let shown = if playing.is_copy {
+        Shown::CopyOf(original)
+    } else {
+        shown
+    };
+    let arg = plan(Some(&dll), dod_dir, &playing.file, shown).map_err(PreviewError::refused)?;
     // Only a copy the game is really sent says so.
     if playing.is_copy {
         crate::protocol48_demos::preview_plays_copy(app, &playing.file);
@@ -265,5 +350,113 @@ mod tests {
         let sent = send_to_started(game.pid, &["viewdemo a".to_string()], &demo.originals);
         assert_eq!(sent, Ok(Some(game.pid)));
         assert_eq!(game.received(), "viewdemo a\n");
+    }
+}
+
+/// Each reason Launch Preview refuses a demo (#2269), and the two ways it
+/// plays one.
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn a_relative_path_plays_without_reading_the_dll() {
+        let read = std::cell::Cell::new(false);
+        let got = reach(Some("../demos/a".into()), None, || {
+            read.set(true);
+            true
+        });
+        assert_eq!(got, Reach::Arg("../demos/a".into()));
+        assert!(!read.get(), "the DLL is read only for another drive");
+    }
+
+    #[test]
+    fn another_drive_plays_by_its_full_path_with_a_current_dll() {
+        let got = reach(None, Some("D:/demos/a".into()), || true);
+        assert_eq!(got, Reach::Arg("D:/demos/a".into()));
+    }
+
+    #[test]
+    fn another_drive_with_an_older_dll_is_too_old() {
+        assert_eq!(
+            reach(None, Some("D:/demos/a".into()), || false),
+            Reach::TooOldDll
+        );
+    }
+
+    #[test]
+    fn no_path_the_console_takes_is_unreachable() {
+        assert_eq!(reach(None, None, || true), Reach::Unreachable);
+    }
+
+    /// A game folder `dod` in a scratch folder, a stand-in hook DLL, and a
+    /// demo at `rel` under the scratch folder.
+    fn setup(tag: &str, rel: &str) -> (Scratch, std::path::PathBuf, std::path::PathBuf) {
+        let root = Scratch::new(format_args!("plan_{tag}"));
+        let dod = root.join("dod");
+        std::fs::create_dir_all(&dod).unwrap();
+        let dll = root.join("hooks.dll");
+        std::fs::write(&dll, b"dll").unwrap();
+        let demo = root.join(rel);
+        std::fs::create_dir_all(demo.parent().unwrap()).unwrap();
+        std::fs::write(&demo, b"HLDEMO").unwrap();
+        (root, dod, demo)
+    }
+
+    #[test]
+    fn a_demo_beside_the_game_folder_plays() {
+        let (root, dod, demo) = setup("plays", "demos/a.dem");
+        let got = plan(Some(&root.join("hooks.dll")), &dod, &demo, Shown::Demo);
+        assert_eq!(got, Ok("../demos/a".to_string()));
+    }
+
+    #[test]
+    fn no_hook_dll_is_refused() {
+        let (_root, dod, demo) = setup("nodll", "demos/a.dem");
+        let got = plan(None, &dod, &demo, Shown::Demo);
+        assert_eq!(got, Err(PREVIEW_NEEDS_HOOK_DLL.to_string()));
+    }
+
+    #[test]
+    fn a_missing_demo_is_refused() {
+        let (root, dod, demo) = setup("missing", "demos/a.dem");
+        std::fs::remove_file(&demo).unwrap();
+        let line = plan(Some(&root.join("hooks.dll")), &dod, &demo, Shown::Demo).unwrap_err();
+        assert_eq!(line, preview_demo_missing("a.dem"));
+    }
+
+    #[test]
+    fn a_path_with_an_accented_letter_is_refused() {
+        let (root, dod, demo) = setup("accent", "Grüße/a.dem");
+        let line = plan(Some(&root.join("hooks.dll")), &dod, &demo, Shown::Demo).unwrap_err();
+        assert_eq!(line, preview_path_unplayable("a.dem"));
+    }
+
+    #[test]
+    fn a_path_over_the_engines_buffer_is_refused() {
+        let long = format!("{}/{}/a.dem", "d".repeat(130), "e".repeat(130));
+        let (root, dod, demo) = setup("long", &long);
+        let line = plan(Some(&root.join("hooks.dll")), &dod, &demo, Shown::Demo).unwrap_err();
+        assert_eq!(line, preview_path_unplayable("a.dem"));
+    }
+
+    /// Studio's own copy in a folder the game can't reach: the line names the
+    /// picked demo and the copy's folder, and gives no advice to move it.
+    #[test]
+    fn studios_own_copy_out_of_reach_names_the_picked_demo() {
+        let (root, dod, copy) = setup("copy", "Grüße/a_trimmed.dem");
+        let original = std::path::Path::new("D:/demos/match.dem");
+        let line = plan(
+            Some(&root.join("hooks.dll")),
+            &dod,
+            &copy,
+            Shown::CopyOf(original),
+        )
+        .unwrap_err();
+        assert_eq!(
+            line,
+            preview_copy_unplayable("match.dem", copy.parent().unwrap().display())
+        );
     }
 }

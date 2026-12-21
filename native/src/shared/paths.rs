@@ -189,10 +189,11 @@ fn merge_dir_entries(
     }
 }
 
-/// Extension of the hidden sidecar that marked a `_preview.dem` as this app's.
-/// Launch Preview no longer writes them (#2269); [`remove_old_previews`] reads
-/// it to clear the ones already on players' disks.
-pub const PREVIEW_SIDECAR_EXT: &str = "dodstudio_preview";
+/// Extension of the hidden sidecar that marks a `_preview.dem` an older Studio
+/// patched for Launch Preview as this app's. Only [`remove_old_previews`]
+/// reads it, to clear those copies off players' disks; nothing writes one
+/// (#2269).
+const PREVIEW_SIDECAR_EXT: &str = "dodstudio_preview";
 
 /// The pre-#257 spelling. Read, never written.
 ///
@@ -207,9 +208,6 @@ pub const PREVIEW_SIDECAR_EXT: &str = "dodstudio_preview";
 const LEGACY_PREVIEW_SIDECAR_EXT: &str = "dodtools_preview";
 
 /// The sidecar beside `demo` in whichever spelling it uses, if one exists.
-///
-/// New sidecars are always written as [`PREVIEW_SIDECAR_EXT`]; this is only
-/// about reading what is already there.
 pub fn preview_sidecar(demo: &Path) -> Option<PathBuf> {
     for ext in [PREVIEW_SIDECAR_EXT, LEGACY_PREVIEW_SIDECAR_EXT] {
         let candidate = demo.with_extension(ext);
@@ -569,16 +567,18 @@ pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
         }
     }
 
-    remove_old_previews(game_root);
+    remove_old_previews(game_root, &[]);
 }
 
-/// Removes the `<stem>_preview.dem` copies Launch Preview used to patch, with
-/// their hidden sidecars, from the game folder and the folder above it.
-/// Launch Preview plays the original demo now (#2269), so nothing reads them;
-/// this clears the ones already on players' disks, at every batch's end and
-/// every preview. Returns how many went.
-pub fn remove_old_previews(game_root: &Path) -> usize {
+/// Removes the `<stem>_preview.dem` copies an older Studio patched for Launch
+/// Preview, with their hidden sidecars, from the game folder and the folder
+/// above it. Launch Preview plays the demo itself (#2269), so nothing reads
+/// these copies; they go at every batch's end and every preview. `keep` are
+/// the demos a preview is about to play, which stay even when one is such a
+/// copy. Returns how many went.
+pub fn remove_old_previews(game_root: &Path, keep: &[&Path]) -> usize {
     let dod_dir = mod_dir(game_root);
+    let keep: Vec<PathBuf> = keep.iter().map(|k| same_file_key(k)).collect();
     let mut removed = 0;
     // Only a `_preview.dem` with its hidden `.dodstudio_preview` sidecar is
     // ours. A demo the user named that way themselves has no sidecar and is
@@ -589,13 +589,13 @@ pub fn remove_old_previews(game_root: &Path) -> usize {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(filename) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if !filename.ends_with("_preview.dem") {
+            // The name first: the folder can hold thousands of demos, and the
+            // name costs no read of the disk.
+            let named = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("_preview.dem"));
+            if !named || !path.is_file() || keep.contains(&same_file_key(&path)) {
                 continue;
             }
             let Some(sidecar) = preview_sidecar(&path) else {
@@ -621,6 +621,13 @@ pub fn remove_old_previews(game_root: &Path) -> usize {
         ));
     }
     removed
+}
+
+/// `path` in a form two names of one file share: resolved, and lower-cased,
+/// as Windows names are. A path that can't be resolved is compared as given.
+fn same_file_key(path: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    PathBuf::from(resolved.to_string_lossy().to_lowercase())
 }
 
 /// Removes one scratch file, retrying, and says so in the app log if it still
@@ -729,8 +736,8 @@ mod tests;
 ///   once per console line, so outside the microseconds of a single line
 ///   there is no handle to wait on at all.
 /// * The `.cfg` files are read whole and released; nothing keeps them open.
-/// * `_preview.dem` files belong to a separate preview session, not to the
-///   capture batch whose guard runs this.
+/// * An old `_preview.dem` copy ([`remove_old_previews`]) is held only by a
+///   game that plays it, never by the capture batch whose guard runs this.
 ///
 /// Every scratch file goes through this anyway -- `remove_scratch_file` is a
 /// thin reporting wrapper over it. When the file is not locked, which per the

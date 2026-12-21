@@ -1,6 +1,7 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
 import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
+import { isRefusedPreview } from './preview_error.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { ensureSteamReady } from './steam_guard.js';
@@ -95,11 +96,10 @@ export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getPro
 }
 
 // ── Running Process Guard (Half-Life Preview Detector) ────────────────────────
-// launch_demo_preview patches and immediately launches HLAE; doing that while
-// a prior hl.exe/hlae.exe is still alive corrupts the new session. When
-// checkEngineProcesses() reports a conflict, the launch is parked here until
-// the user resolves it via the modal (Force Relaunch / Copy View Command /
-// Cancel) instead of proceeding blind.
+// launch_demo_preview launches HLAE; doing that while a prior hl.exe/hlae.exe
+// is still alive corrupts the new session. When checkEngineProcesses()
+// reports a conflict, the launch is parked here until the user resolves it
+// via the modal (Force Relaunch / Cancel) instead of proceeding blind.
 //
 // `pendingLaunch.run` is a generic no-arg callback so this one shared modal
 // can park intents from other panes too (e.g. capture_pane.js's standalone
@@ -123,7 +123,7 @@ function hideProcessDetectorModal() {
  *  can reuse the same guarded-launch flow instead of duplicating it.
  *
  *  Pass `{ forBatch: true }` for a capture batch, which fails for a different
- *  reason and has nothing to copy a view command for. */
+ *  reason. */
 export function requestProcessGuardedLaunch(runFn, options = {}) {
   pendingLaunch = { run: runFn };
   applyProcessModalCopy(options.forBatch === true);
@@ -132,8 +132,7 @@ export function requestProcessGuardedLaunch(runFn, options = {}) {
 
 // The modal is shared, so its wording has to match whichever intent parked the
 // launch. A preview corrupts a session quietly; a batch is refused outright by
-// the engine, and only after every demo has already been patched. "Copy View
-// Command" has nothing to copy in the batch case.
+// the engine, and only after every demo has already been patched.
 function applyProcessModalCopy(forBatch) {
   const parts = [
     ['#process-modal-title', forBatch ? 'TITLE_BATCH' : 'TITLE'],
@@ -230,7 +229,8 @@ window.addEventListener("DOMContentLoaded", () => {
 
   // The game is already open: if DoD Studio started it, its hook DLL takes
   // console commands, so the preview goes straight to it (#413). Resolves true
-  // when it did; false leaves the caller to show the "already running" prompt.
+  // when it did, or when the demo was refused (no relaunch plays it either,
+  // #2269); false leaves the caller to show the "already running" prompt.
   async function sendPreviewToOpenGame(hlaePath, hlPath, highlights) {
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
     const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
@@ -241,9 +241,10 @@ window.addEventListener("DOMContentLoaded", () => {
         return true;
       }
       return false;
-    } catch {
-      // Already toasted by ipc_bridge.js; the prompt still offers a way on.
-      return false;
+    } catch (err) {
+      // Already toasted by ipc_bridge.js. A failed send still offers the
+      // prompt's way on; a refusal leaves the open game alone.
+      return isRefusedPreview(err);
     } finally {
       endPreviewWork();
     }

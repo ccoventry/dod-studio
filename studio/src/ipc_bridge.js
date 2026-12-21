@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { previewErrorText } from './preview_error.js';
 
 /** Writes one line to today's activity log — for frontend-only events (the
  *  Master Queue's Clear Untracked/Selected/All and row-delete actions) that
@@ -674,8 +675,8 @@ export const obsTestDeleteTake = (takeFolder) => obsTestCall('obs_test_delete_ta
 export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("launch_demo_preview", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
     .catch((err) => {
-      console.error("IPC Execution Error (launch_demo_preview):", err);
-      showToast(STRINGS.IPC.previewFailed(err), 'error');
+      console.error("IPC Execution Error (launch_demo_preview):", previewErrorText(err));
+      showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
       throw err;
     });
 }
@@ -684,12 +685,13 @@ export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHook
  *  `launchDemoPreview` would play to the running game through its hook
  *  DLL's pipe instead of launching a second one. Resolves to the command sent, or `null` when no running game
  *  takes commands (not started by DoD Studio), so the caller can fall back to
- *  the "already running" prompt. */
+ *  the "already running" prompt. A refusal rejects with `refused` set
+ *  (`preview_error.js`), and offers no relaunch. */
 export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("send_preview_to_running_game", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
     .catch((err) => {
-      console.error("IPC Execution Error (send_preview_to_running_game):", err);
-      showToast(STRINGS.IPC.previewFailed(err), 'error');
+      console.error("IPC Execution Error (send_preview_to_running_game):", previewErrorText(err));
+      showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
       throw err;
     });
 }
@@ -759,7 +761,7 @@ export async function reviewLibraryUpdate(key, name, changes) {
 
 /** True if an `hl.exe`/`hlae.exe` instance is already running — used as a
  *  pre-flight guard before `launchDemoPreview` so a stale HLAE session
- *  doesn't corrupt the freshly-patched preview demo. */
+ *  doesn't corrupt the preview's. */
 // Resolves "not_running", "signed_out" or "ready"; "ready" when the check
 // itself fails, so a broken check never blocks a launch.
 export async function steamState() {

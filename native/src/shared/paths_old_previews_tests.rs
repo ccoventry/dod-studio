@@ -36,7 +36,7 @@ fn a_user_named_preview_without_a_sidecar_is_left_alone() {
     let demo = root.join("dod").join("my_own_preview.dem");
     std::fs::write(&demo, b"demo").unwrap();
 
-    assert_eq!(remove_old_previews(&root), 0);
+    assert_eq!(remove_old_previews(&root, &[]), 0);
 
     assert!(
         demo.exists(),
@@ -72,7 +72,7 @@ fn a_sidecar_outlives_a_demo_that_could_not_be_removed() {
         "the fixture itself is wrong if a plain remove_file succeeds here"
     );
 
-    assert_eq!(remove_old_previews(&root), 0);
+    assert_eq!(remove_old_previews(&root, &[]), 0);
 
     assert!(demo.exists(), "the locked demo could not have been removed");
     assert!(
@@ -91,7 +91,34 @@ fn old_previews_in_both_folders_are_counted() {
     let (in_dod, _) = make_preview(&root.join("dod"), "a");
     let (in_root, _) = make_preview(&root, "b");
 
-    assert_eq!(remove_old_previews(&root), 2);
+    assert_eq!(remove_old_previews(&root, &[]), 2);
     assert!(!in_dod.exists());
     assert!(!in_root.exists());
+}
+
+/// The demo a preview is about to play stays, even when it is one of these
+/// copies; the others go.
+#[test]
+fn an_old_preview_being_previewed_is_kept() {
+    let root = scratch("keep");
+    let (kept, kept_sidecar) = make_preview(&root.join("dod"), "playing");
+    let (other, _) = make_preview(&root.join("dod"), "other");
+
+    assert_eq!(remove_old_previews(&root, &[kept.as_path()]), 1);
+    assert!(kept.exists() && kept_sidecar.exists());
+    assert!(!other.exists());
+}
+
+/// A copy marked with the pre-#257 spelling goes too.
+#[test]
+fn an_old_preview_with_the_legacy_sidecar_is_removed() {
+    let root = scratch("legacy");
+    let demo = root.join("dod").join("old_preview.dem");
+    let sidecar = demo.with_extension(LEGACY_PREVIEW_SIDECAR_EXT);
+    std::fs::write(&demo, b"demo").unwrap();
+    std::fs::write(&sidecar, b"").unwrap();
+
+    assert_eq!(remove_old_previews(&root, &[]), 1);
+    assert!(!demo.exists());
+    assert!(!sidecar.exists());
 }

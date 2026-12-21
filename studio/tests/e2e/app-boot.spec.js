@@ -306,6 +306,26 @@ test('Launch Preview on a group plays the part with the ticked highlight and say
   expect(sent).toEqual([['H:/added/h1_p2.dem']]);
 });
 
+test('A preview the open game refuses shows why and offers no relaunch (#2269)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      files_exist: ({ paths }) => paths.map(() => true),
+      check_engine_processes: () => true,
+      send_preview_to_running_game: () => Promise.reject({ message: "The game can't open h1_p1.dem where it is", refused: true }),
+    });
+  });
+  await groupedHalf(page);
+  await page.evaluate(() => {
+    document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
+    document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
+  });
+  await page.locator('#btn-launch-preview').dispatchEvent('click');
+  await expect(page.locator('#toast-container')).toContainText("Preview failed: The game can't open h1_p1.dem where it is");
+  await expect(page.locator('#process-detector-modal')).toBeHidden();
+  const killed = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'kill_engine_processes').length);
+  expect(killed).toBe(0);
+});
+
 test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {

@@ -15,12 +15,12 @@
 /// (docs/goldsrc_dod_quirks.md, #376). Both constraints are enforced here,
 /// once, where a copy's file name is chosen.
 pub fn playdemo_safe_stem(raw: &str) -> String {
-    // The budget keeps the room a "_preview" suffix took when Launch Preview
-    // still patched a copy (#2269): copies already on disk keep their names.
-    // A few characters under the documented ~40 char limit, not right at it.
-    const SUFFIX_LEN: usize = "_preview".len();
+    // A few characters under the documented ~40 char limit, not right at it,
+    // less the 8 a copy's name was given room for when Launch Preview added
+    // "_preview" to it: a demo's copy keeps the name it already has on disk
+    // (#2269).
     const BUDGET: usize = 36;
-    const BASE_BUDGET: usize = BUDGET - SUFFIX_LEN;
+    const BASE_BUDGET: usize = BUDGET - 8;
 
     let sanitized: String = raw
         .chars()

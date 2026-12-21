@@ -218,10 +218,25 @@ pub(crate) fn playable(
 pub struct PreviewSource {
     pub trimmed: Option<PathBuf>,
     pub originals: CheckedDemos,
+    /// The line saying the preview plays a trimmed copy, shown by
+    /// [`PreviewSource::announce_copy`] once the game can play that copy.
+    copy_line: Option<String>,
 }
 
-/// What a Launch Preview of `demo` plays. Reports each step to the page (`copy_progress`), and a last line
-/// saying the preview plays a copy. `Err` when the demo isn't there or can't
+impl PreviewSource {
+    /// Tells the page the preview plays the trimmed copy, when it does. Called
+    /// once the preview is sure to start, so a refused one says only why
+    /// (#2269).
+    pub fn announce_copy(&self, app: &tauri::AppHandle) {
+        if let Some(line) = &self.copy_line {
+            emit_preview_plays_copy(app, line.clone());
+        }
+    }
+}
+
+/// What a Launch Preview of `demo` plays. Reports each step to the page
+/// (`copy_progress`); the line saying the preview plays a copy waits for
+/// [`PreviewSource::announce_copy`]. `Err` when the demo isn't there or can't
 /// be read, can't be trimmed safely or its copy has no room
 /// ([`cannot_play_line`]): the preview must not start then.
 pub fn for_preview(
@@ -236,15 +251,16 @@ pub fn for_preview(
         Ok(None) => Ok(PreviewSource {
             trimmed: None,
             originals,
+            copy_line: None,
         }),
         Ok(Some(path)) => {
             // The copy was just stamped used, so it is the newest and stays;
             // a running batch's copies are pinned.
             prune(&trimmed_copies::copies_root(), KEEP_COPIES);
-            emit_preview_plays_copy(app, crate::messages::preview_plays_trimmed_copy(&engine));
             Ok(PreviewSource {
                 trimmed: Some(path),
                 originals,
+                copy_line: Some(crate::messages::preview_plays_trimmed_copy(&engine)),
             })
         }
         Err(line) => {
