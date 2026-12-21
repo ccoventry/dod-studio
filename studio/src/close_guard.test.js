@@ -12,7 +12,7 @@ vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async ()
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
 
-const { startCloseGuard } = await import('./close_guard.js');
+const { startCloseGuard, confirmUnsavedBeforeQuit } = await import('./close_guard.js');
 const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
 
 function guard(overrides = {}) {
@@ -55,5 +55,36 @@ describe('close guard (#1747)', () => {
     expect(batchId()).toBe(batchSerial());
     bumpBatchSerial();
     expect(batchId()).toBe(batchSerial());
+  });
+});
+
+describe('the unsaved-project check before an update ends Studio (#2206)', () => {
+  const project = (unsaved, answer) => ({
+    needsSavePrompt: () => unsaved,
+    requestUnsavedChangesConfirmation: vi.fn(async () => answer),
+  });
+
+  it('goes straight on without asking when the project has nothing unsaved', async () => {
+    const app = project(false, false);
+    expect(await confirmUnsavedBeforeQuit(app)).toBe(true);
+    expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('asks with the closing wording when the project has unsaved changes', async () => {
+    const app = project(true, 'save');
+    await confirmUnsavedBeforeQuit(app);
+    expect(app.requestUnsavedChangesConfirmation).toHaveBeenCalledWith({ closing: true });
+  });
+
+  it('stops when the prompt is cancelled', async () => {
+    expect(await confirmUnsavedBeforeQuit(project(true, false))).toBe(false);
+  });
+
+  it('goes on after Save', async () => {
+    expect(await confirmUnsavedBeforeQuit(project(true, 'save'))).toBe(true);
+  });
+
+  it('goes on after Don\'t Save', async () => {
+    expect(await confirmUnsavedBeforeQuit(project(true, 'discard'))).toBe(true);
   });
 });

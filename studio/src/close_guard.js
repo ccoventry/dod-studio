@@ -14,6 +14,21 @@ import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
 
 /**
+ * Asks the unsaved-changes prompt, with its Close wording, when the open
+ * project has changes since its last save. Resolves true when Studio may go
+ * on and end: nothing unsaved, Save (the modal's Save button has already
+ * written the file) or Don't Save; false on Cancel. The window close and the
+ * updater's Download & Install and Restart to apply all ask through it, since
+ * the installer and the restart end Studio without a close request (#2206).
+ * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
+ *   from project_session.js.
+ */
+export async function confirmUnsavedBeforeQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }) {
+  if (!needsSavePrompt()) return true;
+  return !!(await requestUnsavedChangesConfirmation({ closing: true }));
+}
+
+/**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
  *   from project_session.js, persistAppSettings() saves the settings file.
  */
@@ -35,12 +50,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     // the demo it is on (#1553).
     if (!(await confirmCloseDuringP47())) return;
     // Project state changed since the last save: offer save, discard or cancel.
-    if (needsSavePrompt()) {
-      const outcome = await requestUnsavedChangesConfirmation({ closing: true });
-      if (!outcome) return; // Cancel — leave the window open
-      // 'save' already wrote the file inside the modal's Save button
-      // handler; 'discard' falls through to close as-is either way.
-    }
+    if (!(await confirmUnsavedBeforeQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return;
     await persistAppSettings();
     await appWindow.destroy();
   });

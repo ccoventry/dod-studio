@@ -212,8 +212,12 @@ async function beginDownloadAndInstall() {
  *  three never had a listener wired, so toggling them did nothing until
  *  whatever next unrelated action happened to trigger a save.
  *
- *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch. */
-export async function initUpdater(settings, persistSettings, batchGuard) {
+ *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch.
+ *
+ *  `confirmUnsaved` (close_guard.js's confirmUnsavedBeforeQuit) asks about an
+ *  unsaved project before Install and Restart, which end Studio without the
+ *  window's close request: false means the user cancelled (#2206). */
+export async function initUpdater(settings, persistSettings, batchGuard, confirmUnsaved) {
   const modal = document.querySelector('#update-modal');
   displayCurrentVersion();
   batchGuard?.onChange(showBatchHold);
@@ -236,8 +240,12 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
     ?.addEventListener('click', () => checkForUpdatesNow());
 
   document.querySelector('#download-install-update-btn')
-    ?.addEventListener('click', () => {
-      if (!batchGuard?.refuseDuringBatch()) beginDownloadAndInstall();
+    ?.addEventListener('click', async () => {
+      if (batchGuard?.refuseDuringBatch()) return;
+      // On Windows the installer closes Studio as soon as the download ends,
+      // so the unsaved project is settled before it starts (#2206).
+      if (confirmUnsaved && !(await confirmUnsaved())) return;
+      beginDownloadAndInstall();
     });
 
   document.querySelector('#restart-to-apply-btn')?.addEventListener('click', async () => {
@@ -247,6 +255,8 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
     // last real save (not just in this modal) is silently lost the moment
     // the app relaunches.
     if (batchGuard?.refuseDuringBatch()) return;
+    // The same goes for the open project: asked as closing asks (#2206).
+    if (confirmUnsaved && !(await confirmUnsaved())) return;
     await persistSettings?.();
     restartApp();
   });

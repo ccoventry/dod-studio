@@ -52,7 +52,7 @@ import { readScanWorkers, startScanWorkers } from './scan_workers.js';
 import { createDemoFolders } from './demo_folders.js';
 import { createLayoutSplits } from './layout_splits.js';
 import { startNavTabs } from './nav_tabs.js';
-import { startCloseGuard } from './close_guard.js';
+import { startCloseGuard, confirmUnsavedBeforeQuit } from './close_guard.js';
 import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
@@ -277,7 +277,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
   // present. Not awaited: a background check shouldn't block startup.
-  initUpdater(settings, persistAppSettings, batchGuard);
+  initUpdater(settings, persistAppSettings, batchGuard, () => confirmUnsavedBeforeQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }));
   startWhatsNew();
   startProblemReport();
   initAppMenu();
