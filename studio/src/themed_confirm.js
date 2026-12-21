@@ -138,9 +138,9 @@ export function dismissThemedConfirm(result) {
 
 /** Whether a dialog is open now. A second `themedConfirm` replaces the open
  *  one, whose caller never hears back unless it gave a `replacedAnswer`, so a
- *  prompt nobody clicked for (batch_resume.js, themed_confirm_turn.js) waits
- *  for this to clear. */
-function isThemedConfirmOpen() {
+ *  prompt nobody clicked for (batch_resume.js, themed_confirm_turn.js,
+ *  themed_confirm_merge.js) waits for this to clear. */
+export function isThemedConfirmOpen() {
   return pendingResolve !== null;
 }
 

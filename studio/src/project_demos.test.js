@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({ locateMissingDemos: vi.fn(), matchDemoFiles: vi.fn(), changedDemos: vi.fn(), logFrontendEvent: vi.fn() }));
-vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
+vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(), isThemedConfirmOpen: () => false }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./take_index.js', () => ({ renameDemoInTakeIndex: vi.fn() }));
 
-const { createProjectDemos } = await import('./project_demos.js');
+const { createProjectDemos, mergeOffered, mergeKeptGroups } = await import('./project_demos.js');
 const { locateMissingDemos, matchDemoFiles, changedDemos } = await import('./ipc_bridge.js');
 const { themedConfirm } = await import('./themed_confirm.js');
 const { showToast } = await import('./toast.js');
@@ -434,5 +434,76 @@ describe('Start Capture Batch', () => {
     changedDemos.mockResolvedValueOnce([]);
     expect(await setUp([picked()]).pickedDemosPresent()).toBe(true);
     expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('identical copies from scans that end close together (#2130)', () => {
+  /** themedConfirm as the app's one dialog: a call answers the open one with
+   *  its replacedAnswer, when it gave one. */
+  function oneDialog() {
+    let open = null;
+    themedConfirm.mockImplementation((message, options = {}) => new Promise((resolve) => {
+      if (open && open.options.replacedAnswer !== undefined) open.resolve(open.options.replacedAnswer);
+      open = { message, options, resolve };
+    }));
+    return { shown: () => open, answer: (a) => open.resolve(a) };
+  }
+  const copy = (name, sameAs) => ({ demo: { path: `E:/split/${name}` }, sameAs, queued: true });
+
+  it('two splits in a row ask one question listing both copies, and Use switches both rows', async () => {
+    const dialog = oneDialog();
+    const [a, b] = [row('a.dem'), row('b.dem')];
+    const refreshQueue = vi.fn();
+    const app = setUp([a, b], { refreshQueue });
+    const first = app.offerIdenticalCopies([copy('a_1.dem', a)], true);
+    await settle();
+    const second = app.offerIdenticalCopies([copy('b_1.dem', b)], true);
+    await settle();
+    expect(dialog.shown().options.details.map((d) => d.title)).toEqual(['E:/split/a_1.dem', 'E:/split/b_1.dem']);
+    dialog.answer(true);
+    await Promise.all([first, second]);
+    expect([a.path, b.path]).toEqual(['E:/split/a_1.dem', 'E:/split/b_1.dem']);
+    expect(refreshQueue).toHaveBeenCalledExactlyOnceWith(true);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 2 moved demo(s).', 'success');
+  });
+
+  it('Keep leaves both rows as they are, and both splits go on', async () => {
+    const dialog = oneDialog();
+    const [a, b] = [row('a.dem'), row('b.dem')];
+    const app = setUp([a, b]);
+    const first = app.offerIdenticalCopies([copy('a_1.dem', a)], true);
+    await settle();
+    const second = app.offerIdenticalCopies([copy('b_1.dem', b)], true);
+    await settle();
+    dialog.answer(false);
+    await Promise.all([first, second]);
+    expect([a.path, b.path]).toEqual(['C:/old/a.dem', 'C:/old/b.dem']);
+  });
+
+  it('copies of each other from two scans are listed in one notice', async () => {
+    const dialog = oneDialog();
+    const kept = (name) => ({ name, path: `E:/split/${name}` });
+    const [x, y] = [kept('x.dem'), kept('y.dem')];
+    const app = setUp([]);
+    const first = app.offerIdenticalCopies([{ demo: { path: 'E:/split/x copy.dem' }, sameAs: x, queued: false }], true);
+    await settle();
+    const second = app.offerIdenticalCopies([{ demo: { path: 'E:/split/y copy.dem' }, sameAs: y, queued: false }], true);
+    await settle();
+    expect(dialog.shown().options.details.map((d) => d.primary)).toEqual(['x.dem', 'y.dem']);
+    dialog.answer(true);
+    await Promise.all([first, second]);
+  });
+
+  it('a second copy of a row already offered is named on its entry', () => {
+    const a = row('a.dem');
+    const merged = mergeOffered([{ ...copy('a_1.dem', a), others: [] }], [{ ...copy('a_1 (2).dem', a), others: ['a_1 (3).dem'] }]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].others).toEqual(['a_1 (2).dem', 'a_1 (3).dem']);
+  });
+
+  it('copies left out of one kept demo are listed on one entry', () => {
+    const x = { path: 'E:/x.dem' };
+    const y = { path: 'E:/y.dem' };
+    expect(mergeKeptGroups([[x, ['x1.dem']]], [[x, ['x2.dem']], [y, ['y1.dem']]])).toEqual([[x, ['x1.dem', 'x2.dem']], [y, ['y1.dem']]]);
   });
 });
