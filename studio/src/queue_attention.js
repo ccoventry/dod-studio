@@ -23,7 +23,7 @@ import { mapsToSplit, offersRepair, repairableStatus } from './repair_status.js'
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDialogOpenBesides, themedConfirm } from './themed_confirm.js';
 import { isDemoTracked } from './take_index.js';
-import { removableDemos } from './queue_demo_jobs.js';
+import { refuseBusyDemos } from './queue_demo_jobs.js';
 import { showToast } from './toast.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
@@ -175,18 +175,22 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
       return;
     }
     // A demo being split or repaired stays, and a toast says so (#2137).
-    demos = removableDemos(demos);
+    demos = refuseBusyDemos(demos);
     if (!demos.length) return;
     const tracked = demos.filter(isDemoTracked).length;
     // Disabled before the confirm opens, so a second click can't stack another.
     running.add('Remove');
     draw(getDemos());
-    if (!(await themedConfirm(A.removeAllConfirm(demos.length, tracked), { destructive: true }))) {
+    const yes = await themedConfirm(A.removeAllConfirm(demos.length, tracked), { destructive: true });
+    // Split all or Repair all may have started one during the confirm: one
+    // toast for them all, as the Clear buttons give.
+    if (yes) demos = refuseBusyDemos(demos);
+    if (!yes || !demos.length) {
       running.delete('Remove');
       draw(getDemos());
       return;
     }
-    logFrontendEvent(A.removeAllStartLog(demos.length, tracked));
+    logFrontendEvent(A.removeAllStartLog(demos.length, demos.filter(isDemoTracked).length));
     let removed = 0;
     for (const demo of demos) {
       if (removeQueuedDemo(demo)) removed += 1;

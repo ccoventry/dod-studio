@@ -1,11 +1,12 @@
 // queue_demo_jobs.js
 // Which Master Demo Queue demos have a Split Maps or a Repair running, so a
 // remove can refuse them (#2137). A job that ends after its demo left the
-// queue still scans what it wrote into the queue (queue_split.js,
-// queue_repair.js), so the removed demo's pieces or repaired copy came back
-// on their own, carrying its work. Every remove (the row's garbage can, the
-// Needs attention window, Remove group, the Clear buttons) leaves such a demo
-// in the queue and says why; it can go once its job ends.
+// queue would still scan what it wrote into the queue (queue_split.js,
+// queue_repair.js), bringing the removed demo's pieces or repaired copy back
+// with its work. So every remove (the row's garbage can, the Needs attention
+// window, Remove group, the Clear buttons) leaves such a demo in the queue
+// and says why, and the copies of one recording (queue_covered_demos.js)
+// leave it too; it can go once its job ends.
 //
 // The jobs register here where they run (splitQueuedDemo, repairQueuedDemo,
 // repairAndSplitQueuedDemo), not at their buttons, so a repair started from
@@ -44,6 +45,11 @@ export function demoJobOf(demo) {
   return running.get(pathKey(demo?.path || ''))?.[0] ?? null;
 }
 
+/** Whether a `kind` job runs for `demo`, whichever began first. */
+export function isDemoJobRunning(demo, kind) {
+  return (running.get(pathKey(demo?.path || '')) || []).includes(kind);
+}
+
 /** The toast refusing to remove `busy` (each with a job running). */
 export function busyRemoveText(busy) {
   const W = STRINGS.WORKSPACE;
@@ -56,12 +62,13 @@ export function busyRemoveText(busy) {
 }
 
 /**
- * The demos of `demos` that can leave the queue now: those with no Split or
- * Repair running. When any are held back, a warning toast says which and
- * why. Call it right before the remove, and again after any confirm the
- * remove awaits, since Split all or Repair all may start a job meanwhile.
+ * Refuses the demos of `demos` that have a Split or Repair running, with a
+ * warning toast saying which and why, and returns the rest: those that can
+ * leave the queue now. Call it right before the remove, and again after any
+ * confirm the remove awaits, since Split all or Repair all may start a job
+ * meanwhile. For a check with no toast, ask demoJobOf.
  */
-export function removableDemos(demos) {
+export function refuseBusyDemos(demos) {
   const busy = demos.filter((d) => demoJobOf(d));
   if (!busy.length) return demos;
   showToast(busyRemoveText(busy), 'warning', 8000);

@@ -6,7 +6,7 @@
 
 import { logFrontendEvent } from './ipc_bridge.js';
 import { isDemoTracked } from './take_index.js';
-import { removableDemos } from './queue_demo_jobs.js';
+import { refuseBusyDemos } from './queue_demo_jobs.js';
 import { getCheckedDemoPaths, setCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
@@ -54,7 +54,7 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       // A demo being split or repaired stays, and a toast says so (#2137).
-      const untrackedVisible = new Set(removableDemos(untracked).map((d) => d.path));
+      const untrackedVisible = new Set(refuseBusyDemos(untracked).map((d) => d.path));
       if (untrackedVisible.size === 0) return;
       const totalCount = getDemos().length;
       const removedNames = getDemos().filter((d) => untrackedVisible.has(d.path)).map((d) => d.name || d.path);
@@ -148,15 +148,17 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       const visiblePaths = new Set(getVisibleDemos().map((d) => d.path));
-      let targets = getDemos().filter(d => checkedPaths.has(d.path) && visiblePaths.has(d.path));
-      if (targets.length === 0) {
+      const visibleTicked = getDemos().filter(d => checkedPaths.has(d.path) && visiblePaths.has(d.path));
+      if (visibleTicked.length === 0) {
         showToast(STRINGS.MAIN.allSelectedHiddenToast(checkedPaths.size), 'info');
         return;
       }
+      // Counted before the busy ones are held back: those are visible, and
+      // the refusal's toast names them, not the search filter's note (#2137).
+      const hiddenCheckedCount = checkedPaths.size - visibleTicked.length;
       // A demo being split or repaired stays, ticked, and a toast says so (#2137).
-      targets = removableDemos(targets);
+      let targets = refuseBusyDemos(visibleTicked);
       if (targets.length === 0) return;
-      const hiddenCheckedCount = checkedPaths.size - targets.length;
       const hiddenNote = hiddenCheckedCount > 0
         ? STRINGS.MAIN.hiddenCheckedNote(hiddenCheckedCount)
         : '';
@@ -169,7 +171,7 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       // Split all or Repair all may have started one during the confirm.
-      targets = removableDemos(targets);
+      targets = refuseBusyDemos(targets);
       if (targets.length === 0) return;
       const removePaths = new Set(targets.map((d) => d.path));
       const removedNames = targets.map((d) => d.name || d.path);
@@ -205,7 +207,7 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       }
       const note = filterScopeNote(visible.length, getDemos().length);
       // A demo being split or repaired stays, and a toast says so (#2137).
-      let targets = removableDemos(visible);
+      let targets = refuseBusyDemos(visible);
       if (targets.length === 0) return;
       let savedFirst = false;
       if (targets.some(isDemoTracked)) {
@@ -216,7 +218,7 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       // Split all or Repair all may have started one during the confirm.
-      targets = removableDemos(targets);
+      targets = refuseBusyDemos(targets);
       if (targets.length === 0) return;
       const removePaths = new Set(targets.map((d) => d.path));
       const removedNames = targets.map((d) => d.name || d.path);

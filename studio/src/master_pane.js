@@ -27,7 +27,7 @@ import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
-import { removableDemos } from './queue_demo_jobs.js';
+import { refuseBusyDemos } from './queue_demo_jobs.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
@@ -464,7 +464,7 @@ export function removeQueuedDemo(demo) {
   const idx = currentDemos.indexOf(demo);
   if (idx === -1) return false;
   // A Split or Repair of it may have started during that confirm (#2137).
-  if (!removableDemos([demo]).length) return false;
+  if (!refuseBusyDemos([demo]).length) return false;
   currentDemos.splice(idx, 1);
   // queue_state.js's remove returns the surviving selectedDemoIdx (the same
   // demo, shifted down; or a fresh default if the removed row was the one
@@ -484,7 +484,7 @@ export function removeQueuedDemo(demo) {
  */
 export async function removeQueuedDemoAsking(demo) {
   // Refused before the confirm, not after it (#2137).
-  if (!removableDemos([demo]).length) return false;
+  if (!refuseBusyDemos([demo]).length) return false;
   if (isDemoTracked(demo)) {
     const proceed = currentOnRequestTrackedDeleteConfirm
       ? await currentOnRequestTrackedDeleteConfirm(demo)

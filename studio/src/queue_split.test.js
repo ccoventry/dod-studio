@@ -97,4 +97,20 @@ describe('splitting a queued demo', () => {
     expect(await split).toBe(false);
     expect(demoJobOf(two)).toBeNull();
   });
+
+  it('a second split of a demo already being split, whatever the case and slashes of its path, does nothing (#2065)', async () => {
+    listen.mockResolvedValueOnce(() => {});
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+    let fail;
+    splitDemoAuto.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const sameFile = { ...two, path: 'C:\\Demos\\TWO.dem' };
+    const { splitQueuedDemo } = queueSplit([two]);
+    const split = splitQueuedDemo(two);
+    await vi.waitFor(() => expect(splitDemoAuto).toHaveBeenCalled());
+    expect(await splitQueuedDemo(sameFile)).toBe(false);
+    expect(splitDemoAuto).toHaveBeenCalledTimes(1);
+    fail(new Error('test'));
+    await split;
+  });
 });
