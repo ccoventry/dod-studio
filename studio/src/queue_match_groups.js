@@ -217,12 +217,20 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
    * and the queue is grouped again, so their match and half come back
    * without a scan. The grouping reads the cache by path, so it waits for
    * an entry to follow: with none, it would take the match away from a
-   * relocated demo that has one.
+   * relocated demo that has one. Grouped by match, a regroup reads the
+   * demos the cache lacks, so it runs then whatever followed. Each match
+   * number goes with its demos to their new paths first, so `stableNumbers`
+   * keeps it.
    */
   async function followRelocated(moves) {
     if (moves.length === 0) return;
     const followed = await followRelocatedDemos(moves);
-    if (followed) await regroup();
+    moves.forEach(({ from, to }) => {
+      if (!previous.has(from)) return;
+      previous.set(to, previous.get(from));
+      previous.delete(from);
+    });
+    if (followed || parseMissingByDefault()) await regroup();
   }
 
   return {
