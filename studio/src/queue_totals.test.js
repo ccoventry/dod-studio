@@ -24,6 +24,19 @@ describe('queueTotals', () => {
     expect(counts(t.review)).toEqual({ Unmarked: 0, Keep: 3, Maybe: 1, Skip: 1 });
   });
 
+  it('counts as the rows do: a copy\'s repeat is not unmarked, a mark shown from a copy counts (#1584)', () => {
+    const repeat = { curation: undefined };
+    const shown = { curation: undefined };
+    const plain = { curation: undefined };
+    const same = {
+      repeatOf: (s) => (s === repeat ? { curation: 'Keep' } : null),
+      markOf: (s) => s.curation || (s === shown ? 'Skip' : undefined),
+    };
+    const t = queueTotals([{ streaks: [repeat, shown, plain] }], same);
+    expect(counts(t.review)).toEqual({ Unmarked: 1, Keep: 0, Maybe: 0, Skip: 1 });
+    expect(t.highlights).toBe(3);
+  });
+
   it('is all zeros for no demos', () => {
     const t = queueTotals([]);
     expect([t.demos, t.highlights, t.selected]).toEqual([0, 0, 0]);
