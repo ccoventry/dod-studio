@@ -473,7 +473,8 @@ fn describe(up: i32) -> String {
 }
 
 /// The status words: the failure when there is one, else where the chat is
-/// and, when known, the y its first line starts at and the game's own.
+/// and, when known, the y its first line starts at and the game's own, or
+/// that it is not drawn yet (#2001).
 ///
 /// The game's own y is 0 only before its first chat message: the stored y
 /// starts at 0 in client.dll's data and the game writes it only when a
