@@ -92,7 +92,7 @@ describe('a batch settles once its take check has marked its clips (#1981 review
   // check reports before its early return for a batch with no clips.
   it('capture_pane reports each batch end and its take check', () => {
     const source = readFileSync(new URL('./capture_pane.js', import.meta.url), 'utf8');
-    expect(source).toMatch(/capturingInFlight = false;\n\s*\/\/[^\n]*\n\s*batchStopped\(!testBatch && payload\.no_take_check !== true\);/);
+    expect(source).toMatch(/capturingInFlight = false;\n\s*batchStopped\(!testBatch && payload\.no_take_check !== true\);/);
     expect(source).toMatch(/batchChecked\(\);\n\s*if \(total === 0\) return;/);
   });
 });
