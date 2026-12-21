@@ -111,6 +111,27 @@ pub(crate) fn without_comment(command: &str) -> &str {
     &command[..read(command).1]
 }
 
+/// A setting's value as a number, read the way the engine's `atof` reads a
+/// cvar's text: the longest number it starts with, so `105//wide` is 105. The
+/// config scan keeps a `//` glued to a value as part of its text (#1960), and
+/// the game still reads the number in front of it. `None` when the text starts
+/// with no number: the engine reads that as 0, but the pipeline treats a word
+/// as no value stated.
+pub(crate) fn leading_number(value: &str) -> Option<f64> {
+    let value = value.trim();
+    if let Ok(whole) = value.parse::<f64>() {
+        return Some(whole);
+    }
+    let numeric = |c: char| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E');
+    let candidate = value
+        .find(|c: char| !numeric(c))
+        .map_or(value, |end| &value[..end]);
+    // Every byte of `candidate` is ASCII, so each prefix ends on a char boundary.
+    (1..=candidate.len())
+        .rev()
+        .find_map(|end| candidate[..end].parse::<f64>().ok())
+}
+
 /// A command's words the way the console splits them ([`split`]). So
 /// `con_color "255 155 50"` is two words, as the engine reads it (#478).
 pub(crate) fn console_words(command: &str) -> Vec<String> {
@@ -242,6 +263,24 @@ mod tests {
         assert_eq!(without_comment(r#"name "a // b""#), r#"name "a // b""#);
         assert_eq!(without_comment(r#"name "a"//b"#), r#"name "a""#);
         assert_eq!(without_comment("fps_max 100"), "fps_max 100");
+    }
+
+    #[test]
+    fn a_value_with_a_comment_glued_on_reads_as_the_number_in_front() {
+        assert_eq!(leading_number("105//wide"), Some(105.0));
+        assert_eq!(leading_number("128//old"), Some(128.0));
+        assert_eq!(leading_number(" 300.5 "), Some(300.5));
+        assert_eq!(leading_number("-1"), Some(-1.0));
+        assert_eq!(leading_number("1.5e2x"), Some(150.0));
+        assert_eq!(leading_number("1e"), Some(1.0));
+    }
+
+    #[test]
+    fn a_value_that_starts_with_no_number_reads_as_none() {
+        assert_eq!(leading_number("wide"), None);
+        assert_eq!(leading_number("off1"), None);
+        assert_eq!(leading_number("-"), None);
+        assert_eq!(leading_number(""), None);
     }
 
     /// Only ASCII spaces and control characters separate words.

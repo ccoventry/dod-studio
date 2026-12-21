@@ -181,6 +181,27 @@ fn the_scan_reads_a_config_line_the_way_the_game_splits_it() {
     assert_eq!(scan.effective("sv_contact").unwrap().value, "a//b");
 }
 
+/// The value's text is what the game stores, so Show Setting Values shows it
+/// whole; a reader that wants the number takes the one in front
+/// (`console_line::leading_number`).
+#[test]
+fn a_comment_glued_to_a_value_stays_part_of_its_text() {
+    assert_eq!(commands_in("mirv_fov 105//wide"), ["mirv_fov 105//wide"]);
+    let dir = scratch("glued_comment");
+    std::fs::write(dir.join("config.cfg"), "mirv_fov 105//wide\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "105//wide");
+}
+
+#[test]
+fn sv_cheats_with_a_comment_glued_to_its_value_is_on_as_in_the_game() {
+    let dir = scratch("glued_cheats");
+    std::fs::write(dir.join("config.cfg"), "sv_cheats 1//on\n").unwrap();
+
+    assert!(sv_cheats_enabled(&scan(&dir)));
+}
+
 #[test]
 fn a_subcommand_is_not_an_assignment() {
     // `mirv_fov handleZoom enabled 1` appears in real movie configs.

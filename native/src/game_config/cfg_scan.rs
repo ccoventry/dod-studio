@@ -41,7 +41,9 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// something pathological, not a working limit.
 const MAX_SETTINGS: usize = 4096;
 
-use super::console_line::{assignment, console_words, name_and_value, without_comment};
+use super::console_line::{
+    assignment, console_words, leading_number, name_and_value, without_comment,
+};
 
 /// Commands whose arguments are stored, not run.
 const NOT_EXECUTED: &[&str] = &["bind", "unbind", "alias", "bindtoggle", "+bind"];
@@ -635,12 +637,13 @@ pub const FATAL_CVARS: &[FatalCvar] = &[
 ];
 
 /// Whether an executed config turns cheats on, which is what decides if a
-/// `needs_sv_cheats` entry can reach DoD's client at all. Any non-zero numeric
-/// value counts; anything unparseable is treated as off, matching the engine's
-/// own float coercion of a cvar string.
+/// `needs_sv_cheats` entry can reach DoD's client at all. Any non-zero number
+/// the value starts with counts ([`leading_number`]); a value that starts with
+/// no number is treated as off, matching the engine's own float coercion of a
+/// cvar string.
 fn sv_cheats_enabled(scan: &CfgScan) -> bool {
     scan.effective("sv_cheats")
-        .is_some_and(|s| s.value.trim().parse::<f32>().is_ok_and(|v| v != 0.0))
+        .is_some_and(|s| leading_number(&s.value).is_some_and(|v| v != 0.0))
 }
 
 /// One cvar a config sets to a value DoD's own client will quit the game over.
