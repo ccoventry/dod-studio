@@ -56,8 +56,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `remove_rows`, which counts a Queued row the remove commands and Delete
     // Take take out (20). Raised to 2122 by #2110: `RenderJobView::partial`
     // and its fill, which pass the scan's partial OBS take to the row (the
-    // reading is `native::obs::take_state::partial_take`'s).
-    ("studio/src-tauri/src/render_manager.rs", 2122),
+    // reading is `native::obs::take_state::partial_take`'s). Lowered to 2064
+    // by #2116, its size (2004) plus 3%, once the Render tab's row view
+    // (`RenderJobView` and `to_view`) moved to render_job_view.rs.
+    ("studio/src-tauri/src/render_manager.rs", 2064),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
