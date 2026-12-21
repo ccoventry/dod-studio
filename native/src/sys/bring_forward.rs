@@ -504,6 +504,22 @@ mod tests {
     }
 
     #[test]
+    fn the_real_process_list_ends_the_watch_once_the_launcher_has_gone() {
+        // Through `run`, so its reading of the real list is tested: the
+        // launcher is no process, so the first look must end the watch. The
+        // launch is dated in the far future, so no game running on this PC
+        // (one started during the run included) is taken for its own.
+        let current = AtomicU64::new(1);
+        let started = Instant::now();
+        let watch = Watch {
+            launch: launch(Vec::new(), u64::MAX),
+            ..watch_of_no_launcher(1)
+        };
+        assert_eq!(watch.run(&current, started), Outcome::NoWindow);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
     fn a_newer_launch_ends_an_older_watch() {
         let current = AtomicU64::new(2);
         assert_eq!(
