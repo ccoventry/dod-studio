@@ -17,13 +17,13 @@ Cargo workspace (`Cargo.toml`, resolver "3", edition 2024) containing the follow
 - **`dem-patch/`** — Vendored fork of the `dem` crate (`[patch.crates-io]`). Low-level demo bit/byte reading/writing (`bit.rs`, `byte_writer.rs`, `demo_parser.rs`, `demo_writer.rs`, `delta.rs`).
 - **`native/`** — Core engine crate containing almost all non-UI logic:
   - `capture_engine/` (a folder: `mod.rs`, `launch.rs`, `markers.rs`, ...) — Orchestrates capture batches: spawns HLAE/`hl.exe`, drives playback, injects console commands at scheduled ticks.
-  - `patch/` — Demo-file binary patcher (`engine.rs`, `builder/`, `scanner.rs`, `highlevel.rs`, `types.rs`). Scans, injects (bookmarks, director commands, `DRC_CMD_INEYE`), and rewrites GoldSrc frames.
+  - `patch/` — Demo-file binary patcher (`engine.rs`, `builder/`, `scanner.rs`, `highlevel.rs`, `types.rs`). Scans, injects (director commands), and rewrites GoldSrc frames.
   - `game_config/` — The game's own `.cfg` scan and report (read-only), command tiers, and the capture init commands (`cfg_scan.rs`, `cfg_report.rs`, `init_commands.rs`).
   - `maps/` — BSP reading, a demo's map reference, map checks and missing-map downloads (`bsp.rs`, `map_check.rs`, `map_fetch.rs`).
   - `decals/` — The decal flush (`decal_strip/`) and the decal probes.
   - `hlcr/` — Take management & FFmpeg transcoding (`renderer.rs`, `scanner.rs`, `config.rs`, `autosave.rs`).
   - `shared/`, `sys/`, `utils/` — Path resolution, disk-space queries, demo hashing.
-  - `src/bin/preview_cli/main.rs` → `preview_cli` binary: Headless entry point with drag-and-drop support. (`src/bin/cli.rs` is a different binary, `dod-studio-cli`.) `autobins = false`: every binary is listed in `native/Cargo.toml`, and one-off R&D probes live in `native/examples/`.
+  - `src/bin/cli.rs` → `dod-studio-cli` binary: the terminal demo analyzer. `autobins = false`: every binary is listed in `native/Cargo.toml`, and one-off R&D probes live in `native/examples/`.
 - **`hl-demo-auditor/`** — Standalone duplicate-demo detector using size + header hash (`fnv1a_hash`).
 - **`benchmark/`** — Performance benchmarking binary for the parsing/patching pipeline.
 - **`studio/`** — Active Tauri v2 + Vite/JS frontend workspace (`src-tauri/` backend and `src/*.js` frontend modules).
@@ -45,9 +45,6 @@ Cargo workspace (`Cargo.toml`, resolver "3", edition 2024) containing the follow
     cargo test --workspace
     cargo test -p analysis            # Single crate
     cargo test -p native patch::      # Single module
-
-    # Run headless preview CLI
-    cargo run -p native --bin preview_cli -- <path-to-demo-or-folder>
 
     # Desktop App Dev Loop (Run from studio/)
     cd studio
@@ -88,7 +85,7 @@ Clippy is pinned the same way; your default toolchain misses lints CI catches:
 - **`studio/src/main.js` only wires:** it holds the app state, the factories' wiring and the boot order. A new feature goes in its own module with a `createX({ getDemos, ... })` factory (`project_session.js`, `queue_scan.js` are the pattern) from its first line, and is wired in with one `startX`/`createX` call (`open_from_explorer.js`, `folder_pools.js`). `main_js_budget.test.js` flags drift (#683); it is a guideline, not the target. When one wiring line is all that pushes main.js over, raise `BUDGET` and say why in the PR. Never shorten comments to fit, and never keep logic in main.js because it still fits: move it out (#1106).
 
 ### Comments & Docs
-- **App text is a named constant or function, not an inline literal:** errors, prompts, usage and status lines go in the area's catalog (`studio/src/strings.js` assembles one file per area in `studio/src/strings/`, and new text goes in its area's file (#604); `studio/src-tauri/src/messages.rs`, `native/src/messages.rs`), and the real binaries' output (`preview_cli`, `dod-studio-cli`, `check_maps`, `check_cfgs`) goes through `native/src/messages.rs` too. Key lookup is only for the game's own `#` strings and `weapon.*`, which are game vocabulary. Dev-only binaries and `native/examples/` keep their `println!`s. A new bin that a player or the app runs is added to that list (#237).
+- **App text is a named constant or function, not an inline literal:** errors, prompts, usage and status lines go in the area's catalog (`studio/src/strings.js` assembles one file per area in `studio/src/strings/`, and new text goes in its area's file (#604); `studio/src-tauri/src/messages.rs`, `native/src/messages.rs`), and the real binaries' output (`dod-studio-cli`, `check_maps`, `check_cfgs`) goes through `native/src/messages.rs` too. Key lookup is only for the game's own `#` strings and `weapon.*`, which are game vocabulary. Dev-only binaries and `native/examples/` keep their `println!`s. A new bin that a player or the app runs is added to that list (#237).
 - **Comments say why, in the present tense.** No session narrative ("the user asked…", "per user", "tonight") and no decision dates: cite the issue or PR (`#214`) and let git history hold the story. Keep a date only when it dates a measurement. (#649 removed ~40 such comments.)
 - **Players, recorders and users are written about without a gender** in docs, app text, issues and PRs, and in new or edited comments (older comments are reworded when their line is touched): "the player", "they", "their recording", never he/his/him. Women play DoD too (#2062). Quoted game text and names in a source citation stay as written. `source-checks/tests/gendered_text.rs` fails CI on he/his/him/himself in the app's text catalogs; docs are left to review.
 - **Renaming a feature, tab, setting or command:** grep comments, `docs/`, READMEs, `goldsrc-hooks/ui/Commands.txt` and `goldsrc-hooks/tools/` for the old name in the same PR; a renamed `ds_` name also gets a row in `goldsrc-hooks/src/old_names.rs`, which makes the old name a deprecated command that runs the new one (#1877; one whose meaning changed also goes in its `MEANING_CHANGED` list and only prints the new name), so neither may be the whole start of a registered name (#1857). Most wrong comments found by the 2026-10 audits were left behind by a rename (#653: "Killstreaks" → Highlights).
@@ -144,7 +141,7 @@ Read [`docs/ci_rules.md`](docs/ci_rules.md) before changing a workflow or rulese
 
 - **Frame Order:** `DemoStart` (Type 2) frames must be processed *before* any `ConsoleCommand` (Type 3) frames are written, or the GoldSrc engine reads uninitialized memory.
 - **64-byte Command Frames:** Command strings injected per tick must stay strictly under 64 bytes, because a demo's Type-3 `ConsoleCommand` frame carries a fixed `char command[64]` (`dem-patch`'s `parse_console_command` takes exactly 64 bytes). Stagger long absolute paths across multiple ticks. **This is not a `Cbuf_AddTextToBuffer` limit**, as this file and some error strings used to say: GoldSrc's command buffers are 16,384 bytes (`Cbuf_Init`, `hw.dll+0x272b0`), and their "Cbuf_AddTextToBuffer: overflow" message fires at 16 KB, not 64 bytes. The distinction matters because it means the limit is a file-format property and cannot be raised — see `docs/goldsrc_hw_dll_survey.md` §3.1.
-- **Packet Integrity:** Never interleave injected frames inside existing `NetworkMessage` payloads. Injected bookmarks/director frames must be written as complete, standalone frames ahead of the original packet to prevent `svc_bad` buffer overflows.
+- **Packet Integrity:** Never interleave injected frames inside existing `NetworkMessage` payloads. Injected director frames must be written as complete, standalone frames ahead of the original packet to prevent `svc_bad` buffer overflows.
 - **Decal Ring:** `r_decals` bounds the rotating decal index and evicts nothing, so lowering it strands every decal above the new limit. Set it exactly once, at demo load, from `init_commands` — never mid-demo, never as an injected `ConsoleCommand` frame (that shifts every later frame ordinal by +1). See `docs/goldsrc_dod_quirks.md`.
 - **`client.dll` does not reload between demos** (measured), and `hw.dll` never reloads. `goldsrc-hooks` modules still re-check every frame, which stays correct; only their "between demos" justification was wrong. Evidence and the log-reading trap: `docs/goldsrc_dod_quirks.md`.
 - **Command Tiers:** every command a user can type into Initial or Scheduled Commands falls into one of five lists in `native::game_config::cfg_scan` (refused everywhere, refused only when scheduled, warned, or reported as a no-op). Read `cfg_scan.rs` for the current set, never describe it from memory, and see `docs/command_tiers.md` for why each list exists. A new pipeline-internal command the user could reach needs a tier before it ships, mirrored in `studio/src/command_suggest.js`.

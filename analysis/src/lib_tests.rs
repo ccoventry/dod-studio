@@ -13,8 +13,8 @@ fn only_a_camera_director_command_or_svc_hltv_means_hltv() {
             message: vec![0],
         })
     };
-    // Injected by the patcher (builder.rs's build_director_message and
-    // build_director_stufftext).
+    // MESSAGE (6), which Launch Preview's patched copies carried before
+    // #2269, and STUFFTEXT (10), which the patcher injects.
     assert!(!is_hltv_message(&director(0x06)));
     assert!(!is_hltv_message(&director(0x0A)));
     // DRC_CMD_START, _EVENT, _MODE, _CAMERA: a real auto-director stream.

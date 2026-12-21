@@ -285,8 +285,7 @@ test('Ungroup redraws Highlight Details at once, and Select All then ticks only 
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
 });
 
-test('Launch Preview on a group plays the part with the ticked highlight, says so, and Copy View Command names it (#1646 review B3)', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('Launch Preview on a group plays the part with the ticked highlight and says so (#1646 review B3)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {
       files_exist: ({ paths }) => paths.map(() => true),
@@ -305,8 +304,6 @@ test('Launch Preview on a group plays the part with the ticked highlight, says s
   const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')
     .map((c) => c.args.streaks.map((s) => s.source_demo)));
   expect(sent).toEqual([['H:/added/h1_p2.dem']]);
-  await page.locator('#process-modal-copy-command-btn').dispatchEvent('click');
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('viewdemo h1_p2_preview');
 });
 
 test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {

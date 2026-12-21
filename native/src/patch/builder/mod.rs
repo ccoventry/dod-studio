@@ -9,7 +9,7 @@
 // `speed` (the fast-forward and normal-speed aliases), `kill_gaps` (long
 // gaps between kills recorded sped up, #831), `alloc` (drive allocation),
 // `workspace` (junctions and the legacy channel-based worker spawner),
-// `preview` (preview patches).
+// `safe_stem` (the playdemo-safe name of a demo copy).
 // Calls std::fs::create_dir_all and std::thread::spawn — native-only.
 
 use crate::game_config::final_init_commands;
@@ -25,7 +25,7 @@ mod blocks;
 mod helper_cfg;
 pub mod kill_gaps;
 mod passes;
-mod preview;
+mod safe_stem;
 mod schedule;
 mod speed;
 mod timing;
@@ -43,7 +43,7 @@ use helper_cfg::{
     write_helper_cfg,
 };
 use passes::{Pass, plan_batch};
-pub use preview::*;
+pub use safe_stem::playdemo_safe_stem;
 use schedule::{
     ChainJob, ClipWindow, JobSchedule, clip_window, director_events, frame_times_for,
     log_post_roll_cut,
@@ -835,9 +835,6 @@ mod golden_tests;
 
 #[cfg(test)]
 mod rule_tests;
-
-#[cfg(test)]
-mod preview_tests;
 
 #[cfg(test)]
 mod live_route_tests;

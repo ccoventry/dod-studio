@@ -8,7 +8,7 @@
 // went wrong — is authored here). Scoped to the modules studio's
 // Tauri layer actually calls (maps::map_fetch, shared::hlae_ffmpeg,
 // obs::session), plus the user-facing output of the real command-line
-// binaries (`preview_cli`, `dod-studio-cli`, `check_maps`, `check_cfgs`; see
+// binaries (`dod-studio-cli`, `check_maps`, `check_cfgs`; see
 // the `bin/` sections below). Not in scope: the dev-only binaries
 // (`dod-studio-dump`, `dod-studio-inspect`, `strip_decals`) and
 // `native/examples/`, whose output is for the developer running them
@@ -1259,91 +1259,6 @@ pub fn maps_fetch_failed(map: impl Display, err: impl Display) -> String {
     format!("  {:<24} FAILED: {}", map, err)
 }
 
-// ── bin/preview_cli/main.rs (#237) ────────────────────────────────────────
-
-pub const PREVIEW_DROP_PROMPT: &str =
-    "Drag and drop demo files or directories into this window and press Enter.";
-pub const PREVIEW_BLANK_TO_EXIT: &str = "(To exit without processing, leave blank and press Enter)";
-pub const PREVIEW_INPUT_PROMPT: &str = "> ";
-pub const PREVIEW_PRESS_ENTER_TO_EXIT: &str = "\nPress Enter to exit...";
-pub const PREVIEW_UNNAMED_PLAYER: &str = "<unnamed>";
-pub const PREVIEW_ALL_PLAYERS_HINT: &str =
-    "  HLTV demo: bookmarking all players. Re-run with --player to narrow it to one.";
-pub const PREVIEW_ROSTER_HEADER: &str =
-    "  players with highlights (pass one to --player, by name or index):";
-
-pub fn preview_create_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to create output directory {}: {}", dir, err)
-}
-
-pub fn preview_output_dir(dir: impl Display) -> String {
-    format!("Output directory: {}", dir)
-}
-
-pub fn preview_read_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to read directory {}: {}", dir, err)
-}
-
-pub fn preview_skipped_not_dem(path: impl Display) -> String {
-    format!("Skipped: {} — not a .dem file", path)
-}
-
-pub fn preview_skipped_not_found(path: impl Display) -> String {
-    format!("Skipped: {} — not found or not accessible", path)
-}
-
-pub fn preview_batch_complete(processed: usize, skipped: usize) -> String {
-    format!(
-        "\nBatch Complete\n  Processed: {}  |  Skipped: {}",
-        processed, skipped
-    )
-}
-
-pub fn preview_roster_row(index: usize, kills: u32, streaks: usize, name: impl Display) -> String {
-    format!("    {index:>3}  {kills:>3} kills in {streaks:>2} streaks   {name}")
-}
-
-pub fn preview_processing(name: impl Display) -> String {
-    format!("Processing: {}", name)
-}
-
-pub fn preview_skipped_unreadable(name: impl Display, err: impl Display) -> String {
-    format!("  Skipped: {} — could not read it as a demo: {}", name, err)
-}
-
-pub fn preview_player_ignored_for_pov(name: impl Display) -> String {
-    format!(
-        "  Note: {} is a POV demo — --player ignored (its camera is already one player's)",
-        name
-    )
-}
-
-pub fn preview_skipped_no_highlights(name: impl Display) -> String {
-    format!("  Skipped: {} — no highlights found", name)
-}
-
-pub fn preview_skipped_no_player_match(name: impl Display, want: impl Display) -> String {
-    format!(
-        "  Skipped: {} — no highlights for a player matching \"{}\"",
-        name, want
-    )
-}
-
-pub fn preview_bookmarking_only(name: impl Display, index: impl Display) -> String {
-    format!(
-        "  Bookmarking only {} (index {}) — the camera stays with the auto-director",
-        name, index
-    )
-}
-
-pub fn preview_saved(name: impl Display) -> String {
-    format!("  Saved: {}", name)
-}
-
-pub fn preview_write_failed(name: impl Display, err: impl Display) -> String {
-    format!("  Failed to write {}: {}", name, err)
-}
-
 // ── bin/cli.rs (dod-studio-cli, #237) ─────────────────────────────────────
 // The Markdown report's headings and table columns are the report's layout,
 // not messages, and stay in cli.rs; so does clap's `--help` text, which is the
@@ -2112,6 +2027,15 @@ pub fn cleanup_primer_demo_failed(
 ) -> String {
     format!(
         "⚠️ **Cleanup** — could not remove {demo} after retrying: {why} (auto_clear_temp_demos left it behind; hl.exe may still have had it open)"
+    )
+}
+
+/// The `_preview.dem` copies an older Launch Preview patched, cleared
+/// (`shared::paths::remove_old_previews`, #2269).
+pub fn old_previews_removed(count: usize, dir: impl std::fmt::Display) -> String {
+    format!(
+        "🧹 **Cleanup** — removed {count} old Launch Preview cop{} from `{dir}`",
+        if count == 1 { "y" } else { "ies" }
     )
 }
 

@@ -99,7 +99,7 @@ impl AppDataMigration {
 /// Moves `%APPDATA%\dod-tools`'s contents into `%APPDATA%\dod-studio` (#257).
 ///
 /// Moves **entry by entry** rather than renaming the directory, which matters
-/// more than it looks: any binary that logs -- `preview_cli`, a test, the
+/// more than it looks: any binary that logs -- `dod-studio-cli`, a test, the
 /// companion DLL -- creates `dod-studio/logs` the first time it runs. A
 /// whole-directory rename would see the destination already exists, decline,
 /// and strand `settings.json` in the old folder forever. Per-entry means the
@@ -189,7 +189,9 @@ fn merge_dir_entries(
     }
 }
 
-/// Extension of the hidden sidecar that marks a `_preview.dem` as this app's.
+/// Extension of the hidden sidecar that marked a `_preview.dem` as this app's.
+/// Launch Preview no longer writes them (#2269); [`remove_old_previews`] reads
+/// it to clear the ones already on players' disks.
 pub const PREVIEW_SIDECAR_EXT: &str = "dodstudio_preview";
 
 /// The pre-#257 spelling. Read, never written.
@@ -491,12 +493,15 @@ pub fn remove_console_log(game_root: &Path) {
 pub struct ScratchClear {
     pub auto_clear_logs: bool,
     pub auto_clear_temp_demos: bool,
-    pub auto_clear_previews: bool,
     pub save_local_patched_copy: bool,
 }
 
+/// What the log calls [`remove_old_previews`] when a file stays behind.
+const OLD_PREVIEWS: &str = "Clearing old Launch Preview copies";
+
 /// Every scratch file a capture batch leaves in the game folder, cleared
-/// according to the four auto-clear settings.
+/// according to the three auto-clear settings, and the old Launch Preview
+/// copies ([`remove_old_previews`]) whatever they say.
 ///
 /// `game_root` is the folder holding `hl.exe`; the batch writes into it and
 /// into its game folder ([`mod_dir`], `dod/` by default). Nothing here is fatal — a capture that finished
@@ -515,7 +520,6 @@ pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
     let ScratchClear {
         auto_clear_logs,
         auto_clear_temp_demos,
-        auto_clear_previews,
         save_local_patched_copy,
     } = clear;
     let dod_dir = mod_dir(game_root);
@@ -565,41 +569,58 @@ pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
         }
     }
 
-    if auto_clear_previews {
-        // Only a `_preview.dem` with its hidden `.dodstudio_preview` sidecar is
-        // ours. A demo the user named that way themselves has no sidecar and is
-        // left alone.
-        for scan_dir in [dod_dir.clone(), game_root.to_path_buf()] {
-            let Ok(entries) = std::fs::read_dir(scan_dir) else {
+    remove_old_previews(game_root);
+}
+
+/// Removes the `<stem>_preview.dem` copies Launch Preview used to patch, with
+/// their hidden sidecars, from the game folder and the folder above it.
+/// Launch Preview plays the original demo now (#2269), so nothing reads them;
+/// this clears the ones already on players' disks, at every batch's end and
+/// every preview. Returns how many went.
+pub fn remove_old_previews(game_root: &Path) -> usize {
+    let dod_dir = mod_dir(game_root);
+    let mut removed = 0;
+    // Only a `_preview.dem` with its hidden `.dodstudio_preview` sidecar is
+    // ours. A demo the user named that way themselves has no sidecar and is
+    // left alone.
+    for scan_dir in [dod_dir, game_root.to_path_buf()] {
+        let Ok(entries) = std::fs::read_dir(scan_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(filename) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let Some(filename) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                if !filename.ends_with("_preview.dem") {
-                    continue;
-                }
-                let Some(sidecar) = preview_sidecar(&path) else {
-                    continue;
-                };
-                // Order matters, and the sidecar goes second on purpose. The
-                // sidecar is the *only* thing marking this demo as ours; drop
-                // it while the demo itself is still on disk and the demo can
-                // never be recognised for cleanup again, so it would sit in
-                // the game folder forever. Removing it only once the demo is
-                // actually gone means a failure here is retried next batch
-                // instead of becoming permanent.
-                if remove_scratch_file(&path, "Auto-clear Previews") {
-                    remove_scratch_file(&sidecar, "Auto-clear Previews");
-                }
+            if !filename.ends_with("_preview.dem") {
+                continue;
+            }
+            let Some(sidecar) = preview_sidecar(&path) else {
+                continue;
+            };
+            // Order matters, and the sidecar goes second on purpose. The
+            // sidecar is the *only* thing marking this demo as ours; drop
+            // it while the demo itself is still on disk and the demo can
+            // never be recognised for cleanup again, so it would sit in
+            // the game folder forever. Removing it only once the demo is
+            // actually gone means a failure here is retried next batch
+            // instead of becoming permanent.
+            if remove_scratch_file(&path, OLD_PREVIEWS) {
+                remove_scratch_file(&sidecar, OLD_PREVIEWS);
+                removed += 1;
             }
         }
     }
+    if removed > 0 {
+        crate::log_markdown(&crate::messages::old_previews_removed(
+            removed,
+            game_root.display(),
+        ));
+    }
+    removed
 }
 
 /// Removes one scratch file, retrying, and says so in the app log if it still
@@ -740,8 +761,8 @@ pub fn remove_file_retrying(path: &Path) -> Option<std::io::Error> {
 }
 
 #[cfg(test)]
-#[path = "paths_auto_clear_previews_tests.rs"]
-mod auto_clear_previews_tests;
+#[path = "paths_old_previews_tests.rs"]
+mod old_previews_tests;
 
 #[cfg(test)]
 #[path = "paths_remove_file_retrying_tests.rs"]

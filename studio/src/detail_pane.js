@@ -20,7 +20,6 @@ import { escapeHtml } from './html.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
 import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
-import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
 import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote, rowDim } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
@@ -39,8 +38,6 @@ let currentDemoIdx = null;
 let currentParts = [];
 // demo_groups.js's `viewOf(demo)`: the group's view, or null.
 let currentViewOf = () => null;
-// The demo the last Launch Preview played: for a group, one of its parts.
-let lastPreviewDemo = null;
 
 /** Sets how Highlight Details finds a demo's group (demo_groups.js, #1646):
  *  `viewOf(demo)` returns demo_groups_logic.js's groupView, or null. */
@@ -110,11 +107,6 @@ export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getPro
 // duplicate set of click listeners on the same modal buttons.
 let pendingLaunch = null;
 
-function demoStemFromPath(path) {
-  const base = fileNameOf(path) || '';
-  return base.replace(/\.dem$/i, '');
-}
-
 function showProcessDetectorModal() {
   const modal = document.querySelector('#process-detector-modal');
   if (modal) modal.style.display = 'flex';
@@ -155,8 +147,6 @@ function applyProcessModalCopy(forBatch) {
     el.dataset.str = `PROCESS_DETECTOR_MODAL.${key}`;
     el.textContent = STRINGS.PROCESS_DETECTOR_MODAL[key];
   }
-  const copyBtn = document.querySelector('#process-modal-copy-command-btn');
-  if (copyBtn) copyBtn.style.display = forBatch ? 'none' : '';
 }
 
 /** Reflects current demo-load state onto the Launch Preview button —
@@ -276,7 +266,6 @@ window.addEventListener("DOMContentLoaded", () => {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
       }
-      lastPreviewDemo = previewDemo;
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
       const present = await currentEnsureDemoFiles([previewDemo]);
@@ -331,23 +320,6 @@ window.addEventListener("DOMContentLoaded", () => {
       pendingLaunch = null;
       hideProcessDetectorModal();
       await run();
-    });
-  }
-
-  const processModalCopyCommandBtn = document.querySelector('#process-modal-copy-command-btn');
-  if (processModalCopyCommandBtn) {
-    processModalCopyCommandBtn.addEventListener('click', async () => {
-      // The file the preview was built from: for a group, the part it played.
-      const stem = demoStemFromPath((lastPreviewDemo || currentDemo)?.path);
-      const viewCommand = `viewdemo ${stem}_preview`;
-      try {
-        await navigator.clipboard.writeText(viewCommand);
-        showToast(STRINGS.HIGHLIGHTS.copiedViewCommand(viewCommand), 'success');
-      } catch (err) {
-        console.error("Failed to copy view command to clipboard:", err);
-        showToast(STRINGS.HIGHLIGHTS.COPY_VIEW_COMMAND_FAILED, 'error');
-      }
-      hideProcessDetectorModal();
     });
   }
 

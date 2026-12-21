@@ -1,3 +1,6 @@
+//! `remove_old_previews`: the `_preview.dem` copies Launch Preview used to
+//! patch are cleared, and only those (#2269).
+
 use super::*;
 use crate::test_support::Scratch;
 
@@ -10,7 +13,7 @@ fn make_preview(dir: &Path, stem: &str) -> (PathBuf, PathBuf) {
 }
 
 fn scratch(name: &str) -> Scratch {
-    let root = Scratch::new(format_args!("acp_{name}"));
+    let root = Scratch::new(format_args!("oldprev_{name}"));
     std::fs::create_dir_all(root.join("dod")).unwrap();
     root
 }
@@ -20,13 +23,8 @@ fn a_preview_with_its_sidecar_is_removed() {
     let root = scratch("pair");
     let (demo, sidecar) = make_preview(&root.join("dod"), "match1");
 
-    clear_capture_scratch(
-        &root,
-        ScratchClear {
-            auto_clear_previews: true,
-            ..Default::default()
-        },
-    );
+    // With every Auto-clear setting off: old previews go regardless (#2269).
+    clear_capture_scratch(&root, ScratchClear::default());
 
     assert!(!demo.exists(), "the preview demo should be gone");
     assert!(!sidecar.exists(), "its sidecar should be gone with it");
@@ -38,13 +36,7 @@ fn a_user_named_preview_without_a_sidecar_is_left_alone() {
     let demo = root.join("dod").join("my_own_preview.dem");
     std::fs::write(&demo, b"demo").unwrap();
 
-    clear_capture_scratch(
-        &root,
-        ScratchClear {
-            auto_clear_previews: true,
-            ..Default::default()
-        },
-    );
+    assert_eq!(remove_old_previews(&root), 0);
 
     assert!(
         demo.exists(),
@@ -80,13 +72,7 @@ fn a_sidecar_outlives_a_demo_that_could_not_be_removed() {
         "the fixture itself is wrong if a plain remove_file succeeds here"
     );
 
-    clear_capture_scratch(
-        &root,
-        ScratchClear {
-            auto_clear_previews: true,
-            ..Default::default()
-        },
-    );
+    assert_eq!(remove_old_previews(&root), 0);
 
     assert!(demo.exists(), "the locked demo could not have been removed");
     assert!(
@@ -95,4 +81,17 @@ fn a_sidecar_outlives_a_demo_that_could_not_be_removed() {
     );
 
     drop(handle);
+}
+
+/// A preview the old Launch Preview left in the folder above the game folder
+/// goes too, and the count says how many went.
+#[test]
+fn old_previews_in_both_folders_are_counted() {
+    let root = scratch("both");
+    let (in_dod, _) = make_preview(&root.join("dod"), "a");
+    let (in_root, _) = make_preview(&root, "b");
+
+    assert_eq!(remove_old_previews(&root), 2);
+    assert!(!in_dod.exists());
+    assert!(!in_root.exists());
 }

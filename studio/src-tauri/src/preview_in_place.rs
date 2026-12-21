@@ -1,17 +1,22 @@
-//! Launch Preview without patching (#434, step 2), the Studio half.
+//! Launch Preview (#434, step 2), the Studio half.
 //!
-//! When the game will run with the goldsrc-hooks DLL and can reach the demo
-//! by a relative path, or by its full path on another drive with a hook DLL
-//! from #779 on (`native::preview_in_place`), Launch Preview plays the
-//! original demo and opens the in-game DoD Studio window's Highlights tab,
-//! which lists the highlights with Go (#565). Nothing is written to disk,
-//! except for a protocol-47 demo, which `viewdemo` refuses: it plays from a
-//! converted copy in Studio's own folder (#1549, `protocol48_demos`). In
-//! every other case Launch Preview patches a `<stem>_preview.dem` with a
-//! bookmark per highlight, as before.
+//! The game runs with the goldsrc-hooks DLL and reaches the demo by a
+//! relative path, or by its full path on another drive with a hook DLL from
+//! #779 on (`native::preview_in_place`); Launch Preview plays the original
+//! demo and opens the in-game DoD Studio window's Highlights tab, which lists
+//! the highlights with Go (#565). Nothing is written to disk, except for a
+//! protocol-47 demo, which `viewdemo` refuses: it plays from a converted copy
+//! in Studio's own folder (#1549, `protocol48_demos`). A demo the game can't
+//! reach, or a game without the hook DLL, gets no preview, and the refusal
+//! says why: the `<stem>_preview.dem` copy with a bookmark per highlight that
+//! Launch Preview used to patch instead is gone (#2269).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use crate::messages::preview_start::{
+    PREVIEW_NEEDS_HOOK_DLL, preview_demo_missing, preview_hook_dll_too_old, preview_path_unplayable,
+};
 
 use native::patch::PatcherConfig;
 use native::patch::settled_demo::CheckedDemos;
@@ -35,38 +40,59 @@ const SETTLE: Duration = Duration::from_secs(5);
 const TAB_AFTER: Duration = Duration::from_secs(3);
 
 /// The `viewdemo` argument for previewing `demo` in place (the highlights'
-/// demo, or its trimmed copy, #207), or `None` when this preview has to be
-/// patched.
-pub fn plan(config: &PatcherConfig, dod_dir: &Path, demo: &Path) -> Option<String> {
-    let dll = config.goldsrc_hooks_dll()?;
+/// demo, or its trimmed copy, #207). `Err` is the line saying why the game
+/// can't play it: no hook DLL, no such file, an older hook DLL and a demo on
+/// another drive, or a path the console can't take (#2269).
+pub fn plan(config: &PatcherConfig, dod_dir: &Path, demo: &Path) -> Result<String, String> {
+    let Some(dll) = config.goldsrc_hooks_dll() else {
+        return Err(PREVIEW_NEEDS_HOOK_DLL.to_string());
+    };
+    let name = demo_name(demo);
     if !demo.is_file() {
-        return None;
+        return Err(preview_demo_missing(&name));
+    }
+    if let Some(arg) = viewdemo_arg_any_drive(dod_dir, demo, false) {
+        return Ok(arg);
     }
     // The DLL file is only read for a demo on another drive.
-    viewdemo_arg_any_drive(dod_dir, demo, false)
-        .or_else(|| viewdemo_arg_any_drive(dod_dir, demo, hook_plays_other_drives(&dll)))
+    let full_path = viewdemo_arg_any_drive(dod_dir, demo, true);
+    match full_path {
+        Some(arg) if hook_plays_other_drives(&dll) => Ok(arg),
+        Some(_) => Err(preview_hook_dll_too_old(&name)),
+        None => Err(preview_path_unplayable(&name)),
+    }
+}
+
+/// `demo`'s file name, for a refusal line.
+fn demo_name(demo: &Path) -> String {
+    demo.file_name()
+        .unwrap_or(demo.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// [`plan`] for the file the game plays for `demo`: a protocol-47 demo's
 /// converted copy, made now if there is none yet, since `viewdemo` refuses
 /// the original (#1549, `protocol48_demos`). Nothing is converted without the
-/// hook DLL: that preview is patched, and the patcher converts as it copies.
-/// `Err` when a protocol-47 demo's copy can't be made: the preview must not
+/// hook DLL or the demo. `Err` when the game can't play it, as [`plan`] says,
+/// or when a protocol-47 demo's copy can't be made: the preview must not
 /// start.
 pub fn plan_playable(
     app: &tauri::AppHandle,
     config: &PatcherConfig,
     dod_dir: &Path,
     demo: &Path,
-) -> Result<Option<String>, String> {
-    if config.goldsrc_hooks_dll().is_none() || !demo.is_file() {
-        return Ok(None);
+) -> Result<String, String> {
+    if config.goldsrc_hooks_dll().is_none() {
+        return Err(PREVIEW_NEEDS_HOOK_DLL.to_string());
+    }
+    if !demo.is_file() {
+        return Err(preview_demo_missing(demo_name(demo)));
     }
     let playing = crate::protocol48_demos::for_preview(app, demo)?;
-    let arg = plan(config, dod_dir, &playing.file);
-    // Only a copy the game is really sent says so: one it can't reach falls
-    // back to a patched preview, which converts as it copies.
-    if arg.is_some() && playing.is_copy {
+    let arg = plan(config, dod_dir, &playing.file)?;
+    // Only a copy the game is really sent says so.
+    if playing.is_copy {
         crate::protocol48_demos::preview_plays_copy(app, &playing.file);
     }
     Ok(arg)
@@ -160,9 +186,8 @@ pub fn send_to_running(
 /// Waits for the game launched after `before` was listed to open its pipe,
 /// then sends it `lines`. `Ok` is the game's pid, or `None` when they couldn't
 /// be sent; `Err` when one of `originals` isn't the file that was checked any
-/// more, and nothing was sent. All three are logged. Also used by the patched
-/// Launch Preview (#662).
-pub(crate) fn send_when_ready(
+/// more, and nothing was sent. All three are logged.
+fn send_when_ready(
     before: &[u32],
     lines: &[String],
     originals: &CheckedDemos,

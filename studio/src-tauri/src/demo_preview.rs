@@ -1,52 +1,21 @@
 // demo_preview.rs
-// Launch Preview: a demo patched with bookmarks at its highlights, opened in
-// the game (or sent to a game already running), and the Clear Previews sweep
-// of the preview files left behind.
+// Launch Preview: the game plays the original demo (or its trimmed or
+// converted copy) and opens the in-game window's Highlights tab, in a game
+// started for it or one already running (`preview_in_place`, #434). Nothing
+// is patched: a demo the game can't play where it is is refused, saying why
+// (#2269).
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use crate::capture_manager::SerializedStreak;
 use crate::copy_progress::{CopiesFor, emit_waiting};
 use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
-use crate::launch_error_boxes::watch_for_error_dialogs;
 use crate::trimmed_demos::PreviewSource;
 use native::log_markdown;
+use native::patch::PatcherConfig;
 use native::patch::launch_settings::RunningGameCheck;
-use native::patch::settled_demo::CheckedDemos;
-use native::patch::{
-    CaptureStreak, PatchJob, PatcherConfig, StreamPatcher, build_preview_patch_jobs,
-};
-use serde::{Deserialize, Serialize};
 use tauri::Manager;
-
-// ── Bookmark Previews (.dodstudio_preview) ─────────────────────────────────────
-//
-// `build_preview_patch_jobs` (native/src/patch/builder.rs) groups a flat list
-// of streaks by `source_demo` and, per demo, injects one `svc_director`
-// STUFFTEXT "bookmark" event per selected highlight (plus MATCH_START/DEMO_END)
-// into a copy of the original saved as `<stem>_preview.dem` — the events show
-// up as named markers when the file is loaded through GoldSrc's `viewdemo` VCR
-// UI. Each output file is marked with a hidden `.dodstudio_preview` sidecar so
-// it's never mistaken for a real recorded demo.
-//
-// `launch_demo_preview` uses it for a single demo when the game can't play
-// the original in place (#434), then launches HLAE via `+viewdemo` against
-// the patched preview once it's on disk.
-
-fn write_hidden_sidecar(path: &Path) -> std::io::Result<()> {
-    use std::fs::OpenOptions;
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00000002); // FILE_ATTRIBUTE_HIDDEN
-    }
-    options.open(path)?;
-    Ok(())
-}
 
 /// Validates the HLAE/hl.exe paths, ensures `<hl_parent>/dod` exists, and
 /// builds a minimal `PatcherConfig` carrying just the fields
@@ -84,71 +53,8 @@ fn resolve_preview_env(
     Ok((patcher_config, dod_dir))
 }
 
-/// Builds one bookmark-preview `PatchJob` per source demo present in
-/// `streaks` and patches it — unless a previous run already left a valid
-/// `<stem>_preview.dem` + `.dodstudio_preview` sidecar in place, in which case
-/// that existing file is reused as-is rather than regenerated. Returns the
-/// full job list (every source demo, patched or reused — callers need the
-/// resolved output path either way) alongside how many were freshly patched
-/// this call, for a caller that wants to report "N generated" accurately.
-///
-/// `trimmed` is the demo's trimmed copy, when it is over the engine's entity
-/// limit (#207): the preview is patched from it, after the original is
-/// checked, and named for it, so a preview patched from the original earlier
-/// is never reused for it.
-fn patch_bookmark_previews(
-    streaks: Vec<SerializedStreak>,
-    dod_dir: &Path,
-    patcher_config: &PatcherConfig,
-    trimmed: Option<&Path>,
-) -> Result<(Vec<PatchJob>, usize), String> {
-    if streaks.is_empty() {
-        return Err(crate::messages::NO_HIGHLIGHTS_TO_PREVIEW.to_string());
-    }
-    let mut capture_streaks: Vec<CaptureStreak> =
-        streaks.into_iter().map(CaptureStreak::from).collect();
-    // Same check as a capture batch (#196): a preview patched from a
-    // different file crashes the game the same way. Unwrapped: the toast says
-    // "Preview failed" (`STRINGS.IPC.previewFailed`).
-    native::patch::check_sources_unchanged(&capture_streaks)?;
-    if let Some(copy) = trimmed {
-        for streak in &mut capture_streaks {
-            streak.source_demo = copy.to_string_lossy().into_owned();
-        }
-    }
-    let jobs = build_preview_patch_jobs(capture_streaks, Some(dod_dir));
-    if jobs.is_empty() {
-        return Err(crate::messages::FAILED_TO_BUILD_PREVIEW_JOBS.to_string());
-    }
-
-    let cancel_token = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut generated = 0usize;
-    for job in &jobs {
-        let sidecar_path = job
-            .output_demo
-            .with_extension(native::shared::paths::PREVIEW_SIDECAR_EXT);
-        if job.output_demo.is_file() && sidecar_path.is_file() {
-            // Already previewed in an earlier session — the bookmark set is
-            // derived purely from this demo's own highlights, which don't
-            // change between scans, so there's nothing to regenerate.
-            continue;
-        }
-
-        StreamPatcher::new(&job.source_demo, &job.output_demo)
-            .patch(job, patcher_config, &cancel_token)
-            .map_err(|e| crate::messages::failed_to_patch_preview_demo(&job.source_demo, e))?;
-
-        write_hidden_sidecar(&sidecar_path)
-            .map_err(crate::messages::failed_to_write_preview_sidecar)?;
-        generated += 1;
-    }
-    Ok((jobs, generated))
-}
-
-/// Patches the given demo's highlights into a single bookmarked
-/// `<stem>_preview.dem` — reusing one already on disk from an earlier run
-/// instead of regenerating it — and immediately launches HLAE against it via
-/// `+viewdemo <stem>_preview`.
+/// Starts the game on the demo of `streaks` and opens its Highlights tab
+/// (`preview_in_place::launch`). `Err` (logged) says why it didn't start.
 #[tauri::command]
 pub async fn launch_demo_preview(
     app: tauri::AppHandle,
@@ -167,6 +73,10 @@ pub async fn launch_demo_preview(
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let (mut patcher_config, dod_dir) =
             resolve_preview_env(&hlae_path, &game_path, goldsrc_hooks_dll_path)?;
+        // The `<stem>_preview.dem` copies an older Launch Preview patched.
+        if let Some(game_root) = Path::new(&game_path).parent() {
+            native::shared::paths::remove_old_previews(game_root);
+        }
         (
             patcher_config.resolution_width,
             patcher_config.resolution_height,
@@ -182,7 +92,7 @@ pub async fn launch_demo_preview(
         let placement = first
             .as_deref()
             .and_then(|demo| crate::map_builds_manager::place_for_preview(&app, &game_path, demo));
-        let launched = launch_preview_game(app, patcher_config, &dod_dir, streaks, first, source);
+        let launched = launch_preview_game(app, patcher_config, &dod_dir, first, source);
         crate::map_builds_manager::after_preview_launch(placement, launched.is_ok());
         launched
     }))
@@ -190,93 +100,48 @@ pub async fn launch_demo_preview(
 }
 
 /// Starts the game on the preview of `first` (or its trimmed copy, as
-/// `source` says): the original in place when the game can play it (#434), or a protocol-47
-/// demo's converted copy (#1549), else a patched bookmark preview.
+/// `source` says): the original in place, or a protocol-47 demo's converted
+/// copy (#1549). `Err` (logged) when the game can't play it, and nothing
+/// starts.
 fn launch_preview_game(
     app: tauri::AppHandle,
     patcher_config: PatcherConfig,
     dod_dir: &Path,
-    streaks: Vec<SerializedStreak>,
     first: Option<PathBuf>,
     source: PreviewSource,
 ) -> Result<(), String> {
     // A protocol-47 demo plays its converted copy (#1549); a conversion that
     // fails returns here, and the caller takes the placed map build out.
-    let in_place = match source.trimmed.as_deref().or(first.as_deref()) {
-        Some(demo) => crate::preview_in_place::plan_playable(&app, &patcher_config, dod_dir, demo)?,
-        None => None,
-    };
+    let arg = playable_arg(&app, &patcher_config, dod_dir, first.as_deref(), &source)?;
     emit_waiting(
         &app,
         CopiesFor::Preview,
         crate::messages::preview_start::STARTING_PREVIEW,
     );
-    if let Some(arg) = in_place {
-        return crate::preview_in_place::launch(app, &patcher_config, &arg, source.originals);
-    }
-    let preview_stem = patched_preview_stem(streaks, dod_dir, &patcher_config, &source)?;
-
-    // With the hook DLL, the demo goes over its pipe once the game is up:
-    // on the launch line its map loads before config.cfg/movie.cfg set
-    // brightness and gamma, so the world is built darker than the models
-    // are lit (#662, the same as #705 for batches). Without the DLL there
-    // is no pipe, so the launch line keeps it.
-    let line = format!("viewdemo {preview_stem}");
-    let over_pipe = patcher_config.goldsrc_hooks_dll().is_some();
-    // One read of the games before the launch, for the watcher and the pipe.
-    let before_launch = native::sys::process::games();
-    let before: Vec<u32> = before_launch.iter().map(|g| g.pid).collect();
-    let extra = if over_pipe {
-        String::new()
-    } else {
-        format!("+{line}")
-    };
-    let mut cmd = patcher_config.build_hlae_process(&extra);
-    native::tool_versions::log_hlae_launch(&patcher_config);
-    let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
-        .map_err(crate::messages::failed_to_launch_hlae_for_preview)?;
-    watch_for_error_dialogs(app, launcher, before_launch);
-    if over_pipe {
-        std::thread::spawn(move || {
-            // It plays the patched file, which Studio wrote, so there is no
-            // original left to refuse.
-            let no_originals = CheckedDemos::default();
-            let _ = crate::preview_in_place::send_when_ready(&before, &[line], &no_originals);
-        });
-    }
-
-    Ok(())
+    crate::preview_in_place::launch(app, &patcher_config, &arg, source.originals)
 }
 
-/// Patches the preview of `streaks`' demo, or of its trimmed copy as `source`
-/// says ([`patch_bookmark_previews`]), and returns the name `viewdemo` plays it
-/// by. `Err` also (logged) when the original it was patched from isn't the file
-/// that was checked any more: the preview must not start (#1962).
-fn patched_preview_stem(
-    streaks: Vec<SerializedStreak>,
-    dod_dir: &Path,
+/// The `viewdemo` argument the game plays the preview of `first` by (its
+/// trimmed copy, as `source` says). `Err` (logged) says why there is none:
+/// no highlights, no hook DLL, or a demo the game can't reach (#2269).
+fn playable_arg(
+    app: &tauri::AppHandle,
     patcher_config: &PatcherConfig,
+    dod_dir: &Path,
+    first: Option<&Path>,
     source: &PreviewSource,
 ) -> Result<String, String> {
-    let (jobs, _generated) =
-        patch_bookmark_previews(streaks, dod_dir, patcher_config, source.trimmed.as_deref())?;
-    crate::trimmed_demos::check_originals(&source.originals).inspect_err(|line| {
-        log_markdown(&crate::messages::preview_start::preview_not_started(line));
-    })?;
-    let job = jobs
-        .first()
-        .ok_or_else(|| crate::messages::FAILED_TO_BUILD_PREVIEW_PATCH_JOB.to_string())?;
-    job.output_demo
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .map(str::to_string)
-        .ok_or_else(|| crate::messages::COULD_NOT_RESOLVE_PREVIEW_FILE_STEM.to_string())
+    let Some(demo) = source.trimmed.as_deref().or(first) else {
+        return Err(crate::messages::NO_HIGHLIGHTS_TO_PREVIEW.to_string());
+    };
+    crate::preview_in_place::plan_playable(app, patcher_config, dod_dir, demo).inspect_err(|line| {
+        log_markdown(&crate::messages::preview_start::preview_not_started(line))
+    })
 }
 
-/// Launch Preview for a game that is already running (#413): patches the
-/// same `<stem>_preview.dem` `launch_demo_preview` would (reusing one already
-/// on disk), then, instead of launching a second game, sends
-/// `viewdemo <stem>_preview` to the running one over its hook DLL's pipe.
+/// Launch Preview for a game that is already running (#413): instead of
+/// launching a second game, sends the demo `launch_demo_preview` would play
+/// to the running one over its hook DLL's pipe, and opens its Highlights tab.
 ///
 /// Resolves to the command sent, or `None` when no running game takes
 /// commands -- one Studio didn't start, with its hooks off, or started with
@@ -321,224 +186,18 @@ pub async fn send_preview_to_running_game(
             Some(demo) => crate::trimmed_demos::for_preview(&app, demo, &game_path)?,
             None => PreviewSource::default(),
         };
-        let in_place = match source.trimmed.as_deref().or(first.as_deref()) {
-            Some(demo) => {
-                crate::preview_in_place::plan_playable(&app, &patcher_config, &dod_dir, demo)?
-            }
-            None => None,
-        };
+        let arg = playable_arg(&app, &patcher_config, &dod_dir, first.as_deref(), &source)?;
         emit_waiting(
             &app,
             CopiesFor::Preview,
             crate::messages::preview_start::STARTING_PREVIEW,
         );
-        if let Some(arg) = in_place {
-            let sent = crate::preview_in_place::send_to_running(&pids, &arg, &source.originals);
-            if let (Ok(Some(_)), Some(demo)) = (&sent, &first) {
-                crate::map_builds_manager::warn_for_open_game(&app, &game_path, demo);
-            }
-            return sent;
+        let sent = crate::preview_in_place::send_to_running(&pids, &arg, &source.originals);
+        if let (Ok(Some(_)), Some(demo)) = (&sent, &first) {
+            // That game keeps the map builds it has loaded (#1547).
+            crate::map_builds_manager::warn_for_open_game(&app, &game_path, demo);
         }
-        let preview_stem = patched_preview_stem(streaks, &dod_dir, &patcher_config, &source)?;
-
-        let command = format!("viewdemo {preview_stem}");
-        for pid in pids {
-            match native::sys::game_remote::send_console_commands(
-                pid,
-                std::slice::from_ref(&command),
-            )
-            .map_err(crate::messages::failed_to_send_to_running_game)?
-            {
-                native::sys::game_remote::Sent::Delivered => {
-                    log_markdown(&crate::messages::preview_start::sent_to_running_game(
-                        &command, pid,
-                    ));
-                    // That game keeps the map builds it has loaded (#1547).
-                    if let Some(demo) = &first {
-                        crate::map_builds_manager::warn_for_open_game(&app, &game_path, demo);
-                    }
-                    return Ok(Some(command));
-                }
-                native::sys::game_remote::Sent::NotListening => continue,
-            }
-        }
-        Ok(None)
+        sent
     }))
     .await
-}
-
-// ── Clear Previews audit (orphaned *_preview.dem sweep) ────────────────────────
-//
-// Bookmark previews (see the block comment above `patch_bookmark_previews`)
-// pile up in `<hl>/dod` across capture sessions when `auto_clear_previews`
-// is off. These two commands back the "Clear Previews" audit modal: scan for
-// leftovers and let the user purge them on confirmation. A file only counts
-// as an orphaned preview if it still carries its hidden `.dodstudio_preview`
-// sidecar — the same marker `patch_bookmark_previews` stamps on every file
-// it generates — so a real demo that happens to end in `_preview.dem` is
-// never swept up.
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PreviewFileSummary {
-    pub demo_path: String,
-    pub sidecar_path: String,
-    pub file_name: String,
-    pub size_bytes: u64,
-    pub modified_unix_secs: f64,
-}
-
-/// Resolves the game folder to sweep (`dod` unless the Game folder setting
-/// says otherwise, #402), accepting either an `hl.exe` path or that folder
-/// itself (mirrors `resolve_preview_env`'s hl.exe-relative resolution, but
-/// tolerates being pointed at the folder directly since the frontend may pass
-/// either).
-fn resolve_dod_dir_for_sweep(game_dir: &str) -> Result<PathBuf, String> {
-    let p = Path::new(game_dir);
-    if p.is_file() {
-        return native::shared::paths::mod_dir_for_exe(p)
-            .ok_or_else(|| crate::messages::COULD_NOT_RESOLVE_DOD_DIRECTORY.to_string());
-    }
-    if p.is_dir() {
-        let game_folder = native::shared::paths::game_folder();
-        let is_dod_dir = p
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&game_folder));
-        if is_dod_dir {
-            return Ok(p.to_path_buf());
-        }
-        return Ok(native::shared::paths::mod_dir(p));
-    }
-    Err(crate::messages::game_directory_not_found(game_dir))
-}
-
-/// Sweeps `<hl>/dod` for orphaned bookmark-preview demos and reports them
-/// (with combined demo + sidecar size) for the audit modal.
-#[tauri::command]
-pub async fn scan_orphaned_previews(game_dir: String) -> Result<Vec<PreviewFileSummary>, String> {
-    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let dod_dir = resolve_dod_dir_for_sweep(&game_dir)?;
-        if !dod_dir.is_dir() {
-            return Ok(Vec::new());
-        }
-
-        let entries =
-            std::fs::read_dir(&dod_dir).map_err(crate::messages::failed_to_read_dod_directory)?;
-
-        let mut results = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let file_name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            if !file_name.to_lowercase().ends_with("_preview.dem") {
-                continue;
-            }
-
-            let Some(sidecar_path) = native::shared::paths::preview_sidecar(&path) else {
-                continue;
-            };
-
-            let demo_meta = match std::fs::metadata(&path) {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            let sidecar_size = std::fs::metadata(&sidecar_path)
-                .map(|m| m.len())
-                .unwrap_or(0);
-            let modified_unix_secs = demo_meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs_f64())
-                .unwrap_or(0.0);
-
-            results.push(PreviewFileSummary {
-                demo_path: path.to_string_lossy().to_string(),
-                sidecar_path: sidecar_path.to_string_lossy().to_string(),
-                file_name,
-                size_bytes: demo_meta.len() + sidecar_size,
-                modified_unix_secs,
-            });
-        }
-
-        results.sort_by(|a, b| a.file_name.cmp(&b.file_name));
-        Ok(results)
-    }))
-    .await
-}
-
-/// Deletes the given orphaned preview demos and their `.dodstudio_preview`
-/// sidecars. `file_paths` must be `demo_path` values as reported by
-/// `scan_orphaned_previews` — anything not ending in `_preview.dem` is
-/// skipped rather than deleted. Returns the count of demo files removed; a
-/// missing sidecar does not fail the entry.
-#[tauri::command]
-pub async fn delete_orphaned_previews(file_paths: Vec<String>) -> Result<u32, String> {
-    crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        let mut deleted: u32 = 0;
-        for demo_path in file_paths {
-            let path = PathBuf::from(&demo_path);
-            let file_name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if !file_name.to_lowercase().ends_with("_preview.dem") {
-                continue;
-            }
-
-            let sidecar_path = native::shared::paths::preview_sidecar(&path);
-            let demo_removed = std::fs::remove_file(&path).is_ok();
-            if let Some(sidecar_path) = sidecar_path {
-                let _ = std::fs::remove_file(&sidecar_path);
-            }
-
-            if demo_removed {
-                deleted += 1;
-            }
-        }
-        Ok(deleted)
-    }))
-    .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The demo is checked again after the patch, which reads it.
-    #[test]
-    fn a_demo_replaced_before_its_patched_preview_starts_stops_it() {
-        let mut demo = crate::test_support::CheckedDemo::new("patched_preview");
-        // A preview from an earlier run, so nothing has to be patched.
-        let game = crate::test_support::Scratch::new("patched_preview_game");
-        let preview = game.join("a_preview.dem");
-        std::fs::write(&preview, b"HLDEMO").unwrap();
-        let sidecar = native::shared::paths::PREVIEW_SIDECAR_EXT;
-        write_hidden_sidecar(&preview.with_extension(sidecar)).unwrap();
-        let streak: SerializedStreak = serde_json::from_value(serde_json::json!({
-            "source_demo": demo.path, "target_player": null, "player_index": 0,
-            "start_tick": 10, "end_tick": 20, "start_index": 10, "end_index": 20,
-            "kill_count": 1, "kills": [[15, 1.5, "kar"]], "viewdemo_times": [1.5],
-            "timeline_string": "", "duration_string": "",
-            "total_demo_frames": 100, "demo_fps": 100.0,
-        }))
-        .unwrap();
-        let source = PreviewSource {
-            trimmed: None,
-            originals: std::mem::take(&mut demo.originals),
-        };
-        let stem = || {
-            let config = PatcherConfig::default();
-            patched_preview_stem(vec![streak.clone()], &game, &config, &source)
-        };
-        assert_eq!(stem(), Ok("a_preview".to_string()));
-        demo.replace();
-        let line = stem().unwrap_err();
-        assert!(line.starts_with("a.dem could not be read"), "{line}");
-    }
 }

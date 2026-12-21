@@ -667,10 +667,10 @@ export const obsTestAnalyze = (takeFolder, ffmpegPath, obsFps) => obsTestCall('o
 export const obsTestCancel = () => obsTestCall('obs_test_cancel', {});
 export const obsTestDeleteTake = (takeFolder) => obsTestCall('obs_test_delete_take', { takeFolder });
 
-/** Patches the given demo's highlights into a single `<stem>_preview.dem`
- *  (BOOKMARK/director events at each highlight, regardless of selection —
- *  reuses an existing preview instead of regenerating one) and
- *  immediately launches it in HLAE via `+viewdemo`. */
+/** Starts the game on the demo of `streaks` (the original, or its trimmed
+ *  or converted copy) and opens the in-game Highlights tab, which lists its
+ *  highlights (#434). Rejects, with a toast saying why, when the game can't
+ *  play it: no hook DLL, or a path the game's console can't take (#2269). */
 export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("launch_demo_preview", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
     .catch((err) => {
@@ -680,10 +680,9 @@ export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHook
     });
 }
 
-/** Launch Preview for a game that is already open (#413): generates the
- *  preview demo as `launchDemoPreview` does, then sends `viewdemo <preview>`
- *  to the running game through its hook DLL's pipe instead of launching a
- *  second one. Resolves to the command sent, or `null` when no running game
+/** Launch Preview for a game that is already open (#413): sends the demo
+ *  `launchDemoPreview` would play to the running game through its hook
+ *  DLL's pipe instead of launching a second one. Resolves to the command sent, or `null` when no running game
  *  takes commands (not started by DoD Studio), so the caller can fall back to
  *  the "already running" prompt. */
 export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
@@ -1478,29 +1477,6 @@ export async function openRecycleBin() {
     .catch((err) => {
       console.error("IPC Execution Error (open_recycle_bin):", err);
       showToast(STRINGS.IPC.folderOpenFailed(err), 'error');
-    });
-}
-
-/** Sweeps `<hl>/dod` for orphaned `*_preview.dem` bookmark previews (files
- *  that still carry their `.dodstudio_preview` sidecar) left behind by prior
- *  capture sessions. `gameDir` is the configured hl.exe path. */
-export async function scanOrphanedPreviews(gameDir) {
-  return invoke("scan_orphaned_previews", { gameDir })
-    .catch((err) => {
-      console.error("IPC Execution Error (scan_orphaned_previews):", err);
-      showToast(STRINGS.IPC.previewScanFailed(err), 'error');
-      throw err;
-    });
-}
-
-/** Deletes the given orphaned preview demos (and their sidecars). Resolves
- *  to the number of preview demos actually removed. */
-export async function deleteOrphanedPreviews(filePaths) {
-  return invoke("delete_orphaned_previews", { filePaths })
-    .catch((err) => {
-      console.error("IPC Execution Error (delete_orphaned_previews):", err);
-      showToast(STRINGS.IPC.previewDeletionFailed(err), 'error');
-      throw err;
     });
 }
 
