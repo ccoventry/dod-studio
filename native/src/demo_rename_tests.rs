@@ -140,16 +140,6 @@ fn apply_and_undo_count_every_file_they_try() {
     assert!(dir.join("a.dem").exists());
 }
 
-/// A clock for [`apply_timed`] that moves on `step` at each reading.
-fn clock(step: std::time::Duration) -> impl FnMut() -> std::time::Instant {
-    let start = std::time::Instant::now();
-    let mut readings = 0;
-    move || {
-        readings += 1;
-        start + step * readings
-    }
-}
-
 /// The Undo log is saved as the batch goes, not once it ends, so a batch
 /// cut off partway (Studio closed, a crash) keeps the Undo for the renames
 /// it did; the batch still has one log (#1945).
@@ -161,7 +151,7 @@ fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
     std::fs::write(dir.join("b.dem"), b"b").unwrap();
     std::fs::write(dir.join("taken.dem"), b"t").unwrap();
     let mut on_disk = Vec::new();
-    apply_timed(
+    apply_reporting(
         &[
             pair(&dir, "a.dem", "x.dem"),
             // Refused (never replaces a file): the log keeps the first.
@@ -171,8 +161,6 @@ fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
         &logs,
         &dir.join("p47"),
         &mut |_, _| on_disk.push(undoable(&logs).map(|b| b.count)),
-        // A save is due at every rename: each is half a second apart.
-        &mut clock(LOG_SAVE_EVERY),
     );
     assert_eq!(on_disk, vec![Some(1), Some(1), Some(2)]);
     assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
@@ -181,12 +169,14 @@ fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
     assert!(dir.join("a.dem").exists() && dir.join("b.dem").exists());
 }
 
-/// A fast batch saves its Undo log after the first rename and at the end,
-/// not after every demo: each save rewrites the whole log and waits for the
-/// disk, which grew with the square of the batch (#1945).
+/// Every rename of a batch is in its Undo log as soon as it is done, however
+/// fast the batch goes, without rewriting the whole log each time: the first
+/// writes the log, the rest add a line to its journal, and the end writes
+/// the log whole and lets the journal go (#1945; a test cut a batch that
+/// saved every half second off with 38 renames unsaved).
 #[test]
-fn a_fast_batch_saves_its_undo_log_at_the_first_rename_and_the_end() {
-    let dir = Scratch::new("demo_rename_log_throttled");
+fn every_rename_is_in_the_undo_log_as_it_is_done_and_the_journal_goes_at_the_end() {
+    let dir = Scratch::new("demo_rename_log_journal");
     let logs = dir.join("logs");
     let pairs: Vec<RenamePair> = (0..60)
         .map(|i| {
@@ -195,18 +185,52 @@ fn a_fast_batch_saves_its_undo_log_at_the_first_rename_and_the_end() {
         })
         .collect();
     let mut on_disk = Vec::new();
-    let outcome = apply_timed(
-        &pairs,
-        &logs,
-        &dir.join("p47"),
-        &mut |_, _| on_disk.push(undoable(&logs).map(|b| b.count)),
-        // No time passes: only the first rename's save and the last.
-        &mut clock(std::time::Duration::ZERO),
-    );
-    assert!(on_disk.iter().all(|count| *count == Some(1)), "{on_disk:?}");
+    let mut journal_lines = Vec::new();
+    let outcome = apply_reporting(&pairs, &logs, &dir.join("p47"), &mut |_, _| {
+        on_disk.push(undoable(&logs).map(|b| b.count));
+        let log = undoable(&logs).map(|b| PathBuf::from(b.log)).unwrap();
+        journal_lines.push(read_journal(&journal_of(&log)).len());
+    });
+    assert_eq!(on_disk, (1..=60).map(Some).collect::<Vec<_>>());
+    // The log file itself holds the first rename; the journal the rest.
+    assert_eq!(journal_lines, (0..60).collect::<Vec<_>>());
     assert_eq!(undoable(&logs).map(|b| b.count), Some(60));
     assert_eq!(outcome.renamed.len(), 60);
     assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
+}
+
+/// A batch cut off before its end (Studio closed mid-batch) leaves its log
+/// and journal, and Undo puts back every rename in both, then lets the
+/// journal go (#1945). A line torn by the cut is skipped.
+#[test]
+fn undo_after_a_batch_cut_off_puts_back_the_journals_renames_too() {
+    let dir = Scratch::new("demo_rename_journal_cut_off");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    for name in ["a.dem", "b.dem", "c.dem"] {
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+    let mut batch = BatchLog::new(&logs);
+    for (from, to) in [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")] {
+        std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+        batch.renamed(pair(&dir, from, to));
+    }
+    let log = batch.path.clone().unwrap();
+    // Cut off: no finish, and half a line from a write the cut stopped.
+    drop(batch);
+    let journal = journal_of(&log);
+    let mut torn = std::fs::read(&journal).unwrap();
+    torn.extend_from_slice(b"{\"from\":\"half");
+    std::fs::write(&journal, torn).unwrap();
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(3));
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed.len(), 3, "{undone:?}");
+    assert!(
+        ["a.dem", "b.dem", "c.dem"]
+            .iter()
+            .all(|n| dir.join(n).exists())
+    );
+    assert!(!journal.exists());
+    assert_eq!(undoable(&logs), None);
 }
 
 /// An Undo taken while a batch runs (another Studio open on the PC) is not
@@ -219,7 +243,7 @@ fn an_undo_taken_mid_batch_is_not_overwritten() {
     std::fs::write(dir.join("a.dem"), b"a").unwrap();
     std::fs::write(dir.join("b.dem"), b"b").unwrap();
     let mut undone_mid = None;
-    apply_timed(
+    apply_reporting(
         &[pair(&dir, "a.dem", "x.dem"), pair(&dir, "b.dem", "y.dem")],
         &logs,
         &records,
@@ -228,7 +252,6 @@ fn an_undo_taken_mid_batch_is_not_overwritten() {
                 undone_mid = Some(undo_last(&logs, &records));
             }
         },
-        &mut clock(LOG_SAVE_EVERY),
     );
     let undone_mid = undone_mid.unwrap();
     assert_eq!(undone_mid.renamed, vec![pair(&dir, "x.dem", "a.dem")]);
