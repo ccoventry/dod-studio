@@ -206,3 +206,35 @@ test.describe('master_pane totals row', () => {
   });
 });
 
+
+test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
+  const toasts = (page) => page.locator('#toast-container');
+
+  test("the row's garbage can keeps a demo being split and says why, then removes it once the split ends", async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
+    await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(row(page, 'gone.dem')).toHaveCount(1);
+    await page.evaluate(() => window.__endJob());
+    await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
+    await expect(row(page, 'gone.dem')).toHaveCount(0);
+  });
+
+  test('Clear Untracked keeps a demo being repaired and clears the others', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
+    await page.locator('#clear-untracked-btn').click();
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
+    await page.evaluate(() => window.__endJob());
+  });
+
+  test('a remove the queue does for Review keeps a demo being split', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
+    expect(await page.evaluate(() => window.__removeQueued('gone.dem'))).toBe(false);
+    await expect(row(page, 'gone.dem')).toHaveCount(1);
+    await page.evaluate(() => window.__endJob());
+  });
+});

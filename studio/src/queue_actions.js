@@ -6,6 +6,7 @@
 
 import { logFrontendEvent } from './ipc_bridge.js';
 import { isDemoTracked } from './take_index.js';
+import { removableDemos } from './queue_demo_jobs.js';
 import { getCheckedDemoPaths, setCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
@@ -47,11 +48,14 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       const trackedVisibleCount = visible.filter(isDemoTracked).length;
-      const untrackedVisible = new Set(visible.filter((d) => !isDemoTracked(d)).map((d) => d.path));
-      if (untrackedVisible.size === 0) {
+      const untracked = visible.filter((d) => !isDemoTracked(d));
+      if (untracked.length === 0) {
         showToast(STRINGS.MAIN.NOTHING_TRACKED_TO_CLEAR, 'info');
         return;
       }
+      // A demo being split or repaired stays, and a toast says so (#2137).
+      const untrackedVisible = new Set(removableDemos(untracked).map((d) => d.path));
+      if (untrackedVisible.size === 0) return;
       const totalCount = getDemos().length;
       const removedNames = getDemos().filter((d) => untrackedVisible.has(d.path)).map((d) => d.name || d.path);
       replaceDemos(getDemos().filter((d) => !untrackedVisible.has(d.path)));
@@ -144,11 +148,14 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       const visiblePaths = new Set(getVisibleDemos().map((d) => d.path));
-      const targets = getDemos().filter(d => checkedPaths.has(d.path) && visiblePaths.has(d.path));
+      let targets = getDemos().filter(d => checkedPaths.has(d.path) && visiblePaths.has(d.path));
       if (targets.length === 0) {
         showToast(STRINGS.MAIN.allSelectedHiddenToast(checkedPaths.size), 'info');
         return;
       }
+      // A demo being split or repaired stays, ticked, and a toast says so (#2137).
+      targets = removableDemos(targets);
+      if (targets.length === 0) return;
       const hiddenCheckedCount = checkedPaths.size - targets.length;
       const hiddenNote = hiddenCheckedCount > 0
         ? STRINGS.MAIN.hiddenCheckedNote(hiddenCheckedCount)
@@ -161,10 +168,14 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       } else if (!(await themedConfirm(STRINGS.MAIN.removeSelectedConfirm(targets.length, hiddenNote), { title: STRINGS.MAIN.CLEAR_SELECTED_TITLE, destructive: true }))) {
         return;
       }
+      // Split all or Repair all may have started one during the confirm.
+      targets = removableDemos(targets);
+      if (targets.length === 0) return;
       const removePaths = new Set(targets.map((d) => d.path));
       const removedNames = targets.map((d) => d.name || d.path);
       // Preserve checkboxes on rows the action never touched (checked, but
-      // hidden by the search filter) — captured before replaceScannedDemos
+      // hidden by the search filter, or kept while a Split or Repair of them
+      // runs) — captured before replaceScannedDemos
       // wipes the whole checked set via clearCheckedPaths().
       const survivingHiddenChecked = Array.from(checkedPaths).filter((p) => !removePaths.has(p));
       replaceDemos(getDemos().filter(d => !removePaths.has(d.path)));
@@ -187,12 +198,15 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         showToast(STRINGS.MAIN.QUEUE_ALREADY_EMPTY, 'info');
         return;
       }
-      const targets = getVisibleDemos();
-      if (targets.length === 0) {
+      const visible = getVisibleDemos();
+      if (visible.length === 0) {
         showToast(STRINGS.MAIN.NO_DEMOS_MATCH_SEARCH, 'info');
         return;
       }
-      const note = filterScopeNote(targets.length, getDemos().length);
+      const note = filterScopeNote(visible.length, getDemos().length);
+      // A demo being split or repaired stays, and a toast says so (#2137).
+      let targets = removableDemos(visible);
+      if (targets.length === 0) return;
       let savedFirst = false;
       if (targets.some(isDemoTracked)) {
         const outcome = await requestTrackedClearConfirmation(targets, { title: STRINGS.MAIN.CLEAR_ALL_TITLE, verb: STRINGS.MAIN.VERB_REMOVES, filterNote: note, confirmLabel: STRINGS.MAIN.CLEAR_ALL_ANYWAY });
@@ -201,6 +215,9 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       } else if (!(await themedConfirm(STRINGS.MAIN.removeAllConfirm(targets.length, note), { title: STRINGS.MAIN.CLEAR_ALL_TITLE, destructive: true }))) {
         return;
       }
+      // Split all or Repair all may have started one during the confirm.
+      targets = removableDemos(targets);
+      if (targets.length === 0) return;
       const removePaths = new Set(targets.map((d) => d.path));
       const removedNames = targets.map((d) => d.name || d.path);
       replaceDemos(getDemos().filter((d) => !removePaths.has(d.path)));

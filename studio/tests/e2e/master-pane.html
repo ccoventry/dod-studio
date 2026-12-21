@@ -4,7 +4,8 @@
   table and search box it queries. See tests/e2e/README.md for the general
   shape. Three demos: one present (which recorded two maps, #217), one missing
   with a found copy, one missing with nothing found. here.dem's highlights fill
-  the Status and Review counts.
+  the Status and Review counts. Clear Untracked is wired to the same demos, and
+  window.__beginJob holds a Split or Repair running for one (#2137).
 -->
 <html lang="en">
 <head>
@@ -18,9 +19,12 @@
     <tbody id="master-demo-table-body"></tbody>
   </table>
   <div id="result"></div>
+  <button id="clear-untracked-btn">Clear Untracked</button>
 
   <script type="module">
     import { initMasterPane, renderMasterList, removeQueuedDemo, getCheckedDemoPaths } from '/src/master_pane.js';
+    import { createQueueActions } from '/src/queue_actions.js';
+    import { DEMO_JOB, beginDemoJob } from '/src/queue_demo_jobs.js';
 
     const runtime = { writable: true, configurable: true, enumerable: false };
     const missing = (demo, foundAt) => {
@@ -55,6 +59,17 @@
     // Review's missing-demo Remove (#1376) and the ticked rows it must keep.
     window.__removeQueued = (name) => removeQueuedDemo(demos.find((d) => d.name === name));
     window.__checked = () => [...getCheckedDemoPaths()];
+    // Clear Untracked, and a Split or Repair held running for a demo (#2137).
+    createQueueActions({
+      getDemos: () => demos,
+      replaceDemos: (kept) => { demos.splice(0, demos.length, ...kept); render(); },
+      saveProjectSession: async () => true,
+      saveTargetLine: () => '',
+    });
+    window.__beginJob = (name, kind) => {
+      window.__endJob = beginDemoJob(demos.find((d) => d.name === name).path, DEMO_JOB[kind]);
+    };
+    window.__names = () => demos.map((d) => d.name);
     window.__harnessReady = true;
   </script>
 </body>

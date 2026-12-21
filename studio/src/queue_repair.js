@@ -20,6 +20,7 @@ import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -65,9 +66,24 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
+  // Runs `job()` as a Repair of `demo`, which can't be removed meanwhile
+  // (#2137); resolves what `job` resolves.
+  async function asRepairJob(demo, job) {
+    const endJob = beginDemoJob(demo.path, DEMO_JOB.REPAIR);
+    try {
+      return await job();
+    } finally {
+      endJob();
+    }
+  }
+
   // The original file is kept; its row goes, and its highlights' work moves
   // to the repaired demo. Resolves whether it was repaired.
-  async function repairQueuedDemo(demo, { update } = {}) {
+  function repairQueuedDemo(demo, { update } = {}) {
+    return asRepairJob(demo, () => repairOne(demo, update));
+  }
+
+  async function repairOne(demo, update) {
     const name = fileNameOf(demo.path);
     const line = R.queueHead(name);
     const job = progress.begin({ text: line });
@@ -117,7 +133,11 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
   // Repair & Split for a demo both damaged and multi-map: the repair, then a
   // split of it, on one bar; the original's row goes and its work moves to
   // the first map's piece, as a split's does. The _repaired.dem is kept.
-  async function repairAndSplitQueuedDemo(demo, { update } = {}) {
+  function repairAndSplitQueuedDemo(demo, { update } = {}) {
+    return asRepairJob(demo, () => repairAndSplitOne(demo, update));
+  }
+
+  async function repairAndSplitOne(demo, update) {
     const name = fileNameOf(demo.path);
     const line = R.queueRepairSplitHead(name);
     const job = progress.begin({ text: line });

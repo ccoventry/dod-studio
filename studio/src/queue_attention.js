@@ -23,6 +23,7 @@ import { mapsToSplit, offersRepair, repairableStatus } from './repair_status.js'
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { isDialogOpenBesides, themedConfirm } from './themed_confirm.js';
 import { isDemoTracked } from './take_index.js';
+import { removableDemos } from './queue_demo_jobs.js';
 import { showToast } from './toast.js';
 import { onMapProblemsChange, visibleMapProblems } from './map_warnings.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
@@ -173,6 +174,9 @@ export function createQueueAttention({ getDemos, groups, split = splitStatus, re
       }
       return;
     }
+    // A demo being split or repaired stays, and a toast says so (#2137).
+    demos = removableDemos(demos);
+    if (!demos.length) return;
     const tracked = demos.filter(isDemoTracked).length;
     // Disabled before the confirm opens, so a second click can't stack another.
     running.add('Remove');
