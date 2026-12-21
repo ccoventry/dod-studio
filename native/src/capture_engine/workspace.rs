@@ -220,19 +220,9 @@ impl Workspace {
     }
 }
 
-/// Links `session_junction` to `session_dir` with `mklink /J`.
+/// Links `session_junction` to `session_dir` with a junction.
 fn link_session(session_junction: &Path, session_dir: &Path) -> Result<(), String> {
-    link_junction(session_junction, session_dir).map_err(|e| match e {
-        MklinkError::UnusablePath => {
-            crate::messages::mklink_unusable_path(session_junction.display(), session_dir.display())
-        }
-        MklinkError::Failed(stderr) => crate::messages::mklink_failed(
-            session_junction.display(),
-            session_dir.display(),
-            stderr,
-        ),
-        MklinkError::NotRun(e) => crate::messages::mklink_not_run(session_junction.display(), e),
-    })
+    link_junction(session_junction, session_dir).map_err(|e| e.line(session_junction, session_dir))
 }
 
 /// Creates each capture folder and links `dod_pool_N` beside hl.exe to it,
@@ -266,15 +256,12 @@ fn link_capture_folders(
                     target_dir.display(),
                 ));
             }
-            Err(MklinkError::Failed(stderr)) => {
+            Err(MklinkError::Failed(e)) => {
                 return Err(crate::messages::capture_dir_link_failed(
                     junction_path.display(),
                     target_dir.display(),
-                    stderr,
+                    e,
                 ));
-            }
-            Err(MklinkError::NotRun(e)) => {
-                return Err(crate::messages::mklink_not_run(junction_path.display(), e));
             }
         }
     }

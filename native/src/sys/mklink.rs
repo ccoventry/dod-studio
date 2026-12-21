@@ -1,50 +1,82 @@
-//! `cmd /C mklink /J`, which the capture batch links its folders with
-//! (#1846).
+//! The folder links a capture batch makes beside `hl.exe`
+//! (`dodstudio_session`, `dod_pool_N`, `_route_N`): the junction `mklink /J`
+//! makes, written through the Win32 reparse-point call (`sys::junction`)
+//! rather than by running `cmd /C mklink /J` (#1915).
 //!
-//! `mklink` is a `cmd` built-in with its own switch parser: any argument
-//! piece that starts with `/` is read as a switch, so a capture folder typed
-//! as `G:/captures/test` stopped the batch with "Parameter format not correct -
-//! "captures"". Windows takes `/` and `\` alike everywhere else, so a typed
-//! folder is accepted, shows as found, and only failed here.
+//! `cmd` parses its line itself, so a capture folder named with `&` ran the
+//! rest of its name as a command, `,` `;` and `=` stopped the batch, and `^`
+//! and `%VAR%` linked another folder with no error, which left the takes
+//! nowhere. The target is only made absolute, as `mklink` does, never looked
+//! up on disk: `canonicalize` fails on some RAM and virtual drives and resolves
+//! a `subst` drive to the folder behind it.
+//!
+//! A path is still written the way `mklink /J` wrote it ([`mklink_path`]): a
+//! capture folder can be typed with `/` (#1846), and a junction's target holds
+//! only `\`.
 
 use std::path::Path;
 
 /// Why [`link_junction`] made no link.
 #[derive(Debug)]
 pub enum MklinkError {
-    /// A path is empty or not valid UTF-8, so it can't go on `cmd`'s line.
+    /// The target is empty or not valid Unicode, so no link can name it.
     UnusablePath,
-    /// `cmd` could not be started.
-    NotRun(std::io::Error),
-    /// `mklink` ran and refused; what it printed.
-    Failed(String),
+    /// Windows refused the link, or the target is on a network share.
+    Failed(std::io::Error),
 }
 
-/// Makes `link` a junction to `target` with `cmd /C mklink /J`, both paths
-/// written by [`mklink_path`].
-pub fn link_junction(link: &Path, target: &Path) -> Result<(), MklinkError> {
-    let (Some(link_str), Some(target_str)) = (mklink_path(link), mklink_path(target)) else {
-        return Err(MklinkError::UnusablePath);
-    };
-    match std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J", &link_str, &target_str])
-        .output()
-    {
-        Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => Err(MklinkError::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        )),
-        Err(e) => Err(MklinkError::NotRun(e)),
+impl MklinkError {
+    /// The activity-log line for `link` not linked to `target`.
+    pub fn line(&self, link: &Path, target: &Path) -> String {
+        match self {
+            Self::UnusablePath => {
+                crate::messages::mklink_unusable_path(link.display(), target.display())
+            }
+            Self::Failed(e) => crate::messages::mklink_failed(link.display(), target.display(), e),
+        }
     }
 }
 
-/// `path` as `mklink /J` takes it: every `/` turned into `\`, and a trailing
-/// separator dropped (Rust quotes a path with a space in it, and a quoted
-/// argument that ends in `\` reaches `cmd` with that `\` doubled). A root
-/// (`G:\`, `\\?\Volume{...}\`, `\\server\share\`) keeps its `\`: without it
-/// `\\?\Volume{...}` names the volume device, not its root folder, and the
-/// link `mklink` makes to it can't be opened. `None` when the path is empty
-/// or not valid UTF-8.
+/// Makes `link` a junction to `target`, made absolute and written by
+/// [`junction_target`]. `link` must not exist yet; nothing is left there on a
+/// failure.
+pub fn link_junction(link: &Path, target: &Path) -> Result<(), MklinkError> {
+    let absolute = std::path::absolute(target).map_err(|_| MklinkError::UnusablePath)?;
+    let text = junction_target(&absolute)?;
+    crate::sys::junction::create_to_text(link, &text).map_err(MklinkError::Failed)
+}
+
+/// `absolute` as a junction's reparse data names its target after `\??\`:
+/// written by [`mklink_path`], with a `\\?\` or `\\.\` prefix dropped (the
+/// `\??\` stands for it). A network path is refused, as `mklink /J` refuses
+/// it: a junction can only point at a local drive.
+pub fn junction_target(absolute: &Path) -> Result<String, MklinkError> {
+    let text = mklink_path(absolute).ok_or(MklinkError::UnusablePath)?;
+    let local = if text.starts_with(r"\\?\UNC\") {
+        None
+    } else if let Some(rest) = text
+        .strip_prefix(r"\\?\")
+        .or_else(|| text.strip_prefix(r"\\.\"))
+    {
+        Some(rest.to_string())
+    } else if text.starts_with(r"\\") {
+        None
+    } else {
+        Some(text.clone())
+    };
+    local.ok_or_else(|| {
+        MklinkError::Failed(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            crate::messages::junction_to_network_path(&text),
+        ))
+    })
+}
+
+/// `path` as `mklink /J` wrote it: every `/` turned into `\`, and a trailing
+/// separator dropped. A root (`G:\`, `\\?\Volume{...}\`, `\\server\share\`)
+/// keeps its `\`: without it `\\?\Volume{...}` names the volume device, not
+/// its root folder, and a link to it can't be opened. `None` when the path is
+/// empty or not valid UTF-8.
 pub fn mklink_path(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     let mut fixed = text.replace('/', "\\");
@@ -129,5 +161,87 @@ mod tests {
     #[test]
     fn a_bare_root_is_kept() {
         assert_eq!(mklink_path(Path::new("/")).as_deref(), Some(r"\"));
+    }
+
+    /// #1915: nothing in the name is read as `cmd` syntax any more.
+    #[test]
+    fn a_folder_named_with_cmd_characters_is_the_target_as_typed() {
+        let typed = r"G:\captures\a&b^c%TEMP%,d;e=f";
+        assert_eq!(junction_target(Path::new(typed)).unwrap(), typed);
+    }
+
+    #[test]
+    fn a_verbatim_prefix_gives_way_to_the_links_own() {
+        assert_eq!(
+            junction_target(Path::new(r"\\?\G:\captures\")).unwrap(),
+            r"G:\captures"
+        );
+        let root = r"\\?\Volume{8a04a634-0000-0000-0000-100000000000}\";
+        assert_eq!(
+            junction_target(Path::new(root)).unwrap(),
+            r"Volume{8a04a634-0000-0000-0000-100000000000}\"
+        );
+    }
+
+    #[test]
+    fn a_network_target_is_refused() {
+        for path in [r"\\server\share\takes", r"\\?\UNC\server\share\takes"] {
+            assert!(
+                matches!(
+                    junction_target(Path::new(path)),
+                    Err(MklinkError::Failed(ref e)) if e.kind() == std::io::ErrorKind::Unsupported
+                ),
+                "{path}"
+            );
+        }
+    }
+}
+
+/// Real links on disk.
+#[cfg(all(test, windows))]
+mod link_tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    /// #1915: `cmd` ran `b` for `a&b`, refused `,` `;` `=`, and linked
+    /// another folder for `^` and `%TEMP%`.
+    #[test]
+    fn a_folder_named_with_cmd_characters_is_linked_and_reads_through() {
+        let root = Scratch::new("mklink_cmd_characters");
+        let target = root.join("caps").join("a&b^c%TEMP%,d;e=f");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("take.avi"), b"x").unwrap();
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let link = game.join("dod_pool_0");
+
+        link_junction(&link, &target).unwrap();
+
+        assert_eq!(std::fs::read(link.join("take.avi")).unwrap(), b"x");
+        assert_eq!(
+            crate::sys::junction::target(&link),
+            Some(std::path::absolute(&target).unwrap())
+        );
+        std::fs::remove_dir(&link).unwrap();
+    }
+
+    #[test]
+    fn a_link_to_a_network_share_is_refused_and_leaves_nothing() {
+        let root = Scratch::new("mklink_network_target");
+        let link = root.join("dod_pool_0");
+        let refused = link_junction(&link, Path::new(r"\\server\share\takes"));
+        assert!(matches!(refused, Err(MklinkError::Failed(_))));
+        assert!(std::fs::symlink_metadata(&link).is_err());
+    }
+
+    #[test]
+    fn a_link_where_its_folder_is_missing_says_why() {
+        let root = Scratch::new("mklink_missing_parent");
+        let target = root.join("caps");
+        std::fs::create_dir_all(&target).unwrap();
+        let link = root.join("no_game").join("_route_0");
+        let refused = link_junction(&link, &target).unwrap_err();
+        let line = refused.line(&link, &target);
+        assert!(line.contains("_route_0") && line.contains("caps"), "{line}");
     }
 }

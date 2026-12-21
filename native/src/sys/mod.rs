@@ -57,7 +57,8 @@ pub mod launched_game;
 /// Starts the HLAE launcher outside a dev Studio's job and tracks it (#545).
 pub mod launcher;
 pub mod minimize;
-/// A path written the way `cmd`'s `mklink /J` reads it (#1846).
+/// The capture batch's folder links beside `hl.exe`, made without `cmd`
+/// (#1846, #1915).
 pub mod mklink;
 /// The DLLs a running process has loaded: which hook DLL a game has (#725).
 pub mod modules;
