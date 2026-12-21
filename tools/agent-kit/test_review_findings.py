@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import review_findings as rf
 
@@ -275,22 +276,61 @@ class ViewTests(unittest.TestCase):
         self.assertIsNotNone(rf.findings_problem(rf.comments_from_view(data)))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SmallFiledNumbersTest(unittest.TestCase):
-    def body(self, *rows):
-        return "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n" + "".join(rows)
+    AFTER_LIST = datetime(2026, 12, 22, tzinfo=timezone.utc)
 
-    def numbers(self, body):
-        return rf.small_filed_numbers([rf.Comment(datetime(2026, 12, 1, tzinfo=timezone.utc), body)])
+    def numbers(self, *rows, at=AFTER_LIST):
+        body = "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n" + "".join(rows)
+        return rf.small_filed_numbers([rf.Comment(at, body)])
 
-    def test_low_and_nit_rows_filed_off_the_standing_lists_are_listed(self):
-        body = self.body("| 1 | a | low | Filed #3000 |\n", "| 2 | b | low, nit | Filed #3001 (a comment) |\n",
-                         "| 3 | c | medium | Filed #3002 |\n", "| 4 | d | nit | Filed #2273 (2 lines) |\n",
-                         "| 5 | e | low | Fixed in abc1234: x |\n")
-        self.assertEqual(self.numbers(body), [3000, 3001])
+    def test_a_low_row_filed_on_an_issue_is_listed(self):
+        self.assertEqual(self.numbers("| 1 | a | low | Filed #3000 |\n"), [3000])
+
+    def test_a_low_and_nit_row_is_listed(self):
+        self.assertEqual(self.numbers("| 1 | a | low, nit | Filed #3001 (a comment) |\n"), [3001])
+
+    def test_a_severity_with_an_extra_word_is_still_small(self):
+        self.assertEqual(self.numbers("| 1 | a | low (unrelated) | Filed #3000 |\n"), [3000])
+
+    def test_a_standards_row_is_small(self):
+        self.assertEqual(self.numbers("| 1 | a | standards | Filed #3000 |\n"), [3000])
+
+    def test_a_row_that_also_says_medium_is_not_small(self):
+        self.assertEqual(self.numbers("| 1 | a | low, medium | Filed #3000 |\n"), [])
+
+    def test_a_medium_row_is_not_listed(self):
+        self.assertEqual(self.numbers("| 1 | a | medium | Filed #3002 |\n"), [])
+
+    def test_the_noticed_list_is_not_listed(self):
+        self.assertEqual(self.numbers("| 1 | a | nit | Filed #2273 (2 lines) |\n"), [])
+
+    def test_every_number_a_filed_row_names_is_listed(self):
+        self.assertEqual(self.numbers("| 1 | a | low | Filed #2273, #3000 |\n"), [3000])
+
+    def test_numbers_joined_by_and_are_listed(self):
+        self.assertEqual(self.numbers("| 1 | a | low | Filed #3000 and #3001 |\n"), [3000, 3001])
+
+    def test_a_fixed_row_is_not_listed(self):
+        self.assertEqual(self.numbers("| 1 | a | low | Fixed in abc1234: x |\n"), [])
+
+    def test_a_comment_posted_before_the_noticed_list_lists_nothing(self):
+        self.assertEqual(self.numbers("| 1 | a | low | Filed #3000 |\n", at=datetime(2026, 12, 1, tzinfo=timezone.utc)), [])
+
+    def test_a_row_only_in_an_older_superseded_findings_comment_is_not_listed(self):
+        old = "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n| 1 | a | low | Filed #3000 |\n"
+        new = "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n| 1 | a | low | Fixed in abc1234: x |\n"
+        comments = [rf.Comment(self.AFTER_LIST, old), rf.Comment(self.AFTER_LIST + timedelta(minutes=1), new)]
+        self.assertEqual(rf.small_filed_numbers(comments), [])
 
     def test_no_findings_comment_lists_nothing(self):
         self.assertEqual(rf.small_filed_numbers([]), [])
+
+    def test_the_close_issues_workflow_skips_exactly_the_standing_lists(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "close_issues_on_dev.yml").read_text()
+        line = next(l for l in workflow.splitlines() if l.strip().startswith('standing="'))
+        self.assertEqual({int(n) for n in line.split('"')[1].split()}, set(rf.STANDING_LISTS))
+
+
+if __name__ == "__main__":
+    unittest.main()

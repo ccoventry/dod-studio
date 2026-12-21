@@ -23,7 +23,7 @@ whose first line is not exactly the heading stops the check rather than being sk
 """
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 HEADING = "## Review findings"
 HEADER = ("#", "finding", "severity", "outcome")
@@ -50,8 +50,15 @@ OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason
 # The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
 # the noticed list #2273 (docs/pr_rules.md, "Where an unrelated finding goes").
 STANDING_LISTS = frozenset({1909, 1936, 2273})
-SMALL_SEVERITIES = frozenset({"low", "nit"})
-FILED_NUMBER = re.compile(r"filed #([1-9]\d*)(?!\w)", re.IGNORECASE)
+# A findings comment posted before the noticed list (#2273) opened followed the rule then in force,
+# which let any `Filed` row open a new issue, so it is not checked against the new one.
+NOTICED_LIST_SINCE = datetime(2026, 12, 21, 15, 58, 56, tzinfo=timezone.utc)
+# Severity words of a find that goes on the noticed list when the PR did not cause it; a cell that
+# also says medium or high is not small.
+SMALL_SEVERITIES = frozenset({"low", "nit", "standards", "wording"})
+LARGE_SEVERITIES = frozenset({"medium", "high"})
+FILED_NUMBERS = re.compile(r"filed (#[1-9]\d*(?:\s*(?:,|and)\s*#[1-9]\d*)*)(?!\w)", re.IGNORECASE)
+ISSUE_NUMBER = re.compile(r"#([1-9]\d*)")
 SEVERITY_WORD = re.compile(r"[a-z]+")
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
 LOOSE_HEADING = re.compile(r"^\s*#{1,6}\s*review findings\b", re.IGNORECASE | re.MULTILINE)
@@ -228,26 +235,29 @@ def body_problem(body, commits=None):
 
 
 def is_small(severity):
-    """A Severity cell that names only low or nit (`low`, `low, nit`)."""
-    words = SEVERITY_WORD.findall(severity.lower())
-    return bool(words) and all(w in SMALL_SEVERITIES for w in words)
+    """A Severity cell that names low, nit, standards or wording and not medium or high."""
+    words = set(SEVERITY_WORD.findall(severity.lower()))
+    return bool(words & SMALL_SEVERITIES) and not words & LARGE_SEVERITIES
 
 
-def small_filed_numbers(comments):
-    """The issue or PR numbers that the newest findings comment's low and nit rows are `Filed`
-    on, the standing lists left out. merge_train.py checks each against the PR's age: a low or
-    nit unrelated find goes on the noticed list, so one filed as an issue opened after the PR is
-    the old habit the rule ends."""
+def small_filed_numbers(comments, since=None):
+    """The issue or PR numbers that the newest findings comment's small rows (`is_small`) are
+    `Filed` on, every number the row names, the standing lists left out. A comment posted before
+    `since` (default `NOTICED_LIST_SINCE`) lists nothing. merge_train.py checks each number against
+    the PR's age: a small unrelated find goes on the noticed list, never a new issue."""
+    since = NOTICED_LIST_SINCE if since is None else since
     numbers = set()
     for comment in newest_findings(comments):
+        if comment.time < since:
+            continue
         rows, _rest = split_table(unfenced_lines(comment.body.lstrip("\ufeff"))[1:])
         for row in rows[2:]:
             parts = cells(row)
             if len(parts) != len(HEADER):
                 continue
-            filed = FILED_NUMBER.match(parts[3])
-            if filed and is_small(parts[2]) and int(filed.group(1)) not in STANDING_LISTS:
-                numbers.add(int(filed.group(1)))
+            filed = FILED_NUMBERS.match(parts[3])
+            if filed and is_small(parts[2]):
+                numbers.update(int(n) for n in ISSUE_NUMBER.findall(filed.group(1)) if int(n) not in STANDING_LISTS)
     return sorted(numbers)
 
 

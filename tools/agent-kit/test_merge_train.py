@@ -25,9 +25,9 @@ FINDINGS_OPEN = ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|-
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
-def comments(*bodies):
-    """Comments by the owner, one minute apart, in the order given."""
-    return [rf.Comment(T0 + timedelta(minutes=i), body) for i, body in enumerate(bodies)]
+def comments(*bodies, start=T0):
+    """Comments by the owner, one minute apart from `start`, in the order given."""
+    return [rf.Comment(start + timedelta(minutes=i), body) for i, body in enumerate(bodies)]
 NO_CHECKS = ("", "no checks reported on the 'feat/x' branch")
 
 
@@ -85,17 +85,22 @@ class FakeGh:
         bodies = self.prs[pr].get("comments", [FINDINGS_OK])
         if bodies and isinstance(bodies[0], list):
             bodies = bodies.pop(0) if len(bodies) > 1 else bodies[0]
-        return comments(*bodies), self.prs[pr].get("commits")
+        return comments(*bodies, start=self.prs[pr].get("comments_at", T0)), self.prs[pr].get("commits")
 
     def disable_auto(self, pr):
         self.calls.append(("disable-auto", pr))
 
     def pr_opened(self, pr):
+        self.calls.append(("pr-opened", pr))
         return self.prs[pr].get("opened", "2026-12-01T00:00:00Z")
 
-    def issue_opened(self, number):
-        """`issues`: {number: (created_at, is_pr)} set on the FakeGh."""
-        return self.issues[number]
+    def issue_facts(self, number):
+        """`issues`: {number: (created_at, is_pr, comment count, body)}, or an exception to raise."""
+        self.calls.append(("issue-facts", number))
+        facts = self.issues[number]
+        if isinstance(facts, Exception):
+            raise facts
+        return facts
 
     def retarget_after_views(self, pr, views):
         """After this many view() calls of `pr`, its base becomes dev (GitHub retargeting)."""
@@ -378,27 +383,75 @@ class TrainTests(unittest.TestCase):
                           out=lambda _l: None).run([1, 2])
         self.assertEqual((result.stopped_at, result.merged, gh.calls), (2, [], []))
 
-    def small_filed(self, number, severity="low"):
-        return ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
-                f"| 1 | a stale doc (unrelated) | {severity} | Filed #{number} |\n")
+    AFTER_LIST = datetime(2026, 12, 22, tzinfo=timezone.utc)
+    NEW = ("2026-12-22T12:00:00Z", False, 0, "Found by the review of #1")
 
-    def findings_of(self, body, issues):
-        gh = FakeGh({1: {"checks": [(GREEN, "")], "comments": [body], "opened": "2026-12-10T00:00:00Z"}})
+    def small_filed(self, outcome="Filed #3000", severity="low"):
+        return ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
+                f"| 1 | a stale doc (unrelated) | {severity} | {outcome} |\n")
+
+    def gh_with(self, body, issues, comments_at=AFTER_LIST, prs=(1,)):
+        gh = FakeGh({n: {"checks": [(GREEN, "")], "comments": [body], "opened": "2026-12-22T00:00:00Z",
+                         "comments_at": comments_at} for n in prs})
         gh.issues = issues
+        return gh
+
+    def findings_of(self, body, issues, comments_at=AFTER_LIST):
+        gh = self.gh_with(body, issues, comments_at)
         return mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None).findings_problem(1)
 
-    def test_a_low_row_filed_as_an_issue_opened_after_the_pr_is_refused(self):
-        problem = self.findings_of(self.small_filed(3000), {3000: ("2026-12-11T00:00:00Z", False)})
+    def test_a_low_row_filed_as_a_new_issue_naming_the_pr_is_refused(self):
+        problem = self.findings_of(self.small_filed(), {3000: self.NEW})
         self.assertIn("Filed #3000", problem)
         self.assertIn("noticed list #2273", problem)
 
-    def test_a_nit_row_on_an_older_issue_or_an_open_pr_passes(self):
-        self.assertIsNone(self.findings_of(self.small_filed(1500, "nit"), {1500: ("2026-11-01T00:00:00Z", False)}))
-        self.assertIsNone(self.findings_of(self.small_filed(3001), {3001: ("2026-12-11T00:00:00Z", True)}))
+    def test_the_refusal_points_at_step_3_for_a_find_that_meets_the_bar(self):
+        self.assertIn("step 3, rate it medium", self.findings_of(self.small_filed(), {3000: self.NEW}))
 
-    def test_a_medium_row_and_the_noticed_list_are_not_checked(self):
-        self.assertIsNone(self.findings_of(self.small_filed(3000, "medium"), {}))
-        self.assertIsNone(self.findings_of(self.small_filed(2273), {}))
+    def test_a_low_row_on_an_issue_opened_before_the_pr_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-11-01T00:00:00Z", False, 0, "")}))
+
+    def test_an_issue_opened_in_the_same_second_as_the_pr_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T00:00:00Z", False, 0, "")}))
+
+    def test_a_fractional_second_after_the_pr_is_still_after_it(self):
+        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T00:00:00.5Z", False, 0, "")}))
+
+    def test_a_low_row_on_an_open_pr_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T12:00:00Z", True, 0, "")}))
+
+    def test_a_newer_issue_with_a_comment_that_does_not_name_the_pr_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T12:00:00Z", False, 2, "From an audit")}))
+
+    def test_a_newer_issue_with_comments_that_names_the_pr_is_refused(self):
+        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T12:00:00Z", False, 2, "From #1")}))
+
+    def test_a_medium_row_is_not_checked(self):
+        self.assertIsNone(self.findings_of(self.small_filed(severity="medium"), {}))
+
+    def test_the_noticed_list_is_not_checked(self):
+        self.assertIsNone(self.findings_of(self.small_filed("Filed #2273 (2 lines)"), {}))
+
+    def test_a_comment_posted_before_the_noticed_list_is_not_checked(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: self.NEW}, comments_at=T0))
+
+    def test_a_number_github_cannot_read_is_a_findings_problem(self):
+        problem = self.findings_of(self.small_filed(), {3000: mt.ToolError("gh: Not Found (HTTP 404)")})
+        self.assertIn("can't read", problem)
+        self.assertIn("--skip-findings-check 1", problem)
+
+    def test_dry_run_reports_every_pr_when_one_filed_number_is_unreadable(self):
+        gh = self.gh_with(self.small_filed(), {3000: mt.ToolError("404")}, prs=(1, 2))
+        result = mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None).run([1, 2])
+        self.assertEqual([n for n, _p in result.findings_missing], [1, 2])
+
+    def test_creation_facts_are_read_once_per_number(self):
+        gh = self.gh_with(self.small_filed("Filed #3000 and #3001"),
+                          {3000: ("2026-11-01T00:00:00Z", False, 0, ""), 3001: ("2026-11-01T00:00:00Z", False, 0, "")})
+        train = mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None)
+        train.findings_problem(1)
+        train.findings_problem(1)
+        self.assertEqual([c for c in gh.calls if c[0] != "pr-opened"], [("issue-facts", 3000), ("issue-facts", 3001)])
 
     def test_a_merged_pr_without_findings_is_not_reported(self):
         _gh, result, _lines = run_train({1: pr([(GREEN, "")], state="MERGED", comments=[])}, [1], dry_run=True)
@@ -446,6 +499,24 @@ class TrainTests(unittest.TestCase):
         found, commits = gh.findings_inputs(7)
         self.assertEqual(([c.body for c in found], commits), (["x"], {"a" * 40, "b" * 40}))
         self.assertEqual(gh.args, ["pr", "view", "7", "--json", "comments,commits"])
+
+    def test_gh_issue_facts_reads_time_pr_flag_comments_and_body(self):
+        class CannedGh(mt.Gh):
+            def _ok(self, args):
+                self.args = args
+                return json.dumps({"created_at": "2026-12-21T15:58:56Z", "pr": False, "comments": 3, "body": None})
+        gh = CannedGh()
+        self.assertEqual(gh.issue_facts(2273), ("2026-12-21T15:58:56Z", False, 3, ""))
+        self.assertEqual(gh.args[:2], ["api", "repos/{owner}/{repo}/issues/2273"])
+
+    def test_gh_pr_opened_reads_rest_created_at(self):
+        class CannedGh(mt.Gh):
+            def _ok(self, args):
+                self.args = args
+                return "2026-12-21T15:58:56Z\n"
+        gh = CannedGh()
+        self.assertEqual(gh.pr_opened(7), "2026-12-21T15:58:56Z")
+        self.assertEqual(gh.args, ["api", "repos/{owner}/{repo}/pulls/7", "--jq", ".created_at"])
 
     def test_a_waiver_for_a_pr_not_in_the_queue_is_dropped(self):
         self.assertEqual(merge_queue.MemoryQueue([1], (1, 1613)).skips(), {1})
