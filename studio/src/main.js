@@ -278,7 +278,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // only the startup auto-check itself is conditional on settings being
   // present. Not awaited: a background check shouldn't block startup.
   const quitSteps = { needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings: async () => { await reviewLibrary.flush(); await persistAppSettings(); } }; // close and update buttons alike (#2206)
-  initUpdater({ settings, persistSettings: persistAppSettings, batchGuard, prepareToQuit: () => prepareToQuit(quitSteps) });
+  initUpdater({ settings, persistSettings: persistAppSettings, batchGuard, prepareToQuit: () => prepareToQuit(quitSteps), isReviewing: () => reviewMode.isReviewing() });
   startWhatsNew();
   startProblemReport();
   initAppMenu();

@@ -1,11 +1,12 @@
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { checkForUpdate, downloadAndInstallUpdate, restartApp, getAppVersion, isDebugBuild, localGitBranch } from './ipc_bridge.js';
+import { checkForUpdate, downloadUpdate, installUpdate, restartApp, getAppVersion, isDebugBuild, localGitBranch } from './ipc_bridge.js';
 import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
+import { showToast } from './toast.js';
 
 function currentChannel() {
   return document.querySelector('#config-update-channel')?.value || 'stable';
@@ -175,7 +176,11 @@ function showBatchHold(batchRunning) {
   }
 }
 
-async function beginDownloadAndInstall() {
+/** Downloads, then asks again what closing asks before the install closes
+ *  Studio: the project can change during a long download, and a Review can
+ *  start (#2206). `readyToInstall` resolves false to keep the download and
+ *  install nothing; a later click reuses it. */
+async function beginDownloadAndInstall(readyToInstall) {
   // Belt and braces: the button is never shown on a local or debug build,
   // and the backend refuses too.
   if (await isLocalOrDebugBuild()) return;
@@ -187,15 +192,28 @@ async function beginDownloadAndInstall() {
   if (progressContainer) progressContainer.style.display = 'block';
   // Sliding until the first byte count arrives.
   showSliding(document.querySelector('#update-progress-bar'));
-  try {
-    await downloadAndInstallUpdate();
-  } catch (err) {
-    // ipc_bridge.js already toasted; leave the button re-enabled so the user
-    // can retry rather than getting stuck on a dead "Download & Install".
+  const stopped = (status) => {
     installing = false;
     if (downloadBtn) downloadBtn.disabled = found.batchRunning;
     if (progressContainer) progressContainer.style.display = 'none';
-    setStatus(STRINGS.IPC.updateInstallFailed(err));
+    setStatus(status);
+  };
+  try {
+    await downloadUpdate();
+  } catch (err) {
+    // ipc_bridge.js already toasted; leave the button re-enabled so the user
+    // can retry rather than getting stuck on a dead "Download & Install".
+    stopped(STRINGS.IPC.updateInstallFailed(err));
+    return;
+  }
+  if (!(await readyToInstall())) {
+    stopped(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADED_NOT_INSTALLED);
+    return;
+  }
+  try {
+    await installUpdate();
+  } catch (err) {
+    stopped(STRINGS.IPC.updateInstallFailed(err));
   }
 }
 
@@ -218,8 +236,11 @@ async function beginDownloadAndInstall() {
  *  window close runs before Install and Restart, which end Studio without the
  *  window's close request: the renders, protocol-47 and unsaved-project
  *  prompts, then the review library and settings saved. False means the user
- *  cancelled (#2206). */
-export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit }) {
+ *  cancelled (#2206).
+ *
+ *  `isReviewing` (review_mode.js) holds both while a Review runs: the game
+ *  keeps sending its answers into the open project, after any prompt. */
+export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit, isReviewing = () => false }) {
   const modal = document.querySelector('#update-modal');
   displayCurrentVersion();
   batchGuard?.onChange(showBatchHold);
@@ -241,13 +262,21 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
   document.querySelector('#check-updates-now-btn')
     ?.addEventListener('click', () => checkForUpdatesNow());
 
+  // A batch or a Review that would lose work if Studio ended now (#2206).
+  const refuseNow = () => {
+    if (batchGuard?.refuseDuringBatch()) return true;
+    if (!isReviewing()) return false;
+    showToast(STRINGS.UPDATE_MODAL.REVIEW_RUNNING_TOAST, 'warning');
+    return true;
+  };
+  // Asked before the download and again before the install, which closes
+  // Studio on Windows: the project can change while it downloads (#2206).
+  const readyToQuit = async () => !refuseNow() && (await prepareToQuit());
+
   document.querySelector('#download-install-update-btn')
     ?.addEventListener('click', async () => {
-      if (batchGuard?.refuseDuringBatch()) return;
-      // On Windows the installer closes Studio as soon as the download ends,
-      // so what the close settles is settled before it starts (#2206).
-      if (!(await prepareToQuit())) return;
-      beginDownloadAndInstall();
+      if (!(await readyToQuit())) return;
+      beginDownloadAndInstall(readyToQuit);
     });
 
   document.querySelector('#restart-to-apply-btn')?.addEventListener('click', async () => {
@@ -256,8 +285,7 @@ export async function initUpdater({ settings, persistSettings, batchGuard, prepa
     // close's own steps here: without them, settings, the review library and
     // the open project changed since their last save are lost the moment the
     // app relaunches (#2206).
-    if (batchGuard?.refuseDuringBatch()) return;
-    if (!(await prepareToQuit())) return;
+    if (!(await readyToQuit())) return;
     restartApp();
   });
 

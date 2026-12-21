@@ -1697,15 +1697,27 @@ export async function checkForUpdate(channel) {
     });
 }
 
-/** Downloads and installs whatever update the last checkForUpdate() call
- *  found — throws if none is pending. Progress arrives via the
- *  `update_download_progress`, `update_installing` and `update_ready`
- *  events, not this call's return value. On Windows the installer closes
- *  Studio, so it never returns there. */
-export async function downloadAndInstallUpdate() {
-  return invoke("download_and_install_update")
+/** Downloads whatever update the last checkForUpdate() call found and keeps
+ *  it for installUpdate() — throws if none is pending. Progress arrives via
+ *  `update_download_progress`. A second call for the same version reuses the
+ *  download. */
+export async function downloadUpdate() {
+  return invoke("download_update")
     .catch((err) => {
-      console.error("IPC Execution Error (download_and_install_update):", err);
+      console.error("IPC Execution Error (download_update):", err);
+      showToast(STRINGS.IPC.updateInstallFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** Installs the update downloadUpdate() kept: `update_installing`, then
+ *  `update_ready`. On Windows the installer closes Studio, so it never
+ *  returns there. Two calls, not one, so the frontend can ask about unsaved
+ *  work again once the download ends (#2206). */
+export async function installUpdate() {
+  return invoke("install_update")
+    .catch((err) => {
+      console.error("IPC Execution Error (install_update):", err);
       showToast(STRINGS.IPC.updateInstallFailed(err), 'error');
       throw err;
     });

@@ -217,6 +217,10 @@ export const SHELL_STRINGS = {
     STATUS_UP_TO_DATE: 'Up to date.',
     STATUS_AVAILABLE: (v) => `Update available: v${v}`,
     STATUS_DOWNLOADING: 'Downloading the update…',
+    // Cancel on the unsaved-project prompt after the download: nothing installs.
+    STATUS_DOWNLOADED_NOT_INSTALLED: 'Downloaded, not installed. Press Download & Install when you are ready to install it.',
+    // Install and Restart close Studio; a Review in the game keeps writing into the open project.
+    REVIEW_RUNNING_TOAST: 'A Review is running: stop it before installing or restarting for the update, so its answers are saved.',
     statusDownloadingBytes: (bytes) => `Downloading the update: ${bytes}`,
     // On Windows the installer closes Studio and takes over from here.
     STATUS_INSTALLING: 'Installing the update… DoD Studio closes while it installs.',
