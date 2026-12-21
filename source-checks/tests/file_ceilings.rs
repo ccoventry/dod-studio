@@ -29,7 +29,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // mark_cut_short giving the batch's end as the reason of a salvaged take;
     // 2276 for the `ObsSalvaged` event's arm, which hands the salvage to
     // Render While Capturing and the take check as `ObsStartedLate`'s does.
-    ("studio/src-tauri/src/capture_manager.rs", 2276),
+    // Raised to 2277 by #2113: Render While Capturing's rule stays here with
+    // one more condition, that a Test Capture keeps its take. Raised to 2292
+    // by #2113's round-5 review: that rule is its own small fn,
+    // renders_while_capturing, so its three conditions have a test.
+    ("studio/src-tauri/src/capture_manager.rs", 2292),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -66,8 +70,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // file's one job. Then to 1380 by #1569: a third DemoPlayer.dll build
     // (2017, 7561) in its table. Then to 1400 by #1720: the module docs name
     // all three builds and how each is verified (its test helpers live in
-    // `demo_seek_tests.rs`).
-    ("goldsrc-hooks/src/demo_seek.rs", 1400),
+    // `demo_seek_tests.rs`). Lowered to 1100 by #2113, which moved the calls
+    // into DemoPlayer.dll's interface (the x86 `player` module) to
+    // `demo_seek/player.rs`.
+    ("goldsrc-hooks/src/demo_seek.rs", 1100),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
 ];
