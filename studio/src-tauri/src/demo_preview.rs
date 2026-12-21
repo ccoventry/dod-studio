@@ -581,6 +581,88 @@ mod tests {
         assert!(line.starts_with("a.dem could not be read"), "{line}");
     }
 
+    /// A one-highlight streak of `demo`, with no source key, so the patch
+    /// is not refused for it.
+    fn streak_of(demo: &Path) -> SerializedStreak {
+        serde_json::from_value(serde_json::json!({
+            "source_demo": demo, "target_player": null, "player_index": 0,
+            "start_tick": 10, "end_tick": 20, "start_index": 10, "end_index": 20,
+            "kill_count": 1, "kills": [[15, 1.5, "kar"]], "viewdemo_times": [1.5],
+            "timeline_string": "", "duration_string": "",
+            "total_demo_frames": 100, "demo_fps": 100.0,
+        }))
+        .unwrap()
+    }
+
+    /// With no trimmed copy, where most previews run: a preview reused from
+    /// an earlier run, then the demo replaced under its name, is patched
+    /// again or refused, never started on the old preview (#1977).
+    #[test]
+    fn a_demo_replaced_before_its_preview_starts_stops_it_with_no_copy() {
+        let mut demo = crate::test_support::CheckedDemo::new("preview_no_copy");
+        let game = crate::test_support::Scratch::new("preview_no_copy_game");
+        let preview = game.join("a_preview.dem");
+        std::fs::write(&preview, b"HLDEMO").unwrap();
+        let sidecar = preview.with_extension(native::shared::paths::PREVIEW_SIDECAR_EXT);
+        let demo_id = FileId::of(&demo.path).unwrap();
+        write_hidden_sidecar(&sidecar, demo_id.as_str()).unwrap();
+        let streak = streak_of(&demo.path);
+        let source = PreviewSource {
+            trimmed: None,
+            originals: std::mem::take(&mut demo.originals),
+        };
+        let stem = || {
+            let config = PatcherConfig::default();
+            patched_preview_stem(vec![streak.clone()], &game, &config, &source)
+        };
+        assert_eq!(stem(), Ok("a_preview".to_string()));
+        demo.replace();
+        // Either the re-patch of the stand-in fails, or the original's check
+        // after it refuses: no viewdemo stem comes back.
+        let refused = stem();
+        assert!(refused.is_err(), "{refused:?}");
+    }
+
+    /// The issue's case through the patch itself: a second demo with the
+    /// first's file name is patched over the first's preview and its sidecar
+    /// names it; previewed again, that preview is reused (#1977).
+    #[test]
+    fn a_second_demo_with_the_same_name_is_patched_and_its_sidecar_names_it() {
+        let dir = crate::test_support::Scratch::new("preview_same_name_patched");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-fixtures/ci_fixture.dem");
+        let (first, second) = (dir.join("one").join("a.dem"), dir.join("two").join("a.dem"));
+        // Copies keep the fixture's modified time: each gets its own, so the
+        // two are told apart as two recordings with one name would be.
+        for (demo, secs) in [(&first, 1_000_000_000), (&second, 1_100_000_000)] {
+            std::fs::create_dir_all(demo.parent().unwrap()).unwrap();
+            std::fs::copy(&fixture, demo).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            std::fs::File::options()
+                .write(true)
+                .open(demo)
+                .and_then(|file| file.set_modified(at))
+                .unwrap();
+        }
+        let game = dir.join("dod");
+        std::fs::create_dir_all(&game).unwrap();
+        let patch = |demo: &Path| {
+            let config = PatcherConfig::default();
+            let (jobs, generated) =
+                patch_bookmark_previews(vec![streak_of(demo)], &game, &config, None).unwrap();
+            (jobs[0].output_demo.clone(), generated)
+        };
+        let (preview, generated) = patch(&first);
+        assert_eq!(generated, 1);
+        assert_eq!(patch(&second), (preview.clone(), 1));
+        let sidecar = preview.with_extension(native::shared::paths::PREVIEW_SIDECAR_EXT);
+        assert_eq!(
+            std::fs::read_to_string(&sidecar).unwrap(),
+            FileId::of(&second).unwrap().as_str()
+        );
+        assert_eq!(patch(&second), (preview, 0));
+    }
+
     /// Two demos named `a.dem` in two folders, and a preview patched from
     /// the first in the game's folder.
     struct SameNames {
