@@ -1,5 +1,10 @@
 //! The playdemo-safe name of a demo copy Studio writes beside the game.
 
+/// The room a stem leaves below the name budget: the 8 characters of the
+/// "_preview" Launch Preview once added, kept so a demo's copy keeps the name
+/// it already has on disk (#2269).
+pub(crate) const NAME_ROOM: usize = 8;
+
 /// Makes a demo stem safe as a `playdemo`/`viewdemo` target: the name of a
 /// demo copy Studio writes beside the game (`source_copies`,
 /// `protocol48_copies`), so the game always reaches it by name.
@@ -16,11 +21,9 @@
 /// once, where a copy's file name is chosen.
 pub fn playdemo_safe_stem(raw: &str) -> String {
     // A few characters under the documented ~40 char limit, not right at it,
-    // less the 8 a copy's name was given room for when Launch Preview added
-    // "_preview" to it: a demo's copy keeps the name it already has on disk
-    // (#2269).
+    // less [`NAME_ROOM`].
     const BUDGET: usize = 36;
-    const BASE_BUDGET: usize = BUDGET - 8;
+    const BASE_BUDGET: usize = BUDGET - NAME_ROOM;
 
     let sanitized: String = raw
         .chars()

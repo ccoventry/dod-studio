@@ -43,8 +43,8 @@ const TAB_AFTER: Duration = Duration::from_secs(3);
 /// Which file a refusal names: the demo the player picked, or Studio's own
 /// copy of it (trimmed, #207, or converted, #1549), which the player can't
 /// move.
-#[derive(Clone, Copy)]
-pub enum Shown<'a> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shown<'a> {
     Demo,
     CopyOf(&'a Path),
 }
@@ -75,11 +75,36 @@ impl Shown<'_> {
         }
     }
 
+    /// A copy whose own file name the console takes is refused for its
+    /// folder; one whose name it can't take (a trimmed copy keeps the demo's
+    /// name, #207) is refused for the name, which renaming the demo fixes.
     fn unplayable(self, demo: &Path) -> String {
         match self {
-            Shown::Demo => preview_path_unplayable(self.name(demo)),
-            Shown::CopyOf(_) => preview_copy_unplayable(self.name(demo), Self::folder(demo)),
+            Shown::CopyOf(_) if name_takes_console(demo) => {
+                preview_copy_unplayable(self.name(demo), Self::folder(demo))
+            }
+            _ => preview_path_unplayable(self.name(demo)),
         }
+    }
+}
+
+/// Whether the console takes `demo`'s file name in a `viewdemo` argument:
+/// ASCII, no character that ends the argument, and short enough on its own
+/// (`native::preview_in_place`).
+fn name_takes_console(demo: &Path) -> bool {
+    let name = demo.file_name().unwrap_or_default().to_string_lossy();
+    name.is_ascii()
+        && name.len() <= native::preview_in_place::MAX_DEMO_ARG
+        && !name.contains(['"', ';', '\n', '\r'])
+}
+
+/// Which file a refusal of the preview of `original` names: Studio's own copy
+/// when the game plays its trimmed copy (#207) or a converted copy (#1549).
+fn shown_for(original: &Path, trimmed: bool, converted: bool) -> Shown<'_> {
+    if trimmed || converted {
+        Shown::CopyOf(original)
+    } else {
+        Shown::Demo
     }
 }
 
@@ -117,7 +142,7 @@ fn reach(
 /// `dll`. `Err` is the line saying why the game can't play it: no hook DLL,
 /// no such file, an older hook DLL and a demo on another drive, or a path the
 /// console can't take (#2269). `shown` says which file the line names.
-pub fn plan(
+fn plan(
     dll: Option<&Path>,
     dod_dir: &Path,
     demo: &Path,
@@ -141,46 +166,48 @@ pub fn plan(
     }
 }
 
+/// What Launch Preview sends the game: the `viewdemo` argument, and whether
+/// it plays a converted copy, which the page is told once the preview starts.
+pub struct PlayablePreview {
+    pub arg: String,
+    pub converted: bool,
+}
+
 /// [`plan`] for the file the game plays for the demo `original`: its trimmed
 /// copy `trimmed` (#207) when there is one, and a protocol-47 demo's converted
 /// copy, made now if there is none yet, since `viewdemo` refuses the original
-/// (#1549, `protocol48_demos`). Nothing is converted without the hook DLL or
-/// the demo. `Err` when the game can't play it, as [`plan`] says (refused and
-/// logged), or when a protocol-47 demo's copy can't be made (logged there):
-/// the preview must not start.
+/// (#1549, `protocol48_demos`); that copy is pinned for the game. Nothing is
+/// converted without the hook DLL or the demo. `Err` is a refusal, logged
+/// once: the game can't play it, as [`plan`] says, or a protocol-47 demo's
+/// copy can't be made (logged there). The preview must not start.
 pub fn plan_playable(
     app: &tauri::AppHandle,
     config: &PatcherConfig,
     dod_dir: &Path,
     original: &Path,
     trimmed: Option<&Path>,
-) -> Result<String, PreviewError> {
+) -> Result<PlayablePreview, PreviewError> {
     let Some(dll) = config.goldsrc_hooks_dll() else {
         return Err(PreviewError::refused(PREVIEW_NEEDS_HOOK_DLL.to_string()));
     };
     let demo = trimmed.unwrap_or(original);
-    let shown = if trimmed.is_some() {
-        Shown::CopyOf(original)
-    } else {
-        Shown::Demo
-    };
     if !demo.is_file() {
+        let shown = shown_for(original, trimmed.is_some(), false);
         return Err(PreviewError::refused(preview_demo_missing(
             shown.name(demo),
         )));
     }
-    let playing = crate::protocol48_demos::for_preview(app, demo)?;
-    let shown = if playing.is_copy {
-        Shown::CopyOf(original)
-    } else {
-        shown
-    };
+    let playing =
+        crate::protocol48_demos::for_preview(app, demo).map_err(PreviewError::refused_logged)?;
+    let shown = shown_for(original, trimmed.is_some(), playing.is_copy);
     let arg = plan(Some(&dll), dod_dir, &playing.file, shown).map_err(PreviewError::refused)?;
-    // Only a copy the game is really sent says so.
     if playing.is_copy {
-        crate::protocol48_demos::preview_plays_copy(app, &playing.file);
+        crate::protocol48_demos::pin_preview_copy(&playing.file);
     }
-    Ok(arg)
+    Ok(PlayablePreview {
+        arg,
+        converted: playing.is_copy,
+    })
 }
 
 /// Starts the game, then, once it takes commands, plays the original demo and
@@ -439,6 +466,31 @@ mod plan_tests {
         let (root, dod, demo) = setup("long", &long);
         let line = plan(Some(&root.join("hooks.dll")), &dod, &demo, Shown::Demo).unwrap_err();
         assert_eq!(line, preview_path_unplayable("a.dem"));
+    }
+
+    /// The file a refusal names: Studio's copy for a trimmed or converted one.
+    #[test]
+    fn a_refusal_names_studios_copy_only_for_a_copy() {
+        let original = std::path::Path::new("D:/demos/match.dem");
+        assert_eq!(shown_for(original, false, false), Shown::Demo);
+        assert_eq!(shown_for(original, true, false), Shown::CopyOf(original));
+        assert_eq!(shown_for(original, false, true), Shown::CopyOf(original));
+    }
+
+    /// A trimmed copy keeps the demo's own name (#207): a name the console
+    /// can't take is the demo's to rename, whatever folder the copy is in.
+    #[test]
+    fn a_copy_refused_for_its_name_says_to_rename_the_demo() {
+        let (root, dod, copy) = setup("copyname", "copies/Grüße_trimmed.dem");
+        let original = std::path::Path::new("D:/demos/Grüße.dem");
+        let line = plan(
+            Some(&root.join("hooks.dll")),
+            &dod,
+            &copy,
+            Shown::CopyOf(original),
+        )
+        .unwrap_err();
+        assert_eq!(line, preview_path_unplayable("Grüße.dem"));
     }
 
     /// Studio's own copy in a folder the game can't reach: the line names the

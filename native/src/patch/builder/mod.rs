@@ -43,6 +43,8 @@ use helper_cfg::{
     write_helper_cfg,
 };
 use passes::{Pass, plan_batch};
+#[cfg(test)]
+use safe_stem::NAME_ROOM;
 pub use safe_stem::playdemo_safe_stem;
 use schedule::{
     ChainJob, ClipWindow, JobSchedule, clip_window, director_events, frame_times_for,

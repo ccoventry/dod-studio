@@ -338,7 +338,7 @@ pub struct SerializedStreak {
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
     /// The scanned file's size and start hash, checked against the file on
-    /// disk before a batch or preview patches it (#196). Absent from
+    /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
     #[serde(default)]
     pub source_key: Option<String>,

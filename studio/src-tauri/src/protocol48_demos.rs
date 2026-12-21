@@ -3,8 +3,7 @@
 //! Preview, a Seek Between Clips batch, a review) plays a converted copy of a
 //! protocol-47 demo, since `viewdemo` refuses the original
 //! (`native::patch::protocol48_copies`). A protocol-48 demo plays itself.
-//! Patched previews and batches need nothing: `StreamPatcher` converts as it
-//! copies. The original is never written. A review's copies and the answers
+//! Patched batches need nothing: `StreamPatcher` converts as it copies. The original is never written. A review's copies and the answers
 //! that name them: `review_copies`.
 
 use std::collections::HashMap;
@@ -119,8 +118,18 @@ pub fn for_preview(app: &tauri::AppHandle, demo: &Path) -> Result<PreviewFile, S
 /// preview or game request (Studio isn't told when the game is done with
 /// it), prunes the older copies, and says so in a toast.
 pub fn preview_plays_copy(app: &tauri::AppHandle, file: &Path) {
+    pin_preview_copy(file);
+    announce_preview_copy(app);
+}
+
+/// [`preview_plays_copy`]'s pin and prune, before the game is sent `file`.
+pub fn pin_preview_copy(file: &Path) {
     native::patch::protocol48_copies::pin_playing(file);
     prune(&Folders::studio().copies, KEEP_COPIES);
+}
+
+/// [`preview_plays_copy`]'s toast, once the preview has started.
+pub fn announce_preview_copy(app: &tauri::AppHandle) {
     emit_preview_plays_copy(
         app,
         crate::messages::PREVIEW_PLAYS_CONVERTED_COPY.to_string(),

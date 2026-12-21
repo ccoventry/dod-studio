@@ -1,5 +1,5 @@
-//! `remove_old_previews`: the `_preview.dem` copies Launch Preview used to
-//! patch are cleared, and only those (#2269).
+//! `remove_old_previews`: the `_preview.dem` copies an older Studio patched
+//! for Launch Preview are cleared, and only those (#2269).
 
 use super::*;
 use crate::test_support::Scratch;
