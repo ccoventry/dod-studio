@@ -18,12 +18,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::log_markdown;
 use crate::messages::moved_demos::{
-    LocateEnd, locate_reads_line, locate_search_line, same_place_line,
+    LocateEnd, cache_followed_line, locate_reads_line, locate_search_line, same_place_line,
 };
 use crate::sys::cloud_file::CloudCheck;
 use crate::sys::file_presence::FilePresence;
 use crate::sys::folder_walk::{Found, Kind, Step, Walker};
-use crate::utils::demo_hasher::{FileKey, RecordingKeys, is_same_recording, recording_keys};
+use crate::utils::demo_hasher::{
+    FileKey, RecordingKeys, demo_key_text, is_same_recording, recording_keys,
+};
 
 /// A demo in the queue: where its row says it is, and the key (size and
 /// first 64 KB, as text) it was scanned with; empty from a project saved
@@ -104,6 +106,44 @@ pub fn match_files(files: &[KnownDemo]) -> Vec<FileMatch> {
             }
         })
         .collect()
+}
+
+/// A row the queue now reads from another file of the same recording: the
+/// path it had, the one it has now, and the key it was scanned with (#1973).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RelocatedDemo {
+    pub from: String,
+    pub to: String,
+    pub file_key: String,
+}
+
+/// Moves each relocated demo's analyzer cache entry to its new path, so the
+/// match grouping, which reads the cache by path, places it without a parse
+/// (#1973). Only for a demo whose new file has the very key it was scanned
+/// with: the entry describes that file, and a key that matches only in the
+/// other protocol (#1553) is a different file. Logs one line with the counts.
+/// Returns how many demos have an entry at their new path now.
+pub fn follow_cache_entries(demos: &[RelocatedDemo]) -> usize {
+    let started = Instant::now();
+    let followed = follow_cache_entries_in(&crate::analyzer_cache_root(), demos);
+    log_markdown(&cache_followed_line(
+        followed,
+        demos.len(),
+        started.elapsed().as_millis(),
+    ));
+    followed
+}
+
+fn follow_cache_entries_in(root: &Path, demos: &[RelocatedDemo]) -> usize {
+    demos
+        .iter()
+        .filter(|d| {
+            let to = Path::new(&d.to);
+            !d.file_key.is_empty()
+                && demo_key_text(to).as_deref() == Some(d.file_key.as_str())
+                && analysis::cache::follow_moved_demo(root, Path::new(&d.from), to)
+        })
+        .count()
 }
 
 /// The most folder entries one search for moved demos reads.

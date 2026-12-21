@@ -10,7 +10,7 @@
 // can be tested on their own.
 
 import { listen } from '@tauri-apps/api/event';
-import { queueMatchGroups, queueMatchGroupsCancel } from './ipc_bridge.js';
+import { followRelocatedDemos, queueMatchGroups, queueMatchGroupsCancel } from './ipc_bridge.js';
 import { groupingStepView, placed, queueProgress } from './queue_progress.js';
 import { STRINGS } from './strings.js';
 
@@ -158,6 +158,7 @@ export function matchesInQueue() {
  * otherwise it is a job of its own, unless something else has the line,
  * and the line it found comes back when it's done. `onGrouped(grouping)` is
  * handed each answer, for the split halves it carries (demo_groups.js, #1646).
+ * `followRelocated(moves)` is for demos pointed at a new file (#1973).
  */
 export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDefault = () => false, onGrouped = () => {} }) {
   let previous = new Map();
@@ -210,8 +211,23 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     }
   }
 
+  /**
+   * Demos pointed at another file of the same recording (#1973): their
+   * analyzer cache entries follow them (`moves`, `[{ from, to, file_key }]`)
+   * and the queue is grouped again, so their match and half come back
+   * without a scan. The grouping reads the cache by path, so it waits for
+   * an entry to follow: with none, it would take the match away from a
+   * relocated demo that has one.
+   */
+  async function followRelocated(moves) {
+    if (moves.length === 0) return;
+    const followed = await followRelocatedDemos(moves);
+    if (followed) await regroup();
+  }
+
   return {
     regroup,
+    followRelocated,
     cancel: () => queueMatchGroupsCancel().catch(() => {}), // best-effort cancel: the job ends or fails by itself, nothing to add
   };
 }

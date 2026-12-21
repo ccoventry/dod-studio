@@ -107,11 +107,15 @@ fn version_dir(root: &Path, version: u32) -> PathBuf {
 
 /// The file name of `demo_path`'s entry, the same in every `v<N>` folder.
 fn entry_name(demo_path: &Path) -> Option<String> {
-    let canonical = std::fs::canonicalize(demo_path).ok()?;
+    Some(name_of_canonical(&std::fs::canonicalize(demo_path).ok()?))
+}
+
+/// The entry file name of a demo whose canonical path is `canonical`.
+fn name_of_canonical(canonical: &Path) -> String {
     // The same hash `hl_demo_auditor` named every entry with before this
     // module existed (`native` tests that the names stay).
     let hash = crate::fnv1a::fnv1a_hash(canonical.to_string_lossy().as_bytes());
-    Some(format!("{hash:016x}.json"))
+    format!("{hash:016x}.json")
 }
 
 /// One entry: the demo file's stamp when it was analysed, and the analysis.
@@ -264,6 +268,72 @@ fn upgrade_named(
         &entry.analysis,
     );
     Ok((entry.file_info, entry.analysis))
+}
+
+/// Gives `new_demo` the current entry of `old_demo`, the same recording at a
+/// new path: a demo moved or renamed outside Studio and pointed at its new
+/// file, or an identical copy put in a row's place (#1973). Entries are kept
+/// by path, so without it the new path is a miss until the demo is parsed
+/// again, and the match grouping, which reads the cache alone, places it
+/// nowhere. The caller has checked that `new_demo` is the file the entry was
+/// made from (its file key); the entry's size is checked again here.
+///
+/// The entry is written for `new_demo` with its own stamp and file info. The
+/// old entry and its players file are removed once `old_demo` is gone, and
+/// kept while a file is still there. Returns whether `new_demo` has an entry
+/// for the file as it is now, which it may have had already. Best-effort,
+/// like [`store`].
+pub fn follow_moved_demo(root: &Path, old_demo: &Path, new_demo: &Path) -> bool {
+    if is_fresh(root, new_demo) {
+        return true;
+    }
+    let (Some(stamp), Some(to)) = (stamp(new_demo), entry_path(root, new_demo)) else {
+        return false;
+    };
+    let Some(from) =
+        name_even_if_gone(old_demo).map(|name| version_dir(root, SCHEMA_VERSION).join(name))
+    else {
+        return false;
+    };
+    let Some(entry) = std::fs::read(&from)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Entry>(&bytes).ok())
+        .filter(|entry| entry.size_bytes == stamp.0)
+    else {
+        return false;
+    };
+    let Ok(info) = FileInfo::of(new_demo) else {
+        return false;
+    };
+    if write_entry(&to, stamp, &info, &entry.analysis).is_none() {
+        return false;
+    }
+    if from != to && !old_demo.exists() {
+        // Best-effort cleanup of the cache's own files: a leftover is only
+        // dead weight, never read for another file.
+        let _ = std::fs::remove_file(players_path_of(&from));
+        let _ = std::fs::remove_file(&from);
+    }
+    true
+}
+
+/// The entry name `demo_path` has, or had while its file was there: a file
+/// that is gone can't be canonicalized, so its nearest folder that is left is,
+/// and the rest of its path goes on that.
+fn name_even_if_gone(demo_path: &Path) -> Option<String> {
+    if demo_path.exists() {
+        return entry_name(demo_path);
+    }
+    let mut rest = Vec::new();
+    let mut at = demo_path;
+    let canonical = loop {
+        rest.push(at.file_name()?);
+        at = at.parent()?;
+        if let Ok(folder) = std::fs::canonicalize(at) {
+            break rest.iter().rev().fold(folder, |path, part| path.join(part));
+        }
+    };
+    Some(name_of_canonical(&canonical))
 }
 
 /// `bytes`, an entry schema `from` wrote, upgraded to the current schema in
@@ -850,6 +920,84 @@ mod tests {
         std::fs::write(&demo, b"a longer demo than before").unwrap();
         assert!(load(&root, &demo).is_none());
         assert!(!is_fresh(&root, &demo));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A demo at `name` in `dir` with an entry under `root`.
+    fn cached_demo(dir: &Path, root: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let demo = dir.join(name);
+        std::fs::write(&demo, bytes).unwrap();
+        store(
+            root,
+            &demo,
+            &FileInfo::of(&demo).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
+        demo
+    }
+
+    #[test]
+    fn a_moved_demos_entry_follows_it_to_its_new_path() {
+        let dir = scratch("follow_moved");
+        let root = dir.join("cache");
+        let old = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let old_entry = entry_path(&root, &old).unwrap();
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        let new = dir.join("moved").join("renamed.dem");
+        std::fs::rename(&old, &new).unwrap();
+        assert!(!is_fresh(&root, &new));
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        let (info, _) = load(&root, &new).unwrap();
+        assert_eq!(info.name, "renamed.dem");
+        assert_eq!(info.path, new.to_string_lossy());
+        assert!(load_players(&root, &new).is_some());
+        // The old file is gone, so its entry and players file go too.
+        assert!(!old_entry.exists());
+        assert!(!old_entry.with_extension("players.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_followed_to_a_copy_stays_for_the_file_still_there() {
+        let dir = scratch("follow_copy");
+        let root = dir.join("cache");
+        let original = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let copy = dir.join("x copy.dem");
+        std::fs::copy(&original, &copy).unwrap();
+
+        assert!(follow_moved_demo(&root, &original, &copy));
+        assert!(is_fresh(&root, &copy));
+        assert!(is_fresh(&root, &original));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_is_not_given_to_a_file_of_another_size() {
+        let dir = scratch("follow_other");
+        let root = dir.join("cache");
+        let old = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let other = dir.join("y.dem");
+        std::fs::write(&other, b"another demo, longer").unwrap();
+        std::fs::remove_file(&old).unwrap();
+
+        assert!(!follow_moved_demo(&root, &old, &other));
+        assert!(!is_fresh(&root, &other));
+        // Kept: it was not used.
+        let kept = version_dir(&root, SCHEMA_VERSION).join(name_even_if_gone(&old).unwrap());
+        assert!(kept.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_gone_from_disk_keeps_the_entry_name_it_had() {
+        let dir = scratch("gone_name");
+        let demo = dir.join("x.dem");
+        std::fs::write(&demo, b"not really a demo").unwrap();
+        let name = entry_name(&demo).unwrap();
+        std::fs::remove_file(&demo).unwrap();
+        assert_eq!(name_even_if_gone(&demo).as_deref(), Some(name.as_str()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
