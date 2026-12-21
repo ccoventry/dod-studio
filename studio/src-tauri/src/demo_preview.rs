@@ -13,6 +13,7 @@ use crate::game_process_manager::{LaunchRequest, launch_config, saved_settings};
 use crate::launch_error_boxes::watch_for_error_dialogs;
 use crate::trimmed_demos::PreviewSource;
 use native::log_markdown;
+use native::patch::entity_counts::FileId;
 use native::patch::launch_settings::RunningGameCheck;
 use native::patch::settled_demo::CheckedDemos;
 use native::patch::{
@@ -29,23 +30,43 @@ use tauri::Manager;
 // into a copy of the original saved as `<stem>_preview.dem` — the events show
 // up as named markers when the file is loaded through GoldSrc's `viewdemo` VCR
 // UI. Each output file is marked with a hidden `.dodstudio_preview` sidecar so
-// it's never mistaken for a real recorded demo.
+// it's never mistaken for a real recorded demo. The sidecar holds the identity
+// of the file the preview was patched from (`FileId`: size, header hash and
+// modified time), so a preview is reused only for that same file, never for
+// another demo with the same file name (#1977).
 //
 // `launch_demo_preview` uses it for a single demo when the game can't play
 // the original in place (#434), then launches HLAE via `+viewdemo` against
 // the patched preview once it's on disk.
 
-fn write_hidden_sidecar(path: &Path) -> std::io::Result<()> {
+/// Writes the hidden sidecar at `path` holding `source_id`, replacing any
+/// sidecar there.
+fn write_hidden_sidecar(path: &Path, source_id: &str) -> std::io::Result<()> {
     use std::fs::OpenOptions;
+    use std::io::Write;
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x00000002); // FILE_ATTRIBUTE_HIDDEN
+        // FILE_ATTRIBUTE_HIDDEN; also what lets an existing hidden sidecar
+        // be replaced (CREATE_ALWAYS refuses one without it).
+        options.custom_flags(0x00000002);
     }
-    options.open(path)?;
-    Ok(())
+    options.open(path)?.write_all(source_id.as_bytes())
+}
+
+/// Whether the preview `output` (its sidecar at `sidecar`) was patched from
+/// the file `source` names, as that file is now (#1977). A sidecar from
+/// before the identity was kept is empty, and a preview of another demo
+/// with the same file name, or of this one before it was replaced, holds
+/// another identity: neither is reused. A source that can't be read
+/// (`None`) matches nothing.
+fn preview_is_of(output: &Path, sidecar: &Path, source: Option<&FileId>) -> bool {
+    let Some(source) = source else {
+        return false;
+    };
+    output.is_file() && std::fs::read_to_string(sidecar).is_ok_and(|kept| kept == source.as_str())
 }
 
 /// Validates the HLAE/hl.exe paths, ensures `<hl_parent>/dod` exists, and
@@ -85,9 +106,10 @@ fn resolve_preview_env(
 }
 
 /// Builds one bookmark-preview `PatchJob` per source demo present in
-/// `streaks` and patches it — unless a previous run already left a valid
-/// `<stem>_preview.dem` + `.dodstudio_preview` sidecar in place, in which case
-/// that existing file is reused as-is rather than regenerated. Returns the
+/// `streaks` and patches it — unless a previous run already left a
+/// `<stem>_preview.dem` patched from this same file, its
+/// `.dodstudio_preview` sidecar naming the file ([`preview_is_of`]), in which
+/// case that existing file is reused as-is rather than regenerated. Returns the
 /// full job list (every source demo, patched or reused — callers need the
 /// resolved output path either way) alongside how many were freshly patched
 /// this call, for a caller that wants to report "N generated" accurately.
@@ -127,18 +149,29 @@ fn patch_bookmark_previews(
         let sidecar_path = job
             .output_demo
             .with_extension(native::shared::paths::PREVIEW_SIDECAR_EXT);
-        if job.output_demo.is_file() && sidecar_path.is_file() {
-            // Already previewed in an earlier session — the bookmark set is
-            // derived purely from this demo's own highlights, which don't
-            // change between scans, so there's nothing to regenerate.
+        // Taken before the patch reads the file: one changed during it then
+        // never matches, and is patched again next time.
+        let source_id = FileId::of(&job.source_demo);
+        if preview_is_of(&job.output_demo, &sidecar_path, source_id.as_ref()) {
+            // Already previewed in an earlier session from this same file —
+            // the bookmark set is derived purely from this demo's own
+            // highlights, which don't change between scans, so there's
+            // nothing to regenerate.
             continue;
+        }
+        if sidecar_path.is_file() {
+            // Emptied before the patch overwrites the old preview, so one cut
+            // short is still ours (Clear Previews finds it) but matches no demo.
+            write_hidden_sidecar(&sidecar_path, "")
+                .map_err(crate::messages::failed_to_write_preview_sidecar)?;
         }
 
         StreamPatcher::new(&job.source_demo, &job.output_demo)
             .patch(job, patcher_config, &cancel_token)
             .map_err(|e| crate::messages::failed_to_patch_preview_demo(&job.source_demo, e))?;
 
-        write_hidden_sidecar(&sidecar_path)
+        let kept_id = source_id.as_ref().map_or("", FileId::as_str);
+        write_hidden_sidecar(&sidecar_path, kept_id)
             .map_err(crate::messages::failed_to_write_preview_sidecar)?;
         generated += 1;
     }
@@ -510,16 +543,22 @@ pub async fn delete_orphaned_previews(file_paths: Vec<String>) -> Result<u32, St
 mod tests {
     use super::*;
 
-    /// The demo is checked again after the patch, which reads it.
+    /// The original is checked again after the patch, which reads its
+    /// trimmed copy: here a preview of the copy reused from an earlier run.
     #[test]
     fn a_demo_replaced_before_its_patched_preview_starts_stops_it() {
         let mut demo = crate::test_support::CheckedDemo::new("patched_preview");
-        // A preview from an earlier run, so nothing has to be patched.
+        let copies = crate::test_support::Scratch::new("patched_preview_copies");
+        let copy = copies.join("a_trimmed.dem");
+        std::fs::write(&copy, b"HLDEMO").unwrap();
+        // A preview of the copy from an earlier run, so nothing has to be
+        // patched.
         let game = crate::test_support::Scratch::new("patched_preview_game");
-        let preview = game.join("a_preview.dem");
+        let preview = game.join("a_trimmed_preview.dem");
         std::fs::write(&preview, b"HLDEMO").unwrap();
         let sidecar = native::shared::paths::PREVIEW_SIDECAR_EXT;
-        write_hidden_sidecar(&preview.with_extension(sidecar)).unwrap();
+        let copy_id = FileId::of(&copy).unwrap();
+        write_hidden_sidecar(&preview.with_extension(sidecar), copy_id.as_str()).unwrap();
         let streak: SerializedStreak = serde_json::from_value(serde_json::json!({
             "source_demo": demo.path, "target_player": null, "player_index": 0,
             "start_tick": 10, "end_tick": 20, "start_index": 10, "end_index": 20,
@@ -529,16 +568,93 @@ mod tests {
         }))
         .unwrap();
         let source = PreviewSource {
-            trimmed: None,
+            trimmed: Some(copy),
             originals: std::mem::take(&mut demo.originals),
         };
         let stem = || {
             let config = PatcherConfig::default();
             patched_preview_stem(vec![streak.clone()], &game, &config, &source)
         };
-        assert_eq!(stem(), Ok("a_preview".to_string()));
+        assert_eq!(stem(), Ok("a_trimmed_preview".to_string()));
         demo.replace();
         let line = stem().unwrap_err();
         assert!(line.starts_with("a.dem could not be read"), "{line}");
+    }
+
+    /// Two demos named `a.dem` in two folders, and a preview patched from
+    /// the first in the game's folder.
+    struct SameNames {
+        first: PathBuf,
+        second: PathBuf,
+        preview: PathBuf,
+        sidecar: PathBuf,
+        _dir: crate::test_support::Scratch,
+    }
+
+    impl SameNames {
+        fn new(tag: &str) -> Self {
+            let dir = crate::test_support::Scratch::new(format_args!("preview_same_name_{tag}"));
+            let (first, second) = (dir.join("one").join("a.dem"), dir.join("two").join("a.dem"));
+            for (demo, bytes) in [
+                (&first, &b"HLDEMO one"[..]),
+                (&second, &b"HLDEMO two, longer"[..]),
+            ] {
+                std::fs::create_dir_all(demo.parent().unwrap()).unwrap();
+                std::fs::write(demo, bytes).unwrap();
+            }
+            let preview = dir.join("a_preview.dem");
+            std::fs::write(&preview, b"HLDEMO").unwrap();
+            let sidecar = preview.with_extension(native::shared::paths::PREVIEW_SIDECAR_EXT);
+            let first_id = FileId::of(&first).unwrap();
+            write_hidden_sidecar(&sidecar, first_id.as_str()).unwrap();
+            Self {
+                first,
+                second,
+                preview,
+                sidecar,
+                _dir: dir,
+            }
+        }
+
+        fn is_of(&self, demo: &Path) -> bool {
+            preview_is_of(&self.preview, &self.sidecar, FileId::of(demo).as_ref())
+        }
+    }
+
+    #[test]
+    fn a_preview_is_reused_for_the_demo_it_was_patched_from() {
+        let s = SameNames::new("same");
+        assert!(s.is_of(&s.first));
+    }
+
+    #[test]
+    fn a_preview_of_another_demo_with_the_same_file_name_is_not_reused() {
+        let s = SameNames::new("other");
+        assert!(!s.is_of(&s.second));
+    }
+
+    #[test]
+    fn a_preview_of_a_demo_since_replaced_under_its_name_is_not_reused() {
+        let s = SameNames::new("replaced");
+        std::fs::write(&s.first, b"HLDEMO one, recorded again").unwrap();
+        assert!(!s.is_of(&s.first));
+    }
+
+    #[test]
+    fn a_preview_from_before_the_sidecar_named_its_demo_is_not_reused() {
+        let s = SameNames::new("empty");
+        write_hidden_sidecar(&s.sidecar, "").unwrap();
+        assert!(!s.is_of(&s.first));
+    }
+
+    /// Clear Previews still finds a preview by its sidecar, whatever the
+    /// sidecar holds.
+    #[test]
+    fn a_sidecar_naming_its_demo_still_marks_the_preview_as_studios() {
+        let s = SameNames::new("marked");
+        assert_eq!(
+            native::shared::paths::preview_sidecar(&s.preview),
+            Some(s.sidecar.clone())
+        );
     }
 }

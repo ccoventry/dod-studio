@@ -61,6 +61,12 @@ impl FileId {
         let key = crate::utils::demo_hasher::demo_key_text(demo)?;
         Some(Self(format!("{key}-{modified_ns}")))
     }
+
+    /// The identity as text: what a bookmark preview's sidecar keeps of the
+    /// demo it was patched from (#1977).
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// `at` in nanoseconds since 1970, negative before it: some archive tools
