@@ -1368,7 +1368,7 @@ pub fn cli_error_analyzing(path: impl Display, err: impl Display) -> String {
 pub fn cli_invalid_lifespans(path: impl Display, count: usize) -> String {
     let lives = if count == 1 { "life" } else { "lives" };
     format!(
-        "Warning: {path}: {count} {lives} left out of the lifespans (the death is stamped before the spawn)"
+        "Warning: {path}: {count} {lives} left out of the lifespans (each death is stamped before its spawn)"
     )
 }
 

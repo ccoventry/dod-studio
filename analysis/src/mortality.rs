@@ -243,4 +243,24 @@ mod tests {
         assert_eq!(player.lifespans(), vec![Duration::from_secs(5)]);
         assert_eq!(player.invalid_lifespans(), 0);
     }
+
+    #[test]
+    fn a_second_spawn_before_a_death_keeps_the_first() {
+        let mut player = Player::new_mock(0, "a");
+        change_at(&mut player, 10, Mortality::Alive);
+        change_at(&mut player, 12, Mortality::Alive);
+        change_at(&mut player, 20, Mortality::Dead);
+        assert_eq!(player.lifespans(), vec![Duration::from_secs(10)]);
+        assert_eq!(player.invalid_lifespans(), 0);
+    }
+
+    #[test]
+    fn a_death_with_no_spawn_starts_no_life() {
+        let mut player = Player::new_mock(0, "a");
+        change_at(&mut player, 5, Mortality::Dead);
+        change_at(&mut player, 10, Mortality::Alive);
+        change_at(&mut player, 15, Mortality::Dead);
+        assert_eq!(player.lifespans(), vec![Duration::from_secs(5)]);
+        assert_eq!(player.invalid_lifespans(), 0);
+    }
 }

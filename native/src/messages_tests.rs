@@ -172,6 +172,18 @@ fn bin_messages_match_their_original_inline_text() {
 }
 
 #[test]
+fn cli_invalid_lifespans_says_life_for_one_and_lives_for_more() {
+    assert_eq!(
+        cli_invalid_lifespans("a.dem", 1),
+        "Warning: a.dem: 1 life left out of the lifespans (each death is stamped before its spawn)"
+    );
+    assert_eq!(
+        cli_invalid_lifespans("a.dem", 2),
+        "Warning: a.dem: 2 lives left out of the lifespans (each death is stamped before its spawn)"
+    );
+}
+
+#[test]
 fn obs_session_messages_match_their_original_inline_text() {
     assert_eq!(NOT_CONNECTED_TO_OBS, "not connected to OBS");
     assert_eq!(
