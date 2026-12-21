@@ -7,9 +7,10 @@ modules, with whether the game came back and the dump's path), and the movie
 install's qconsole.log for the engine's own fatal errors. Groups crashes by
 where they happened (`module+offset`, which is the same every run), newest
 first, with what was happening just before, and marks the ones already known.
-A crash inside one of Windows' own modules is grouped by its first frame in
-ours instead, since a Windows module's offsets move with every update; where
-it stopped is still printed with it.
+A crash inside one of Windows' own modules (the C runtime's included) is
+grouped by its first frame outside them instead, since their offsets move with
+every update; where it stopped is still printed with it. With no such frame on
+the stack it is grouped by the module and its known note's issue, if any.
 
 usage: python crash_report.py [--game DIR] [--context N] [--all]
   --game     the Half-Life folder DoD Studio launches, for qconsole.log (else
@@ -181,9 +182,12 @@ KNOWN[SLOW_LOAD_WHERE] = ("#1557: a long map load (usually the first map with HD
 # A thread stuck in a wait or a sleep stops inside Windows; the frame that
 # says whose wait it is is the first one outside Windows' own modules. A crash
 # inside one is grouped the same way, since those modules' offsets move with
-# every Windows update (#1997).
+# every Windows update (#1997); the C runtime, OpenGL, sound and network DLLs
+# the game loads are Windows' too, not the game's or the hook's.
 SYSTEM_MODULES = {"ntdll.dll", "kernelbase.dll", "kernel32.dll", "win32u.dll", "user32.dll",
-                  "gdi32.dll", "gdi32full.dll", "ucrtbase.dll", "msvcrt.dll", "combase.dll"}
+                  "gdi32.dll", "gdi32full.dll", "ucrtbase.dll", "msvcrt.dll", "combase.dll",
+                  "vcruntime140.dll", "msvcp140.dll", "opengl32.dll", "dsound.dll", "winmm.dll",
+                  "ws2_32.dll"}
 
 
 # How many distinct named functions a freeze's line lists, innermost first.
@@ -198,6 +202,19 @@ def first_own_frame(where, frames):
         if frame.split("+")[0].lower() not in SYSTEM_MODULES and not dprintf_buffer_build([frame]):
             return frame
     return where or "(stack not read)"
+
+
+def crash_group(where, detail, frames):
+    """The key a crash is grouped under: where it stopped, or for a crash inside
+    a Windows module its first frame outside them (#1997). With none on the
+    stack it is the module and its known note's issue, never the module's
+    offset, which moves with every Windows update (#1851's crash)."""
+    own = first_own_frame(where, frames)
+    module = where.split("+")[0]
+    if own != where or module.lower() not in SYSTEM_MODULES:
+        return own
+    issue = re.match(r"#\d+", known(where, detail, frames))
+    return f"{module} (no frame of ours on the stack{'; ' + issue.group(0) if issue else ''})"
 
 
 def hang_outcome(lines, start):
@@ -360,7 +377,8 @@ def main():
     crashes = hook_crashes(args.context)
     by_where = collections.defaultdict(list)
     for c in crashes:
-        by_where[first_own_frame(c[3], c[6])].append(c)
+        # A freeze's place is already its first frame outside Windows (log_crashes).
+        by_where[c[3] if c[4].startswith("freeze: ") else crash_group(c[3], c[5], c[6])].append(c)
     groups = sorted(by_where.items(), key=lambda kv: max((c[0], c[1]) for c in kv[1]), reverse=True)
 
     print(f"== Crashes and freezes recorded by the hook DLL ({LOGS}) ==")
@@ -369,7 +387,10 @@ def main():
     for where, occ in groups:
         occ.sort(key=lambda c: (c[0], c[1]), reverse=True)
         first = occ[0]
-        print(f"\n{where}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
+        # The stack is a scan, not an unwind, so a group taken from it may be a data word (#1997).
+        from_stack = not first[4].startswith("freeze: ") and where != first[3] and where in first[6]
+        label = " (first word of ours on the stack)" if from_stack else ""
+        print(f"\n{where}{label}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
         # Where it stopped, not the group: a note can name a Windows module's crash (#1851).
         print(f"  {known(first[3], first[5], first[6])}")
         modules = list(dict.fromkeys(f.split("+")[0] for f in first[6]))
