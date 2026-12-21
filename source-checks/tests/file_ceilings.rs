@@ -98,8 +98,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // all three builds and how each is verified (its test helpers live in
     // `demo_seek_tests.rs`). Lowered to 1100 by #2113, which moved the calls
     // into DemoPlayer.dll's interface (the x86 `player` module) to
-    // `demo_seek/player.rs`.
-    ("goldsrc-hooks/src/demo_seek.rs", 1100),
+    // `demo_seek/player.rs`. Then to its size (1028) plus 3% by the room rule (#2172).
+    ("goldsrc-hooks/src/demo_seek.rs", 1059),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text

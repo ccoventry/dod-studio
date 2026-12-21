@@ -13,7 +13,9 @@ import path from 'node:path';
 // file's size fails, so a PR that moves code out lowers the number to the new
 // size plus 3%. Every file over PROMPT_LINES has one, in subfolders too
 // (`strings/`), keyed by its path under src/.
-const PROMPT_LINES = 1000;
+// About 600 lines for JavaScript, as section 1 of the coding standards says
+// (Rust's prompt is 1,000; the owner chose 600 here on #1936).
+const PROMPT_LINES = 600;
 const SRC = path.dirname(fileURLToPath(import.meta.url));
 const MAX_ROOM_PERCENT = 5;
 const CEILINGS = {
@@ -27,6 +29,11 @@ const CEILINGS = {
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
   'ipc_bridge.js': 2382,
+  // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
+  'strings/capture_config.js': 1014,
+  'overview_draw.js': 908,
+  'master_pane.js': 892,
+  'project_session.js': 686,
 };
 
 /** A file's line count as these ceilings measure it (a trailing newline counts one more). */
