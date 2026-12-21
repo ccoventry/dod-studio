@@ -17,7 +17,7 @@ use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The app's recovery file in the app data folder. A test build panics here:
@@ -48,12 +48,27 @@ pub(super) fn write_autosave_to(
     store_session(path, render_session, session_of_rows(head, jobs));
 }
 
-/// `head` (the batch's own settings) with the rows as its jobs.
+/// `head` (the batch's own settings) with the rows as its jobs, but for the
+/// ones the user cancelled: a recovery offers what was left to render, and
+/// an Error row again, never a row the user asked not to render (#1916).
 fn session_of_rows(head: RenderSessionData, jobs: &[RenderJobRuntime]) -> RenderSessionData {
     RenderSessionData {
-        jobs: jobs.iter().map(autosave_job_of).collect(),
+        jobs: jobs
+            .iter()
+            .filter(|j| !is_cancelled(j))
+            .map(autosave_job_of)
+            .collect(),
         ..head
     }
+}
+
+/// A row the user cancelled: Cancelled, or Rendering with its stop asked
+/// for (`cancel_row`) and not landed yet. Only a cancel sets a row's flag,
+/// and a requeue gives the row a fresh one, so a running row with its flag
+/// set is always on its way to Cancelled (or Finished, had it just ended).
+/// Read under the jobs lock the flag is set under.
+fn is_cancelled(j: &RenderJobRuntime) -> bool {
+    j.status == "Cancelled" || (j.status == "Rendering" && j.cancel_flag.load(Ordering::Relaxed))
 }
 
 fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
@@ -151,6 +166,38 @@ pub(super) fn mark_finished_in_autosave_to(
     }
 }
 
+/// While a batch runs, takes the entries of the rows the user cancelled
+/// (`is_cancelled`) out of the recovery file, so Studio closing or crashing
+/// before the batch ends does not offer them back (#1916); the batch's end
+/// removes the file as before. Only a Pending entry goes: a cancelled row's
+/// entry is Pending, and a Completed stub of the same folder (matched on
+/// the folder alone) is left. The caller holds the jobs lock, as every
+/// writer of the file does. Nothing is written with no session kept (a
+/// Clear Queue dropped it, #1904) or no entry taken out.
+pub(super) fn drop_cancelled_from_autosave_to(
+    path: &Path,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    jobs: &[RenderJobRuntime],
+) {
+    let mut guard = lock_or_recover(render_session);
+    let Some(session) = guard.as_mut() else {
+        return;
+    };
+    let before = session.jobs.len();
+    for job in jobs.iter().filter(|j| is_cancelled(j)) {
+        if let Some(i) = session
+            .jobs
+            .iter()
+            .position(|rj| rj.status == AutosaveJobStatus::Pending && is_entry_for(rj, &job.clip))
+        {
+            session.jobs.remove(i);
+        }
+    }
+    if session.jobs.len() < before {
+        save_autosave_to(path, session);
+    }
+}
+
 /// The autosave's entry for the row rendering `clip`, found by take folder
 /// and stream rather than by job id: a scan merges into the list (#772), so
 /// an id is not the row's place in the autosave. A recovered stub saved
@@ -159,11 +206,15 @@ pub(super) fn autosave_entry<'a>(
     session: &'a mut RenderSessionData,
     clip: &ClipData,
 ) -> Option<&'a mut AutosaveJob> {
+    session.jobs.iter_mut().find(|rj| is_entry_for(rj, clip))
+}
+
+/// Whether the autosave entry `rj` is the one of the row rendering `clip`
+/// (`autosave_entry`).
+fn is_entry_for(rj: &AutosaveJob, clip: &ClipData) -> bool {
     let stream = attempt_stream(clip);
-    session.jobs.iter_mut().find(|rj| {
-        rj.take_folder == clip.take_folder
-            && rj.clip.as_ref().is_none_or(|c| attempt_stream(c) == stream)
-    })
+    rj.take_folder == clip.take_folder
+        && rj.clip.as_ref().is_none_or(|c| attempt_stream(c) == stream)
 }
 
 /// Writes `session` to the recovery file at `path` (`autosave_path()` in the

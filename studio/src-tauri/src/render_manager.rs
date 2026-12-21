@@ -1787,13 +1787,13 @@ pub async fn cancel_render_job(
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
     let mut jobs = lock_or_recover(&state.jobs);
-    let mutated = jobs
+    let caught = jobs
         .iter_mut()
         .find(|j| j.id == job_id)
-        .and_then(|job| state.cancel_row(job))
-        .unwrap_or(false);
+        .and_then(|job| state.cancel_row(job));
     drop(jobs);
-    if mutated {
+    // A Rendering row being stopped leaves the recovery file now too (#1916).
+    if caught.is_some() {
         state.sync_idle_autosave();
     }
     // A Queued job's status just changed here, directly — not from inside
@@ -1801,7 +1801,7 @@ pub async fn cancel_render_job(
     // on and isn't running at all if Start Render Batch hasn't been clicked
     // yet. Without this, the row silently stays "Queued" in the UI until
     // something unrelated happens to trigger the next snapshot. See #121.
-    if mutated {
+    if caught == Some(true) {
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(())
@@ -1913,13 +1913,11 @@ pub async fn cancel_render_jobs(
     job_ids: Vec<String>,
 ) -> Result<(), String> {
     let mut cancelled = 0usize;
-    let mut mutated = false;
     {
         let mut jobs = lock_or_recover(&state.jobs);
         for job in jobs.iter_mut().filter(|j| job_ids.contains(&j.id)) {
-            if let Some(changed) = state.cancel_row(job) {
+            if state.cancel_row(job).is_some() {
                 cancelled += 1;
-                mutated |= changed;
             }
         }
     }
@@ -1928,8 +1926,9 @@ pub async fn cancel_render_jobs(
         job_ids.len(),
     ));
     // A Queued job changed status outside the scheduler loop, which may not
-    // be running at all; the loop handles a Rendering one's own update.
-    if mutated {
+    // be running at all; the loop handles a Rendering one's own update, but
+    // a Rendering row being stopped leaves the recovery file now (#1916).
+    if cancelled > 0 {
         state.sync_idle_autosave();
         emit_jobs_snapshot(&app, &state.jobs);
     }

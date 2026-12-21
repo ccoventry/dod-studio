@@ -6,7 +6,9 @@
 // which owns the job list; the file's own format and writes are in
 // `render_autosave.rs`.
 
-use super::autosave::{autosave_path, sync_idle_autosave_to, write_autosave_to};
+use super::autosave::{
+    autosave_path, drop_cancelled_from_autosave_to, sync_idle_autosave_to, write_autosave_to,
+};
 use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state_to};
 use lock_recover::lock_or_recover;
 use native::hlcr::config::RenderConfig;
@@ -479,10 +481,12 @@ impl RenderManager {
         Ok(previous)
     }
 
-    /// After rows were cancelled or removed with no batch running: the file
+    /// After rows were cancelled or removed: with no batch running, the file
     /// keeps only what is still to render, and goes when nothing is, so a
     /// batch the user trimmed or cancelled is not offered back at the next
-    /// start. While a batch runs the scheduler's own end does this.
+    /// start. While a batch runs, the cancelled rows' entries leave the file
+    /// in this jobs lock, so a close or crash before the batch ends does not
+    /// offer them back (#1916), and the scheduler's own end removes the file.
     pub(super) fn sync_idle_autosave(&self) {
         self.sync_idle_autosave_to(&autosave_path());
     }
@@ -490,6 +494,7 @@ impl RenderManager {
     pub(super) fn sync_idle_autosave_to(&self, path: &Path) {
         let jobs = lock_or_recover(&self.jobs);
         if self.is_rendering.load(Ordering::SeqCst) {
+            drop_cancelled_from_autosave_to(path, &self.render_session, &jobs);
             return;
         }
         let config = lock_or_recover(&self.last_config).clone();
