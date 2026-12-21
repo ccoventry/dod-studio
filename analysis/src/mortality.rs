@@ -40,51 +40,17 @@ pub trait MortalityState {
             .map(|change| change.mortality())
     }
 
-    /// How long each life lasted, in order.
+    /// How long each life lasted, in order. A death stamped before its spawn
+    /// is left out: [`MortalityState::invalid_lifespans`] counts those, for a
+    /// caller to report where its user can see it (#1998).
     fn lifespans(&self) -> Vec<Duration> {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static LOGGED_ONCE: AtomicBool = AtomicBool::new(false);
+        tally_lives(self.mortality_changes()).lifespans
+    }
 
-        #[derive(Default)]
-        struct State<'a> {
-            lifespans: Vec<Duration>,
-            spawn_time: Option<&'a GameTime>,
-        }
-
-        self.mortality_changes()
-            .fold(State::default(), |mut state, change| {
-                match change.mortality() {
-                    Mortality::Alive => {
-                        if state.spawn_time.is_none() {
-                            state.spawn_time = Some(change.time());
-                        }
-                    }
-
-                    Mortality::Dead => {
-                        if let Some(spawn_time) = state.spawn_time {
-                            // Use checked_sub to avoid panic when timestamps are out of order
-                            match change.time().viewdemo_offset.checked_sub(spawn_time.viewdemo_offset) {
-                                Some(lifespan) => {
-                                    state.lifespans.push(lifespan);
-                                }
-                                None => {
-                                    // Log when timestamps are invalid (death before spawn) - only once
-                                    if !LOGGED_ONCE.swap(true, Ordering::Relaxed) {
-                                        eprintln!("Warning: Invalid lifespan - death time ({:?}) < spawn time ({:?})",
-                                                 change.time().viewdemo_offset,
-                                                 spawn_time.viewdemo_offset);
-                                        eprintln!("(Further warnings suppressed)");
-                                    }
-                                }
-                            }
-                            state.spawn_time = None;
-                        };
-                    }
-                };
-
-                state
-            })
-            .lifespans
+    /// How many lives ended with a death stamped before their spawn, and so
+    /// are left out of [`MortalityState::lifespans`].
+    fn invalid_lifespans(&self) -> usize {
+        tally_lives(self.mortality_changes()).invalid
     }
 
     /// The shortest life, or zero when there was none.
@@ -115,6 +81,45 @@ pub trait MortalityState {
 
         living_time / num_spawns as u32
     }
+}
+
+/// Each life's length, and how many lives could not be measured.
+#[derive(Default)]
+struct Lives {
+    lifespans: Vec<Duration>,
+    invalid: usize,
+}
+
+/// Pairs each death with the spawn before it. A second spawn before a death
+/// keeps the first; a death with no spawn before it starts no life. The
+/// library prints nothing: it runs inside Studio and the wasm web analyzer,
+/// where stderr reaches no window or log (#1998).
+fn tally_lives<'a>(changes: impl Iterator<Item = &'a MortalityChange>) -> Lives {
+    let mut lives = Lives::default();
+    let mut spawn_time: Option<&GameTime> = None;
+    for change in changes {
+        match change.mortality() {
+            Mortality::Alive => {
+                if spawn_time.is_none() {
+                    spawn_time = Some(change.time());
+                }
+            }
+            Mortality::Dead => {
+                if let Some(spawn) = spawn_time.take() {
+                    // Out-of-order timestamps would panic a plain subtraction.
+                    match change
+                        .time()
+                        .viewdemo_offset
+                        .checked_sub(spawn.viewdemo_offset)
+                    {
+                        Some(lifespan) => lives.lifespans.push(lifespan),
+                        None => lives.invalid += 1,
+                    }
+                }
+            }
+        }
+    }
+    lives
 }
 
 /// Timed event when an object's [Mortality] has changed.
@@ -209,5 +214,33 @@ mod tests {
         assert_eq!(state.players[0].mortality(), None);
         p_status(&mut state, 1, 0);
         assert!(state.players[0].is_alive());
+    }
+
+    fn change_at(player: &mut Player, seconds: u64, mortality: Mortality) {
+        let time = GameTime {
+            viewdemo_offset: Duration::from_secs(seconds),
+            ..GameTime::default()
+        };
+        player.mortality_changed(MortalityChange::new(time, mortality));
+    }
+
+    #[test]
+    fn a_death_stamped_before_its_spawn_is_counted_and_left_out_of_the_lifespans() {
+        let mut player = Player::new_mock(0, "a");
+        change_at(&mut player, 10, Mortality::Alive);
+        change_at(&mut player, 5, Mortality::Dead);
+        change_at(&mut player, 20, Mortality::Alive);
+        change_at(&mut player, 30, Mortality::Dead);
+        assert_eq!(player.lifespans(), vec![Duration::from_secs(10)]);
+        assert_eq!(player.invalid_lifespans(), 1);
+    }
+
+    #[test]
+    fn lives_in_order_count_no_invalid_lifespans() {
+        let mut player = Player::new_mock(0, "a");
+        change_at(&mut player, 10, Mortality::Alive);
+        change_at(&mut player, 15, Mortality::Dead);
+        assert_eq!(player.lifespans(), vec![Duration::from_secs(5)]);
+        assert_eq!(player.invalid_lifespans(), 0);
     }
 }
