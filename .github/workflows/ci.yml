@@ -100,7 +100,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 1
     strategy:
       # Let every part finish, so one red run shows every failing part.
       fail-fast: false
@@ -269,7 +269,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.frontend == 'true') }}
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 1
     strategy:
       fail-fast: false
       matrix:
