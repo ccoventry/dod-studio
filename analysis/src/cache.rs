@@ -1328,9 +1328,18 @@ mod tests {
         let dir = scratch("estimate_thread_ids");
         let demos = plain_demos(&dir, 40);
         let seen = std::sync::Mutex::new(std::collections::HashSet::new());
+        let all_started = std::sync::Condvar::new();
         let keep_going = || {
-            seen.lock().unwrap().insert(std::thread::current().id());
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            let mut ids = seen.lock().unwrap();
+            ids.insert(std::thread::current().id());
+            all_started.notify_all();
+            // Each worker holds its demo until four workers have one, so a
+            // busy machine can't let one worker read every demo before the
+            // others are scheduled (#1951). A worker that never starts runs
+            // out the timeout and fails the assert below.
+            let (_ids, _timeout) = all_started
+                .wait_timeout_while(ids, std::time::Duration::from_secs(10), |ids| ids.len() < 4)
+                .unwrap();
             true
         };
         RescanEstimate::new_while_on(&dir.join("cache"), &demos, keep_going, 4).unwrap();
