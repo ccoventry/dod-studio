@@ -27,15 +27,19 @@ your prompt: don't re-open them.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
 of theirs means wait, and never stop a process you didn't start.
 A crash, hang or error you meet in a test (the game, Studio, OBS, the hook or the test kit, or an error in a
-console or log the step did not ask about) is a finding, never a quiet reason to switch map, demo or method or
-to pass the step around it. First keep the evidence (the hook log's CRASH or HANG block, the dump's name, the
-console lines) and look it up by its address and two or three key words in memory known-game-crashes.md and
-the open issues (e.g. any dod_lennon2 HLTV demo crashes PRE, #207). Name the matching issue; with none, file one
-with the evidence, or, where your prompt allows no issues, put it in your results file for the main session to
-file. Only then pick another demo, map or method. Your results and your final report say what failed, where
-(map, demo, address), the issue number and what you switched to. Never call it "unrelated" or "not this PR"
-without that issue or a run on dev that shows it, and never tell another agent to avoid a map, demo or step
-without the issue number beside it (docs/pr_rules.md, "A crash, hang or error met during a test step").
+console or log the step did not ask about) is a finding, never a quiet reason to switch map, demo, path or
+method or to pass the step around it. First keep the evidence (the hook log's CRASH or HANG block, the dump's
+name, the console lines) and look it up by its address and two or three key words in the open and closed
+issues and in memory known-game-crashes.md. Name the issue that covers it: comment on an open one with the new
+sighting; a closed one that records the game's own limit (e.g. any dod_lennon2 HLTV demo crashes PRE, #207) is
+named and nothing is filed. With neither, open an issue with the evidence for a crash or hang of the game,
+Studio, OBS or the hook (neither the comment nor the issue counts as an issue edit under THIS PASS); any other
+error follows docs/pr_rules.md for unrelated findings. Only then pick another demo, map, path or method. Your
+results and your final report say what failed, where (map, demo, address), the issue number and what you
+switched to, and a step that passed only by working around a problem says so. Never call it "unrelated" or
+"not this PR" without that issue's number, and only once that issue predates your item or the same step on dev
+showed it too. Never tell another agent to avoid a map, demo or step without the issue number beside it
+(docs/pr_rules.md, "A crash, hang or error met during a test step").
 EVERY path absolute under your worktree: the shell's cwd resets to the main checkout. Any process a test
 spawns gets CREATE_NO_WINDOW and stdout to a file, so no console windows pop up. COPY node_modules.
 
