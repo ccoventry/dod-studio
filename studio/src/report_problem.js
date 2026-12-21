@@ -8,12 +8,11 @@
 // the text is copied to send to whoever asked. Nothing is sent by the app,
 // and it holds no keys or tokens.
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { STRINGS } from './strings.js';
 import { mbOrKbText } from './byte_size.js';
 import { fileNameOf } from './path_display.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { reportFiles, reportCheckFiles, reportVersions, saveProblemReport, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import {
@@ -388,11 +387,11 @@ export function startProblemReport() {
   const report = createProblemReport({
     listFiles: reportFiles,
     readVersions: reportVersions,
-    pickSavePath: (defaultPath) => whileDialogOpens(() => save({
+    pickSavePath: (defaultPath) => pickSaveFile({
       title: STRINGS.REPORT.SAVE_DIALOG_TITLE,
       defaultPath,
       filters: [{ name: STRINGS.REPORT.ZIP_FILTER, extensions: ['zip'] }],
-    })).catch((err) => {
+    }).catch((err) => {
       console.error('Save dialog failed:', err);
       return null;
     }),
