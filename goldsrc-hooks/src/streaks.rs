@@ -751,6 +751,7 @@ mod tests {
         let table: serde_json::Value =
             serde_json::from_str(include_str!("../../test-fixtures/streak_visuals.json")).unwrap();
         let mut checked = Vec::new();
+        let mut skipped = Vec::new();
         for case in table.as_array().unwrap() {
             let name = case["case"].as_str().unwrap();
             let all: Vec<(i32, f32, String)> =
@@ -763,6 +764,7 @@ mod tests {
                 .map(|(_, time, weapon)| (*time, weapon.clone()))
                 .collect();
             if chosen.windows(2).any(|w| w[1].0 < w[0].0) {
+                skipped.push(name);
                 continue;
             }
             let streak = Streak::new("milo", &chosen).unwrap();
@@ -782,6 +784,12 @@ mod tests {
         assert!(
             checked.iter().any(|name| name.contains("no weapon name")),
             "{checked:?}"
+        );
+        // Only the one known out-of-order case is skipped, so a second one
+        // can't quietly drop out of this check.
+        assert_eq!(
+            skipped,
+            ["a kill timed before the one before it counts as no gap"]
         );
         // The weapons column names a kill with no weapon the same way.
         let streak = Streak::new("milo", &kills(&[(1.0, ""), (2.0, "K98"), (3.0, " ")])).unwrap();
