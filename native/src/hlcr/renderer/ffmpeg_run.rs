@@ -58,10 +58,14 @@ pub(super) fn finish_render(job: &RenderJob, output: &Reserved<'_>) {
 pub(super) fn name_output(job: &RenderJob, output: &Reserved<'_>) -> Result<String, String> {
     let partial = output.partial.as_path();
     if let Ok(meta) = std::fs::metadata(partial) {
+        // The rate `run_render_job` read the frames at, so the key matches
+        // the one later jobs' reservations look up (#1918).
+        let (fps_used, _) = crate::hlcr::take_meta::render_fps(&job.take_folder, job.config.fps);
         record_output_size(
             &job.clip,
             job.config.target_codec,
             &job.config.custom_codec_args,
+            fps_used,
             meta.len(),
         );
     }

@@ -77,14 +77,21 @@ fn uncompressed_rgb_extra_bytes(clip: &ClipData) -> u64 {
 /// Best-effort required-bytes estimate for one job, whatever its status —
 /// exact for a SourceCopy job (the source file already exists on disk, so
 /// this just measures it). For every other codec: what finished renders of
-/// the same codec and frame size actually wrote per frame, plus a margin,
-/// once there is one to learn from (#120); until then the same conservative
+/// the same codec, frame size and frame rate (#1918) actually wrote per
+/// frame, plus a margin, once there is one to learn from (#120); until then
+/// the same conservative
 /// raw-frame estimate as `estimate_reservation_bytes` above, which also caps
 /// the learned figure. Shared by `run_render_job`'s own JIT drive routing
 /// (only ever called there for a job about to start) and the Render footer's
 /// whole-queue "Required (Estimated)" figure (called for every
-/// Queued/Rendering job, not just the one about to run).
-pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args: &str) -> u64 {
+/// Queued/Rendering job, not just the one about to run). `fps` is the rate
+/// the job reads its frames at (`take_meta::render_fps`).
+pub fn job_reservation_estimate(
+    clip: &ClipData,
+    codec: RenderCodec,
+    custom_args: &str,
+    fps: u32,
+) -> u64 {
     if codec == RenderCodec::SourceCopy {
         let take_folder = PathBuf::from(&clip.take_folder);
         let video_name = clip.video_file.as_deref().unwrap_or_default();
@@ -96,7 +103,7 @@ pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args
     if codec == RenderCodec::UncompressedRgb {
         raw += uncompressed_rgb_extra_bytes(clip);
     }
-    rate_key(clip, codec, custom_args)
+    rate_key(clip, codec, custom_args, fps)
         .and_then(|key| {
             let rates = learned_rates().lock().ok()?;
             rates
@@ -115,12 +122,13 @@ pub fn job_reservation_estimate(clip: &ClipData, codec: RenderCodec, custom_args
 //
 // No per-codec table of guessed
 // ratios. Each codec's real bytes per frame are measured from renders that
-// finished, per frame size (a 4K ProRes frame is not a 720p one), and later
-// jobs reserve that plus a margin. The first clip of a kind keeps the
-// uncompressed estimate, except a ProRes profile, which borrows another
-// profile's measured rate through their size ratio (the one place a ratio is
-// written down). Kept for the whole app session: a codec's rate at a
-// frame size doesn't change between batches.
+// finished, per frame size (a 4K ProRes frame is not a 720p one) and frame
+// rate (#1918), and later jobs reserve that plus a margin. The first clip of
+// a kind keeps the uncompressed estimate, except a ProRes profile, which
+// borrows another profile's measured rate through their size ratio (the one
+// place a ratio is written down). Kept in memory for the whole app session,
+// never saved: a codec's rate at a frame size and frame rate doesn't change
+// between batches.
 
 /// Head-room over the largest rate seen, since footage varies from clip to
 /// clip (smoke and fast motion compress worse).
@@ -144,16 +152,20 @@ fn learned_rate_margin(codec: RenderCodec) -> f64 {
 }
 
 /// What a rate is learned per: codec (with its custom args, which can be
-/// anything), the HUD stream (always ProRes 4444 with alpha), frame size.
+/// anything), the HUD stream (always ProRes 4444 with alpha), frame size,
+/// and the rate the frames are read at: an inter-frame codec writes far more
+/// per frame at 60 fps than at 300, where neighbouring frames differ less
+/// (#1918).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct RateKey {
     codec: String,
     hud: bool,
     width: u32,
     height: u32,
+    fps: u32,
 }
 
-fn rate_key(clip: &ClipData, codec: RenderCodec, custom_args: &str) -> Option<RateKey> {
+fn rate_key(clip: &ClipData, codec: RenderCodec, custom_args: &str, fps: u32) -> Option<RateKey> {
     if clip.width == 0 || clip.height == 0 || clip.frame_count == 0 {
         return None;
     }
@@ -169,12 +181,13 @@ fn rate_key(clip: &ClipData, codec: RenderCodec, custom_args: &str) -> Option<Ra
         hud,
         width: clip.width,
         height: clip.height,
+        fps,
     })
 }
 
 /// The ProRes profiles differ mostly in their target rate, so before the
 /// first render of one profile finishes, another profile's rate at the same
-/// frame size, scaled by the two profiles' size ratio
+/// frame size and frame rate, scaled by the two profiles' size ratio
 /// (`RenderCodec::prores_profile`), is a far better guess than the raw
 /// estimate. The largest such figure wins, like `record_output_size`.
 fn prores_rate_from_another_profile(
@@ -212,9 +225,16 @@ fn learned_rates() -> &'static Mutex<HashMap<RateKey, f64>> {
 
 /// Records what a finished render of `clip` actually wrote, for later jobs'
 /// reservations. Keeps the largest rate per key, so one small clip can't
-/// talk the estimate down for a bigger one.
-fn record_output_size(clip: &ClipData, codec: RenderCodec, custom_args: &str, bytes: u64) {
-    let Some(key) = rate_key(clip, codec, custom_args) else {
+/// talk the estimate down for a bigger one. `fps` is the rate the render
+/// read the frames at.
+fn record_output_size(
+    clip: &ClipData,
+    codec: RenderCodec,
+    custom_args: &str,
+    fps: u32,
+    bytes: u64,
+) {
+    let Some(key) = rate_key(clip, codec, custom_args, fps) else {
         return;
     };
     let rate = bytes as f64 / clip.frame_count as f64;
@@ -474,6 +494,7 @@ async fn reserve_room(
         &job.clip,
         job.config.target_codec,
         &job.config.custom_codec_args,
+        fps_used,
     );
     let mut asks = prepared
         .as_ref()
@@ -554,11 +575,11 @@ pub fn job_peak_reservation_estimate(
     custom_args: &str,
     setting_fps: u32,
 ) -> u64 {
-    let one_piece = job_reservation_estimate(clip, codec, custom_args);
+    let (fps_used, _) = super::take_meta::render_fps(Path::new(&clip.take_folder), setting_fps);
+    let one_piece = job_reservation_estimate(clip, codec, custom_args, fps_used);
     if codec == RenderCodec::SourceCopy {
         return one_piece;
     }
-    let (fps_used, _) = super::take_meta::render_fps(Path::new(&clip.take_folder), setting_fps);
     segment_plan::plan(&segmented::take_facts(clip, codec, fps_used)).map_or(one_piece, |plan| {
         segment_plan::peak_bytes(one_piece, &plan, 0)
     })

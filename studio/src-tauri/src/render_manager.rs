@@ -1605,7 +1605,13 @@ fn first_wave_pieces(
     let one_piece = largest(
         queued
             .iter()
-            .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args))
+            .map(|t| {
+                // The rate the render will read the frames at, which its
+                // learned rate is kept per (#1918).
+                let (fps, _) =
+                    native::hlcr::take_meta::render_fps(Path::new(&t.clip.take_folder), t.fps);
+                job_reservation_estimate(&t.clip, t.codec, &t.custom_args, fps)
+            })
             .collect(),
     );
     if room == PieceRoom::ClipAlone {
@@ -2051,7 +2057,12 @@ pub fn get_render_required_estimate_gb(state: tauri::State<'_, RenderManager>) -
     let total: u64 = lock_or_recover(&state.jobs)
         .iter()
         .filter(|j| j.status == "Queued" || j.status == "Rendering")
-        .map(|j| job_reservation_estimate(&j.clip, j.codec, &j.custom_codec_args))
+        // The row's rate as read when it was made, the rate its render reads
+        // the frames at (#1918), so no take file is read under the lock.
+        .map(|j| {
+            let fps = j.take_fps.unwrap_or(j.fps);
+            job_reservation_estimate(&j.clip, j.codec, &j.custom_codec_args, fps)
+        })
         .sum();
     total as f64 / 1_073_741_824.0
 }
