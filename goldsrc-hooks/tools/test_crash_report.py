@@ -175,6 +175,41 @@ class MainReportTests(unittest.TestCase):
         found = log_crashes([HYPHEN_MODULE], "2026-11-06", 8)
         self.assertEqual([c[3] for c in found], ["my-mod.dll+0x10"])
 
+    def test_a_crash_inside_a_windows_dll_groups_by_its_first_frame_in_our_modules(self):
+        # The same crash before and after a Windows update moved ucrtbase.dll's offsets (#1997).
+        crashes = []
+        for offset in ("0x61cc6", "0x62a10"):
+            crashes += log_crashes([
+                H + f" access violation (0xc0000005) at ucrtbase.dll+{offset} (0x76591cc6) -- reading 0x12345678",
+                H + "   [esp+0x004] ntdll.dll+0x921a6",
+                H + "   [esp+0x010] hw.dll+0x1234",
+            ], "2026-12-07", 8)
+        text = self.run_main(crashes, {})
+        self.assertIn("hw.dll+0x1234  x2", text)
+        self.assertNotIn("ucrtbase.dll+0x61cc6  x", text)
+
+    def test_a_crash_grouped_by_our_frame_still_says_which_windows_dll_it_stopped_in(self):
+        crashes = log_crashes([
+            H + " access violation (0xc0000005) at ucrtbase.dll+0x61cc6 (0x76591cc6) -- reading 0x12345678",
+            H + "   [esp+0x010] hw.dll+0x1234",
+        ], "2026-12-07", 8)
+        self.assertIn("stopped inside ucrtbase.dll+0x61cc6", self.run_main(crashes, {}))
+
+    def test_a_word_in_the_dprintf_buffer_is_not_taken_for_a_caller_and_the_1851_note_stays(self):
+        block = UCRT_BLOCK[:4] + [H + "   [esp+0x030] client.dll+0x5000"] + UCRT_BLOCK[4:]
+        text = self.run_main(log_crashes(block, "2026-12-07", 8), {})
+        self.assertIn("client.dll+0x5000  x1", text)
+        self.assertIn("#1851", text)
+
+    def test_a_crash_in_our_own_module_groups_where_it_stopped(self):
+        crashes = log_crashes([
+            H + " access violation (0xc0000005) at client.dll+0x2c59b (0x1902c59b) -- reading 0x0",
+            H + "   [esp+0x010] hw.dll+0x1234",
+        ], "2026-12-07", 8)
+        text = self.run_main(crashes, {})
+        self.assertIn("client.dll+0x2c59b  x1", text)
+        self.assertNotIn("stopped inside", text)
+
     def test_an_engine_error_is_reported_with_its_known_note(self):
         text = self.run_main([], {"Cannot continue without model x": ["demo1"]})
         self.assertIn("a demo needs a file that is missing", text)

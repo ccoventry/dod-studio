@@ -7,6 +7,9 @@ modules, with whether the game came back and the dump's path), and the movie
 install's qconsole.log for the engine's own fatal errors. Groups crashes by
 where they happened (`module+offset`, which is the same every run), newest
 first, with what was happening just before, and marks the ones already known.
+A crash inside one of Windows' own modules is grouped by its first frame in
+ours instead, since a Windows module's offsets move with every update; where
+it stopped is still printed with it.
 
 usage: python crash_report.py [--game DIR] [--context N] [--all]
   --game     the Half-Life folder DoD Studio launches, for qconsole.log (else
@@ -176,7 +179,9 @@ SLOW_LOAD_WHERE = "slow load (no stack: still loading textures)"
 KNOWN[SLOW_LOAD_WHERE] = ("#1557: a long map load (usually the first map with HD textures) that was still "
                           "loading when the game was closed or killed; not a hang")
 # A thread stuck in a wait or a sleep stops inside Windows; the frame that
-# says whose wait it is is the first one outside Windows' own modules.
+# says whose wait it is is the first one outside Windows' own modules. A crash
+# inside one is grouped the same way, since those modules' offsets move with
+# every Windows update (#1997).
 SYSTEM_MODULES = {"ntdll.dll", "kernelbase.dll", "kernel32.dll", "win32u.dll", "user32.dll",
                   "gdi32.dll", "gdi32full.dll", "ucrtbase.dll", "msvcrt.dll", "combase.dll"}
 
@@ -186,9 +191,11 @@ MAX_NAMED = 6
 
 
 def first_own_frame(where, frames):
-    """The first frame (where it stopped, then its callers) not in a Windows module."""
+    """The first frame (where it stopped, then its callers) not in a Windows module.
+    The stack is a scan, not an unwind, so a word inside hw.dll's DPrintf text
+    buffer is skipped: it is data the scan read, not a return address (#1851, #1997)."""
     for frame in ([where] if where else []) + frames:
-        if frame.split("+")[0].lower() not in SYSTEM_MODULES:
+        if frame.split("+")[0].lower() not in SYSTEM_MODULES and not dprintf_buffer_build([frame]):
             return frame
     return where or "(stack not read)"
 
@@ -353,7 +360,7 @@ def main():
     crashes = hook_crashes(args.context)
     by_where = collections.defaultdict(list)
     for c in crashes:
-        by_where[c[3]].append(c)
+        by_where[first_own_frame(c[3], c[6])].append(c)
     groups = sorted(by_where.items(), key=lambda kv: max((c[0], c[1]) for c in kv[1]), reverse=True)
 
     print(f"== Crashes and freezes recorded by the hook DLL ({LOGS}) ==")
@@ -363,11 +370,14 @@ def main():
         occ.sort(key=lambda c: (c[0], c[1]), reverse=True)
         first = occ[0]
         print(f"\n{where}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
-        print(f"  {known(where, first[5], first[6])}")
+        # Where it stopped, not the group: a note can name a Windows module's crash (#1851).
+        print(f"  {known(first[3], first[5], first[6])}")
         modules = list(dict.fromkeys(f.split("+")[0] for f in first[6]))
         print(f"  call stack runs through: {' <- '.join(modules) or '(none recorded)'}")
-        for date, time, demo, _, _, _, frames, before, level, session in (occ if args.all else occ[:1]):
+        for date, time, demo, stopped, _, _, frames, before, level, session in (occ if args.all else occ[:1]):
             when = f"{date} {time}" + (f", {float(demo):.0f} s of playback into the session" if demo else "")
+            if stopped != where:
+                when += f", stopped inside {stopped}"
             print(f"  -- {when}" + (f", last level loaded: {level}" if level else "") + (f" (session started {session})" if session else ""))
             for line in before:
                 m = HEADER.match(line)
