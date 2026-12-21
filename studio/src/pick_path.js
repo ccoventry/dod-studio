@@ -16,12 +16,11 @@
 //
 // One dialog at a time, app-wide: a pick or a Save dialog (`pickSaveFile`,
 // #1986) asked for while another is being prepared or is open returns null
-// without opening, as on Cancel. Getting a
-// dialog up can take seconds, and every Ctrl+O or Browse click in that wait
-// used to queue its own dialog, all appearing at once. dialog_wait.js shows
-// the wait from the click until the dialog returns; a `fallback` the caller
-// still has to ask the backend for is passed as a function, so that wait
-// covers it too.
+// without opening, as on Cancel. Getting a dialog up can take seconds, and
+// every Ctrl+O or Browse click in that wait used to queue its own dialog, all
+// appearing at once. dialog_wait.js shows the wait from the click until the
+// dialog returns; a `fallback` the caller still has to ask the backend for is
+// passed as a function, so that wait covers it too.
 
 import { open as dialogOpen, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { pickPathStates, pickUserFolders } from './ipc_bridge.js';

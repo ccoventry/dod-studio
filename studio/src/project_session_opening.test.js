@@ -7,7 +7,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const lookingFor = vi.hoisted(() => () => {});
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
 vi.mock('./ipc_bridge.js', () => ({
   filesExist: vi.fn(async (paths) => paths.map(() => true)),
   readProjectFile: vi.fn(async () => JSON.stringify({ version: '0.12.0', demos: [] })),

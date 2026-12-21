@@ -10,7 +10,6 @@ const disk = vi.hoisted(() => new Map());
 const saveDialog = vi.hoisted(() => vi.fn());
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: saveDialog }));
 vi.mock('./ipc_bridge.js', () => ({
   filesExist: vi.fn(async (paths) => paths.map((p) => disk.has(p))),
   readProjectFile: vi.fn(async (path) => disk.get(path)),
