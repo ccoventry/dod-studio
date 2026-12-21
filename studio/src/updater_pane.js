@@ -214,10 +214,12 @@ async function beginDownloadAndInstall() {
  *
  *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch.
  *
- *  `confirmUnsaved` (close_guard.js's confirmUnsavedBeforeQuit) asks about an
- *  unsaved project before Install and Restart, which end Studio without the
- *  window's close request: false means the user cancelled (#2206). */
-export async function initUpdater(settings, persistSettings, batchGuard, confirmUnsaved) {
+ *  `prepareToQuit` (close_guard.js's, with main.js's save) runs what the
+ *  window close runs before Install and Restart, which end Studio without the
+ *  window's close request: the renders, protocol-47 and unsaved-project
+ *  prompts, then the review library and settings saved. False means the user
+ *  cancelled (#2206). */
+export async function initUpdater({ settings, persistSettings, batchGuard, prepareToQuit }) {
   const modal = document.querySelector('#update-modal');
   displayCurrentVersion();
   batchGuard?.onChange(showBatchHold);
@@ -243,21 +245,19 @@ export async function initUpdater(settings, persistSettings, batchGuard, confirm
     ?.addEventListener('click', async () => {
       if (batchGuard?.refuseDuringBatch()) return;
       // On Windows the installer closes Studio as soon as the download ends,
-      // so the unsaved project is settled before it starts (#2206).
-      if (confirmUnsaved && !(await confirmUnsaved())) return;
+      // so what the close settles is settled before it starts (#2206).
+      if (!(await prepareToQuit())) return;
       beginDownloadAndInstall();
     });
 
   document.querySelector('#restart-to-apply-btn')?.addEventListener('click', async () => {
     // app.restart() is a hard process restart — it never goes through the
-    // window's onCloseRequested handler (main.js), which is the only other
-    // place settings get saved. Without this, anything changed since the
-    // last real save (not just in this modal) is silently lost the moment
-    // the app relaunches.
+    // window's onCloseRequested handler (close_guard.js), so it runs the
+    // close's own steps here: without them, settings, the review library and
+    // the open project changed since their last save are lost the moment the
+    // app relaunches (#2206).
     if (batchGuard?.refuseDuringBatch()) return;
-    // The same goes for the open project: asked as closing asks (#2206).
-    if (confirmUnsaved && !(await confirmUnsaved())) return;
-    await persistSettings?.();
+    if (!(await prepareToQuit())) return;
     restartApp();
   });
 

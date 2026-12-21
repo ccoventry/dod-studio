@@ -14,23 +14,33 @@ import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
 
 /**
- * Asks the unsaved-changes prompt, with its Close wording, when the open
- * project has changes since its last save. Resolves true when Studio may go
- * on and end: nothing unsaved, Save (the modal's Save button has already
- * written the file) or Don't Save; false on Cancel. The window close and the
- * updater's Download & Install and Restart to apply all ask through it, since
- * the installer and the restart end Studio without a close request (#2206).
+ * Everything between a request to end Studio and its end, shared by the window
+ * close and the updater's Restart to Apply and Download & Install, which end
+ * Studio without a close request (#2206): running renders or a combine, then a
+ * protocol-47 convert, asked about as closing asks; then the unsaved-changes
+ * prompt with its Close wording (Save has already written the file inside the
+ * modal; Don't Save goes on as-is); then `persistAppSettings`, which saves the
+ * review library and a settings edit still in a focused field. Resolves false
+ * when the user cancels any of them. A running batch is each caller's own
+ * question: the close asks it, the updater's batch guard refuses.
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
- *   from project_session.js.
+ *   from project_session.js, persistAppSettings() the save described above.
  */
-export async function confirmUnsavedBeforeQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }) {
-  if (!needsSavePrompt()) return true;
-  return !!(await requestUnsavedChangesConfirmation({ closing: true }));
+export async function prepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }) {
+  // Renders and a combine can't go on without Studio: ending it stops them
+  // (#1439, #1496).
+  if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return false;
+  // A protocol-47 Convert or Undo renames the user's demos: it stops after
+  // the demo it is on (#1553).
+  if (!(await confirmCloseDuringP47())) return false;
+  // Project state changed since the last save: offer save, discard or cancel.
+  if (needsSavePrompt() && !(await requestUnsavedChangesConfirmation({ closing: true }))) return false;
+  await persistAppSettings();
+  return true;
 }
 
 /**
- * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
- *   from project_session.js, persistAppSettings() saves the settings file.
+ * @param {object} app  as prepareToQuit takes it.
  */
 export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }) {
   // Settings are flushed before the window closes: list_editor.js (Init/Custom
@@ -43,15 +53,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
     if (!(await confirmCloseDuringBatch({ isRunning: isCaptureRunning, batchId: batchSerial }))) return;
-    // Renders and a combine can't go on without Studio: closing stops them
-    // (#1439, #1496).
-    if (!(await confirmCloseDuringRenders({ isCombining: isCombineRunning }))) return;
-    // A protocol-47 Convert or Undo renames the user's demos: it stops after
-    // the demo it is on (#1553).
-    if (!(await confirmCloseDuringP47())) return;
-    // Project state changed since the last save: offer save, discard or cancel.
-    if (!(await confirmUnsavedBeforeQuit({ needsSavePrompt, requestUnsavedChangesConfirmation }))) return;
-    await persistAppSettings();
+    if (!(await prepareToQuit({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }))) return;
     await appWindow.destroy();
   });
 
