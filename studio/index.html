@@ -22,10 +22,12 @@
           <!-- Custom in-app dropdowns, not a native OS menu bar — Windows
                renders native menus with system chrome and offers no API to
                recolor them (see #122), so this is styled like the rest of
-               the app instead. Wired up by app_menu.js. -->
+               the app instead. Wired up by app_menu.js. Each label is a span
+               so its first letter can be underlined while Alt is held: the
+               button is a flex box, which ::first-letter skips (#2060). -->
           <nav class="nav-menubar">
             <div class="menu-dropdown" data-menu="file">
-              <button class="menu-dropdown-btn" id="file-menu-btn" data-str="NAV.FILE_MENU">File</button>
+              <button class="menu-dropdown-btn" id="file-menu-btn"><span class="menu-label" data-str="NAV.FILE_MENU">File</span></button>
               <div class="menu-dropdown-panel" id="file-menu-panel">
                 <button class="menu-dropdown-item" id="new-session-btn" data-str-title="NAV.NEW_SESSION_TITLE">
                   <span data-str="NAV.NEW_SESSION_BUTTON">New Session</span><span class="menu-shortcut-hint">Ctrl+N</span>
@@ -46,9 +48,7 @@
               </div>
             </div>
             <div class="menu-dropdown" data-menu="help">
-              <button class="menu-dropdown-btn" id="help-menu-btn" data-str="NAV.HELP_MENU">
-                Help
-              </button>
+              <button class="menu-dropdown-btn" id="help-menu-btn"><span class="menu-label" data-str="NAV.HELP_MENU">Help</span></button>
               <div class="menu-dropdown-panel" id="help-menu-panel">
                 <button class="menu-dropdown-item" id="update-check-btn" data-str="FOOTER.CHECK_UPDATES_BUTTON" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates">Check for Updates</button>
                 <!-- #1013: whats_new.js. -->
