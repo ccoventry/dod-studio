@@ -99,12 +99,12 @@ export const CAPTURE_STRINGS = {
   // ── Closing Studio while a capture batch runs (batch_close_prompt.js, #545) ──
   BATCH_CLOSE_MODAL: {
     TITLE: 'Capture batch running',
-    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own, and Studio checks the takes and marks them Captured the next time it opens. Cancelling the batch keeps the clips already captured and cuts the one recording now short.',
+    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own, and Studio checks the takes and marks them Captured the next time it opens. Cancelling the batch keeps the clips already captured and cuts short the clip recording now.',
     CLOSE_BUTTON: 'Close, keep capturing',
     KEEP_OPEN_BUTTON: 'Keep Studio open',
     // An OBS batch can't run without Studio, which starts and stops OBS for
     // each clip (#1981): its close only cancels.
-    OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept; the one recording now is cut short.',
+    OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept, and the clip recording now is cut short.',
     CANCEL_RUNNING_AND_CLOSE_LOG: 'Closing DoD Studio: cancelling the running capture batch first',
     // The batch's start has not reached the game yet (#545): Studio waits for
     // it before asking, so the game does not sit at its main menu.
@@ -118,6 +118,10 @@ export const CAPTURE_STRINGS = {
     // (#1835): Studio stays open, and closing it again quits anyway.
     cancelFailed: (err) => `Could not cancel the capture batch (${err}), so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
     cancelTimedOut: (seconds) => `A capture batch is still running ${seconds} s after the cancel, so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
+    // The same for an OBS batch: only Studio stops OBS's recording, so it
+    // may go on after Studio quits (#1981).
+    cancelFailedObs: (err) => `Could not cancel the capture batch (${err}), so DoD Studio stays open. Close it again to quit anyway; OBS may still be recording: stop it in OBS if it is.`,
+    cancelTimedOutObs: (seconds) => `A capture batch is still running ${seconds} s after the cancel, so DoD Studio stays open. Close it again to quit anyway; OBS may still be recording: stop it in OBS if it is.`,
     cancelFailedLog: (err) => `Closing DoD Studio: cancelling the batch failed (${err}); Studio stays open and the next close quits`,
     cancelTimedOutLog: (seconds) => `Closing DoD Studio: a capture batch was still running ${seconds} s after the cancel; Studio stays open and the next close quits`,
     CLOSED_AFTER_FAILED_CANCEL_LOG: 'Closing DoD Studio with the batch still running: closed again after its cancel did not stop it',

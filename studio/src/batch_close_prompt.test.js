@@ -43,10 +43,13 @@ function batch(states, { cancelStops = true } = {}) {
     return next === undefined ? new Promise(() => {}) : next;
   });
   const cancelBatch = vi.fn(async () => { if (cancelStops) running = false; });
+  // Its take check has marked its clips by the time it stops.
+  const whenSettled = vi.fn(async () => {});
   return {
     waitForStart,
     cancelBatch,
-    args: { isRunning: () => running, waitForStart, cancelBatch, batchId: () => 1 },
+    whenSettled,
+    args: { isRunning: () => running, waitForStart, cancelBatch, whenSettled, batchId: () => 1 },
     stop: () => { running = false; },
   };
 }
@@ -98,6 +101,7 @@ describe('closing Studio during a batch (#545)', () => {
   it('the question no longer sends the user to Cancel Batch first, and says what a cancel keeps (#1981)', () => {
     expect(s.MESSAGE).not.toContain('Cancel Batch first');
     expect(s.MESSAGE).toContain('clips already captured');
+    expect(s.MESSAGE).toContain('cuts short the clip recording now');
   });
 
   it('Close, keep capturing closes and leaves the batch running (#1981)', async () => {
@@ -116,6 +120,47 @@ describe('closing Studio during a batch (#545)', () => {
     expect(titles()).toEqual([s.TITLE, s.WAIT_TITLE]);
     expect(dialog.calls[1].message).toBe(s.CANCELLING);
     expect(logFrontendEvent).toHaveBeenCalledWith(s.CANCEL_RUNNING_AND_CLOSE_LOG);
+  });
+
+  it('Cancel batch and close waits for the take check to mark the clips before it closes (#1981 review)', async () => {
+    vi.useFakeTimers();
+    try {
+      dialog.answers = [pick(s.CANCEL_AND_CLOSE_BUTTON)];
+      const b = batch(['sent']);
+      // It stops at the cancel; its take check's result lands 300 ms later.
+      let checked = false;
+      b.args.whenSettled = vi.fn(() => new Promise((resolve) => {
+        setTimeout(() => { checked = true; resolve(); }, 300);
+      }));
+      let closed = null;
+      const pending = confirmCloseDuringBatch(b.args).then((ok) => { closed = ok; });
+      await vi.advanceTimersByTimeAsync(250);
+      expect(closed).toBe(null);
+      expect(checked).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+      await pending;
+      expect(checked).toBe(true);
+      expect(closed).toBe(true);
+      expect(b.args.whenSettled).toHaveBeenCalledWith(1, CANCEL_WAIT_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a cancel that leaves the batch running waits for no take check (#1981 review)', async () => {
+    vi.useFakeTimers();
+    try {
+      dialog.answers = [pick(s.CANCEL_AND_CLOSE_BUTTON)];
+      const b = batch(['sent'], { cancelStops: false });
+      let settled = false;
+      const pending = confirmCloseDuringBatch(b.args);
+      pending.then(() => { settled = true; });
+      for (let i = 0; i < 400 && !settled; i += 1) await vi.advanceTimersByTimeAsync(100);
+      expect(await pending).toBe(false);
+      expect(b.whenSettled).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a refused cancel of a running batch keeps Studio open, and the next close quits (#1981)', async () => {
@@ -140,6 +185,40 @@ describe('closing Studio during a batch (#545)', () => {
     expect(opts.confirmLabel).toBe(s.CANCEL_AND_CLOSE_BUTTON);
     expect(opts.destructive).toBe(true);
     expect(b.cancelBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('an OBS batch is asked at once, with no wait for its start (#1981 review)', async () => {
+    dialog.answers = [false];
+    const b = batch(['needs_studio']);
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(b.waitForStart.mock.calls).toEqual([[0]]);
+    expect(titles()).toEqual([s.TITLE]);
+  });
+
+  it('a refused OBS cancel says OBS may still be recording (#1981 review)', async () => {
+    dialog.answers = [true];
+    const b = batch(['needs_studio'], { cancelStops: false });
+    b.args.cancelBatch = vi.fn(async () => { throw new Error('pipe closed'); });
+    expect(await confirmCloseDuringBatch(b.args)).toBe(false);
+    expect(toast.showToast).toHaveBeenCalledWith(s.cancelFailedObs(new Error('pipe closed')), 'error', 0, { sticky: true });
+    expect(s.cancelFailedObs('x')).toContain('OBS may still be recording');
+  });
+
+  it('an OBS cancel that does not stop the batch in time says OBS may still be recording (#1981 review)', async () => {
+    vi.useFakeTimers();
+    try {
+      dialog.answers = [true];
+      const b = batch(['needs_studio'], { cancelStops: false });
+      let settled = false;
+      const pending = confirmCloseDuringBatch(b.args);
+      pending.then(() => { settled = true; });
+      for (let i = 0; i < 400 && !settled; i += 1) await vi.advanceTimersByTimeAsync(100);
+      expect(await pending).toBe(false);
+      expect(toast.showToast).toHaveBeenCalledWith(s.cancelTimedOutObs(CANCEL_WAIT_MS / 1000), 'error', 0, { sticky: true });
+      expect(s.cancelTimedOutObs(15)).toContain('OBS may still be recording');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('Keep Studio open on an OBS batch cancels nothing (#1981)', async () => {

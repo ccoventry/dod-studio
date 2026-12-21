@@ -8,11 +8,13 @@
 // reach the game: then the batch runs without Studio and the next start's
 // catch-up marks it. If it never gets there, the prompt says the batch has not
 // started and closing cancels it. An OBS batch never runs without Studio, which
-// starts and stops OBS for each clip (#1981), so its close cancels it too.
+// starts and stops OBS for each clip (#1981), so its close is asked at once and
+// cancels it too.
 
 use lock_recover::lock_or_recover;
 use native::game_handoff::{BatchStart, StartState};
 use native::patch::CaptureMode;
+use serde::Serialize;
 use std::time::{Duration, Instant};
 
 use crate::capture_manager::CaptureManager;
@@ -41,33 +43,66 @@ fn wait_for_start(
     }
 }
 
+/// What the close prompt (`batch_close_prompt.js`) is told of the running
+/// batch, by the snake_case names it compares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseState {
+    Preparing,
+    Pending,
+    Sent,
+    NotNeeded,
+    /// An OBS batch, which can't go on without Studio (#1981).
+    NeedsStudio,
+    Failed,
+    /// No batch runs.
+    NotRunning,
+}
+
+impl From<StartState> for CloseState {
+    fn from(start: StartState) -> Self {
+        match start {
+            StartState::Preparing => Self::Preparing,
+            StartState::Pending => Self::Pending,
+            StartState::Sent => Self::Sent,
+            StartState::NotNeeded => Self::NotNeeded,
+            StartState::Failed => Self::Failed,
+        }
+    }
+}
+
 /// What the close prompt is told of a batch whose start stands at `start`:
-/// its name, except that an OBS batch (`obs`) the game would otherwise run
-/// on its own is "needs_studio". Without Studio nothing starts or stops OBS,
-/// and the game ends the batch once Studio is gone (#1981).
-fn close_state(start: StartState, obs: bool) -> &'static str {
-    if obs && start.runs_without_studio() {
-        "needs_studio"
+/// where it stands, except that an OBS batch (`obs`) is `NeedsStudio` unless
+/// its start failed. Without Studio nothing starts or stops OBS, and the game
+/// ends the batch once Studio is gone, so whether its start reached the game
+/// changes nothing (#1981).
+fn close_state(start: StartState, obs: bool) -> CloseState {
+    if obs && start != StartState::Failed {
+        CloseState::NeedsStudio
     } else {
-        start.as_str()
+        start.into()
     }
 }
 
 /// The running batch's start, once it is no longer on its way or
-/// `timeout_ms` has passed: "preparing", "pending", "sent", "not_needed",
-/// "needs_studio" (an OBS batch's start that reached the game, #1981) or
-/// "failed", or "not_running" when no batch runs.
+/// `timeout_ms` has passed, or `NeedsStudio` for an OBS batch at once
+/// (#1981), or `NotRunning` when no batch runs.
 #[tauri::command]
 pub async fn wait_for_batch_start(
     state: tauri::State<'_, CaptureManager>,
     timeout_ms: u64,
-) -> Result<String, String> {
+) -> Result<CloseState, String> {
     if !state.is_running() {
-        return Ok("not_running".to_string());
+        return Ok(CloseState::NotRunning);
     }
     let obs = lock_or_recover(&state.last_config)
         .as_ref()
         .is_some_and(|config| config.capture_mode == CaptureMode::Obs);
+    // Waiting for an OBS batch's start buys nothing: it needs Studio either
+    // way (#1981 review).
+    if obs {
+        return Ok(close_state(state.batch_start.get(), true));
+    }
     let start = std::sync::Arc::clone(&state.batch_start);
     let is_running = std::sync::Arc::clone(&state.is_running);
     let cancel = std::sync::Arc::clone(&state.cancel_token);
@@ -81,7 +116,7 @@ pub async fn wait_for_batch_start(
                 timeout.as_secs(),
             ));
         }
-        Ok(close_state(state, obs).to_string())
+        Ok(close_state(state, false))
     }))
     .await
 }
@@ -112,21 +147,39 @@ mod tests {
     }
 
     /// #1981: an OBS batch can't go on without Studio, so the prompt never
-    /// offers to leave it capturing; before its start reaches the game it is
-    /// told where the start stands, as for any batch.
+    /// offers to leave it capturing, and its start is not waited for: before
+    /// the start reaches the game it needs Studio too (review). Only a start
+    /// that failed is told as it stands, as for any batch.
     #[test]
     fn an_obs_batch_that_runs_in_the_game_still_needs_studio() {
-        for state in [StartState::Sent, StartState::NotNeeded] {
-            assert_eq!(close_state(state, true), "needs_studio");
-            assert_eq!(close_state(state, false), state.as_str());
-        }
         for state in [
             StartState::Preparing,
             StartState::Pending,
+            StartState::Sent,
+            StartState::NotNeeded,
+        ] {
+            assert_eq!(close_state(state, true), CloseState::NeedsStudio);
+            assert_eq!(close_state(state, false), CloseState::from(state));
+        }
+        assert_eq!(close_state(StartState::Failed, true), CloseState::Failed);
+    }
+
+    /// #1981 review: the close states reach the prompt by the names it
+    /// compares, a start's own name included.
+    #[test]
+    fn the_close_states_reach_the_prompt_by_their_snake_case_names() {
+        let wire = |state: CloseState| serde_json::to_value(state).unwrap();
+        for state in [
+            StartState::Preparing,
+            StartState::Pending,
+            StartState::Sent,
+            StartState::NotNeeded,
             StartState::Failed,
         ] {
-            assert_eq!(close_state(state, true), state.as_str());
+            assert_eq!(wire(state.into()), state.as_str());
         }
+        assert_eq!(wire(CloseState::NeedsStudio), "needs_studio");
+        assert_eq!(wire(CloseState::NotRunning), "not_running");
     }
 
     #[test]

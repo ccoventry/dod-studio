@@ -15,12 +15,14 @@
 // open and says so; a second close of that same batch quits anyway (#1835).
 //
 // A batch running in the game can also be cancelled from the question, in one
-// click, through that same cancel (#1981). An OBS batch is never left running:
+// click, through that same cancel (#1981), and Studio closes once the take
+// check has marked the clips it captured. An OBS batch is never left running:
 // Studio starts and stops OBS for each clip, so without it nothing records and
 // the game ends the batch, and its close only offers the cancel.
 
 import { themedConfirm, dismissThemedConfirm, setThemedConfirmMessage } from './themed_confirm.js';
 import { waitForBatchStart, cancelCaptureBatch, logFrontendEvent } from './ipc_bridge.js';
+import { whenBatchSettled } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -91,6 +93,8 @@ async function untilStopped(isRunning, ms) {
  * `waitForStart(ms)` resolves to where the batch's start stands once it is
  * no longer on its way to the game, or `ms` has passed (ipc_bridge's
  * waitForBatchStart). `cancelBatch()` asks the running batch to stop.
+ * `whenSettled(id, ms)` resolves once batch `id`'s take check has marked its
+ * clips, or after `ms` (batch_serial's whenBatchSettled).
  *
  * A second close while the first still asks or waits (the title bar's X
  * clicked again) answers no at once and opens nothing: the dialog is one
@@ -117,6 +121,7 @@ export async function confirmCloseDuringBatch(args) {
   try {
     return await askBeforeClose({
       ...args,
+      batch,
       onCancelFailed: (toast) => armSecondClose(batch, args.isRunning, toast),
     });
   } finally {
@@ -157,7 +162,8 @@ function forgetFailedCancel() {
 }
 
 async function askBeforeClose({
-  isRunning, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch, onCancelFailed,
+  isRunning, waitForStart = waitForBatchStart, cancelBatch = cancelCaptureBatch,
+  whenSettled = whenBatchSettled, batch, onCancelFailed,
 }) {
   const s = STRINGS.BATCH_CLOSE_MODAL;
 
@@ -190,7 +196,7 @@ async function askBeforeClose({
     if (answer === CHOICE.CLOSE) return true;
     if (answer !== CHOICE.CANCEL_AND_CLOSE) return false;
     logFrontendEvent(s.CANCEL_RUNNING_AND_CLOSE_LOG);
-    return cancelThenClose({ isRunning, cancelBatch, onCancelFailed });
+    return cancelThenClose({ isRunning, cancelBatch, whenSettled, batch, onCancelFailed });
   }
 
   const obs = state === 'needs_studio';
@@ -198,20 +204,25 @@ async function askBeforeClose({
     title: obs ? s.TITLE : s.NOT_STARTED_TITLE,
     confirmLabel: s.CANCEL_AND_CLOSE_BUTTON,
     cancelLabel: s.KEEP_OPEN_BUTTON,
-    // Red: yes cancels the batch, so its captures never happen (#880).
+    // Red: yes cancels the batch: a batch not yet started captures nothing,
+    // and a running OBS batch stops after the clips it has (#880, #1981).
     destructive: true,
   });
   if (!close) return false;
   if (obs) logFrontendEvent(s.CANCEL_RUNNING_AND_CLOSE_LOG);
-  return cancelThenClose({ isRunning, cancelBatch, onCancelFailed });
+  return cancelThenClose({ isRunning, cancelBatch, whenSettled, batch, obs, onCancelFailed });
 }
 
 /**
- * Cancels the batch and resolves true once it has stopped. When the cancel
+ * Cancels the batch and resolves true once it has stopped and its take check
+ * has marked its clips (each wait up to `CANCEL_WAIT_MS`). When the cancel
  * is refused or the batch still runs after `CANCEL_WAIT_MS`, resolves false
- * with a sticky error toast, handed to `onCancelFailed` (#1835).
+ * with a sticky error toast, handed to `onCancelFailed` (#1835); for an OBS
+ * batch (`obs`) the toast says OBS may still be recording.
  */
-async function cancelThenClose({ isRunning, cancelBatch, onCancelFailed }) {
+async function cancelThenClose({
+  isRunning, cancelBatch, whenSettled, batch, obs = false, onCancelFailed,
+}) {
   const s = STRINGS.BATCH_CLOSE_MODAL;
   // Cancelled, the batch closes the game and records itself as cancelled,
   // so the next start has nothing to catch up on. The takes already recorded
@@ -225,6 +236,10 @@ async function cancelThenClose({ isRunning, cancelBatch, onCancelFailed }) {
       return;
     }
     await untilStopped(isRunning, CANCEL_WAIT_MS);
+    // The take check's result comes in its own event after the one that
+    // says the batch stopped; closed before it, the clips already captured
+    // would never be marked, as a cancelled batch leaves no catch-up (#1981).
+    if (!isRunning()) await whenSettled(batch, CANCEL_WAIT_MS);
   }, { ms: CANCEL_WAIT_MS, message: s.CANCELLING, canKeepOpen: false });
   if (refusal === null && !isRunning()) return true;
   // The batch may still be alive: stay open, say why until dismissed (the
@@ -232,7 +247,10 @@ async function cancelThenClose({ isRunning, cancelBatch, onCancelFailed }) {
   // close of this batch quits anyway.
   const seconds = CANCEL_WAIT_MS / 1000;
   logFrontendEvent(refusal === null ? s.cancelTimedOutLog(seconds) : s.cancelFailedLog(refusal));
-  const toast = showToast(refusal === null ? s.cancelTimedOut(seconds) : s.cancelFailed(refusal), 'error', 0, { sticky: true });
+  const text = refusal === null
+    ? (obs ? s.cancelTimedOutObs : s.cancelTimedOut)(seconds)
+    : (obs ? s.cancelFailedObs : s.cancelFailed)(refusal);
+  const toast = showToast(text, 'error', 0, { sticky: true });
   onCancelFailed(toast);
   return false;
 }
