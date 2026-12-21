@@ -8,7 +8,7 @@ you like and only plain notes after it (no second table, stray row, list or code
     | # | Finding | Severity | Outcome |
     |---|---|---|---|
     | 1 | Newest comment picked wrong | high | Fixed in 1a2b3c4: sorts by time, test test_newest |
-    | 2 | The release script's date is wrong (unrelated, since #1500) | low | Filed #1700 (the noticed list) |
+    | 2 | The release script's date is wrong (unrelated, since #1500) | low | Filed #2273 (1 line) |
     | 3 | A typo in the review report | nit | No effect: the typo is in the report, not the repo |
 
 Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>` (several

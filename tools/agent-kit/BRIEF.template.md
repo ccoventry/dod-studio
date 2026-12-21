@@ -9,7 +9,7 @@ and point each agent's prompt at it. Placeholders:
 
 THIS PASS: each agent pushes its OWN branch and opens its OWN PR against dev (or a stacked base, if its
 prompt says so), unmerged. No merges, no `gh pr update-branch`, no edits to other PRs, no issue edits
-(unless your prompt says otherwise); a results comment on your own PR or your own item's issue is fine.
+(unless your prompt says otherwise; opening an issue that meets the bar below is not an edit); a results comment on your own PR or your own item's issue is fine.
 Never touch: {{OFF_LIMITS}}.
 Several agents run at once: the game is shared through `tools/agent-kit/game_lock.py` (one game at a time;
 expect to wait), and e2e port 5183 is shared too: give Playwright your own port from your prompt.
@@ -26,9 +26,8 @@ Anything that truly needs the user goes in your results file; a question for the
 your prompt: don't re-open them.
 A problem you notice that your item did not cause (in a test run too) follows docs/pr_rules.md, "Where an
 unrelated finding goes": search the issues first, and when an open issue covers it, put that number on its
-line in your results file (the main session comments there). Open an issue of its own only for a bug a
-player can hit, at medium or above; a crash, a hang or lost data; a security or privacy problem; a high or
-medium problem in CI, tests, the merge train or the release tooling that would let a bug ship. Write
+line in your results file (the main session comments there). Open an issue of its own only when it meets
+the bar in that bullet's step 3. Write
 anything smaller, and any other agent-kit problem, in your results file under "Noticed in passing", one line
 each, for the main session to add to the noticed list #2273.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
