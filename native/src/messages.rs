@@ -737,6 +737,14 @@ pub fn obs_recording_game_waited(waited_ms: u128) -> String {
     format!("[OBS] Recording; the game waited {waited_ms} ms for it and plays on")
 }
 
+/// The go-ahead's line when OBS's start for the clip failed (#2071).
+pub fn obs_not_recording_game_plays_on(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: OBS's start for this clip failed; the game waited {waited_ms} ms \
+         and plays on unrecorded"
+    )
+}
+
 pub fn hold_sent(command: impl Display) -> String {
     format!("[HLAE] Sent `{command}`")
 }

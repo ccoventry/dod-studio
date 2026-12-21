@@ -546,6 +546,12 @@ impl ObsSession {
         self.dead || self.refused.is_some()
     }
 
+    /// Whether a block's recording is running. False after a block whose
+    /// start failed, which records nothing (#2071).
+    pub fn is_recording(&self) -> bool {
+        self.active.is_some()
+    }
+
     /// A session whose OBS went away and couldn't be reached again, for the
     /// capture engine's tests of how a batch ends on that.
     #[cfg(test)]
@@ -860,6 +866,34 @@ mod tests {
         assert_eq!(session.refused(), None);
         assert!(!session.is_dead());
         assert!(session.active.is_none(), "nothing is recording");
+        assert_eq!(obs.sent("StartRecord"), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A block whose start OBS refused records nothing, so the go-ahead's
+    /// log line must not say the clip is recording (#2071).
+    #[test]
+    fn a_block_whose_start_obs_refused_is_not_recording() {
+        use super::super::fake_obs::{Reply, serve};
+
+        let root = scratch("refused_start");
+        let obs = serve(|kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": false })),
+            "SetRecordDirectory" => Reply::err("refused"),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+        let client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+        let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
+        assert!(session.is_recording(), "a block is active");
+        session.active = None;
+        session.next_block = 0;
+        session.take_folders = vec![root.join("chain_01_b0")];
+        session.client = Arc::new(Mutex::new(Some(client)));
+
+        session.begin_block();
+
+        assert_eq!(session.skipped.len(), 1, "got: {:?}", session.skipped);
+        assert!(!session.is_recording());
         assert_eq!(obs.sent("StartRecord"), 0);
         let _ = std::fs::remove_dir_all(&root);
     }

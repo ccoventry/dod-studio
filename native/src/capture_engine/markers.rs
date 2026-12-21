@@ -139,6 +139,20 @@ impl RecordingGoAhead {
     }
 }
 
+/// The activity-log line for a go-ahead the game got after waiting `waited`.
+/// The game plays on either way, since it should not sit out its wait for a
+/// recording that is not coming, but the line says "Recording" only while OBS
+/// records the clip: after a start that failed, it says the clip plays on
+/// unrecorded (#2071).
+pub(super) fn go_ahead_line(obs_recording: bool, waited: std::time::Duration) -> String {
+    let waited_ms = waited.as_millis();
+    if obs_recording {
+        crate::messages::obs_recording_game_waited(waited_ms)
+    } else {
+        crate::messages::obs_not_recording_game_plays_on(waited_ms)
+    }
+}
+
 /// Size of the engine's console log, or 0 if it is not there.
 ///
 /// Read through an *open handle* rather than `fs::metadata(path)`: on Windows a
@@ -199,7 +213,7 @@ pub(super) fn start_readers(
 
 #[cfg(test)]
 mod tests {
-    use super::{RecordingGoAhead, late_markers, marker_event};
+    use super::{RecordingGoAhead, go_ahead_line, late_markers, marker_event};
     use crate::capture_engine::EngineEvent;
     use crate::obs::log_tail::parse_marker;
 
@@ -358,6 +372,29 @@ mod tests {
         old.on_marker(&sync);
         old.on_marker(&sync);
         assert!(!old.owed());
+    }
+
+    #[test]
+    fn a_go_ahead_while_obs_records_logs_recording() {
+        let waited = std::time::Duration::from_millis(9);
+        assert_eq!(
+            go_ahead_line(true, waited),
+            crate::messages::obs_recording_game_waited(9)
+        );
+    }
+
+    /// A start OBS refused records nothing, so the line must not say
+    /// "Recording" (#2071).
+    #[test]
+    fn a_go_ahead_after_a_failed_start_logs_the_clip_as_unrecorded() {
+        let waited = std::time::Duration::from_millis(9);
+        let line = go_ahead_line(false, waited);
+        assert_eq!(line, crate::messages::obs_not_recording_game_plays_on(9));
+        assert!(!line.contains("Recording"), "{line}");
+        assert!(
+            line.contains("unrecorded") && line.contains("9 ms"),
+            "{line}"
+        );
     }
 
     /// A batch with no console log to read has no markers at all, so its
