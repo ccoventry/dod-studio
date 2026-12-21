@@ -81,7 +81,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // even layout, Review's key handling, the batch runner and the sprays.
     ("goldsrc-hooks/src/deathmsg/font.rs", 1970),
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
-    ("goldsrc-hooks/src/review_keys.rs", 1096),
+    // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
+    // 32-bit draw to review_keys_draw.rs.
+    ("goldsrc-hooks/src/review_keys.rs", 928),
     ("goldsrc-hooks/src/batch.rs", 1099),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
