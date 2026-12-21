@@ -23,7 +23,9 @@
 //! `yes`, `maybe` (#661) or `no` sends the answer -- with the kill range and note from the
 //! Review tab's boxes -- to Studio as a `[dod-studio] REVIEW` line on the
 //! events pipe (#434), then moves on. `replay` plays the highlight again,
-//! `next` and `back` move without answering, `stop` ends the review.
+//! `next` and `back` move without answering, `next demo` and `back demo`
+//! (PgDn, PgUp) to the first highlight of the next or previous demo (#1601),
+//! `stop` ends the review.
 //!
 //! The kill range and note can also be set without the menu: E (or `form`)
 //! opens a small form over the demo (`review_form`, #1139), whose Enter puts
@@ -137,6 +139,10 @@ pub(crate) struct Highlight {
     /// Each kill's victim and weapon, one per kill, or none from an older
     /// Studio (#1140).
     pub details: Vec<KillDetail>,
+    /// Each kill's time in the recording, which Highlight Details' Dur.
+    /// column measures with, one per kill, or none from an older Studio
+    /// (#1601).
+    pub kill_seconds: Vec<f64>,
 }
 
 /// One kill's victim and weapon, as Studio's Highlight Details lists them.
@@ -670,6 +676,7 @@ fn panel_view(
         keys,
         mode,
         can_go_back: review.at > 0,
+        several_demos: review.places.first().is_some_and(|p| p.demos > 1),
         kills: Vec::new(),
         xray: crate::spec_xray::XRAY.on(),
         playing: matches!(review.phase, Phase::Playing { .. }),
@@ -735,6 +742,8 @@ fn key_action(action: crate::review_keys::Action) {
         Action::Replay => replay(),
         Action::Back => back(),
         Action::Next => next(),
+        Action::NextDemo => next_demo(),
+        Action::PreviousDemo => previous_demo(),
         Action::Stop => stop(),
         Action::Xray => {
             if !crate::spec_xray::toggle() {
@@ -1117,6 +1126,51 @@ fn next() {
     advance(&mut guard);
 }
 
+/// The first highlight of the next demo (#1601), the ones between skipped
+/// unanswered.
+fn next_demo() {
+    jump_to_demo(
+        crate::review_progress::next_demo_start,
+        "this is the last demo",
+    );
+}
+
+/// The first highlight of the previous demo (#1601).
+fn previous_demo() {
+    jump_to_demo(
+        crate::review_progress::previous_demo_start,
+        "this is the first demo",
+    );
+}
+
+/// Moves to the highlight `target` picks from the queue and the current
+/// place, saying `none` when it picks none. The highlights passed over keep
+/// no answer, so they still count as left to answer.
+fn jump_to_demo(target: fn(&[Highlight], usize) -> Option<usize>, none: &str) {
+    let mut guard = lock();
+    let Some(review) = guard.as_mut() else {
+        say("no review running");
+        return;
+    };
+    let Some(to) = target(&review.queue, review.at) else {
+        say(none);
+        return;
+    };
+    let skipped = review.queue[review.at.min(to)..review.at.max(to)]
+        .iter()
+        .filter(|h| h.verdict.is_none())
+        .count();
+    let demo = review.places.get(to).map_or(String::new(), |p| {
+        format!("demo {} of {}, ", p.demo, p.demos)
+    });
+    say(&format!(
+        "to {demo}highlight {} of {} overall ({skipped} unanswered passed over)",
+        to + 1,
+        review.queue.len()
+    ));
+    go_to(review, to);
+}
+
 /// Ends the review; every answer so far is already in Studio.
 fn stop() {
     if let Some(review) = lock().take() {
@@ -1149,7 +1203,7 @@ fn stopped_line(landing: Option<usize>) -> String {
     }
 }
 
-const USAGE: &str = "start \"<queue file>\" | ask start | ask here | yes | maybe | no | replay | next | back | form | faster | slower | range <from> <to> | note <text> | stop";
+const USAGE: &str = "start \"<queue file>\" | ask start | ask here | yes | maybe | no | replay | next [demo] | back [demo] | form | faster | slower | range <from> <to> | note <text> | stop";
 
 /// `form`: the kill range and note form, as E opens it (#1139), for a bind
 /// or a test that can't press keys.
@@ -1180,8 +1234,15 @@ pub unsafe extern "C" fn command() {
         "maybe" => answer(Verdict::Maybe),
         "no" => answer(Verdict::No),
         "replay" => replay(),
-        "next" => next(),
-        "back" => back(),
+        "next" | "back" => {
+            let demo = words.next().is_some_and(|w| w.eq_ignore_ascii_case("demo"));
+            match (what.as_str(), demo) {
+                ("next", true) => next_demo(),
+                ("next", false) => next(),
+                (_, true) => previous_demo(),
+                (_, false) => back(),
+            }
+        }
         "form" => open_form(),
         "faster" => change_speed(true, say),
         "slower" => change_speed(false, say),

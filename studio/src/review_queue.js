@@ -202,8 +202,13 @@ export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL
       rows.push({
         demo: demo.path,
         key: streakUid(demo.path, streak),
-        player: hltv ? streak.target_player || '' : '',
+        // The game's box names whose highlight it is (#1601): the scan's
+        // player, or a POV demo's recorder for a highlight saved without one.
+        player: streak.target_player || (hltv ? '' : demo.recorder_name || ''),
         kill_times: times,
+        // Each kill's time in the recording, which Highlight Details' Dur.
+        // column measures with, so the game's box says the same (#1601).
+        kill_seconds: kills.map((kill) => Number(kill?.[1])),
         from: from + 1,
         to: to + 1,
         answered: ANSWER_FOR_MARK[streak.curation] ?? null,

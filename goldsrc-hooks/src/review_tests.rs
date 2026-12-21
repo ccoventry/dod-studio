@@ -1,7 +1,9 @@
 use super::*;
 use crate::fast_load::Pace;
 use crate::review_keys::clock_text;
-use crate::review_queue_file::{KILL_SEP, PART_SEP, QUEUE_HEADER, parse_details, parse_options};
+use crate::review_queue_file::{
+    KILL_SEP, PART_SEP, QUEUE_HEADER, parse_details, parse_kill_seconds, parse_options,
+};
 
 fn queue_text(lines: &[&str]) -> String {
     std::iter::once(QUEUE_HEADER)
@@ -22,6 +24,7 @@ fn highlight(demo: &str, verdict: Option<Verdict>) -> Highlight {
         note: String::new(),
         spectate: None,
         details: Vec::new(),
+        kill_seconds: Vec::new(),
     }
 }
 
@@ -46,6 +49,30 @@ fn a_queue_line_carries_each_kills_victim_and_weapon() {
         ]
     );
     assert_eq!(queue[0].spectate, None);
+}
+
+#[test]
+fn a_queue_line_carries_each_kills_time_in_the_recording() {
+    // #1601: an eleventh field, after an empty details field.
+    let (queue, _) = parse_queue(&queue_text(&[
+        "p.dem\t1\tm00cat\t5,9\t1\t2\t-\t\t-\t\t500.2,503.9",
+    ]))
+    .unwrap();
+    assert_eq!(queue[0].kill_seconds, vec![500.2, 503.9]);
+    assert_eq!(queue[0].details, vec![]);
+    // An older Studio's line has none.
+    let (queue, _) = parse_queue(&queue_text(&["p.dem\t1\tm00cat\t5,9\t1\t2\t-\t"])).unwrap();
+    assert_eq!(queue[0].kill_seconds, Vec::<f64>::new());
+}
+
+#[test]
+fn kill_seconds_that_are_not_one_readable_time_per_kill_are_dropped() {
+    assert_eq!(parse_kill_seconds(Some("1.5, 2.5"), 2), vec![1.5, 2.5]);
+    assert_eq!(parse_kill_seconds(Some("1.5"), 2), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(Some("1.5,x"), 2), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(Some("1.5,inf"), 2), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(Some(""), 1), Vec::<f64>::new());
+    assert_eq!(parse_kill_seconds(None, 1), Vec::<f64>::new());
 }
 
 #[test]
@@ -155,10 +182,11 @@ fn the_box_shows_the_header_in_every_phase() {
     h.note = "nice flick".to_string();
     let mut review = review_of(vec![h, highlight("a", None)], playing());
     let expected = vec![
-        "Highlight 1 of 2 | 4 kills | answered yes",
+        "Highlight 1 of 2 | answered yes",
         "1 left to answer",
-        "Player m00cat",
-        "Kills 2-3 (was 1-4)",
+        "Player: m00cat",
+        "Demo: a",
+        "Kills 2-3 (was 1-4) | Duration 2.0 s",
         "Note: nice flick",
     ];
     let with_clock = |r: &Review| header_text(r, Some(11.0), 1.0);
@@ -184,10 +212,10 @@ fn a_long_note_takes_more_lines_in_the_header() {
     h.note = "word ".repeat(30);
     let review = review_of(vec![h], playing());
     let header = header_text(&review, None, 1.0);
-    // Title, what is left, range and three note lines; no player in the
-    // queue.
-    assert_eq!(header.len(), 6);
-    assert!(header[3].starts_with("Note: word"));
+    // Title, what is left, demo, range and three note lines; no player in
+    // the queue.
+    assert_eq!(header.len(), 7);
+    assert!(header[4].starts_with("Note: word"));
 }
 
 #[test]
@@ -529,6 +557,23 @@ fn the_keys_answer_while_a_highlight_plays_and_at_its_end() {
     let (panel, mode) = panel_view(&review, now, None, 1.0);
     assert_eq!(mode, KeyMode::Live);
     assert!(panel.is_some_and(|p| p.keys && p.mode == KeyMode::Live && p.status.is_empty()));
+}
+
+#[test]
+fn the_demo_keys_are_lit_only_in_a_review_of_several_demos() {
+    let several = |demos: &[&str]| {
+        let review = review_of(
+            demos.iter().map(|d| highlight(d, None)).collect(),
+            Phase::Waiting,
+        );
+        let now = review.keys_from;
+        panel_view(&review, now, None, 1.0)
+            .0
+            .expect("a panel")
+            .several_demos
+    };
+    assert!(!several(&["a", "a"]));
+    assert!(several(&["a", "b"]));
 }
 
 #[test]

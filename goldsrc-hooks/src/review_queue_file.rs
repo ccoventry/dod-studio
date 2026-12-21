@@ -9,7 +9,9 @@
 //! `maybe`, `no` or `-`), the note, and, for an HLTV demo, the player's
 //! number (#822; `-` or missing for a POV demo), and each kill's victim and
 //! weapon ([`KILL_SEP`] between kills, [`PART_SEP`] between a kill's two;
-//! #1140; missing from an older Studio). The review starts at the
+//! #1140; empty or missing from an older Studio), and each kill's time in
+//! the recording, as Highlight Details' Dur. column reads it (comma
+//! separated; #1601; missing from an older Studio). The review starts at the
 //! first highlight: Studio's Review box decides what the queue holds, so
 //! picking up where a review left off is its Unmarked choice. A header's
 //! `from=<seconds>` starts it at the first highlight whose first kill is at
@@ -48,6 +50,19 @@ pub(crate) fn parse_details(field: Option<&str>, count: usize) -> Vec<KillDetail
     } else {
         Vec::new()
     }
+}
+
+/// The kills' times in the recording (#1601), or none when the field is
+/// missing, unreadable or doesn't hold one time per kill: the box then works
+/// the duration out from the demo player's clock instead.
+pub(crate) fn parse_kill_seconds(field: Option<&str>, count: usize) -> Vec<f64> {
+    let times: Option<Vec<f64>> = field.map(|f| {
+        f.split(',')
+            .map(|t| t.trim().parse::<f64>().ok().filter(|t| t.is_finite()))
+            .collect::<Option<Vec<f64>>>()
+            .unwrap_or_default()
+    });
+    times.filter(|t| t.len() == count).unwrap_or_default()
 }
 
 /// The header line's `key=value` options. Unknown keys and bad values are
@@ -146,6 +161,7 @@ pub(crate) fn parse_queue(text: &str) -> Result<(Vec<Highlight>, Options), Strin
                 .and_then(|n| n.trim().parse::<i32>().ok())
                 .filter(|n| (1..=32).contains(n)),
             details: parse_details(fields.get(9).copied(), count),
+            kill_seconds: parse_kill_seconds(fields.get(10).copied(), count),
         });
     }
     if queue.is_empty() {

@@ -41,6 +41,12 @@ pub struct ReviewHighlight {
     /// per kill, sends none.
     #[serde(default)]
     pub kills: Vec<ReviewKill>,
+    /// Each kill's time in the recording (a scan's `kills[i][1]`), which
+    /// Highlight Details' Dur. column measures with, so the game's box says
+    /// the same duration (#1601). Empty, or not one finite time per kill,
+    /// sends none, and the game measures on `kill_times` instead.
+    #[serde(default)]
+    pub kill_seconds: Vec<f64>,
 }
 
 /// One kill of a highlight, as Highlight Details lists it.
@@ -71,6 +77,18 @@ fn kill_details(h: &ReviewHighlight) -> Option<String> {
         .map(|k| format!("{}{PART_SEP}{}", field(&k.victim), field(&k.weapon)))
         .collect();
     Some(kills.join(&KILL_SEP.to_string()))
+}
+
+/// The eleventh field: each kill's time in the recording, or `None` when
+/// there is not one finite time per kill.
+fn kill_seconds(h: &ReviewHighlight) -> Option<String> {
+    let fits = !h.kill_seconds.is_empty()
+        && h.kill_seconds.len() == h.kill_times.len()
+        && h.kill_seconds.iter().all(|t| t.is_finite());
+    fits.then(|| {
+        let times: Vec<String> = h.kill_seconds.iter().map(|t| format!("{t:.3}")).collect();
+        times.join(",")
+    })
 }
 
 /// A field as one tab-free line.
@@ -124,18 +142,24 @@ pub fn format_queue(
             answered,
             field(&h.note)
         ));
-        // A ninth field for an HLTV highlight (`-` for a POV one when a tenth
-        // follows), and a tenth with the kills' details (#1140); an older
-        // game ignores both.
+        // A ninth field for an HLTV highlight (`-` for a POV one when a later
+        // one follows), a tenth with the kills' details (#1140, empty when an
+        // eleventh follows without them), and an eleventh with the kills'
+        // times in the recording (#1601); an older game ignores all three.
         let details = kill_details(h);
-        match (h.spectate, &details) {
+        let seconds = kill_seconds(h);
+        match (h.spectate, details.is_some() || seconds.is_some()) {
             (Some(n), _) => out.push_str(&format!("\t{n}")),
-            (None, Some(_)) => out.push_str("\t-"),
-            (None, None) => {}
+            (None, true) => out.push_str("\t-"),
+            (None, false) => {}
         }
-        if let Some(details) = details {
+        if details.is_some() || seconds.is_some() {
             out.push('\t');
-            out.push_str(&details);
+            out.push_str(details.as_deref().unwrap_or(""));
+        }
+        if let Some(seconds) = seconds {
+            out.push('\t');
+            out.push_str(&seconds);
         }
         out.push('\n');
     }
@@ -260,7 +284,65 @@ mod tests {
             note: "nice\tflick\n".to_string(),
             spectate: None,
             kills: Vec::new(),
+            kill_seconds: Vec::new(),
         }
+    }
+
+    fn second_line(h: ReviewHighlight) -> String {
+        format_queue(&[h], None, None)
+            .lines()
+            .nth(1)
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn the_kills_times_in_the_recording_go_in_an_eleventh_field() {
+        let mut h = highlight();
+        h.note = String::new();
+        h.kill_seconds = vec![500.25, 503.5];
+        let line = second_line(h.clone());
+        let fields: Vec<&str> = line.split('\t').collect();
+        // A POV highlight with no details: `-` and an empty tenth before it.
+        assert_eq!(fields.len(), 11);
+        assert_eq!((fields[8], fields[9]), ("-", ""));
+        assert_eq!(fields[10], "500.250,503.500");
+        // With details and an HLTV camera, each in its own place.
+        h.kills = vec![kill("a", "K98"), kill("b", "Colt")];
+        h.spectate = Some(3);
+        let line = second_line(h);
+        let fields: Vec<&str> = line.split('\t').collect();
+        assert_eq!(fields[8], "3");
+        assert_eq!(
+            fields[9],
+            format!("a{PART_SEP}K98{KILL_SEP}b{PART_SEP}Colt")
+        );
+        assert_eq!(fields[10], "500.250,503.500");
+    }
+
+    #[test]
+    fn kill_seconds_that_are_not_one_finite_time_per_kill_are_left_out() {
+        for bad in [vec![500.0], vec![500.0, f64::NAN], Vec::new()] {
+            let mut h = highlight();
+            h.kill_seconds = bad;
+            assert_eq!(second_line(h).split('\t').count(), 8);
+        }
+    }
+
+    #[test]
+    fn kill_seconds_are_read_from_the_frontends_payload() {
+        let h: ReviewHighlight = serde_json::from_value(serde_json::json!({
+            "demo": "a.dem", "key": "1", "kill_times": [1.0, 2.0], "from": 1, "to": 2,
+            "kill_seconds": [10.5, 11.5]
+        }))
+        .unwrap();
+        assert_eq!(h.kill_seconds, vec![10.5, 11.5]);
+        // An older frontend's payload has none.
+        let h: ReviewHighlight = serde_json::from_value(serde_json::json!({
+            "demo": "a.dem", "key": "1", "kill_times": [1.0], "from": 1, "to": 1
+        }))
+        .unwrap();
+        assert!(h.kill_seconds.is_empty());
     }
 
     fn kill(victim: &str, weapon: &str) -> ReviewKill {

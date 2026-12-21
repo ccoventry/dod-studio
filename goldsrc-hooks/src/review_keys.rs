@@ -22,7 +22,8 @@
 //! answer keys do nothing. X turns X-ray on and off ([`XRAY_KEY`]): back to
 //! the `ds_spec_xray_show` value it last had on, or `1`. Up and Down play
 //! the highlight one step faster or slower ([`SPEED_KEYS`], `review_speed`,
-//! #1437). ESC brings up the
+//! #1437). PgDn and PgUp jump to the first highlight of the next or previous
+//! demo, skipping the rest unanswered ([`DEMO_KEYS`], #1601). ESC brings up the
 //! menu as always, and the review opens the DoD Studio window on its Review
 //! tab with it, whose boxes hold the same two: vgui2 takes ESC before any
 //! client hook sees it (seen live on PRE), so the review watches the menu
@@ -34,7 +35,8 @@
 //!
 //! For [`review::LOCKOUT`](crate::review) after a highlight starts playing
 //! (after an answer, Replay, Back or Next too, since each starts one) the
-//! keys that answer or move between highlights (Y, M, N, R, B, Space) are
+//! keys that answer or move between highlights (Y, M, N, R, B, Space, PgUp,
+//! PgDn) are
 //! taken but do nothing, and the box greys them ([`KeyMode::Lockout`]): a
 //! double press on the last highlight's answer can't answer the next one
 //! before it's been seen (#1141). Taken, not passed on, so that second press
@@ -127,6 +129,9 @@ pub(crate) enum Action {
     /// Plays the highlight one step faster or slower (#1437).
     Faster,
     Slower,
+    /// The first highlight of the next or previous demo (#1601).
+    NextDemo,
+    PreviousDemo,
 }
 
 impl Action {
@@ -148,7 +153,9 @@ impl Action {
             | Action::No
             | Action::Replay
             | Action::Back
-            | Action::Next => false,
+            | Action::Next
+            | Action::NextDemo
+            | Action::PreviousDemo => false,
         }
     }
 }
@@ -218,13 +225,41 @@ pub(crate) const SPEED_KEYS: [Key; 2] = [
     },
 ];
 
+/// The engine's key numbers for Page Down and Page Up (`K_PGDN`, `K_PGUP` in
+/// the SDK's `keydefs.h`).
+const KEY_PAGE_DOWN: i32 = 149;
+const KEY_PAGE_UP: i32 = 150;
+
+/// PgDn and PgUp: the first highlight of the next or previous demo (#1601),
+/// down the queue as PgDn goes down a page. DoD's default config binds them
+/// to `+lookdown` and `+lookup`, which do nothing to a review highlight's
+/// first-person camera; a user's own bind (a movie config's record and
+/// pause) waits while a review highlight is on, as every key here does.
+/// HLAE binds neither. Rebinding: `ds_demo_review next demo` and `back demo`
+/// do the same from any bind.
+pub(crate) const DEMO_KEYS: [Key; 2] = [
+    Key {
+        code: KEY_PAGE_DOWN,
+        label: "PgDn",
+        word: "next demo",
+        action: Action::NextDemo,
+    },
+    Key {
+        code: KEY_PAGE_UP,
+        label: "PgUp",
+        word: "previous demo",
+        action: Action::PreviousDemo,
+    },
+];
+
 /// Every key the review takes: the buttons' in order, then [`FORM_KEY`],
-/// [`XRAY_KEY`] and the [`SPEED_KEYS`].
+/// [`XRAY_KEY`], the [`SPEED_KEYS`] and the [`DEMO_KEYS`].
 fn all_keys() -> impl Iterator<Item = &'static Key> {
     KEYS_LIST
         .iter()
         .chain([&FORM_KEY, &XRAY_KEY])
         .chain(SPEED_KEYS.iter())
+        .chain(DEMO_KEYS.iter())
 }
 
 /// The action a key stands for, and its place in [`all_keys`], which is its
@@ -286,7 +321,7 @@ static PENDING: AtomicU32 = AtomicU32::new(0);
 static HELD: AtomicU32 = AtomicU32::new(0);
 
 /// How many keys the review takes: [`all_keys`]' length.
-const KEY_COUNT: usize = KEYS_LIST.len() + 2 + SPEED_KEYS.len();
+const KEY_COUNT: usize = KEYS_LIST.len() + 2 + SPEED_KEYS.len() + DEMO_KEYS.len();
 
 /// The keys whose held bit [`forget_released`] dropped while the game saw no
 /// release: the next down of one is weighed by [`posted_repeat`] (#1758).
@@ -484,11 +519,14 @@ fn paused_ms(frame_ms: u32, mode: KeyMode) -> u32 {
 }
 
 /// The Windows virtual-key code of an engine key number: a letter's is its
-/// upper-case ASCII code, Space's 0x20, the arrows' `VK_UP` and `VK_DOWN`.
+/// upper-case ASCII code, Space's 0x20, the arrows' `VK_UP` and `VK_DOWN`,
+/// Page Up's `VK_PRIOR` and Page Down's `VK_NEXT`.
 fn virtual_key(key: i32) -> Option<i32> {
     match key {
         KEY_UP_ARROW => return Some(0x26),
         KEY_DOWN_ARROW => return Some(0x28),
+        KEY_PAGE_UP => return Some(0x21),
+        KEY_PAGE_DOWN => return Some(0x22),
         _ => {}
     }
     match u8::try_from(key).ok()? {
@@ -709,6 +747,9 @@ pub(crate) struct Panel {
     /// Whether there is a highlight before this one; B Back is greyed when
     /// not, since it does nothing on the first.
     pub can_go_back: bool,
+    /// Whether the review has more than one demo; PgUp/PgDn are greyed when
+    /// not (#1601).
+    pub several_demos: bool,
     /// The highlight's kills, one line each (#1140); empty lists none.
     pub kills: Vec<KillLine>,
     /// Whether X-ray is on, said beside its key.
@@ -742,6 +783,7 @@ impl Panel {
         self.mode.acts(action)
             && match action {
                 Action::Back => self.can_go_back,
+                Action::NextDemo | Action::PreviousDemo => self.several_demos,
                 Action::Faster | Action::Slower => self.playing,
                 _ => true,
             }
@@ -773,12 +815,14 @@ pub(crate) fn publish(panel: Option<Panel>, mode: KeyMode) {
 
 /// The line under the keys, each key in the key colour, then what it does:
 /// E opens the kill range and note form (#1139), X turns X-ray on or off,
-/// Up and Down change the speed (#1437), ESC opens the menu on the Review
-/// tab, as before. The action is `None` for ESC, which always works.
-pub(crate) const LAST_LINE: [(&str, &str, Option<Action>); 4] = [
+/// Up and Down change the speed (#1437), PgUp and PgDn move by demo (#1601),
+/// ESC opens the menu on the Review tab, as before. The action is `None` for
+/// ESC, which always works.
+pub(crate) const LAST_LINE: [(&str, &str, Option<Action>); 5] = [
     (FORM_KEY.label, FORM_KEY.word, Some(Action::Form)),
     (XRAY_KEY.label, XRAY_KEY.word, Some(Action::Xray)),
     ("Up/Down", "speed", Some(Action::Faster)),
+    ("PgUp/PgDn", "demo", Some(Action::NextDemo)),
     ("ESC", "Review tab", None),
 ];
 
@@ -916,7 +960,8 @@ mod draw {
             lines.push(plain(keys));
             // E, X and the speed keys stay lit through the lockout (#1744)
             // but are greyed with the rest while a highlight loads, the
-            // speed keys at the end too; ESC always works.
+            // speed keys at the end too; the demo keys wait out the lockout
+            // as Back and Next do; ESC always works.
             let mut last = Vec::new();
             for (i, (key, word, action)) in LAST_LINE.iter().enumerate() {
                 let gap = if i == 0 { "" } else { "    " };

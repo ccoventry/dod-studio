@@ -153,9 +153,9 @@ pub(crate) fn place_spans(p: &Progress) -> Vec<Span> {
     spans
 }
 
-/// The box's second line, drawn quieter: `215 of 3,241 overall, 3,026 left
-/// to answer`; in a review of one demo, where the first line already says
-/// the place overall, only what is left.
+/// The box's second line, in the first line's two tones (#1601): `215 of
+/// 3,241 overall, 3,026 left to answer`; in a review of one demo, where the
+/// first line already says the place overall, only what is left.
 pub(crate) fn overall_line(p: &Progress) -> Line {
     Line::of(overall_spans(p, LEFT))
 }
@@ -164,15 +164,47 @@ pub(crate) fn overall_line(p: &Progress) -> Line {
 fn overall_spans(p: &Progress, left_word: &str) -> Vec<Span> {
     let mut spans = Vec::new();
     if !p.one_demo() {
-        spans.push(span(grouped(p.overall), Tone::Quiet));
-        spans.push(span(OF, Tone::Quiet));
-        spans.push(span(grouped(p.total), Tone::Quiet));
-        spans.push(span(OVERALL, Tone::Quiet));
+        place_of(&mut spans, p.overall, p.total);
+        spans.push(span(OVERALL, Tone::Label));
         spans.push(span(GROUP_SEP, Tone::Quiet));
     }
-    spans.push(span(grouped(p.left), Tone::Quiet));
-    spans.push(span(left_word, Tone::Quiet));
+    spans.push(span(grouped(p.left), Tone::Value));
+    spans.push(span(left_word, Tone::Label));
     spans
+}
+
+/// Where the next demo starts (#1601): the first highlight after `at` from
+/// another demo than `at`'s, or `None` in the last. The highlights between
+/// are skipped unanswered, as Next skips one. "Demo" is a run of one demo's
+/// highlights in queue order, so an HLTV demo reviewed one player at a time
+/// and played again later is a stop each time.
+pub(crate) fn next_demo_start(queue: &[Highlight], at: usize) -> Option<usize> {
+    let demo = &queue.get(at)?.demo;
+    let after = at + 1;
+    queue
+        .get(after..)?
+        .iter()
+        .position(|h| &h.demo != demo)
+        .map(|i| after + i)
+}
+
+/// Where the previous demo starts (#1601): the first highlight of the run
+/// before the one `at` is in, or `None` in the first.
+pub(crate) fn previous_demo_start(queue: &[Highlight], at: usize) -> Option<usize> {
+    let start = run_start(queue, at)?;
+    run_start(queue, start.checked_sub(1)?)
+}
+
+/// The first highlight of the run of one demo's highlights `at` is in.
+fn run_start(queue: &[Highlight], at: usize) -> Option<usize> {
+    let demo = &queue.get(at)?.demo;
+    let before = queue.get(..at)?;
+    Some(
+        before
+            .iter()
+            .rposition(|h| &h.demo != demo)
+            .map_or(0, |i| i + 1),
+    )
 }
 
 /// The words of `spans`, joined.
@@ -215,6 +247,7 @@ mod tests {
                 note: String::new(),
                 spectate: None,
                 details: Vec::new(),
+                kill_seconds: Vec::new(),
             })
             .collect()
     }
@@ -276,7 +309,23 @@ mod tests {
             text(&overall_line(&p).spans),
             "3 of 4 overall, 3 left to answer"
         );
-        assert!(overall_line(&p).spans.iter().all(|s| s.tone == Tone::Quiet));
+        // The first line's two tones: numbers white, words orange (#1601).
+        assert_eq!(
+            overall_line(&p)
+                .spans
+                .iter()
+                .map(|s| s.tone)
+                .collect::<Vec<_>>(),
+            [
+                Tone::Value,
+                Tone::Label,
+                Tone::Value,
+                Tone::Label,
+                Tone::Quiet,
+                Tone::Value,
+                Tone::Label
+            ]
+        );
         assert_eq!(
             tab_heading(&p),
             "Demo 2 of 3, highlight 2 of 2 | 3 of 4 overall, 3 left"
@@ -289,6 +338,8 @@ mod tests {
         let p = progress(&q, 1);
         assert_eq!(text(&place_spans(&p)), "Highlight 2 of 5");
         assert_eq!(text(&overall_line(&p).spans), "5 left to answer");
+        let tones: Vec<Tone> = overall_line(&p).spans.iter().map(|s| s.tone).collect();
+        assert_eq!(tones, [Tone::Value, Tone::Label]);
         assert_eq!(tab_heading(&p), "Highlight 2 of 5 | 5 left");
     }
 
@@ -337,6 +388,37 @@ mod tests {
             "Demo 426 of 426, highlight 999 of 999 | 29,043 of 29,043 overall, 29,043 left"
         );
         assert!(heading.len() <= 85, "{heading}");
+    }
+
+    #[test]
+    fn next_demo_goes_to_the_first_highlight_of_the_next_demo() {
+        let q = queue(&["a", "a", "a", "b", "b", "c"]);
+        assert_eq!(next_demo_start(&q, 0), Some(3));
+        assert_eq!(next_demo_start(&q, 2), Some(3));
+        assert_eq!(next_demo_start(&q, 4), Some(5));
+        assert_eq!(next_demo_start(&q, 5), None);
+        assert_eq!(next_demo_start(&q, 6), None);
+    }
+
+    #[test]
+    fn previous_demo_goes_to_the_first_highlight_of_the_demo_before() {
+        let q = queue(&["a", "a", "a", "b", "b", "c"]);
+        assert_eq!(previous_demo_start(&q, 4), Some(0));
+        assert_eq!(previous_demo_start(&q, 3), Some(0));
+        assert_eq!(previous_demo_start(&q, 5), Some(3));
+        assert_eq!(previous_demo_start(&q, 2), None);
+        assert_eq!(previous_demo_start(&q, 0), None);
+        assert_eq!(previous_demo_start(&q, 9), None);
+    }
+
+    #[test]
+    fn a_demo_played_again_later_is_a_stop_of_its_own() {
+        // An HLTV review one player at a time: a, then b, then a again.
+        let q = queue(&["a", "a", "b", "a", "a"]);
+        assert_eq!(next_demo_start(&q, 0), Some(2));
+        assert_eq!(next_demo_start(&q, 2), Some(3));
+        assert_eq!(previous_demo_start(&q, 4), Some(2));
+        assert_eq!(previous_demo_start(&q, 2), Some(0));
     }
 
     #[test]
