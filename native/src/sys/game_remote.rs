@@ -7,8 +7,12 @@
 //! two apart. Any process can make those names first, so a pipe the game
 //! doesn't serve is let go of unused (`game_pipe`, #1959).
 
+use std::collections::BTreeSet;
 use std::io::Write;
+use std::sync::Mutex;
 use std::time::Duration;
+
+use lock_recover::lock_or_recover;
 
 use super::game_pipe::{self, NotTheGame};
 
@@ -79,8 +83,14 @@ const BUSY_WAIT: Duration = Duration::from_millis(25);
 /// `ERROR_PIPE_BUSY`.
 const ERROR_PIPE_BUSY: i32 = 231;
 
+/// The (game, server) pairs whose refusal is in the activity log already: the
+/// hand-over probes and the preview poll send every 500 ms, and most callers
+/// drop the error, so the log names the process that took the pipe once.
+static LOGGED_REFUSALS: Mutex<BTreeSet<(u32, Option<u32>)>> = Mutex::new(BTreeSet::new());
+
 /// Sends `commands` to the game running as `pid`, one per line. A pipe of
-/// that name served by another process gets nothing, and is an error.
+/// that name served by another process gets nothing, and is an error, logged
+/// once per game and server.
 pub fn send_console_commands(pid: u32, commands: &[String]) -> Result<Sent, String> {
     send_console_commands_from(pid, commands, game_pipe::server_pid)
 }
@@ -110,7 +120,14 @@ fn send_console_commands_from(
     };
     // Checked before anything is written: a server that reads nothing can't
     // impersonate Studio's user at any level.
-    game_pipe::check_server(pid, server_pid(&pipe)).map_err(|why| why.line(&name, pid))?;
+    let server = server_pid(&pipe);
+    if let Err(why) = game_pipe::check_server(pid, server) {
+        let line = why.line(&name, pid);
+        if lock_or_recover(&LOGGED_REFUSALS).insert((pid, server)) {
+            crate::log_markdown(&line);
+        }
+        return Err(line);
+    }
     let mut message = commands.join("\n");
     message.push('\n');
     pipe.write_all(message.as_bytes())
@@ -251,6 +268,92 @@ mod pipe_tests {
         assert_eq!(sent, Err(NotTheGame::Unknown.line(&name, pid)));
         let mut got = [0u8; 16];
         assert!(!matches!(server.read(&mut got), Ok(n) if n > 0));
+    }
+
+    /// A one-way byte pipe the server writes, as the hook's events pipe is.
+    fn make_events_pipe(name: &str) -> std::fs::File {
+        const PIPE_ACCESS_OUTBOUND: u32 = 2;
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: `wide` is a NUL-ended name; no security attributes.
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_ACCESS_OUTBOUND,
+                0,
+                1,
+                4096,
+                0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(!handle.is_null() && handle as isize != -1, "pipe not made");
+        // SAFETY: a fresh, valid handle this test owns.
+        std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
+    /// The real server check, not an injected one: this test process serves
+    /// the pipe of a game it isn't and never registered as a fake game.
+    #[test]
+    fn a_pipe_another_process_serves_gets_no_command_end_to_end() {
+        let pid = std::process::id().wrapping_add(36);
+        let name = pipe_name(pid);
+        let mut server = make_command_pipe(&name);
+        let sent = send_console_commands(pid, &["echo hi".to_string()]);
+        assert_eq!(
+            sent,
+            Err(NotTheGame::Other(std::process::id()).line(&name, pid))
+        );
+        let mut got = [0u8; 16];
+        assert!(!matches!(server.read(&mut got), Ok(n) if n > 0));
+    }
+
+    #[test]
+    fn an_events_pipe_another_process_serves_is_not_opened() {
+        let pid = std::process::id().wrapping_add(40);
+        let _server = make_events_pipe(&events_pipe_name(pid));
+        let refused = match open_events_pipe(pid) {
+            Err(EventsNotOpened::NotTheGame(why)) => Some(why),
+            _ => None,
+        };
+        assert_eq!(refused, Some(NotTheGame::Other(std::process::id())));
+    }
+
+    /// The hand-over probes send every 500 ms and drop the error: the log
+    /// names the process that took the pipe once, not once per probe.
+    #[test]
+    fn a_refused_command_pipe_is_logged_once_per_game_and_server() {
+        let pid = std::process::id().wrapping_add(44);
+        let name = pipe_name(pid);
+        let other = pid.wrapping_add(4);
+        let line = NotTheGame::Other(other).line(&name, pid);
+        // An earlier run whose process had this id may have logged it today.
+        let before = times_logged(&line);
+        for _ in 0..2 {
+            // A new instance each time: the old one keeps its gone client.
+            let _server = make_command_pipe(&name);
+            let sent = send_console_commands_from(pid, &["echo hi".to_string()], |_| Some(other));
+            assert_eq!(sent, Err(line.clone()));
+        }
+        assert_eq!(
+            times_logged(&line),
+            before + 1,
+            "{}",
+            crate::activity_log_dir().display()
+        );
+    }
+
+    /// The activity log's lines holding `line`, in every day's file, so a
+    /// line written just before midnight is counted.
+    fn times_logged(line: &str) -> usize {
+        std::fs::read_dir(crate::activity_log_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("activity_"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+            .map(|log| log.lines().filter(|l| l.contains(line)).count())
+            .sum()
     }
 
     /// A server that reads a command and then impersonates the client gets a

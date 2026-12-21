@@ -33,15 +33,42 @@ impl NotTheGame {
 }
 
 /// Whether the process `server` may serve a pipe of the game running as
-/// `pid`. Studio's own process may too: it is no other account, and Studio's
-/// tests stand in for a game with a pipe they serve themselves
-/// (`FakeGame` in `studio/src-tauri/src/test_support.rs`).
+/// `pid`: only that game itself. Any other process is refused, Studio's own
+/// included, except in a test build for a pid a test serves as a fake game
+/// ([`serve_as_fake_game`]).
 pub fn check_server(pid: u32, server: Option<u32>) -> Result<(), NotTheGame> {
     match server {
-        Some(server) if server == pid || server == std::process::id() => Ok(()),
+        Some(server) if server == pid || served_as_fake_game(pid, server) => Ok(()),
         Some(server) => Err(NotTheGame::Other(server)),
         None => Err(NotTheGame::Unknown),
     }
+}
+
+/// The pids this process serves pipes for as a fake game.
+#[cfg(any(test, feature = "test-fake-game"))]
+static FAKE_GAMES: std::sync::RwLock<std::collections::BTreeSet<u32>> =
+    std::sync::RwLock::new(std::collections::BTreeSet::new());
+
+/// Lets this process serve the pipes of the game `pid`: Studio's tests stand in
+/// for a game with a pipe they serve themselves (`FakeGame` in
+/// `studio/src-tauri/src/test_support.rs`). Only test builds have it (the
+/// `test-fake-game` feature, which only dev-dependencies turn on, as
+/// `test-log-redirect`), and nothing else calls it, so a shipped Studio talks
+/// to no pipe it serves itself.
+#[cfg(any(test, feature = "test-fake-game"))]
+pub fn serve_as_fake_game(pid: u32) {
+    lock_recover::write_or_recover(&FAKE_GAMES).insert(pid);
+}
+
+/// Whether `server` is this process, serving `pid` as a fake game.
+#[cfg(any(test, feature = "test-fake-game"))]
+fn served_as_fake_game(pid: u32, server: u32) -> bool {
+    server == std::process::id() && lock_recover::read_or_recover(&FAKE_GAMES).contains(&pid)
+}
+
+#[cfg(not(any(test, feature = "test-fake-game")))]
+fn served_as_fake_game(_pid: u32, _server: u32) -> bool {
+    false
 }
 
 /// `options`, set to open a pipe at the identification level
@@ -107,8 +134,23 @@ mod tests {
     }
 
     #[test]
-    fn studios_own_process_may_serve_a_games_pipe() {
-        assert_eq!(check_server(4242, Some(std::process::id())), Ok(()));
+    fn studios_own_process_serves_only_a_registered_fake_game() {
+        let own = std::process::id();
+        // Odd, so no real process has it, and no other test serves it.
+        let fake = own.wrapping_add(1);
+        let unregistered = own.wrapping_add(3);
+        serve_as_fake_game(fake);
+        assert_eq!(check_server(fake, Some(own)), Ok(()));
+        assert_eq!(
+            check_server(unregistered, Some(own)),
+            Err(NotTheGame::Other(own))
+        );
+        // Being a fake game lets no other process serve its pipe.
+        let other = own.wrapping_add(5);
+        assert_eq!(
+            check_server(fake, Some(other)),
+            Err(NotTheGame::Other(other))
+        );
     }
 
     #[test]

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use super::game_pipe::server_pid;
+use super::game_pipe::{NotTheGame, check_server, server_pid};
 
 /// The game's cvars pipe. Must match `goldsrc-hooks`'
 /// `cvar_list::cvars_pipe_name` to the character.
@@ -141,10 +141,11 @@ fn read_cvars_from(
     };
     // Any process can make a pipe of that name first; only the game's own
     // answer is read.
-    match server_pid(&pipe) {
-        Some(server) if server == pid => {}
-        Some(server) => return Err(CvarAskError::WrongServer(name, pid, server)),
-        None => return Err(CvarAskError::UnknownServer(name)),
+    if let Err(why) = check_server(pid, server_pid(&pipe)) {
+        return Err(match why {
+            NotTheGame::Other(server) => CvarAskError::WrongServer(name, pid, server),
+            NotTheGame::Unknown => CvarAskError::UnknownServer(name),
+        });
     }
     let bytes = read_bounded(pipe, &name, ANSWER_TIMEOUT)?;
     parse_answer(&name, &String::from_utf8_lossy(&bytes))
