@@ -532,12 +532,19 @@ anime = realesrgan-x4plus-anime
         }
     }
 
+    /// Held by each test that runs a real build. The scripts share one
+    /// scratch folder per style (`hdcommon.work_dir`, `world_plain` here), so
+    /// two at once clear and remake each other's (#2159). Studio itself runs
+    /// one build at a time.
+    pub(in crate::hd) static REAL_BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The real thing: whatever Python this PC resolves to runs a real
     /// `build_all.py` against a tiny fake install (one embedded-texture map,
     /// nothing else), with the plain style, so no GPU or upscaler is needed.
     #[test]
     #[ignore = "needs a Python 3 that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_plain_build_runs_for_real() {
+        let _one_at_a_time = REAL_BUILD.lock().unwrap_or_else(|e| e.into_inner());
         let tools = Scratch::new("hd_build_real_tools");
         let status = python::resolve(&tools);
         let using = status.using.clone().unwrap_or_else(|| {

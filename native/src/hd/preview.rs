@@ -320,6 +320,9 @@ mod tests {
     #[test]
     #[ignore = "needs a Python 3 that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_sheet_is_made_for_real() {
+        let _one_at_a_time = super::super::build::tests::REAL_BUILD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let tools = Scratch::new("hd_preview_real_tools");
         let status = python::resolve(&tools);
         let using = status.using.clone().unwrap_or_else(|| {
