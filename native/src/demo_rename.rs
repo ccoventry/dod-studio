@@ -355,22 +355,19 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     let to = PathBuf::from(&pair.to);
     // The record is rewritten below whenever it names this demo: no convert
     // or Undo, in this Studio or another, may write it meanwhile (two
-    // writers' temporary files and snapshots would clash). The lock is taken
-    // before the record and the kept originals are read, whenever a convert
-    // could be running: one that is about to swap a demo no record names yet
-    // would otherwise see it renamed away right after (#1945). With no record
-    // folder no convert has ever run, so a plain rename creates none.
-    let may_be_converting = convert_records.is_dir() || !kept::kept_originals_of(&from).is_empty();
-    let _lock = match may_be_converting {
-        false => None,
-        true => Some(lock::try_hold(convert_records).map_err(|e| NotDone {
-            retry: match e {
-                lock::LockError::Held => Retry::WhenItEnds,
-                lock::LockError::Io(_) => Retry::Unknown,
-            },
-            why: e.to_string(),
-        })?),
-    };
+    // writers' temporary files and snapshots would clash). Every rename
+    // takes the lock, before the record and the kept originals are read: a
+    // convert that is about to swap a demo no record names yet would
+    // otherwise see it renamed away right after, and one that records it
+    // between that read and the lock would see its record rewritten
+    // unlocked (#1945).
+    let _lock = lock::try_hold(convert_records).map_err(|e| NotDone {
+        retry: match e {
+            lock::LockError::Held => Retry::WhenItEnds,
+            lock::LockError::Io(_) => Retry::Unknown,
+        },
+        why: e.to_string(),
+    })?;
     let kept = kept::kept_originals_of(&from);
     let on_record = !kept.is_empty() || record::names(convert_records, &from);
     // Where each file goes, worked out first: the record is written for
@@ -551,28 +548,32 @@ pub fn apply_reporting(
     convert_records: &Path,
     on_done: &mut dyn FnMut(usize, usize),
 ) -> RenameOutcome {
+    apply_timed(
+        pairs,
+        log_dir,
+        convert_records,
+        on_done,
+        &mut std::time::Instant::now,
+    )
+}
+
+/// [`apply_reporting`], reading the time for the log's saves from `now`
+/// (tests pass their own clock).
+fn apply_timed(
+    pairs: &[RenamePair],
+    log_dir: &Path,
+    convert_records: &Path,
+    on_done: &mut dyn FnMut(usize, usize),
+    now: &mut dyn FnMut() -> std::time::Instant,
+) -> RenameOutcome {
     let mut outcome = RenameOutcome::default();
     let todo: Vec<&RenamePair> = pairs.iter().filter(|p| p.from != p.to).collect();
-    let mut log = RenameLog {
-        created_unix_secs: now_unix_secs(),
-        renames: Vec::new(),
-        undone: false,
-        retrying: false,
-    };
-    let mut log_path: Option<PathBuf> = None;
-    let mut log_saved = true;
+    let mut log = BatchLog::new(log_dir);
     for (i, pair) in todo.iter().enumerate() {
         match rename_one(pair, convert_records) {
             Ok(()) => {
                 outcome.renamed.push((*pair).clone());
-                // Saved after each rename, so a batch cut off (Studio closed,
-                // a crash) keeps the Undo for the renames it did (#1945).
-                // After a failed save the rest wait for the one at the end,
-                // so a log that can't be written is said once, not per demo.
-                log.renames.push((*pair).clone());
-                if log_saved {
-                    log_saved = save_batch_log(log_dir, &mut log_path, &log);
-                }
+                log.renamed((*pair).clone(), now());
             }
             Err(not_done) => outcome.failed.push(RenameFailure {
                 from: pair.from.clone(),
@@ -582,32 +583,111 @@ pub fn apply_reporting(
         }
         on_done(i + 1, todo.len());
     }
-    if !log_saved {
-        save_batch_log(log_dir, &mut log_path, &log);
-    }
-    outcome.log = log_path.map(|p| p.to_string_lossy().to_string());
+    outcome.log = log.finish().map(|p| p.to_string_lossy().to_string());
     outcome
 }
 
-/// Saves the batch's `log` after another rename (#1945): over the batch's
-/// own log at `path` once it has one, else to a new log in `log_dir`, whose
-/// path is kept in `path`. Whether it was saved; a failure is in the
-/// activity log.
-fn save_batch_log(log_dir: &Path, path: &mut Option<PathBuf>, log: &RenameLog) -> bool {
-    let Some(existing) = path else {
-        *path = write_log(log_dir, log);
-        return path.is_some();
-    };
-    match save_log(existing, log) {
-        Ok(()) => true,
-        Err(e) => {
-            crate::log_markdown(&crate::messages::rename_log_not_saved(
-                existing.display(),
-                e,
-            ));
-            false
+/// How long a running batch waits between saves of its Undo log (#1945).
+const LOG_SAVE_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// A running batch's Undo log (#1945). It is saved after the first rename,
+/// then at most once every [`LOG_SAVE_EVERY`], and at the end, so a batch
+/// cut off (Studio closed, a crash) keeps the Undo for all but its last half
+/// second of renames, while a big batch on a fast disk does not rewrite the
+/// whole log, and wait for the disk, after every demo.
+struct BatchLog<'a> {
+    dir: &'a Path,
+    log: RenameLog,
+    /// The batch's log file, once it has one.
+    path: Option<PathBuf>,
+    /// How many of `log.renames` the file at `path` holds.
+    saved: usize,
+    last_save: Option<std::time::Instant>,
+    /// A save failed: the rest wait for the one at the end, so a log that
+    /// can't be written is said at most twice (when it first fails and at
+    /// the end), not once per demo.
+    failed: bool,
+}
+
+impl<'a> BatchLog<'a> {
+    fn new(dir: &'a Path) -> Self {
+        Self {
+            dir,
+            log: RenameLog {
+                created_unix_secs: now_unix_secs(),
+                renames: Vec::new(),
+                undone: false,
+                retrying: false,
+            },
+            path: None,
+            saved: 0,
+            last_save: None,
+            failed: false,
         }
     }
+
+    /// Adds a rename done at `now`, saving the log when a save is due.
+    fn renamed(&mut self, pair: RenamePair, now: std::time::Instant) {
+        self.log.renames.push(pair);
+        let due = self
+            .last_save
+            .is_none_or(|last| now.duration_since(last) >= LOG_SAVE_EVERY);
+        if due && !self.failed {
+            self.save(now);
+        }
+    }
+
+    /// Saves what the last save missed; the batch's newest log, if any.
+    fn finish(mut self) -> Option<PathBuf> {
+        if self.saved < self.log.renames.len() {
+            self.save(std::time::Instant::now());
+        }
+        self.path
+    }
+
+    /// Saves the log over the batch's own file, or to a new one in `dir`.
+    /// An Undo in another Studio (this one's is off while the batch runs) may
+    /// have reached the file since the last save: saving over it would bring back
+    /// the renames it put back. The file then keeps what that Undo left, and
+    /// the renames since go to a new log. A failure is in the activity log.
+    fn save(&mut self, now: std::time::Instant) {
+        if let Some(path) = &self.path
+            && !still_as_saved(path, &self.log.renames[..self.saved])
+        {
+            self.log.renames.drain(..self.saved);
+            self.saved = 0;
+            self.path = None;
+        }
+        let saved = match &self.path {
+            None => {
+                self.path = write_log(self.dir, &self.log);
+                self.path.is_some()
+            }
+            Some(path) => save_log(path, &self.log)
+                .inspect_err(|e| {
+                    crate::log_markdown(&crate::messages::rename_log_not_saved(path.display(), e));
+                })
+                .is_ok(),
+        };
+        if saved {
+            self.saved = self.log.renames.len();
+            self.last_save = Some(now);
+        } else {
+            self.failed = true;
+        }
+    }
+}
+
+/// Whether the log at `path` still holds just `renames`, not undone. One
+/// that can't be read is taken as unchanged: the save then writes it again.
+fn still_as_saved(path: &Path, renames: &[RenamePair]) -> bool {
+    let Some(on_disk) = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<RenameLog>(&bytes).ok())
+    else {
+        return true;
+    };
+    !on_disk.undone && on_disk.renames == renames
 }
 
 fn now_unix_secs() -> u64 {
@@ -618,7 +698,10 @@ fn now_unix_secs() -> u64 {
 }
 
 fn write_log(log_dir: &Path, log: &RenameLog) -> Option<PathBuf> {
-    std::fs::create_dir_all(log_dir).ok()?;
+    if let Err(e) = std::fs::create_dir_all(log_dir) {
+        crate::log_markdown(&crate::messages::rename_log_not_saved(log_dir.display(), e));
+        return None;
+    }
     // Seconds plus a counter, so two batches in one second keep both logs.
     let mut n = 0;
     let path = loop {

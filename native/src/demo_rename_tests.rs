@@ -140,9 +140,19 @@ fn apply_and_undo_count_every_file_they_try() {
     assert!(dir.join("a.dem").exists());
 }
 
-/// The Undo log is saved after each rename, not once the batch ends, so a
-/// batch cut off partway (Studio closed, a crash) keeps the Undo for the
-/// renames it did; the batch still has one log (#1945).
+/// A clock for [`apply_timed`] that moves on `step` at each reading.
+fn clock(step: std::time::Duration) -> impl FnMut() -> std::time::Instant {
+    let start = std::time::Instant::now();
+    let mut readings = 0;
+    move || {
+        readings += 1;
+        start + step * readings
+    }
+}
+
+/// The Undo log is saved as the batch goes, not once it ends, so a batch
+/// cut off partway (Studio closed, a crash) keeps the Undo for the renames
+/// it did; the batch still has one log (#1945).
 #[test]
 fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
     let dir = Scratch::new("demo_rename_log_each");
@@ -151,7 +161,7 @@ fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
     std::fs::write(dir.join("b.dem"), b"b").unwrap();
     std::fs::write(dir.join("taken.dem"), b"t").unwrap();
     let mut on_disk = Vec::new();
-    apply_reporting(
+    apply_timed(
         &[
             pair(&dir, "a.dem", "x.dem"),
             // Refused (never replaces a file): the log keeps the first.
@@ -161,12 +171,87 @@ fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
         &logs,
         &dir.join("p47"),
         &mut |_, _| on_disk.push(undoable(&logs).map(|b| b.count)),
+        // A save is due at every rename: each is half a second apart.
+        &mut clock(LOG_SAVE_EVERY),
     );
     assert_eq!(on_disk, vec![Some(1), Some(1), Some(2)]);
     assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
     let undone = undo_last(&logs, &dir.join("p47"));
     assert_eq!(undone.renamed.len(), 2, "{undone:?}");
     assert!(dir.join("a.dem").exists() && dir.join("b.dem").exists());
+}
+
+/// A fast batch saves its Undo log after the first rename and at the end,
+/// not after every demo: each save rewrites the whole log and waits for the
+/// disk, which grew with the square of the batch (#1945).
+#[test]
+fn a_fast_batch_saves_its_undo_log_at_the_first_rename_and_the_end() {
+    let dir = Scratch::new("demo_rename_log_throttled");
+    let logs = dir.join("logs");
+    let pairs: Vec<RenamePair> = (0..60)
+        .map(|i| {
+            std::fs::write(dir.join(format!("d{i}.dem")), b"d").unwrap();
+            pair(&dir, &format!("d{i}.dem"), &format!("r{i}.dem"))
+        })
+        .collect();
+    let mut on_disk = Vec::new();
+    let outcome = apply_timed(
+        &pairs,
+        &logs,
+        &dir.join("p47"),
+        &mut |_, _| on_disk.push(undoable(&logs).map(|b| b.count)),
+        // No time passes: only the first rename's save and the last.
+        &mut clock(std::time::Duration::ZERO),
+    );
+    assert!(on_disk.iter().all(|count| *count == Some(1)), "{on_disk:?}");
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(60));
+    assert_eq!(outcome.renamed.len(), 60);
+    assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
+}
+
+/// An Undo taken while a batch runs (another Studio open on the PC) is not
+/// overwritten by the batch's next save: the renames since go to a new log,
+/// and the next Undo puts back only those (#1945).
+#[test]
+fn an_undo_taken_mid_batch_is_not_overwritten() {
+    let dir = Scratch::new("demo_rename_undo_mid_batch");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    let mut undone_mid = None;
+    apply_timed(
+        &[pair(&dir, "a.dem", "x.dem"), pair(&dir, "b.dem", "y.dem")],
+        &logs,
+        &records,
+        &mut |done, _| {
+            if done == 1 {
+                undone_mid = Some(undo_last(&logs, &records));
+            }
+        },
+        &mut clock(LOG_SAVE_EVERY),
+    );
+    let undone_mid = undone_mid.unwrap();
+    assert_eq!(undone_mid.renamed, vec![pair(&dir, "x.dem", "a.dem")]);
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed, vec![pair(&dir, "y.dem", "b.dem")]);
+    assert!(undone.failed.is_empty(), "{undone:?}");
+    assert!(dir.join("a.dem").exists() && dir.join("b.dem").exists());
+    assert_eq!(undoable(&logs), None);
+}
+
+/// A log folder that can't be made leaves the batch without an Undo, and
+/// renames the demos all the same; the activity log says why (#1945).
+#[test]
+fn a_log_folder_that_cannot_be_made_still_renames() {
+    let dir = Scratch::new("demo_rename_log_folder_is_a_file");
+    let logs = dir.join("logs");
+    std::fs::write(&logs, b"not a folder").unwrap();
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    let outcome = apply(&[pair(&dir, "a.dem", "x.dem")], &logs, &dir.join("p47"));
+    assert_eq!(outcome.renamed.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.log, None);
+    assert!(dir.join("x.dem").exists());
 }
 
 #[test]
@@ -331,16 +416,31 @@ fn a_demo_no_record_names_is_not_renamed_while_a_convert_runs() {
     assert!(outcome.failed.is_empty(), "{outcome:?}");
 }
 
-/// A rename on a PC that never converted a demo makes no convert record
-/// folder: no convert can be running there (#1945).
+/// Every rename takes the record lock, also with no record folder yet (a
+/// first start, before recovery made it), and frees it once done (#1945).
 #[test]
-fn a_plain_rename_makes_no_convert_record_folder() {
+fn a_plain_rename_takes_the_lock_and_frees_it() {
     let dir = Scratch::new("demo_rename_no_records");
     let (logs, records) = (dir.join("logs"), dir.join("p47"));
     std::fs::write(dir.join("x.dem"), b"x").unwrap();
     let outcome = apply(&[pair(&dir, "x.dem", "y.dem")], &logs, &records);
     assert!(outcome.failed.is_empty(), "{outcome:?}");
-    assert!(!records.exists());
+    // Taken: the lock made its folder. Freed: it can be taken again.
+    assert!(
+        records
+            .join(crate::patch::protocol47_files::lock::LOCK_FILE)
+            .is_file()
+    );
+    assert!(crate::patch::protocol47_files::lock::try_hold(&records).is_ok());
+}
+
+/// A convert, Undo or recovery refused while a rename holds the lock names
+/// Rename Demos among what may hold it (#1945).
+#[test]
+fn the_lock_messages_name_rename_demos() {
+    use crate::messages::protocol47 as m;
+    assert!(m::LOCK_HELD.contains("Rename Demos"));
+    assert!(m::RECOVER_SKIPPED_LOCKED.contains("Rename Demos"));
 }
 
 /// A record entry naming `demo` (its kept original `kept`) in `records`,
