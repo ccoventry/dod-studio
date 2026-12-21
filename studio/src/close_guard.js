@@ -12,7 +12,7 @@ import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
-import { setClosing } from './error_reporter.js';
+import { setClosing } from './toast.js';
 
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()

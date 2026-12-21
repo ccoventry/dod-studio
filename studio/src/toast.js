@@ -7,6 +7,24 @@ export function toastLogLine(message, type = 'info') {
   return `[toast ${type}] ${String(message).replace(/\s*\n\s*/g, ' ').trim()}`;
 }
 
+// Set while Studio closes or restarts: a call racing the webview's teardown
+// rejects with "failed to send message to the webview", and whichever path
+// reports it (the error reporter, an ipc_bridge.js wrapper's own toast) shows
+// no fault to the user in the moment before the window goes (#2012). Each
+// such toast is still logged.
+let closing = false;
+
+/** Whether Studio is closing: set once every close prompt has been answered
+ *  (close_guard.js) or a restart or install is under way (updater_pane.js),
+ *  and cleared if that fails and Studio stays open (#2012). */
+export function setClosing(on) {
+  closing = !!on;
+}
+
+export function isClosing() {
+  return closing;
+}
+
 /** The message each toast on screen was shown with: a sticky toast's
  *  `textContent` also holds its × button, so it can't be compared (#1835). */
 const toastMessages = new WeakMap();
@@ -28,6 +46,10 @@ export function showToast(message, type = 'info', duration = 3000, { action, act
     (t) => t.className === className && toastMessages.get(t) === String(message),
   )) return;
 
+  if (closing && type === 'error') {
+    logFrontendEvent(`${toastLogLine(message, type)} ${STRINGS.TOAST_NOT_SHOWN_CLOSING}`);
+    return;
+  }
   logFrontendEvent(toastLogLine(message, type));
 
   if (!container) {

@@ -18,23 +18,11 @@
 // spam the screen.
 
 import { logFrontendEvent } from './ipc_bridge.js';
-import { showToast } from './toast.js';
+import { isClosing, showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 const MAX_TOASTS_PER_SESSION = 3;
 let toastCount = 0;
-// Set while Studio closes: a call racing the webview's teardown rejects with
-// "failed to send message to the webview", which is no fault to show the
-// user in the moment before the window goes (#2012). Still logged.
-let closing = false;
-
-/** Whether Studio is closing (close_guard.js sets it once every close
- *  prompt has been answered, and clears it if the close fails): while it is,
- *  an uncaught error is logged but shows no toast (#2012). */
-export function setClosing(on) {
-  closing = !!on;
-}
-
 function describeError(err) {
   if (err instanceof Error) {
     return { message: err.message, stack: err.stack || STRINGS.ERROR_REPORTER.NO_STACK };
@@ -50,9 +38,14 @@ function reportUncaught(source, err) {
   // purpose, since the whole point is not blending into the raw trace.
   console.error(`[dod-studio] Uncaught ${source}:`, err);
 
+  // While Studio closes (toast.js's flag), the line says so and no toast
+  // shows or counts toward the cap (#2012).
+  if (isClosing()) {
+    logFrontendEvent(STRINGS.ERROR_REPORTER.uncaughtWhileClosingLog(source, message, stack));
+    return;
+  }
   logFrontendEvent(STRINGS.ERROR_REPORTER.uncaughtLog(source, message, stack));
 
-  if (closing) return;
   toastCount += 1;
   if (toastCount <= MAX_TOASTS_PER_SESSION) {
     showToast(STRINGS.ERROR_REPORTER.somethingWentWrong(message), 'error', 6000);

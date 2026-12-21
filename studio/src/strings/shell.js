@@ -4,6 +4,8 @@
 export const SHELL_STRINGS = {
   // A sticky toast's close button (toast.js).
   TOAST_DISMISS: 'Dismiss',
+  // After an error toast's log line while Studio closes, when it isn't shown (toast.js, #2012).
+  TOAST_NOT_SHOWN_CLOSING: '(not shown: Studio was closing)',
   // ── Top Navigation / Header ─────────────────────────────────────────────
   NAV: {
     APP_TITLE: 'DoD Studio',
@@ -143,6 +145,8 @@ export const SHELL_STRINGS = {
     NO_STACK: '(no stack)',
     NOT_AN_ERROR_OBJECT: '(not an Error object)',
     uncaughtLog: (source, message, stack) => `[error] Uncaught ${source}: ${message}\n${stack}`,
+    // The same, once every close prompt is answered: most likely a call the window's teardown cut off (#2012).
+    uncaughtWhileClosingLog: (source, message, stack) => `[error] Uncaught ${source} while Studio was closing: ${message}\n${stack}`,
     somethingWentWrong: (message) => `Something went wrong (${message}). Details are in the activity log (Help → View Logs).`,
   },
   // ── Footer ────────────────────────────────────────────────────────────

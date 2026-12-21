@@ -11,8 +11,8 @@ vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
-const errorReporter = vi.hoisted(() => ({ setClosing: vi.fn() }));
-vi.mock('./error_reporter.js', () => errorReporter);
+const closingFlag = vi.hoisted(() => ({ setClosing: vi.fn(), showToast: vi.fn() }));
+vi.mock('./toast.js', () => closingFlag);
 
 const { startCloseGuard } = await import('./close_guard.js');
 const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
@@ -59,27 +59,27 @@ describe('close guard (#1747)', () => {
     expect(batchId()).toBe(batchSerial());
   });
 
-  it('tells the error reporter Studio is closing before the shutdown work, so a teardown rejection shows no toast (#2012)', async () => {
-    errorReporter.setClosing.mockClear();
+  it('marks Studio as closing before the shutdown work, so a teardown rejection shows no toast (#2012)', async () => {
+    closingFlag.setClosing.mockClear();
     const app = guard({ persistAppSettings: vi.fn(async () => {
-      expect(errorReporter.setClosing).toHaveBeenLastCalledWith(true);
+      expect(closingFlag.setClosing).toHaveBeenLastCalledWith(true);
     }) });
     await closeHandler({ preventDefault: () => {} });
     expect(app.persistAppSettings).toHaveBeenCalled();
-    expect(errorReporter.setClosing).toHaveBeenLastCalledWith(true);
+    expect(closingFlag.setClosing).toHaveBeenLastCalledWith(true);
   });
 
   it('a close whose shutdown work fails clears the closing flag again', async () => {
-    errorReporter.setClosing.mockClear();
+    closingFlag.setClosing.mockClear();
     guard({ persistAppSettings: vi.fn(async () => { throw new Error('disk full'); }) });
     await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('disk full');
-    expect(errorReporter.setClosing.mock.calls).toEqual([[true], [false]]);
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
   });
 
   it('a cancelled close never marks Studio as closing', async () => {
-    errorReporter.setClosing.mockClear();
+    closingFlag.setClosing.mockClear();
     guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
     await closeHandler({ preventDefault: () => {} });
-    expect(errorReporter.setClosing).not.toHaveBeenCalled();
+    expect(closingFlag.setClosing).not.toHaveBeenCalled();
   });
 });

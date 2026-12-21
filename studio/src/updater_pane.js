@@ -6,6 +6,7 @@ import { STRINGS } from './strings.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
+import { isClosing, setClosing, showToast } from './toast.js';
 
 function currentChannel() {
   return document.querySelector('#config-update-channel')?.value || 'stable';
@@ -190,8 +191,14 @@ async function beginDownloadAndInstall() {
   try {
     await downloadAndInstallUpdate();
   } catch (err) {
-    // ipc_bridge.js already toasted; leave the button re-enabled so the user
-    // can retry rather than getting stuck on a dead "Download & Install".
+    // ipc_bridge.js already toasted, unless the install step had begun and
+    // marked Studio as closing (#2012): Studio stays open, so clear it and
+    // show that toast now. Leave the button re-enabled so the user can retry
+    // rather than getting stuck on a dead "Download & Install".
+    if (isClosing()) {
+      setClosing(false);
+      showToast(STRINGS.IPC.updateInstallFailed(err), 'error');
+    }
     installing = false;
     if (downloadBtn) downloadBtn.disabled = found.batchRunning;
     if (progressContainer) progressContainer.style.display = 'none';
@@ -248,7 +255,15 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
     // the app relaunches.
     if (batchGuard?.refuseDuringBatch()) return;
     await persistSettings?.();
-    restartApp();
+    // The restart tears the webview down as a close does (#2012); a restart
+    // that fails leaves Studio open, so its errors show again.
+    setClosing(true);
+    try {
+      await restartApp();
+    } catch (err) {
+      setClosing(false);
+      throw err;
+    }
   });
 
   // Throttled to ~33 ms in Rust (download_progress.rs), the last count
@@ -260,7 +275,9 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
     setStatus(updateDownloadLine(event.payload));
   });
 
+  // The installer closes Studio once this step starts (#2012).
   listen('update_installing', () => {
+    setClosing(true);
     showUpdateProgress();
     showSliding(document.querySelector('#update-progress-bar'));
     setStatus(STRINGS.UPDATE_MODAL.STATUS_INSTALLING);
