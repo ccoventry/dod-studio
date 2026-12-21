@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use super::game_pipe::server_pid;
+
 /// The game's cvars pipe. Must match `goldsrc-hooks`'
 /// `cvar_list::cvars_pipe_name` to the character.
 pub fn cvars_pipe_name(pid: u32) -> String {
@@ -262,25 +264,6 @@ fn read_up_to(mut source: impl std::io::Read, most: usize, stop: &AtomicBool) ->
             Err(e) => return ReadOutcome::Failed(e.to_string()),
         }
     }
-}
-
-/// The pid of the process serving the pipe, when Windows can say.
-#[cfg(windows)]
-fn server_pid(pipe: &std::fs::File) -> Option<u32> {
-    use std::os::windows::io::AsRawHandle;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetNamedPipeServerProcessId(pipe: *mut std::ffi::c_void, pid: *mut u32) -> i32;
-    }
-    let mut pid = 0u32;
-    // SAFETY: `pipe` owns the handle; only `pid` is written.
-    let ok = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) };
-    (ok != 0).then_some(pid)
-}
-
-#[cfg(not(windows))]
-fn server_pid(_pipe: &std::fs::File) -> Option<u32> {
-    None
 }
 
 /// Cancels the blocking read `reader` is in, if any.
