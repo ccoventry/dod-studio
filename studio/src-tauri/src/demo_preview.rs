@@ -151,7 +151,7 @@ fn patch_bookmark_previews(
             .with_extension(native::shared::paths::PREVIEW_SIDECAR_EXT);
         // Taken before the patch reads the file: one changed during it then
         // never matches, and is patched again next time.
-        let source_id = FileId::of(&job.source_demo);
+        let source_id = FileId::of(Path::new(&job.source_demo));
         if preview_is_of(&job.output_demo, &sidecar_path, source_id.as_ref()) {
             // Already previewed in an earlier session from this same file —
             // the bookmark set is derived purely from this demo's own
