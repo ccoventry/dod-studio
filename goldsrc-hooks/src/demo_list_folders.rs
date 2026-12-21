@@ -22,9 +22,11 @@
 //!   fill is the only code that passes it -- gets this module's listing of the
 //!   current folder instead: `../`, each subfolder as `name/`, then the demos.
 //!   Every row is a full path from `dod/`, so a demo row is already what
-//!   `viewdemo` needs; one with a space, `:` or `;` is wrapped in quotes, which the
-//!   demo bar passes through unchanged. Every other call goes straight to the
-//!   file system.
+//!   `viewdemo` needs; one with a space is wrapped in quotes, which the
+//!   demo bar passes through unchanged. A demo whose path has a `;` is left
+//!   out of the game's window, since the bar cuts the line there even inside
+//!   quotes; the Demos tab still lists and loads it (#2148). Every other call
+//!   goes straight to the file system.
 //! - **The window's `OnCommand`** (slot 87). `load` on a row ending in `/`
 //!   makes that folder current and runs the fill again, which re-reads the
 //!   list; any other row, and any other command, goes to the window's own
@@ -866,11 +868,17 @@ fn rows(
             out.push(format!("{folder}{name}/"));
         } else if name.to_ascii_lowercase().ends_with(".dem") {
             let path = format!("{folder}{name}");
-            // The demo bar runs `viewdemo <row>` unquoted: the console
-            // splits an unquoted `D:/...` at the `:`, and its command buffer
-            // ends the command at an unquoted `;`, so `t;quit.dem` would run
-            // `quit` (#2148).
-            demos.push(if path.contains([' ', ':', ';']) {
+            // The game's window (the one with the up row) hands a demo row to
+            // its demo bar, which cuts `viewdemo <row>` at the first `;`,
+            // quoted or not, and so opens a file that is not there; such a
+            // demo is left out of that window and loads from the Demos tab,
+            // which runs its own quoted line (#2148).
+            if up_row && path.contains(';') {
+                continue;
+            }
+            // The demo bar runs `viewdemo <row>` unquoted, and the console
+            // splits an unquoted `D:/...` at the `:`.
+            demos.push(if path.contains(' ') || path.contains(':') {
                 format!("\"{path}\"")
             } else {
                 path

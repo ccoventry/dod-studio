@@ -268,14 +268,34 @@ fn rows_are_parent_folders_then_demos_with_spaces_quoted() {
     );
 }
 
-/// The demo bar runs `viewdemo <row>` as it is, so a `;` left bare would end
-/// the command there and run the rest (#2148).
+/// The game's demo bar cuts `viewdemo <row>` at the first `;`, quoted or
+/// not, so a demo with one can't load from the game's window: it is left out
+/// there, and the Demos tab (no up row) still lists it (#2148).
 #[test]
-fn a_demo_row_with_a_semicolon_is_quoted() {
-    let entries = [("t;quit.dem".to_string(), false)];
+fn a_demo_row_with_a_semicolon_is_left_out_of_the_games_window() {
+    let entries = [
+        ("t;screenshot;x.dem".to_string(), false),
+        ("a.dem".to_string(), false),
+        ("my clip.dem".to_string(), false),
+        ("sub".to_string(), true),
+    ];
+    assert_eq!(
+        rows("demos/", entries.clone(), |_, _| true, true),
+        vec![
+            "demos/../",
+            "demos/sub/",
+            "demos/a.dem",
+            "\"demos/my clip.dem\"",
+        ]
+    );
     assert_eq!(
         rows("demos/", entries, |_, _| true, false),
-        vec!["\"demos/t;quit.dem\""]
+        vec![
+            "demos/sub/",
+            "demos/t;screenshot;x.dem",
+            "demos/a.dem",
+            "\"demos/my clip.dem\"",
+        ]
     );
 }
 
