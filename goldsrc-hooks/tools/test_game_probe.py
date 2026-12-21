@@ -117,6 +117,37 @@ class HookLogPathTests(unittest.TestCase):
             self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
 
 
+class GameEnvTests(unittest.TestCase):
+    """#2038: a probe's game keeps the hook's files in the run's folder, not the user's."""
+
+    OUT = "G:/tests/game-probe/run1"
+
+    def test_the_game_gets_a_data_folder_under_the_probes_output_by_default(self):
+        env = game_probe.game_env(self.OUT, False, {"APPDATA": "C:/Roaming"})
+        self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(game_probe.Path(self.OUT) / "dod-studio"))
+
+    def test_owner_data_leaves_the_data_folder_unset(self):
+        env = game_probe.game_env(self.OUT, True, {"APPDATA": "C:/Roaming"})
+        self.assertNotIn("DOD_STUDIO_DATA_DIR", env)
+
+    def test_a_data_folder_the_environment_already_names_is_kept(self):
+        env = game_probe.game_env(self.OUT, False, {"DOD_STUDIO_DATA_DIR": "G:/tests/live/dod-studio"})
+        self.assertEqual(env["DOD_STUDIO_DATA_DIR"], "G:/tests/live/dod-studio")
+
+    def test_the_game_always_gets_steams_app_id(self):
+        for owner_data in (False, True):
+            self.assertEqual(game_probe.game_env(self.OUT, owner_data, {})["SteamAppId"], "30")
+
+    def test_the_hook_log_is_read_from_the_probes_data_folder(self):
+        env = game_probe.game_env(self.OUT, False, {})
+        self.assertEqual(game_probe.hook_log_path(env).parent,
+                         game_probe.Path(self.OUT) / "dod-studio" / "logs")
+
+    def test_a_log_dir_still_moves_the_log_out_of_the_probes_data_folder(self):
+        env = game_probe.game_env(self.OUT, False, {"DOD_STUDIO_LOG_DIR": "/tests/logs"})
+        self.assertEqual(game_probe.hook_log_path(env).parent, game_probe.Path("/tests/logs"))
+
+
 class PreflightTests(unittest.TestCase):
     def test_off_windows_it_refuses_before_any_win32_call(self):
         with mock.patch.object(game_probe, "WINDOWS", False), \
