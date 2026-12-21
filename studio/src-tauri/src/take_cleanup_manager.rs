@@ -29,8 +29,8 @@ use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::take_cleanup::{
-    AfterFinish, CleanupPolicy, RoomPlan, RoomStep, SpaceNeed, finished_at, folder_key, format_gb,
-    plan_room,
+    AfterFinish, CleanupPolicy, KeptAfterFinish, RoomPlan, RoomStep, SpaceNeed, folder_key,
+    format_gb, kept_after_finish, plan_room,
 };
 use native::hlcr::take_delete::{
     TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
@@ -426,13 +426,23 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             if !all_jobs_finished(&render.take_statuses(&folder)) {
                 continue;
             }
-            let history = native::hlcr::take_meta::read_history(path);
-            let streams = native::hlcr::take_cleanup::streams_on_disk(path);
-            if finished_at(&history, &streams, |p| Path::new(p).is_file()).is_none() {
-                log_markdown(
-                    &crate::messages::take_cleanup::take_cleanup_stays_unfinished(path.display()),
-                );
-                continue;
+            match kept_after_finish(path, |p| Path::new(p).is_file()) {
+                None => {}
+                Some(KeptAfterFinish::Unfinished) => {
+                    log_markdown(
+                        &crate::messages::take_cleanup::take_cleanup_stays_unfinished(
+                            path.display(),
+                        ),
+                    );
+                    continue;
+                }
+                Some(KeptAfterFinish::Partial(partial)) => {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_stays_partial(
+                        path.display(),
+                        partial,
+                    ));
+                    continue;
+                }
             }
             // The Delete Take check first, so a take that won't be deleted
             // (say, rendered from outside the Destinations folders) keeps its

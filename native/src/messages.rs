@@ -30,6 +30,7 @@ pub mod game_requests;
 pub mod game_reuse;
 pub mod hd;
 pub mod headshot_louder;
+pub mod highlights;
 pub mod hook_dll;
 pub mod killfeed_layout;
 pub mod map_builds;
@@ -543,6 +544,19 @@ pub fn take_frames_no_stream(stream: &str, take: impl Display) -> String {
 
 pub fn take_frames_no_length(video: impl Display) -> String {
     format!("FFmpeg can't tell how long {video} is, so no frames were picked")
+}
+
+/// Activity-log line: frames were made for a take's stream.
+pub fn take_frames_made(take: impl Display, stream: &str, frames: usize, secs: f64) -> String {
+    format!(
+        "[take frames] made {frames} frame(s) of {stream} in {take} in {}",
+        crate::utils::duration_text::duration_text(secs)
+    )
+}
+
+/// Activity-log line: making a take's frames failed.
+pub fn take_frames_failed(take: impl Display, stream: &str, err: impl Display) -> String {
+    format!("[take frames] {stream} in {take} failed: {err}")
 }
 
 pub fn take_frames_no_frame(at: &str, source: impl Display) -> String {
@@ -1521,11 +1535,15 @@ pub const OBS_START_CANCELLED_LOG: &str =
 pub const OBS_BLOCK_STARTED_WHILE_RECORDING: &str = "⚠️ **OBS** — a new block started while still recording; closing the previous \
      take first. A `STOP_RECORD` marker was missed.";
 
-pub fn obs_lost_connection_salvaged(err: impl Display, video: impl Display) -> String {
+/// OBS's `StopRecord` failed at a clip's end and its file was salvaged
+/// (#2066): the recording had already ended, or the connection dropped.
+pub fn obs_stop_failed_salvaged(err: impl Display, video: impl Display) -> String {
     format!(
-        "⚠️ **OBS** — lost the connection mid-block ({err}). Salvaged \
-         `{video}`. It will be short and its last moment damaged, because the \
-         recording was cut off rather than stopped."
+        "⚠️ **OBS** — stopping the recording at the clip's end failed ({err}): \
+         OBS's recording had already ended, or the connection dropped. Salvaged \
+         `{video}` as a partial take: it ends where OBS's recording did (if the \
+         connection dropped, its last moment may be damaged), so it is not \
+         counted as captured."
     )
 }
 

@@ -34,7 +34,7 @@
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
-import { bestFirst, fileStem, first, heldByCopies, isSplitPieceOf, recordingKind, splitPieceStems } from './same_highlight.js';
+import { bestFirst, fileStem, first, heldByCopies, isPieceNameOfMap, isSplitPieceOf, recordingKind } from './same_highlight.js';
 import { scanIsCurrent } from './scan_version.js';
 
 /** Frames a whole copy of a multi-map recording, or its Split Maps pieces
@@ -158,7 +158,7 @@ function isAsLong(frames, demo) {
 function isPieceOfMap(piece, demo, index) {
   return recordingKind(piece) === recordingKind(demo) && isSplitPieceOf(piece, demo)
     && piece.signon_maps[0].toLowerCase() === demo.signon_maps[index].toLowerCase()
-    && splitPieceStems(fileStem(demo.path), demo.signon_maps, index).includes(fileStem(piece.path));
+    && isPieceNameOfMap(fileStem(piece.path), fileStem(demo.path), demo.signon_maps, index);
 }
 
 /** Whether the Split Maps pieces in `demos` hold all of `demo`: an undamaged

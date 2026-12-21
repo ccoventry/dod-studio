@@ -186,6 +186,24 @@ pub async fn obs_test_analyze(
     ffmpeg_path: Option<String>,
     obs_fps: i32,
 ) -> Result<ObsTestResult, String> {
+    let started = std::time::Instant::now();
+    let result = analyze_take(app, &state, take_folder, ffmpeg_path, obs_fps).await;
+    let secs = started.elapsed().as_secs_f64();
+    native::log_markdown(&match &result {
+        Ok(r) => crate::messages::obs_test::analyze_ended(r.verdict.level, r.verdict.cause, secs),
+        Err(e) => crate::messages::obs_test::analyze_failed(e),
+    });
+    result
+}
+
+/// The work of [`obs_test_analyze`], which logs its end.
+async fn analyze_take(
+    app: tauri::AppHandle,
+    state: &ObsTestManager,
+    take_folder: String,
+    ffmpeg_path: Option<String>,
+    obs_fps: i32,
+) -> Result<ObsTestResult, String> {
     let watch = lock_or_recover(&state.watch).take();
     let recording = match watch {
         Some(w) => tokio::task::spawn_blocking(move || w.finish())
@@ -201,6 +219,7 @@ pub async fn obs_test_analyze(
             .map_err(|e| e.to_string())?
     }
     .ok_or_else(|| crate::messages::obs_test_no_video(&folder))?;
+    native::log_markdown(&crate::messages::obs_test::analyze_started(video.display()));
     let ffmpeg = crate::render_live_ffmpeg::resolve_ffmpeg(ffmpeg_path.as_ref());
     let cancel = Arc::clone(&state.cancel);
     let emitter = app.clone();
@@ -251,14 +270,27 @@ fn test_session_folder(take_folder: &Path) -> Option<PathBuf> {
 #[tauri::command]
 pub async fn obs_test_delete_take(take_folder: String) -> Result<(), String> {
     let folder = test_session_folder(Path::new(&take_folder))
-        .ok_or_else(|| crate::messages::obs_test_not_a_test_folder(&take_folder))?;
-    tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&folder) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(crate::messages::obs_test_delete_failed(&folder, e)),
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        .ok_or_else(|| crate::messages::obs_test_not_a_test_folder(&take_folder));
+    let result = match folder {
+        Ok(folder) => {
+            let shown = folder.display().to_string();
+            let result =
+                tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&folder) {
+                    Ok(()) => Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(e) => Err(crate::messages::obs_test_delete_failed(&folder, e)),
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r);
+            (shown, result)
+        }
+        Err(e) => (take_folder, Err(e)),
+    };
+    native::log_markdown(&crate::messages::obs_test::delete_logged(
+        &result.0, &result.1,
+    ));
+    result.1
 }
 
 #[cfg(test)]

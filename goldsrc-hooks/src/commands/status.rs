@@ -212,6 +212,9 @@ fn status_text() -> String {
     if let Some(damage) = crate::demo_damage::status_line() {
         lines.push(damage);
     }
+    if let Some(player) = crate::demo_seek::status_line() {
+        lines.push(player);
+    }
     if let Some(cache) = crate::demoplayer_dict_cache::status_line() {
         lines.push(cache);
     }

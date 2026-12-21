@@ -208,9 +208,14 @@ test('a scan that finds one half split by reconnects asks to group it, and the g
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
-  const prompt = page.locator('#toast-container .toast', { hasText: 'look like one half' });
-  await expect(prompt).toContainText('These 2 demos look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
-  await prompt.getByRole('button', { name: 'Group', exact: true }).click();
+  const prompt = page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]');
+  // The bar says so; Review & fix opens the list (by event: the Setup window covers the page in this boot).
+  await expect(page.locator('#queue-attention-text')).toHaveText('⚠ 2 demos need attention: 1 to group');
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
+  await expect(prompt).toContainText('h1_p1.dem, h1_p2.dem');
+  await expect(prompt).toContainText('Look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
+  // The Setup window covers the page in this boot: the click goes by event.
+  await prompt.getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
   // One row for the group, its parts folded under it.
   const groupRow = page.locator('#master-demo-table-body .queue-group-row');
   await expect(groupRow).toHaveCount(1);
@@ -250,7 +255,8 @@ async function groupedHalf(page) {
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
-  await page.locator('#toast-container .toast', { hasText: 'one half' }).getByRole('button', { name: 'Group', exact: true }).click();
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
+  await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
   // The Setup window covers the page in this boot: clicks go by event.
   await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('click');
   await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(2);
@@ -408,4 +414,18 @@ test('a boot whose scripts never arrive reloads once, then says to restart', asy
   await expect(banner).toContainText('even after a reload', { timeout: 15000 });
   expect(await page.evaluate(() => window.dodStudioBoot.state())).toBe('stuck');
   expect(await page.evaluate(() => sessionStorage.getItem('dodstudio.bootReloaded'))).toBe('1');
+});
+
+// A spec's handler for a command lib.rs doesn't register is never called in the
+// built app; the mock throws for it, so the spec fails instead of passing
+// against a stale name (#2170).
+test('a handler for a command the app does not register fails the test', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.no_such_command = () => null;
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect.poll(() => pageErrors.join('\n')).toContain("a handler for 'no_such_command'");
+  // Expected here; left in place, fixtures.js would fail this test on it.
+  pageErrors.splice(0);
 });

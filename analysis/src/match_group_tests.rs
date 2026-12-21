@@ -326,6 +326,38 @@ fn known_risk_a_rematch_with_unchanged_names_merges() {
 }
 
 #[test]
+fn name_keys_keep_letters_and_digits_and_fall_back_for_symbols() {
+    assert_eq!(name_key("pb&j X"), name_key("pb j x"));
+    assert_eq!(name_key("Hildebrand?"), "hildebrand");
+    assert_eq!(name_key("Ünï~Cödé9"), "ünïcödé9");
+    assert_eq!(name_key("  ~~ "), "~~");
+}
+
+#[test]
+fn a_changed_tag_punctuation_between_halves_keeps_the_names_agreeing() {
+    // `alpha|ace` in the first half, `alpha&|ace` in the second: the same
+    // players, so the halves are one match of two halves.
+    let renamed = vec![
+        ("alpha1", "alpha&|ace"),
+        ("alpha2", "alpha&|bo"),
+        ("alpha3", "alpha&|cy"),
+        ("alpha4", "alpha&|dax"),
+        ("alpha5", "alpha&|eli"),
+        ("alpha6", "alpha&|fen"),
+        ("bravo1", "bravo!|ace"),
+        ("bravo2", "bravo!|bo"),
+        ("bravo3", "bravo!|cy"),
+        ("bravo4", "bravo!|dax"),
+        ("bravo5", "bravo!|eli"),
+        ("bravo6", "bravo!|fen"),
+    ];
+    let second = Spec { renamed, ..h2() };
+    let groups = group(&[("a", h1(), None), ("b", second, None)]);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].halves.len(), 2);
+}
+
+#[test]
 fn same_sides_without_kills_need_the_names_to_agree() {
     let piece = Spec { kills: 0, ..h1() };
     assert_eq!(

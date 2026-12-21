@@ -4,6 +4,7 @@
 
 import { parseSteamIdInput } from './steam_ids.js';
 import { folderOf, pathKey } from './path_display.js';
+import { splitPieceTable, mapsWithPieces } from './same_highlight.js';
 import { BYTES_PER_MB } from './byte_size.js';
 import { STRINGS } from './strings.js';
 
@@ -43,17 +44,85 @@ export function withoutNested(folders) {
   return unique.filter((f) => !unique.some((g) => g !== f && keyOf(f).startsWith(`${keyOf(g)}\\`)));
 }
 
+const STEAM_ID64 = /^\d{17}$/;
+
+/** Whether a queued piece could be of the search hit `m`: the same kind of
+ *  recording, and the same recorder when both sides name one: by SteamID64
+ *  when both have one, else by name, any name the recorder had in the demo (a
+ *  piece carries the name they had in its own map, so a rename between maps
+ *  must not matter). */
+function sameRecording(m, piece) {
+  const pov = m.demoType === 'POV';
+  if (piece?.is_pov === true && !pov) return false;
+  if (piece?.is_pov === false && pov) return false;
+  if (!pov) return true;
+  if (STEAM_ID64.test(m.recorderId || '') && STEAM_ID64.test(piece?.recorder_id || '')) {
+    return m.recorderId === piece.recorder_id;
+  }
+  const names = [m.recorderName, ...(m.recorderNames || [])].filter(Boolean).map((n) => n.toLowerCase());
+  const own = String(piece?.recorder_name || '').toLowerCase();
+  return names.length === 0 || !own || names.includes(own);
+}
+
+/** How many of the demo's maps have a piece in the queue, as `{ have, of }`,
+ *  trying the file name of the copy listed and of each other copy (a row is
+ *  listed under one copy's name, and the pieces carry the name Split Maps was
+ *  given): a map counts when any copy's name has its piece. */
+function piecesOf(m, table) {
+  const held = new Set();
+  let of = 0;
+  for (const path of [m.path, ...(m.copies || [])]) {
+    const found = mapsWithPieces({ path, signon_maps: m.maps }, table, (piece) => sameRecording(m, piece));
+    if (!found) continue;
+    of = found.of;
+    found.held.forEach((i) => held.add(i));
+  }
+  return of ? { have: held.size, of } : null;
+}
+
 /** The search's matches as table rows: each with `inProject`, true when a
  *  queued demo has the same content (its `file_key`) or sits at the match's
- *  path or one of its copies'. By content, since a project can hold a demo
- *  under another file name. */
+ *  path or one of its copies', or when the project holds the Split Maps piece
+ *  of every one of its maps. A demo with only some of its pieces in gets
+ *  `splitPieces: { have, of }` and stays not in project, so it can be ticked;
+ *  `splitPieces` is also set when all are in (#2076). A demo the project holds
+ *  only at another length (a trim or cut of the same recording, listed in the
+ *  match's `otherLengths`, #2075) gets `otherLengthHeld` and stays not in
+ *  project too. By content, since a project can hold a demo under another
+ *  file name. */
 export function rowsFor(matches, demos) {
   const keys = new Set((demos || []).map((d) => d?.file_key).filter(Boolean));
   const paths = new Set((demos || []).map((d) => pathKey(d?.path)).filter(Boolean));
-  return (matches || []).map((m) => ({
-    ...m,
-    inProject: keys.has(m.key) || [m.path, ...(m.copies || [])].some((p) => paths.has(pathKey(p))),
-  }));
+  const holds = (file) => keys.has(file.key) || [file.path, ...(file.copies || [])].some((p) => paths.has(pathKey(p)));
+  const table = splitPieceTable(demos);
+  return (matches || []).map((m) => {
+    const held = holds(m);
+    const splitPieces = held ? null : piecesOf(m, table);
+    const some = splitPieces && splitPieces.have > 0 ? splitPieces : null;
+    const inProject = held || Boolean(some && some.have === some.of);
+    const otherLengthHeld = !inProject && (m.otherLengths || []).some(holds);
+    return { ...m, inProject, splitPieces: some, otherLengthHeld };
+  });
+}
+
+/** The rows a search ticks to begin with and "Select all not in project"
+ *  ticks: those the project has no part of. A partly held demo, or one held
+ *  at another length, is left for the player to tick. */
+export function tickedAtStart(rows) {
+  return new Set(rows.filter((r) => !r.inProject && !r.splitPieces && !r.otherLengthHeld).map((r) => r.path));
+}
+
+/** What a row's In project cell says and its tooltip, as `{ text, title }`. */
+export function inProjectCell(row) {
+  const s = STRINGS.FIND_BY_PLAYER;
+  if (row.splitPieces) {
+    const { have, of } = row.splitPieces;
+    return have === of
+      ? { text: s.IN_PROJECT_SPLIT_PIECES, title: s.IN_PROJECT_SPLIT_PIECES_TITLE }
+      : { text: s.splitPiecesSome(have, of), title: s.SPLIT_PIECES_SOME_TITLE };
+  }
+  if (row.otherLengthHeld) return { text: s.IN_PROJECT_OTHER_LENGTH, title: s.IN_PROJECT_OTHER_LENGTH_TITLE };
+  return { text: row.inProject ? s.IN_PROJECT_YES : '', title: '' };
 }
 
 /** The progress bar and line for a `player_search_progress` event:
@@ -86,14 +155,34 @@ export function summaryText(outcome, rows, seconds) {
     notInProject: rows.filter((r) => !r.inProject).length,
     found: outcome.demosFound ?? 0,
     copies: outcome.copiesSkipped ?? 0,
+    otherLengths: rows.reduce((n, r) => n + (r.otherLengths || []).length, 0),
+    sameMatches: sameMatchCount(rows),
     fromCache: outcome.fromCache ?? 0,
     readNow: outcome.readNow ?? 0,
+    startsRead: outcome.startsRead ?? 0,
+    startsUnread: outcome.startsUnread ?? 0,
     inCloud: outcome.inCloud ?? 0,
     unreadable: outcome.unreadable ?? 0,
     notFound: outcome.foldersNotFound ?? [],
     seconds,
     cancelled: Boolean(outcome.cancelled),
   });
+}
+
+/** How many matches the rows list more than one recording of (#2119). */
+export function sameMatchCount(rows) {
+  return new Set((rows || []).map((r) => r.sameMatch).filter(Boolean)).size;
+}
+
+/** A row's Same match cell (#2119), as `{ text, title, band, bandTitle }`: the
+ *  match's number, the band class its rows share (the two tints taken in turn
+ *  so neighbouring matches read apart) and the tooltip on the band. Empty for
+ *  a row no other row shares a match with. */
+export function sameMatchCell(row) {
+  const n = row?.sameMatch;
+  if (!n) return { text: '', title: '', band: '', bandTitle: '' };
+  const s = STRINGS.FIND_BY_PLAYER;
+  return { text: s.matchLabel(n), title: s.MATCH_TITLE, band: n % 2 === 1 ? 'find-by-player-match-odd' : 'find-by-player-match-even', bandTitle: s.MATCH_BAND_TITLE };
 }
 
 /** What a row's Type cell says: `POV` when the player recorded the demo,

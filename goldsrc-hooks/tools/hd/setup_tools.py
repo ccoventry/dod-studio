@@ -4,7 +4,7 @@ Upscayl project. Safe to run again: anything already there is skipped.
 
 usage: python setup_tools.py
 """
-import io, os, sys, urllib.request, zipfile
+import io, os, sys, urllib.error, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEST = os.path.join(HERE, "realesrgan")
@@ -20,9 +20,36 @@ MODELS = {  # style: (base URL, model file name)
 }
 
 
+class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to another https URL. urllib's own handler
+    follows https to plain http, where anyone on the path could swap the
+    upscaler for something else (#2188, as the app's download, #2162)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise urllib.error.HTTPError(
+                req.full_url, code, f"refused a redirect to a non-https URL: {newurl}", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(HttpsOnlyRedirects)
+
+
+def download(url):
+    """The bytes at `url`, over https only: a plain http URL, a redirect to one
+    or any other failure ends the script with one line naming the URL (#2188).
+    Kept apart from `fetch` so `fetch` can add its own checks around it."""
+    if urllib.parse.urlsplit(url).scheme != "https":
+        sys.exit(f"{url}: refused a non-https URL")
+    try:
+        with OPENER.open(url) as r:
+            return r.read()
+    except urllib.error.URLError as err:
+        sys.exit(f"{url}: {err}")
+
+
 def fetch(url):
-    with urllib.request.urlopen(url) as r:
-        return r.read()
+    return download(url)
 
 
 def main():

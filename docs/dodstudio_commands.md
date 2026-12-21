@@ -45,7 +45,7 @@ choose, not a look: `ds_map_fix_dark_first_load` (#1933),
 saved `0` still turns it off. `ds_spec_skip_recorded_gun_resets` is `1` too and
 is read only while `ds_spec_match_pov` drives the view, so Match POV switches
 it (#2042). The rule and its
-reasons are in `CLAUDE.md`, "Stock look by default". Match POV, the sniper
+reasons are in `docs/hook_setting_rules.md`, "Stock look by default". Match POV, the sniper
 scope, the MG reload prompt and `ds_hud_hints_follow_ah` default to `0` for
 this reason (#1770, #1819), and so does
 every other fix to a demo's picture or sound (#1822): the restored gunshots
@@ -181,6 +181,12 @@ when off. Force-calls the per-frame `poll()` first, so chaining a cvar set
 and a status query on one `;`-joined console line reports the post-change
 state, not the state from before that line ran.
 
+It also shows a `demo player:` line read from DemoPlayer.dll: the demo's
+clock, its start and end, `paused` or `playing` (and `loading`) and the
+speed, or `no demo`, so Watch in Game's pause at a clip's end (#2113) can be
+read here. The `done:` line a hook-run batch writes when it finishes ends
+with `, clock <seconds>`, the demo clock it stopped at.
+
 ### `ds_hud_deathmsg`
 
 Raises DoD's four-line cap on the kill feed, moves it, hides frags, injects
@@ -213,7 +219,7 @@ HLAE's own
 | `ds_hud_deathmsg fallback default` | no backup faces: Tahoma only, as the game does (the default) |
 | `ds_hud_deathmsg scale <1..8>` | draw the weapon icons that many times their size (`1.5`, `2`, `3`), from the next frame on; the lines are spaced and right-aligned to match (with `scale`, `font`, `outline` or `background` in force they keep 1/160 of the screen's width clear of the right edge, or a quarter of the text's height when that is more, so a big last letter or a drop shadow is not cut), the names are centred on the line beside a taller icon, and an icon is centred on its line when the `font` is taller than it. It is the same sprite magnified (bilinear, alpha-tested), so HD HUD sprites (#728 (a)) are what make it sharp |
 | `ds_hud_deathmsg scale default` | the game's own size again (`scale 1` is the same) |
-| `ds_hud_deathmsg layout even` | every weapon icon in a box 26 rows tall (times `scale`), from the next frame on: every long gun's barrel on one line and its full magazine and bipod shown (a gun that doesn't fit is drawn smaller, its barrel kept on the line), pistols and launchers at their own size on that line, knives and grenades centred, so every line steps the same and the names are centred on it; each box is only as wide as its icon's art, so the names sit as close to a stick grenade as to a rifle (`gap` sets that space). It draws from DoD Studio's own atlas (`sprites\dodstudio_killfeed.spr` in `dod_addon`, built by `killfeed_icons.py --even`) and only while HD is on (`ds_hd_enabled 1`) and that atlas went up with its HD files; otherwise it says why in the status and the game's layout stays. Why goes to Studio too (a `KILLFEED_LAYOUT` line on the events pipe, once per change and again at each batch's start), which writes it to the activity log and warns under the capture status line while a batch runs (#1339). Works at `scale 1` with no `font` too |
+| `ds_hud_deathmsg layout even` | every weapon icon in a box 26 rows tall (times `scale`), from the next frame on: every long gun's barrel on one line and its full magazine and bipod shown (a gun that doesn't fit is drawn smaller, its barrel kept on the line), pistols and launchers at their own size on that line, knives and grenades centred, so every line steps the same and the names are centred on it; each box is only as wide as its icon's art, so the names sit as close to a stick grenade as to a rifle (`gap` sets that space). It draws from DoD Studio's own atlas for the HD style in use (`sprites\dodstudio_killfeed_<style>.spr` in `dod_addon`, built by `killfeed_icons.py --even`; `dodstudio_killfeed_overrides.spr` wins over every style, and the shared `dodstudio_killfeed.spr` older builds wrote is the fallback; a `ds_hd_style` change loads the new style's atlas, #2086; an atlas whose HD frames the session can't see, built while the game was open or its frames deleted, is passed over for the next, with a line in the hook log and a warning in Studio (built while the game was open: it shows after a restart; frames deleted: build or freeze it again); `ds_map_hide_asset add sprites/dodstudio_killfeed.spr` hides the even icons whatever atlas draws them) and only while HD is on (`ds_hd_enabled 1`) and that atlas went up with its HD files; otherwise it says why in the status and the game's layout stays. Why goes to Studio too (a `KILLFEED_LAYOUT` line on the events pipe, once per change and again at each batch's start), which writes it to the activity log and warns under the capture status line while a batch runs (#1339). Works at `scale 1` with no `font` too |
 | `ds_hud_deathmsg layout default` | the game's own boxes and spacing, with whatever icons the sheets hold (the default) |
 | `ds_hud_deathmsg gap <0..64>` | with `layout even`: that many screen px (not scaled by `scale`) between each name and the icon's art, on both sides, from the next frame on. Counted from the name's `outline` when one is drawn, and on the killer's side from the `font`'s `shadow` (1 px), so the visible space stays the same with them on; the names' own side bearings (a px or two per glyph) stay as the font draws them. The atlas's boxes are trimmed to each icon's art (atlas v2, `killfeed_icons.py --even`), so it is the same for a stick grenade as for a rifle; an atlas built before keeps each icon's empty columns |
 | `ds_hud_deathmsg gap default` | the game's spacing: 5 px between the killer's name and the icon, none between the icon and the victim's name (the default); with the trimmed atlas that is how far every icon now sits, as a rifle always did |
@@ -876,7 +882,7 @@ or `engine <console command>`. See `src/studio_panel.rs` (#408).
 
 ## Stock settings the hook extends
 
-Every stock cvar the hook extends has its own `ds_` setting, defaulting to `0`, because a stock cvar is not a fix's switch (`CLAUDE.md`, "Stock look by default"): the weapon list kept off screen under `hud_fastswitch 1` is behind `ds_hud_hide_weapon_list` (#1822), and the red crosshair that `cl_dynamic_xhair 1` opens while a POV demo's recorder runs is behind `ds_hud_crosshair_follow_dynamic` (#1823). Both are in the table above.
+Every stock cvar the hook extends has its own `ds_` setting, defaulting to `0`, because a stock cvar is not a fix's switch (`docs/hook_setting_rules.md`, "Stock look by default"): the weapon list kept off screen under `hud_fastswitch 1` is behind `ds_hud_hide_weapon_list` (#1822), and the red crosshair that `cl_dynamic_xhair 1` opens while a POV demo's recorder runs is behind `ds_hud_crosshair_follow_dynamic` (#1823). Both are in the table above.
 
 ## Renamed from `dodstudio_` (#555)
 

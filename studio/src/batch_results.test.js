@@ -21,6 +21,23 @@ describe('takeLabel', () => {
 });
 
 describe('resultsOf', () => {
+  it('does not count a rendered take the check also marked not captured as used (#2111)', () => {
+    const { rows, totals } = resultsOf({ blocks: [block({ captured: false, rendered: true, clip_verdict: { failed: 'no_stop' } }), block({ captured: true, renderable: false })] }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['failed', 'unrenderable']);
+    expect(totals.captured - totals.renderable).toBe(1);
+  });
+
+  it('shows a take rendered and kept as captured (#2111)', () => {
+    const { rows } = resultsOf({ blocks: [block({ captured: true, renderable: true, rendered: false })] }, dispatch());
+    expect(rows[0].status).toBe('ok');
+  });
+
+  it('shows a take rendered and deleted while capturing as rendered, not unrenderable (#2111)', () => {
+    const { rows, totals } = resultsOf({ blocks: [block({ captured: true, renderable: false, rendered: true }), block({ captured: true, renderable: false })] }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['rendered', 'unrenderable']);
+    expect(totals.renderable).toBe(1);
+  });
+
   it('shows a take OBS started late as late, with by how much (#1109)', () => {
     const { rows, totals } = resultsOf({ blocks: [block({ captured: true, renderable: true }), block({ started_late_ms: 240 })] }, dispatch());
     expect(rows.map((r) => r.status)).toEqual(['ok', 'late']);
@@ -65,6 +82,30 @@ describe('resultsOf', () => {
     expect(rows.map((r) => r.status)).toEqual(['ok', 'skipped', 'skipped']);
     expect(rows[1].skippedWhy).toBe(why);
     expect(STRINGS.BATCH_RESULTS.skippedByGame(why)).toContain(why);
+  });
+
+  it("shows a direct-to-video take whose FFmpeg never started as no video, with why, not Captured (#2082)", () => {
+    const { rows, totals } = resultsOf({
+      blocks: [
+        block({ captured: true, renderable: true }),
+        block({ captured: false, renderable: false, no_video: true, bytes: 900000 }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'no_video']);
+    expect(totals.captured).toBe(1);
+    expect(STRINGS.BATCH_RESULTS.STATUS.no_video).toContain("ffmpeg.ini");
+  });
+
+  it("shows an OBS take salvaged after OBS's stop failed as cut off, not Captured (#2066)", () => {
+    const { rows, totals } = resultsOf({
+      blocks: [
+        block({ captured: true, renderable: true }),
+        block({ captured: false, renderable: false, obs_salvaged: true, bytes: 900000 }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'obs_salvaged']);
+    expect(totals.captured).toBe(1);
+    expect(STRINGS.BATCH_RESULTS.STATUS.obs_salvaged).toContain("OBS's stop failed at the clip's end");
   });
 });
 

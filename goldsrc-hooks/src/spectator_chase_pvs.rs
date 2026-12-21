@@ -49,7 +49,7 @@
 //!
 //! Its own switch, [`NAME`], on by default: players vanishing around a chase
 //! camera because the game culls from the map's origin are a fault nobody
-//! would choose, not a look (#2042, CLAUDE.md "Stock look by default"). Read every
+//! would choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default"). Read every
 //! frame, so it can be switched mid-demo. `GOLDSRC_HOOKS_CHASE_PVS=0` turns it
 //! off for a session, whatever the cvar says.
 

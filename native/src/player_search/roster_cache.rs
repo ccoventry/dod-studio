@@ -12,14 +12,26 @@
 //! a cache: a missing, unreadable or older file starts it empty, and a failed
 //! save loses nothing but time.
 
+use super::recording::RecordingStart;
 use super::roster::Roster;
 use hl_demo_auditor::Stamp;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Bumped when what a roster holds, or how it is read, changes: an older
-/// file is dropped and every demo read again.
-const VERSION: u32 = 1;
+/// file is dropped and every demo read again, except as [`COMPATIBLE`] says.
+const VERSION: u32 = 4;
+
+/// Older files still read: their keys are as good as ever. Version 1's
+/// rosters lack the map list (`Roster::maps_read` false) and are read again
+/// whole; version 2's lack the recording key (`Roster::recording_read`
+/// false, #2075) and version 3's the server (`Roster::server`, #2119), and
+/// both are read again from their start only. Either way the demos stored
+/// only in the cloud stay listed as they were.
+const COMPATIBLE: [u32; 3] = [1, 2, 3];
+
+/// The last version whose rosters lack the server: their start is read again.
+const WITHOUT_SERVER: u32 = 3;
 
 /// The cache's file in the app data folder.
 pub fn cache_file() -> PathBuf {
@@ -57,7 +69,15 @@ impl RosterCache {
         let disk = std::fs::read(file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<OnDisk>(&bytes).ok())
-            .filter(|d| d.version == VERSION)
+            .filter(|d| d.version == VERSION || COMPATIBLE.contains(&d.version))
+            .map(|mut d| {
+                if d.version <= WITHOUT_SERVER {
+                    for roster in d.rosters.values_mut() {
+                        roster.recording_read = false;
+                    }
+                }
+                d
+            })
             .unwrap_or_default();
         Self {
             disk,
@@ -91,6 +111,30 @@ impl RosterCache {
     /// The roster read for the demo with `key`.
     pub fn roster(&self, key: &str) -> Option<&Roster> {
         self.disk.rosters.get(key)
+    }
+
+    /// Whether the roster for `key` is missing or lacks the map list: the
+    /// demo is read whole.
+    pub fn needs_read(&self, key: &str) -> bool {
+        self.roster(key).is_none_or(|r| !r.maps_read)
+    }
+
+    /// Whether the roster for `key` has all but what its start gives (the
+    /// recording key and the server): the demo's start is read for them.
+    pub fn needs_recording(&self, key: &str) -> bool {
+        self.roster(key)
+            .is_some_and(|r| r.maps_read && !r.recording_read)
+    }
+
+    /// Remembers what the start read for the demo with `key` gave (`None`:
+    /// a start with no key), when its roster is cached.
+    pub fn put_start(&mut self, key: &str, start: Option<RecordingStart>) {
+        if let Some(roster) = self.disk.rosters.get_mut(key) {
+            roster.server = start.as_ref().and_then(|s| s.server.clone());
+            roster.recording = start.map(|s| s.key);
+            roster.recording_read = true;
+            self.changed = true;
+        }
     }
 
     /// Remembers the roster of the demo with `key`.
@@ -155,6 +199,11 @@ mod tests {
         Roster {
             demo_type: DemoType::Pov,
             map: "dod_anzio".into(),
+            maps: vec!["dod_anzio".into()],
+            maps_read: true,
+            recording: None,
+            recording_read: true,
+            server: None,
             length_secs: Some(12.5),
             hltv_name: None,
             players: vec![RosterPlayer {

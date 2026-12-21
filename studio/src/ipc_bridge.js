@@ -638,6 +638,18 @@ export async function startCaptureBatch(payload) {
     });
 }
 
+/** Watch in Game (#2113): plays one highlight in the game as its capture
+ *  would look, without capturing it. Resolves `{ pid, launched }` once the
+ *  game has it; each step comes as a `watch_progress` event, a failure too,
+ *  so the rejection is rethrown for the caller only to end its wait. */
+export async function watchInGame(payload) {
+  return invoke("watch_in_game", { payload })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_in_game):", err);
+      throw err;
+    });
+}
+
 // ── OBS capture test (#646) ─────────────────────────────────────────────────
 // Each rethrows: obs_capture_test.js shows the reason on its own panel.
 function obsTestCall(command, args) {

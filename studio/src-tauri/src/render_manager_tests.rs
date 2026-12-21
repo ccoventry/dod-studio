@@ -132,6 +132,7 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
         video_file: None,
         alpha_folder: None,
         clip_name: None,
+        partial: None,
     };
     let queued: Vec<QueuedTake> = [100, 300]
         .into_iter()

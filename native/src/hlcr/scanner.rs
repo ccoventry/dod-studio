@@ -102,6 +102,14 @@ pub struct ClipData {
     /// no loaded project knows, which keeps the `<demo>_<take>` name.
     #[serde(default)]
     pub clip_name: Option<String>,
+    /// Why the take is not the whole clip, from the OBS state beside it
+    /// (`obs::take_state::PartialTake`, #2110): a late start, a failed stop,
+    /// a recording Studio never saw stop, or a state file that can't be read.
+    /// The Render tab marks the row, and take cleanup never deletes the take
+    /// by itself. Read by the scan; `None` for a whole take and every other
+    /// mode's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<crate::obs::take_state::PartialTake>,
 }
 
 /// Whether a clip is eligible for "Skip (keep original)" — no FFmpeg pass at
@@ -307,6 +315,39 @@ pub fn take_wav(folder: &Path) -> Option<PathBuf> {
         .map(|name| folder.join(name))
 }
 
+/// Whether nothing under `block_folder` is a picture: no video file in any
+/// container [`stream_video_path`] knows and no `.bmp` frame, at any depth
+/// (#2082). HLAE writes a direct-to-video take's `sound.wav` itself, so a
+/// take whose FFmpeg never started (HLAE's `ffmpeg.ini` names a path that
+/// isn't there) still holds that sound and passes the loose "captured"
+/// check. Looks everywhere rather than only where Render Studio does, so a
+/// picture in a layout the scanner doesn't know still counts as one. `false`
+/// for a folder that can't be read or holds nothing: that take is missing,
+/// not one without a picture.
+pub fn holds_no_picture(block_folder: &Path) -> bool {
+    let is_picture = |path: &Path| {
+        path.extension().is_some_and(|ext| {
+            let ext = ext.to_string_lossy().to_lowercase();
+            ext == "bmp" || VIDEO_EXTENSIONS.contains(&ext.as_str())
+        })
+    };
+    use crate::sys::folder_walk::{Kind, Step, Walker};
+    let mut files = 0usize;
+    let mut found = false;
+    Walker::new().max_depth(4).walk(block_folder, &mut |entry| {
+        if entry.kind != Kind::File {
+            return Step::Enter;
+        }
+        files += 1;
+        if is_picture(&entry.path) {
+            found = true;
+            return Step::Stop;
+        }
+        Step::Enter
+    });
+    files > 0 && !found
+}
+
 /// The two admissible shapes, checked against one specific folder.
 ///
 /// 1. **Audio beside a stream folder.** How HLAE writes a take, whether that
@@ -372,7 +413,12 @@ pub fn scan_folder_background(
                 !is_bmp_stream_folder(e)
                     && !(e.depth() > 0
                         && e.file_type().is_dir()
-                        && crate::sys::folder_walk::is_system_folder(e.file_name()))
+                        && (crate::sys::folder_walk::is_system_folder(e.file_name())
+                            // A Test Capture's 1 s take is a look check,
+                            // not a clip to render (#2113).
+                            || crate::hlcr::test_capture::is_test_capture_folder(
+                                e.file_name(),
+                            )))
             })
             .filter_map(|e| e.ok())
         {
@@ -417,6 +463,8 @@ pub fn scan_folder_background(
             } else {
                 wav_files.first().cloned()
             };
+            // An OBS take Studio saw start late or fail to stop (#2110).
+            let partial = crate::obs::take_state::partial_take(&take_folder);
 
             let take_name = take_folder
                 .file_name()
@@ -524,6 +572,7 @@ pub fn scan_folder_background(
                         date: date.clone(),
                         video_file: stream_video(all_folder),
                         alpha_folder: None,
+                        partial,
                     };
                     accumulated_clips.push(clip_all);
 
@@ -547,6 +596,7 @@ pub fn scan_folder_background(
                             date: date.clone(),
                             video_file: stream_video(hud_color_folder),
                             alpha_folder: Some(on_disk_name(hud_alpha_folder)),
+                            partial,
                         };
                         accumulated_clips.push(clip_hud);
                     }
@@ -601,6 +651,7 @@ pub fn scan_folder_background(
                     date,
                     video_file: stream_video(&img_folder),
                     alpha_folder: None,
+                    partial,
                 };
                 accumulated_clips.push(clip);
             }

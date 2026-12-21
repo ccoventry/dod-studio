@@ -13,6 +13,7 @@
 import { isDamagedDemo, repairProgressBar } from './repair_view.js';
 import { isAlreadySplit, splitStatus } from './split_status.js';
 import { offersRepair, repairMaps, repairableStatus } from './repair_status.js';
+import { JOB, jobOutcome } from './queue_multimap.js';
 import { clockFloor } from './time_format.js';
 import { pathKey, fileNameOf } from './path_display.js';
 import { logFrontendEvent } from './ipc_bridge.js';
@@ -219,4 +220,23 @@ export function runRepairJob(demo, run, hint = null, kind = 'repair') {
 export function repairJobFor(path) {
   const job = jobs.get(pathKey(path));
   return job ? { promise: job.promise, kind: job.kind } : null;
+}
+
+/** Whether a repair of the demo at `path` is running. */
+export function isRepairing(path) {
+  return jobs.has(pathKey(path));
+}
+
+/** Repairs `demo` with `run(demo, update)` as its one job (Repair all runs it
+ *  for each demo); resolves a JOB outcome. */
+export async function startRepair(demo, run) {
+  // Repair all (#2065) gets a JOB outcome: BUSY when a job already runs for
+  // the path (it starts nothing), FAILED for a handler answering false or
+  // throwing (runRepairJob has logged the throw).
+  if (jobs.has(pathKey(demo.path))) return JOB.BUSY;
+  try {
+    return jobOutcome(await runRepairJob(demo, run));
+  } catch {
+    return JOB.FAILED;
+  }
 }
