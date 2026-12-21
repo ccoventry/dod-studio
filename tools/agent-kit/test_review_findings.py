@@ -278,11 +278,11 @@ class ViewTests(unittest.TestCase):
 
 
 class SmallFiledNumbersTest(unittest.TestCase):
-    AFTER_LIST = datetime(2026, 12, 22, tzinfo=timezone.utc)
+    AT = datetime(2026, 12, 22, tzinfo=timezone.utc)
 
-    def numbers(self, *rows, at=AFTER_LIST):
+    def numbers(self, *rows):
         body = "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n" + "".join(rows)
-        return rf.small_filed_numbers([rf.Comment(at, body)])
+        return rf.small_filed_numbers([rf.Comment(self.AT, body)])
 
     def test_a_low_row_filed_on_an_issue_is_listed(self):
         self.assertEqual(self.numbers("| 1 | a | low | Filed #3000 |\n"), [3000])
@@ -314,18 +314,21 @@ class SmallFiledNumbersTest(unittest.TestCase):
     def test_a_fixed_row_is_not_listed(self):
         self.assertEqual(self.numbers("| 1 | a | low | Fixed in abc1234: x |\n"), [])
 
-    def test_a_comment_posted_before_the_noticed_list_lists_nothing(self):
-        self.assertEqual(self.numbers("| 1 | a | low | Filed #3000 |\n", at=datetime(2026, 12, 1, tzinfo=timezone.utc)), [])
+    def test_a_wording_row_is_small(self):
+        self.assertEqual(self.numbers("| 1 | a | wording | Filed #3000 |\n"), [3000])
 
     def test_a_row_only_in_an_older_superseded_findings_comment_is_not_listed(self):
         old = "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n| 1 | a | low | Filed #3000 |\n"
         new = "## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n| 1 | a | low | Fixed in abc1234: x |\n"
-        comments = [rf.Comment(self.AFTER_LIST, old), rf.Comment(self.AFTER_LIST + timedelta(minutes=1), new)]
+        comments = [rf.Comment(self.AT, old), rf.Comment(self.AT + timedelta(minutes=1), new)]
         self.assertEqual(rf.small_filed_numbers(comments), [])
 
     def test_no_findings_comment_lists_nothing(self):
         self.assertEqual(rf.small_filed_numbers([]), [])
 
+
+
+class StandingListsTest(unittest.TestCase):
     def test_the_close_issues_workflow_skips_exactly_the_standing_lists(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "close_issues_on_dev.yml").read_text()
         line = next(l for l in workflow.splitlines() if l.strip().startswith('standing="'))

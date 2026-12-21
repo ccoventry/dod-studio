@@ -25,9 +25,9 @@ FINDINGS_OPEN = ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|-
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
-def comments(*bodies, start=T0):
-    """Comments by the owner, one minute apart from `start`, in the order given."""
-    return [rf.Comment(start + timedelta(minutes=i), body) for i, body in enumerate(bodies)]
+def comments(*bodies):
+    """Comments by the owner, one minute apart, in the order given."""
+    return [rf.Comment(T0 + timedelta(minutes=i), body) for i, body in enumerate(bodies)]
 NO_CHECKS = ("", "no checks reported on the 'feat/x' branch")
 
 
@@ -85,7 +85,7 @@ class FakeGh:
         bodies = self.prs[pr].get("comments", [FINDINGS_OK])
         if bodies and isinstance(bodies[0], list):
             bodies = bodies.pop(0) if len(bodies) > 1 else bodies[0]
-        return comments(*bodies, start=self.prs[pr].get("comments_at", T0)), self.prs[pr].get("commits")
+        return comments(*bodies), self.prs[pr].get("commits")
 
     def disable_auto(self, pr):
         self.calls.append(("disable-auto", pr))
@@ -383,21 +383,19 @@ class TrainTests(unittest.TestCase):
                           out=lambda _l: None).run([1, 2])
         self.assertEqual((result.stopped_at, result.merged, gh.calls), (2, [], []))
 
-    AFTER_LIST = datetime(2026, 12, 22, tzinfo=timezone.utc)
     NEW = ("2026-12-22T12:00:00Z", False, 0, "Found by the review of #1")
 
     def small_filed(self, outcome="Filed #3000", severity="low"):
         return ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
                 f"| 1 | a stale doc (unrelated) | {severity} | {outcome} |\n")
 
-    def gh_with(self, body, issues, comments_at=AFTER_LIST, prs=(1,)):
-        gh = FakeGh({n: {"checks": [(GREEN, "")], "comments": [body], "opened": "2026-12-22T00:00:00Z",
-                         "comments_at": comments_at} for n in prs})
+    def gh_with(self, body, issues, prs=(1,), opened="2026-12-22T00:00:00Z"):
+        gh = FakeGh({n: {"checks": [(GREEN, "")], "comments": [body], "opened": opened} for n in prs})
         gh.issues = issues
         return gh
 
-    def findings_of(self, body, issues, comments_at=AFTER_LIST):
-        gh = self.gh_with(body, issues, comments_at)
+    def findings_of(self, body, issues, opened="2026-12-22T00:00:00Z"):
+        gh = self.gh_with(body, issues, opened=opened)
         return mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None).findings_problem(1)
 
     def test_a_low_row_filed_as_a_new_issue_naming_the_pr_is_refused(self):
@@ -432,8 +430,32 @@ class TrainTests(unittest.TestCase):
     def test_the_noticed_list_is_not_checked(self):
         self.assertIsNone(self.findings_of(self.small_filed("Filed #2273 (2 lines)"), {}))
 
-    def test_a_comment_posted_before_the_noticed_list_is_not_checked(self):
-        self.assertIsNone(self.findings_of(self.small_filed(), {3000: self.NEW}, comments_at=T0))
+    def test_an_issue_opened_after_the_pr_but_before_the_noticed_list_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-21T11:39:00Z", False, 0, "From #1")},
+                                           opened="2026-12-20T00:00:00Z"))
+
+    def test_an_issue_opened_after_the_pr_and_the_noticed_list_is_refused(self):
+        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-21T16:00:00Z", False, 0, "From #1")},
+                                              opened="2026-12-20T00:00:00Z"))
+
+    def test_a_body_naming_a_longer_number_does_not_name_the_pr(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T12:00:00Z", False, 1, "From #10")}))
+
+    def test_output_github_returns_that_cannot_be_read_is_a_findings_problem(self):
+        self.assertIn("can't read", self.findings_of(self.small_filed(), {3000: ValueError("bad JSON")}))
+
+    def test_a_failure_reading_the_pr_itself_is_raised_not_blamed_on_the_row(self):
+        gh = self.gh_with(self.small_filed(), {3000: self.NEW})
+        gh.pr_opened = lambda _pr: (_ for _ in ()).throw(mt.ToolError("gh: could not resolve repo"))
+        with self.assertRaises(mt.ToolError):
+            mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None).findings_problem(1)
+
+    def test_the_prs_open_time_is_read_once(self):
+        gh = self.gh_with(self.small_filed(), {3000: ("2026-11-01T00:00:00Z", False, 0, "")})
+        train = mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None)
+        train.findings_problem(1)
+        train.findings_problem(1)
+        self.assertEqual([c for c in gh.calls if c[0] == "pr-opened"], [("pr-opened", 1)])
 
     def test_a_number_github_cannot_read_is_a_findings_problem(self):
         problem = self.findings_of(self.small_filed(), {3000: mt.ToolError("gh: Not Found (HTTP 404)")})

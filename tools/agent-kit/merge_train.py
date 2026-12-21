@@ -12,9 +12,10 @@ dev's ruleset requires the branch to be up to date (docs/pr_rules.md, "Merging i
 every merge puts the rest behind. Before the first PR it reads every queued PR's
 `## Review findings` comment (review_findings.py; docs/pr_rules.md, "Every review finding gets an
 outcome before merge") and stops before touching anything when one is missing or unfinished,
-naming them all; `--dry-run` lists them and carries on. A low or nit row `Filed` on an issue
-opened after the PR, which names the PR or has no comments, is unfinished too: a small unrelated
-find goes on the noticed list #2273 (docs/pr_rules.md, "Where an unrelated finding goes"). `--skip-findings-check N` waives the
+naming them all; `--dry-run` lists them and carries on. A small row (low, nit, standards or
+wording) `Filed` on an issue opened after the PR and after the noticed list #2273, which names the
+PR or has no comments, is unfinished too: a small unrelated find goes on the noticed list
+(docs/pr_rules.md, "Where an unrelated finding goes"). `--skip-findings-check N` waives the
 check for PR N only, only when the owner says so; the waiver is kept in the queue while N is
 queued (a waiver for a PR not queued is not saved, and says so). Then, for
 each PR in turn, this:
@@ -225,8 +226,8 @@ class Train:
     def __init__(self, gh, options, clock=time.monotonic, sleep=time.sleep, out=print):
         self.gh, self.opt, self.clock, self.sleep, self.out = gh, options, clock, sleep, out
         self.merged_heads = set()  # head branches of the PRs this run merged
-        self.opened = {}  # PR -> when it was opened; creation facts never change, so read once
-        self.facts = {}  # issue number -> issue_facts
+        self.opened = {}  # PR -> when it was opened (never changes)
+        self.facts = {}  # issue number -> issue_facts, read once per run (only its count and body can change)
 
     def log(self, pr, text):
         self.out(f"[{datetime.now():%H:%M:%S}] #{pr} {text}")
@@ -294,29 +295,32 @@ class Train:
         return None
 
     def small_issue_problem(self, pr, comments):
-        """A small row `Filed` on an issue opened after the PR that names the PR or has no comments:
-        a new issue for a small find, which belongs on the noticed list (docs/pr_rules.md, "Where an
-        unrelated finding goes"). An issue opened before the PR, a newer one that got a comment and
-        doesn't name the PR, or an open PR passes. A number GitHub can't read is reported, not raised."""
+        """A small row `Filed` on an issue opened after the PR and after the noticed list, that names
+        the PR or has no comments: a new issue for a small find, which belongs on the noticed list
+        (docs/pr_rules.md, "Where an unrelated finding goes"). An issue opened before either, a newer
+        one that got a comment and doesn't name the PR, or an open PR passes. A number GitHub can't
+        read is reported as a problem; a failure reading the PR itself raises ToolError as before."""
         numbers = review_findings.small_filed_numbers(comments)
         if not numbers:
             return None
-        try:
-            if pr not in self.opened:
-                self.opened[pr] = review_findings._when(self.gh.pr_opened(pr))
-            for number in numbers:
-                if number not in self.facts:
+        if pr not in self.opened:
+            self.opened[pr] = review_findings.parse_time(self.gh.pr_opened(pr))
+        since = max(self.opened[pr], review_findings.NOTICED_LIST_SINCE)
+        for number in numbers:
+            if number not in self.facts:
+                try:
                     self.facts[number] = self.gh.issue_facts(number)
-                created, is_pr, comment_count, body = self.facts[number]
-                if is_pr or review_findings._when(created) <= self.opened[pr]:
-                    continue
-                if comment_count and not re.search(rf"#{pr}(?!\d)", body):
-                    continue
-                return (f"a low or nit row is `Filed #{number}`, an issue opened for it after this PR: a small"
-                        " unrelated find goes on the noticed list #2273 (`Filed #2273 (<n> lines)`), never a new"
-                        ' issue; if it meets the bar in "Where an unrelated finding goes", step 3, rate it medium')
-        except (ToolError, ValueError, KeyError) as e:
-            return f"a low or nit row is `Filed` on a number GitHub can't read ({e}): check the number"
+                except (ToolError, ValueError, KeyError) as e:
+                    return f"a small row is `Filed #{number}`, which GitHub can't read ({e}): check the number"
+            created, is_pr, comment_count, body = self.facts[number]
+            if is_pr or review_findings.parse_time(created) <= since:
+                continue
+            if comment_count and not re.search(rf"#{pr}(?!\d)", body):
+                continue
+            return (f"a small row (low, nit, standards or wording) is `Filed #{number}`, an issue opened for it"
+                    " after this PR: a small unrelated find goes on the noticed list #2273 (`Filed #2273 (<n>"
+                    ' lines)`), never a new issue; if it meets the bar in "Where an unrelated finding goes",'
+                    " step 3, rate it medium")
         return None
 
     def ride(self, pr, required):

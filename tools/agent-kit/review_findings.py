@@ -50,8 +50,9 @@ OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason
 # The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
 # the noticed list #2273 (docs/pr_rules.md, "Where an unrelated finding goes").
 STANDING_LISTS = frozenset({1909, 1936, 2273})
-# A findings comment posted before the noticed list (#2273) opened followed the rule then in force,
-# which let any `Filed` row open a new issue, so it is not checked against the new one.
+# An issue opened before the noticed list (#2273) followed the rule then in force, which let any
+# `Filed` row open a new issue, so merge_train.py does not refuse a row filed on one. (When #2268,
+# the rule, merges, this moves to its merge time.)
 NOTICED_LIST_SINCE = datetime(2026, 12, 21, 15, 58, 56, tzinfo=timezone.utc)
 # Severity words of a find that goes on the noticed list when the PR did not cause it; a cell that
 # also says medium or high is not small.
@@ -76,7 +77,8 @@ class Comment:
     minimized: bool = False
 
 
-def _when(stamp):
+def parse_time(stamp):
+    """A GitHub time (ISO 8601, `Z` or an offset, fractional seconds allowed) as an aware datetime."""
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
@@ -89,7 +91,7 @@ def comments_from_view(data):
         stamp = item.get("createdAt")
         if not stamp:
             continue
-        found.append(Comment(_when(stamp), item.get("body") or "", item.get("authorAssociation") or "",
+        found.append(Comment(parse_time(stamp), item.get("body") or "", item.get("authorAssociation") or "",
                              bool(item.get("isMinimized", True))))
     return sorted(found, key=lambda c: c.time)
 
@@ -240,16 +242,12 @@ def is_small(severity):
     return bool(words & SMALL_SEVERITIES) and not words & LARGE_SEVERITIES
 
 
-def small_filed_numbers(comments, since=None):
+def small_filed_numbers(comments):
     """The issue or PR numbers that the newest findings comment's small rows (`is_small`) are
-    `Filed` on, every number the row names, the standing lists left out. A comment posted before
-    `since` (default `NOTICED_LIST_SINCE`) lists nothing. merge_train.py checks each number against
-    the PR's age: a small unrelated find goes on the noticed list, never a new issue."""
-    since = NOTICED_LIST_SINCE if since is None else since
+    `Filed` on, every number the row names, the standing lists left out. merge_train.py checks each
+    number's age: a small unrelated find goes on the noticed list, never a new issue."""
     numbers = set()
     for comment in newest_findings(comments):
-        if comment.time < since:
-            continue
         rows, _rest = split_table(unfenced_lines(comment.body.lstrip("\ufeff"))[1:])
         for row in rows[2:]:
             parts = cells(row)
