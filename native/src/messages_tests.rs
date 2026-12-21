@@ -228,6 +228,23 @@ fn decal_flush_log_lines_match_their_original_inline_text() {
 }
 
 #[test]
+fn the_game_cfgs_line_says_a_configs_r_decals_is_the_ring_and_not_overridden() {
+    let line = decal_flush_game_cfgs_set_values("`r_decals 300` in `movie.cfg` line 2");
+    assert!(
+        line.contains("`r_decals 300` in `movie.cfg` line 2"),
+        "{line}"
+    );
+    assert!(
+        line.contains("`r_decals` is the decal ring"),
+        "says the config's value is used: {line}"
+    );
+    assert!(
+        !line.contains("overrid"),
+        "Studio adds no pin over a config's r_decals (#2057): {line}"
+    );
+}
+
+#[test]
 fn crosshair_and_overview_errors_match_their_original_inline_text() {
     assert_eq!(
         crosshair_zip_many(2, "a.spr, b.spr"),

@@ -1572,14 +1572,16 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 
 // ── game_config/cfg_warn.rs: activity log (#237) ───────────────────
 
+/// A config's `r_decals` is the ring as it stands: `init_commands::decal_pin`
+/// adds no `r_decals` after one, so this line must not call it overridden (#2057).
 pub fn decal_flush_game_cfgs_set_values(found: impl Display) -> String {
     format!(
         "⚠️ **The game's own configs set values this pipeline depends on**: {found}. Nothing here \
-         changes them — they are yours. But `r_decals` decides how many decals the engine keeps, \
-         and the sweep is sized to it; `mirv_fov` decides what counts as on screen. Stating them \
-         in the app's Init Commands instead puts them where the pipeline can see them. The FOV \
-         above has been used for this capture; `r_decals` has not, because the pipeline's own pin \
-         runs after the config and would override it anyway."
+         changes them — they are yours. `r_decals` decides how many decals the engine keeps, and \
+         the decal flush is sized to it; `mirv_fov` decides what counts as on screen. Unless \
+         Initial Commands state their own, this capture uses them as they are: the config's \
+         `r_decals` is the decal ring, with no `r_decals` of Studio's added after it, and its FOV \
+         is the one the on-screen test uses."
     )
 }
 
