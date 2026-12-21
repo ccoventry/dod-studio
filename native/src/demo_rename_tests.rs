@@ -234,7 +234,7 @@ fn undo_after_a_batch_cut_off_puts_back_the_journals_renames_too() {
 }
 
 /// An Undo taken while a batch runs (another Studio open on the PC) is not
-/// overwritten by the batch's next save: the renames since go to a new log,
+/// overwritten by the batch's end (`finish`): the renames since go to a new log,
 /// and the next Undo puts back only those (#1945).
 #[test]
 fn an_undo_taken_mid_batch_is_not_overwritten() {
@@ -261,6 +261,66 @@ fn an_undo_taken_mid_batch_is_not_overwritten() {
     assert!(undone.failed.is_empty(), "{undone:?}");
     assert!(dir.join("a.dem").exists() && dir.join("b.dem").exists());
     assert_eq!(undoable(&logs), None);
+}
+
+/// An Undo takes the journal aside before it reads it, so a line a batch in
+/// another Studio adds meanwhile goes to a new journal, which the Undo does
+/// not read and the batch's end keeps (#1945).
+#[test]
+fn a_journal_taken_aside_leaves_later_lines_to_a_new_journal() {
+    let dir = Scratch::new("demo_rename_journal_taken");
+    let logs = dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let log = write_log(
+        &logs,
+        &RenameLog {
+            created_unix_secs: 1,
+            renames: vec![pair(&dir, "a.dem", "x.dem")],
+            undone: false,
+            retrying: false,
+            folded: Vec::new(),
+        },
+    )
+    .unwrap();
+    append_to_journal(&journal_of(&log), &[pair(&dir, "b.dem", "y.dem")]).unwrap();
+    let taken = take_journal(&log).unwrap().unwrap();
+    append_to_journal(&journal_of(&log), &[pair(&dir, "c.dem", "z.dem")]).unwrap();
+    assert_eq!(
+        read_log_with(&log, false).unwrap().renames,
+        vec![pair(&dir, "a.dem", "x.dem"), pair(&dir, "b.dem", "y.dem")]
+    );
+    assert_eq!(
+        read_journal(&journal_of(&log)),
+        vec![pair(&dir, "c.dem", "z.dem")]
+    );
+    assert_eq!(taken_journals(&log), vec![taken]);
+}
+
+/// A taken journal the log names in `folded` (its removal failed after the
+/// log was saved) is not read again, so its renames are never undone twice
+/// (#1945).
+#[test]
+fn a_folded_journal_left_behind_is_not_read_again() {
+    let dir = Scratch::new("demo_rename_journal_folded");
+    let logs = dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let mut entry = RenameLog {
+        created_unix_secs: 1,
+        renames: vec![pair(&dir, "a.dem", "x.dem")],
+        undone: false,
+        retrying: true,
+        folded: Vec::new(),
+    };
+    let log = write_log(&logs, &entry).unwrap();
+    append_to_journal(&journal_of(&log), &[pair(&dir, "b.dem", "y.dem")]).unwrap();
+    let taken = take_journal(&log).unwrap().unwrap();
+    entry.folded.push(file_name(&taken));
+    save_log(&log, &entry).unwrap();
+    assert_eq!(
+        read_log(&log).unwrap().renames,
+        vec![pair(&dir, "a.dem", "x.dem")]
+    );
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
 }
 
 /// A log folder that can't be made leaves the batch without an Undo, and

@@ -686,6 +686,14 @@ pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
     )
 }
 
+/// Undo could not take a running batch's journal aside, so it put nothing
+/// back (#1945).
+pub fn rename_undo_journal_busy(log: impl Display, err: impl Display) -> String {
+    format!(
+        "[Rename Demos] Undo put nothing back: the journal of `{log}` could not be taken aside ({err}); try again"
+    )
+}
+
 /// A rename log could not be written.
 pub fn rename_log_not_saved(log: impl Display, err: impl Display) -> String {
     format!("[Rename Demos] the undo log `{log}` could not be saved ({err})")
