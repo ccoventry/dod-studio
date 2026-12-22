@@ -697,8 +697,12 @@ mod activity_log_tests {
     /// A line decided as `None` writes nothing: no day file is made.
     #[test]
     fn a_line_decided_as_none_writes_no_file() {
+        use chrono::TimeZone;
         let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
-        let clock = chrono::Local::now();
+        let clock = chrono::Local
+            .with_ymd_and_hms(2000, 1, 3, 12, 0, 0)
+            .earliest()
+            .expect("a local time on 3 January 2000");
         let written = with_scratch_log_dir("none_log", |dir| {
             log_line_at(|| clock, |_: &str| None::<&str>);
             dir.join(format!("activity_{}.md", log_day(clock))).exists()
@@ -707,13 +711,15 @@ mod activity_log_tests {
     }
 
     /// Runs `body` with the activity log in its own scratch folder, then puts
-    /// `DOD_STUDIO_LOG_DIR` and the last line's day back, so the year-2000
-    /// files stay out of the kept test log folder and today's test log gets
-    /// no "continued from" pointer to them. Hold `ENV_VAR_TEST_MUTEX`.
+    /// `DOD_STUDIO_LOG_DIR`, the last line's day and the session header flag
+    /// back, so the year-2000 files stay out of the kept test log folder and
+    /// today's test log gets no "continued from" pointer to them. Hold
+    /// `ENV_VAR_TEST_MUTEX`.
     fn with_scratch_log_dir<T>(tag: &str, body: impl FnOnce(&std::path::Path) -> T) -> T {
         let scratch = crate::test_support::Scratch::new(tag);
         let previous_dir = std::env::var_os("DOD_STUDIO_LOG_DIR");
         let previous_day = lock_or_recover(&LAST_LOG_DATE).clone();
+        let header_written = SESSION_HEADER_WRITTEN.load(std::sync::atomic::Ordering::SeqCst);
         unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", scratch.path()) };
         let out = body(scratch.path());
         match previous_dir {
@@ -721,6 +727,7 @@ mod activity_log_tests {
             None => unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") },
         }
         *lock_or_recover(&LAST_LOG_DATE) = previous_day;
+        SESSION_HEADER_WRITTEN.store(header_written, std::sync::atomic::Ordering::SeqCst);
         out
     }
 
