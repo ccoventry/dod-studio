@@ -137,11 +137,15 @@ struct Removed {
     take_folder: String,
     take_key: String,
     size_bytes: u64,
+    /// The whole block folder went (`TakeDeletion::removes_block`), for
+    /// `takes_deleted` only (#2272).
+    #[serde(skip)]
+    removes_block: bool,
 }
 
 impl Removed {
     fn to_deleted_take(&self) -> DeletedTake {
-        DeletedTake::new(&self.take_folder, &self.take_key, true)
+        DeletedTake::new(&self.take_folder, &self.take_key, true, self.removes_block)
     }
 }
 
@@ -213,6 +217,7 @@ impl Done {
                     take_folder: plan.take_folder.to_string_lossy().into_owned(),
                     take_key: plan.take_key,
                     size_bytes: plan.size_bytes,
+                    removes_block: plan.removes_block,
                 });
             }
             Err(error) => {
@@ -1025,8 +1030,26 @@ mod tests {
             take_folder: "D:/cap/s1/b0/take0000".to_string(),
             take_key: "b0".to_string(),
             size_bytes: 5,
+            removes_block: true,
         };
         assert!(removed.to_deleted_take().rendered);
+    }
+
+    /// #2272: cleanup names the block only when the whole block went; one
+    /// that keeps another take is still on disk.
+    #[test]
+    fn a_take_cleanup_deleted_names_its_block_only_when_the_block_went() {
+        let removed = |removes_block| Removed {
+            take_folder: "D:/cap/s1/b0/take0000".to_string(),
+            take_key: "b0".to_string(),
+            size_bytes: 5,
+            removes_block,
+        };
+        assert_eq!(
+            removed(true).to_deleted_take().block_folder.as_deref(),
+            Some("D:/cap/s1/b0")
+        );
+        assert_eq!(removed(false).to_deleted_take().block_folder, None);
     }
 
     #[test]

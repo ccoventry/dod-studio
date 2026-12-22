@@ -258,6 +258,8 @@ export const CAPTURE_STRINGS = {
     // A take OBS started recording after its clip's first frame (#1109).
     startedLate: (ms) => `OBS started ${ms} ms late: missing the clip's opening (not captured)`,
     OPEN_FOLDER: 'Open folder',
+    // A partial take's status once Studio deleted it (#2272).
+    deletedSince: (status) => `${status}; take deleted since`,
     // The activity log's line when takes Studio deleted change rows (#2272).
     deletedLog: (n) => `Last Batch: marked ${n} take${n === 1 ? '' : 's'} Studio deleted after the batch's take check.`,
     // OBS mode's per-take frame loss (#172).

@@ -112,14 +112,26 @@ export function resultsOf(payload, dispatch) {
   return { rows, totals: totalsOf(rows) };
 }
 
-/** The summary's counts from the rows. A deleted take's bytes are gone; one
- *  deleted unrendered no longer counts as on disk (#2272). */
+// Statuses whose row has no take to size or open: nothing was written, or
+// (rendered) the take was deleted and its folder holds only Studio's own file.
+const NO_TAKE = ['missing', 'not_reached', 'skipped', 'rendered'];
+
+/** Whether a row's take is still on disk to size and open: not one of
+ *  NO_TAKE, and not deleted by Studio since the check (#2272). */
+function showsTake(row) {
+  return !row.deleted && !NO_TAKE.includes(row.status);
+}
+
+/** The summary's counts from the rows. `onDisk` counts the captured takes
+ *  still on disk, so a take Studio deleted, rendered or not, leaves it, and
+ *  the bytes are those of the takes still shown (#2272). */
 function totalsOf(rows) {
   return {
     takes: rows.length,
     captured: rows.filter((r) => r.captured).length,
+    onDisk: rows.filter((r) => r.captured && showsTake(r)).length,
     renderable: rows.filter((r) => r.usable).length,
-    bytes: rows.reduce((n, r) => n + (r.deleted ? 0 : r.bytes), 0),
+    bytes: rows.reduce((n, r) => n + (showsTake(r) ? r.bytes : 0), 0),
   };
 }
 
@@ -144,24 +156,26 @@ const ON_DISK = ['ok', 'unrenderable', 'short_plan'];
  *  "Captured and rendered", as Render While Capturing's deletes before the
  *  check do (#2111), a short clip keeping its warning; deleted unrendered
  *  reads "Captured, take deleted since" and no longer counts as on disk. A
- *  row that held no captured take keeps its status. */
+ *  missing row is a take Studio deleted before the check, so it reads the
+ *  same. A partial take keeps its status. */
 export function rowAfterDelete(row, rendered) {
-  if (!ON_DISK.includes(row.status)) return { ...row, deleted: true };
+  if (!ON_DISK.includes(row.status) && row.status !== 'missing') return { ...row, deleted: true };
   if (rendered) {
-    return { ...row, status: row.status === 'short_plan' ? 'short_plan' : 'rendered', usable: true, deleted: true };
+    return { ...row, status: row.status === 'short_plan' ? 'short_plan' : 'rendered', captured: true, usable: true, deleted: true };
   }
   return { ...row, status: 'deleted', captured: false, usable: false, deleted: true };
 }
 
 /** The panel's rows and totals with the takes in `deleted` (`folderKey` ->
  *  rendered) marked, and how many rows that changed. A row already marked,
- *  or one the check already found rendered and deleted (#2111), is left as
- *  it is. */
+ *  or one with no take that a delete could change (not reached, skipped, or
+ *  found rendered and deleted by the check, #2111), is left as it is. */
 export function withDeletedTakes(results, deleted) {
   let changed = 0;
   const rows = results.rows.map((row) => {
     const key = folderKey(row.folder);
-    if (row.deleted || row.status === 'rendered' || !row.folder || !deleted.has(key)) return row;
+    if (row.deleted || !row.folder || !deleted.has(key)) return row;
+    if (!showsTake(row) && row.status !== 'missing') return row;
     changed += 1;
     return rowAfterDelete(row, deleted.get(key));
   });
@@ -212,7 +226,7 @@ function render() {
   summary.className = `batch-results-summary batch-results-${state.kind}`;
   const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
   const totals = state.totals
-    ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
+    ? S.totals(state.totals.onDisk, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
   const obs = obsForRows(state.rows || [], obsClips);
   const obsMeasured = obs.filter(Boolean);
@@ -231,7 +245,7 @@ function render() {
       const tr = document.createElement('tr');
       tr.className = `batch-results-row-${row.status}`;
       const status = document.createElement('td');
-      status.textContent = row.lateMs
+      const text = row.lateMs
         ? S.startedLate(row.lateMs)
         : row.short
         ? S.shortTake(row.short.video_secs, row.short.audio_secs)
@@ -242,13 +256,12 @@ function render() {
             : row.status === 'short_plan'
               ? S.clipShort(row.verdict.short.recorded_secs, row.verdict.short.planned_secs, row.verdict.short.kills_outside)
               : S.STATUS[row.status];
+      // A partial take Studio deleted since the check (#2272).
+      status.textContent = row.deleted && !['rendered', 'deleted', 'short_plan'].includes(row.status) ? S.deletedSince(text) : text;
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
-      // No take to size or open: nothing was written, or (rendered) the take
-      // was deleted and its folder holds only Studio's own file, or Studio
-      // deleted it since the check (#2272).
-      const noTake = row.deleted || ['missing', 'not_reached', 'skipped', 'rendered'].includes(row.status);
+      const noTake = !showsTake(row);
       size.textContent = noTake ? '—' : gbOrMbText(row.bytes);
       const open = document.createElement('td');
       if (!noTake && row.folder) {

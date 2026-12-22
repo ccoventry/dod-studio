@@ -173,7 +173,7 @@ describe('takes Studio deleted since the check (#2272)', () => {
     const { results, changed } = withDeletedTakes(checked(), deleted);
     expect(changed).toBe(2);
     expect(results.rows.map((r) => r.status)).toEqual(['rendered', 'deleted', 'ok']);
-    expect(results.totals).toEqual({ takes: 3, captured: 2, renderable: 2, bytes: 25 });
+    expect(results.totals).toEqual({ takes: 3, captured: 2, onDisk: 1, renderable: 2, bytes: 25 });
   });
 
   it('changes nothing twice, nor a take the check already found rendered and deleted (#2111)', () => {
@@ -182,6 +182,30 @@ describe('takes Studio deleted since the check (#2272)', () => {
     expect(withDeletedTakes(once, deleted).changed).toBe(0);
     const rwc = resultsOf({ blocks: [block({ captured: true, rendered: true, take_folder: 'D:/cap/s1/b0' })] }, dispatch());
     expect(withDeletedTakes(rwc, deleted).changed).toBe(0);
+  });
+
+  it('counts no take of a fully rendered batch Studio deleted as on disk', () => {
+    const deleted = deletedTakeKeys(['b0', 'b1', 'b2'].map((b) => ({ take_folder: `D:/cap/s1/${b}`, rendered: true })));
+    const { results } = withDeletedTakes(checked(), deleted);
+    expect(results.totals).toMatchObject({ takes: 3, onDisk: 0, bytes: 0 });
+    const rwc = resultsOf({ blocks: [block({ captured: true, rendered: true, bytes: 2048, take_folder: 'D:/cap/s1/b0' })] }, dispatch());
+    expect(rwc.totals).toMatchObject({ onDisk: 0, bytes: 0 });
+  });
+
+  it('reads a take Studio deleted before the check, which the check found missing, as deleted or rendered', () => {
+    const missing = resultsOf({ blocks: [block({ captured: false, take_folder: 'D:/cap/s1/b0' })] }, dispatch());
+    const unrendered = withDeletedTakes(missing, deletedTakeKeys([{ take_folder: 'D:/cap/s1/b0', rendered: false }]));
+    expect(unrendered.changed).toBe(1);
+    expect(unrendered.results.rows[0]).toMatchObject({ status: 'deleted', deleted: true });
+    const rendered = withDeletedTakes(missing, deletedTakeKeys([{ take_folder: 'D:/cap/s1/b0', rendered: true }]));
+    expect(rendered.results.rows[0]).toMatchObject({ status: 'rendered', usable: true });
+  });
+
+  it('counts no row a delete cannot change, such as one the batch never reached', () => {
+    const notReached = resultsOf({ blocks: [block({ not_reached: true, take_folder: 'D:/cap/s1/b0' })] }, dispatch());
+    const { results, changed } = withDeletedTakes(notReached, deletedTakeKeys([{ take_folder: 'D:/cap/s1/b0' }]));
+    expect(changed).toBe(0);
+    expect(results.rows[0]).toMatchObject({ status: 'not_reached', deleted: false });
   });
 
   it('leaves the rows alone when no deleted take is theirs', () => {

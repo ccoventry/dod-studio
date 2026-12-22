@@ -220,7 +220,7 @@ test('a take Studio deletes after the check stops showing on disk, rendered or n
   await expect(rows.nth(1).getByRole('button')).toHaveCount(0);
   await expect(rows.nth(2)).toContainText('200.0 MB');
   await expect(rows.nth(2).getByRole('button', { name: 'Open folder' })).toHaveCount(1);
-  await expect(summary).toHaveText('Completed. 2 of 3 takes on disk, 200.0 MB.');
+  await expect(summary).toHaveText('Completed. 1 of 3 takes on disk, 200.0 MB.');
   await expect.poll(() => page.evaluate(() => window.__mockInvocations
     .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message)
     .some((m) => m === "Last Batch: marked 2 takes Studio deleted after the batch's take check."))).toBe(true);
@@ -228,13 +228,39 @@ test('a take Studio deletes after the check stops showing on disk, rendered or n
 
 test('a take Studio deleted before the check ended is marked when the rows arrive, until the next batch (#2272)', async ({ page }) => {
   await loadHarness(page);
-  const blocks = [{ take_key: 'a', demo_name: 'anzio.dem', source_streak_indices: [0], captured: true, renderable: true, bytes: 1024 ** 3, take_folder: 'C:/caps/a' }];
+  // The check finds the take gone, so it reports it not captured.
+  const blocks = [{ take_key: 'a', demo_name: 'anzio.dem', source_streak_indices: [0], captured: false, renderable: false, bytes: 0, take_folder: 'C:/caps/a' }];
   await page.evaluate(() => window.__started());
   await page.evaluate(() => window.__mockEmit('takes_deleted', [{ take_folder: 'C:/caps/a', block_folder: 'C:/caps/a', take_key: 'a', rendered: false }]));
   await page.evaluate(([p, d]) => { window.__ended('completed', ''); window.__verified(p, d); }, [{ blocks }, DISPATCH]);
   await expect(page.locator('#batch-results tbody tr').nth(0)).toContainText('Captured, take deleted since');
+  await expect(page.locator('.batch-results-summary')).toHaveText('Completed. 0 of 1 take on disk, 0.0 MB.');
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message)
+    .some((m) => m === "Last Batch: marked 1 take Studio deleted after the batch's take check."))).toBe(true);
   // The next batch starts with nothing deleted.
   await page.evaluate(([p, d]) => { window.__started(); window.__ended('completed', ''); window.__verified(p, d); }, [{ blocks }, DISPATCH]);
-  await expect(page.locator('#batch-results tbody tr').nth(0)).toContainText('Captured');
+  await expect(page.locator('#batch-results tbody tr').nth(0)).toContainText('Missing');
   await expect(page.locator('#batch-results tbody tr').nth(0)).not.toContainText('deleted');
+});
+
+test('a fully rendered batch take cleanup deleted reads no take on disk, and a deleted partial take says so (#2272)', async ({ page }) => {
+  await loadHarness(page);
+  const blocks = [
+    { take_key: 'a', demo_name: 'anzio.dem', source_streak_indices: [0], captured: true, renderable: true, bytes: 1.5 * 1024 ** 3, take_folder: 'C:/caps/a' },
+    { take_key: 'b', demo_name: 'flash.dem', source_streak_indices: [2], captured: true, renderable: true, bytes: 300 * 1024 ** 2, take_folder: 'C:/caps/b' },
+    { take_key: 'c', demo_name: 'kalt.dem', source_streak_indices: [1], captured: false, renderable: false, cut_short: true, bytes: 200 * 1024 ** 2, take_folder: 'C:/caps/c' },
+  ];
+  await page.evaluate(([p, d]) => { window.__ended('completed', ''); window.__verified(p, d); }, [{ blocks }, DISPATCH]);
+  await page.evaluate(() => window.__mockEmit('takes_deleted', [
+    { take_folder: 'C:/caps/a', take_key: 'a', rendered: true },
+    { take_folder: 'C:/caps/b', take_key: 'b', rendered: true },
+    { take_folder: 'C:/caps/c', take_key: 'c', rendered: false },
+  ]));
+  const rows = page.locator('#batch-results tbody tr');
+  await expect(rows.nth(0)).toContainText('Captured and rendered');
+  await expect(rows.nth(1)).toContainText('Captured and rendered');
+  await expect(rows.nth(2)).toContainText('Cut short by Cancel (partial take, not captured); take deleted since');
+  await expect(rows.nth(2).getByRole('button')).toHaveCount(0);
+  await expect(page.locator('.batch-results-summary')).toHaveText('Completed. 0 of 3 takes on disk, 0.0 MB.');
 });
