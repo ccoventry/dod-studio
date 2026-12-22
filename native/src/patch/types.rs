@@ -651,7 +651,6 @@ pub struct PatcherConfig {
     /// resolved file actually exists, so its absence never breaks a capture.
     pub goldsrc_hooks_dll_path: Option<String>,
     pub auto_clear_logs: bool,
-    pub auto_clear_previews: bool,
     pub auto_clear_temp_demos: bool,
     /// Clear accumulated wall decals ahead of every recorded clip, so the
     /// second and later takes cut from one demo don't start dirty. Runs as a
@@ -1018,7 +1017,6 @@ impl Default for PatcherConfig {
             ffmpeg_override_path: None,
             goldsrc_hooks_dll_path: None,
             auto_clear_logs: false,
-            auto_clear_previews: false,
             auto_clear_temp_demos: false,
             decal_flush: default_decal_flush(),
             decal_ring_limit: default_decal_ring_limit(),

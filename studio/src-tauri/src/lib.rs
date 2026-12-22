@@ -111,10 +111,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{
-    delete_orphaned_previews, launch_demo_preview, scan_orphaned_previews,
-    send_preview_to_running_game,
-};
+use demo_preview::{launch_demo_preview, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -343,8 +340,6 @@ pub fn run() {
             review_manager::game_review_finished,
             review_library::review_library_get,
             review_library::review_library_update,
-            scan_orphaned_previews,
-            delete_orphaned_previews,
             capture_batch_cmd::cancel_capture_batch,
             scan_cmd::scan_directory,
             scan_cmd::estimate_rescan,
