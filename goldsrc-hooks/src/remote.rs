@@ -1,7 +1,7 @@
 //! Console commands from DoD Studio, while the game runs (issue #413).
 //!
 //! Studio already knows when the game is open; this lets it do something
-//! about it, like sending `viewdemo <demo>_preview` to the running game when
+//! about it, like sending the demo to the running game's `viewdemo` when
 //! Launch Preview is clicked, instead of only saying the game is running.
 //!
 //! ## How

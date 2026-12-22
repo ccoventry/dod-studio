@@ -72,6 +72,36 @@ pub fn prepare(
     config: &PatcherConfig,
     trimmed: &HashMap<String, PathBuf>,
 ) -> Result<RuntimeBatch, String> {
+    prepare_as(jobs, streaks, config, trimmed, batch_file_path(), |text| {
+        text
+    })
+}
+
+/// [`prepare`] for Watch in Game (#2113): the same batch without its
+/// recording lines (`native::patch::watch_batch::watch_file`), in a file of
+/// its own, so a watch never overwrites a capture's.
+pub fn prepare_watch(
+    jobs: &[PatchJob],
+    streaks: &[CaptureStreak],
+    config: &PatcherConfig,
+    trimmed: &HashMap<String, PathBuf>,
+) -> Result<RuntimeBatch, String> {
+    let path = native::shared::paths::get_appdata_dir().join(native::patch::watch_batch::FILE_NAME);
+    prepare_as(jobs, streaks, config, trimmed, path, |text| {
+        native::patch::watch_batch::watch_file(&text)
+    })
+}
+
+/// [`prepare`], writing to `path` the batch file `shape` makes of a
+/// capture's.
+fn prepare_as(
+    jobs: &[PatchJob],
+    streaks: &[CaptureStreak],
+    config: &PatcherConfig,
+    trimmed: &HashMap<String, PathBuf>,
+    path: PathBuf,
+    shape: impl FnOnce(String) -> String,
+) -> Result<RuntimeBatch, String> {
     let Some(dll) = config.goldsrc_hooks_dll() else {
         return Err(crate::messages::preview::HOOK_DLL_NOT_INSTALLED_FOR_BATCH.into());
     };
@@ -135,7 +165,8 @@ pub fn prepare(
         &play_as,
         // OBS records in real time: each clip waits for it to start (#1109).
         config.capture_mode == native::patch::CaptureMode::Obs,
-    )?;
+    )
+    .map(shape)?;
     if !copies.is_empty() {
         let needed: u64 = copies.iter().map(|c| c.bytes).sum();
         let free = native::sys::disk::get_available_bytes(&dod_dir);
@@ -144,7 +175,6 @@ pub fn prepare(
         native::patch::source_copies::copy_all(&copies)
             .map_err(crate::messages::failed_to_copy_demos_for_batch)?;
     }
-    let path = batch_file_path();
     if let Err(e) = std::fs::write(&path, text) {
         native::patch::source_copies::remove_all(copies.iter().map(|c| c.copy.as_path()));
         return Err(crate::messages::preview::could_not_write_batch_file(

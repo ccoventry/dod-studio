@@ -30,8 +30,8 @@ pub struct ReportFiles {
 }
 
 /// This PC's report folders, with the running exe's dumps counted as
-/// Studio's.
-fn sources() -> ReportSources {
+/// Studio's. Also the crash notices' (`crash_notice_cmd.rs`).
+pub(crate) fn sources() -> ReportSources {
     let exe = std::env::current_exe().ok();
     let exe_name = exe
         .as_deref()
