@@ -9,6 +9,11 @@ Copy this into the review agent's prompt and fill in every `{{...}}`. Placeholde
 READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUDE.md and
 `docs/coding_standards.md`: a breach of either is a finding. Focus: {{FOCUS}}.
 
+You are the PR's separate reviewer, not its author (docs/pr_rules.md, "The review loop"): the author
+fixes what you find, and a new reviewer re-checks only the fix delta, until a review finds nothing to fix or only
+nits.
+On a re-check, put one line per earlier finding (fixed, not fixed or partly) right after the verdict.
+
 Scope: {{SCOPE}}. When the scope is a range of commits, the rest of the PR has been reviewed: check that
 the last review's findings are really fixed, look for what the fixes broke, and read other code only where
 the new commits reach it. What a merge of `dev` brought in is outside the range; how its conflicts were
@@ -22,7 +27,8 @@ the lines the PR changes is a finding of the PR too.
 ## What to report
 
 - **The scope and the head commit you reviewed, on the report's first lines:** the next review starts from there.
-- **Then a verdict:** ready to merge or not, and the count of findings by severity.
+- **Then a verdict:** clean, only nits, or needs fixes, counting only findings to fix in the PR's own change (test steps,
+  owner questions and unrelated finds get their rows but don't decide it; the loop stops at the first two), and the count of findings by severity.
 - **Every finding about the PR's own change is something to fix or test.** Severity says how much it
   matters, never whether it gets fixed: a low, a nit, a rare edge case, a missing test or a third-party version assumption is
   reported like a high one (docs/pr_rules.md, "Every review finding gets an outcome before merge"). Never
@@ -54,7 +60,7 @@ the lines the PR changes is a finding of the PR too.
   row between them (docs/pr_rules.md, "A review whose only items are noticed in passing").
 - **Checked and fine:** what you checked that held, so the fix round does not re-check it.
 
-Write the report to `{{OUT}}` and hand back a short summary. The fix round then posts the PR's
+Write the report to `{{OUT}}` and hand back a short summary. Once the review loop ends, the author posts the PR's
 `## Review findings` comment in the form docs/pr_rules.md gives: ONE table with a row for every numbered
 item of this report (bugs, standards breaches and test steps alike), every Outcome filled, and
 only plain notes after the table.
