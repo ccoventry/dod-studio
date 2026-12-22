@@ -369,3 +369,40 @@ fn each_block_carries_the_bytes_the_plan_routed_it_by() {
         Some(block_byte_estimate(&config, &streaks[7], FPS))
     );
 }
+
+/// Watch in Game (#2113) plans the capture's batch on a drive that has no
+/// room for its takes, since it records none, and leaves no route junction
+/// behind it.
+#[test]
+fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
+    let root = Scratch::new("batch_watch_plan");
+    let mut config = config(&root, CaptureMode::FrameSequence);
+    // A capture drive that can't exist: a real capture is refused room.
+    config.capture_directories = vec![root.join("no_room")];
+    let streaks = payload();
+    let refused = build_batch_queue_with(
+        streaks.clone(),
+        &config,
+        &std::collections::HashMap::new(),
+        |_| Some(0),
+    );
+    assert!(refused.is_err(), "a capture with no room is refused");
+
+    let jobs = build_watch_queue(streaks.clone(), &config).expect("a watch needs no room");
+    let (captured, _) = build_golden_batch(&streaks, &config);
+    let file = |jobs: &[PatchJob]| {
+        crate::patch::runtime_batch::batch_file_playing(
+            jobs,
+            &streaks,
+            config.decal_flush,
+            &std::collections::HashMap::new(),
+            false,
+        )
+        .unwrap()
+    };
+    assert_eq!(file(&jobs), file(&captured), "the same plan as a capture");
+    // The capture planned just above made its junction again: a watch's
+    // own build takes it out.
+    build_watch_queue(streaks, &config).unwrap();
+    assert!(!root.join("game").join(drive_route(0)).exists());
+}
