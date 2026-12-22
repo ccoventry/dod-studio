@@ -62,7 +62,7 @@ winreg = "0.55"
 # crates' tests. Only dev-dependencies turn it on (this crate's own below,
 # studio/src-tauri's), so a build, `cargo run` and `tauri build` never get it.
 # `cargo test`, `--all-targets` builds, doctests, examples and `--release` test
-# runs do get it, so an exe such as preview_cli.exe, dod-studio-cli.exe or
+# runs do get it, so an exe such as dod-studio-cli.exe or
 # check_maps.exe (even desktop-studio.exe) left in target/debug by one of those
 # logs to the temp folder until a plain build replaces it; its log's first line
 # says so. source-checks/tests/test_log_feature.rs checks that no normal or
@@ -80,12 +80,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # ── Binaries ────────────────────────────────────────────────────────────────
 # Real tools, not probes. Anything exploratory belongs in native/examples/,
 # which builds only on `cargo run --example` / `cargo build --examples`.
-
-# Headless preview builder: demos -> `<stem>_preview.dem` with a bookmark on
-# every highlight. The app shells out to this.
-[[bin]]
-name = "preview_cli"
-path = "src/bin/preview_cli/main.rs"
 
 # Terminal demo analyzer (scoreboards, kills, chat, rounds).
 [[bin]]

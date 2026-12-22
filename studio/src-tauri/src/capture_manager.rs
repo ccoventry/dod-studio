@@ -221,8 +221,6 @@ pub struct CapturePayload {
     #[serde(default)]
     pub auto_clear_logs: bool,
     #[serde(default)]
-    pub auto_clear_previews: bool,
-    #[serde(default)]
     pub auto_clear_temp_demos: bool,
     /// Timestamped batch id (e.g. `session_20260813_142233`) stamped by the
     /// frontend before dispatch; routes capture output into its own
@@ -340,7 +338,7 @@ pub struct SerializedStreak {
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
     /// The scanned file's size and start hash, checked against the file on
-    /// disk before a batch or preview patches it (#196). Absent from
+    /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
     #[serde(default)]
     pub source_key: Option<String>,
@@ -461,7 +459,7 @@ impl CaptureManager {
 
 // ── Internal helpers ───────────────────────────────────────────────────────────
 
-fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
+pub(crate) fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     let mut cfg = PatcherConfig::default();
     cfg.hlae_path = payload.hlae_path.clone();
     cfg.game_path = payload.game_path.clone();
@@ -511,7 +509,6 @@ fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     cfg.hook_runs_batch = payload.hook_runs_batch;
     cfg.keep_game_behind = payload.keep_game_behind;
     cfg.auto_clear_logs = payload.auto_clear_logs;
-    cfg.auto_clear_previews = payload.auto_clear_previews;
     cfg.auto_clear_temp_demos = payload.auto_clear_temp_demos;
     cfg.session_id = payload.session_id.clone();
     cfg.init_commands = payload.init_commands.clone();
@@ -1195,14 +1192,8 @@ fn finish_batch(
     if let Some(report) = report {
         // An OBS capture test's clip (#646) is the test's alone: it must not
         // mark highlights captured, fill Last Batch or start Finish clips.
-        let test = report.payload["session_id"]
-            .as_str()
-            .is_some_and(crate::obs_test_manager::is_test_session);
-        let event = if test {
-            "obs_test_takes_verified"
-        } else {
-            "capture_takes_verified"
-        };
+        // A Test Capture's 1 s take is its own too (#2113).
+        let event = crate::test_capture::takes_event(report.payload["session_id"].as_str());
         let _ = app.emit(event, report.payload);
     }
 }
@@ -1258,6 +1249,19 @@ fn first_banned_command_error(
     })
 }
 
+/// Whether a batch renders its takes as they land (Render While Capturing,
+/// #861): the setting is `enabled`, the batch is not AGR, and it is not a
+/// Test Capture, whose take is never rendered or deleted (#2113).
+fn renders_while_capturing(
+    enabled: bool,
+    mode: native::patch::CaptureMode,
+    session_id: &str,
+) -> bool {
+    enabled
+        && mode != native::patch::CaptureMode::Agr
+        && !crate::test_capture::keeps_its_take(session_id)
+}
+
 /// Async entry point called by the Tauri `start_capture_batch` command.
 pub async fn start_capture_batch_impl(
     app_handle: tauri::AppHandle,
@@ -1296,6 +1300,11 @@ pub async fn start_capture_batch_impl(
         *running = true;
     }
 
+    // The game's events pipe takes one reader, so Watch in Game's follow lets
+    // go of it; a Test Capture removes the earlier ones first (#2113).
+    crate::watch_in_game::let_go_of_the_game();
+    crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id).await;
+
     // ── Reset cancel token from any prior run ──────────────────────────────────
     manager
         .cancel_token
@@ -1313,8 +1322,12 @@ pub async fn start_capture_batch_impl(
     // Render While Capturing (#861) renders each take as it lands. Only a
     // batch the hook runs can hold for space, and only deleted takes free
     // any, so only then may the planner route more than the drives hold now.
-    let render_while_capturing = crate::capture_room_manager::enabled(&app_handle)
-        && patcher_config.capture_mode != native::patch::CaptureMode::Agr;
+    // A Test Capture's take is never rendered or deleted (#2113).
+    let render_while_capturing = renders_while_capturing(
+        crate::capture_room_manager::enabled(&app_handle),
+        patcher_config.capture_mode,
+        &payload.session_id,
+    );
     patcher_config.render_while_capturing = render_while_capturing
         && patcher_config.hook_runs_batch
         && saved_settings(&app_handle).take_after_finish == "delete";

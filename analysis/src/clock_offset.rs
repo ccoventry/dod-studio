@@ -425,7 +425,7 @@ mod tests {
     /// `DOD_ANALYSIS_DEMOS` (a folder) or the PRE install's `dod` folder.
     /// `cargo test -p analysis -- --ignored kill_offset`.
     #[test]
-    #[ignore]
+    #[ignore = "needs the WSOD25 grp2_h1 HLTV and POV pair: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
     fn kill_offset_of_the_wsod25_grp2_h1_pair_is_1_342() {
         let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
             .map(std::path::PathBuf::from)

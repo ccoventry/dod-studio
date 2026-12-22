@@ -24,6 +24,8 @@
     <option value="type">Demo type</option>
   </select>
   <span id="scan-status">Status: Ready</span>
+  <input type="checkbox" id="master-select-all-cb" />
+  <button id="clear-selected-btn" disabled>Clear Selected</button>
   <table id="master-demo-table"><tbody id="master-demo-table-body"></tbody></table>
 
   <script type="module">
@@ -46,6 +48,7 @@
     createQueueGroupBy({ getDemos: () => demos, renderQueue: render, regroupMatches: (opts) => regroup(opts) });
     render();
     window.__demos = demos;
+    window.__render = render;
     window.__regroup = (opts) => regroup(opts);
     window.__visible = () => getVisibleDemos().map((d) => d.name);
     window.__harnessReady = true;
