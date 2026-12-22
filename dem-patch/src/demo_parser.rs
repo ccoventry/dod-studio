@@ -33,13 +33,18 @@ impl Demo {
         Self::parse_from_bytes(bytes.as_slice(), netmsg_parse_mode)
     }
 
+    /// The whole demo, or why it does not parse, in words: a `nom_fail`
+    /// message as its text rather than nom's list of byte values (#2234).
     pub fn parse_from_bytes(
         demo_bytes: &[u8],
         netmsg_parse_mode: MessageDataParseMode,
     ) -> eyre::Result<Self> {
         match parse_demo(demo_bytes, netmsg_parse_mode) {
             Ok((_, demo)) => Ok(demo),
-            Err(err) => Err(eyre::eyre!("cannot parse demo: {}", err)),
+            Err(err) => Err(eyre::eyre!(
+                "cannot parse demo: {}",
+                plain_reason(&err, demo_bytes)
+            )),
         }
     }
 
