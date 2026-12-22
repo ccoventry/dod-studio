@@ -1668,7 +1668,8 @@ export async function catchUpUnwatchedBatches() {
 
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
- *  'sent', 'not_needed', 'failed' or 'not_running'. */
+ *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go
+ *  on without Studio, #1981), 'failed' or 'not_running'. */
 export async function waitForBatchStart(timeoutMs) {
   return invoke("wait_for_batch_start", { timeoutMs })
     .catch((err) => {
