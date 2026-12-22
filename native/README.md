@@ -13,7 +13,6 @@ there as a `[[bin]]`. Exploratory tools belong in `examples/` instead.
 
 | Binary | Path | Purpose |
 | --- | --- | --- |
-| `preview_cli` | `src/bin/preview_cli/main.rs` | Headless preview builder: demos to `<stem>_preview.dem` with a bookmark on every highlight. Studio shells out to it. |
 | `dod-studio-cli` | `src/bin/cli.rs` | Terminal demo analyzer (scoreboards, kills, chat, rounds). |
 | `dod-studio-dump` | `src/bin/dump.rs` | Dumps every frame, engine message and user message of a demo. |
 | `dod-studio-inspect` | `src/bin/inspect.rs` | Scans unique demos and reports raw user message types and frequencies. |

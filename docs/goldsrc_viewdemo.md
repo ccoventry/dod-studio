@@ -91,8 +91,8 @@ the bytes injected before it, grows each entry's length by what it injected,
 and moves the header's directory offset by the total. A frame walk of nine
 demos -- four preview demos with injected director events, two decal-flush
 outputs and three others -- found every entry's offset and length equal to the
-real segment boundaries. Studio's Launch Preview already opens
-patched demos with `+viewdemo`.
+real segment boundaries. Studio's Launch Preview sends `viewdemo` the
+original demo over the hook DLL's pipe (#434).
 
 ## 3. The camera: still DoD's client
 
@@ -374,7 +374,8 @@ by its full path (the hook's `review_load::viewdemo_line`, Studio's
 `native::preview_in_place`), with `ds_demo_other_drives 1` sent first.
 Studio knows a DLL can by the marker `demo_other_drives::FULL_PATH_MARKER`
 in the DLL file; for an older DLL a batch copies such a demo into `dod\`
-(`native::patch::source_copies`) and a preview is patched.
+(`native::patch::source_copies`) and a preview is refused, saying why
+(#2269).
 
 **Without it**, a demo on `D:\` needs a path under `dod\`, so Studio copies it
 there or patches a copy (above). Studio used to offer + Link Folder to Game, a
