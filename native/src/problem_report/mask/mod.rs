@@ -803,6 +803,11 @@ mod tests {
             ),
             (r"(D:\fragmaster42)", r"(D:\xxxxxxxxxxxx)"),
             (r"Saved to D:\fragmaster42.", r"Saved to D:\xxxxxxxxxxxx."),
+            (r"D:\fragmaster42: 3 demos", r"D:\xxxxxxxxxxxx: 3 demos"),
+            (
+                r"[D:\fragmaster42], D:\a\fragmaster42; done",
+                r"[D:\xxxxxxxxxxxx], D:\a\xxxxxxxxxxxx; done",
+            ),
         ] {
             assert_eq!(mask_text(text.to_string(), &ident), want, "{text}");
         }
@@ -881,6 +886,14 @@ mod tests {
         assert_eq!(
             mask_text(r"Access is denied: AVALANCHE\Name".to_string(), &ident),
             r"Access is denied: xxxxxxxxx\xxxx"
+        );
+        assert_eq!(
+            mask_text(r"AVALANCHE\Name".to_string(), &ident),
+            r"xxxxxxxxx\xxxx"
+        );
+        assert_eq!(
+            mask_text(r#""AVALANCHE\Name""#.to_string(), &ident),
+            r#""xxxxxxxxx\xxxx""#
         );
     }
 }
