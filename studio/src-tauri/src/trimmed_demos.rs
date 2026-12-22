@@ -19,7 +19,7 @@ use native::patch::trimmed_copies::{
 use tauri::Emitter;
 
 use crate::capture_batch_end::PreGameEnd;
-use crate::copy_progress::{CopiesFor, CopyStep, DemoPlace, emit_preview_plays_copy, emit_step};
+use crate::copy_progress::{CopiesFor, CopyStep, DemoPlace, emit_step};
 use crate::messages::TrimmedFor;
 
 /// The least time between two progress reports (CLAUDE.md's ~33 ms).
@@ -218,10 +218,24 @@ pub(crate) fn playable(
 pub struct PreviewSource {
     pub trimmed: Option<PathBuf>,
     pub originals: CheckedDemos,
+    /// The line saying the preview plays a trimmed copy, which the page shows
+    /// once the preview has started (`demo_preview`), so a refused one says
+    /// only why (#2269).
+    pub copy_line: Option<String>,
 }
 
-/// What a Launch Preview of `demo` plays. Reports each step to the page (`copy_progress`), and a last line
-/// saying the preview plays a copy. `Err` when the demo isn't there or can't
+impl PreviewSource {
+    /// The checked originals, for the game's last check before it plays
+    /// them. Leaves this source's list empty, so take it once, as the demo
+    /// goes to the game.
+    pub fn take_originals(&mut self) -> CheckedDemos {
+        std::mem::take(&mut self.originals)
+    }
+}
+
+/// What a Launch Preview of `demo` plays. Reports each step to the page
+/// (`copy_progress`); the line saying the preview plays a copy is
+/// [`PreviewSource::copy_line`]. `Err` when the demo isn't there or can't
 /// be read, can't be trimmed safely or its copy has no room
 /// ([`cannot_play_line`]): the preview must not start then.
 pub fn for_preview(
@@ -236,15 +250,16 @@ pub fn for_preview(
         Ok(None) => Ok(PreviewSource {
             trimmed: None,
             originals,
+            copy_line: None,
         }),
         Ok(Some(path)) => {
             // The copy was just stamped used, so it is the newest and stays;
             // a running batch's copies are pinned.
             prune(&trimmed_copies::copies_root(), KEEP_COPIES);
-            emit_preview_plays_copy(app, crate::messages::preview_plays_trimmed_copy(&engine));
             Ok(PreviewSource {
                 trimmed: Some(path),
                 originals,
+                copy_line: Some(crate::messages::preview_plays_trimmed_copy(&engine)),
             })
         }
         Err(line) => {

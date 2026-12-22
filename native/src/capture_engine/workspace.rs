@@ -155,7 +155,6 @@ impl Workspace {
         let scratch = ScratchClear {
             auto_clear_logs: config.auto_clear_logs,
             auto_clear_temp_demos: config.auto_clear_temp_demos,
-            auto_clear_previews: config.auto_clear_previews,
             save_local_patched_copy: config.save_local_patched_copy,
         };
         let mut cleanup =
