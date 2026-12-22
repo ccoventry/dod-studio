@@ -16,6 +16,7 @@ import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
 import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
+import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
 import { initAuditorTabs } from './auditor_tabs.js';
@@ -488,6 +489,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   // "After a clip is finished" (#644): the setting, and the backend's reports.
   initTakeCleanup({ onSettingsChange: persistAppSettings });
+  startLastBatchDeletes(); // Last Batch hears the takes Studio deletes (#2272)
   // "Render while capturing" (#861): queues each take as the batch records it.
   initRenderWhileCapturing({ onSettingsChange: persistAppSettings });
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resultsOf, takeLabel, preGameLine } from './batch_results.js';
+import { resultsOf, takeLabel, preGameLine, deletedTakeKeys, rowAfterDelete, withDeletedTakes } from './batch_results.js';
 import { STRINGS } from './strings.js';
 
 const dispatch = (over = {}) => ({
@@ -129,5 +129,64 @@ describe('outcome full stops (#1899)', () => {
     expect(S.outcome('error', 'Close the game.')).toBe('Stopped: Close the game.');
     expect(S.outcome('error', 'no room on D:')).toBe('Stopped: no room on D:.');
     expect(S.outcome('error', '')).toBe('Stopped: see the activity log.');
+  });
+});
+
+describe('takes Studio deleted since the check (#2272)', () => {
+  const checked = () => resultsOf({
+    blocks: [
+      block({ captured: true, renderable: true, bytes: 100, take_folder: 'D:\\cap\\s1\\b0' }),
+      block({ captured: true, renderable: false, bytes: 50, take_folder: 'D:\\cap\\s1\\b1' }),
+      block({ captured: true, renderable: true, bytes: 25, take_folder: 'D:\\cap\\s1\\b2' }),
+    ],
+  }, dispatch());
+
+  it('answers to the take folder and its block folder, in either spelling', () => {
+    const keys = deletedTakeKeys([{ take_folder: 'D:\\Cap\\s1\\b0\\take0000', block_folder: 'D:\\Cap\\s1\\b0', rendered: true }]);
+    expect([...keys]).toEqual([['d:/cap/s1/b0/take0000', true], ['d:/cap/s1/b0', true]]);
+  });
+
+  it('shows a take deleted after its render as captured and rendered', () => {
+    const row = rowAfterDelete({ status: 'ok', captured: true, usable: true, bytes: 100 }, true);
+    expect(row).toMatchObject({ status: 'rendered', captured: true, usable: true, deleted: true });
+  });
+
+  it('shows a take deleted before any render as captured, take deleted since, and no longer on disk', () => {
+    const row = rowAfterDelete({ status: 'unrenderable', captured: true, usable: false, bytes: 50 }, false);
+    expect(row).toMatchObject({ status: 'deleted', captured: false, usable: false, deleted: true });
+  });
+
+  it("keeps a short clip's warning when its rendered take goes", () => {
+    expect(rowAfterDelete({ status: 'short_plan', captured: true, usable: true }, true).status).toBe('short_plan');
+  });
+
+  it('keeps the status of a row that held no captured take', () => {
+    expect(rowAfterDelete({ status: 'cut_short', captured: false, usable: false }, false))
+      .toMatchObject({ status: 'cut_short', deleted: true });
+  });
+
+  it("marks only the rows whose takes went and counts their bytes off the totals", () => {
+    const deleted = deletedTakeKeys([
+      { take_folder: 'D:/cap/s1/b0/take0000', block_folder: 'd:/cap/s1/b0', rendered: true },
+      { take_folder: 'D:/cap/s1/b1', block_folder: 'D:/cap/s1/b1', rendered: false },
+    ]);
+    const { results, changed } = withDeletedTakes(checked(), deleted);
+    expect(changed).toBe(2);
+    expect(results.rows.map((r) => r.status)).toEqual(['rendered', 'deleted', 'ok']);
+    expect(results.totals).toEqual({ takes: 3, captured: 2, renderable: 2, bytes: 25 });
+  });
+
+  it('changes nothing twice, nor a take the check already found rendered and deleted (#2111)', () => {
+    const deleted = deletedTakeKeys([{ take_folder: 'D:/cap/s1/b0', rendered: false }]);
+    const once = withDeletedTakes(checked(), deleted).results;
+    expect(withDeletedTakes(once, deleted).changed).toBe(0);
+    const rwc = resultsOf({ blocks: [block({ captured: true, rendered: true, take_folder: 'D:/cap/s1/b0' })] }, dispatch());
+    expect(withDeletedTakes(rwc, deleted).changed).toBe(0);
+  });
+
+  it('leaves the rows alone when no deleted take is theirs', () => {
+    const { results, changed } = withDeletedTakes(checked(), deletedTakeKeys([{ take_folder: 'D:/cap/s2/b0' }]));
+    expect(changed).toBe(0);
+    expect(results.totals.bytes).toBe(175);
   });
 });

@@ -23,7 +23,7 @@
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
-use crate::take_delete_manager::{capture_dirs, session_in_use};
+use crate::take_delete_manager::{DeletedTake, capture_dirs, send_takes_deleted, session_in_use};
 use crate::take_leaving::leave_then;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
@@ -128,7 +128,7 @@ fn moved_takes_note(moved_takes: usize) -> String {
 /// Whether a take's jobs say its clip is done: listed, and every job (two for
 /// a HUD pair) Finished. A failed, cancelled, queued or rendering half keeps
 /// the take.
-fn all_jobs_finished(statuses: &[String]) -> bool {
+pub(crate) fn all_jobs_finished(statuses: &[String]) -> bool {
     !statuses.is_empty() && statuses.iter().all(|s| s == "Finished")
 }
 
@@ -137,6 +137,12 @@ struct Removed {
     take_folder: String,
     take_key: String,
     size_bytes: u64,
+}
+
+impl Removed {
+    fn to_deleted_take(&self) -> DeletedTake {
+        DeletedTake::new(&self.take_folder, &self.take_key, true)
+    }
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -232,6 +238,16 @@ impl Done {
 
     fn emit(self, app: &AppHandle) {
         let _ = app.emit("take_cleanup_done", self);
+    }
+
+    /// `takes_deleted` for the takes that went, quiet runs included (#2272).
+    /// Cleanup deletes only takes whose every render finished, so each one
+    /// is rendered.
+    fn send_deleted(&self, app: &AppHandle) {
+        send_takes_deleted(
+            app,
+            self.deleted.iter().map(Removed::to_deleted_take).collect(),
+        );
     }
 }
 
@@ -475,6 +491,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             done.record(why, method, path, outcome, |s| session_in_use(&app, s));
         }
         done.log_tidied();
+        done.send_deleted(&app);
         if report {
             progress.report(step, total, total);
             // Sent even when nothing went, so the progress bar goes away.
@@ -761,6 +778,7 @@ pub(crate) fn make_room(
         },
     );
     done.log_tidied();
+    done.send_deleted(app);
     // The job's own space check runs next, within the free-space cache's 2 s,
     // and would still see the deleted takes' bytes as taken.
     native::sys::disk::forget_free_space();
@@ -997,6 +1015,18 @@ mod tests {
         assert!(line.contains("space needed for a capture"), "{line}");
         let line = removed_line(&take, gib, AfterFinish::Delete, Why::Room(RoomFor::Finish));
         assert!(line.contains("space needed to finish clips"), "{line}");
+    }
+
+    /// #2272: cleanup deletes only finished takes, so the Last Batch panel
+    /// hears each one as rendered.
+    #[test]
+    fn a_take_cleanup_deleted_is_sent_as_rendered() {
+        let removed = Removed {
+            take_folder: "D:/cap/s1/b0/take0000".to_string(),
+            take_key: "b0".to_string(),
+            size_bytes: 5,
+        };
+        assert!(removed.to_deleted_take().rendered);
     }
 
     #[test]
