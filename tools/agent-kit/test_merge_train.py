@@ -438,6 +438,14 @@ class TrainTests(unittest.TestCase):
         self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-21T16:00:00Z", False, 0, "From #1")},
                                            opened="2026-12-20T00:00:00Z"))
 
+    def test_an_issue_opened_in_the_same_second_as_the_rule_merged_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T04:16:58Z", False, 0, "From #1")},
+                                           opened="2026-12-20T00:00:00Z"))
+
+    def test_a_fractional_second_after_the_rule_merged_is_refused(self):
+        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T04:16:58.5Z", False, 0, "From #1")},
+                                              opened="2026-12-20T00:00:00Z"))
+
     def test_an_issue_opened_after_the_pr_and_the_rule_merged_is_refused(self):
         self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T04:17:00Z", False, 0, "From #1")},
                                               opened="2026-12-20T00:00:00Z"))
