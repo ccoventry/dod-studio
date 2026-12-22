@@ -9,7 +9,7 @@ and point each agent's prompt at it. Placeholders:
 
 THIS PASS: each agent pushes its OWN branch and opens its OWN PR against dev (or a stacked base, if its
 prompt says so), unmerged. No merges, no `gh pr update-branch`, no edits to other PRs, no issue edits
-(unless your prompt says otherwise; opening an issue that meets the bar below is not an edit); a results comment on your own PR or your own item's issue is fine.
+(unless your prompt, or an approved `CLAUDE.local.md` line (CLAUDE.md, "The repo's rules outrank an agent's notes"), says otherwise; opening an issue that meets the bar below is not an edit); a results comment on your own PR or your own item's issue is fine.
 Never touch: {{OFF_LIMITS}}.
 Several agents run at once: the game is shared through `tools/agent-kit/game_lock.py` (one game at a time;
 expect to wait), and e2e port 5183 is shared too: give Playwright your own port from your prompt.
