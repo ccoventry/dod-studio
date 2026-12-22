@@ -14,6 +14,11 @@
 //      leaves its value in place for every later clip (Rule 2).
 //
 // ADVISORY ONLY. Nothing here, or anywhere in this app, writes to a config file.
+//
+// Every row is escaped where it is built: cvar names, values and file names
+// come from the user's .cfg files and commands from what they typed, so a `<`
+// or `&` in one shows as text, not markup (#2202). The catalog's row
+// templates hold no markup, so a whole row is escaped at once.
 
 import { scanGameConfigs } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
@@ -123,7 +128,7 @@ function conflictSection(rows) {
   const items = rows
     .map((c) => {
       const values = c.values.map((v) => STRINGS.CFG.stated(v.value, describeSource(v, c.cvar))).join(', ');
-      return `<li><code>${STRINGS.CFG.conflictRow(c.cvar, values, c.effective.value)}</code></li>`;
+      return `<li><code>${escapeHtml(STRINGS.CFG.conflictRow(c.cvar, values, c.effective.value))}</code></li>`;
     })
     .join('');
   return section(STRINGS.CFG.CONFLICT_TITLE, STRINGS.CFG.CONFLICT_ADVICE, items, 'var(--warn-salmon)');
@@ -132,7 +137,7 @@ function conflictSection(rows) {
 /** Commands too long for one demo ConsoleCommand frame (#453) — blocking. */
 function tooLongSection(commands) {
   const rows = commands
-    .map((c) => `<li><code>${STRINGS.CFG.tooLongRow(c, new TextEncoder().encode(c).length)}</code></li>`)
+    .map((c) => `<li><code>${escapeHtml(STRINGS.CFG.tooLongRow(c, new TextEncoder().encode(c).length))}</code></li>`)
     .join('');
   return section(STRINGS.CFG.TOO_LONG_TITLE, STRINGS.CFG.TOO_LONG_ADVICE, rows, 'var(--danger)');
 }
@@ -242,7 +247,7 @@ function render() {
   // but it is the most severe fact this banner can report.
   if (fatalCvars.length > 0) {
     const rows = fatalCvars
-      .map((f) => `<li><code>${STRINGS.CFG.fatalRow(f.cvar, f.value, f.required, f.file, f.line)}</code></li>`)
+      .map((f) => `<li><code>${escapeHtml(STRINGS.CFG.fatalRow(f.cvar, f.value, f.required, f.file, f.line))}</code></li>`)
       .join('');
     initParts.push(section(STRINGS.CFG.FATAL_TITLE, STRINGS.CFG.FATAL_ADVICE, rows, 'var(--danger)'));
   }
@@ -250,7 +255,7 @@ function render() {
   // merely advisory.
   if (bannedInit.length > 0) {
     const rows = bannedInit
-      .map((b) => `<li><code>${STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[cvarOf(b.command)])}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[cvarOf(b.command)]))}</code></li>`)
       .join('');
     initParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }
@@ -280,7 +285,7 @@ function render() {
     const rows = unseen
       .map(
         (f) =>
-          `<li><code>${f.cvar} ${f.value}</code> — ${STRINGS.CFG.location(f.file, f.line)}</li>`
+          `<li><code>${escapeHtml(f.cvar)} ${escapeHtml(f.value)}</code> — ${escapeHtml(STRINGS.CFG.location(f.file, f.line))}</li>`
       )
       .join('');
     initParts.push(section(STRINGS.CFG.BANNER_TITLE, STRINGS.CFG.ADVICE, rows));
@@ -302,7 +307,7 @@ function render() {
   // default-ring FYI above.
   if (noopInit.length > 0) {
     const rows = noopInit
-      .map((n) => `<li><code>${STRINGS.CFG.noopRow(n.command, STRINGS.CFG.NOOP_REASONS[n.cvar], n.source)}</code></li>`)
+      .map((n) => `<li><code>${escapeHtml(STRINGS.CFG.noopRow(n.command, STRINGS.CFG.NOOP_REASONS[n.cvar], n.source))}</code></li>`)
       .join('');
     initParts.push(section(STRINGS.CFG.NOOP_TITLE, STRINGS.CFG.NOOP_ADVICE, rows));
   }
@@ -319,7 +324,7 @@ function render() {
   // First of all — this one blocks Start Capture Batch.
   if (bannedScheduled.length > 0) {
     const rows = bannedScheduled
-      .map((b) => `<li><code>${STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[cvarOf(b.command)])}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[cvarOf(b.command)]))}</code></li>`)
       .join('');
     schedParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }
@@ -330,7 +335,7 @@ function render() {
   // flush and leaves a capture that completes and looks plausible.
   if (hazards.length > 0) {
     const rows = hazards
-      .map((h) => `<li><code>${STRINGS.CFG.hazardRow(h.command)}</code></li>`)
+      .map((h) => `<li><code>${escapeHtml(STRINGS.CFG.hazardRow(h.command))}</code></li>`)
       .join('');
     schedParts.push(section(STRINGS.CFG.HAZARD_TITLE, STRINGS.CFG.HAZARD_ADVICE, rows, 'var(--danger-coral)'));
   }
@@ -345,7 +350,7 @@ function render() {
           a.after.value,
           describeSource(a.after, a.cvar)
         );
-        return `<li><code>${text}</code></li>`;
+        return `<li><code>${escapeHtml(text)}</code></li>`;
       })
       .join('');
     schedParts.push(section(STRINGS.CFG.ASYMMETRIC_TITLE, STRINGS.CFG.ASYMMETRIC_ADVICE, rows, 'var(--warn-salmon)'));
