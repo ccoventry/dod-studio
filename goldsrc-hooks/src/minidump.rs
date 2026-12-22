@@ -132,12 +132,17 @@ pub(crate) struct ExceptionInfo {
 
 /// What a dump on a player's PC holds: every thread's stack and context
 /// (always), the loaded and unloaded modules, the memory the stacks point
-/// into, handles, and thread times. Enough for a debugger or Sentry to give
-/// each thread's stack trace, in a few MB: a dump stays well under the 40 MB
-/// Sentry takes, and five of them don't fill a disk.
+/// into, handles, thread times and the list of memory regions (so a debugger
+/// can tell freed from unmapped memory at a bad address). Enough for a
+/// debugger or Sentry to give each thread's stack trace, in a few MB: a dump
+/// stays well under the 40 MB Sentry takes, and five of them don't fill a
+/// disk. Not the process and thread blocks (`MiniDumpWithProcessThreadData`):
+/// they are small, but they hold the environment and command line, with the
+/// player's user and PC names, which a dump that may be sent should not.
 const SMALL_DUMP: u32 = 0x0000_0004 // MiniDumpWithHandleData
     | 0x0000_0020 // MiniDumpWithUnloadedModules
     | 0x0000_0040 // MiniDumpWithIndirectlyReferencedMemory
+    | 0x0000_0800 // MiniDumpWithFullMemoryInfo
     | 0x0000_1000; // MiniDumpWithThreadInfo
 
 /// The small dump plus the modules' data sections (`DemoPlayer.dll`'s and
@@ -148,16 +153,17 @@ const DETAILED_DUMP: u32 = SMALL_DUMP
     | 0x0000_0001 // MiniDumpWithDataSegs
     | 0x0000_0100; // MiniDumpWithProcessThreadData
 
-/// Set to anything but empty or `0` (`setx DOD_STUDIO_DETAILED_DUMPS 1`, then
-/// start Studio or the game again) for [`DETAILED_DUMP`]s. Studio never sets
+/// Set to `1` (`setx DOD_STUDIO_DETAILED_DUMPS 1`, then restart Studio, which
+/// hands the game its environment) for [`DETAILED_DUMP`]s. Studio never sets
 /// it, so players get [`SMALL_DUMP`]s.
-pub(crate) const DETAILED_DUMPS_ENV: &str = "DOD_STUDIO_DETAILED_DUMPS";
+const DETAILED_DUMPS_ENV: &str = "DOD_STUDIO_DETAILED_DUMPS";
 
-/// The dump type for [`DETAILED_DUMPS_ENV`]'s value.
+/// The dump type for [`DETAILED_DUMPS_ENV`]'s value: detailed only for `1`.
 fn dump_type(setting: Option<&std::ffi::OsStr>) -> u32 {
-    match setting {
-        Some(value) if !value.is_empty() && value != "0" => DETAILED_DUMP,
-        _ => SMALL_DUMP,
+    if setting == Some(std::ffi::OsStr::new("1")) {
+        DETAILED_DUMP
+    } else {
+        SMALL_DUMP
     }
 }
 
@@ -257,15 +263,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn players_get_small_dumps_and_the_setting_asks_for_detailed_ones() {
+    fn only_the_setting_1_asks_for_detailed_dumps() {
         use std::ffi::OsStr;
         assert_eq!(dump_type(None), SMALL_DUMP);
-        assert_eq!(dump_type(Some(OsStr::new(""))), SMALL_DUMP);
-        assert_eq!(dump_type(Some(OsStr::new("0"))), SMALL_DUMP);
+        for other in ["", "0", "false", "yes"] {
+            assert_eq!(dump_type(Some(OsStr::new(other))), SMALL_DUMP, "{other:?}");
+        }
         assert_eq!(dump_type(Some(OsStr::new("1"))), DETAILED_DUMP);
-        // The data sections are what make a dump about 42 MB.
-        assert_eq!(SMALL_DUMP & 0x0000_0001, 0);
+    }
+
+    #[test]
+    fn a_small_dump_has_no_data_sections_or_process_blocks_and_a_detailed_one_adds_them() {
+        // The data sections make a dump about 42 MB; the process blocks
+        // hold the user and PC names.
+        assert_eq!(SMALL_DUMP & (0x0000_0001 | 0x0000_0100), 0);
         assert_eq!(DETAILED_DUMP & SMALL_DUMP, SMALL_DUMP);
+        assert_eq!(DETAILED_DUMP & 0x0000_0101, 0x0000_0101);
     }
 
     #[test]
