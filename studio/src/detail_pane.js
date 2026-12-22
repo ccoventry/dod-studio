@@ -30,6 +30,7 @@ import { partChipHtml, groupName } from './queue_group_row.js';
 import { previewPartOf } from './demo_groups_logic.js';
 import { shiftTickStreaks } from './streak_range_tick.js';
 import { detailDamageWarning } from './detail_damage_warning.js';
+import { tryHeaderHtml, tryCellHtml, wireTryButtons } from './watch_in_game_cell.js';
 
 let currentDemo = null;
 let currentDemoIdx = null;
@@ -465,6 +466,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
         <th>${STRINGS.HIGHLIGHTS.COL_ROW_NUM}</th>
         <th>${STRINGS.HIGHLIGHTS.COL_SEL} <input type="checkbox" id="detail-select-all-cb" title="${STRINGS.HIGHLIGHTS.SELECT_ALL_CB_TITLE}" /></th>
         <th>${STRINGS.HIGHLIGHTS.COL_KILL_RANGE}</th>
+        ${tryHeaderHtml()}
         <th>${STRINGS.HIGHLIGHTS.COL_KILLS}</th>
         <th title="${STRINGS.HIGHLIGHTS.COL_HEADSHOTS_TITLE}">${STRINGS.HIGHLIGHTS.COL_HEADSHOTS}</th>
         ${showPlayer ? `<th class="col-wide" title="${STRINGS.HIGHLIGHTS.COL_PLAYER_TITLE}">${STRINGS.HIGHLIGHTS.COL_PLAYER}</th>` : ''}
@@ -579,6 +581,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
           ${isRangeModified ? `<button type="button" class="kr-reset-btn" title="${STRINGS.HIGHLIGHTS.KR_RESET_TITLE}" style="background:transparent;border:1px solid var(--border-accent);border-radius:2px;color:var(--text-subtle);cursor:pointer;">↺</button>` : ''}
         </div>
       </td>
+      ${tryCellHtml()}
       <td class="streak-kills"><span style="font-weight: bold;">${streak.kill_count}</span>${flagTagChips(streak)}<div class="same-highlight-slot">${repeatBadge}</div>${partChip}</td>
       <td class="streak-headshots">${headshotsCell(streak)}</td>
       ${showPlayer ? `<td class="streak-player col-wide">${escapeHtml(streak.target_player || '')}</td>` : ''}
@@ -612,6 +615,8 @@ export function renderDetailView(demo, selectedDemoIdx) {
       </td>
       <td class="details-cell col-details" title="${escapeHtml(timelineText)}">${escapeHtml(timelineText)}</td>
     `;
+
+    wireTryButtons(tr, part, streak); // Watch in Game and Test Capture (#2113)
 
     const cb = tr.querySelector('.streak-select-cb');
     tickBoxes.push({ streak, cb });
