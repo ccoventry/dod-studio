@@ -2268,10 +2268,11 @@ fn collapse_whitespace_outside_quotes(line: &str) -> String {
 }
 
 /// Reads a `.cfg` file the user picked through a native dialog (never a typed
-/// path — see CLAUDE.md's filesystem-picking rule) and returns its console
-/// commands: one per line, blank lines and full-line `//` comments dropped,
-/// alignment whitespace outside quotes collapsed. Read-only, same as
-/// `cfg_scan.rs` — this never writes the file it reads.
+/// path — see CLAUDE.md's filesystem-picking rule) and returns one entry per
+/// command the game would run, each line split as the game splits it
+/// (`cfg_scan::commands_in`): comments dropped, `// old; fps_max 60` giving
+/// `fps_max 60` (#2232), alignment whitespace outside quotes collapsed.
+/// Read-only, same as `cfg_scan.rs` — this never writes the file it reads.
 #[tauri::command]
 pub async fn read_cfg_commands(path: String) -> Result<Vec<String>, String> {
     tokio::task::spawn_blocking(move || {
@@ -2279,9 +2280,8 @@ pub async fn read_cfg_commands(path: String) -> Result<Vec<String>, String> {
             .map_err(|e| crate::messages::failed_to_read_file(&path, e))?;
         Ok(content
             .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .map(collapse_whitespace_outside_quotes)
+            .flat_map(native::game_config::cfg_scan::commands_in)
+            .map(|command| collapse_whitespace_outside_quotes(&command))
             .collect())
     })
     .await
