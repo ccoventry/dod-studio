@@ -28,8 +28,7 @@
 //!   demos alike): the movie builds' bar cuts the line there even inside
 //!   quotes, and the 2017 build's bar would run the rest as a second
 //!   command, so that build refuses the row. The Demos tab still lists and
-//!   loads it (#2148). Every other call
-//!   goes straight to the file system.
+//!   loads it (#2148). Every other call goes straight to the file system.
 //! - **The window's `OnCommand`** (slot 87). `load` on a row ending in `/`
 //!   makes that folder current and runs the fill again, which re-reads the
 //!   list; any other row, and any other command, goes to the window's own
