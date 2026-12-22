@@ -12,20 +12,30 @@ READ ONLY: no commits, no pushes, no PR or issue comments. Read the repo's CLAUD
 Scope: {{SCOPE}}. When the scope is a range of commits, the rest of the PR has been reviewed: check that
 the last review's findings are really fixed, look for what the fixes broke, and read other code only where
 the new commits reach it. What a merge of `dev` brought in is outside the range; how its conflicts were
-resolved is inside. Don't go looking outside the range, but report whatever you come across there, whatever
-its severity.
+resolved is inside. For the whole PR, the range is its diff and the code it reaches: callers and readers
+of what changed, and its tests and docs. A problem the PR causes is a finding wherever it shows. Don't go
+looking elsewhere. A problem the PR did not cause, outside the lines it changes, that you come across (in
+the range or elsewhere) is a finding only when it meets the bar in docs/pr_rules.md, "Where an unrelated finding goes", step 3 (it would get an issue of its
+own); anything smaller goes under "Noticed in passing" (below), not in the findings. A problem already in
+the lines the PR changes is a finding of the PR too.
 
 ## What to report
 
 - **The scope and the head commit you reviewed, on the report's first lines:** the next review starts from there.
 - **Then a verdict:** ready to merge or not, and the count of findings by severity.
-- **Every finding is something to fix or test.** Severity says how much it matters, never whether it
-  gets fixed: a low, a nit, a rare edge case, a missing test or a third-party version assumption is
+- **Every finding about the PR's own change is something to fix or test.** Severity says how much it
+  matters, never whether it gets fixed: a low, a nit, a rare edge case, a missing test or a third-party version assumption is
   reported like a high one (docs/pr_rules.md, "Every review finding gets an outcome before merge"). Never
   write "left for the owner's call" or "fine to leave"; if it needs the owner's decision, give the question in one line, the options and your recommendation, ready to go on the standing list #1936.
 - **A finding about the PR's own change is fixed or tested in the PR**, never proposed as "file it" or
   "do it later": a PR does not merge with its own bug or test deferred. Mark clearly any finding that is
-  an unrelated problem the PR did not cause (a bug, a stale doc or a missing test in code it did not touch); only those may be filed as new issues (docs/pr_rules.md, "A PR merges only once...").
+  an unrelated problem the PR did not cause (a serious one, as Scope says; smaller ones go under Noticed in
+  passing); only those may be filed, as docs/pr_rules.md, "Where an unrelated finding goes" says. Before calling one
+  new, search open and closed issues for it and name any that covers it, a line on the noticed list #2273
+  included:
+  `gh api -X GET search/issues -f q='repo:ccoventry/dod-studio is:issue <key words>'`
+  When it is the same bug the PR fixes, in a neighbouring place, mark it "sibling of this PR's fix": the
+  fix round fixes it in the PR.
 - **Each finding:** a number, where (file and line), the scenario that goes wrong, severity
   (high / medium / low / nit), confidence, how it was verified (read, probe, test, mutation), and
   the fix you propose, with the test that would catch it.
@@ -36,6 +46,12 @@ its severity.
   PR's author runs before merge: Brain account, game lock, a worktree build) or **owner** (it needs
   the owner's eyes, ears or own setup, such as VEGAS 14 or a real non-QWERTY keyboard). Most steps
   are agent steps; "needs the game" alone never makes one an owner step.
+- **Noticed in passing:** small problems the PR did not cause, outside the lines it changes (low,
+  nit, cleanup, a stale doc, a missing test with no known bug, a rare case no one can reach today), one
+  line each (where, what, severity), every one of them in the report; the summary you hand back names at
+  most five. A small problem the PR caused is a finding, never here. They are not findings: the fix round
+  writes them in its report for the main session to add to the noticed list #2273, and gives them one
+  row between them (docs/pr_rules.md, "A review whose only items are noticed in passing").
 - **Checked and fine:** what you checked that held, so the fix round does not re-check it.
 
 Write the report to `{{OUT}}` and hand back a short summary. The fix round then posts the PR's
