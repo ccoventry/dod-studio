@@ -20,8 +20,8 @@ Repo: the main checkout (on branch dev; leave it).
 The USER'S STUDIO MAY BE RUNNING FROM IT with `npm run tauri dev` (Vite port 5173): never write tracked files
 there, never pull or switch it, never stop desktop-studio/node by name. In gitignored `local\`, write only test DLLs (`local\test-<issue>\`),
 review stills (`local\review-images\<issue>\`) and your results file under `local\unattended\`; everything else goes in `{{TEST_OUT}}`.
-Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. The user is away and
-can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
+Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. Nobody will answer
+questions during the pass. Decide the simple, safe option, write it in your results under "Decisions", and move on.
 Anything that truly needs the user goes in your results file; a question for the owner is written there as one line, the options, a recommendation and its source (the main session puts it on the standing list #1936, CLAUDE.md), and a review finding about your own PR that needs the owner's call has the row `Waiting: #1936 "<question's first words>"` (the PR waits for the answer); `Filed #1936` is only for an unrelated question. Decisions already made for your item are in
 your prompt: don't re-open them.
 A problem you notice that your item did not cause (in a test run too) follows docs/pr_rules.md, "Where an
@@ -31,10 +31,11 @@ with no comment and no new line). Open an issue of its own only when it meets
 the bar in that bullet's step 3. Write
 anything smaller, and any other agent-kit problem, in your results file under "Noticed in passing", one line
 each, for the main session to add to the noticed list #2273.
-Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
-of theirs means wait, and never stop a process you didn't start.
-Before reporting a game crash, check memory known-game-crashes.md (e.g. any dod_lennon2 HLTV demo crashes
-PRE, #207): pick a demo on another map instead.
+The lock check and account check always apply, a game you didn't start means wait, and never stop a
+process you didn't start. Unless your prompt says the machine is free (nobody is at it), also assume
+someone may sit down at the PC at any time.
+Before reporting a game crash, check the known crashes (`hook_log.py` names them from the KNOWN table in
+`goldsrc-hooks/tools/crash_report.py`; e.g. any dod_lennon2 HLTV demo crashes PRE, #207): pick a demo on another map instead.
 EVERY path absolute under your worktree: the shell's cwd resets to the main checkout. Any process a test
 spawns gets CREATE_NO_WINDOW and stdout to a file, so no console windows pop up. COPY node_modules.
 
@@ -55,10 +56,13 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 - JS: `npm run test:unit`; e2e `CI=1 npx playwright test`, always include `tests/e2e/app-boot.spec.js` for
   anything touching Studio.
 - Before the findings comment, run every review test step marked **agent** yourself: game steps on the
-  install it names, Brain account checked right before each launch, holding the game lock (wait in line for
-  it; never file a step because the lock is busy); app steps in your worktree's build. Its row's outcome
-  says what you saw: `No effect: ran on PRE and POST, <what showed>`, or `Fixed in <commit>: ...` when it
-  found a bug. **Owner** steps, steps that need the game in front, and a game step while Brain isn't
+  install it names, the allowed test account checked right before each launch, holding the game lock (wait
+  in line for it; never file a step because the lock is busy); app steps in your worktree's build. Game
+  tests run in OpenGL mode. If the game starts in software mode or shows a video mode change failure, don't
+  test in it: close the game, keep OpenGL and re-run the step. Software mode only when the step tests
+  software mode. Its row's outcome says what you saw: `No effect: ran on PRE and POST, <what showed>`, or
+  `Fixed in <commit>: ...` when it found a bug. **Owner** steps, steps that need the game in front (unless
+  your prompt says the machine is free: then you run them), and a game step while the test account isn't
   signed in are never filed as issues or left for after the merge: list each in your results file with
   exactly what to do and what to look for, and give its row `Waiting: #1909 in-front list, step <n>`. The
   main session puts them on #1909's in-front test list, and the PR waits unmerged until they run. The rule
@@ -117,8 +121,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   own settings folder under SCRATCH\<topic>\, user's settings hash checked at stop), `cdp.cjs` to drive the
   page, `dlg.ps1` for native file dialogs. Test projects are named `.dodstudio`.
 - Test output folders: `{{TEST_OUT}}\<topic>\`. Check free space first.
-- Real test demos: the PRE install's `dod\` folder (memory test-demos-and-times.md); POST plays them by a
-  `../` path. Never move or delete demos out of the game folders.
+- Real test demos: the PRE install's `dod\` folder (CLAUDE.md, "Tests that need a real demo"; your
+  `CLAUDE.local.md` can say which demos you use and where); POST plays them by a `../` path. Never move or delete demos out of the
+  game folders.
 
 ## The game (the allowed test account only, one game at a time)
 - Before EVERY launch: `python -I tools/agent-kit/game_lock.py acquire <topic> --wait 5`. Exit 0 = go.
@@ -128,9 +133,14 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   REFUSED (2) = wrong Steam account: do not launch, write it in your results.
 - `release <topic>` only after your game has exited (it refuses while hl.exe runs); never hold it while
   writing code.
-- Games stay behind the user's windows: Studio's `keep_game_behind` on; probes launch with
+- Games stay behind the user's windows unless your prompt says the machine is free: Studio's
+  `keep_game_behind` on; probes launch with
   `-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_capture_stay_behind 1` and send
-  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps.
+  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps. When your prompt says the
+  machine is free, a game may come to the front when a test needs it: game_probe `focus`, `key`, `click` and
+  `type` steps are allowed, each input step only after you check that the real foreground window is your own
+  game, and at the end no game, tool window, error or
+  crash box you started is left on screen.
 - `goldsrc-hooks/tools/game_probe.py` (read its docstring); `--dll` ABSOLUTE path. To play demos to their
   end: `tools/agent-kit/play_through.py`. Installs: PRE and POST movie installs, NEVER the stock `Half-Life`.
   EVERY in-game test runs on BOTH PRE and POST, each reported separately; only skip one when the change
