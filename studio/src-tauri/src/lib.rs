@@ -59,6 +59,7 @@ mod obs_test_manager;
 mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
+mod panic_log;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -130,6 +131,9 @@ use settings_manager::SettingsManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, so a panic anywhere below leaves a line in the activity log.
+    panic_log::install();
+
     // A project or demo Windows asked this copy to open (#528). When this
     // exe is already running, that copy opens it instead and this one exits
     // before anything else starts.
