@@ -403,10 +403,10 @@ test('the boot watchdog hears the boot finish and shows nothing', async ({ page 
   await expect(page.locator('#boot-watchdog-banner')).toHaveCount(0);
 });
 
-// The watchdog's log line reads the page's resource-timing buffer, which
-// stopped at 250 entries and so counted 246 scripts of a ~322-script boot
-// until boot_watchdog.js raised it (#1957). A boot here loads more than 250, so
-// the page's own count passes 250 only if the page raised the buffer.
+// The watchdog's log line counts scripts from the page's resource-timing
+// buffer, which holds 250 entries unless boot_watchdog.js raises it (#1957).
+// A boot here loads more than 250 scripts, so the page's own count passes
+// 250 only when the page raised the buffer.
 test("the page's timing buffer keeps every script a boot loads, past the default 250 (#1957)", async ({ page }) => {
   await page.goto('/index.html');
   await waitForBoot(page);
