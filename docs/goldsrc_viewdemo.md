@@ -24,6 +24,18 @@ below that code depends on.
 | Plays back | the file stream | the world, by the player's clock (`DemoPlayer.dll`) |
 | Can jump | no | yes: `IDemoPlayer::SetWorldTime` |
 
+### Three clocks
+
+A moment in a demo has three times, and only one of them is visible in the game:
+
+| Clock | What it is | Where it shows |
+| --- | --- | --- |
+| **The demo bar** (`m:ss:cc`, e.g. `15:13:67`) | Server time: the last `SvcTime` the player has read. The analyzer's `GameTime.viewdemo_offset`, and what `ds_demo_seek_to` takes. | The `viewdemo` bar; the only clock a person can see. |
+| File time | A frame header's `time`, from the recording's start. The two differ by the world time at the first frame: `monday-wsod25_r07_m1_h1_hltv` starts at world time 30.03, so bar = file + ~30 s. | Parsers and the `dem` crate. |
+| The hook log's `[demo N]` | Client time since launch, about file + 3 s, varying per run. | `goldsrc-hooks`' log. |
+
+Every time written for a person, in a PR body, a results file, a findings row or a test step, is the demo bar's `m:ss:cc`, never raw seconds (992.38 is written 16:32:38): nobody can see seconds anywhere in the game. `tools/agent-kit/demo_find.py` prints both and converts. A time in a report that doesn't say which clock it is on is file time until shown otherwise.
+
 `DemoPlayer.dll` exports only `CreateInterface`; `demoplayer001` is a
 singleton (its factory returns one static object), and `hw.dll` fetches it once
 (`hw.dll+0x32698` pre-Anniversary). The vftable is the HL SDK `IDemoPlayer.h`

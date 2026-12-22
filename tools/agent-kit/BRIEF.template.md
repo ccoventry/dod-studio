@@ -66,7 +66,11 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   signed in are never filed as issues or left for after the merge: list each in your results file with
   exactly what to do and what to look for, and give its row `Waiting: #1909 in-front list, step <n>`. The
   main session puts them on #1909's in-front test list, and the PR waits unmerged until they run. The rule
-  and its one exception are in docs/pr_rules.md, "A PR merges only once...".
+  and its one exception are in docs/pr_rules.md, "A PR merges only once...". A step that a permission check
+  blocks (a download, a tool you may not run) is not skipped with "not tested on X": write in your results
+  what it needs and where it would go, give its row `Waiting: needs <what>, asked in results`, and go on with
+  what doesn't depend on it; the main session asks the owner. Demo moments in steps, rows and results are
+  the demo bar's `m:ss:cc`, never raw seconds (docs/goldsrc_viewdemo.md, "Three clocks"; `demo_find.py` converts).
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
@@ -140,8 +144,14 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps. When your prompt says the
   machine is free, a game may come to the front when a test needs it: game_probe `focus`, `key`, `click` and
   `type` steps are allowed, each input step only after you check that the real foreground window is your own
-  game, and at the end no game, tool window, error or
-  crash box you started is left on screen.
+  game (`GetForegroundWindow` and its title; `GetWindowRect` on your own handle proves nothing about what is
+  in front, and `SetForegroundWindow` fails silently), and at the end no game, tool window, error or
+  crash box you started is left on screen. A screenshot or a click that turns out to have hit another window:
+  delete the file at once, say so plainly in your results, describe nothing it showed, and ask for the owner's
+  eyes instead of a second automated try.
+- Anything that listens to or records sound, and any clip made to show someone a moment: send the stock
+  `stopsound` once after the demo has loaded and again after each `ds_demo_seek_to` settles, before the
+  measured pass. It mutes the map's ambient loops (birds, fake mortars), which muddy any sound test.
 - `goldsrc-hooks/tools/game_probe.py` (read its docstring); `--dll` ABSOLUTE path. To play demos to their
   end: `tools/agent-kit/play_through.py`. Installs: PRE and POST movie installs, NEVER the stock `Half-Life`.
   EVERY in-game test runs on BOTH PRE and POST, each reported separately; only skip one when the change
@@ -152,3 +162,7 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 ## Results
 Write RESULTS\<topic>.md early and keep it current: tests run and one-line output, probe results (install +
 what you saw), decisions, anything for the user, tooling ideas. Your final reply: the same, short.
+Say what was measured and what was inferred, and write "untested" rather than a guess stated as fact: a
+guess in a results file steers the owner's decisions. Before any live test of an engine question, read the
+shipped files (docs/goldsrc_offline_analysis.md); before writing up a visual bug, say what you saw in the
+issue's own terms and check it against the issue text ("Before concluding" there).
