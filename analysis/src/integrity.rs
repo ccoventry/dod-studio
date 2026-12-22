@@ -513,7 +513,7 @@ mod tests {
     /// (they are large); set `DOD_INTEGRITY_DEMOS` to the folder holding both,
     /// or keep them in the PRE install's `dod\`.
     #[test]
-    #[ignore = "needs the damaged/good armory_h2 pair from #41"]
+    #[ignore = "needs the damaged/good armory_h2 pair from #41: DOD_INTEGRITY_DEMOS or the PRE install's dod folder"]
     fn the_damaged_copy_from_41_is_broken_and_the_good_one_is_ok() {
         const DAMAGED: &str = "wsod25_ply2_m3_h2_m00cat.dem";
         const GOOD: &str = "wsod25_ply2_m3_h2_m00cat-1.dem";
