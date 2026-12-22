@@ -69,13 +69,9 @@ const ALLOWED = {
     exprs: ['STRINGS.AUDITOR.groupToggleLabel(isExpanded, group.files.length)', 'STRINGS.AUDITOR.identicalHash(hashStr)'],
   },
   'cfg_warnings.js': {
-    reason: "NOT ESCAPED YET (#2202): a .cfg file's cvar names, values and file names and the user's typed commands go in raw; section()'s and joinSections()'s parameters carry those rows, catalog titles and advice, and an accent colour",
+    reason: "a fixed number from the scan, and section()'s and joinSections()'s parameters, which carry rows escaped where they are built (#2202), catalog titles and advice, and an accent colour",
     exprs: [
-      'STRINGS.CFG.conflictRow(c.cvar, values, c.effective.value)', 'STRINGS.CFG.tooLongRow(c, new TextEncoder().encode(c).length)',
-      'STRINGS.CFG.fatalRow(f.cvar, f.value, f.required, f.file, f.line)',
-      'STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[cvarOf(b.command)])', 'f.cvar', 'f.value',
-      'STRINGS.CFG.location(f.file, f.line)', 'STRINGS.CFG.decalDefaultRow(decalDefaultRing)',
-      'STRINGS.CFG.noopRow(n.command, STRINGS.CFG.NOOP_REASONS[n.cvar], n.source)', 'STRINGS.CFG.hazardRow(h.command)', 'text',
+      'STRINGS.CFG.decalDefaultRow(decalDefaultRing)',
       'style', 'title', 'rows', 'advice', 'html',
     ],
   },
