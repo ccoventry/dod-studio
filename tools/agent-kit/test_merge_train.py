@@ -389,12 +389,12 @@ class TrainTests(unittest.TestCase):
         return ("## Review findings\n\n| # | Finding | Severity | Outcome |\n|---|---|---|---|\n"
                 f"| 1 | a stale doc (unrelated) | {severity} | {outcome} |\n")
 
-    def gh_with(self, body, issues, prs=(1,), opened="2026-12-22T00:00:00Z"):
+    def gh_with(self, body, issues, prs=(1,), opened="2026-12-22T06:00:00Z"):
         gh = FakeGh({n: {"checks": [(GREEN, "")], "comments": [body], "opened": opened} for n in prs})
         gh.issues = issues
         return gh
 
-    def findings_of(self, body, issues, opened="2026-12-22T00:00:00Z"):
+    def findings_of(self, body, issues, opened="2026-12-22T06:00:00Z"):
         gh = self.gh_with(body, issues, opened=opened)
         return mt.Train(gh, mt.Options(dry_run=True), out=lambda _l: None).findings_problem(1)
 
@@ -410,10 +410,10 @@ class TrainTests(unittest.TestCase):
         self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-11-01T00:00:00Z", False, 0, "")}))
 
     def test_an_issue_opened_in_the_same_second_as_the_pr_passes(self):
-        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T00:00:00Z", False, 0, "")}))
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T06:00:00Z", False, 0, "")}))
 
     def test_a_fractional_second_after_the_pr_is_still_after_it(self):
-        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T00:00:00.5Z", False, 0, "")}))
+        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T06:00:00.5Z", False, 0, "")}))
 
     def test_a_low_row_on_an_open_pr_passes(self):
         self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T12:00:00Z", True, 0, "")}))
@@ -434,8 +434,12 @@ class TrainTests(unittest.TestCase):
         self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-21T11:39:00Z", False, 0, "From #1")},
                                            opened="2026-12-20T00:00:00Z"))
 
-    def test_an_issue_opened_after_the_pr_and_the_noticed_list_is_refused(self):
-        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-21T16:00:00Z", False, 0, "From #1")},
+    def test_an_issue_opened_after_the_noticed_list_but_before_the_rule_merged_passes(self):
+        self.assertIsNone(self.findings_of(self.small_filed(), {3000: ("2026-12-21T16:00:00Z", False, 0, "From #1")},
+                                           opened="2026-12-20T00:00:00Z"))
+
+    def test_an_issue_opened_after_the_pr_and_the_rule_merged_is_refused(self):
+        self.assertIsNotNone(self.findings_of(self.small_filed(), {3000: ("2026-12-22T04:17:00Z", False, 0, "From #1")},
                                               opened="2026-12-20T00:00:00Z"))
 
     def test_a_body_naming_a_longer_number_does_not_name_the_pr(self):

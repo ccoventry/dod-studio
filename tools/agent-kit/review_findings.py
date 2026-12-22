@@ -50,10 +50,9 @@ OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason
 # The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
 # the noticed list #2273 (docs/pr_rules.md, "Where an unrelated finding goes").
 STANDING_LISTS = frozenset({1909, 1936, 2273})
-# An issue opened before the noticed list (#2273) followed the rule then in force, which let any
-# `Filed` row open a new issue, so merge_train.py does not refuse a row filed on one. (When #2268,
-# the rule, merges, this moves to its merge time.)
-NOTICED_LIST_SINCE = datetime(2026, 12, 21, 15, 58, 56, tzinfo=timezone.utc)
+# An issue opened before the noticed-list rule merged (#2268) followed the rule then in force,
+# which let any `Filed` row open a new issue, so merge_train.py does not refuse a row filed on one.
+NOTICED_LIST_SINCE = datetime(2026, 12, 22, 4, 16, 58, tzinfo=timezone.utc)
 # Severity words of a find that goes on the noticed list when the PR did not cause it; a cell that
 # also says medium or high is not small.
 SMALL_SEVERITIES = frozenset({"low", "nit", "standards", "wording"})
