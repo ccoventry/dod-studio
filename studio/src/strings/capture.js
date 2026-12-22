@@ -26,17 +26,6 @@ export const CAPTURE_STRINGS = {
     willBeCreatedMultiple: (doesnt, list) => `These Capture Output entries ${doesnt} exist yet — they'll be created when the capture starts:\n${list}`,
     DOESNT_SINGULAR: "doesn't",
     DOESNT_PLURAL: "don't",
-    DELETE_SELECTED_DEFAULT: 'Delete Selected',
-    deleteNSelected: (n) => `Delete ${n} Selected`,
-    NO_ORPHANED_PREVIEWS: 'No orphaned preview demos found.',
-    SCANNING_ORPHANED_PREVIEWS: 'Scanning for orphaned preview demos...',
-    SCAN_COMPLETE: 'Scan complete.',
-    SCAN_FAILED: 'Scan failed.',
-    scanFailedRow: (e) => `Scan failed: ${e}`,
-    CONFIGURE_HL_PATH_FIRST: 'Configure the Half-Life Executable (hl.exe) path before auditing previews.',
-    deletePreviewsConfirm: (n) => `Permanently delete ${n} orphaned preview demo(s)?`,
-    deletedPreviews: (n) => `Deleted ${n} orphaned preview demo(s).`,
-    deletionFailed: (e) => `Deletion failed: ${e}`,
     CAPTURING_ELLIPSIS_DEFAULT: 'Capturing...',
     // #643: the batch's time left, after the status line.
     timeLeftMinutes: (minutes) => ` · about ${minutes} min left`,
@@ -94,7 +83,6 @@ export const CAPTURE_STRINGS = {
     startBatchError: (err) => `Error starting batch: ${err}`,
     CANCELLING_BATCH_TOAST: 'Cancelling batch...',
     EMPTY_DASH: '—',
-    megabytesLabel: (mb) => `${mb} MB`,
   },
   // ── Closing Studio while a capture batch runs (batch_close_prompt.js, #545) ──
   BATCH_CLOSE_MODAL: {
