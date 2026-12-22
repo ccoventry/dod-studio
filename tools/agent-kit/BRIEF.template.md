@@ -109,8 +109,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   5. Other open PRs touching the same files (`python -I tools/agent-kit/pr_files.py <N>`, or `gh pr list` +
      `gh pr diff`): note interactions in the PR body.
   Fix what you find before opening the PR, not after review.
-- Every PR then gets an independent review before it merges (the main session runs it), so expect findings:
-  put anything a reviewer will need in your results file. The worktree still gets removed when you're done.
+- Every PR then goes through the review loop before it merges (docs/pr_rules.md, "The review loop"; the main
+  session runs it): a separate reviewer, your fix rounds, re-checks of only the fixes, at most two rounds.
+  Expect findings, and put anything a reviewer will need in your results file. The worktree still gets removed when you're done.
 
 ## Live Studio tests (no mouse/keyboard; never touch the user's own Studio)
 - `tools/agent-kit/studio_live/`: `studio_live.py patch|build|seed|start|stop` (own ports from your prompt,
