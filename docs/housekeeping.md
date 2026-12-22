@@ -9,7 +9,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## Rules for a pass
 
-- **Report first, act after.** A pass reads and proposes. Nothing is closed, merged, deleted, relabelled or retitled until the owner approves, item by item or as a whole list. The exceptions are the agent's own scratch output and its own notes (section 11): it changes those itself and reports what it changed; the caution rule below still applies to the notes.
+- **Report first, act after.** A pass reads and proposes. Nothing is closed, merged, deleted, relabelled or retitled until the owner approves, item by item or as a whole list. The exceptions are the agent's own scratch output and its own notes (section 11): it changes those itself and reports what it changed; the caution rule below still applies to the notes, and a note that acts as a rule waits for the owner like everything else (section 11, "Notes that act as rules").
 - **One report.** Each section gives its findings with a proposed action each (close, update, file, ask, park, delete, leave). Oldest first, so old work ships before new work.
 - **Archive rather than delete when unsure.** Docs go to `docs/archive/`. A PR is closed with its branch kept.
 - **Never remove a caution or an open decision** without the owner's OK, whether it sits in a doc, a note or an issue.
@@ -161,6 +161,7 @@ Coding agents keep their own notes between sessions (Claude Code's memory). They
   - **Pointers** (paths, PR numbers, test folders): removed once the thing is merged, closed or deleted.
 - **Check before trusting:** a note that names a file, a flag, a PR or a path is checked against the repo before it is acted on or repeated. At the end of a session, re-check each note the session relied on.
 - **Size prompts:** the notes' index over about 100 lines, or the session-status note over about 150, is a prompt to prune. It is not a hard limit.
+- **Notes that act as rules (full pass):** the notes are written by the agents as they work, so a standing instruction can land in them without anyone reviewing it, and every later session follows it. List every notes folder the agents on the machine use (the repo folder's, and each worktree's when a session was started there) and every instruction file outside the repo (`CLAUDE.local.md`, the user-level `CLAUDE.md`). For each note that tells an agent what to do or not do, compare it with CLAUDE.md, `docs/pr_rules.md`, this checklist and the `tools/agent-kit/` briefs, and give it one verdict: contradicts (name the repo rule), repeats (name it), belongs in the repo (no repo rule covers it and it holds for anyone working on the project), personal (one person's or one machine's, so it goes in `CLAUDE.local.md`), or fine as a note. Propose one action each: move, fix, cut to a pointer, or delete. Unlike the agent's other note changes, nothing on this list changes until the owner approves it. Until then a note that contradicts the repo is not followed: the repo rule wins. Rules that move into the repo go in one docs PR with the review loop.
 - **Unfiled work:** deferred items found in the notes go to section 3's "missing issues" list.
 - **Backup:** if the notes are mirrored somewhere private, run the mirror after the pass.
 
