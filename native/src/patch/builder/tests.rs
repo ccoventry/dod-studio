@@ -22,11 +22,12 @@ fn playdemo_safe_stem_replaces_hyphens_that_truncate_the_goldsrc_cmdline() {
 #[test]
 fn playdemo_safe_stem_stays_under_the_documented_length_limit() {
     // docs/goldsrc_dod_quirks.md: playdemo/viewdemo targets must stay
-    // under ~40 characters. This name alone is 41 before "_preview".
+    // under ~40 characters. This name alone is 41, and the stem keeps
+    // `NAME_ROOM` characters of room below the budget.
     let stem = playdemo_safe_stem("wsod25-po_r3_sf-warchyld_ih_m2_thunder_h1");
     assert!(
-        stem.len() + "_preview".len() < 40,
-        "stem + _preview suffix must stay under the limit: {stem}"
+        stem.len() + NAME_ROOM < 40,
+        "the stem and its room must stay under the limit: {stem}"
     );
 }
 

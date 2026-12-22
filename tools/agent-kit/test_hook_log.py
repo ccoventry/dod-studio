@@ -136,6 +136,26 @@ class ContentTests(unittest.TestCase):
         self.assertIn("mirv_recordmovie_stop", mods["remote"][1]["text"])
 
 
+class ErrorLineTests(unittest.TestCase):
+    # demo_damage.rs's start-up line, as each build logs it (#2235).
+    HOOK_START_UP = [
+        "demo_damage: watching Host_EndGame (+0x55ea0) and Host_Error (+0x55f60) for a damaged demo's end"
+        " (pre-Anniversary hw.dll) (#1373)",
+        "demo_damage: watching Host_EndGame (+0x1d26e0) and Host_Error (+0x1d27c0) for a damaged demo's end"
+        " (25th Anniversary hw.dll) (#1373)",
+    ]
+
+    def lines(self, *texts):
+        return hl.parse([f"[01:31:00.000] {H} {text}" for text in texts])
+
+    def test_the_hooks_start_up_line_is_not_an_error(self):
+        self.assertEqual(hl.errors(self.lines(*self.HOOK_START_UP)), [])
+
+    def test_the_engines_host_error_line_is_an_error(self):
+        line = "Host_Error: CL_ParseServerMessage: Illegible server message - svc_bad"
+        self.assertEqual([e["text"] for e in hl.errors(self.lines(line))], [line])
+
+
 class FileTests(unittest.TestCase):
     def test_the_log_for_a_date_is_under_the_log_dir(self):
         path = hl.log_for("2026-11-10", {"DOD_STUDIO_LOG_DIR": "X:/logs"})
