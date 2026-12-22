@@ -46,7 +46,10 @@ BUILD = re.compile(r"goldsrc-hooks build (\S+)")
 MODULE = re.compile(r"^([A-Za-z_][\w./-]{1,40}?):\s")
 CRASH = re.compile(r"\b(CRASH|PANIC|panicked)\b")
 CRASH_SITE = re.compile(r"CRASH: .* at (\S+\.dll\+0x[0-9a-f]+)", re.I)
-ERROR = re.compile(r"\b(error|failed|fatal|Host_Error|could not|couldn't)\b", re.I)
+# The engine's own error line carries a colon ("Host_Error: ..."); the bare name is also in the
+# hook's start-up line ("demo_damage: watching Host_EndGame (+0x...) and Host_Error (+0x...)"),
+# which every run logs (#2235, as play_through does for #2069).
+ERROR = re.compile(r"\b(error|failed|fatal|could not|couldn't)\b|\bHost_Error:", re.I)
 CAPTURE = re.compile(r"\b(mirv_recordmovie_start|mirv_recordmovie_stop|startmovie|endmovie)\b")
 PRE_SESSION_SECS = 5.0
 
