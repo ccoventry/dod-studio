@@ -109,9 +109,15 @@ static PREVIOUS_FILTER: AtomicUsize = AtomicUsize::new(0);
 static FIRST_PREVIOUS: AtomicUsize = AtomicUsize::new(0);
 /// The id of the thread inside [`filter`] now, 0 for none.
 static IN_FILTER: AtomicU32 = AtomicU32::new(0);
-/// Set when [`first_chance`] dumped a fault on the engine's thread: the next
-/// frame says the game survived it.
+/// Set when [`first_chance`] asked for a dump of a fault on the engine's
+/// thread: the next frame says the game survived it.
 static FIRST_CHANCE_PENDING: AtomicBool = AtomicBool::new(false);
+/// Set by [`first_chance`] before it signals, so the writer leaves older
+/// dumps alone: a dump of a fault the game survives must not delete a real
+/// crash's. The writer prunes when it starts instead.
+static FIRST_CHANCE_WRITE: AtomicBool = AtomicBool::new(false);
+/// Set when the last wait for the writer ran out before it finished.
+static TIMED_OUT: AtomicBool = AtomicBool::new(false);
 /// The dumps of survived faults deleted so far this session.
 static SURVIVED: AtomicU32 = AtomicU32::new(0);
 /// The last dump written, for [`keep_filter`] to delete if the game survived
@@ -192,8 +198,10 @@ pub fn keep_filter() {
 
 /// Dumps a fault with a fatal-looking code where `crash.rs` first sees it,
 /// when it is on the engine's thread (see the module doc). Called by
-/// `crash.rs`'s vectored handler after its `CRASH:` block; allocates
-/// nothing and takes no lock on the faulting thread.
+/// `crash.rs`'s vectored handler after its `CRASH:` block, never for a
+/// fault inside that block's own logging. Like the filter, it takes no lock
+/// on the faulting thread, and allocates only to log a writer that did not
+/// finish.
 pub fn first_chance(info: *mut EXCEPTION_POINTERS) {
     // Safety: returns the calling thread's id; cannot fail.
     let me = unsafe { GetCurrentThreadId() };
@@ -205,10 +213,12 @@ pub fn first_chance(info: *mut EXCEPTION_POINTERS) {
     {
         return;
     }
-    if write_for(info) {
+    FIRST_CHANCE_WRITE.store(true, Ordering::Release);
+    if write_for(info) != Asked::No {
         // Set after the wait: the engine's thread draws no frame before then.
         FIRST_CHANCE_PENDING.store(true, Ordering::Release);
     }
+    FIRST_CHANCE_WRITE.store(false, Ordering::Release);
 }
 
 /// Whether a fault on thread `me` is dumped where it is first seen: on the
@@ -221,13 +231,27 @@ fn dumps_first_chance(me: u32, engine: u32, survived: u32) -> bool {
 /// The game drew a frame after [`first_chance`]'s dump, so it survived that
 /// fault: deletes the dump, logs it, and frees the session's dump.
 fn forget_survived_dump() {
-    if !FIRST_CHANCE_PENDING.swap(false, Ordering::AcqRel) {
+    if !FIRST_CHANCE_PENDING.load(Ordering::Acquire) {
         return;
     }
-    let dump = LAST_DUMP
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
+    // A writer that outran the wait may still be writing it: look again
+    // next frame. A dump it finishes later is deleted then.
+    if TIMED_OUT.load(Ordering::Acquire) {
+        let done = DONE.load(Ordering::Acquire);
+        // Safety: a valid event handle `start` made; a zero wait only looks.
+        if done.is_null() || unsafe { WaitForSingleObject(done, 0) } != WAIT_OBJECT_0 {
+            return;
+        }
+        TIMED_OUT.store(false, Ordering::Release);
+    }
+    // The writer may hold it for a moment; this runs every frame, so wait
+    // for none.
+    let Ok(mut last) = LAST_DUMP.try_lock() else {
+        return;
+    };
+    let dump = last.take();
+    drop(last);
+    FIRST_CHANCE_PENDING.store(false, Ordering::Release);
     let line = match &dump {
         Some(path) => match std::fs::remove_file(path) {
             Ok(()) => format!(
@@ -259,7 +283,9 @@ unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
     let me = unsafe { GetCurrentThreadId() };
     match IN_FILTER.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire) {
         Ok(_) => {
-            write_for(info.cast_mut());
+            if write_for(info.cast_mut()) == Asked::No {
+                wait_for_other_dump();
+            }
             let handed = unsafe { hand_over(PREVIOUS_FILTER.load(Ordering::Acquire), info) };
             IN_FILTER.store(0, Ordering::Release);
             handed
@@ -273,14 +299,20 @@ unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
         // Another thread is in ours, maybe waiting for its dump. Handing
         // over now would end the game half-way through writing it.
         Err(_) => {
-            let mut waited = 0;
-            while WRITING.load(Ordering::Acquire) && waited < DUMP_WAIT_MS {
-                // Safety: plain sleep.
-                unsafe { Sleep(SECOND_CRASH_POLL_MS) };
-                waited += SECOND_CRASH_POLL_MS;
-            }
+            wait_for_other_dump();
             unsafe { hand_over(PREVIOUS_FILTER.load(Ordering::Acquire), info) }
         }
+    }
+}
+
+/// Waits, at most [`DUMP_WAIT_MS`], while another thread's dump is being
+/// written, so handing over (which ends the game) doesn't cut it short.
+fn wait_for_other_dump() {
+    let mut waited = 0;
+    while WRITING.load(Ordering::Acquire) && waited < DUMP_WAIT_MS {
+        // Safety: plain sleep.
+        unsafe { Sleep(SECOND_CRASH_POLL_MS) };
+        waited += SECOND_CRASH_POLL_MS;
     }
 }
 
@@ -309,6 +341,7 @@ fn writer(request: usize, done: usize) {
     // A crash on another thread can end the game mid-dump; nothing else
     // would ever delete what that leaves.
     crate::minidump::remove_unfinished(&CRASH_DUMPS);
+    crate::minidump::prune(&CRASH_DUMPS);
     loop {
         // Safety: a valid event handle this module owns for the process's life.
         let woke = unsafe { WaitForSingleObject(request, INFINITE) };
@@ -324,7 +357,11 @@ fn writer(request: usize, done: usize) {
         let fault = unsafe { fault_of(pointers) };
         let line = match &dumper {
             None => "CRASH:   no dump: dbghelp.dll's MiniDumpWriteDump did not load".to_string(),
-            Some(dumper) => match dumper.write(&CRASH_DUMPS, Some(&info)) {
+            Some(dumper) => match dumper.write(
+                &CRASH_DUMPS,
+                Some(&info),
+                !FIRST_CHANCE_WRITE.load(Ordering::Acquire),
+            ) {
                 Ok((path, bytes)) => {
                     let line = format!(
                         "CRASH:   dump {} ({:.1} MB)",
@@ -379,14 +416,14 @@ fn with_fault(line: String, fault: Option<&str>) -> String {
 /// Has the writer dump this process at the fault in `pointers`, once per
 /// session, and waits for it, at most [`DUMP_WAIT_MS`] and only while the
 /// writer's thread is alive. Called on the faulting thread by [`filter`]
-/// and [`first_chance`]. Returns whether this call's dump was written in that
-/// time.
-fn write_for(pointers: *mut EXCEPTION_POINTERS) -> bool {
+/// and [`first_chance`]. Says whether this call asked for the dump, and
+/// whether the writer answered in time (its line says whether it wrote one).
+fn write_for(pointers: *mut EXCEPTION_POINTERS) -> Asked {
     let request = REQUEST.load(Ordering::Acquire);
     let done = DONE.load(Ordering::Acquire);
     let writer = WRITER.load(Ordering::Acquire);
     if request.is_null() || done.is_null() || WRITTEN.swap(true, Ordering::AcqRel) {
-        return false;
+        return Asked::No;
     }
     POINTERS.store(pointers, Ordering::Release);
     // Safety: returns the calling thread's id; cannot fail.
@@ -400,6 +437,7 @@ fn write_for(pointers: *mut EXCEPTION_POINTERS) -> bool {
         WaitForMultipleObjects(2, waits.as_ptr(), 0, DUMP_WAIT_MS)
     };
     WRITING.store(false, Ordering::Release);
+    TIMED_OUT.store(waited != WAIT_OBJECT_0, Ordering::Release);
     if waited != WAIT_OBJECT_0 {
         unsafe {
             crate::debug::report(&format!(
@@ -408,7 +446,22 @@ fn write_for(pointers: *mut EXCEPTION_POINTERS) -> bool {
             ))
         };
     }
-    waited == WAIT_OBJECT_0
+    if waited == WAIT_OBJECT_0 {
+        Asked::Answered
+    } else {
+        Asked::NotInTime
+    }
+}
+
+/// What [`write_for`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// Nothing: no writer, or the session's dump was already asked for.
+    No,
+    /// Asked, and the writer answered within the wait.
+    Answered,
+    /// Asked, and the wait ran out first.
+    NotInTime,
 }
 
 #[cfg(test)]
@@ -442,6 +495,27 @@ mod tests {
         assert!(!dumps_first_chance(7, 7, MAX_SURVIVED));
         assert!(!dumps_first_chance(8, 7, 0), "another thread");
         assert!(!dumps_first_chance(0, 0, 0), "before the first frame");
+    }
+
+    #[test]
+    fn a_survived_faults_dump_is_deleted_and_the_sessions_dump_freed() {
+        let dir = std::env::temp_dir().join(format!("ds_survived_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dump = dir.join("crash_20261222_010203_1.dmp");
+        std::fs::write(&dump, "MDMP").unwrap();
+        // Nothing pending: nothing happens.
+        forget_survived_dump();
+        assert!(dump.exists());
+        *LAST_DUMP.lock().unwrap() = Some(dump.clone());
+        WRITTEN.store(true, Ordering::Release);
+        FIRST_CHANCE_PENDING.store(true, Ordering::Release);
+        let before = SURVIVED.load(Ordering::Acquire);
+        forget_survived_dump();
+        assert!(!dump.exists());
+        assert!(!WRITTEN.load(Ordering::Acquire));
+        assert!(!FIRST_CHANCE_PENDING.load(Ordering::Acquire));
+        assert_eq!(SURVIVED.load(Ordering::Acquire), before + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

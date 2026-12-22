@@ -390,7 +390,10 @@ fn watch() {
             Event::Hung(stalled) => {
                 // A crash's dump being written stops frames too; that is
                 // not a freeze, and dbghelp can't write two dumps at once.
+                // Not reported, so frames that come back after the dump
+                // log no HANG-END for a HANG that was never written.
                 if crate::crash_dump::writing() {
+                    state.reported = false;
                     continue;
                 }
                 // Safety: no arguments.
@@ -508,7 +511,7 @@ fn report_hang(
 fn write_dump(dumper: Option<&Dumper>, kind: &DumpKind) {
     let line = match dumper {
         None => "HANG:   no dump: dbghelp.dll's MiniDumpWriteDump did not load".to_string(),
-        Some(dumper) => match dumper.write(kind, None) {
+        Some(dumper) => match dumper.write(kind, None, true) {
             Ok((path, bytes)) => format!(
                 "HANG:   dump {} ({:.1} MB)",
                 path.display(),

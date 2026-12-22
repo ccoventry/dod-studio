@@ -170,8 +170,9 @@ HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
 # ends with the fault the dump is of, which may not be the block's above it.
 CRASH_DUMP = re.compile(r"CRASH:\s+dump (?P<path>.+?) \([\d.]+ MB\)(?:; fault .*)?$")
 # A fault on the engine's thread is dumped where it is first seen; if the
-# game then went on, the dump is deleted and this line says so.
-WENT_ON = "the game went on after this fault"
+# game then went on, the dump is deleted and this line, a frame later and
+# so maybe after other lines, says so.
+WENT_ON = re.compile(r"the game went on after this fault, so its dump (?P<path>.+) was deleted$")
 HANG_END = re.compile(r"HANG-END: frames resumed after (?P<secs>[\d.]+) s")
 # A stall where the engine kept loading textures (#1557): one line, no stack.
 # Listed only when the session ended inside it: a SLOW-LOAD-END says it came
@@ -253,6 +254,7 @@ def log_crashes(lines, date, context):
     out = []
     level, session = None, None
     before = collections.deque(maxlen=context)
+    deleted = {g.group("path") for g in (WENT_ON.search(line) for line in lines) if g}
     i = 0
     while i < len(lines):
         m = HEADER.match(lines[i])
@@ -271,10 +273,8 @@ def log_crashes(lines, date, context):
                 if f:
                     frames.append(f.group("frame"))
                 d = CRASH_DUMP.search(lines[j])
-                if d:
+                if d and d.group("path") not in deleted:
                     dump = d.group("path")
-                if WENT_ON in lines[j]:
-                    dump = None
                 j += 1
             detail = c.group("detail")
             if dump:
