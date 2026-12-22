@@ -6,17 +6,23 @@
 //! takes the map's base name with `COM_FileBase` (`+0x887c0`) and never
 //! checks for an empty one, so its length goes wrong and the clear runs off
 //! the stack. The hook DLL is not on the stack. Seen with the command typed
-//! at the menu after a demo stopped loading (#1958), and three times in a
-//! row in a capture batch, before its first clip, on the same address (#2259's
-//! test run).
+//! at the menu after a demo stopped loading (#1958). The same address came up
+//! three times in a row in a capture batch, before its first clip (#2259's
+//! test run); `spec_mode` is the likely cause there too, not yet confirmed.
 //!
 //! So this wraps the command's node through [`cmd_list`] and hands it on
-//! only while the engine has a level name ([`crate::map_text::level_name`],
-//! the same name the client reads). Without one the command does nothing,
-//! with a console line and a hook log line saying why. Every route goes
-//! through the node: typed, bound, a `.cfg`, a demo's own commands, and the
-//! hook's own camera lines (`forcehltv_now`, `demo_seek`, `review`), which
-//! send it again once the map is in.
+//! only while the engine has a level name ([`crate::map_text::level_name`]).
+//! Without one the command does nothing, with a console line and a hook log
+//! line saying why. Whether the client's helper reads that same name, or a
+//! copy of its own that could still be empty while the engine's is set during
+//! a load, is not read from the disassembly yet: a crash at this address with
+//! no `dropped` line in the log before it would mean the latter.
+//!
+//! Every route goes through the node: typed, bound, a `.cfg`, a demo's own
+//! commands, and the hook's and Studio's own camera lines. Those only run
+//! once a demo is playing or a seek has landed (`demo_seek`, `review`, the
+//! Streaks tab, the batch schedule); `forcehltv_now` also sends its line
+//! again until the camera holds.
 //!
 //! The client registers the command when it starts, which can be after this
 //! DLL installs its commands, so [`poll`] keeps looking for a while, as the
@@ -54,6 +60,7 @@ pub fn allowed(level: Option<&str>) -> bool {
 pub fn install() {
     if try_wrap() {
         LOOKS_LEFT.store(0, Ordering::Relaxed);
+        unsafe { crate::debug::report("spec_mode_guard: wrapped spec_mode (#1965)") };
     }
 }
 

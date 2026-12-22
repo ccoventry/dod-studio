@@ -671,7 +671,7 @@ saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
 ### Always-on crash guards
 
 Each is on by default, because it only acts where the game would otherwise
-crash. Set the variable to `0` to turn it off.
+crash. Set the variable to `0` to turn it off, where the row names one.
 
 | Module | Stops | Off switch |
 | --- | --- | --- |
@@ -681,6 +681,7 @@ crash. Set the variable to `0` to turn it off.
 | `src/demoplayer_dict_cache.rs` | `DemoPlayer.dll+0x48e0` crash on a second `viewdemo` of an HLTV demo in one session (25th Anniversary): the demo player's event dictionary grows and keeps a lookup cache that points into the freed array (part of #1392). Both builds patched (`tools/verify_demoplayer_dict_cache_offsets.py`). `ds_debug_status` shows how often it cleared the cache. | `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` |
 | `src/map_file_leak.rs` | `Fatal Error: COM_LoadFile: not enough space for maps/<map>.bsp`, or a silent exit, after about 30 map loads on the pre-Anniversary build: DoD's client leaks a copy of every map's `.bsp` (#1232). `ds_debug_status` shows how many it freed. | `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` |
 | `src/pmove_guard.rs` | `hw.dll+0x3a77c` crash when the session's first demo sends `InitHUD` before the engine's `pmove` pointer is set (#546). | `GOLDSRC_HOOKS_PMOVE_GUARD=0` |
+| `src/spec_mode_guard.rs` | `client.dll+0x888a9` crash: `spec_mode` with no map loaded, where DoD's client takes the map's base name from an empty one (#1965). The command does nothing then and says why in the console and the hook log. | none |
 
 A crash inside the game leaves no dump, WER record or event-log entry, because
 GoldSrc installs its own unhandled-exception filter. `src/crash.rs` logs the
