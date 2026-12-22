@@ -49,7 +49,7 @@ the lines the PR changes is a finding of the PR too.
 - **Not tested:** each thing you could not check becomes a concrete test step (what to run, on
   which install, what to look for), not just "not tested", numbered on from the breaches, so it
   gets a row of its own in the findings table. Mark each step **agent** (a game or app check the
-  PR's author runs before merge: Brain account, game lock, a worktree build) or **owner** (it needs
+  PR's author runs before merge: the allowed test account, game lock, a worktree build) or **owner** (it needs
   the owner's eyes, ears or own setup, such as VEGAS 14 or a real non-QWERTY keyboard). Most steps
   are agent steps; "needs the game" alone never makes one an owner step.
 - **Noticed in passing:** small problems the PR did not cause, outside the lines it changes (low,
