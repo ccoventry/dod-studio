@@ -302,3 +302,37 @@ test('the crash dump row shows when it was written', async ({ page }) => {
   await openDialog(page);
   await expect(page.locator('#report-files li').nth(2)).toContainText(/from \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
 });
+
+test('a crash found at start asks to report it; Review opens the report filled in for the game', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.crash_notices = () => ({
+      prompt: 'ask',
+      pending: [{ id: 'crash_20261220_214200_42.dmp', source: 'game', at_unix_secs: Math.floor(Date.now() / 1000) - 60, detail: 'access violation (0xc0000005) at client.dll+0x225cc', dump: 'D/crash_20261220_214200_42.dmp' }],
+    });
+    window.__mockInvokeHandlers.dismiss_crash_notice = () => null;
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const toast = page.locator('.toast', { hasText: 'The game closed unexpectedly at' });
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Review' }).click();
+  await expect(page.locator('#report-modal')).toBeVisible();
+  await expect(page.locator('input[name="report-where"][value="game"]')).toBeChecked();
+  await expect(page.locator('#report-description')).toHaveValue(/client\.dll\+0x225cc/);
+  await expect(page.locator('#report-save-btn')).toBeEnabled();
+  const [dismissed] = await calls(page, 'dismiss_crash_notice');
+  expect(dismissed.args.id).toBe('crash_20261220_214200_42.dmp');
+  expect(await calls(page, 'save_problem_report')).toEqual([]);
+});
+
+test('the dialog\'s After a crash choice turns the prompt off', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.crash_notices = () => ({ prompt: 'ask', pending: [] });
+    window.__mockInvokeHandlers.set_crash_prompt = () => null;
+  });
+  await openDialog(page);
+  await expect(page.locator('input[name="report-crash-prompt"][value="ask"]')).toBeChecked();
+  await page.locator('input[name="report-crash-prompt"][value="off"]').check();
+  const [set] = await calls(page, 'set_crash_prompt');
+  expect(set.args.prompt).toBe('off');
+});

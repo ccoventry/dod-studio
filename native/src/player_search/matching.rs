@@ -83,6 +83,7 @@ mod tests {
             maps_read: true,
             recording: None,
             recording_read: true,
+            server: None,
             length_secs: None,
             hltv_name: None,
             players,
