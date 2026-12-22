@@ -69,7 +69,7 @@ const ALLOWED = {
     exprs: ['STRINGS.AUDITOR.groupToggleLabel(isExpanded, group.files.length)', 'STRINGS.AUDITOR.identicalHash(hashStr)'],
   },
   'cfg_warnings.js': {
-    reason: "a fixed number from the scan, and section()'s and joinSections()'s parameters, which carry rows escaped where they are built (#2202), catalog titles and advice, and an accent colour",
+    reason: "a number the config scan works out, and section()'s and joinSections()'s parameters, which carry rows escaped where they are built (#2202), catalog titles and advice, and an accent colour",
     exprs: [
       'STRINGS.CFG.decalDefaultRow(decalDefaultRing)',
       'style', 'title', 'rows', 'advice', 'html',
