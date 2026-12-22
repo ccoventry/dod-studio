@@ -85,7 +85,11 @@ export function createMergedQuestion({
         asked = question.asked;
         answer = await asked;
       }
-      if (answer !== REPLACED) return answer;
+      if (answer !== REPLACED) {
+        // Closed: an add from here on asks a question of its own.
+        if (pending === question) pending = null;
+        return answer;
+      }
       question.asked = null;
     }
   }

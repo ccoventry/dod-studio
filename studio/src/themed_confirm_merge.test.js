@@ -67,6 +67,21 @@ describe('a question more callers add to while it is open (#2130)', () => {
     expect(onAnswer.mock.calls).toEqual([[true, ['a.dem']], [false, ['b.dem']]]);
   });
 
+  it('an add right after the answer asks a question of its own', async () => {
+    const { add, drawn, onAnswer } = question();
+    const first = add(['a.dem']);
+    await settle();
+    dismissThemedConfirm(true);
+    await Promise.resolve();
+    const second = add(['b.dem']);
+    expect(await first).toBe(true);
+    expect(onAnswer).toHaveBeenCalledWith(true, ['a.dem']);
+    await settle();
+    expect(drawn).toEqual([['a.dem'], ['b.dem']]);
+    dismissThemedConfirm(false);
+    expect(await second).toBe(false);
+  });
+
   it('joins items the way `merge` says', async () => {
     const { add, drawn } = question({ merge: (items, more) => [...new Set([...items, ...more])] });
     const first = add(['a.dem']);
