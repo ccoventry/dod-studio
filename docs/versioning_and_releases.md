@@ -10,9 +10,9 @@ between releases — refer back here instead of re-deriving it.
 "Dev" names two different things, and they behave differently, so the docs, issues and PRs use two terms:
 
 - **Local dev:** Studio run from the repo with `npm run tauri dev` or `cargo run`. No installer; resources load from the repo tree.
-- **Dev channel build:** the installed, on-demand build the "Release desktop-studio (Dev)" GitHub Action publishes (tag `dev-latest`, the experimental channel below).
+- **Experimental build** (the older name was "dev channel build"): the installed, on-demand build the "Release studio (Experimental)" workflow publishes (tag `experimental-latest`, the experimental channel below).
 
-The distinction is load-bearing for anything about resource or localization loading: the dev-build weapon-name bug (PRs #176, #177, #178) only ever showed in the dev channel build, since local dev ran from inside the repo tree. When a report says "the dev build" and the two would behave differently, ask which one before diagnosing.
+The distinction is load-bearing for anything about resource or localization loading: the weapon-name bug (PRs #176, #177, #178) only ever showed in the installed build, since local dev ran from inside the repo tree. When a report says "the dev build" and the two would behave differently, ask which one before diagnosing.
 
 ## Where a version number lives
 

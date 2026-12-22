@@ -1,6 +1,6 @@
 # Studio UI guidelines
 
-How Studio's pages talk and behave, settled one decision at a time on real pages. Each rule names the decision it came from so a case it doesn't fit can be argued on its merits. App text itself lives in the catalogs (`studio/src/strings/`, CLAUDE.md "App text is a named constant"); this file is about what the text says and how a control behaves.
+How Studio's pages talk and behave, settled one decision at a time on real pages. Where a rule came out of a decision on a PR or issue, it names it, so a case it doesn't fit can be argued on its merits. App text itself lives in the catalogs (`studio/src/strings/`, CLAUDE.md "App text is a named constant"); this file is about what the text says and how a control behaves.
 
 ## Copy
 
@@ -19,10 +19,9 @@ Settled live on the HD map list (PR #422):
 - **One matching rule everywhere:** a search reads text exactly as a list line would.
 - **Merge boxes that do the same job** (search + add = one box with "Add as a line").
 - **Explanations go in tooltips and short marks** (`∗`, `∗2`), not inline row text; a status line under Save is only for save results. Exception (#1487): a Configuration setting with trade-offs gets a short visible description under or next to the field, not a hover tooltip. Tooltips stay for row marks and dense lists.
-- **A click that can't do the obvious thing points at why** (flash the chip that picked the map).
-- **Dim a control when it is one precondition away from applying; hide it when it is irrelevant to the current mode** (the OBS review).
-- **Grey out, don't explain after the click.** A button that can do nothing right now is disabled with a tooltip saying why, rather than clickable and then showing a small note. The same for a control whose state isn't final yet: don't show it until it is (Split Maps lists a card only once its lengths are read).
-- **Warn, don't restrict.** A choice is blocked only when it can't work on any machine (an engine or file-format limit). A choice that ran badly on one PC stays available with a warning, made specific to the person's own result when they have run the relevant test (300 fps for OBS stays selectable; the owner's decision on the OBS capture settings).
+- **Grey out, don't explain after the click.** A control that can do nothing right now (a precondition is missing) is disabled with a tooltip saying why, rather than clickable and then showing a small note. The same for a control whose state isn't final yet: don't show it until it is (Split Maps lists a card only once its lengths are read). Hide a control that is irrelevant to the current mode altogether (the OBS review).
+- **An enabled click that does less than expected points at why.** When the action runs but not the way the user meant (adding a map already picked by another chip), the page shows the cause (flash the chip that picked the map) instead of silently doing nothing.
+- **Warn, don't restrict, on performance and quality choices.** A setting that ran badly on one PC (300 fps for OBS) stays selectable with a warning, made specific to the person's own result when they have run the relevant test: what one machine can do is that machine's business (the owner's decision on the OBS capture settings). This is about speeds, sizes and quality trade-offs. Commands that would break a capture or the pipeline are refused by tier (`command_tiers.md`), and nothing that `vac_safety.md` rules out is offered at all.
 
 ## Lists of things to fix (#2065, PR #2136)
 
@@ -35,4 +34,4 @@ Not a box that grows inside the queue: a compact warning bar with counts ("⚠ N
 
 ## Trying a change
 
-When two layouts are both defensible, show them side by side rather than describe them: a second worktree runs Studio on another Vite port (`npx tauri dev --config src-tauri/tauri.dev-5174.json`, or the agent kit's throwaway Studio, `tools/agent-kit/README.md`).
+When two layouts are both defensible, show them side by side rather than describe them: the agent kit's throwaway Studio runs a second copy from another worktree on its own ports (`tools/agent-kit/README.md`, "A throwaway Studio").

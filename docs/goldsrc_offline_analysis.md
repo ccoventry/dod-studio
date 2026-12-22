@@ -8,8 +8,8 @@ For any question about how GoldSrc, DoD or HLAE behaves internally, read the shi
 - **`client.dll` ships MSVC RTTI** (212 type descriptors): walk descriptor → complete-object locator → vftable to name classes. `hw.dll` has none; its `svc_*` handlers sit in a dispatch table (`goldsrc_hw_dll_survey.md`), invisible to a call-graph walk.
 - **`.mdl` files:** `IDST`, `numseq` at 164, `seqindex` at 168, `mstudioseqdesc_t` 176 bytes, label first (fps +32, numframes +56).
 - **Demos:** the `dem` crate (`dem-patch/`); a one-off probe goes in `analysis/examples/*_probe.rs` or `native/examples/`, never in a bin.
-- **Cross-check against real source:** Xash3D-FWGS and `FWGS/hlsdk-portable`, ReHLDS (HLTV `DemoPlayer.cpp` and `World.cpp`), and Valve's unstripped Linux builds (`goldsrc_linux_symbols.md`). Fetch raw files with `curl` or `gh api`, not a summarising fetch agent: a summarised 66 KB read disagreed with itself between two passes. What may be taken from each source is in `third_party_notices.md` and CLAUDE.md (names and structure, never numbers or code from GPL sources).
-- **Each hook module gets a `tools/verify_*_offsets.py`** that re-derives its signatures from the real DLL, parsing the Rust tables rather than hard-coding them (CLAUDE.md, "Both engine builds").
+- **Cross-check against real source:** Xash3D-FWGS and `FWGS/hlsdk-portable`, ReHLDS (HLTV `DemoPlayer.cpp` and `World.cpp`), and Valve's unstripped Linux builds (`goldsrc_linux_symbols.md`, `goldsrc_linux_debug_symbols.md`). Fetch raw files with `curl` or `gh api`, not a summarising fetch agent: a summarised 66 KB read disagreed with itself between two passes. DoD Studio is MIT (`third_party_notices.md`), so GPL sources such as Xash3D-FWGS and ReHLDS are read for names, structure and how a thing works, and no code or constant is copied from them; offsets and values come from the shipped binaries.
+- **Each hook module that touches `hw.dll` gets a `tools/verify_*_offsets.py`** that re-derives its signatures from the real DLL for both builds, parsing the Rust tables rather than hard-coding them (CLAUDE.md, "Both engine builds").
 
 ## Traps
 

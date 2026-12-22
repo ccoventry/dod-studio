@@ -98,7 +98,7 @@ CLAUDE.md has the rules: comments say why, in the present tense; cite the issue,
 
 ## 11. Third-party tools
 
-Code that drives FFmpeg, HLAE, OBS, Blender or VEGAS runs on whatever version the user has installed, in this order of preference (#1487, #1492):
+Code that drives FFmpeg, HLAE, OBS, Blender or VEGAS runs on whatever version the user has installed. Three rules, all of them (#1487, #1492):
 
 - **Write it so it works on any version, with no version gate.** Version strings are unreliable anyway: many Windows FFmpeg builds report a git hash, not `7.0.2`.
 - **Log the installed version to the activity log when the tool is used,** so a user's log shows it (#1492).
