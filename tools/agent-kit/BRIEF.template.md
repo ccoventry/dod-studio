@@ -34,8 +34,8 @@ each, for the main session to add to the noticed list #2273.
 The lock check and account check always apply, a game you didn't start means wait, and never stop a
 process you didn't start. Unless your prompt says the machine is free (nobody is at it), also assume
 someone may sit down at the PC at any time.
-Before reporting a game crash, check the known crashes (`hook_log.py` names them from `crash_report.py`'s
-KNOWN table; e.g. any dod_lennon2 HLTV demo crashes PRE, #207): pick a demo on another map instead.
+Before reporting a game crash, check the known crashes (`hook_log.py` names them from the KNOWN table in
+`goldsrc-hooks/tools/crash_report.py`; e.g. any dod_lennon2 HLTV demo crashes PRE, #207): pick a demo on another map instead.
 EVERY path absolute under your worktree: the shell's cwd resets to the main checkout. Any process a test
 spawns gets CREATE_NO_WINDOW and stdout to a file, so no console windows pop up. COPY node_modules.
 
@@ -121,8 +121,8 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   own settings folder under SCRATCH\<topic>\, user's settings hash checked at stop), `cdp.cjs` to drive the
   page, `dlg.ps1` for native file dialogs. Test projects are named `.dodstudio`.
 - Test output folders: `{{TEST_OUT}}\<topic>\`. Check free space first.
-- Real test demos: the PRE install's `dod\` folder (CLAUDE.md, "Tests that need a real demo"; where yours
-  are is in your CLAUDE.local.md); POST plays them by a `../` path. Never move or delete demos out of the
+- Real test demos: the PRE install's `dod\` folder (CLAUDE.md, "Tests that need a real demo"; your
+  `CLAUDE.local.md` can say which demos you use and where); POST plays them by a `../` path. Never move or delete demos out of the
   game folders.
 
 ## The game (the allowed test account only, one game at a time)
@@ -137,8 +137,9 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   `keep_game_behind` on; probes launch with
   `-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_capture_stay_behind 1` and send
   `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps. When your prompt says the
-  machine is free, a game may come to the front when a test needs it: those steps are allowed after you
-  check that the real foreground window is your own game, and at the end no game, tool window, error or
+  machine is free, a game may come to the front when a test needs it: game_probe `focus`, `key`, `click` and
+  `type` steps are allowed, each input step only after you check that the real foreground window is your own
+  game, and at the end no game, tool window, error or
   crash box you started is left on screen.
 - `goldsrc-hooks/tools/game_probe.py` (read its docstring); `--dll` ABSOLUTE path. To play demos to their
   end: `tools/agent-kit/play_through.py`. Installs: PRE and POST movie installs, NEVER the stock `Half-Life`.
