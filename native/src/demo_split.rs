@@ -474,10 +474,11 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
     let header_map = header_map(bytes.get(16..276)?);
     let header_crc = i32_at(536)? as u32;
     let directory = usize::try_from(i32_at(540)?).ok()?;
-    let count = usize::try_from(i32_at(directory)?).ok()?;
-    if count == 0 || count > 1024 {
+    let count = i32_at(directory)?;
+    if !(1..=crate::patch::MAX_DIR_ENTRIES).contains(&count) {
         return None;
     }
+    let count = usize::try_from(count).ok()?;
     let mut needle = vec![SVC_SERVERINFO];
     needle.extend_from_slice(&protocol.to_le_bytes());
     let mut entries: Vec<Vec<QuickFrame>> = Vec::with_capacity(count);
