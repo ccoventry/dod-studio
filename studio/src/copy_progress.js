@@ -28,7 +28,9 @@ const PREVIEW_LINE = {
 };
 
 /** What one event shows for `job` (`'preview'` or `'review'`): `{ view }` for
- *  the line and bar, `{ toast }` once a preview plays a copy, or null for an
+ *  the line and bar, `{ toast }` for a done event (a Watch in Game that plays
+ *  a converted copy still sends one, watch_in_game.rs; Launch Preview's come
+ *  back with its result, `toastPreviewCopies`), or null for an
  *  empty event or the other job's. `pctSoFar`: where the bar is; a later
  *  step of the same demo can measure less, and the bar never goes back. */
 export function copyProgressUpdate(payload, job, pctSoFar = 0) {

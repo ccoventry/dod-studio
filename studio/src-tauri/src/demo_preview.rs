@@ -62,8 +62,8 @@ fn needs_hook_dll(patcher_config: &PatcherConfig) -> Result<PathBuf, PreviewErro
     })
 }
 
-/// What the game was sent to a running game: the command, and the lines
-/// saying the preview plays a copy (`copy_lines`).
+/// What Launch Preview sent a running game: the command, and the lines
+/// saying the preview plays a copy ([`copy_lines`]).
 #[derive(Debug, Serialize)]
 pub struct PreviewSent {
     pub command: String,
@@ -241,10 +241,9 @@ fn playable_arg(
 /// to the running one over its hook DLL's pipe, and opens its Highlights tab.
 ///
 /// Resolves to the command sent and the lines saying it plays a copy, or
-/// `None` when no running game takes
-/// commands -- one Studio didn't start, with its hooks off, or started with
-/// other launch settings (#666) -- so the caller can fall back to the
-/// "already running" prompt. A refusal is not such a case: it is an `Err`
+/// `None` when no running game takes commands -- one Studio didn't start,
+/// with its hooks off, or started with other launch settings (#666) -- so
+/// the caller can fall back to the "already running" prompt. A refusal is not such a case: it is an `Err`
 /// with `refused` set, and the page offers no relaunch.
 #[tauri::command]
 pub async fn send_preview_to_running_game(
@@ -347,6 +346,49 @@ mod tests {
         std::fs::write(&dll, b"dll").unwrap();
         let got = needs_hook_dll(&config(&dir, &dll)).unwrap();
         assert_eq!(got.file_name(), dll.file_name());
+    }
+
+    /// The source and plan of a preview: a trimmed copy's line when
+    /// `trimmed`, and whether it plays a converted copy.
+    fn copies_of(trimmed: bool, converted: bool) -> Vec<String> {
+        let source = PreviewSource {
+            copy_line: trimmed.then(|| "plays a trimmed copy".to_string()),
+            ..PreviewSource::default()
+        };
+        let playable = crate::preview_in_place::PlayablePreview {
+            arg: "../demos/a".to_string(),
+            converted,
+        };
+        copy_lines(&source, &playable)
+    }
+
+    #[test]
+    fn a_trimmed_copy_says_so() {
+        assert_eq!(copies_of(true, false), ["plays a trimmed copy"]);
+    }
+
+    #[test]
+    fn a_converted_copy_says_so() {
+        assert_eq!(
+            copies_of(false, true),
+            [crate::messages::PREVIEW_PLAYS_CONVERTED_COPY]
+        );
+    }
+
+    #[test]
+    fn a_trimmed_and_converted_copy_says_both_trimmed_first() {
+        assert_eq!(
+            copies_of(true, true),
+            [
+                "plays a trimmed copy",
+                crate::messages::PREVIEW_PLAYS_CONVERTED_COPY
+            ]
+        );
+    }
+
+    #[test]
+    fn the_original_says_nothing() {
+        assert!(copies_of(false, false).is_empty());
     }
 
     /// The page tells a refusal from a failure by `refused` (`preview_error.js`).
