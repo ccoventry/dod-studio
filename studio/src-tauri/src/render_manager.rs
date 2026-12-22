@@ -652,11 +652,11 @@ impl RenderManager {
 
     /// The takes and settings of the jobs in `statuses`, copied out so the
     /// estimates, which read take files and headers, run without the lock.
-    pub(crate) fn takes_in(&self, statuses: &[&str]) -> Vec<QueuedTake> {
+    pub(crate) fn takes_in(&self, statuses: &[&str]) -> Vec<JobTake> {
         lock_or_recover(&self.jobs)
             .iter()
             .filter(|j| statuses.contains(&j.status.as_str()))
-            .map(|j| QueuedTake {
+            .map(|j| JobTake {
                 clip: j.clip.clone(),
                 codec: j.codec,
                 custom_args: j.custom_codec_args.clone(),
@@ -1551,7 +1551,7 @@ async fn scan_and_merge(
 }
 
 /// One job's take and settings, as [`first_wave_pieces`] and the footer read them.
-pub(crate) struct QueuedTake {
+pub(crate) struct JobTake {
     clip: ClipData,
     codec: RenderCodec,
     custom_args: String,
@@ -1593,7 +1593,7 @@ impl PieceRoom {
 /// finished renders actually wrote (#120). Reads take headers: run it off
 /// the async worker.
 fn first_wave_pieces(
-    queued: &[QueuedTake],
+    queued: &[JobTake],
     max_concurrent: usize,
     room: PieceRoom,
 ) -> (Vec<u64>, Option<Vec<u64>>) {
