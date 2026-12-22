@@ -67,9 +67,11 @@ HOOKS = [
 
 # The Playwright suite: the frontend, its harness and its config. Vitest is not
 # here; it reads Rust and web-analyzer files, so it runs on every PR (in
-# Frontend lint).
+# Frontend lint). tauri.conf.json holds the content security policy the suite
+# serves the app shell with (tests/e2e/fixtures.js, #2157).
 FRONTEND = ["studio/"]
 FRONTEND_EXCLUDE = ["studio/src-tauri/"]
+FRONTEND_ALSO = ["studio/src-tauri/tauri.conf.json"]
 
 # Web analyzer and Python: the wasm build's crates, the web analyzer's page and
 # tests, and every Python file CI compiles or tests. The page is bundled with
@@ -107,7 +109,7 @@ def decide(event, base, paths):
     areas = {
         "rust": any_match(paths, RUST),
         "hooks": any_match(paths, HOOKS),
-        "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE),
+        "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE) or any_match(paths, FRONTEND_ALSO),
         "web_python": any_match(paths, WEB_AND_PYTHON),
     }
     return {"everything": False, **areas}

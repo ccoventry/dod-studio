@@ -7,6 +7,18 @@
 import { test as base, expect } from '@playwright/test';
 import { trackRequests } from './boot_requests.js';
 
+// The e2e server sends the real app shell with Studio's content security
+// policy (vite.config.e2e.js, #2157), so a spec that boots index.html fails on
+// anything the built app's window would refuse: an inline script or event
+// handler, an image or request from a source the policy leaves out.
+// `npm run tauri dev` loads the dev server directly and applies no policy, so
+// these specs are where a refusal shows before a release build.
+
+/** True for a console line in which the browser refused something under the page's policy. */
+function isCspRefusal(text) {
+  return /Content Security Policy/.test(text);
+}
+
 // Errors a test may leave behind. Each entry says why; keep this list short and
 // fix the cause instead of adding to it. `pattern` is matched against the
 // error's message.
@@ -22,6 +34,17 @@ export const test = base.extend({
     async ({ page }, use) => {
       trackRequests(page);
       await use(null);
+    },
+    { auto: true },
+  ],
+  cspRefusals: [
+    async ({ page }, use) => {
+      const refusals = [];
+      page.on('console', (msg) => {
+        if (isCspRefusal(msg.text())) refusals.push(msg.text());
+      });
+      await use(refusals);
+      expect(refusals, "the app shell used something Studio's content security policy refuses").toEqual([]);
     },
     { auto: true },
   ],
