@@ -48,7 +48,7 @@ describe('themedConfirm OK colour', () => {
 
 describe('themedConfirm details', () => {
   const made = [];
-  it('draws an array of second lines one line each (#1963)', () => {
+  beforeAll(() => {
     globalThis.document.createElement = () => {
       const e = fakeElement();
       e.children = [];
@@ -59,6 +59,9 @@ describe('themedConfirm details', () => {
     };
     els['#themed-confirm-message'] = fakeElement();
     initThemedConfirm();
+  });
+
+  it('draws an array of second lines one line each (#1963)', () => {
     const details = made.find((e) => e.id === 'themed-confirm-details');
     themedConfirm('Remove?', { details: [{ primary: 'a.dem', secondary: ['Remove: C:\\x', 'Keep: C:\\y'] }, { primary: 'b.dem', secondary: 'one line' }] });
     expect(details.children.map((entry) => entry.children.map((c) => c.textContent)))
