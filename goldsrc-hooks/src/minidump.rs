@@ -104,6 +104,8 @@ fn is_unfinished(name: &str, prefix: &str) -> bool {
 /// rather than imported, so the DLL's own load never depends on it.
 pub(crate) struct Dumper {
     write_dump: MiniDumpWriteDumpFn,
+    /// [`dump_type`], read once when the writer starts.
+    dump_type: u32,
 }
 
 type MiniDumpWriteDumpFn = unsafe extern "system" fn(
@@ -128,16 +130,36 @@ pub(crate) struct ExceptionInfo {
     pub(crate) client_pointers: i32,
 }
 
-/// What the dump holds: every thread's stack and context (always), the
-/// modules' data sections (`DemoPlayer.dll`'s and the engine's globals), the
-/// memory the stacks point into, handles, and thread and unloaded-module
-/// lists. Not the whole heap: that is hundreds of MB per dump.
-const DUMP_TYPE: u32 = 0x0000_0001 // MiniDumpWithDataSegs
-    | 0x0000_0004 // MiniDumpWithHandleData
+/// What a dump on a player's PC holds: every thread's stack and context
+/// (always), the loaded and unloaded modules, the memory the stacks point
+/// into, handles, and thread times. Enough for a debugger or Sentry to give
+/// each thread's stack trace, in a few MB: a dump stays well under the 40 MB
+/// Sentry takes, and five of them don't fill a disk.
+const SMALL_DUMP: u32 = 0x0000_0004 // MiniDumpWithHandleData
     | 0x0000_0020 // MiniDumpWithUnloadedModules
     | 0x0000_0040 // MiniDumpWithIndirectlyReferencedMemory
-    | 0x0000_0100 // MiniDumpWithProcessThreadData
     | 0x0000_1000; // MiniDumpWithThreadInfo
+
+/// The small dump plus the modules' data sections (`DemoPlayer.dll`'s and
+/// the engine's globals) and the process's thread data: about 42 MB of the
+/// game, too big for Sentry. Only with [`DETAILED_DUMPS_ENV`] set, for the
+/// developer's own PC and tests that need the engine's state.
+const DETAILED_DUMP: u32 = SMALL_DUMP
+    | 0x0000_0001 // MiniDumpWithDataSegs
+    | 0x0000_0100; // MiniDumpWithProcessThreadData
+
+/// Set to anything but empty or `0` (`setx DOD_STUDIO_DETAILED_DUMPS 1`, then
+/// start Studio or the game again) for [`DETAILED_DUMP`]s. Studio never sets
+/// it, so players get [`SMALL_DUMP`]s.
+pub(crate) const DETAILED_DUMPS_ENV: &str = "DOD_STUDIO_DETAILED_DUMPS";
+
+/// The dump type for [`DETAILED_DUMPS_ENV`]'s value.
+fn dump_type(setting: Option<&std::ffi::OsStr>) -> u32 {
+    match setting {
+        Some(value) if !value.is_empty() && value != "0" => DETAILED_DUMP,
+        _ => SMALL_DUMP,
+    }
+}
 
 impl Dumper {
     pub(crate) fn load() -> Option<Self> {
@@ -159,7 +181,10 @@ impl Dumper {
         let proc = unsafe { GetProcAddress(module, c"MiniDumpWriteDump".as_ptr().cast()) }?;
         // Safety: MiniDumpWriteDump has this signature on every Windows.
         let write_dump: MiniDumpWriteDumpFn = unsafe { std::mem::transmute(proc) };
-        Some(Self { write_dump })
+        Some(Self {
+            write_dump,
+            dump_type: dump_type(std::env::var_os(DETAILED_DUMPS_ENV).as_deref()),
+        })
     }
 
     /// Writes a dump of this process; returns its path and size. With
@@ -201,7 +226,7 @@ impl Dumper {
                 GetCurrentProcess(),
                 pid,
                 file.as_raw_handle(),
-                DUMP_TYPE,
+                self.dump_type,
                 exception,
                 std::ptr::null(),
                 std::ptr::null(),
@@ -230,6 +255,18 @@ impl Dumper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn players_get_small_dumps_and_the_setting_asks_for_detailed_ones() {
+        use std::ffi::OsStr;
+        assert_eq!(dump_type(None), SMALL_DUMP);
+        assert_eq!(dump_type(Some(OsStr::new(""))), SMALL_DUMP);
+        assert_eq!(dump_type(Some(OsStr::new("0"))), SMALL_DUMP);
+        assert_eq!(dump_type(Some(OsStr::new("1"))), DETAILED_DUMP);
+        // The data sections are what make a dump about 42 MB.
+        assert_eq!(SMALL_DUMP & 0x0000_0001, 0);
+        assert_eq!(DETAILED_DUMP & SMALL_DUMP, SMALL_DUMP);
+    }
 
     #[test]
     fn only_an_unfinished_dump_of_the_kind_is_unfinished() {
