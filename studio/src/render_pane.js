@@ -808,13 +808,12 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   // even after a restart or re-scan replaced the original streak objects:
   // it was recorded by uid at capture time, not by a live object reference.
   listen('render_take_finished', (event) => {
-    const { take_key: takeKey, take_folder: takeFolder } = event.payload || {};
-    if (!takeKey) {
-      // Folder has no session parent to derive a key from (e.g. copied out
-      // of its session folder) — documented limitation, not an error.
-      console.warn(`[render] Take finished with no resolvable take_key: ${takeFolder}`);
-      return;
-    }
+    const { take_key: takeKey } = event.payload || {};
+    // Folder has no session parent to derive a key from (e.g. copied out of
+    // its session folder): a documented limitation, not an error. The
+    // backend's `[render-take-finished]` line already logs the missing key
+    // with the folder (#2252).
+    if (!takeKey) return;
     const takeIndex = getTakeIndex ? getTakeIndex() : null;
     const demos = getAllDemos ? getAllDemos() : null;
     if (!takeIndex || !demos) return;
