@@ -86,12 +86,13 @@ describe('closing Studio during a batch (#545)', () => {
     expect(b.cancelBatch).not.toHaveBeenCalled();
   });
 
-  it('asks a running batch with Keep Studio open, a red Cancel batch and close, and Close, keep capturing (#1981)', async () => {
+  it('asks a running batch with Keep Studio open, a red Cancel batch and close, and an accent Close, keep capturing (#1981)', async () => {
     dialog.answers = [false];
     await confirmCloseDuringBatch(batch(['sent']).args);
     const { opts } = dialog.calls[0];
     expect(opts.choices.map((c) => c.label)).toEqual([s.CANCEL_AND_CLOSE_BUTTON, s.CLOSE_BUTTON]);
     expect(opts.choices.map((c) => !!c.destructive)).toEqual([true, false]);
+    expect(opts.choices.map((c) => !!c.primary)).toEqual([false, true]);
     // No confirm button, nor one focused: Enter and Esc never pick the red one.
     expect(opts.confirmLabel).toBeUndefined();
     expect(opts.focusConfirm).toBeFalsy();

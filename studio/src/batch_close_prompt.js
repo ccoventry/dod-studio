@@ -190,7 +190,9 @@ async function askBeforeClose({
       choices: [
         // Red: it ends the batch, and the clip recording is cut short (#880).
         { id: CHOICE.CANCEL_AND_CLOSE, label: s.CANCEL_AND_CLOSE_BUTTON, destructive: true },
-        { id: CHOICE.CLOSE, label: s.CLOSE_BUTTON },
+        // Accent fill: the answer that loses nothing, as Save Session First
+        // is beside a red Remove (#1981).
+        { id: CHOICE.CLOSE, label: s.CLOSE_BUTTON, primary: true },
       ],
     });
     if (answer === CHOICE.CLOSE) return true;
