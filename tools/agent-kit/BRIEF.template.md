@@ -39,11 +39,12 @@ console or log the step did not ask about) is a finding, never a quiet reason to
 method or to pass the step around it. First keep the evidence (the hook log's CRASH or HANG block, the dump's
 name, the console lines) and look it up by its address and two or three key words in the open and closed
 issues and in the known crashes (`hook_log.py` names them from the KNOWN table in
-`goldsrc-hooks/tools/crash_report.py`). Name the issue that covers it: an open one goes on its line in your results file with the new sighting (the
-main session comments there, as the paragraph above says); a closed one that records the game's own limit (e.g.
-any dod_lennon2 HLTV demo crashes PRE, #207) is named and nothing is filed. With neither, open an issue with the
-evidence for a crash or hang of the game, Studio, OBS or the hook (it meets the bar in that bullet's step 3);
-any other error follows the paragraph above. Only then pick another demo, map, path or method. Your
+`goldsrc-hooks/tools/crash_report.py`). Name the issue that covers it: an open one goes on its line in your
+results file with the new sighting (the main session comments there, as "A problem you notice" above says); a
+closed one that records the game's own limit (e.g. any dod_lennon2 HLTV demo crashes PRE, #207) is named and
+nothing is filed. With neither, open an issue with the evidence for a crash or hang of the game, Studio, OBS or
+the hook (it meets the bar in "Where an unrelated finding goes" step 3); any other error follows "A problem you
+notice" above. Only then pick another demo, map, path or method. Your
 results and your final report say what failed, where (map, demo, address), the issue number and what you
 switched to, and a step that passed only by working around a problem says so. Never call it "unrelated" or
 "not this PR" without that issue's number, and only once that issue predates your item or the same step on dev
