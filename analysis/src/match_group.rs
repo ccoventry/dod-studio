@@ -58,8 +58,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Fewest shared players, over the smaller roster, for two demos to be the
 /// same game at all. A 6v6 half seen by two recorders shares about all of
 /// them; two games between one clan and two opponents share that clan's
-/// half (0.46-0.67 in WSOD25, where one clan played every match).
-const MIN_SHARE: f64 = 0.6;
+/// half (0.46-0.67 in WSOD25, where one clan played every match). Find by
+/// Player's same-match test uses it too (`native::player_search::same_match`).
+pub const MIN_SHARE: f64 = 0.6;
 /// Share of the shared players on the same side (same half) or the other
 /// side (other half). Measured 0.93-1.00 within a half.
 const SIDE_AGREEMENT: f64 = 0.8;
@@ -482,13 +483,30 @@ pub(crate) enum Relation {
     Unrelated,
 }
 
+/// A name as the name checks compare it: letters and digits, lower-cased, so
+/// a team that changes its tag's punctuation between halves (`pb&j x`,
+/// `pb j x`) keeps its names. A name of symbols only keeps its trimmed,
+/// lower-cased text.
+pub fn name_key(name: &str) -> String {
+    let key: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if key.is_empty() {
+        name.trim().to_lowercase()
+    } else {
+        key
+    }
+}
+
 /// Of the players two demos share, the share showing the same name in both.
 fn name_agreement(a: &Features, b: &Features) -> f64 {
     let (mut shared, mut same) = (0usize, 0usize);
     for (id, (name, _)) in &a.roster {
         if let Some((other, _)) = b.roster.get(id) {
             shared += 1;
-            same += (name == other) as usize;
+            same += (name_key(name) == name_key(other)) as usize;
         }
     }
     ratio(same, shared)
@@ -497,8 +515,8 @@ fn name_agreement(a: &Features, b: &Features) -> f64 {
 /// Names two demos share over the smaller list: the name check for demos
 /// without ids to pair players by.
 fn name_overlap(a: &Features, b: &Features) -> f64 {
-    let na: BTreeSet<&str> = a.named.iter().map(|(n, _)| n.as_str()).collect();
-    let nb: BTreeSet<&str> = b.named.iter().map(|(n, _)| n.as_str()).collect();
+    let na: BTreeSet<String> = a.named.iter().map(|(n, _)| name_key(n)).collect();
+    let nb: BTreeSet<String> = b.named.iter().map(|(n, _)| name_key(n)).collect();
     ratio(na.intersection(&nb).count(), na.len().min(nb.len()))
 }
 

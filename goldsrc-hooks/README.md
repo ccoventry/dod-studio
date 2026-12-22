@@ -309,8 +309,8 @@ is the complete list):
 - **Commands from Studio** (on by default): the game serves a local named
   pipe, `\\.\pipe\dodstudio-hl-<pid>`, and runs each line Studio writes
   to it as a console command on the next frame. Launch Preview uses it when
-  the game is already open, sending `viewdemo <demo>_preview` instead of
-  asking to relaunch. Remote clients are refused and only the same Windows
+  the game is already open, sending `viewdemo` the demo and opening the
+  Highlights tab instead of asking to relaunch. Remote clients are refused and only the same Windows
   user can write to it; `GOLDSRC_HOOKS_REMOTE=0` turns it off. See
   `src/remote.rs` and `native/src/sys/game_remote.rs`.
 - **Events to Studio** (on by default): a second pipe,

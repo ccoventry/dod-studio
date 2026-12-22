@@ -59,6 +59,7 @@ pub mod take_delete;
 pub mod take_tidy;
 pub mod update;
 pub mod vegas;
+pub mod watch_in_game;
 
 use std::fmt::Display;
 use std::path::Path;
@@ -234,7 +235,6 @@ pub const HLAE_NOT_FOUND_AT_CONFIGURED_PATH: &str =
 pub const HL_NOT_FOUND_AT_CONFIGURED_PATH: &str =
     "Half-Life executable not found at the configured path.";
 pub const NO_HIGHLIGHTS_TO_PREVIEW: &str = "This demo has no highlights to preview.";
-pub const FAILED_TO_BUILD_PREVIEW_JOBS: &str = "Failed to build any preview patch jobs.";
 pub const CONFIGURE_OBS_PATH_BEFORE_LAUNCHING: &str =
     "Configure the OBS executable path before launching.";
 pub const OBS_NOT_FOUND_AT_CONFIGURED_PATH: &str =
@@ -287,14 +287,6 @@ pub fn failed_to_create_dod_directory(err: impl Display) -> String {
         native::shared::paths::game_folder(),
         err
     )
-}
-
-pub fn failed_to_patch_preview_demo(source_demo: &str, err: impl Display) -> String {
-    format!("Failed to patch preview demo for {}: {}", source_demo, err)
-}
-
-pub fn failed_to_write_preview_sidecar(err: impl Display) -> String {
-    format!("Failed to write preview sidecar: {}", err)
 }
 
 pub fn failed_to_launch_hlae_for_preview(err: impl Display) -> String {
@@ -379,16 +371,10 @@ pub fn dropped_when_patched(
     ))
 }
 
-pub fn game_directory_not_found(game_dir: &str) -> String {
-    format!("Game directory not found: {}", game_dir)
-}
-
-/// Same text independently authored twice (`resolve_preview_env` and
-/// `resolve_dod_dir_for_sweep`) — both derive `dod_dir` from `hl.exe`'s
-/// parent and fail identically when that parent can't be resolved.
+/// `resolve_preview_env` derives `dod_dir` from `hl.exe`'s parent and
+/// fails this way when that parent can't be resolved.
 pub const COULD_NOT_RESOLVE_DOD_DIRECTORY: &str =
     "Could not resolve the game folder next to hl.exe";
-pub const FAILED_TO_BUILD_PREVIEW_PATCH_JOB: &str = "Failed to build the preview patch job";
 
 pub fn failed_to_send_to_running_game(e: impl std::fmt::Display) -> String {
     format!("Could not send the preview to the running game: {e}")
@@ -429,13 +415,6 @@ pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> Str
 pub fn review_library_unwritable(path: &std::path::Path, e: impl Display) -> String {
     format!("Could not save your Review marks ({}): {e}", path.display())
 }
-pub const COULD_NOT_RESOLVE_PREVIEW_FILE_STEM: &str =
-    "Could not resolve the preview demo's file stem";
-
-pub fn failed_to_read_dod_directory(err: impl Display) -> String {
-    format!("Failed to read dod directory: {}", err)
-}
-
 /// The batch status line from the moment the batch starts until a step
 /// with a count says more (#952): checking the demos are unchanged, reading
 /// any again, copying them beside the game.
@@ -880,7 +859,7 @@ pub fn failed_to_serialize_settings(err: impl Display) -> String {
 // command that passed it through showed the toast a bare cause ("Permission
 // denied") with no hint of what failed. Each function here puts the action
 // first and leaves the lower crate's text as the cause, so the crates keep
-// their wording for `preview_cli`, `dod-studio-cli` and the web analyzer.
+// their wording for `dod-studio-cli` and the web analyzer.
 
 /// A stop the user asked for comes back as native's cancelled error, which
 /// the frontend matches exactly (`'cancelled'`), so it is never given a prefix.
