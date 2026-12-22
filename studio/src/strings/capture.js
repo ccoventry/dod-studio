@@ -1,6 +1,9 @@
 // strings/capture.js: the app's text for running a capture batch: the footer, progress and what a batch leaves behind.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+/** The no-map leave-out names at most this many demos, then counts the rest. */
+const NO_MAP_NAMES_MAX = 5;
+
 export const CAPTURE_STRINGS = {
   CAPTURE: {
     andNMore: (n) => `...and ${n} more`,
@@ -269,6 +272,19 @@ export const CAPTURE_STRINGS = {
     fix: (fps) => (fps > 60
       ? 'Lower OBS Capture FPS to 60 (Configuration → Output Format) and capture again.'
       : 'Lower OBS Capture FPS or the resolution (Configuration → Output Format) and capture again.'),
+  },
+  // ── no_map_demos.js: damaged demos Start Capture Batch leaves out, the
+  //    game being unable to load them (#2228)
+  NO_MAP_DEMOS: {
+    leftOut: (names) => {
+      const shown = names.slice(0, NO_MAP_NAMES_MAX);
+      const rest = names.length - shown.length;
+      const list = shown.join(', ') + (rest > 0 ? ` and ${rest} more` : '');
+      return names.length === 1
+        ? `Left out of the batch: ${list}. It is damaged before its map starts, so the game can't load it.`
+        : `Left out of the batch: ${list}. They are damaged before their map starts, so the game can't load them.`;
+    },
+    NOT_STARTED: "Capture not started: every demo with picked highlights is damaged before its map starts, so the game can't load any of them.",
   },
   // ── capture_precheck.js: the Capture footer's line while Start Capture
   //    Batch checks everything before the batch starts (#953)
