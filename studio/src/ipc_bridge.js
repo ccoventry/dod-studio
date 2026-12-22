@@ -670,7 +670,8 @@ export const obsTestDeleteTake = (takeFolder) => obsTestCall('obs_test_delete_ta
 
 /** Starts the game on the demo of `streaks` (the original, or its trimmed
  *  or converted copy) and opens the in-game Highlights tab, which lists its
- *  highlights (#434). Rejects, with a toast saying why, when the game can't
+ *  highlights (#434). Resolves to the lines saying it plays a copy
+ *  (`toastPreviewCopies`). Rejects, with a toast saying why, when the game can't
  *  play it: no hook DLL, or a path the game's console can't take (#2269). */
 export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("launch_demo_preview", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
@@ -683,7 +684,9 @@ export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHook
 
 /** Launch Preview for a game that is already open (#413): sends the demo
  *  `launchDemoPreview` would play to the running game through its hook
- *  DLL's pipe instead of launching a second one. Resolves to the command sent, or `null` when no running game
+ *  DLL's pipe instead of launching a second one. Resolves to
+ *  `{ command, copies }`: the command sent and the lines saying it plays a
+ *  copy (`toastPreviewCopies`), or `null` when no running game
  *  takes commands (not started by DoD Studio), so the caller can fall back to
  *  the "already running" prompt. A refusal rejects with `refused` set
  *  (`preview_error.js`), and offers no relaunch. */

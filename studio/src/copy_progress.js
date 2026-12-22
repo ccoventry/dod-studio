@@ -8,7 +8,8 @@
 //   (queue_progress.js), which a scan shares;
 // - a Launch Preview on a line of its own under Highlight Details' header.
 // Never on the button that started it, which keeps its label and so its
-// width (#1962). When a preview plays a copy, a toast says so.
+// width (#1962). When a preview plays a copy, a toast says so: the command
+// that started it returns that line (`toastPreviewCopies`).
 
 import { listen } from '@tauri-apps/api/event';
 import { createQueueProgress, queueProgress } from './queue_progress.js';
@@ -68,6 +69,17 @@ async function watchCopies(job, line, begin) {
     unlisten();
     line.end(shown);
   };
+}
+
+/** Says in a toast each line a started Launch Preview returned: that it plays
+ *  a trimmed or converted copy (demo_preview.rs). Returned with the command's
+ *  answer, not sent as an event, which could arrive after the page stopped
+ *  listening (#2269). */
+export function toastPreviewCopies(lines) {
+  if (!Array.isArray(lines)) return;
+  for (const line of lines) {
+    if (typeof line === 'string' && line) showToast(line, 'info', DONE_TOAST_MS);
+  }
 }
 
 /** Shows a review getting its demos ready on the queue's status line. */

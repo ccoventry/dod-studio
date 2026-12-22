@@ -3,8 +3,9 @@
 //! Preview, a Seek Between Clips batch, a review) plays a converted copy of a
 //! protocol-47 demo, since `viewdemo` refuses the original
 //! (`native::patch::protocol48_copies`). A protocol-48 demo plays itself.
-//! Patched batches need nothing: `StreamPatcher` converts as it copies. The original is never written. A review's copies and the answers
-//! that name them: `review_copies`.
+//! Patched batches need nothing: `StreamPatcher` converts as it copies. The
+//! original is never written. A review's copies and the answers that name
+//! them: `review_copies`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -96,8 +97,10 @@ pub struct PreviewFile {
 /// demo, or its trimmed copy): its converted copy for a protocol-47 demo, or
 /// `demo`. Reports each step to the page (`copy_progress`), as the trimmed
 /// copy does. `Err`: the preview must not start; the line
-/// is logged. Once the copy is what the game is sent, the caller calls
-/// [`preview_plays_copy`].
+/// is logged. The caller pins a copy before the game is sent it
+/// ([`pin_preview_copy`]), and says the preview plays it once it starts
+/// ([`PREVIEW_PLAYS_CONVERTED_COPY`](crate::messages::PREVIEW_PLAYS_CONVERTED_COPY)),
+/// or does both at once ([`preview_plays_copy`]).
 pub fn for_preview(app: &tauri::AppHandle, demo: &Path) -> Result<PreviewFile, String> {
     let folders = Folders::studio();
     match playable_file(demo, &folders, |step| {
@@ -119,21 +122,16 @@ pub fn for_preview(app: &tauri::AppHandle, demo: &Path) -> Result<PreviewFile, S
 /// it), prunes the older copies, and says so in a toast.
 pub fn preview_plays_copy(app: &tauri::AppHandle, file: &Path) {
     pin_preview_copy(file);
-    announce_preview_copy(app);
+    emit_preview_plays_copy(
+        app,
+        crate::messages::PREVIEW_PLAYS_CONVERTED_COPY.to_string(),
+    );
 }
 
 /// [`preview_plays_copy`]'s pin and prune, before the game is sent `file`.
 pub fn pin_preview_copy(file: &Path) {
     native::patch::protocol48_copies::pin_playing(file);
     prune(&Folders::studio().copies, KEEP_COPIES);
-}
-
-/// [`preview_plays_copy`]'s toast, once the preview has started.
-pub fn announce_preview_copy(app: &tauri::AppHandle) {
-    emit_preview_plays_copy(
-        app,
-        crate::messages::PREVIEW_PLAYS_CONVERTED_COPY.to_string(),
-    );
 }
 
 /// A batch's converted copies: the copy each demo plays from, keyed by the

@@ -44,6 +44,15 @@ pub fn preview_copy_unplayable(name: impl Display, folder: impl Display) -> Stri
     )
 }
 
+/// Studio's own copy of a demo whose folder the game reaches but whose name,
+/// the demo's own (a trimmed copy keeps it, #207), the console can't take:
+/// renaming the demo fixes it (#2269).
+pub fn preview_copy_name_unplayable(name: impl Display) -> String {
+    format!(
+        "DoD Studio plays {name} from a copy named after it, and the game's console can't take that name (a letter with an accent or from another alphabet, a \" or a ;, or too long). Rename the demo, then press Launch Preview again."
+    )
+}
+
 /// Studio's own copy of a demo on another drive than the game, and a hook DLL
 /// from before #779, which can't open it there.
 pub fn preview_copy_hook_dll_too_old(name: impl Display, folder: impl Display) -> String {
@@ -77,6 +86,9 @@ mod tests {
             copy.starts_with("DoD Studio plays a.dem from its own copy in D:/Gr\u{fc}\u{df}e/data")
         );
         assert!(!copy.contains("Move or rename"), "{copy}");
+        let renamed = preview_copy_name_unplayable("Grüße.dem");
+        assert!(renamed.starts_with("DoD Studio plays Grüße.dem from a copy named after it"));
+        assert!(renamed.contains("Rename the demo"), "{renamed}");
         assert!(preview_copy_hook_dll_too_old("a.dem", "D:/x").contains("too old"));
         assert_eq!(preview_not_started("x"), "⛔ **Preview not started** — x");
         assert!(GAME_STARTED_BY_ANOTHER_STUDIO.ends_with("(#1235)"));

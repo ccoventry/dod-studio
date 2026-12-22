@@ -9,7 +9,7 @@ import { isRangeModified as isKillRangeModified, setStatusByHand, restoreStatus,
 import { STRINGS } from './strings.js';
 import { automaticClipName } from './clip_name.js';
 import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
-import { previewIsStarting, watchPreviewCopies } from './copy_progress.js';
+import { previewIsStarting, toastPreviewCopies, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { confirmMissingWads } from './missing_wads.js';
@@ -217,8 +217,9 @@ window.addEventListener("DOMContentLoaded", () => {
     // made first: the line under the header shows its steps.
     const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
     try {
-      await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
+      const copies = await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       showToast(STRINGS.HIGHLIGHTS.PREVIEW_LAUNCHING_TOAST, 'info');
+      toastPreviewCopies(copies);
       warnUnsupportedEngineBuild();
     } catch {
       // Already toasted by ipc_bridge.js.
@@ -237,7 +238,8 @@ window.addEventListener("DOMContentLoaded", () => {
     try {
       const sent = await sendPreviewToRunningGame(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       if (sent) {
-        showToast(STRINGS.HIGHLIGHTS.sentToRunningGame(sent), 'success');
+        showToast(STRINGS.HIGHLIGHTS.sentToRunningGame(sent.command), 'success');
+        toastPreviewCopies(sent.copies);
         return true;
       }
       return false;

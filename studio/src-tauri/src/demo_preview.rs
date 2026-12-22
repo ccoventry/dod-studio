@@ -54,15 +54,34 @@ impl PreviewError {
     }
 }
 
-/// Refuses the preview before anything is read or placed when there is no
-/// hook DLL to play it (#2269).
-fn needs_hook_dll(patcher_config: &PatcherConfig) -> Result<(), PreviewError> {
-    match patcher_config.goldsrc_hooks_dll() {
-        Some(_) => Ok(()),
-        None => Err(PreviewError::refused(
-            crate::messages::preview_start::PREVIEW_NEEDS_HOOK_DLL.to_string(),
-        )),
-    }
+/// The hook DLL that plays the preview. Refuses it before anything is read
+/// or placed when there is none (#2269).
+fn needs_hook_dll(patcher_config: &PatcherConfig) -> Result<PathBuf, PreviewError> {
+    patcher_config.goldsrc_hooks_dll().ok_or_else(|| {
+        PreviewError::refused(crate::messages::preview_start::PREVIEW_NEEDS_HOOK_DLL.to_string())
+    })
+}
+
+/// What the game was sent to a running game: the command, and the lines
+/// saying the preview plays a copy (`copy_lines`).
+#[derive(Debug, Serialize)]
+pub struct PreviewSent {
+    pub command: String,
+    pub copies: Vec<String>,
+}
+
+/// The lines saying the preview plays a trimmed or converted copy, which the
+/// page toasts once the command returns (`copy_progress.js`
+/// `toastPreviewCopies`): returned rather than sent as an event, which could
+/// arrive after the page stopped listening (#2269).
+fn copy_lines(
+    source: &PreviewSource,
+    playable: &crate::preview_in_place::PlayablePreview,
+) -> Vec<String> {
+    let converted = playable
+        .converted
+        .then(|| crate::messages::PREVIEW_PLAYS_CONVERTED_COPY.to_string());
+    source.copy_line.iter().cloned().chain(converted).collect()
 }
 
 /// Clears the `<stem>_preview.dem` copies an older Studio patched, keeping
@@ -111,8 +130,9 @@ fn resolve_preview_env(
 }
 
 /// Starts the game on the demo of `streaks` and opens its Highlights tab
-/// (`preview_in_place::launch`). `Err` says why it didn't start; a refusal
-/// is logged.
+/// (`preview_in_place::launch`). Resolves to the lines saying it plays a
+/// copy ([`copy_lines`]). `Err` says why it didn't start; a refusal is
+/// logged.
 #[tauri::command]
 pub async fn launch_demo_preview(
     app: tauri::AppHandle,
@@ -120,7 +140,7 @@ pub async fn launch_demo_preview(
     game_path: String,
     streaks: Vec<SerializedStreak>,
     goldsrc_hooks_dll_path: Option<String>,
-) -> Result<(), PreviewError> {
+) -> Result<Vec<String>, PreviewError> {
     // The saved resolution, as Launch Game uses it (#358): the preview
     // config otherwise keeps PatcherConfig's 1280x720 default.
     let resolution = {
@@ -128,10 +148,10 @@ pub async fn launch_demo_preview(
         let guard = lock_or_recover(&settings_state.inner);
         (guard.resolution_width, guard.resolution_height)
     };
-    tokio::task::spawn_blocking(move || -> Result<(), PreviewError> {
+    tokio::task::spawn_blocking(move || -> Result<Vec<String>, PreviewError> {
         let (mut patcher_config, dod_dir) =
             resolve_preview_env(&hlae_path, &game_path, goldsrc_hooks_dll_path)?;
-        needs_hook_dll(&patcher_config)?;
+        let dll = needs_hook_dll(&patcher_config)?;
         (
             patcher_config.resolution_width,
             patcher_config.resolution_height,
@@ -151,6 +171,7 @@ pub async fn launch_demo_preview(
         let launched = launch_preview_game(
             &app,
             patcher_config,
+            &dll,
             &dod_dir,
             first.as_deref(),
             &mut source,
@@ -166,18 +187,22 @@ pub async fn launch_demo_preview(
 }
 
 /// Starts the game on the preview of `first` (or its trimmed copy, as
-/// `source` says): the original in place, or a protocol-47 demo's converted
-/// copy (#1549). `Err` when the game can't play it, and nothing starts.
+/// `source` says) with the hook DLL `dll`: the original in place, or a
+/// protocol-47 demo's converted copy (#1549). Hands the game `source`'s
+/// checked originals ([`PreviewSource::take_originals`]). Resolves to the
+/// lines saying it plays a copy; `Err` when the game can't play it, and
+/// nothing starts.
 fn launch_preview_game(
     app: &tauri::AppHandle,
     patcher_config: PatcherConfig,
+    dll: &Path,
     dod_dir: &Path,
     first: Option<&Path>,
     source: &mut PreviewSource,
-) -> Result<(), PreviewError> {
+) -> Result<Vec<String>, PreviewError> {
     // A protocol-47 demo plays its converted copy (#1549); a conversion that
     // fails returns here, and the caller takes the placed map build out.
-    let playable = playable_arg(app, &patcher_config, dod_dir, first, source)?;
+    let playable = playable_arg(app, dll, dod_dir, first, source)?;
     emit_waiting(
         app,
         CopiesFor::Preview,
@@ -187,32 +212,18 @@ fn launch_preview_game(
         app.clone(),
         &patcher_config,
         &playable.arg,
-        std::mem::take(&mut source.originals),
+        source.take_originals(),
     )
     .map_err(PreviewError::from)?;
-    announce_copies(app, source, &playable);
-    Ok(())
-}
-
-/// Tells the page the preview plays a trimmed or converted copy, once it has
-/// started.
-fn announce_copies(
-    app: &tauri::AppHandle,
-    source: &PreviewSource,
-    playable: &crate::preview_in_place::PlayablePreview,
-) {
-    source.announce_copy(app);
-    if playable.converted {
-        crate::protocol48_demos::announce_preview_copy(app);
-    }
+    Ok(copy_lines(source, &playable))
 }
 
 /// What the game plays for the preview of `first` (its trimmed copy, as
-/// `source` says). `Err` says why there is none: no highlights, or a demo the
-/// game can't reach (#2269).
+/// `source` says) with the hook DLL `dll`. `Err` says why there is none: no
+/// highlights, or a demo the game can't reach (#2269).
 fn playable_arg(
     app: &tauri::AppHandle,
-    patcher_config: &PatcherConfig,
+    dll: &Path,
     dod_dir: &Path,
     first: Option<&Path>,
     source: &PreviewSource,
@@ -222,20 +233,15 @@ fn playable_arg(
             crate::messages::NO_HIGHLIGHTS_TO_PREVIEW.to_string(),
         ));
     };
-    crate::preview_in_place::plan_playable(
-        app,
-        patcher_config,
-        dod_dir,
-        original,
-        source.trimmed.as_deref(),
-    )
+    crate::preview_in_place::plan_playable(app, dll, dod_dir, original, source.trimmed.as_deref())
 }
 
 /// Launch Preview for a game that is already running (#413): instead of
 /// launching a second game, sends the demo `launch_demo_preview` would play
 /// to the running one over its hook DLL's pipe, and opens its Highlights tab.
 ///
-/// Resolves to the command sent, or `None` when no running game takes
+/// Resolves to the command sent and the lines saying it plays a copy, or
+/// `None` when no running game takes
 /// commands -- one Studio didn't start, with its hooks off, or started with
 /// other launch settings (#666) -- so the caller can fall back to the
 /// "already running" prompt. A refusal is not such a case: it is an `Err`
@@ -247,7 +253,7 @@ pub async fn send_preview_to_running_game(
     game_path: String,
     streaks: Vec<SerializedStreak>,
     goldsrc_hooks_dll_path: Option<String>,
-) -> Result<Option<String>, PreviewError> {
+) -> Result<Option<PreviewSent>, PreviewError> {
     let request = LaunchRequest {
         hlae_path: Some(hlae_path.clone()),
         game_path: Some(game_path.clone()),
@@ -255,7 +261,7 @@ pub async fn send_preview_to_running_game(
         ..LaunchRequest::default()
     };
     let launch = launch_config(&saved_settings(&app), &request);
-    tokio::task::spawn_blocking(move || -> Result<Option<String>, PreviewError> {
+    tokio::task::spawn_blocking(move || -> Result<Option<PreviewSent>, PreviewError> {
         // Only a game started with the settings a launch would use now: a
         // preview sent to any other plays at the old resolution or install.
         // Nor one another open Studio started, whose Highlights tab would ask
@@ -274,30 +280,33 @@ pub async fn send_preview_to_running_game(
         }
         let (patcher_config, dod_dir) =
             resolve_preview_env(&hlae_path, &game_path, goldsrc_hooks_dll_path)?;
-        needs_hook_dll(&patcher_config)?;
+        let dll = needs_hook_dll(&patcher_config)?;
         let first = streaks.first().map(|s| PathBuf::from(&s.source_demo));
         let source = match &first {
             Some(demo) => crate::trimmed_demos::for_preview(&app, demo, &game_path)
                 .map_err(PreviewError::refused_logged)?,
             None => PreviewSource::default(),
         };
-        let playable = playable_arg(&app, &patcher_config, &dod_dir, first.as_deref(), &source)?;
+        let playable = playable_arg(&app, &dll, &dod_dir, first.as_deref(), &source)?;
         emit_waiting(
             &app,
             CopiesFor::Preview,
             crate::messages::preview_start::STARTING_PREVIEW,
         );
-        let sent =
-            crate::preview_in_place::send_to_running(&pids, &playable.arg, &source.originals)?;
-        if sent.is_some() {
-            announce_copies(&app, &source, &playable);
-            remove_old_previews(&game_path, first.as_deref(), &source);
-            if let Some(demo) = &first {
-                // That game keeps the map builds it has loaded (#1547).
-                crate::map_builds_manager::warn_for_open_game(&app, &game_path, demo);
-            }
+        let Some(command) =
+            crate::preview_in_place::send_to_running(&pids, &playable.arg, &source.originals)?
+        else {
+            return Ok(None);
+        };
+        remove_old_previews(&game_path, first.as_deref(), &source);
+        if let Some(demo) = &first {
+            // That game keeps the map builds it has loaded (#1547).
+            crate::map_builds_manager::warn_for_open_game(&app, &game_path, demo);
         }
-        Ok(sent)
+        Ok(Some(PreviewSent {
+            command,
+            copies: copy_lines(&source, &playable),
+        }))
     })
     .await
     .map_err(|e| PreviewError::from(crate::messages::background_task_crashed(e)))?
@@ -307,25 +316,37 @@ pub async fn send_preview_to_running_game(
 mod tests {
     use super::*;
 
-    /// No hook DLL: refused before anything is read (#2269). A DLL at the
-    /// configured path lets the preview go on.
-    #[test]
-    fn no_hook_dll_refuses_before_anything_is_read() {
-        let dir = crate::test_support::Scratch::new("preview_no_dll");
-        let config = |dll: &Path| PatcherConfig {
+    /// A config naming `dll` as the hook DLL, in the scratch folder `dir`.
+    fn config(dir: &Path, dll: &Path) -> PatcherConfig {
+        PatcherConfig {
             hlae_path: dir.join("hlae.exe").to_string_lossy().into_owned(),
             goldsrc_hooks_dll_path: Some(dll.to_string_lossy().into_owned()),
             ..PatcherConfig::default()
-        };
-        let err = needs_hook_dll(&config(&dir.join("missing.dll"))).unwrap_err();
+        }
+    }
+
+    /// No hook DLL: refused before anything is read (#2269). A configured
+    /// DLL that isn't there falls back to one beside Studio's own exe or
+    /// HLAE, which a test's `target/debug/deps` and scratch folder don't have.
+    #[test]
+    fn needs_hook_dll_refuses_without_a_dll() {
+        let dir = crate::test_support::Scratch::new("preview_no_dll");
+        let err = needs_hook_dll(&config(&dir, &dir.join("missing.dll"))).unwrap_err();
         assert!(err.refused);
         assert_eq!(
             err.message,
             crate::messages::preview_start::PREVIEW_NEEDS_HOOK_DLL
         );
+    }
+
+    /// The configured hook DLL is the one the preview plays with.
+    #[test]
+    fn needs_hook_dll_passes_with_the_configured_dll() {
+        let dir = crate::test_support::Scratch::new("preview_dll");
         let dll = dir.join("hooks.dll");
         std::fs::write(&dll, b"dll").unwrap();
-        assert_eq!(needs_hook_dll(&config(&dll)), Ok(()));
+        let got = needs_hook_dll(&config(&dir, &dll)).unwrap();
+        assert_eq!(got.file_name(), dll.file_name());
     }
 
     /// The page tells a refusal from a failure by `refused` (`preview_error.js`).
