@@ -68,7 +68,8 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   main session puts them on #1909's in-front test list, and the PR waits unmerged until they run. The rule
   and its one exception are in docs/pr_rules.md, "A PR merges only once...". A step that a permission check
   blocks (a download, a tool you may not run) is not skipped with "not tested on X": write the ask in your
-  results as one line (what it needs, where it would go, why the test needs it), give its row
+  results as one line in #1936's form (what it needs and where it would go, why the test needs it, your
+  recommendation, your PR as the source), give its row
   `Waiting: needs <what>, asked on #1936`, and go on with what doesn't depend on it; the main session puts
   the line on #1936. Demo moments in steps, rows and results are the demo bar's `m:ss:cc`, never raw
   seconds, and a console line to paste writes them as `m:ss.cc` (docs/goldsrc_viewdemo.md, "Three clocks";

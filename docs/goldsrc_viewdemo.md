@@ -40,7 +40,7 @@ A moment in a demo has three times, and only one of them is visible in the game:
 | File time | A frame header's `time`, from the recording's start. The two differ by the world time at the first frame: `monday-wsod25_r07_m1_h1_hltv` starts at world time 30.03, so bar = file + ~30 s. | Parsers and the `dem` crate. |
 | The hook log's `[demo N]` | Client time since launch, about file + 3 s, varying per run. | `goldsrc-hooks`' log. |
 
-Every time written for a person, in a PR body, a results file, a findings row or a test step, is the demo bar's `m:ss:cc`, never raw seconds (992.38 is written 16:32:38): nobody can see seconds anywhere in the game. A pasteable console line writes the same moment as `ds_demo_seek_to` reads it, `m:ss.cc`, `h:mm:ss` or seconds (`16:32.38` or `992.38`; `16:32:38` would mean 16 hours, and the bar's colon before the hundredths is refused). `tools/agent-kit/demo_find.py` prints a kill's time on both clocks. Raw seconds in a report that names no clock are file time until shown otherwise.
+Every time written for a person, in a PR body, a results file, a findings row or a test step, is the demo bar's `m:ss:cc`, never raw seconds (992.38 is written 16:32:38): nobody can see seconds anywhere in the game. A pasteable console line writes the same moment as `ds_demo_seek_to` reads it, `m:ss.cc`, `h:mm:ss` or seconds (`16:32.38` or `992.38`; the bar's own form is read as `h:mm:ss`, so `16:32:38` means 16 hours, or refused once the hundredths reach 60, as `15:13:67` is). `tools/agent-kit/demo_find.py` prints a kill's time on both clocks. Raw seconds in a report that names no clock are file time until shown otherwise.
 
 ## 1. `ConsoleCommand` (type 3) frames: kept, and run like `playdemo` runs them
 
