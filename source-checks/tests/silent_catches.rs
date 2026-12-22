@@ -94,6 +94,12 @@ const CODE_SCRIPT_TYPES: &[&str] = &[
 /// compared by its essence, the part before any `;` parameter, as browsers do.
 fn is_code_script(tag: &str) -> bool {
     let attributes = tag.trim_start_matches("<script").trim_end_matches('>');
+    // `type = "module"` is `type="module"` to a browser.
+    let attributes = attributes
+        .split('=')
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("=");
     let value = attributes
         .match_indices("type=")
         .find(|&(at, _)| at == 0 || attributes.as_bytes()[at - 1].is_ascii_whitespace())
@@ -894,6 +900,7 @@ fn a_pages_text_and_data_scripts_are_not_read() {
         "<p>Never write p.catch(() => {}) here.</p>",
         "<script type=\"application/json\">{\"x\": \"p.catch(() => {})\"}</script>",
         "<script type=\"text/template\"><b>p.catch(() => {})</b></script>",
+        "<script type = \"text/template\"><b>p.catch(() => {})</b></script>",
         "<scripts>p.catch(() => {})</scripts>",
         "<script src=\"/x.js\"></script>\n<p>p.catch(() => {})</p>",
         // A `<script>` inside an HTML comment starts no code (#1873).
