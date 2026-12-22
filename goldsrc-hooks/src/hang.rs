@@ -390,9 +390,13 @@ fn watch() {
             Event::Hung(stalled) => {
                 // A crash's dump being written stops frames too; that is
                 // not a freeze, and dbghelp can't write two dumps at once.
-                // Not reported, so frames that come back after the dump
-                // log no HANG-END for a HANG that was never written.
+                // The clock starts again, so frames that come back after the
+                // dump log no HANG-END for a HANG never written, and the
+                // dump's own time is never taken for a freeze after it.
                 if crate::crash_dump::writing() {
+                    let now = epoch.elapsed();
+                    state.since = now;
+                    state.moved = now;
                     state.reported = false;
                     continue;
                 }

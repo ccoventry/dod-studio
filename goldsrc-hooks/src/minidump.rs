@@ -61,11 +61,12 @@ pub(crate) fn prune_dumps(dir: &std::path::Path, prefix: &str, keep: usize) {
     }
 }
 
-/// Deletes all but the newest `kind.keep` of `kind`'s dumps, for a writer
-/// whose own writes don't (`Dumper::write` with `prune` false).
+/// Deletes all but the newest `kind.keep - 1` of `kind`'s dumps, leaving
+/// room for one more, for a writer whose own writes don't prune
+/// (`Dumper::write` with `prune` false).
 pub(crate) fn prune(kind: &DumpKind) {
     if let Some(dir) = dump_dir() {
-        prune_dumps(&dir, kind.prefix, kind.keep);
+        prune_dumps(&dir, kind.prefix, kind.keep.saturating_sub(1));
     }
 }
 

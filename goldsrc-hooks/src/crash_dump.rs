@@ -36,7 +36,10 @@
 //! event; the filter hands it the exception and waits, at most
 //! [`DUMP_WAIT_MS`] and only while that thread is alive, for it to finish.
 //! On the faulting thread the filter stores two values and signals an
-//! event: it allocates nothing and takes no Rust lock.
+//! event, and takes no Rust lock; it allocates only to log a writer that
+//! did not finish in time. A writer that died leaves that state for good,
+//! and the per-frame check then looks at its event each frame, at no cost
+//! worth counting.
 //!
 //! One dump per session ([`WRITTEN`]); a second thread that crashes while it
 //! is written waits for it before ending the game. The dump's line names the
@@ -44,7 +47,8 @@
 //! and only its first few faults, so the `CRASH:` block above it may be
 //! another fault's. Dumps are
 //! `crash_<date>_<time>_<pid>.dmp` in the same folder as the freeze dumps,
-//! the newest [`MAX_DUMPS`] kept.
+//! the newest [`MAX_DUMPS`] kept: the writer prunes to one fewer when it
+//! starts, so the session's own dump makes [`MAX_DUMPS`].
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicUsize, Ordering};
@@ -112,10 +116,6 @@ static IN_FILTER: AtomicU32 = AtomicU32::new(0);
 /// Set when [`first_chance`] asked for a dump of a fault on the engine's
 /// thread: the next frame says the game survived it.
 static FIRST_CHANCE_PENDING: AtomicBool = AtomicBool::new(false);
-/// Set by [`first_chance`] before it signals, so the writer leaves older
-/// dumps alone: a dump of a fault the game survives must not delete a real
-/// crash's. The writer prunes when it starts instead.
-static FIRST_CHANCE_WRITE: AtomicBool = AtomicBool::new(false);
 /// Set when the last wait for the writer ran out before it finished.
 static TIMED_OUT: AtomicBool = AtomicBool::new(false);
 /// The dumps of survived faults deleted so far this session.
@@ -213,12 +213,10 @@ pub fn first_chance(info: *mut EXCEPTION_POINTERS) {
     {
         return;
     }
-    FIRST_CHANCE_WRITE.store(true, Ordering::Release);
     if write_for(info) != Asked::No {
         // Set after the wait: the engine's thread draws no frame before then.
         FIRST_CHANCE_PENDING.store(true, Ordering::Release);
     }
-    FIRST_CHANCE_WRITE.store(false, Ordering::Release);
 }
 
 /// Whether a fault on thread `me` is dumped where it is first seen: on the
@@ -360,7 +358,9 @@ fn writer(request: usize, done: usize) {
             Some(dumper) => match dumper.write(
                 &CRASH_DUMPS,
                 Some(&info),
-                !FIRST_CHANCE_WRITE.load(Ordering::Acquire),
+                // Never here: a dump of a fault the game survives must not
+                // delete a real crash's. The writer prunes when it starts.
+                false,
             ) {
                 Ok((path, bytes)) => {
                     let line = format!(
