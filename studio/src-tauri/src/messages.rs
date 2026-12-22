@@ -104,9 +104,11 @@ pub fn studio_start_failed(err: impl Display) -> String {
 }
 
 /// The activity-log line `panic_log` writes as Studio ends on a panic: the
-/// `PANIC:` word matches the hook DLL's own line in the game's log.
+/// `PANIC:` word matches the hook DLL's own line in the game's log, and
+/// Studio finds the line again by its mark after a restart.
 pub fn studio_panicked(message: &str, location: &str, thread: &str) -> String {
-    format!("💥 **Studio** — PANIC: {message} at {location} (thread {thread})")
+    let mark = native::messages::problem_report::STUDIO_PANIC_MARK;
+    format!("{mark}{message} at {location} (thread {thread})")
 }
 
 /// `studio_panicked`'s message when the panic carried no text.

@@ -134,7 +134,7 @@ fn log_date(name: &str) -> Option<(ReportFileKind, NaiveDate)> {
 /// own dumps folder (`in_hook_dir`), a hook freeze or crash dump. Windows'
 /// `CrashDumps` folder holds every program's dumps, so a `crash_` or
 /// `hang_` name there is someone else's.
-fn is_dump_of(name: &str, programs: &[String], in_hook_dir: bool) -> bool {
+pub(super) fn is_dump_of(name: &str, programs: &[String], in_hook_dir: bool) -> bool {
     let lower = name.to_ascii_lowercase();
     if !lower.ends_with(DUMP_SUFFIX) {
         return false;
@@ -144,7 +144,7 @@ fn is_dump_of(name: &str, programs: &[String], in_hook_dir: bool) -> bool {
 }
 
 /// Whether `dir` is the hook's own dumps folder, `<logs>\dumps`.
-fn is_hook_dump_dir(sources: &ReportSources, dir: &Path) -> bool {
+pub(super) fn is_hook_dump_dir(sources: &ReportSources, dir: &Path) -> bool {
     dir == sources.logs_dir.join("dumps")
 }
 

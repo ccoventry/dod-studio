@@ -2304,3 +2304,32 @@ export async function saveProblemReport({ reportText, paths, dest }, onProgress)
     unlisten?.();
   }
 }
+
+/** The crashes Studio asks the user to report: looks for new ones and
+ *  returns `{ prompt: 'ask' | 'off', pending: [{ id, source: 'game' |
+ *  'studio', at_unix_secs, detail, dump }] }`, oldest first. Null on error:
+ *  nothing is asked then, and the look happens again later. */
+export async function crashNotices() {
+  return invoke("crash_notices").catch((err) => {
+    console.error("IPC Execution Error (crash_notices):", err);
+    return null;
+  });
+}
+
+/** The user reviewed or set aside the crash `id`. Throws the backend's
+ *  error. */
+export async function dismissCrashNotice(id) {
+  return invoke("dismiss_crash_notice", { id }).catch((err) => {
+    console.error("IPC Execution Error (dismiss_crash_notice):", err);
+    throw err;
+  });
+}
+
+/** Whether to ask about crashes: 'ask' or 'off'. Throws the backend's
+ *  error. */
+export async function setCrashPrompt(prompt) {
+  return invoke("set_crash_prompt", { prompt }).catch((err) => {
+    console.error("IPC Execution Error (set_crash_prompt):", err);
+    throw err;
+  });
+}
