@@ -699,11 +699,11 @@ export function batchSettingsPayload(state) {
   }
 
   // capture_directories is the physical BMP/patched-demo output pool —
-  // native/src/patch/builder.rs routes capture output there and
-  // capture_engine.rs mklinks a junction per entry. It must be actual
-  // output directories, NEVER state.scanPaths (the demo *source* files
-  // the user added for scanning); mklinking a junction against a .dem
-  // file aborts the batch. Sourced from Capture Output — required, no
+  // native/src/patch/builder/alloc.rs routes capture output there and the
+  // capture batch links a junction per entry (native/src/capture_engine/workspace.rs).
+  // It must be actual output directories, NEVER state.scanPaths (the demo
+  // *source* files the user added for scanning); linking a junction against
+  // a .dem file aborts the batch. Sourced from Capture Output — required, no
   // fallback.
   const outputDrivePool = (state.targetDrives || []).filter(Boolean);
 
