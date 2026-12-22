@@ -185,6 +185,7 @@ test('a crosshair file the sprites folder lacks is never asked for a preview', a
 
 test('the default fallback crosshair is not asked for when the sprites folder lacks it', async ({ page }) => {
   await loadHarness(page, { sprites: ['mine.spr'] });
+  // The row is only there to wait for a redraw, which builds the hidden fallback cell too.
   await page.evaluate(() => window.__setPlayers({
     players: [{ steam_id: '', name: 'Other', png: '', crosshair_sprite: 'mine.spr', crosshair_tile: 2 }],
   }));
