@@ -193,10 +193,6 @@ both demos on the command line and exits with a usage line otherwise):
 
     cargo run -p analysis --bin parse_demo -- primer.dem chain.dem
 
-Headless preview CLI (accepts a demo or a folder):
-
-    cargo run -p native --bin preview_cli -- path/to/demo-or-folder
-
 Check demos for silently lost frames, one line each, non-zero exit if any is
 broken (#41; see `docs/goldsrc_demo_salvage.md`):
 

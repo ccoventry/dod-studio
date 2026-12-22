@@ -64,6 +64,21 @@ pub fn windows_version(name: Option<&str>, build: Option<&str>) -> String {
     }
 }
 
+/// What marks Studio's own panic line in the activity log, after its time:
+/// `studio/src-tauri`'s `messages::studio_panicked` starts with it, and
+/// `crash_notices` finds the line by it.
+pub const STUDIO_PANIC_MARK: &str = "💥 **Studio** — PANIC: ";
+
+/// The crash notices' state file that could not be written.
+pub fn cant_save_crash_notices(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't save the crash notices to {path}: {err}")
+}
+
+/// The crash notices' state file that could not be read.
+pub fn cant_read_crash_notices(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't read the crash notices from {path}: {err}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
