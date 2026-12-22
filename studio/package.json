@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:e2e": "vite --config vite.config.e2e.js --port 5183 --strictPort",
+    "preview:e2e": "vite build --config vite.config.e2e.js && vite preview --config vite.config.e2e.js --port 5184 --strictPort",
     "build": "vite build",
     "dev:web": "vite --config vite.config.web.js",
     "build:web": "vite build --config vite.config.web.js",
