@@ -19,7 +19,8 @@ use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 use super::files::{
-    ReportSources, is_dump_of, is_hook_crash_dump, is_hook_dump_dir, is_windows_copy,
+    GAME_WINDOWS_DUMP_PREFIX, ReportSources, hook_crashes, is_dump_of, is_hook_dump_dir,
+    is_windows_copy,
 };
 
 /// The state file's name, in the app data folder's `reports\`.
@@ -34,9 +35,6 @@ const SECS_PER_DAY: i64 = 24 * 60 * 60;
 const GAME_CRASH_DUMP_PREFIX: &str = "crash_";
 /// The game's freeze dumps, never a notice.
 const FREEZE_DUMP_PREFIX: &str = "hang_";
-/// Windows' dumps of the game are `hl.exe.<pid>.dmp`; any other program's
-/// is Studio's.
-const GAME_WINDOWS_DUMP_PREFIX: &str = "hl.exe.";
 /// What comes before every hook log line's message.
 const HOOK_LOG_TAG: &str = "[dodstudio_goldsrc_hooks] ";
 /// What starts a crash block's first line in the hook log, and its later ones.
@@ -254,26 +252,6 @@ pub fn set_prompt(state: &mut CrashNoticeState, prompt: CrashPrompt) {
 /// freeze dumps) and Studio's `PANIC:` lines in the activity logs of the
 /// days since then. Reads folder listings, the hook log of each new game
 /// crash dump's day and those activity logs.
-/// When each of the hook's crash dumps was written (Unix seconds), old ones
-/// too: a Windows copy can be new while the hook's dump of that crash was
-/// seen at the last look.
-fn hook_crash_times(sources: &ReportSources) -> Vec<u64> {
-    sources
-        .dump_dirs
-        .iter()
-        .filter(|dir| is_hook_dump_dir(sources, dir))
-        .filter_map(|dir| std::fs::read_dir(dir).ok())
-        .flat_map(|entries| entries.flatten().map(|e| e.path()))
-        .filter(|path| {
-            path.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(is_hook_crash_dump)
-        })
-        .filter_map(|path| modified_unix_secs(&path))
-        .filter_map(|at| u64::try_from(at).ok())
-        .collect()
-}
-
 pub fn find_crashes(
     sources: &ReportSources,
     since_unix_secs: i64,
@@ -309,7 +287,7 @@ fn days_since(since_unix_secs: i64, today: NaiveDate) -> Vec<NaiveDate> {
 /// The crash dumps written after `since_unix_secs`, as notices.
 fn new_dumps(sources: &ReportSources, since_unix_secs: i64) -> Vec<CrashNotice> {
     let mut found = Vec::new();
-    let hook_crashes = hook_crash_times(sources);
+    let crashes = hook_crashes(sources);
     for dir in &sources.dump_dirs {
         let in_hook_dir = is_hook_dump_dir(sources, dir);
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -333,7 +311,7 @@ fn new_dumps(sources: &ReportSources, since_unix_secs: i64) -> Vec<CrashNotice> 
             }
             // Windows' copy of a crash the hook dumped: one crash, one notice.
             if !in_hook_dir
-                && u64::try_from(at).is_ok_and(|at| is_windows_copy(&name, at, &hook_crashes))
+                && u64::try_from(at).is_ok_and(|at| is_windows_copy(&name, at, &crashes))
             {
                 continue;
             }

@@ -268,6 +268,23 @@ fn windows_copy_of_a_crash_the_hook_dumped_is_not_a_second_notice() {
 }
 
 #[test]
+fn windows_copy_is_no_notice_when_the_hooks_dump_was_seen_at_the_last_look() {
+    let logs = Scratch::new("crash_notices_copy_late_logs");
+    let windows = Scratch::new("crash_notices_copy_late_windows");
+    let hook_dumps = logs.path().join("dumps");
+    std::fs::create_dir_all(&hook_dumps).unwrap();
+    let ours = hook_dumps.join("crash_20261222_110400_42.dmp");
+    let copy = windows.path().join("hl.exe.42.dmp");
+    std::fs::write(&ours, b"x").unwrap();
+    std::fs::write(&copy, b"x").unwrap();
+    let since = 1_766_400_000;
+    filetime::set_file_mtime(&ours, filetime::FileTime::from_unix_time(since - 1, 0)).unwrap();
+    filetime::set_file_mtime(&copy, filetime::FileTime::from_unix_time(since + 2, 0)).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+    assert!(find_crashes(&sources(logs.path(), windows.path()), since, today).is_empty());
+}
+
+#[test]
 fn new_crash_dumps_are_found_but_not_freeze_dumps_unfinished_ones_others_or_older_ones() {
     let logs = Scratch::new("crash_notices_logs");
     let windows = Scratch::new("crash_notices_windows");
@@ -294,15 +311,6 @@ fn new_crash_dumps_are_found_but_not_freeze_dumps_unfinished_ones_others_or_olde
         filetime::FileTime::from_unix_time(1000, 0),
     )
     .unwrap();
-    // Not a copy of the hook's crash: written well before it.
-    let hook_crash = hook_dumps.join("crash_20261220_021143_42.dmp");
-    let now = std::time::SystemTime::now();
-    filetime::set_file_mtime(
-        windows.path().join("hl.exe.900.dmp"),
-        filetime::FileTime::from_system_time(now - std::time::Duration::from_secs(600)),
-    )
-    .unwrap();
-    filetime::set_file_mtime(&hook_crash, filetime::FileTime::from_system_time(now)).unwrap();
     std::fs::write(
         logs.path().join("dodstudio_goldsrc_hooks_20261220.log"),
         hook_log(&[]),
