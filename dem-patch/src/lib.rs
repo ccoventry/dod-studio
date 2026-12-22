@@ -412,7 +412,7 @@ mod test {
     /// engine never reads it either (`docs/goldsrc_viewdemo.md` §2). Every
     /// other byte must come back as it was.
     #[test]
-    #[ignore]
+    #[ignore = "re-encodes more and longer demos than CI carries: DOD_ROUNDTRIP_DEMO or the PRE install's dod folder"]
     fn many_real_recordings_re_encode_byte_for_byte() {
         let source = std::env::var_os("DOD_ROUNDTRIP_DEMO")
             .map(std::path::PathBuf::from)

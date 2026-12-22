@@ -84,9 +84,10 @@ pub enum Recording {
     Pov { recorder: i32 },
 }
 
-/// The director commands DoD Studio writes into its own previews of POV
-/// demos (a bookmark, a console command): neither moves a camera, so
-/// neither makes a recording a spectator's (#351).
+/// The director commands DoD Studio writes into its own copies of POV demos
+/// (a batch's console command, and the bookmark of a Launch Preview copy
+/// made before #2269): neither moves a camera, so neither makes a recording
+/// a spectator's (#351).
 const DRC_CMD_MESSAGE: u8 = 0x06;
 const DRC_CMD_STUFFTEXT: u8 = 0x0A;
 
@@ -696,7 +697,7 @@ mod tests {
                 message: Vec::new(),
             })
         };
-        // Studio's own bookmark and console command in a preview don't count.
+        // Studio's own bookmark and console command in a copy don't count.
         let mut reader = Reader::new();
         assert!(reader.message(&director(DRC_CMD_MESSAGE)));
         assert!(reader.message(&director(DRC_CMD_STUFFTEXT)));
@@ -1011,7 +1012,7 @@ mod tests {
     /// The survey demo, when it's there: `DOD_LOOKAHEAD_DEMO` or the PRE
     /// install's `wsod25_grp2_h1_hltv.dem`.
     #[test]
-    #[ignore]
+    #[ignore = "needs the survey HLTV demo: DOD_LOOKAHEAD_DEMO or the PRE install's wsod25_grp2_h1_hltv.dem"]
     fn the_survey_hltv_demo_gives_its_crouches() {
         let path = std::env::var("DOD_LOOKAHEAD_DEMO").unwrap_or_else(|_| {
             r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod\wsod25_grp2_h1_hltv.dem".to_string()

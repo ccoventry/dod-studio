@@ -6,7 +6,7 @@ How work gets from an issue into `dev`: CI, the agents that build and review PRs
 
 1. An agent builds the change in its own worktree and opens a PR into `dev` (`.github/pull_request_template.md`).
 2. CI runs (`ci.yml`): a `changes` job picks the areas the PR touches, then Rust tests in three parts (`native`, `studio`, `rest`), Clippy, Hooks 32-bit, three Playwright e2e shards, Web analyzer and Python, Source checks and Frontend lint, side by side.
-3. One full review, then reviews of only what changed (docs/pr_rules.md, "One full review per PR"); each finding gets an outcome in a `## Review findings` comment, and every test step runs before merge, the ones that need the owner or the game in front through #1909's in-front list.
+3. The review loop: one full review by a separate reviewer, then re-checks of only the fixes, at most two fix rounds (docs/pr_rules.md, "The review loop"); each finding gets an outcome in a `## Review findings` comment, and every test step runs before merge, the ones that need the owner, or the game in front when the machine isn't free, through #1909's in-front list.
 4. `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge.
 
 ## Measurements (2026-12-17)
@@ -49,7 +49,7 @@ Commands: `gh run list` / `gh api .../actions/runs/<id>/jobs` for CI, `gh pr lis
 
 Recommendation: a timed spike on the native test build (below). Checked and kept:
 
-- **Review before merge, one full review then only changes:** kept. The rounds cost time, but each later round exists because the earlier one found something; the token cost was already cut by the changes-only rule (2026-12-10).
+- **Review before merge, one full review then only changes:** kept (since 2026-12-21 the review loop in docs/pr_rules.md, a separate reviewer re-checking each fix round, at most two). The rounds cost time, but each later round exists because the earlier one found something; the token cost was already cut by the changes-only rule (2026-12-10).
 - **In-front test steps before merge:** kept. They add a median 5.9 h to the 16 % of PRs that have them; the rule exists because about 35 PRs had merged with their game checks open. The cost that remains is the older steps: 41 steps of PRs merged before the rule are still open on #1909, and those of PRs since the last stable release hold the stable channel until each is run or named in the release PR as shipped unchecked (`versioning_and_releases.md`).
 - **`merge_train.py` against GitHub's merge queue:** kept. GitHub's merge queue is offered only to repositories owned by an organization, so using it would mean moving the repo (its Pages site, release URLs and the updater's feed with it). The train does the same update-test-merge loop, at one CI run (about 6.5 min) per merge.
 - **Larger GitHub runners:** not tried. They are billed per minute, while the 4-core Windows runners are free for a public repo.

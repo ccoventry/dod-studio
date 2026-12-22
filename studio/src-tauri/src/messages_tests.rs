@@ -133,10 +133,6 @@ fn capture_manager_messages_match_their_original_inline_text() {
         "This demo has no highlights to preview."
     );
     assert_eq!(
-        FAILED_TO_BUILD_PREVIEW_JOBS,
-        "Failed to build any preview patch jobs."
-    );
-    assert_eq!(
         CONFIGURE_OBS_PATH_BEFORE_LAUNCHING,
         "Configure the OBS executable path before launching."
     );
@@ -161,17 +157,6 @@ fn capture_manager_messages_match_their_original_inline_text() {
         "Failed to create the game folder `dod` beside hl.exe: access denied"
     );
     assert_eq!(
-        failed_to_patch_preview_demo("demo1.dem", "bad frame"),
-        format!(
-            "Failed to patch preview demo for {}: {}",
-            "demo1.dem", "bad frame"
-        )
-    );
-    assert_eq!(
-        failed_to_write_preview_sidecar("disk full"),
-        format!("Failed to write preview sidecar: {}", "disk full")
-    );
-    assert_eq!(
         failed_to_launch_hlae_for_preview("not found"),
         format!("Failed to launch HLAE for preview: {}", "not found")
     );
@@ -184,28 +169,12 @@ fn capture_manager_messages_match_their_original_inline_text() {
         format!("Failed to launch OBS: {}", "not found")
     );
     assert_eq!(
-        game_directory_not_found("C:/games/dod"),
-        format!("Game directory not found: {}", "C:/games/dod")
-    );
-    assert_eq!(
         COULD_NOT_RESOLVE_DOD_DIRECTORY,
         "Could not resolve the game folder next to hl.exe"
     );
     assert_eq!(
-        FAILED_TO_BUILD_PREVIEW_PATCH_JOB,
-        "Failed to build the preview patch job"
-    );
-    assert_eq!(
         failed_to_send_to_running_game("pipe closed"),
         "Could not send the preview to the running game: pipe closed"
-    );
-    assert_eq!(
-        COULD_NOT_RESOLVE_PREVIEW_FILE_STEM,
-        "Could not resolve the preview demo's file stem"
-    );
-    assert_eq!(
-        failed_to_read_dod_directory("access denied"),
-        format!("Failed to read dod directory: {}", "access denied")
     );
 }
 

@@ -9,7 +9,7 @@ import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
-import { bumpBatchSerial } from './batch_serial.js';
+import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
 import { requestProcessGuardedLaunch } from './detail_pane.js';
 import { createListEditor } from './list_editor.js';
@@ -17,7 +17,6 @@ import { attachCommandSuggest } from './command_suggest.js';
 import { refreshCfgWarnings, bannedCommandCount } from './cfg_warnings.js';
 import { isObsConnected, obsConnectionChecked } from './obs_status.js';
 import { runObsConnectionTest, launchObsAndRetry, setObsCheckListener } from './obs_connection_ui.js';
-import { initClearPreviewsModal } from './orphaned_previews_modal.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { refreshRollFloors } from './roll_floors.js';
 import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
@@ -42,7 +41,8 @@ import { startObsDropRate } from './obs_drop_rate.js';
 import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
 import { startSkippedDemosLine } from './skipped_demos_line.js';
 import { refreshAfterTyping } from './input_refresh.js';
-import { isObsTestBatch } from './obs_test_flag.js';
+import { isTestBatch } from './obs_test_flag.js';
+import { isTryBusy } from './watch_in_game_logic.js';
 import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
 import { rendersMakeRoom } from './render_while_capturing.js';
 import { gigabytes } from './byte_size.js';
@@ -687,7 +687,6 @@ export function batchSettingsPayload(state) {
   const keepGameBehindVal = document.querySelector("#config-keep-game-behind")?.checked ?? true;
 
   const autoClearLogsVal = document.querySelector("#config-auto-clear-logs")?.checked || false;
-  const autoClearPreviewsVal = document.querySelector("#config-auto-clear-previews")?.checked || false;
   const autoClearTempDemosVal = document.querySelector("#config-auto-clear-temp-demos")?.checked || false;
 
   // Mark the fields for when the user goes to Configuration; the toast says now.
@@ -753,7 +752,6 @@ export function batchSettingsPayload(state) {
     fast_forward_speed: fastForwardSpeedVal,
     kill_gaps: readKillGaps(),
     auto_clear_logs: autoClearLogsVal,
-    auto_clear_previews: autoClearPreviewsVal,
     auto_clear_temp_demos: autoClearTempDemosVal,
     init_commands: initCommandsPayload,
     custom_commands: customCommandsPayload,
@@ -847,7 +845,6 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   });
 
   setObsCheckListener(() => refreshLaunchGuard());
-  initClearPreviewsModal();
   initStandaloneLaunchButton();
   initImportCfgButton();
 
@@ -924,7 +921,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // Checkboxes read by persistAppSettings/buildCapturePayload but with no
   // change listener of their own — same missing-wiring bug as the Timing
   // Options fields above, just on Path Routing / Capture Output checkboxes.
-  ['#config-auto-clear-logs', '#config-auto-clear-previews',
+  ['#config-auto-clear-logs',
    '#config-auto-clear-temp-demos', '#config-save-local-patched',
    '#config-notify-patching', '#config-notify-demo-loading', '#config-notify-between-clips',
    '#config-notify-captures-done', '#config-notify-renders-done', '#config-notify-error',
@@ -960,9 +957,10 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   if (!unlistenCaptureStatus) {
     listen('capture_status', (event) => {
       const payload = event.payload || {};
-      // An OBS capture test's clip (#646): progress only. The test's own
-      // panel says how it ended, and Last Batch keeps the user's last batch.
-      const testBatch = isObsTestBatch();
+      // An OBS capture test's clip (#646) or a Test Capture (#2113):
+      // progress only. The test says how it ended, and Last Batch keeps the
+      // user's last batch.
+      const testBatch = isTestBatch();
       if (payload.running) {
         // The first running report of a batch: the last one's results go.
         // A Cancel clears capturingInFlight before the takes are checked,
@@ -976,6 +974,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         if (cancelBtn) cancelBtn.disabled = payload.stage === 'checking';
       } else {
         capturingInFlight = false;
+        batchStopped(!testBatch && payload.no_take_check !== true); // the close prompt's cancel waits for the take check's marks (#1981)
         // The line says how it ended; the toasts below say it too.
         captureProgress.end(payload);
         setBatchRunning(false);
@@ -1017,7 +1016,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // The upcoming "fast-forwarding to clip 1" toast carries the same
       // title plus more detail — skip this one so they don't double up,
       // when that notification is actually on to cover it.
-      if (isNotificationEnabled('between_clips') || isObsTestBatch()) return;
+      if (isNotificationEnabled('between_clips') || isTestBatch()) return;
       notify(
         'demo_loading',
         STRINGS.NOTIFICATIONS.demoLoadingTitle(payload.index, payload.total),
@@ -1035,7 +1034,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // clip 1 too (see the demo-loading listener's own suppression above).
   if (!unlistenFastForwardToClip) {
     listen('capture_fast_forward_to_clip', (event) => {
-      if (isObsTestBatch()) return;
+      if (isTestBatch()) return;
       const payload = event.payload || {};
       notify(
         'between_clips',
@@ -1097,6 +1096,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         markCleared ||= marked.markCleared;
       });
 
+      batchChecked();
       if (total === 0) return;
 
       // The captured highlights are done: untick them (short ones stay).
@@ -1221,6 +1221,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         stopWith(STRINGS.BATCH_CATCH_UP.STILL_RUNNING_NOT_STARTED);
         return;
       }
+      // A Watch in Game or Test Capture still starting would send its batch
+      // into this one's game (#2113).
+      if (isTryBusy()) return stopWith(STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY);
 
       // OBS mode: verify live, right before committing to a batch, rather
       // than trusting whatever a check found minutes (or a whole session)

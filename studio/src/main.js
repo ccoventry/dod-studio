@@ -14,6 +14,7 @@ import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from 
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
+import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
@@ -452,6 +453,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     projectPath: projectSession.currentPath(),
   }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
