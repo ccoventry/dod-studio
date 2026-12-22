@@ -34,7 +34,7 @@
 //! says where.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_POINTERS,
@@ -58,8 +58,22 @@ static BREAKPOINT_SITES: [AtomicUsize; MAX_BREAKPOINT_SITES] =
     [const { AtomicUsize::new(0) }; MAX_BREAKPOINT_SITES];
 
 /// Reading the faulting thread's stack can itself fault, which would re-enter
-/// this handler. One flag is enough: the handler runs on the faulting thread.
-static INSIDE: AtomicBool = AtomicBool::new(false);
+/// this handler. The id of the thread writing a block now, 0 for none: one
+/// block at a time, and a fault inside a block's own logging is known by its
+/// thread, so it is neither logged nor dumped.
+static INSIDE: AtomicU32 = AtomicU32::new(0);
+
+/// Takes [`INSIDE`] for thread `me`; false when any thread holds it.
+fn enter(me: u32) -> bool {
+    INSIDE
+        .compare_exchange(0, me, Ordering::Acquire, Ordering::Relaxed)
+        .is_ok()
+}
+
+/// Gives [`INSIDE`] back.
+fn leave() {
+    INSIDE.store(0, Ordering::Release);
+}
 
 /// How far up the stack to look for return addresses.
 #[cfg(target_arch = "x86")]
@@ -342,10 +356,12 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if unsafe { crate::patch::is_mendable_fault(info) } {
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    // Safety: returns the calling thread's id; cannot fail.
+    let me = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     let code = unsafe { (*record).ExceptionCode } as u32;
     if code == BREAKPOINT {
         let address = unsafe { (*record).ExceptionAddress } as usize;
-        if first_sighting(&BREAKPOINT_SITES, address) && !INSIDE.swap(true, Ordering::Acquire) {
+        if first_sighting(&BREAKPOINT_SITES, address) && enter(me) {
             unsafe {
                 crate::debug::report(&format!(
                     "BREAKPOINT: int3 ({BREAKPOINT:#010x}) at {} -- usually harmless; if the game \
@@ -354,20 +370,35 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
                 ))
             };
             record_context("BREAKPOINT", info);
-            INSIDE.store(false, Ordering::Release);
+            leave();
         }
         return EXCEPTION_CONTINUE_SEARCH;
     }
     let Some(what) = describe(code) else {
         return EXCEPTION_CONTINUE_SEARCH;
     };
-    if REPORTS.fetch_add(1, Ordering::Relaxed) >= MAX_REPORTS {
+    // A fault while this thread writes a block is the block's own (a bad
+    // stack read): the fault it describes gets the dump.
+    if INSIDE.load(Ordering::Acquire) == me {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    if INSIDE.swap(true, Ordering::Acquire) {
-        return EXCEPTION_CONTINUE_SEARCH;
+    if REPORTS.fetch_add(1, Ordering::Relaxed) < MAX_REPORTS && enter(me) {
+        log_crash(what, code, record, info);
+        leave();
     }
+    // After the block, so the dump's line follows it in the log.
+    crate::crash_dump::first_chance(info);
+    EXCEPTION_CONTINUE_SEARCH
+}
 
+/// The `CRASH:` block for a fault with a fatal-looking `code`. Called with
+/// [`INSIDE`] held.
+fn log_crash(
+    what: &str,
+    code: u32,
+    record: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD,
+    info: *mut EXCEPTION_POINTERS,
+) {
     let address = unsafe { (*record).ExceptionAddress } as usize;
     let mut line = format!(
         "CRASH: {what} ({code:#010x}) at {}",
@@ -388,9 +419,6 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     }
     unsafe { crate::debug::report(&line) };
     record_context("CRASH", info);
-
-    INSIDE.store(false, Ordering::Release);
-    EXCEPTION_CONTINUE_SEARCH
 }
 
 /// The registers and the return addresses on the stack, each line under

@@ -61,6 +61,15 @@ pub(crate) fn prune_dumps(dir: &std::path::Path, prefix: &str, keep: usize) {
     }
 }
 
+/// Deletes all but the newest `kind.keep - 1` of `kind`'s dumps, leaving
+/// room for one more, for a writer whose own writes don't prune
+/// (`Dumper::write` with `prune` false).
+pub(crate) fn prune(kind: &DumpKind) {
+    if let Some(dir) = dump_dir() {
+        prune_dumps(&dir, kind.prefix, kind.keep.saturating_sub(1));
+    }
+}
+
 /// Deletes `kind`'s dumps that were never finished (`.dmp.part`), left when
 /// the game ended while one was being written.
 pub(crate) fn remove_unfinished(kind: &DumpKind) {
@@ -159,6 +168,7 @@ impl Dumper {
         &self,
         kind: &DumpKind,
         exception: Option<&ExceptionInfo>,
+        prune: bool,
     ) -> Result<(std::path::PathBuf, u64), String> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
@@ -166,7 +176,9 @@ impl Dumper {
         let dir = dump_dir().ok_or("no log folder")?;
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-        prune_dumps(&dir, kind.prefix, kind.keep.saturating_sub(1));
+        if prune {
+            prune_dumps(&dir, kind.prefix, kind.keep.saturating_sub(1));
+        }
         // Safety: fills a plain struct we own; cannot fail.
         let mut now = unsafe { std::mem::zeroed() };
         unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };

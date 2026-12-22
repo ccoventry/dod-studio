@@ -220,6 +220,11 @@ pub fn beat() {
     HEARTBEAT.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The engine's thread, once it has drawn a frame; 0 before that.
+pub(crate) fn engine_thread_id() -> u32 {
+    MAIN_THREAD_ID.load(Ordering::Relaxed)
+}
+
 /// Starts the watchdog thread, once. Called from `commands::install`.
 pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {
@@ -385,7 +390,14 @@ fn watch() {
             Event::Hung(stalled) => {
                 // A crash's dump being written stops frames too; that is
                 // not a freeze, and dbghelp can't write two dumps at once.
+                // The clock starts again, so frames that come back after the
+                // dump log no HANG-END for a HANG never written, and the
+                // dump's own time is never taken for a freeze after it.
                 if crate::crash_dump::writing() {
+                    let now = epoch.elapsed();
+                    state.since = now;
+                    state.moved = now;
+                    state.reported = false;
                     continue;
                 }
                 // Safety: no arguments.
@@ -503,7 +515,7 @@ fn report_hang(
 fn write_dump(dumper: Option<&Dumper>, kind: &DumpKind) {
     let line = match dumper {
         None => "HANG:   no dump: dbghelp.dll's MiniDumpWriteDump did not load".to_string(),
-        Some(dumper) => match dumper.write(kind, None) {
+        Some(dumper) => match dumper.write(kind, None, true) {
             Ok((path, bytes)) => format!(
                 "HANG:   dump {} ({:.1} MB)",
                 path.display(),

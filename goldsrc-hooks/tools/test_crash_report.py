@@ -188,6 +188,21 @@ class MainReportTests(unittest.TestCase):
         found = log_crashes(dumped, "2026-12-20", 8)
         self.assertEqual(found[0][5], "reading 0x25; dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp")
 
+    def test_a_dump_deleted_because_the_game_went_on_is_not_named(self):
+        dumped = UCRT_BLOCK + [H + "   dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp (31.4 MB)",
+                               H + "   the game went on after this fault, so its dump "
+                                   "D:\\logs\\dumps\\crash_20261220_090507_42.dmp was deleted"]
+        found = log_crashes(dumped, "2026-12-20", 8)
+        self.assertEqual(found[0][5], "reading 0x25")
+
+    def test_a_deleted_dump_is_not_named_when_other_lines_come_between(self):
+        dumped = UCRT_BLOCK + [H + "   dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp (31.4 MB)",
+                               "[05:01:02.000] [demo    10.100] [dodstudio_goldsrc_hooks] level: dod_avalanche",
+                               H + "   the game went on after this fault, so its dump "
+                                   "D:\\logs\\dumps\\crash_20261220_090507_42.dmp was deleted"]
+        found = log_crashes(dumped, "2026-12-20", 8)
+        self.assertEqual(found[0][5], "reading 0x25")
+
     def test_an_engine_error_is_reported_with_its_known_note(self):
         text = self.run_main([], {"Cannot continue without model x": ["demo1"]})
         self.assertIn("a demo needs a file that is missing", text)
