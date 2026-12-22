@@ -3,6 +3,7 @@ import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { gigabytes } from './byte_size.js';
 import { STRINGS } from './strings.js';
+import { escapeHtml } from './html.js';
 import { formatPreviewSize } from './capture_pane_logic.js';
 
 // ── Clear Previews audit modal ─────────────────────────────────────────────
@@ -103,7 +104,7 @@ export function initClearPreviewsModal() {
       renderClearPreviewsResults();
     } catch (e) {
       if (statusEl) statusEl.textContent = STRINGS.CAPTURE.SCAN_FAILED;
-      if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.CAPTURE.scanFailedRow(e)}</td></tr>`;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="4" class="table-empty">${STRINGS.CAPTURE.scanFailedRow(escapeHtml(e))}</td></tr>`;
     }
   });
 

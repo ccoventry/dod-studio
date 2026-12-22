@@ -582,7 +582,7 @@ mod tests {
     /// players_who_left -- --ignored --nocapture`; without it, the KTP demo
     /// it was found with is looked for in the Downloads folder.
     #[test]
-    #[ignore]
+    #[ignore = "needs the KTP HLTV demo most players left: DOD_HLTV_DISCONNECT_DEMO or the Downloads folder"]
     fn the_highlights_of_players_who_left_are_kept() {
         let path = std::env::var_os("DOD_HLTV_DISCONNECT_DEMO")
             .map(std::path::PathBuf::from)
@@ -718,7 +718,7 @@ mod tests {
     /// `dod` folder, up to 50 POV demos: `cargo test -p native --lib
     /// pov_highlight_counts -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "reads up to 50 POV demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
     fn pov_highlight_counts_are_unchanged() {
         let dir = std::env::var_os("DOD_ANALYSIS_DEMOS")
             .map(std::path::PathBuf::from)
