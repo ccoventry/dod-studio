@@ -25,7 +25,8 @@ const HANG_DUMP_PREFIX: &str = "hang_";
 const CRASH_DUMP_PREFIX: &str = "crash_";
 
 /// Windows' own dump of the game, `hl.exe.<pid>.dmp`, written where a PC
-/// has Windows Error Reporting's local dumps turned on.
+/// has Windows Error Reporting's local dumps turned on. Any other program's
+/// Windows dump a report offers is Studio's.
 pub(super) const GAME_WINDOWS_DUMP_PREFIX: &str = "hl.exe.";
 
 /// Windows' dump of a crash the hook also dumped comes a moment after the
@@ -523,7 +524,12 @@ mod tests {
         let crashes = [HookCrash { pid: 42, at: 1_000 }];
         assert!(is_windows_copy("hl.exe.42.dmp", 1_002, &crashes));
         assert!(is_windows_copy("HL.EXE.42.dmp", 1_002, &crashes));
+    }
+
+    #[test]
+    fn a_windows_dump_written_before_the_hooks_is_still_its_copy() {
         // The hook's writer can finish after Windows' when it ran out of time.
+        let crashes = [HookCrash { pid: 42, at: 1_000 }];
         assert!(is_windows_copy("hl.exe.42.dmp", 995, &crashes));
     }
 
