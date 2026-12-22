@@ -103,6 +103,21 @@ pub fn studio_start_failed(err: impl Display) -> String {
     format!("❌ **Studio** — could not start: {err}")
 }
 
+/// The activity-log line `panic_log` writes as Studio ends on a panic: the
+/// `PANIC:` word matches the hook DLL's own line in the game's log, and
+/// Studio finds the line again by its mark after a restart.
+pub fn studio_panicked(message: &str, location: &str, thread: &str) -> String {
+    let mark = native::messages::problem_report::STUDIO_PANIC_MARK;
+    format!("{mark}{message} at {location} (thread {thread})")
+}
+
+/// `studio_panicked`'s message when the panic carried no text.
+pub const PANIC_NO_MESSAGE: &str = "(no message)";
+/// `studio_panicked`'s location when the panic carried none.
+pub const PANIC_NO_LOCATION: &str = "an unknown location";
+/// `studio_panicked`'s thread for a thread with no name.
+pub const PANIC_UNNAMED_THREAD: &str = "unnamed";
+
 // ── project_session_cmd.rs ───────────────────────────────────────────────
 
 /// `default_projects_dir` when Windows reports no Documents folder.

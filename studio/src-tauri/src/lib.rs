@@ -23,6 +23,7 @@ mod combine_manager;
 mod config_checks_cmd;
 mod copy_progress;
 mod crash_maps_manager;
+mod crash_notice_cmd;
 mod damaged_demo_notices;
 mod dem_open_with;
 mod demo_cache_cmd;
@@ -59,6 +60,7 @@ mod obs_test_manager;
 mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
+mod panic_log;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -130,6 +132,9 @@ use settings_manager::SettingsManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, so a panic anywhere below leaves a line in the activity log.
+    panic_log::install();
+
     // A project or demo Windows asked this copy to open (#528). When this
     // exe is already running, that copy opens it instead and this one exits
     // before anything else starts.
@@ -423,6 +428,9 @@ pub fn run() {
             report_cmd::report_check_files,
             report_cmd::report_versions,
             report_cmd::save_problem_report,
+            crash_notice_cmd::crash_notices,
+            crash_notice_cmd::dismiss_crash_notice,
+            crash_notice_cmd::set_crash_prompt,
             packet_limit_manager::engine_packet_entity_limit,
             menu_scale_manager::menu_scale_status,
             menu_scale_manager::set_menu_scale,
