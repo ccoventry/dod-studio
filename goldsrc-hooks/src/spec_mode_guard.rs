@@ -15,8 +15,9 @@
 //! Without one the command does nothing, with a console line and a hook log
 //! line saying why. Whether the client's helper reads that same name, or a
 //! copy of its own that could still be empty while the engine's is set during
-//! a load, is not read from the disassembly yet: a crash at this address with
-//! no `dropped` line in the log before it would mean the latter.
+//! a load, is not read from the disassembly yet. A crash at this address with
+//! `wrapped spec_mode` in the log and no `dropped` line before it would point
+//! to the latter, or to another command reaching the same helper.
 //!
 //! Every route goes through the node: typed, bound, a `.cfg`, a demo's own
 //! commands, and the hook's and Studio's own camera lines. Those only run
