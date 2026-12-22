@@ -469,6 +469,8 @@ pub fn poll() {
     crate::demo_reload::poll();
     // Only until connect is wrapped, normally already done at install.
     crate::connect_guard::poll();
+    // Only until the client's spec_mode is wrapped (#1965).
+    crate::spec_mode_guard::poll();
     crate::events::poll();
     // Only until +map is wrapped (#1441).
     crate::pov_map_keys::poll();
