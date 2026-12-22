@@ -170,6 +170,20 @@ test('says when logos has no PNG, and marks files that are gone', async ({ page 
   expect(await page.evaluate(() => window.__persisted)).toBe(0);
 });
 
+test('a crosshair file the sprites folder lacks is never asked for a preview', async ({ page }) => {
+  await loadHarness(page, { sprites: ['customXHair.spr'] });
+  await page.evaluate(() => window.__setPlayers({
+    players: [
+      { steam_id: '', name: 'Bot', png: '', crosshair_sprite: 'gone.spr', crosshair_tile: 3 },
+      { steam_id: '', name: 'Other', png: '', crosshair_sprite: 'customXHair.spr', crosshair_tile: 2 },
+    ],
+  }));
+  await expect(page.locator('#players-warning')).toContainText('Not in the sprites folder: gone.spr');
+  await expect.poll(async () => (await calls(page, 'crosshair_sprite_image')).map((c) => c.args.sprite))
+    .toContain('customXHair.spr');
+  expect((await calls(page, 'crosshair_sprite_image')).filter((c) => c.args.sprite === 'gone.spr')).toEqual([]);
+});
+
 test('the spray size defaults to 64 and a row can keep the spray from the demo', async ({ page }) => {
   await loadHarness(page, { pngs: ['a.png'] });
   const size = page.locator('#players-spray-size');
