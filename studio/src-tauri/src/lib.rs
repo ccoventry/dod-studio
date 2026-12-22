@@ -59,6 +59,7 @@ mod obs_test_manager;
 mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
+mod panic_log;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -96,11 +97,13 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
 mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
+mod watch_in_game;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -109,10 +112,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{
-    delete_orphaned_previews, launch_demo_preview, scan_orphaned_previews,
-    send_preview_to_running_game,
-};
+use demo_preview::{launch_demo_preview, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -131,6 +131,9 @@ use settings_manager::SettingsManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, so a panic anywhere below leaves a line in the activity log.
+    panic_log::install();
+
     // A project or demo Windows asked this copy to open (#528). When this
     // exe is already running, that copy opens it instead and this one exits
     // before anything else starts.
@@ -321,6 +324,7 @@ pub fn run() {
             obs_test_manager::obs_test_analyze,
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
+            watch_in_game::watch_in_game,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,
@@ -340,8 +344,6 @@ pub fn run() {
             review_manager::game_review_finished,
             review_library::review_library_get,
             review_library::review_library_update,
-            scan_orphaned_previews,
-            delete_orphaned_previews,
             capture_batch_cmd::cancel_capture_batch,
             scan_cmd::scan_directory,
             scan_cmd::estimate_rescan,
