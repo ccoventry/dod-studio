@@ -405,7 +405,7 @@ fn two_recorders_split_in_the_same_half_are_two_results_in_input_order() {
 /// it finds no demo.
 /// `DS_GROUP_DEMOS=<folder> cargo test -p analysis --release -- --ignored --nocapture half_parts_on_real_demos`.
 #[test]
-#[ignore]
+#[ignore = "reads the split-half demos: DS_GROUP_DEMOS or the PRE install's dod folder"]
 fn half_parts_on_real_demos() {
     let folder = std::env::var_os("DS_GROUP_DEMOS")
         .map(std::path::PathBuf::from)

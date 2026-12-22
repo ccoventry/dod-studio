@@ -324,7 +324,7 @@ fn a_file_that_is_not_a_demo_cannot_be_repaired() {
 /// comes after a level change (`dod_anzio` to `dod_pandemic_aim`).
 /// `cargo test -p analysis --release -- --ignored --nocapture monday_demos`.
 #[test]
-#[ignore]
+#[ignore = "needs the four damaged Monday demos of #15: DOD_REPAIR_DEMOS or the PRE install's dod folder"]
 fn the_monday_demos_repair_with_their_holes_found() {
     let folder = std::env::var_os("DOD_REPAIR_DEMOS")
         .map(std::path::PathBuf::from)

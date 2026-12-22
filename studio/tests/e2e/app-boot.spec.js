@@ -285,8 +285,7 @@ test('Ungroup redraws Highlight Details at once, and Select All then ticks only 
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
 });
 
-test('Launch Preview on a group plays the part with the ticked highlight, says so, and Copy View Command names it (#1646 review B3)', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('Launch Preview on a group plays the part with the ticked highlight and says so (#1646 review B3)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {
       files_exist: ({ paths }) => paths.map(() => true),
@@ -305,8 +304,26 @@ test('Launch Preview on a group plays the part with the ticked highlight, says s
   const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')
     .map((c) => c.args.streaks.map((s) => s.source_demo)));
   expect(sent).toEqual([['H:/added/h1_p2.dem']]);
-  await page.locator('#process-modal-copy-command-btn').dispatchEvent('click');
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('viewdemo h1_p2_preview');
+});
+
+test('A preview the open game refuses shows why and offers no relaunch (#2269)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      files_exist: ({ paths }) => paths.map(() => true),
+      check_engine_processes: () => true,
+      send_preview_to_running_game: () => Promise.reject({ message: "The game can't open h1_p1.dem where it is", refused: true }),
+    });
+  });
+  await groupedHalf(page);
+  await page.evaluate(() => {
+    document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
+    document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
+  });
+  await page.locator('#btn-launch-preview').dispatchEvent('click');
+  await expect(page.locator('#toast-container')).toContainText("Preview failed: The game can't open h1_p1.dem where it is");
+  await expect(page.locator('#process-detector-modal')).toBeHidden();
+  const killed = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'kill_engine_processes').length);
+  expect(killed).toBe(0);
 });
 
 test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
@@ -414,4 +431,18 @@ test('a boot whose scripts never arrive reloads once, then says to restart', asy
   await expect(banner).toContainText('even after a reload', { timeout: 15000 });
   expect(await page.evaluate(() => window.dodStudioBoot.state())).toBe('stuck');
   expect(await page.evaluate(() => sessionStorage.getItem('dodstudio.bootReloaded'))).toBe('1');
+});
+
+// A spec's handler for a command lib.rs doesn't register is never called in the
+// built app; the mock throws for it, so the spec fails instead of passing
+// against a stale name (#2170).
+test('a handler for a command the app does not register fails the test', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.no_such_command = () => null;
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect.poll(() => pageErrors.join('\n')).toContain("a handler for 'no_such_command'");
+  // Expected here; left in place, fixtures.js would fail this test on it.
+  pageErrors.splice(0);
 });

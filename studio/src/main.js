@@ -14,6 +14,7 @@ import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from 
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
+import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
@@ -40,6 +41,7 @@ import { initOsNotifications, updateNotificationSettings } from './os_notificati
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
 import { startProblemReport } from './report_problem.js';
+import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
 import { initClipNameSettings, getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
@@ -278,7 +280,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // present. Not awaited: a background check shouldn't block startup.
   initUpdater(settings, persistAppSettings, batchGuard);
   startWhatsNew();
-  startProblemReport();
+  startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
 
@@ -451,6 +453,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     projectPath: projectSession.currentPath(),
   }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
