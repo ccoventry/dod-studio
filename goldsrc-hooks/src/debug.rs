@@ -117,25 +117,48 @@ const MAX_LOG_BYTES_PER_DAY: u64 = 50 * 1024 * 1024;
 /// that day (#2164).
 const MAX_READ_BACK_BYTES_PER_DAY: u64 = 60 * 1024 * 1024;
 
+/// A day's limits: every line up to `cap_bytes`, then read-back lines up to
+/// `ceiling_bytes` (#2164).
+#[derive(Clone, Copy)]
+struct DayLimits {
+    cap_bytes: u64,
+    ceiling_bytes: u64,
+}
+
+const DAY_LIMITS: DayLimits = DayLimits {
+    cap_bytes: MAX_LOG_BYTES_PER_DAY,
+    ceiling_bytes: MAX_READ_BACK_BYTES_PER_DAY,
+};
+
 /// Whether `message` is a line Studio or its tools read back, found by how
 /// each is written, so it is kept after the day's cap (#2164):
 /// - `CRASH:`/`BREAKPOINT:` blocks (`crash.rs`), `HANG:` blocks (`hang.rs`)
 ///   and `PANIC:` lines (`panic_log.rs`), which `native`'s `crash_maps` and
 ///   `tools/crash_report.py` read;
+/// - the `HANG-END:` and `SLOW-LOAD-END:` lines (`hang.rs`), which
+///   `crash_report.py` pairs with a hang or slow load to tell one that came
+///   back from one that never did;
 /// - the session separator ([`new_session_separator`]), `level:` lines
 ///   (`commands/poll.rs`) and lines naming the `hw.dll` build, which
 ///   `crash_maps::last_session_crash` reads to name a crash's map and build;
+/// - the worker thread's start line and the hook's own build line (`lib.rs`),
+///   where `crash_report.py` starts a session and `tools/agent-kit/hook_log.py`
+///   reads a run's build;
 /// - the `ds_debug_hd_misses` list (`texture_hires.rs`), which the HD page
 ///   reads (`native/src/hd/misses.rs`);
 /// - `remote: Studio ran` lines (`remote.rs`), whose demo-time stamps
 ///   `game_probe.py`'s `demo_time` and `fast_forward` read.
 fn is_read_back(message: &str) -> bool {
-    const PREFIXES: [&str; 8] = [
+    const PREFIXES: [&str; 12] = [
         "CRASH:",
         "BREAKPOINT:",
         "HANG:",
+        "HANG-END:",
+        "SLOW-LOAD-END:",
         "PANIC:",
         "========== new session",
+        "goldsrc-hooks worker thread started",
+        "goldsrc-hooks build ",
         "level: ",
         "texture_hires: ds_debug_hd_misses --",
         "remote: Studio ran ",
@@ -157,27 +180,21 @@ enum DayRoom {
 }
 
 /// Whether a line of `line_bytes` goes into a day's file of `size_bytes`
-/// whose cap is `cap_bytes`. The line that reaches the cap is written with
-/// the cap line after it. Past the cap only a `read_back` line goes in, and
-/// only while it fits under `ceiling_bytes`. The size is read before the
-/// write with no lock, so each writer racing past the cap may add one line
-/// and one cap line past `cap_bytes`, and writers crossing it together may
-/// write the cap line twice or not at all (#2164).
-fn day_room(
-    size_bytes: u64,
-    line_bytes: usize,
-    read_back: bool,
-    cap_bytes: u64,
-    ceiling_bytes: u64,
-) -> DayRoom {
+/// under `limits`. The line that reaches the cap is written with the cap line
+/// after it. Past the cap only a `read_back` line goes in, and only while it
+/// fits under the ceiling. The size is read before the write with no lock, so
+/// each writer racing past the cap may add one line and one cap line past it,
+/// and writers crossing it together may write the cap line twice or not at
+/// all (#2164).
+fn day_room(size_bytes: u64, line_bytes: usize, read_back: bool, limits: DayLimits) -> DayRoom {
     let after = size_bytes.saturating_add(line_bytes as u64);
-    if size_bytes >= cap_bytes {
-        if read_back && after <= ceiling_bytes {
+    if size_bytes >= limits.cap_bytes {
+        if read_back && after <= limits.ceiling_bytes {
             DayRoom::Write
         } else {
             DayRoom::Full
         }
-    } else if after >= cap_bytes {
+    } else if after >= limits.cap_bytes {
         DayRoom::WriteAndCap
     } else {
         DayRoom::Write
@@ -185,13 +202,13 @@ fn day_room(
 }
 
 /// The line written when a day's log reaches its cap.
-fn cap_message(cap_bytes: u64, ceiling_bytes: u64) -> String {
+fn cap_message(limits: DayLimits) -> String {
     format!(
         "this log reached its {} MB cap for today; from here only the lines Studio reads back (crash, \
          hang, panic, session, map and build lines) are kept in it, up to {} MB; tomorrow's lines go \
          in tomorrow's file (#2164)",
-        cap_bytes / (1024 * 1024),
-        ceiling_bytes / (1024 * 1024)
+        limits.cap_bytes / (1024 * 1024),
+        limits.ceiling_bytes / (1024 * 1024)
     )
 }
 
@@ -244,24 +261,18 @@ pub unsafe fn report(message: &str) {
 /// covers the real write path (#1777).
 fn append_line(path: &std::path::Path, timestamp: &str, demo: &str, message: &str) {
     let line = format_line(timestamp, demo, message);
-    append_within_cap(
-        path,
-        timestamp,
-        &line,
-        is_read_back(message),
-        (MAX_LOG_BYTES_PER_DAY, MAX_READ_BACK_BYTES_PER_DAY),
-    );
+    append_within_cap(path, timestamp, &line, is_read_back(message), DAY_LIMITS);
 }
 
 /// Appends `line` to the file at `path` if [`day_room`] lets it in under the
-/// day's `(cap, ceiling)`; the line that reaches the cap goes out with the
-/// cap line, in the same single write.
+/// day's `limits`; the line that reaches the cap goes out with the cap line,
+/// in the same single write.
 fn append_within_cap(
     path: &std::path::Path,
     timestamp: &str,
     line: &str,
     read_back: bool,
-    (cap_bytes, ceiling_bytes): (u64, u64),
+    limits: DayLimits,
 ) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -272,11 +283,11 @@ fn append_within_cap(
         // disk, and must never be why a line is lost.
         let size_bytes = file.metadata().map_or(0, |m| m.len());
         let capped;
-        let out = match day_room(size_bytes, line.len(), read_back, cap_bytes, ceiling_bytes) {
+        let out = match day_room(size_bytes, line.len(), read_back, limits) {
             DayRoom::Full => return,
             DayRoom::Write => line,
             DayRoom::WriteAndCap => {
-                let cap = cap_message(cap_bytes, ceiling_bytes);
+                let cap = cap_message(limits);
                 capped = format!("{line}{}", format_line(timestamp, "", &cap));
                 capped.as_str()
             }
@@ -499,7 +510,11 @@ mod tests {
 
     #[test]
     fn a_day_takes_lines_until_one_reaches_the_cap_then_none() {
-        let room = |size, line| day_room(size, line, false, 1000, 1200);
+        let limits = DayLimits {
+            cap_bytes: 1000,
+            ceiling_bytes: 1200,
+        };
+        let room = |size, line| day_room(size, line, false, limits);
         assert_eq!(room(0, 80), DayRoom::Write);
         assert_eq!(room(919, 80), DayRoom::Write);
         // The line that reaches the cap, exactly or past it.
@@ -514,7 +529,11 @@ mod tests {
     /// under the ceiling; before the cap it is treated like any other line.
     #[test]
     fn a_read_back_line_goes_in_after_the_cap_until_the_ceiling() {
-        let room = |size, line| day_room(size, line, true, 1000, 1200);
+        let limits = DayLimits {
+            cap_bytes: 1000,
+            ceiling_bytes: 1200,
+        };
+        let room = |size, line| day_room(size, line, true, limits);
         assert_eq!(room(0, 80), DayRoom::Write);
         assert_eq!(room(950, 80), DayRoom::WriteAndCap);
         assert_eq!(room(1000, 80), DayRoom::Write);
@@ -527,7 +546,7 @@ mod tests {
     fn the_daily_cap_is_50_mb_and_the_ceiling_60_mb() {
         assert_eq!(MAX_LOG_BYTES_PER_DAY, 50 * 1024 * 1024);
         assert_eq!(MAX_READ_BACK_BYTES_PER_DAY, 60 * 1024 * 1024);
-        let message = cap_message(MAX_LOG_BYTES_PER_DAY, MAX_READ_BACK_BYTES_PER_DAY);
+        let message = cap_message(DAY_LIMITS);
         assert!(message.contains("50 MB cap"), "{message}");
         assert!(message.contains("up to 60 MB"), "{message}");
         // The file never resumes: tomorrow's lines go in another file.
@@ -544,8 +563,12 @@ mod tests {
             "BREAKPOINT: int3 (0x80000003) at hw.dll+0x1234 -- usually harmless",
             "HANG: no frame for 30.0 s (engine thread 1234)",
             "HANG:   [ebp#00] hw.dll+0x6c839",
+            "HANG-END: frames resumed after 6.5 s",
+            "SLOW-LOAD-END: frames resumed after 3.0 s",
             "PANIC: index 7 out of range at src/x.rs:1:2 (thread main)",
             "========== new session, 2026-12-20 ==========",
+            "goldsrc-hooks worker thread started",
+            "goldsrc-hooks build 1a2b3c4",
             "level: maps/dod_avalanche.bsp",
             "pmove_guard: 25th Anniversary hw.dll -- pmove already set (0x1), nothing to do (#546)",
             "hull-trace crash guard: on (pre-Anniversary hw.dll), nothing refused",
@@ -564,10 +587,10 @@ mod tests {
         }
     }
 
-    /// Appends `message` as `report` would, with a small cap and ceiling.
-    fn append_small(path: &std::path::Path, message: &str, cap: u64, ceiling: u64) {
+    /// Appends `message` as `report` would, under small `limits`.
+    fn append_small(path: &std::path::Path, message: &str, limits: DayLimits) {
         let line = format_line("t", "", message);
-        append_within_cap(path, "t", &line, is_read_back(message), (cap, ceiling));
+        append_within_cap(path, "t", &line, is_read_back(message), limits);
     }
 
     /// The real write path with a small cap: lines go in until one reaches
@@ -577,7 +600,14 @@ mod tests {
         let dir = scratch("cap");
         let path = dir.join("log.txt");
         for _ in 0..10 {
-            append_small(&path, &"x".repeat(50), 200, 400);
+            append_small(
+                &path,
+                &"x".repeat(50),
+                DayLimits {
+                    cap_bytes: 200,
+                    ceiling_bytes: 400,
+                },
+            );
         }
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
@@ -595,25 +625,26 @@ mod tests {
     fn after_the_cap_session_and_crash_lines_still_land_up_to_the_ceiling() {
         let dir = scratch("cap_read_back");
         let path = dir.join("log.txt");
-        let (cap, ceiling) = (200, 1400);
+        let limits = DayLimits {
+            cap_bytes: 200,
+            ceiling_bytes: 1400,
+        };
         for _ in 0..5 {
-            append_small(&path, &"x".repeat(50), cap, ceiling);
+            append_small(&path, &"x".repeat(50), limits);
         }
         append_small(
             &path,
             "========== new session, 2026-12-20 ==========",
-            cap,
-            ceiling,
+            limits,
         );
-        append_small(&path, "ordinary line after the cap", cap, ceiling);
-        append_small(&path, "level: maps/dod_flash.bsp", cap, ceiling);
+        append_small(&path, "ordinary line after the cap", limits);
+        append_small(&path, "level: maps/dod_flash.bsp", limits);
         append_small(
             &path,
             "CRASH: access violation (0xc0000005) at hw.dll+0x10",
-            cap,
-            ceiling,
+            limits,
         );
-        append_small(&path, "CRASH:   eax=00000000", cap, ceiling);
+        append_small(&path, "CRASH:   eax=00000000", limits);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains("ordinary line after the cap"), "{text}");
         let after_cap = &text[text.find("cap for today").expect("a cap line")..];
@@ -627,9 +658,10 @@ mod tests {
         }
         let hang = "HANG:   [ebp#00] hw.dll+0x6c839";
         for _ in 0..100 {
-            append_small(&path, hang, cap, ceiling);
+            append_small(&path, hang, limits);
         }
         let size = std::fs::metadata(&path).unwrap().len();
+        let ceiling = limits.ceiling_bytes;
         assert!(
             size <= ceiling,
             "{size} bytes passed the {ceiling}-byte ceiling"
@@ -650,20 +682,23 @@ mod tests {
     fn two_writers_past_the_cap_each_add_at_most_one_line_and_cap_line() {
         let dir = scratch("cap_race");
         let path = dir.join("log.txt");
-        let (cap, ceiling) = (200, 400);
+        let limits = DayLimits {
+            cap_bytes: 200,
+            ceiling_bytes: 400,
+        };
         let message = "y".repeat(50);
         std::thread::scope(|s| {
             for _ in 0..2 {
                 s.spawn(|| {
                     for _ in 0..50 {
-                        append_small(&path, &message, cap, ceiling);
+                        append_small(&path, &message, limits);
                     }
                 });
             }
         });
         let text = std::fs::read_to_string(&path).unwrap();
         let line_bytes = format_line("t", "", &message).len() as u64;
-        let cap_line_bytes = format_line("t", "", &cap_message(cap, ceiling)).len() as u64;
+        let cap_line_bytes = format_line("t", "", &cap_message(limits)).len() as u64;
         let caps = text.lines().filter(|l| l.contains("cap for today")).count();
         assert!(caps <= 2, "{caps} cap lines: {text}");
         assert!(
@@ -673,7 +708,7 @@ mod tests {
         );
         let size = text.len() as u64;
         assert!(
-            size <= cap + 2 * (line_bytes + cap_line_bytes),
+            size <= limits.cap_bytes + 2 * (line_bytes + cap_line_bytes),
             "{size} bytes: {text}"
         );
         let _ = std::fs::remove_dir_all(&dir);
