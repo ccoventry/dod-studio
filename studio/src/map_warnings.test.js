@@ -5,8 +5,9 @@ vi.mock('./ipc_bridge.js', () => ({ checkDemoMaps: vi.fn(), downloadMap: vi.fn()
 vi.mock('./download_progress.js', () => ({ mapDownloadLine: vi.fn(), showBytes: vi.fn(), showSliding: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
+import { listen } from '@tauri-apps/api/event';
 import { checkDemoMaps } from './ipc_bridge.js';
-import { refreshMapWarnings, resetMapWarnings, keepMapWarningsFor, renameMapWarningPath, listMapProblems, listLibraryUses, dropArrivedWads, usesBannerStatus } from './map_warnings.js';
+import { refreshMapWarnings, resetMapWarnings, keepMapWarningsFor, renameMapWarningPath, listMapProblems, listLibraryUses, dropArrivedWads, usesBannerStatus, initMapWarnings, visibleMapProblems } from './map_warnings.js';
 
 const OLD = 0xbb690c32;
 const NEW = 0xe4d5f058;
@@ -225,6 +226,29 @@ describe('the banner follows the queue when it is replaced (#2007)', () => {
     keepMapWarningsFor(['E:/moved/1.dem']);
     expect(listMapProblems()[0].demoPaths).toEqual(['E:/moved/1.dem']);
     expect(listMapProblems()[0].demos).toEqual(['1.dem']);
+  });
+
+  it('a row dismissed before its demo moves stays dismissed', async () => {
+    checkDemoMaps.mockResolvedValue([missing('D:/a/1.dem', 'dod_harrington')]);
+    await refreshMapWarnings(['x'], 'C:/g/hl.exe');
+    // A row is dismissed only through the banner's click handler.
+    listen.mockResolvedValue(() => {});
+    globalThis.HTMLElement = class {};
+    let click;
+    const banner = { addEventListener: (type, fn) => { if (type === 'click') click = fn; } };
+    globalThis.document = { querySelector: (selector) => (selector === '#map-warning-banner' ? banner : null) };
+    initMapWarnings(() => 'C:/g/hl.exe', { mapBuildActions: {} });
+    expect(visibleMapProblems()).toHaveLength(1);
+    await click({
+      target: Object.assign(new HTMLElement(), {
+        id: '',
+        classList: { contains: (c) => c === 'map-row-dismiss' },
+        dataset: { key: visibleMapProblems()[0].key },
+      }),
+    });
+    renameMapWarningPath('D:/a/1.dem', 'E:/moved/1.dem');
+    keepMapWarningsFor(['E:/moved/1.dem']);
+    expect(visibleMapProblems()).toEqual([]);
   });
 
   it('a demo renamed in its move is listed by its new name', async () => {
