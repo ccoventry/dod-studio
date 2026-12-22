@@ -19,23 +19,23 @@ pub fn repair_started(path: &str) -> String {
     format!("[repair] started: {path}")
 }
 
-/// `ends_at_break`: the recording breaks and never resumes, so the repair
-/// ends there. That break is not one of the `holes`, so a repair with none
-/// says only that, not "0 gap(s) cut out" (#2138).
+/// `report.ends_at_last_hole`: the recording breaks and never resumes, so
+/// the repair ends there. That break is not one of the `holes`, so a repair
+/// with none says only that, not "0 gap(s) cut out" (#2138).
 pub fn repair_done(
     path: &str,
     written: &str,
-    holes: usize,
-    seconds_lost: f32,
-    ends_at_break: bool,
+    report: &analysis::repair::RepairReport,
     took: &str,
 ) -> String {
+    let holes = report.holes.len();
     let cut = if holes == 0 {
         String::new()
     } else {
+        let seconds_lost = report.seconds_lost();
         format!(", {holes} gap(s) cut out, {seconds_lost:.0} s of recording lost")
     };
-    let ends = match (ends_at_break, holes) {
+    let ends = match (report.ends_at_last_hole, holes) {
         (false, _) => "",
         (true, 0) => ", the recording breaks and never resumes, so the repair ends there",
         (true, _) => "; the recording breaks and never resumes, so the repair ends there",
@@ -74,23 +74,50 @@ pub fn repair_cancelled(path: &str, took: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use analysis::repair::{Hole, RepairReport};
+
+    /// Two gaps that lose 42.4 s between them.
+    fn two_holes() -> Vec<Hole> {
+        let hole = |lost_secs: f32| Hole {
+            before_secs: 10.0,
+            after_secs: 10.0 + lost_secs,
+            lost_secs,
+            bytes_skipped: 0,
+        };
+        vec![hole(20.0), hole(22.4)]
+    }
 
     #[test]
     fn a_repair_logs_its_gaps_and_how_long_it_took() {
+        let report = RepairReport {
+            holes: two_holes(),
+            ends_at_last_hole: false,
+            ..Default::default()
+        };
         assert_eq!(
-            repair_done("a.dem", "a_repaired.dem", 2, 42.4, false, "3 s"),
+            repair_done("a.dem", "a_repaired.dem", &report, "3 s"),
             "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost"
         );
     }
 
     #[test]
     fn a_repair_that_ends_at_a_break_says_so_in_the_log() {
+        let no_gaps = RepairReport {
+            holes: Vec::new(),
+            ends_at_last_hole: true,
+            ..Default::default()
+        };
         assert_eq!(
-            repair_done("a.dem", "a_repaired.dem", 0, 0.0, true, "3 s"),
+            repair_done("a.dem", "a_repaired.dem", &no_gaps, "3 s"),
             "[repair] done in 3 s: a.dem -> a_repaired.dem, the recording breaks and never resumes, so the repair ends there"
         );
+        let two_gaps = RepairReport {
+            holes: two_holes(),
+            ends_at_last_hole: true,
+            ..Default::default()
+        };
         assert_eq!(
-            repair_done("a.dem", "a_repaired.dem", 2, 42.4, true, "3 s"),
+            repair_done("a.dem", "a_repaired.dem", &two_gaps, "3 s"),
             "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost; the recording breaks and never resumes, so the repair ends there"
         );
     }
