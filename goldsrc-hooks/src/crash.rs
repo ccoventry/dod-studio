@@ -361,13 +361,25 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     let Some(what) = describe(code) else {
         return EXCEPTION_CONTINUE_SEARCH;
     };
-    if REPORTS.fetch_add(1, Ordering::Relaxed) >= MAX_REPORTS {
-        return EXCEPTION_CONTINUE_SEARCH;
+    if REPORTS.fetch_add(1, Ordering::Relaxed) < MAX_REPORTS
+        && !INSIDE.swap(true, Ordering::Acquire)
+    {
+        log_crash(what, code, record, info);
+        INSIDE.store(false, Ordering::Release);
     }
-    if INSIDE.swap(true, Ordering::Acquire) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
+    // After the block, so the dump's line follows it in the log.
+    crate::crash_dump::first_chance(info);
+    EXCEPTION_CONTINUE_SEARCH
+}
 
+/// The `CRASH:` block for a fault with a fatal-looking `code`. Called with
+/// [`INSIDE`] set.
+fn log_crash(
+    what: &str,
+    code: u32,
+    record: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD,
+    info: *mut EXCEPTION_POINTERS,
+) {
     let address = unsafe { (*record).ExceptionAddress } as usize;
     let mut line = format!(
         "CRASH: {what} ({code:#010x}) at {}",
@@ -388,9 +400,6 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     }
     unsafe { crate::debug::report(&line) };
     record_context("CRASH", info);
-
-    INSIDE.store(false, Ordering::Release);
-    EXCEPTION_CONTINUE_SEARCH
 }
 
 /// The registers and the return addresses on the stack, each line under

@@ -220,6 +220,11 @@ pub fn beat() {
     HEARTBEAT.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The engine's thread, once it has drawn a frame; 0 before that.
+pub(crate) fn engine_thread_id() -> u32 {
+    MAIN_THREAD_ID.load(Ordering::Relaxed)
+}
+
 /// Starts the watchdog thread, once. Called from `commands::install`.
 pub fn start() {
     if STARTED.swap(true, Ordering::AcqRel) {

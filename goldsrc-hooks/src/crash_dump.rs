@@ -18,6 +18,18 @@
 //! the same thread goes straight to the filter that was in front before ours
 //! ever was ([`FIRST_PREVIOUS`]), never round the loop again.
 //!
+//! The pre-Anniversary engine never lets a crash on its own thread get that
+//! far: a handler of its own (`hl.exe`'s or `hw.dll`'s, on the faulting
+//! thread's frame chain) takes the fault and closes the game quietly, so the
+//! filter is never called (#2145's in-game test, 4 of 4 runs). So a fault
+//! with a fatal-looking code on the engine's thread is dumped where
+//! `crash.rs` first sees it ([`first_chance`]), while its stack is whole,
+//! whatever the build. If the game then draws another frame, it survived
+//! the fault: that dump is deleted, said so in the log, and the session's
+//! dump is free again, at most [`MAX_SURVIVED`] times, since each costs the
+//! game a pause of a few seconds. A crash before the first frame, or on
+//! another thread, still goes through the filter.
+//!
 //! The faulting thread is the worst place to write a dump: it may hold the
 //! heap's or the loader's lock, and `MiniDumpWriteDump` takes both. So a
 //! thread of its own, started at load while nothing is wrong, waits on an
@@ -67,6 +79,11 @@ const CONTINUE_SEARCH: i32 = 0;
 /// written.
 const SECOND_CRASH_POLL_MS: u32 = 50;
 
+/// How many dumps of faults the game survived are deleted and the session's
+/// dump freed again. Past this, a fault that repeats keeps no more dumps and
+/// costs no more pauses.
+const MAX_SURVIVED: u32 = 3;
+
 /// Frames between two checks that our filter is still in front.
 const KEEP_FILTER_EVERY_FRAMES: u32 = 600;
 
@@ -92,6 +109,15 @@ static PREVIOUS_FILTER: AtomicUsize = AtomicUsize::new(0);
 static FIRST_PREVIOUS: AtomicUsize = AtomicUsize::new(0);
 /// The id of the thread inside [`filter`] now, 0 for none.
 static IN_FILTER: AtomicU32 = AtomicU32::new(0);
+/// Set when [`first_chance`] dumped a fault on the engine's thread: the next
+/// frame says the game survived it.
+static FIRST_CHANCE_PENDING: AtomicBool = AtomicBool::new(false);
+/// The dumps of survived faults deleted so far this session.
+static SURVIVED: AtomicU32 = AtomicU32::new(0);
+/// The last dump written, for [`keep_filter`] to delete if the game survived
+/// its fault. Only the writer's thread and the engine's thread take it,
+/// never a faulting thread.
+static LAST_DUMP: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 /// Frames since the last [`keep_filter`] check.
 static FRAMES: AtomicU32 = AtomicU32::new(0);
 
@@ -144,6 +170,9 @@ fn put_filter_in_front() -> Option<usize> {
 /// in front, and puts it back (logging it) when something replaced it.
 /// Called every frame on the engine thread by `commands::poll`.
 pub fn keep_filter() {
+    if FIRST_CHANCE_PENDING.load(Ordering::Acquire) && !WRITING.load(Ordering::Acquire) {
+        forget_survived_dump();
+    }
     if REQUEST.load(Ordering::Acquire).is_null()
         || !FRAMES
             .fetch_add(1, Ordering::Relaxed)
@@ -159,6 +188,62 @@ pub fn keep_filter() {
             ))
         };
     }
+}
+
+/// Dumps a fault with a fatal-looking code where `crash.rs` first sees it,
+/// when it is on the engine's thread (see the module doc). Called by
+/// `crash.rs`'s vectored handler after its `CRASH:` block; allocates
+/// nothing and takes no lock on the faulting thread.
+pub fn first_chance(info: *mut EXCEPTION_POINTERS) {
+    // Safety: returns the calling thread's id; cannot fail.
+    let me = unsafe { GetCurrentThreadId() };
+    if !dumps_first_chance(
+        me,
+        crate::hang::engine_thread_id(),
+        SURVIVED.load(Ordering::Acquire),
+    ) || WRITTEN.load(Ordering::Acquire)
+    {
+        return;
+    }
+    if write_for(info) {
+        // Set after the wait: the engine's thread draws no frame before then.
+        FIRST_CHANCE_PENDING.store(true, Ordering::Release);
+    }
+}
+
+/// Whether a fault on thread `me` is dumped where it is first seen: on the
+/// engine's thread (`engine`, 0 before its first frame), while fewer than
+/// [`MAX_SURVIVED`] survived dumps have been deleted.
+fn dumps_first_chance(me: u32, engine: u32, survived: u32) -> bool {
+    engine != 0 && me == engine && survived < MAX_SURVIVED
+}
+
+/// The game drew a frame after [`first_chance`]'s dump, so it survived that
+/// fault: deletes the dump, logs it, and frees the session's dump.
+fn forget_survived_dump() {
+    if !FIRST_CHANCE_PENDING.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let dump = LAST_DUMP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    let line = match &dump {
+        Some(path) => match std::fs::remove_file(path) {
+            Ok(()) => format!(
+                "CRASH:   the game went on after this fault, so its dump {} was deleted",
+                path.display()
+            ),
+            Err(e) => format!(
+                "CRASH:   the game went on after this fault; its dump {} could not be deleted: {e}",
+                path.display()
+            ),
+        },
+        None => "CRASH:   the game went on after this fault".to_string(),
+    };
+    unsafe { crate::debug::report(&line) };
+    SURVIVED.fetch_add(1, Ordering::AcqRel);
+    WRITTEN.store(false, Ordering::Release);
 }
 
 /// Whether a crash's dump is being written now: the faulting thread is
@@ -240,11 +325,17 @@ fn writer(request: usize, done: usize) {
         let line = match &dumper {
             None => "CRASH:   no dump: dbghelp.dll's MiniDumpWriteDump did not load".to_string(),
             Some(dumper) => match dumper.write(&CRASH_DUMPS, Some(&info)) {
-                Ok((path, bytes)) => format!(
-                    "CRASH:   dump {} ({:.1} MB)",
-                    path.display(),
-                    bytes as f64 / (1024.0 * 1024.0)
-                ),
+                Ok((path, bytes)) => {
+                    let line = format!(
+                        "CRASH:   dump {} ({:.1} MB)",
+                        path.display(),
+                        bytes as f64 / (1024.0 * 1024.0)
+                    );
+                    *LAST_DUMP
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
+                    line
+                }
                 Err(why) => format!("CRASH:   no dump: {why}"),
             },
         };
@@ -287,13 +378,15 @@ fn with_fault(line: String, fault: Option<&str>) -> String {
 
 /// Has the writer dump this process at the fault in `pointers`, once per
 /// session, and waits for it, at most [`DUMP_WAIT_MS`] and only while the
-/// writer's thread is alive. Called on the faulting thread by [`filter`].
-fn write_for(pointers: *mut EXCEPTION_POINTERS) {
+/// writer's thread is alive. Called on the faulting thread by [`filter`]
+/// and [`first_chance`]. Returns whether this call's dump was written in that
+/// time.
+fn write_for(pointers: *mut EXCEPTION_POINTERS) -> bool {
     let request = REQUEST.load(Ordering::Acquire);
     let done = DONE.load(Ordering::Acquire);
     let writer = WRITER.load(Ordering::Acquire);
     if request.is_null() || done.is_null() || WRITTEN.swap(true, Ordering::AcqRel) {
-        return;
+        return false;
     }
     POINTERS.store(pointers, Ordering::Release);
     // Safety: returns the calling thread's id; cannot fail.
@@ -315,6 +408,7 @@ fn write_for(pointers: *mut EXCEPTION_POINTERS) {
             ))
         };
     }
+    waited == WAIT_OBJECT_0
 }
 
 #[cfg(test)]
@@ -339,6 +433,15 @@ mod tests {
         assert_eq!(handed, CONTINUE_SEARCH);
         assert_eq!(PASSED_BACK.load(Ordering::Relaxed), 1);
         assert_eq!(IN_FILTER.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn only_the_engine_threads_faults_are_dumped_first_chance_up_to_the_cap() {
+        assert!(dumps_first_chance(7, 7, 0));
+        assert!(dumps_first_chance(7, 7, MAX_SURVIVED - 1));
+        assert!(!dumps_first_chance(7, 7, MAX_SURVIVED));
+        assert!(!dumps_first_chance(8, 7, 0), "another thread");
+        assert!(!dumps_first_chance(0, 0, 0), "before the first frame");
     }
 
     #[test]

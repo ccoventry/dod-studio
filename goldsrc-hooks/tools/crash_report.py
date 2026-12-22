@@ -169,6 +169,9 @@ HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
 # The first crash of a session gets a minidump too (crash_dump.rs); the line
 # ends with the fault the dump is of, which may not be the block's above it.
 CRASH_DUMP = re.compile(r"CRASH:\s+dump (?P<path>.+?) \([\d.]+ MB\)(?:; fault .*)?$")
+# A fault on the engine's thread is dumped where it is first seen; if the
+# game then went on, the dump is deleted and this line says so.
+WENT_ON = "the game went on after this fault"
 HANG_END = re.compile(r"HANG-END: frames resumed after (?P<secs>[\d.]+) s")
 # A stall where the engine kept loading textures (#1557): one line, no stack.
 # Listed only when the session ended inside it: a SLOW-LOAD-END says it came
@@ -270,6 +273,8 @@ def log_crashes(lines, date, context):
                 d = CRASH_DUMP.search(lines[j])
                 if d:
                     dump = d.group("path")
+                if WENT_ON in lines[j]:
+                    dump = None
                 j += 1
             detail = c.group("detail")
             if dump:
