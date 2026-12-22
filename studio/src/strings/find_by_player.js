@@ -34,6 +34,13 @@ export const FIND_BY_PLAYER_STRINGS = {
     HEADER_AS: 'Their name',
     HEADER_FILE: 'File',
     HEADER_IN_PROJECT: 'In project',
+    /** The Same match column (#2119): rows of one match, both halves and every recorder, sit together and share a number. */
+    HEADER_MATCH: 'Same match',
+    matchLabel: (n) => `Match ${n}`,
+    MATCH_TITLE: 'Recordings of one match: the same map, server and players. Its HLTV and POV demos, both halves, are listed together, first half first. A quick match from each demo\'s start, before any scan: the queue\'s Group by: Match, after a scan, is the full one.',
+    /** The legend above the table, shown when a search lists one. */
+    MATCH_LEGEND: 'Rows with the same Match number are recordings of one match (the same map, server and players). The coloured bar on the left of those rows only tells two matches next to each other apart: light blue and grey take turns. The colour means nothing else. A rematch gets its own number unless it was played straight after on the same server.',
+    MATCH_BAND_TITLE: 'Rows with this bar are one match. Light blue and grey only alternate to tell neighbouring matches apart.',
     /** The Type cell: the searched player's own POV demo, someone else's POV demo they are in, an HLTV demo. */
     TYPE_POV: 'POV',
     TYPE_OTHER_POV: 'Other POV',
@@ -75,13 +82,14 @@ export const FIND_BY_PLAYER_STRINGS = {
     /** A row's tooltip on its other lengths, one `{ length, path }` a line. */
     otherLengthsTitle: (items) => `Same recording at other lengths:\n${items.map((o) => `${o.length}  ${o.path}`).join('\n')}`,
     /** The line under the table once a search ends. */
-    summaryLine: ({ matches, notInProject, found, copies, otherLengths = 0, fromCache, readNow, startsRead = 0, startsUnread = 0, inCloud, unreadable, notFound = [], seconds, cancelled }) => {
+    summaryLine: ({ matches, notInProject, found, copies, otherLengths = 0, sameMatches = 0, fromCache, readNow, startsRead = 0, startsUnread = 0, inCloud, unreadable, notFound = [], seconds, cancelled }) => {
       const parts = [
         `${cancelled ? 'Cancelled' : 'Done'} in ${seconds}: ${demos(matches)} found, ${notInProject} not in this project`,
         `${demos(found)} searched`,
       ];
       if (copies > 0) parts.push(`${copies} cop${copies === 1 ? 'y' : 'ies'} of the same demo skipped`);
       if (otherLengths > 0) parts.push(`${otherLengths} other length${otherLengths === 1 ? '' : 's'} of a listed recording shown in its row`);
+      if (sameMatches > 0) parts.push(`${sameMatches} match${sameMatches === 1 ? '' : 'es'} with more than one recording listed together`);
       parts.push(`${fromCache} known, ${readNow} read now`);
       if (startsRead > 0) parts.push(`${startsRead} start${startsRead === 1 ? '' : 's'} read for the new grouping`);
       if (startsUnread > 0) parts.push(`${startsUnread} start${startsUnread === 1 ? '' : 's'} could not be read, tried again next search`);

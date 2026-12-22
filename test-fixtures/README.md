@@ -75,6 +75,16 @@ crosshairs), the one format both sides share:
 table, and `goldsrc-hooks`' `player_table` parser tests read it back.
 Change the format in all three places together.
 
+## `streak_visuals.json`
+
+A highlight's kills and range, and the fields its label is built from
+(`start_tick`, `end_tick`, `kill_count`, `duration_string`,
+`timeline_string`). `native`'s `CaptureStreak::update_visuals` (after a
+scan) and Studio's `updateStreakVisuals` (after an edit, and on opening a
+project) must both give exactly these (#2173): change the wording in both
+places and here together. Times are whole binary fractions (`.25`, `.5`),
+since Rust works in `f32` and JavaScript in doubles.
+
 ## `dod_anzio_sound_entities.txt`
 
 The sound wiring from `dod_anzio.bsp`'s entity lump, verbatim: its control
