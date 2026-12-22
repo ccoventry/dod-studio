@@ -96,6 +96,14 @@ CLAUDE.md has the rules: comments say why, in the present tense; cite the issue,
 - **A pure move is exempt from the size guide.** Moving code to a new file or module with no edit to the code itself may be as large as the file it splits, if the PR says it is only a move, the diff shows it (git's move detection, or the same lines under a new path) and the tests pass unchanged. Any change beyond the move goes in another PR, so a reviewer reads either a move or a change, never both (#1180). Not a rewrite of what you didn't need to change. Something noticed but out of scope goes where docs/pr_rules.md, "Where an unrelated finding goes" says.
 - **Follow the surrounding code's style** where these rules are silent. `rustfmt` and Clippy (pinned toolchain, CLAUDE.md) settle Rust formatting.
 
+## 11. Third-party tools
+
+Code that drives FFmpeg, HLAE, OBS, Blender or VEGAS runs on whatever version the user has installed. Three rules, all of them (#1487, #1492):
+
+- **Write it so it works on any version, with no version gate.** Version strings are unreliable anyway: many Windows FFmpeg builds report a git hash, not `7.0.2`.
+- **Log the installed version to the activity log when the tool is used,** so a user's log shows it (#1492).
+- **When a feature relies on behaviour that varies between versions, say so in the PR and test on an older build when one is at hand.** A review reports a version assumption like any other finding (`tools/agent-kit/REVIEW_BRIEF.template.md`). #1487's join-frame check read FFmpeg's `-progress` `frame=` line, which 6.1.x and 7.0.x don't print for `-c copy`, so every segmented render failed on those versions; the review found it by reading FFmpeg's source across tags.
+
 ## Checked by tools
 
 Today, all in CI (#1179):
