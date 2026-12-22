@@ -695,10 +695,8 @@ pub fn fatal_cvar_hazards(scan: &CfgScan) -> Vec<FatalCvarSetting> {
 }
 
 /// Commands from `list` that appear in `commands`, as (matched cvar, whole
-/// trimmed line) pairs, in the order they were found. Each line is split
-/// into the commands the game runs ([`commands_in`]) before its first word is
-/// matched, so `r_decals 64; <listed> 1` and `// note; <listed> 1` are found
-/// too (#2233); a line with two listed commands gives a pair for each.
+/// trimmed line) pairs, in order; each `;`-separated command the game runs
+/// ([`commands_in`]) is matched, one pair per listed command (#2233).
 fn commands_matching(list: &[&str], commands: &[String]) -> Vec<(String, String)> {
     commands
         .iter()
