@@ -829,15 +829,26 @@ mod tests {
         );
     }
 
-    /// A real demo, analysed the way the game does it: run with
-    /// `DODSTUDIO_STREAKS_DEMO=<path> cargo test -p goldsrc-hooks --target
-    /// i686-pc-windows-msvc -- --ignored --nocapture` to see it fits a 32-bit
-    /// process.
+    /// A real demo, analysed the way the game does it, its first highlights
+    /// printed: run with `DODSTUDIO_STREAKS_DEMO=<path> cargo test -p
+    /// goldsrc-hooks --target i686-pc-windows-msvc -- --ignored --nocapture`
+    /// to see a long one fits a 32-bit process. Without the variable it reads
+    /// the CI fixture, so a run of every ignored test passes (#2159); the
+    /// fixture's highlights are checked by
+    /// `the_tab_lists_the_highlights_analysis_keeps`.
     #[test]
-    #[ignore]
+    #[ignore = "prints a demo's highlights for a person to read: DODSTUDIO_STREAKS_DEMO, else the CI fixture"]
     fn a_real_demo_is_analysed() {
-        let path = std::env::var_os("DODSTUDIO_STREAKS_DEMO").expect("DODSTUDIO_STREAKS_DEMO");
-        let bytes = std::fs::read(&path).unwrap();
+        let path = std::env::var_os("DODSTUDIO_STREAKS_DEMO")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../test-fixtures/ci_fixture.dem"
+                )
+                .into()
+            });
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let analysis = analysis::Analysis::try_from_bytes(&bytes).unwrap();
         let streaks = streaks_of(&analysis);
         println!(
