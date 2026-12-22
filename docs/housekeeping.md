@@ -5,7 +5,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 ## When
 
 - **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part), plus whether `main` was merged back into `dev` after the last release (section 9, release drift).
-- **Full pass, weekly:** every section below. Nobody has to remember to ask: the main session (the one the owner is talking to; not subagents, reviews or unattended passes) reads the log at the end of section 12 when it starts, and when the last `full` row there is more than 7 days old, its first reply says so in one line and offers the pass (CLAUDE.md, housekeeping bullet). Only full passes are logged. A decline is not logged in the repo, since every row costs a docs PR: it is kept on the owner's machine for that day only, so the next day asks again.
+- **Full pass, weekly:** every section below. Nobody has to remember to ask: the main session (the one the owner is talking to; not subagents, reviews or unattended passes) reads the log at the end of section 12 when it starts, and when the last `full` row there is more than 7 days old, its first reply says so in one line and offers the pass (CLAUDE.md, housekeeping bullet). Only full passes are logged. A decline is not logged in the repo, since every row costs a docs PR: it lasts that day only, so the next day asks again.
 
 ## Rules for a pass
 
@@ -154,6 +154,7 @@ Coding agents keep their own notes between sessions (Claude Code's memory). They
   - one person's or one machine's rules go in their `CLAUDE.local.md`;
   - everything else stays in the notes.
   - A note that holds a repo-wide rule or an engine fact moves into CLAUDE.md or the matching `docs/` file, leaving no copy behind.
+  - A rule in CLAUDE.md, `docs/` or `tools/agent-kit/` that is about one person (their hours, accounts, machine, how they like to be told, their merge permissions) moves to their `CLAUDE.local.md` too.
 - **No duplicates:** for each note, grep CLAUDE.md, `CLAUDE.local.md` and `docs/` for its key term (a command, cvar, file name or issue number). If the rule is already there, delete the note, or cut it to a one-line pointer.
 - **What stays, and for how long:**
   - **Session status** (what is running, what waits on whom): finished sections are removed. Anything older than a week that is still open is kept as one line, and its detail moves to an archive file.
@@ -176,7 +177,7 @@ The process has to learn from its own misses without the owner having to ask for
 - **What this pass found late:** for each finding of this pass, ask which earlier step (a review, a test, a CI check, a section of this checklist) should have caught it, and propose that change. Things a later session turned up that the last pass missed count too.
 - **Did debugging need a log line that wasn't there?** Read the agents' notes and the fix PRs and bug issues since the last pass for a debugging session that lacked an activity-log line, or had one without its duration, path, count or error, and ask the owner once. Each yes becomes a fix in that area (#2142). This is the "could be stronger" case that reading code cannot judge and real debugging shows; `source-checks/tests/command_logging.rs` only catches a file of Tauri commands with no `log_markdown(` call at all (per file, so one logging command covers its file's others).
 - **Issue flow:** four numbers since the last pass: issues opened, issues closed, issues open at its end (`gh api` counts), and how many of those opened were named by a `Filed #n` row in a merged PR's findings comment (a script beside the pass's report, like section 7's). The report gives each command; the four numbers go in the log row. More opened than closed in two passes running is a finding: name what filed them, and propose the rule change for section 6.
-- **Read the rules end to end** once a month (every fourth pass): CLAUDE.md, this file, `step_back_reviews.md` and `coding_standards.md`, for contradictions, rules nobody follows, and rules a test could enforce (section 6).
+- **Read the rules end to end** once a month (every fourth pass): CLAUDE.md, this file, `step_back_reviews.md` and `coding_standards.md`, for contradictions, rules nobody follows, and rules a test could enforce (section 6); and, on the owner's machine, their `CLAUDE.local.md` and the agents' notes, for rules that contradict the repo.
 - **Log the pass** below, in the same docs PR as its section 7 numbers: the date, `full`, and what changed in the process. Only full passes get a row (a decline is not logged, section "When"). This log, not section 7's table, is the one the session-start check reads.
 
 | Date | Pass | What changed in the process |
