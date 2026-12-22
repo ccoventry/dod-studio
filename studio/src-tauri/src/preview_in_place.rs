@@ -20,7 +20,9 @@ use crate::messages::preview_start::{
 };
 
 use native::patch::PatcherConfig;
+use native::patch::protocol47::CONVERTED_SUFFIX;
 use native::patch::settled_demo::CheckedDemos;
+use native::patch::trimmed_copies::COPY_SUFFIX as TRIMMED_SUFFIX;
 use native::preview_in_place::{
     MAX_DEMO_ARG, OPEN_HIGHLIGHTS, hook_plays_other_drives, is_full_path_arg, preview_lines,
     viewdemo_arg_any_drive,
@@ -43,11 +45,12 @@ const TAB_AFTER: Duration = Duration::from_secs(3);
 
 /// Which file a refusal names: the demo the player picked, or Studio's own
 /// copy of it (trimmed, #207, or converted, #1549), which the player can't
-/// move.
+/// move, with the characters Studio adds to the demo's name for that copy
+/// ([`added_to_name`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shown<'a> {
     Demo,
-    CopyOf(&'a Path),
+    CopyOf(&'a Path, usize),
 }
 
 impl Shown<'_> {
@@ -55,7 +58,7 @@ impl Shown<'_> {
     fn name(self, demo: &Path) -> String {
         let named = match self {
             Shown::Demo => demo,
-            Shown::CopyOf(original) => original,
+            Shown::CopyOf(original, _) => original,
         };
         named
             .file_name()
@@ -72,7 +75,7 @@ impl Shown<'_> {
     fn too_old(self, demo: &Path) -> String {
         match self {
             Shown::Demo => preview_hook_dll_too_old(self.name(demo)),
-            Shown::CopyOf(_) => preview_copy_hook_dll_too_old(self.name(demo), Self::folder(demo)),
+            Shown::CopyOf(..) => preview_copy_hook_dll_too_old(self.name(demo), Self::folder(demo)),
         }
     }
 
@@ -80,13 +83,12 @@ impl Shown<'_> {
     /// Studio's copy, [`copy_fault`] says whether the demo's name (a trimmed
     /// copy keeps it, #207), the hook DLL or the copy's folder is at fault.
     fn unplayable(self, demo: &Path, dod_dir: &Path, dll: &Path) -> String {
-        let Shown::CopyOf(original) = self else {
+        let Shown::CopyOf(_, added) = self else {
             return preview_path_unplayable(self.name(demo));
         };
         let folder_arg = demo
             .parent()
             .and_then(|folder| viewdemo_arg_any_drive(dod_dir, folder, true));
-        let added = added_to_name(demo, original);
         match copy_fault(folder_arg.as_deref(), added, || {
             hook_plays_other_drives(dll)
         }) {
@@ -112,9 +114,9 @@ enum CopyFault {
 /// [`CopyFault`] from the copy's folder as a `viewdemo` argument (`None`
 /// when the console can't take it), the characters Studio adds to the
 /// demo's name for the copy, and whether the hook DLL plays another drive's
-/// demo (read only for a folder on another drive). The name is at fault only
-/// when a one-character demo name would fit: the folder, a `/`, the name and
-/// what Studio adds, within [`MAX_DEMO_ARG`].
+/// demo (read only for a folder on another drive with room for a name). The
+/// folder is at fault when not even a one-character demo name would fit:
+/// the folder, a `/`, the name and what Studio adds, within [`MAX_DEMO_ARG`].
 fn copy_fault(
     folder_arg: Option<&str>,
     added: usize,
@@ -123,29 +125,31 @@ fn copy_fault(
     let Some(arg) = folder_arg else {
         return CopyFault::Folder;
     };
+    if arg.len() + "/x".len() + added > MAX_DEMO_ARG {
+        return CopyFault::Folder;
+    }
     if is_full_path_arg(arg) && !plays_other_drives() {
         return CopyFault::OldDll;
     }
-    if arg.len() + "/x".len() + added <= MAX_DEMO_ARG {
-        CopyFault::Name
-    } else {
-        CopyFault::Folder
-    }
+    CopyFault::Name
 }
 
-/// The characters Studio adds to the demo `original`'s name for its copy
-/// `copy` (`_trimmed`, the converted copy's suffix), counted as the stems'
-/// difference.
-fn added_to_name(copy: &Path, original: &Path) -> usize {
-    let stem_len = |path: &Path| path.file_stem().map_or(0, |s| s.to_string_lossy().len());
-    stem_len(copy).saturating_sub(stem_len(original))
+/// The characters Studio adds to a demo's name for its copy: `_trimmed` for
+/// a trimmed copy (#207) and the converted suffix for a converted one
+/// (#1549), both for a trimmed copy that is then converted. A converted
+/// copy's name is the demo's made safe (`playdemo_safe_stem`), which never
+/// lengthens it.
+fn added_to_name(trimmed: bool, converted: bool) -> usize {
+    let trimmed = if trimmed { TRIMMED_SUFFIX.len() } else { 0 };
+    let converted = if converted { CONVERTED_SUFFIX.len() } else { 0 };
+    trimmed + converted
 }
 
 /// Which file a refusal of the preview of `original` names: Studio's own copy
 /// when the game plays its trimmed copy (#207) or a converted copy (#1549).
 fn shown_for(original: &Path, trimmed: bool, converted: bool) -> Shown<'_> {
     if trimmed || converted {
-        Shown::CopyOf(original)
+        Shown::CopyOf(original, added_to_name(trimmed, converted))
     } else {
         Shown::Demo
     }
@@ -500,9 +504,18 @@ mod plan_tests {
     fn a_refusal_names_studios_copy_only_for_a_copy() {
         let original = std::path::Path::new("D:/demos/match.dem");
         assert_eq!(shown_for(original, false, false), Shown::Demo);
-        assert_eq!(shown_for(original, true, false), Shown::CopyOf(original));
-        assert_eq!(shown_for(original, false, true), Shown::CopyOf(original));
-        assert_eq!(shown_for(original, true, true), Shown::CopyOf(original));
+        assert_eq!(
+            shown_for(original, true, false),
+            Shown::CopyOf(original, TRIMMED)
+        );
+        assert_eq!(
+            shown_for(original, false, true),
+            Shown::CopyOf(original, CONVERTED)
+        );
+        assert_eq!(
+            shown_for(original, true, true),
+            Shown::CopyOf(original, TRIMMED + CONVERTED)
+        );
     }
 
     /// A trimmed copy keeps the demo's own name (#207): a name the console
@@ -515,7 +528,7 @@ mod plan_tests {
             &root.join("hooks.dll"),
             &dod,
             &copy,
-            Shown::CopyOf(original),
+            Shown::CopyOf(original, TRIMMED),
         )
         .unwrap_err();
         assert_eq!(line, preview_copy_name_unplayable("Grüße.dem"));
@@ -533,35 +546,55 @@ mod plan_tests {
             &root.join("hooks.dll"),
             &dod,
             &copy,
-            Shown::CopyOf(original),
+            Shown::CopyOf(original, TRIMMED),
         )
         .unwrap_err();
         assert_eq!(line, preview_copy_name_unplayable(format!("{stem}.dem")));
     }
 
+    /// What Studio adds to a demo's name for a trimmed copy, and for a
+    /// converted one.
+    const TRIMMED: usize = TRIMMED_SUFFIX.len();
+    const CONVERTED: usize = CONVERTED_SUFFIX.len();
+
+    /// A copy folder as a relative `viewdemo` argument of `len` characters.
+    fn folder_of(len: usize) -> String {
+        format!("../{}", "f".repeat(len - "../".len()))
+    }
+
     #[test]
     fn a_copy_folder_the_game_reaches_with_room_blames_the_name() {
         assert_eq!(
-            copy_fault(Some("../copies/v1"), 8, || false),
+            copy_fault(Some("../copies/v1"), TRIMMED, || false),
             CopyFault::Name
         );
     }
 
+    /// The folder, a `/`, a one-character name and `_trimmed` just fit.
+    #[test]
+    fn a_copy_folder_with_room_for_a_one_character_name_blames_the_name() {
+        let folder = folder_of(MAX_DEMO_ARG - "/x".len() - TRIMMED);
+        assert_eq!(copy_fault(Some(&folder), TRIMMED, || true), CopyFault::Name);
+    }
+
     #[test]
     fn a_copy_folder_with_no_room_for_a_name_is_the_folders_fault() {
-        let folder = format!("../{}", "f".repeat(230));
-        assert_eq!(copy_fault(Some(&folder), 8, || true), CopyFault::Folder);
+        let folder = folder_of(MAX_DEMO_ARG - "/x".len() - TRIMMED + 1);
+        assert_eq!(
+            copy_fault(Some(&folder), TRIMMED, || true),
+            CopyFault::Folder
+        );
     }
 
     #[test]
     fn a_copy_folder_the_console_cant_take_is_the_folders_fault() {
-        assert_eq!(copy_fault(None, 8, || true), CopyFault::Folder);
+        assert_eq!(copy_fault(None, TRIMMED, || true), CopyFault::Folder);
     }
 
     #[test]
     fn a_copy_folder_on_another_drive_with_an_older_dll_is_too_old() {
         assert_eq!(
-            copy_fault(Some("D:/copies/v1"), 8, || false),
+            copy_fault(Some("D:/copies/v1"), TRIMMED, || false),
             CopyFault::OldDll
         );
     }
@@ -569,16 +602,34 @@ mod plan_tests {
     #[test]
     fn a_copy_folder_on_another_drive_with_a_current_dll_blames_the_name() {
         assert_eq!(
-            copy_fault(Some("D:/copies/v1"), 8, || true),
+            copy_fault(Some("D:/copies/v1"), TRIMMED, || true),
             CopyFault::Name
         );
     }
 
+    /// No room for a name is the folder's fault, whatever the hook DLL, so
+    /// the player isn't sent to update a DLL that wouldn't help.
     #[test]
-    fn what_studio_adds_to_a_name_is_the_stems_difference() {
-        let copy = std::path::Path::new("C:/copies/match_trimmed.dem");
-        let original = std::path::Path::new("D:/demos/match.dem");
-        assert_eq!(added_to_name(copy, original), "_trimmed".len());
+    fn a_full_copy_folder_on_another_drive_is_the_folders_fault() {
+        let folder = format!("D:/{}", "f".repeat(MAX_DEMO_ARG - "D:/".len()));
+        assert_eq!(
+            copy_fault(Some(&folder), TRIMMED, || false),
+            CopyFault::Folder
+        );
+    }
+
+    #[test]
+    fn studio_adds_its_suffixes_to_a_copys_name() {
+        assert_eq!(added_to_name(true, true), TRIMMED + CONVERTED);
+    }
+
+    /// A converted copy's name is the demo's, made safe, plus `_p48`, so a
+    /// folder with room for `x_p48` but not `x_trimmed` still blames the name.
+    #[test]
+    fn a_converted_copy_counts_only_its_own_suffix() {
+        let folder = folder_of(MAX_DEMO_ARG - "/x".len() - CONVERTED);
+        let added = added_to_name(false, true);
+        assert_eq!(copy_fault(Some(&folder), added, || true), CopyFault::Name);
     }
 
     /// A copy folder a few characters short of the limit: renaming the demo
@@ -592,7 +643,7 @@ mod plan_tests {
             &root.join("hooks.dll"),
             &dod,
             &copy,
-            Shown::CopyOf(original),
+            Shown::CopyOf(original, TRIMMED),
         )
         .unwrap_err();
         assert_eq!(
@@ -611,7 +662,7 @@ mod plan_tests {
             &root.join("hooks.dll"),
             &dod,
             &copy,
-            Shown::CopyOf(original),
+            Shown::CopyOf(original, TRIMMED),
         )
         .unwrap_err();
         assert_eq!(
