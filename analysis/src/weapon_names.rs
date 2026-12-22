@@ -48,11 +48,11 @@ const WEAPON_KEYS: &[(Weapon, &str)] = &[
 ];
 
 /// The word a highlight's timeline shows for a kill with no weapon name,
-/// here so both the Highlights page (`native::messages::highlights::
-/// WEAPON_UNKNOWN`, which points at this) and the in-game Highlights tab
-/// (`goldsrc-hooks`' `Streak::new`, which can't reach `native`) use it
-/// (#2203). The same word as Studio's `STRINGS.ANALYZER.WEAPON_UNKNOWN`: all
-/// three are tested on `test-fixtures/streak_visuals.json`.
+/// here so both the Highlights page (`CaptureStreak::update_visuals`) and
+/// the in-game Highlights tab (`goldsrc-hooks`' `Streak::new`, which can't
+/// reach `native`) reach it through [`weapon_label`] (#2203). The same word
+/// as Studio's `STRINGS.ANALYZER.WEAPON_UNKNOWN`: all three are tested on
+/// `test-fixtures/streak_visuals.json`.
 pub const WEAPON_UNKNOWN: &str = "Unknown";
 
 /// A kill's weapon name as a highlight's timeline writes it: a `Weapon::`
