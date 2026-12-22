@@ -428,7 +428,8 @@ pub fn parse_header(i: &[u8]) -> Result<Header> {
     let (i, magic) = take(8usize)(i)?;
 
     if magic != "HLDEMO\x00\x00".as_bytes() {
-        return nom_fail(format!("magic is not HLDEMO: `{:?}`", magic));
+        // As text, `\xNN` for a byte that is not printable (#2234).
+        return nom_fail(format!("magic is not HLDEMO: `{}`", magic.escape_ascii()));
     }
 
     // Refused here, by number, before a frame is read with rules that may
