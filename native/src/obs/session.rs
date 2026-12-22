@@ -549,7 +549,7 @@ impl ObsSession {
     /// Whether a block's recording is running. False after a block whose
     /// start failed, which records nothing (#2071). Not
     /// `ObsClient::is_recording`, which asks OBS.
-    pub fn has_active_block(&self) -> bool {
+    fn has_active_block(&self) -> bool {
         self.active.is_some()
     }
 
