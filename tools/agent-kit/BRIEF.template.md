@@ -9,7 +9,7 @@ and point each agent's prompt at it. Placeholders:
 
 THIS PASS: each agent pushes its OWN branch and opens its OWN PR against dev (or a stacked base, if its
 prompt says so), unmerged. No merges, no `gh pr update-branch`, no edits to other PRs, no issue edits
-(unless your prompt says otherwise); a results comment on your own PR or your own item's issue is fine.
+(unless your prompt says otherwise; opening an issue that meets the bar below is not an edit); a results comment on your own PR or your own item's issue is fine.
 Never touch: {{OFF_LIMITS}}.
 Several agents run at once: the game is shared through `tools/agent-kit/game_lock.py` (one game at a time;
 expect to wait), and e2e port 5183 is shared too: give Playwright your own port from your prompt.
@@ -24,6 +24,13 @@ Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they ap
 can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
 Anything that truly needs the user goes in your results file; a question for the owner is written there as one line, the options, a recommendation and its source (the main session puts it on the standing list #1936, CLAUDE.md), and a review finding about your own PR that needs the owner's call has the row `Waiting: #1936 "<question's first words>"` (the PR waits for the answer); `Filed #1936` is only for an unrelated question. Decisions already made for your item are in
 your prompt: don't re-open them.
+A problem you notice that your item did not cause (in a test run too) follows docs/pr_rules.md, "Where an
+unrelated finding goes": search the issues, and when an open issue covers it, put that number on its
+line in your results file (the main session comments there; a find already on the noticed list #2273 is marked `already listed`,
+with no comment and no new line). Open an issue of its own only when it meets
+the bar in that bullet's step 3. Write
+anything smaller, and any other agent-kit problem, in your results file under "Noticed in passing", one line
+each, for the main session to add to the noticed list #2273.
 Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
 of theirs means wait, and never stop a process you didn't start.
 Before reporting a game crash, check memory known-game-crashes.md (e.g. any dod_lennon2 HLTV demo crashes

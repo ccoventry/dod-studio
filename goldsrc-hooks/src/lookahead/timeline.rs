@@ -1012,7 +1012,7 @@ mod tests {
     /// The survey demo, when it's there: `DOD_LOOKAHEAD_DEMO` or the PRE
     /// install's `wsod25_grp2_h1_hltv.dem`.
     #[test]
-    #[ignore]
+    #[ignore = "needs the survey HLTV demo: DOD_LOOKAHEAD_DEMO or the PRE install's wsod25_grp2_h1_hltv.dem"]
     fn the_survey_hltv_demo_gives_its_crouches() {
         let path = std::env::var("DOD_LOOKAHEAD_DEMO").unwrap_or_else(|_| {
             r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod\wsod25_grp2_h1_hltv.dem".to_string()

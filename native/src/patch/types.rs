@@ -210,11 +210,8 @@ impl CaptureStreak {
         let mut parts: Vec<String> = Vec::with_capacity(slice.len());
         for (i, (_, abs_time, weapon)) in slice.iter().enumerate() {
             // A kill with no weapon name reads "Unknown", never a blank
-            // between two commas (#2173).
-            let weapon_clean = match weapon.strip_prefix("Weapon::").unwrap_or(weapon).trim() {
-                "" => crate::messages::highlights::WEAPON_UNKNOWN.to_string(),
-                name => name.to_string(),
-            };
+            // between two commas (#2173), cleaned as the in-game tab does (#2203).
+            let weapon_clean = analysis::weapon_label(weapon).to_string();
             if i == 0 {
                 parts.push(weapon_clean);
             } else {
