@@ -498,24 +498,23 @@ mod tests {
     }
 
     #[test]
-    fn a_survived_faults_dump_is_deleted_and_the_sessions_dump_freed() {
-        let dir = std::env::temp_dir().join(format!("ds_survived_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dump = dir.join("crash_20261222_010203_1.dmp");
-        std::fs::write(&dump, "MDMP").unwrap();
+    fn a_survived_faults_dump_is_let_go_and_the_sessions_dump_freed() {
+        // A path that isn't there: the delete fails and is logged, which
+        // frees the session's dump all the same. The delete itself is
+        // `remove_file`; the in-game test step checks it on disk.
+        let dump = std::path::PathBuf::from("Z:\\no such folder\\crash_20261222_010203_1.dmp");
         // Nothing pending: nothing happens.
-        forget_survived_dump();
-        assert!(dump.exists());
         *LAST_DUMP.lock().unwrap() = Some(dump.clone());
+        forget_survived_dump();
+        assert_eq!(LAST_DUMP.lock().unwrap().as_ref(), Some(&dump));
         WRITTEN.store(true, Ordering::Release);
         FIRST_CHANCE_PENDING.store(true, Ordering::Release);
         let before = SURVIVED.load(Ordering::Acquire);
         forget_survived_dump();
-        assert!(!dump.exists());
+        assert!(LAST_DUMP.lock().unwrap().is_none());
         assert!(!WRITTEN.load(Ordering::Acquire));
         assert!(!FIRST_CHANCE_PENDING.load(Ordering::Acquire));
         assert_eq!(SURVIVED.load(Ordering::Acquire), before + 1);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
