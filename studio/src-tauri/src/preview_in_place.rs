@@ -22,7 +22,8 @@ use crate::messages::preview_start::{
 use native::patch::PatcherConfig;
 use native::patch::settled_demo::CheckedDemos;
 use native::preview_in_place::{
-    OPEN_HIGHLIGHTS, hook_plays_other_drives, preview_lines, viewdemo_arg_any_drive,
+    MAX_DEMO_ARG, OPEN_HIGHLIGHTS, hook_plays_other_drives, is_full_path_arg, preview_lines,
+    viewdemo_arg_any_drive,
 };
 use native::sys::game_remote::{Sent, send_console_commands};
 use tauri::Emitter;
@@ -75,23 +76,69 @@ impl Shown<'_> {
         }
     }
 
-    /// A copy is refused for its name when the game could reach its folder
-    /// (a trimmed copy keeps the demo's name, #207): renaming the demo fixes
-    /// that. Otherwise the folder is at fault, which nothing the player
-    /// renames fixes.
-    fn unplayable(self, demo: &Path, dod_dir: &Path) -> String {
-        let Shown::CopyOf(_) = self else {
+    /// Why the game can't play `demo`, a path the console can't take. For
+    /// Studio's copy, [`copy_fault`] says whether the demo's name (a trimmed
+    /// copy keeps it, #207), the hook DLL or the copy's folder is at fault.
+    fn unplayable(self, demo: &Path, dod_dir: &Path, dll: &Path) -> String {
+        let Shown::CopyOf(original) = self else {
             return preview_path_unplayable(self.name(demo));
         };
-        let folder_reached = demo
+        let folder_arg = demo
             .parent()
-            .is_some_and(|folder| viewdemo_arg_any_drive(dod_dir, folder, true).is_some());
-        if folder_reached {
-            preview_copy_name_unplayable(self.name(demo))
-        } else {
-            preview_copy_unplayable(self.name(demo), Self::folder(demo))
+            .and_then(|folder| viewdemo_arg_any_drive(dod_dir, folder, true));
+        let added = added_to_name(demo, original);
+        match copy_fault(folder_arg.as_deref(), added, || {
+            hook_plays_other_drives(dll)
+        }) {
+            CopyFault::Name => preview_copy_name_unplayable(self.name(demo)),
+            CopyFault::OldDll => self.too_old(demo),
+            CopyFault::Folder => preview_copy_unplayable(self.name(demo), Self::folder(demo)),
         }
     }
+}
+
+/// What keeps the game from playing Studio's copy of a demo.
+#[derive(Debug, PartialEq, Eq)]
+enum CopyFault {
+    /// Its name, the demo's own: renaming the demo fixes it.
+    Name,
+    /// The hook DLL is older than #779, and the copy's folder is on another
+    /// drive.
+    OldDll,
+    /// Its folder, which no name of the demo's fixes.
+    Folder,
+}
+
+/// [`CopyFault`] from the copy's folder as a `viewdemo` argument (`None`
+/// when the console can't take it), the characters Studio adds to the
+/// demo's name for the copy, and whether the hook DLL plays another drive's
+/// demo (read only for a folder on another drive). The name is at fault only
+/// when a one-character demo name would fit: the folder, a `/`, the name and
+/// what Studio adds, within [`MAX_DEMO_ARG`].
+fn copy_fault(
+    folder_arg: Option<&str>,
+    added: usize,
+    plays_other_drives: impl FnOnce() -> bool,
+) -> CopyFault {
+    let Some(arg) = folder_arg else {
+        return CopyFault::Folder;
+    };
+    if is_full_path_arg(arg) && !plays_other_drives() {
+        return CopyFault::OldDll;
+    }
+    if arg.len() + "/x".len() + added <= MAX_DEMO_ARG {
+        CopyFault::Name
+    } else {
+        CopyFault::Folder
+    }
+}
+
+/// The characters Studio adds to the demo `original`'s name for its copy
+/// `copy` (`_trimmed`, the converted copy's suffix), counted as the stems'
+/// difference.
+fn added_to_name(copy: &Path, original: &Path) -> usize {
+    let stem_len = |path: &Path| path.file_stem().map_or(0, |s| s.to_string_lossy().len());
+    stem_len(copy).saturating_sub(stem_len(original))
 }
 
 /// Which file a refusal of the preview of `original` names: Studio's own copy
@@ -150,7 +197,7 @@ fn plan(dll: &Path, dod_dir: &Path, demo: &Path, shown: Shown<'_>) -> Result<Str
     match reach(relative, full_path, || hook_plays_other_drives(dll)) {
         Reach::Arg(arg) => Ok(arg),
         Reach::TooOldDll => Err(shown.too_old(demo)),
-        Reach::Unreachable => Err(shown.unplayable(demo, dod_dir)),
+        Reach::Unreachable => Err(shown.unplayable(demo, dod_dir, dll)),
     }
 }
 
@@ -478,9 +525,10 @@ mod plan_tests {
     /// folder is still the name's fault when the folder alone is reachable.
     #[test]
     fn a_copy_refused_for_its_long_name_says_to_rename_the_demo() {
-        let name = format!("{}_trimmed.dem", "d".repeat(230));
-        let (root, dod, copy) = setup("copylong", &format!("copies/{name}"));
-        let original = std::path::Path::new("D:/demos/long.dem");
+        let stem = "d".repeat(230);
+        let (root, dod, copy) = setup("copylong", &format!("copies/{stem}_trimmed.dem"));
+        let original_path = format!("D:/demos/{stem}.dem");
+        let original = std::path::Path::new(&original_path);
         let line = plan(
             &root.join("hooks.dll"),
             &dod,
@@ -488,7 +536,69 @@ mod plan_tests {
             Shown::CopyOf(original),
         )
         .unwrap_err();
-        assert_eq!(line, preview_copy_name_unplayable("long.dem"));
+        assert_eq!(line, preview_copy_name_unplayable(format!("{stem}.dem")));
+    }
+
+    #[test]
+    fn a_copy_folder_the_game_reaches_with_room_blames_the_name() {
+        assert_eq!(
+            copy_fault(Some("../copies/v1"), 8, || false),
+            CopyFault::Name
+        );
+    }
+
+    #[test]
+    fn a_copy_folder_with_no_room_for_a_name_is_the_folders_fault() {
+        let folder = format!("../{}", "f".repeat(230));
+        assert_eq!(copy_fault(Some(&folder), 8, || true), CopyFault::Folder);
+    }
+
+    #[test]
+    fn a_copy_folder_the_console_cant_take_is_the_folders_fault() {
+        assert_eq!(copy_fault(None, 8, || true), CopyFault::Folder);
+    }
+
+    #[test]
+    fn a_copy_folder_on_another_drive_with_an_older_dll_is_too_old() {
+        assert_eq!(
+            copy_fault(Some("D:/copies/v1"), 8, || false),
+            CopyFault::OldDll
+        );
+    }
+
+    #[test]
+    fn a_copy_folder_on_another_drive_with_a_current_dll_blames_the_name() {
+        assert_eq!(
+            copy_fault(Some("D:/copies/v1"), 8, || true),
+            CopyFault::Name
+        );
+    }
+
+    #[test]
+    fn what_studio_adds_to_a_name_is_the_stems_difference() {
+        let copy = std::path::Path::new("C:/copies/match_trimmed.dem");
+        let original = std::path::Path::new("D:/demos/match.dem");
+        assert_eq!(added_to_name(copy, original), "_trimmed".len());
+    }
+
+    /// A copy folder a few characters short of the limit: renaming the demo
+    /// can't help, so the line names the folder.
+    #[test]
+    fn a_copy_folder_near_the_limit_names_the_folder() {
+        let folder = format!("{}/{}", "f".repeat(120), "g".repeat(108));
+        let (root, dod, copy) = setup("copyfolder", &format!("{folder}/a_trimmed.dem"));
+        let original = std::path::Path::new("D:/demos/a.dem");
+        let line = plan(
+            &root.join("hooks.dll"),
+            &dod,
+            &copy,
+            Shown::CopyOf(original),
+        )
+        .unwrap_err();
+        assert_eq!(
+            line,
+            preview_copy_unplayable("a.dem", copy.parent().unwrap().display())
+        );
     }
 
     /// Studio's own copy in a folder the game can't reach: the line names the
