@@ -23,9 +23,10 @@ export function isDamagedWithNoMap(demo) {
 
 /**
  * Start Capture Batch's leave-out: `picked` (scanned demos with picked
- * highlights) less the ones the game can't load. When it leaves any out, it
- * names them in the activity log and, when some demos remain, in a warning
- * toast; with none left the caller's refusal is the message.
+ * highlights) less the ones the game can't load. When it leaves any out and
+ * some demos remain, it names them in a warning toast, which toast.js logs
+ * (#878); with none left the caller's refusal is the message, and as that
+ * names no demo, it names them in the activity log instead.
  * @returns {object[]} the demos the batch captures, in `picked`'s order.
  */
 export function leaveOutDemosWithNoMap(picked, { toast = showToast, log = logFrontendEvent } = {}) {
@@ -33,7 +34,7 @@ export function leaveOutDemosWithNoMap(picked, { toast = showToast, log = logFro
   if (!noMap.length) return picked || [];
   const kept = picked.filter((d) => !noMap.includes(d));
   const line = STRINGS.NO_MAP_DEMOS.leftOut(noMap.map((d) => d.name || d.path));
-  log(line);
   if (kept.length) toast(line, 'warning', 12000);
+  else log(line);
   return kept;
 }

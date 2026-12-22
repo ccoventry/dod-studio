@@ -39,7 +39,7 @@ describe('leaveOutDemosWithNoMap', () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it('leaves out a demo damaged before its map and names it in the log and a warning toast', () => {
+  it('leaves out a demo damaged before its map and names it in a warning toast only, which toast.js logs', () => {
     const toast = vi.fn();
     const log = vi.fn();
     const a = whole('a.dem');
@@ -47,11 +47,11 @@ describe('leaveOutDemosWithNoMap', () => {
     expect(leaveOutDemosWithNoMap([a, noMap('cut.dem'), c], { toast, log })).toEqual([a, c]);
     const line = STRINGS.NO_MAP_DEMOS.leftOut(['cut.dem']);
     expect(line).toContain('cut.dem');
-    expect(log).toHaveBeenCalledWith(line);
     expect(toast).toHaveBeenCalledWith(line, 'warning', 12000);
+    expect(log).not.toHaveBeenCalled();
   });
 
-  it('logs but does not toast when it leaves out every picked demo, the refusal being the message', () => {
+  it('logs the names but does not toast them when it leaves out every picked demo, the refusal being the message', () => {
     const toast = vi.fn();
     const log = vi.fn();
     expect(leaveOutDemosWithNoMap([noMap('x.dem'), noMap('y.dem')], { toast, log })).toEqual([]);
