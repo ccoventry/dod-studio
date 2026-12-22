@@ -137,8 +137,9 @@ pub(crate) struct ExceptionInfo {
 /// debugger or Sentry to give each thread's stack trace, in a few MB: a dump
 /// stays well under the 40 MB Sentry takes, and five of them don't fill a
 /// disk. Not the process and thread blocks (`MiniDumpWithProcessThreadData`):
-/// they are small, but they hold the environment and command line, with the
-/// player's user and PC names, which a dump that may be sent should not.
+/// they are small, but they hold the whole environment and command line. A
+/// small dump can still name the user folder in handle and file paths, which
+/// Report a problem masks in every dump it packs.
 const SMALL_DUMP: u32 = 0x0000_0004 // MiniDumpWithHandleData
     | 0x0000_0020 // MiniDumpWithUnloadedModules
     | 0x0000_0040 // MiniDumpWithIndirectlyReferencedMemory
