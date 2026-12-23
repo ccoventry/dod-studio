@@ -56,10 +56,12 @@ function resolveAndClose(result) {
  * or an array of them, one per line, and a hover text). `footer`: an optional line after the list.
  * `focusConfirm`: the confirm button takes focus, so Enter picks it; only for
  * a question whose yes loses nothing.
- * `choices`: more answers than yes and no, `[{ id, label, destructive? }]`,
- * shown as buttons under the message. The promise then resolves to the
- * clicked one's `id`, or false for the cancel button; the confirm button is
- * not shown. (Review's missing-demo question, #1376.)
+ * `choices`: more answers than yes and no, `[{ id, label, destructive?,
+ * primary? }]`, shown as buttons under the message. The promise then resolves
+ * to the clicked one's `id`, or false for the cancel button; the confirm
+ * button is not shown. (Review's missing-demo question, #1376.) A
+ * `destructive` choice is red; a `primary` one has the accent fill, for the
+ * answer that loses nothing (#1981).
  * `destructive`: the confirm button is red, for a yes that deletes, recycles,
  * overwrites or throws work away; every other confirm uses the accent colour
  * (#880).
@@ -100,7 +102,7 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = choice.label;
-      button.className = choice.destructive ? 'danger-btn' : '';
+      button.className = choice.destructive ? 'danger-btn' : choice.primary ? 'primary-btn' : '';
       button.addEventListener('click', () => resolveAndClose(choice.id));
       return button;
     }));
@@ -138,9 +140,9 @@ export function dismissThemedConfirm(result) {
 
 /** Whether a dialog is open now. A second `themedConfirm` replaces the open
  *  one, whose caller never hears back unless it gave a `replacedAnswer`, so a
- *  prompt nobody clicked for (batch_resume.js, themed_confirm_turn.js) waits
- *  for this to clear. */
-function isThemedConfirmOpen() {
+ *  prompt nobody clicked for (batch_resume.js, themed_confirm_turn.js,
+ *  themed_confirm_merge.js) waits for this to clear. */
+export function isThemedConfirmOpen() {
   return pendingResolve !== null;
 }
 

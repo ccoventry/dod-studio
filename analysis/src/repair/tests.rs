@@ -324,7 +324,7 @@ fn a_file_that_is_not_a_demo_cannot_be_repaired() {
 /// comes after a level change (`dod_anzio` to `dod_pandemic_aim`).
 /// `cargo test -p analysis --release -- --ignored --nocapture monday_demos`.
 #[test]
-#[ignore]
+#[ignore = "needs the four damaged Monday demos of #15: DOD_REPAIR_DEMOS or the PRE install's dod folder"]
 fn the_monday_demos_repair_with_their_holes_found() {
     let folder = std::env::var_os("DOD_REPAIR_DEMOS")
         .map(std::path::PathBuf::from)
@@ -504,4 +504,14 @@ fn a_resume_point_is_never_taken_at_a_negative_time() {
         panic!("not repaired: {outcome:?}");
     };
     assert_eq!(find_first_hole(&bytes), None);
+}
+
+#[test]
+fn a_repair_with_no_holes_loses_zero_seconds_not_minus_zero() {
+    let report = RepairReport {
+        ends_at_last_hole: true,
+        ..RepairReport::default()
+    };
+    assert!(report.seconds_lost().is_sign_positive());
+    assert_eq!(format!("{:.0}", report.seconds_lost()), "0");
 }

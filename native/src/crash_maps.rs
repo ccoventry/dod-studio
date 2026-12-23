@@ -217,15 +217,6 @@ pub fn on_maps(dir: &Path, maps: &[String]) -> Vec<CrashMap> {
         .collect()
 }
 
-/// Forgets every remembered crash on `map`.
-pub fn forget(dir: &Path, map: &str) -> std::io::Result<()> {
-    let kept: Vec<CrashMap> = load(dir)
-        .into_iter()
-        .filter(|e| !e.map.eq_ignore_ascii_case(map))
-        .collect();
-    std::fs::write(store_path(dir), serde_json::to_vec_pretty(&kept)?)
-}
-
 /// What to add to a batch's failure message when the hook log in `log_dir`
 /// shows a crash, recording it in `data_dir` when its cause is known. A log
 /// last written before `since` (the batch's start) is an earlier session's:
@@ -300,8 +291,6 @@ mod tests {
         assert_eq!(load(&dir).len(), 1);
         assert_eq!(on_maps(&dir, &["DOD_HARRINGTON".to_string()]).len(), 1);
         assert!(on_maps(&dir, &["dod_anzio".to_string()]).is_empty());
-        forget(&dir, "dod_harrington").unwrap();
-        assert!(load(&dir).is_empty());
     }
 
     #[test]

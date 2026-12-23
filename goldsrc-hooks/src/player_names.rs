@@ -456,9 +456,7 @@ fn rewrite_text_msg(payload: &[u8], renames: &[(&[u8], &[u8])]) -> Option<Vec<u8
 
 /// FNV-1a: the real name a slot was resolved against.
 fn name_hash(name: &[u8]) -> u32 {
-    name.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    })
+    analysis::fnv1a::fnv1a32(&[name])
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
