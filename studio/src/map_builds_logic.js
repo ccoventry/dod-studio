@@ -20,11 +20,18 @@ export function buildKey(mapName, checksum) {
 }
 
 /** Records in `uses` (key -> { key, mapName, checksum, demos }) that
- *  `demoName` plays on build `checksum` of `mapName` from the library. */
-export function addLibraryUse(uses, mapName, checksum, demoName) {
+ *  `demoName` plays on build `checksum` of `mapName` from the library. With
+ *  `demoPath`, the use also keeps it in `demoPaths`, so the banner can follow
+ *  the queue by path rather than by a name another folder may share (#2007
+ *  review). */
+export function addLibraryUse(uses, mapName, checksum, demoName, demoPath) {
   const key = buildKey(mapName, checksum);
   const use = uses.get(key) ?? { key, mapName, checksum, demos: [] };
   if (!use.demos.includes(demoName)) use.demos.push(demoName);
+  if (demoPath) {
+    use.demoPaths ??= [];
+    if (!use.demoPaths.includes(demoPath)) use.demoPaths.push(demoPath);
+  }
   uses.set(key, use);
 }
 

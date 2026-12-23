@@ -413,7 +413,12 @@ pub fn scan_folder_background(
                 !is_bmp_stream_folder(e)
                     && !(e.depth() > 0
                         && e.file_type().is_dir()
-                        && crate::sys::folder_walk::is_system_folder(e.file_name()))
+                        && (crate::sys::folder_walk::is_system_folder(e.file_name())
+                            // A Test Capture's 1 s take is a look check,
+                            // not a clip to render (#2113).
+                            || crate::hlcr::test_capture::is_test_capture_folder(
+                                e.file_name(),
+                            )))
             })
             .filter_map(|e| e.ok())
         {

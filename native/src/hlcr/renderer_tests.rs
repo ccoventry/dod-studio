@@ -145,6 +145,13 @@ fn a_folder_full_by_the_usual_margin_is_not_held_back_by_the_setting() {
     );
 }
 
+/// Records that a render of `clip` in `codec` (no custom arguments), its
+/// frames read at `fps`, wrote `bytes`.
+fn learn(clip: &ClipData, codec: RenderCodec, fps: u32, bytes: u64) {
+    let key = rate_key(clip, codec, "", fps).expect("a clip with a size and frames");
+    record_output_size(key, clip.frame_count, bytes);
+}
+
 /// #120: the first clip of a kind reserves the raw estimate; once one
 /// has finished, later ones reserve its real rate plus the margin,
 /// never more than raw, and only for the same codec and frame size.
@@ -154,42 +161,43 @@ fn reservations_learn_from_finished_renders() {
     let first = sized_clip(1234, 567, 100, ClipType::Single);
     let raw = 1234 * 567 * 3 * 100;
     assert_eq!(
-        job_reservation_estimate(&first, RenderCodec::H264Software, ""),
+        reservation_at_rate(&first, RenderCodec::H264Software, "", 300),
         raw
     );
 
-    record_output_size(&first, RenderCodec::H264Software, "", 1_000_000);
+    learn(&first, RenderCodec::H264Software, 300, 1_000_000);
     let later = sized_clip(1234, 567, 200, ClipType::Single);
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::H264Software, ""),
+        reservation_at_rate(&later, RenderCodec::H264Software, "", 300),
         (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // A smaller clip never lowers the rate that's kept.
-    record_output_size(&first, RenderCodec::H264Software, "", 10);
+    learn(&first, RenderCodec::H264Software, 300, 10);
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::H264Software, ""),
+        reservation_at_rate(&later, RenderCodec::H264Software, "", 300),
         (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // Another codec, frame size, custom args or the HUD stream: raw.
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::ProRes, ""),
+        reservation_at_rate(&later, RenderCodec::ProRes, "", 300),
         raw * 2
     );
     let hud = sized_clip(1234, 567, 200, ClipType::HudOnly);
     assert_eq!(
-        job_reservation_estimate(&hud, RenderCodec::H264Software, ""),
+        reservation_at_rate(&hud, RenderCodec::H264Software, "", 300),
         raw * 2
     );
-    record_output_size(&first, RenderCodec::Custom, "-c:v mpeg4", 1_000);
+    let custom = rate_key(&first, RenderCodec::Custom, "-c:v mpeg4", 300).unwrap();
+    record_output_size(custom, first.frame_count, 1_000);
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::Custom, "-c:v ffv1"),
+        reservation_at_rate(&later, RenderCodec::Custom, "-c:v ffv1", 300),
         raw * 2
     );
     // Never above raw, however much a render wrote.
     let big = sized_clip(1234, 568, 10, ClipType::Single);
-    record_output_size(&big, RenderCodec::DnxHr, "", u64::MAX / 4);
+    learn(&big, RenderCodec::DnxHr, 300, u64::MAX / 4);
     assert_eq!(
-        job_reservation_estimate(&big, RenderCodec::DnxHr, ""),
+        reservation_at_rate(&big, RenderCodec::DnxHr, "", 300),
         1234 * 568 * 3 * 10
     );
 }
@@ -206,18 +214,137 @@ fn a_constant_qp_codec_reserves_more_headroom_than_an_intra_one() {
         RenderCodec::NvencHevc,
         RenderCodec::DnxHr,
     ] {
-        record_output_size(&clip, codec, "", 100_000);
+        learn(&clip, codec, 300, 100_000);
     }
-    let nvenc = job_reservation_estimate(&clip, RenderCodec::NvencH264, "");
+    let nvenc = reservation_at_rate(&clip, RenderCodec::NvencH264, "", 300);
     assert_eq!(
         nvenc,
-        job_reservation_estimate(&clip, RenderCodec::NvencHevc, "")
+        reservation_at_rate(&clip, RenderCodec::NvencHevc, "", 300)
     );
-    let intra = job_reservation_estimate(&clip, RenderCodec::DnxHr, "");
+    let intra = reservation_at_rate(&clip, RenderCodec::DnxHr, "", 300);
     assert_eq!(intra, (1000.0 * LEARNED_RATE_MARGIN * 100.0).ceil() as u64);
     // Room for the 1.84x spread measured, past the intra margin.
     assert!(nvenc as f64 >= 1000.0 * 1.84 * 100.0, "{nvenc}");
     assert!(nvenc > intra);
+}
+
+/// #1918: an inter-frame codec writes far more per frame at 60 fps than at
+/// 300, so a rate learned from a 300 fps render is not used for a 60 fps
+/// job at the same frame size, which keeps the raw estimate until a 60 fps
+/// render finishes; nor does a ProRes profile borrow across rates.
+#[test]
+fn a_learned_rate_at_300_fps_is_not_borrowed_for_60_fps() {
+    // A frame size no other test uses, since the rates are session-wide.
+    let clip = sized_clip(1240, 575, 100, ClipType::Single);
+    let raw = 1240 * 575 * 3 * 100;
+    learn(&clip, RenderCodec::NvencH264, 300, 100_000);
+    learn(&clip, RenderCodec::ProRes, 300, 100_000);
+    let learned = (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64;
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 300),
+        learned
+    );
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 60),
+        raw
+    );
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::ProRes422, "", 60),
+        raw,
+        "no ProRes profile borrows a rate learned at another frame rate"
+    );
+    // A 60 fps render teaches the 60 fps rate, and leaves the 300 fps one.
+    learn(&clip, RenderCodec::NvencH264, 60, 400_000);
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 60),
+        (4000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 300),
+        learned
+    );
+}
+
+/// An NVENC H.264 job for a 100-frame take in `take_folder` at `width` x
+/// `height`, with Render Settings' Source FPS at 300 and resumable renders
+/// off, exporting to `export_dir`.
+fn nvenc_job(take_folder: &Path, export_dir: &Path, width: u32, height: u32) -> RenderJob {
+    let clip = ClipData {
+        frame_count: 100,
+        width,
+        height,
+        ..take_clip(take_folder)
+    };
+    let config = RenderConfig {
+        target_codec: RenderCodec::NvencH264,
+        resumable_renders: false,
+        ..source_copy_config(export_dir)
+    };
+    let (tx, _rx) = mpsc::channel();
+    RenderJob::new(
+        "0".to_string(),
+        clip,
+        config,
+        tx,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+/// Ends `job`'s render as FFmpeg's end does, its file `bytes` long.
+fn end_render(job: &RenderJob, export_dir: &Path, bytes: usize) {
+    let output = OutputNaming::new(job).reserve(job, export_dir, ".mp4");
+    std::fs::write(&output.partial, vec![0u8; bytes]).unwrap();
+    super::ffmpeg_run::name_output(job, &output).expect("the render is named");
+}
+
+/// Writes the take's `dodstudio_take.json`, captured at `capture_fps`.
+fn write_take_file(take_folder: &Path, capture_fps: i32) {
+    let meta = crate::hlcr::take_meta::SessionMeta::new("s", capture_fps);
+    crate::hlcr::take_meta::write(take_folder, &meta).unwrap();
+}
+
+/// #1918 review: a take whose file says 60 fps, rendered with Render
+/// Settings at 300, is read at 60, so its render's end learns the 60 fps
+/// rate, its drive routing reserves it, and the estimate the footer and the
+/// room before a batch ask for, given the setting, finds it; 300 stays raw.
+#[tokio::test]
+async fn a_take_recorded_at_60_fps_is_learned_and_reserved_at_60_with_a_setting_of_300() {
+    let root = scratch("rate_at_recorded_fps");
+    let (take_folder, export_dir) = take_dirs(&root);
+    write_take_file(&take_folder, 60);
+    let job = nvenc_job(&take_folder, &export_dir, 1244, 579);
+    let clip = job.clip.clone();
+    let raw = 1244 * 579 * 3 * 100;
+    end_render(&job, &export_dir, 100_000);
+    let learned = (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64;
+    let nvenc = RenderCodec::NvencH264;
+    assert_eq!(reservation_at_rate(&clip, nvenc, "", 60), learned);
+    assert_eq!(reservation_at_rate(&clip, nvenc, "", 300), raw);
+    assert_eq!(job_reservation_estimate(&clip, nvenc, "", 300), learned);
+    let ledger = Arc::new(Mutex::new(HashMap::new()));
+    let room = reserve_room(&job, &ledger).await;
+    assert!(room.is_some(), "room on the test drive");
+    assert_eq!(ledger.lock().unwrap().values().sum::<u64>(), learned);
+}
+
+/// #1918 review: a take rendered while its capture batch still runs has no
+/// take file when its render starts (#2010), so its frames are read at
+/// Render Settings' rate; a file written during the render does not move
+/// what the render's end learns to the recorded rate.
+#[test]
+fn a_take_file_written_during_the_render_leaves_the_rate_it_learns() {
+    let root = scratch("rate_file_written_late");
+    let (take_folder, export_dir) = take_dirs(&root);
+    let job = nvenc_job(&take_folder, &export_dir, 1246, 581);
+    write_take_file(&take_folder, 60);
+    end_render(&job, &export_dir, 100_000);
+    let learned = (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64;
+    let nvenc = RenderCodec::NvencH264;
+    assert_eq!(reservation_at_rate(&job.clip, nvenc, "", 300), learned);
+    assert_eq!(
+        reservation_at_rate(&job.clip, nvenc, "", 60),
+        1246 * 581 * 3 * 100
+    );
 }
 
 /// Each ProRes profile learns its own rate; until it has one, it borrows
@@ -228,39 +355,39 @@ fn a_prores_profile_borrows_another_profiles_rate_until_it_has_its_own() {
     let clip = sized_clip(1236, 571, 100, ClipType::Single);
     let raw = 1236 * 571 * 3 * 100;
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
+        reservation_at_rate(&clip, RenderCodec::ProResLt, "", 300),
         raw
     );
     // HQ wrote 1000 bytes a frame.
-    record_output_size(&clip, RenderCodec::ProRes, "", 100_000);
+    learn(&clip, RenderCodec::ProRes, 300, 100_000);
     let expect = |ratio: f64| (1000.0 * ratio * LEARNED_RATE_MARGIN * 100.0).ceil() as u64;
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProRes, ""),
+        reservation_at_rate(&clip, RenderCodec::ProRes, "", 300),
         expect(1.0)
     );
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProRes422, ""),
+        reservation_at_rate(&clip, RenderCodec::ProRes422, "", 300),
         expect(0.72)
     );
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
+        reservation_at_rate(&clip, RenderCodec::ProResLt, "", 300),
         expect(0.42)
     );
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProRes4444, ""),
+        reservation_at_rate(&clip, RenderCodec::ProRes4444, "", 300),
         expect(1.35)
     );
     // LT's own measured rate wins over the borrowed one.
-    record_output_size(&clip, RenderCodec::ProResLt, "", 30_000);
+    learn(&clip, RenderCodec::ProResLt, 300, 30_000);
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
+        reservation_at_rate(&clip, RenderCodec::ProResLt, "", 300),
         (300.0 * LEARNED_RATE_MARGIN * 100.0).ceil() as u64
     );
     // Not for another codec, nor the HUD stream.
-    assert_eq!(job_reservation_estimate(&clip, RenderCodec::DnxHr, ""), raw);
+    assert_eq!(reservation_at_rate(&clip, RenderCodec::DnxHr, "", 300), raw);
     let hud = sized_clip(1236, 571, 100, ClipType::HudOnly);
     assert_eq!(
-        job_reservation_estimate(&hud, RenderCodec::ProRes422, ""),
+        reservation_at_rate(&hud, RenderCodec::ProRes422, "", 300),
         raw
     );
 }
@@ -1597,7 +1724,7 @@ fn uncompressed_rgb_reservation_covers_the_real_file() {
         out.display()
     );
     let real = std::fs::metadata(&out).unwrap().len();
-    let reserved = job_reservation_estimate(&clip, RenderCodec::UncompressedRgb, "");
+    let reserved = job_reservation_estimate(&clip, RenderCodec::UncompressedRgb, "", 300);
     assert!(
         reserved >= real,
         "reserved {reserved} bytes for a {real}-byte file"

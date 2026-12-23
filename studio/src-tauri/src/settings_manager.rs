@@ -164,8 +164,6 @@ pub struct AppSettings {
     pub obs_exe_path: String,
     #[serde(default)]
     pub auto_clear_logs: bool,
-    #[serde(default)]
-    pub auto_clear_previews: bool,
     /// On by default: keeping the patched demos is Save Local Patched Copy's
     /// job, so these are only leftovers.
     #[serde(default = "default_auto_clear_temp_demos")]
@@ -607,7 +605,6 @@ impl Default for AppSettings {
             obs_recording_quality: String::new(),
             obs_exe_path: String::new(),
             auto_clear_logs: false,
-            auto_clear_previews: false,
             auto_clear_temp_demos: default_auto_clear_temp_demos(),
             record_start_lead: default_record_start_lead(),
             record_stop_trail: default_record_stop_trail(),

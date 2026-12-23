@@ -264,7 +264,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await noteBox(page, 1).fill('mine');
     await expect(flag(page)).toHaveCount(1);
     await expect(row).toHaveCSS('opacity', '1');
-    await expect(row.locator('.streak-select-cb')).not.toHaveAttribute('title', /.+/);
+    await expect(row.locator('.streak-select-cb')).toHaveAttribute('title', /^Tick this highlight/);
     expect(await header.evaluate((el) => el.indeterminate)).toBe(true);
   });
 
