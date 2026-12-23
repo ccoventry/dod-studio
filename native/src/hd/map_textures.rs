@@ -797,7 +797,7 @@ mod tests {
     /// avalanche 116, chemille 90). `cargo test -p native -- --ignored
     /// real_maps --nocapture`; `DOD_HD_GAME` points at another install.
     #[test]
-    #[ignore]
+    #[ignore = "needs a real install with HD maps: DOD_HD_GAME or the PRE install"]
     fn real_maps_match_the_scripts_and_the_built_files() {
         let game = std::env::var_os("DOD_HD_GAME")
             .map(PathBuf::from)

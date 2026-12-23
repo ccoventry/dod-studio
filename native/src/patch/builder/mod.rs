@@ -9,7 +9,7 @@
 // `speed` (the fast-forward and normal-speed aliases), `kill_gaps` (long
 // gaps between kills recorded sped up, #831), `alloc` (drive allocation),
 // `workspace` (junctions and the legacy channel-based worker spawner),
-// `preview` (preview patches).
+// `safe_stem` (the playdemo-safe name of a demo copy).
 // Calls std::fs::create_dir_all and std::thread::spawn — native-only.
 
 use crate::game_config::final_init_commands;
@@ -25,7 +25,7 @@ mod blocks;
 mod helper_cfg;
 pub mod kill_gaps;
 mod passes;
-mod preview;
+mod safe_stem;
 mod schedule;
 mod speed;
 mod timing;
@@ -43,7 +43,9 @@ use helper_cfg::{
     write_helper_cfg,
 };
 use passes::{Pass, plan_batch};
-pub use preview::*;
+#[cfg(test)]
+use safe_stem::NAME_ROOM;
+pub use safe_stem::playdemo_safe_stem;
 use schedule::{
     ChainJob, ClipWindow, JobSchedule, clip_window, director_events, frame_times_for,
     log_post_roll_cut,
@@ -295,6 +297,33 @@ pub fn build_batch_queue(
         global_arrays,
         alloc::plannable_free_bytes,
     )
+}
+
+/// [`build_batch_queue`] for a batch that records nothing: Watch in Game
+/// (#2113), which plays a highlight as its capture would. The plan is the
+/// capture's, but no drive needs room for a take, so none is refused for
+/// lack of it, and the `_route_<N>` junctions and session folders the plan
+/// made under `config.capture_directories` (which the caller points at a
+/// scratch folder of its own) are taken out again at once: the watch's batch
+/// file has no line that records through them (`patch::watch_batch`).
+pub fn build_watch_queue(
+    raw_streaks: Vec<CaptureStreak>,
+    config: &PatcherConfig,
+) -> Result<Vec<PatchJob>, std::io::Error> {
+    // Room on every drive, far from overflowing any sum the planner makes.
+    const ROOM: u64 = u64::MAX / 4;
+    let planned = build_batch_queue_with(
+        raw_streaks,
+        config,
+        &std::collections::HashMap::new(),
+        |_| Some(ROOM),
+    );
+    let root = game_root(config);
+    for idx in 0..config.capture_directories.len() {
+        let _ = std::fs::remove_dir(root.join(drive_route(idx)));
+    }
+    remove_take_links(&root);
+    planned.map(|(jobs, _)| jobs)
 }
 
 /// [`build_batch_queue`] with each capture directory's free bytes read from
@@ -808,9 +837,6 @@ mod golden_tests;
 
 #[cfg(test)]
 mod rule_tests;
-
-#[cfg(test)]
-mod preview_tests;
 
 #[cfg(test)]
 mod live_route_tests;
