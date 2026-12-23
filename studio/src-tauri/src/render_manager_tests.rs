@@ -135,9 +135,9 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
         clip_name: None,
         partial: None,
     };
-    let queued: Vec<QueuedTake> = [100, 300]
+    let queued: Vec<JobTake> = [100, 300]
         .into_iter()
-        .map(|frames| QueuedTake {
+        .map(|frames| JobTake {
             clip: clip(frames),
             codec: RenderCodec::ProRes422,
             custom_args: String::new(),
@@ -149,6 +149,23 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
     assert_eq!(fallback, None);
     let (_, fallback) = first_wave_pieces(&queued, 2, PieceRoom::SegmentsFirst);
     assert_eq!(fallback, Some(pieces));
+}
+
+/// #1918 review: the footer and the room made before a batch copy the rows
+/// out with `takes_in`, which hands each its Render Settings rate (`fps`),
+/// never the row's `take_fps`, so `native` decides the rate the render
+/// reads at. A finished row needs no room.
+#[test]
+fn takes_in_hands_each_row_its_render_settings_rate_not_its_take_fps() {
+    let manager = RenderManager::new();
+    let mut rendering = ended_job(100, Some(60), false);
+    rendering.fps = 300;
+    let mut finished = ended_job(100, Some(60), false);
+    finished.status = "Finished".to_string();
+    *lock_or_recover(&manager.jobs) = vec![rendering, finished];
+    let takes = manager.takes_in(&["Queued", "Rendering"]);
+    assert_eq!(takes.len(), 1, "a finished row needs no room");
+    assert_eq!(takes[0].fps, 300, "Render Settings' rate, not the batch's");
 }
 
 /// Segment room is only planned for when the setting is on and an

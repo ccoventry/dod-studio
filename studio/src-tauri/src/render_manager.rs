@@ -532,13 +532,13 @@ impl RenderManager {
             .map(|j| j.clip.take_folder.clone())
     }
 
-    /// The queued jobs' takes and settings, for [`first_wave_pieces`]: copied
-    /// out so the estimates, which read take headers, run without the lock.
-    pub(crate) fn queued_takes(&self) -> Vec<QueuedTake> {
+    /// The takes and settings of the jobs in `statuses`, copied out so the
+    /// estimates, which read take files and headers, run without the lock.
+    pub(crate) fn takes_in(&self, statuses: &[&str]) -> Vec<JobTake> {
         lock_or_recover(&self.jobs)
             .iter()
-            .filter(|j| j.status == "Queued")
-            .map(|j| QueuedTake {
+            .filter(|j| statuses.contains(&j.status.as_str()))
+            .map(|j| JobTake {
                 clip: j.clip.clone(),
                 codec: j.codec,
                 custom_args: j.custom_codec_args.clone(),
@@ -1432,8 +1432,8 @@ async fn scan_and_merge(
     Ok(summary)
 }
 
-/// One queued job's take and settings, as [`first_wave_pieces`] reads them.
-pub(crate) struct QueuedTake {
+/// One job's take and settings, as [`first_wave_pieces`] and the footer read them.
+pub(crate) struct JobTake {
     clip: ClipData,
     codec: RenderCodec,
     custom_args: String,
@@ -1469,13 +1469,13 @@ impl PieceRoom {
 
 /// What the first jobs to start need on the export drives, one figure per
 /// job, since each job writes to one drive: the largest `max_concurrent`
-/// estimates among the `queued` takes ([`RenderManager::queued_takes`]),
+/// estimates among the `queued` takes ([`RenderManager::takes_in`]),
 /// which is what `run_render_job`'s drive routing checks as they start
 /// together, with room as `room` says. Later jobs reserve from what
 /// finished renders actually wrote (#120). Reads take headers: run it off
 /// the async worker.
 fn first_wave_pieces(
-    queued: &[QueuedTake],
+    queued: &[JobTake],
     max_concurrent: usize,
     room: PieceRoom,
 ) -> (Vec<u64>, Option<Vec<u64>>) {
@@ -1487,7 +1487,7 @@ fn first_wave_pieces(
     let one_piece = largest(
         queued
             .iter()
-            .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args))
+            .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args, t.fps))
             .collect(),
     );
     if room == PieceRoom::ClipAlone {
@@ -1556,7 +1556,7 @@ pub async fn start_queued_render(
     let makes_room = crate::take_cleanup_manager::makes_room(&app);
     if state.makes_room_for_start(makes_room, &config.export_directories) {
         let stop = state.make_room_stop();
-        let queued = state.queued_takes();
+        let queued = state.takes_in(&["Queued"]);
         let targets = config.export_directories.clone();
         let max_concurrent = config.max_concurrent_renders;
         let room = PieceRoom::for_batch(resumable, &config.export_directories);
@@ -1901,13 +1901,13 @@ pub async fn clear_render_queue(
 /// h264_nvenc). The frontend's label says so explicitly rather than implying
 /// a number this loose is a real prediction.
 /// Async so the main thread never waits on the jobs lock, which a scan's merge
-/// holds (#2022).
+/// holds (#2022). Take files are read off that lock (#1918).
 #[tauri::command(async)]
 pub fn get_render_required_estimate_gb(state: tauri::State<'_, RenderManager>) -> f64 {
-    let total: u64 = lock_or_recover(&state.jobs)
+    let total: u64 = state
+        .takes_in(&["Queued", "Rendering"])
         .iter()
-        .filter(|j| j.status == "Queued" || j.status == "Rendering")
-        .map(|j| job_reservation_estimate(&j.clip, j.codec, &j.custom_codec_args))
+        .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args, t.fps))
         .sum();
     total as f64 / 1_073_741_824.0
 }
