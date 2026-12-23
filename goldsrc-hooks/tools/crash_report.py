@@ -69,6 +69,11 @@ KNOWN = {
     # src/demoplayer_dict_cache.rs. Often a silent exit instead of this line.
     "demoplayer.dll+0x48e0": "#1392 (25th Anniversary build): the demo player's event list read a freed array "
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
+    # #1965: client.dll's spec_mode handler takes the map's base name with
+    # COM_FileBase (+0x887c0, from the helper at +0x22040) and never checks
+    # for an empty one, so with no map loaded it writes past the stack.
+    "client.dll+0x888a9": "#1965: spec_mode ran with no map loaded and DoD's client wrote past the stack; "
+                          "not the map's fault -- spec_mode_guard guards this; check its log line",
 }
 # The hook DLL's own offsets move with every build, so its known crashes are
 # matched by the address they read instead: `reading 0x...` -> what it most

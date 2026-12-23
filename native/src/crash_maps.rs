@@ -66,6 +66,10 @@ pub const KNOWN_CRASHES: &[(&str, &str)] = &[
         "demoplayer.dll+0x48e0",
         "The demo player's event list read a freed array on a second viewdemo (#1392, 25th Anniversary build). The hook guards this; its demoplayer_dict_cache log line says why it didn't.",
     ),
+    (
+        "client.dll+0x888a9",
+        "DoD's client ran `spec_mode` with no map loaded and wrote past the stack (#1965). Not the map's fault. The hook guards this; its spec_mode_guard log line says why it didn't.",
+    ),
 ];
 
 /// What the cause of a crash at `site` is, when it is known.
