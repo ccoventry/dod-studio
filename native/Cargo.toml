@@ -21,7 +21,6 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 tabled = { workspace = true }
 chrono = "0.4.45"
-log = { workspace = true }
 dirs = { workspace = true }
 
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "process", "fs", "sync", "io-util", "time"] }

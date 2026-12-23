@@ -352,14 +352,6 @@ fn small_manager_messages_match_their_original_inline_text() {
         "[menu size] turning off failed for D:/hl/dod: nope"
     );
     assert_eq!(
-        crash_map_forgot_logged("de_x", &Ok(())),
-        "[crash maps] forgot the crashes remembered on de_x"
-    );
-    assert_eq!(
-        crash_map_forgot_logged("de_x", &Err("busy".into())),
-        "[crash maps] could not forget de_x: busy"
-    );
-    assert_eq!(
         could_not_list_to_copy("D:/dod", "denied"),
         "Couldn't list D:/dod to copy it: denied"
     );
