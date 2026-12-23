@@ -332,7 +332,7 @@ fn every_map_a_demo_signs_on_to_is_listed_in_order() {
 /// demo in the library (`DOD_ANALYSIS_DEMOS`, else the PRE install's `dod\`
 /// folder), which the queue's Split Maps check compares it with (#2076).
 #[test]
-#[ignore = "reads a demo library"]
+#[ignore = "reads a demo library: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn the_rosters_maps_match_the_analysis_in_a_demo_library() {
     let dir = std::env::var_os("DOD_ANALYSIS_DEMOS").map_or_else(
         || {
