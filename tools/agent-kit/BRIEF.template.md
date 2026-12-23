@@ -9,7 +9,7 @@ and point each agent's prompt at it. Placeholders:
 
 THIS PASS: each agent pushes its OWN branch and opens its OWN PR against dev (or a stacked base, if its
 prompt says so), unmerged. No merges, no `gh pr update-branch`, no edits to other PRs, no issue edits
-(unless your prompt says otherwise; opening an issue that meets the bar below is not an edit); a results comment on your own PR or your own item's issue is fine.
+(unless your prompt, or an approved `CLAUDE.local.md` line (CLAUDE.md, "The repo's rules outrank an agent's notes"), says otherwise; opening an issue that meets the bar below is not an edit); a results comment on your own PR or your own item's issue is fine.
 Never touch: {{OFF_LIMITS}}.
 Several agents run at once: the game is shared through `tools/agent-kit/game_lock.py` (one game at a time;
 expect to wait), and e2e port 5183 is shared too: give Playwright your own port from your prompt.
@@ -20,8 +20,8 @@ Repo: the main checkout (on branch dev; leave it).
 The USER'S STUDIO MAY BE RUNNING FROM IT with `npm run tauri dev` (Vite port 5173): never write tracked files
 there, never pull or switch it, never stop desktop-studio/node by name. In gitignored `local\`, write only test DLLs (`local\test-<issue>\`),
 review stills (`local\review-images\<issue>\`) and your results file under `local\unattended\`; everything else goes in `{{TEST_OUT}}`.
-Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. The user is away and
-can't test or answer. Decide the simple, safe option, write it in your results under "Decisions", and move on.
+Read the repo's CLAUDE.md, CLAUDE.local.md and docs/coding_standards.md: they apply. Nobody will answer
+questions during the pass. Decide the simple, safe option, write it in your results under "Decisions", and move on.
 Anything that truly needs the user goes in your results file; a question for the owner is written there as one line, the options, a recommendation and its source (the main session puts it on the standing list #1936, CLAUDE.md), and a review finding about your own PR that needs the owner's call has the row `Waiting: #1936 "<question's first words>"` (the PR waits for the answer); `Filed #1936` is only for an unrelated question. Decisions already made for your item are in
 your prompt: don't re-open them.
 A problem you notice that your item did not cause (in a test run too) follows docs/pr_rules.md, "Where an
@@ -31,10 +31,25 @@ with no comment and no new line). Open an issue of its own only when it meets
 the bar in that bullet's step 3. Write
 anything smaller, and any other agent-kit problem, in your results file under "Noticed in passing", one line
 each, for the main session to add to the noticed list #2273.
-Assume the user might sit down at the PC at any time: the lock check and account check still apply, a game
-of theirs means wait, and never stop a process you didn't start.
-Before reporting a game crash, check memory known-game-crashes.md (e.g. any dod_lennon2 HLTV demo crashes
-PRE, #207): pick a demo on another map instead.
+The lock check and account check always apply, a game you didn't start means wait, and never stop a
+process you didn't start. Unless your prompt says the machine is free (nobody is at it), also assume
+someone may sit down at the PC at any time.
+A crash, hang or error you meet in a test (the game, Studio, OBS, the hook or the test kit, or an error in a
+console or log the step did not ask about) is a finding, never a quiet reason to switch map, demo, path or
+method or to pass the step around it. First keep the evidence (the hook log's CRASH or HANG block, the dump's
+name, the console lines) and look it up by its address and two or three key words in the open and closed
+issues and in the known crashes (`hook_log.py` names them from the KNOWN table in
+`goldsrc-hooks/tools/crash_report.py`). Name the issue that covers it: an open one goes on its line in your
+results file with the new sighting (the main session comments there, as "A problem you notice" above says); a
+closed one that records the game's own limit (e.g. any dod_lennon2 HLTV demo crashes PRE, #207) is named and
+nothing is filed. With neither, open an issue with the evidence for a crash or hang of the game, Studio, OBS or
+the hook (it meets the bar in "Where an unrelated finding goes" step 3); any other error follows "A problem you
+notice" above. Only then pick another demo, map, path or method. Your
+results and your final report say what failed, where (map, demo, address), the issue number and what you
+switched to, and a step that passed only by working around a problem says so. Never call it "unrelated" or
+"not this PR" without that issue's number, and only once that issue predates your item or the same step on dev
+showed it too. Never tell another agent to avoid a map, demo or step without the issue number beside it
+(docs/pr_rules.md, "A crash, hang or error met during a test step").
 EVERY path absolute under your worktree: the shell's cwd resets to the main checkout. Any process a test
 spawns gets CREATE_NO_WINDOW and stdout to a file, so no console windows pop up. COPY node_modules.
 
@@ -55,14 +70,24 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 - JS: `npm run test:unit`; e2e `CI=1 npx playwright test`, always include `tests/e2e/app-boot.spec.js` for
   anything touching Studio.
 - Before the findings comment, run every review test step marked **agent** yourself: game steps on the
-  install it names, Brain account checked right before each launch, holding the game lock (wait in line for
-  it; never file a step because the lock is busy); app steps in your worktree's build. Its row's outcome
-  says what you saw: `No effect: ran on PRE and POST, <what showed>`, or `Fixed in <commit>: ...` when it
-  found a bug. **Owner** steps, steps that need the game in front, and a game step while Brain isn't
+  install it names, the allowed test account checked right before each launch, holding the game lock (wait
+  in line for it; never file a step because the lock is busy); app steps in your worktree's build. Game
+  tests run in OpenGL mode. If the game starts in software mode or shows a video mode change failure, don't
+  test in it: close the game, keep OpenGL and re-run the step. Software mode only when the step tests
+  software mode. Its row's outcome says what you saw: `No effect: ran on PRE and POST, <what showed>`, or
+  `Fixed in <commit>: ...` when it found a bug. **Owner** steps, steps that need the game in front (unless
+  your prompt says the machine is free: then you run them), and a game step while the test account isn't
   signed in are never filed as issues or left for after the merge: list each in your results file with
   exactly what to do and what to look for, and give its row `Waiting: #1909 in-front list, step <n>`. The
   main session puts them on #1909's in-front test list, and the PR waits unmerged until they run. The rule
-  and its one exception are in docs/pr_rules.md, "A PR merges only once...".
+  and its one exception are in docs/pr_rules.md, "A PR merges only once...". A step that a permission check
+  blocks (a download, a tool you may not run) is not skipped with "not tested on X": write the ask in your
+  results as one line in #1936's form (what it needs and where it would go, why the test needs it, your
+  recommendation, your PR as the source), give its row
+  `Waiting: needs <what>, asked on #1936`, and go on with what doesn't depend on it; the main session puts
+  the line on #1936. Demo moments in steps, rows and results are the demo bar's `m:ss:cc`, never raw
+  seconds, and a console line to paste writes them as `m:ss.cc` (docs/goldsrc_viewdemo.md, "Three clocks";
+  `demo_find.py` prints a kill's time on both clocks).
 - Commit WIP to your branch and push as you go (an editor restart kills agents).
 - When done: stop every server you started (by PID), push, `git worktree remove --force`, delete the target dir.
   Clean-up commands use ABSOLUTE paths only.
@@ -109,16 +134,18 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   5. Other open PRs touching the same files (`python -I tools/agent-kit/pr_files.py <N>`, or `gh pr list` +
      `gh pr diff`): note interactions in the PR body.
   Fix what you find before opening the PR, not after review.
-- Every PR then gets an independent review before it merges (the main session runs it), so expect findings:
-  put anything a reviewer will need in your results file. The worktree still gets removed when you're done.
+- Every PR then goes through the review loop before it merges (docs/pr_rules.md, "The review loop"; the main
+  session runs it): a separate reviewer, your fix rounds, re-checks of only the fixes, at most two rounds.
+  Expect findings, and put anything a reviewer will need in your results file. The worktree still gets removed when you're done.
 
 ## Live Studio tests (no mouse/keyboard; never touch the user's own Studio)
 - `tools/agent-kit/studio_live/`: `studio_live.py patch|build|seed|start|stop` (own ports from your prompt,
   own settings folder under SCRATCH\<topic>\, user's settings hash checked at stop), `cdp.cjs` to drive the
   page, `dlg.ps1` for native file dialogs. Test projects are named `.dodstudio`.
 - Test output folders: `{{TEST_OUT}}\<topic>\`. Check free space first.
-- Real test demos: the PRE install's `dod\` folder (memory test-demos-and-times.md); POST plays them by a
-  `../` path. Never move or delete demos out of the game folders.
+- Real test demos: the PRE install's `dod\` folder (CLAUDE.md, "Tests that need a real demo"; your
+  `CLAUDE.local.md` can say which demos you use and where); POST plays them by a `../` path. Never move or delete demos out of the
+  game folders.
 
 ## The game (the allowed test account only, one game at a time)
 - Before EVERY launch: `python -I tools/agent-kit/game_lock.py acquire <topic> --wait 5`. Exit 0 = go.
@@ -128,9 +155,20 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
   REFUSED (2) = wrong Steam account: do not launch, write it in your results.
 - `release <topic>` only after your game has exited (it refuses while hl.exe runs); never hold it while
   writing code.
-- Games stay behind the user's windows: Studio's `keep_game_behind` on; probes launch with
+- Games stay behind the user's windows unless your prompt says the machine is free: Studio's
+  `keep_game_behind` on; probes launch with
   `-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_capture_stay_behind 1` and send
-  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps.
+  `ds_capture_batch away`; no game_probe `focus`/`key`/`click`/`type` steps. When your prompt says the
+  machine is free, a game may come to the front when a test needs it: game_probe `focus`, `key`, `click` and
+  `type` steps are allowed, each input step only after you check that the real foreground window is your own
+  game (`GetForegroundWindow` and its title; `GetWindowRect` on your own handle proves nothing about what is
+  in front, and `SetForegroundWindow` fails silently), and at the end no game, tool window, error or
+  crash box you started is left on screen. A screenshot or a click that turns out to have hit another window:
+  delete the file at once, say so plainly in your results, describe nothing it showed, and ask for the owner's
+  eyes instead of a second automated try.
+- Anything that listens to or records sound, and any clip made to show someone a moment: send the stock
+  `stopsound` once after the demo has loaded and again after each `ds_demo_seek_to` settles, before the
+  measured pass. It mutes the map's ambient loops (birds, fake mortars), which muddy any sound test.
 - `goldsrc-hooks/tools/game_probe.py` (read its docstring); `--dll` ABSOLUTE path. To play demos to their
   end: `tools/agent-kit/play_through.py`. Installs: PRE and POST movie installs, NEVER the stock `Half-Life`.
   EVERY in-game test runs on BOTH PRE and POST, each reported separately; only skip one when the change
@@ -141,3 +179,7 @@ improvise one anyway, add a "Tooling ideas" section to your results saying what 
 ## Results
 Write RESULTS\<topic>.md early and keep it current: tests run and one-line output, probe results (install +
 what you saw), decisions, anything for the user, tooling ideas. Your final reply: the same, short.
+Say what was measured and what was inferred, and write "untested" rather than a guess stated as fact: a
+guess in a results file steers the owner's decisions. Before any live test of an engine question, read the
+shipped files (docs/goldsrc_offline_analysis.md); before writing up a visual bug, say what you saw in the
+issue's own terms and check it against the issue text ("Before concluding" there).

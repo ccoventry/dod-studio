@@ -17,7 +17,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     TITLE_BATCH: 'Day of Defeat Is Already Running',
     BODY_BATCH: 'The Half-Life engine is already running (hl.exe / hlae.exe), and this batch can\'t run in it (the activity log says why). Day of Defeat allows only one instance. Close the running game first, or force a relaunch to close it now.',
     FORCE_RELAUNCH_BUTTON: 'Force Relaunch',
-    COPY_VIEW_COMMAND_BUTTON: 'Copy View Command',
     CANCEL_BUTTON: 'Cancel',
   },
   // ── Export Configuration & Batch Capture Pipeline ────────────────────────
@@ -316,7 +315,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     ADD_DIRECTORY_BUTTON: 'Add Directory',
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
-    AUTO_CLEAR_PREVIEWS_LABEL: 'Auto-clear Previews',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
     // .dem files in Explorer (#528, file_types_settings.js).
     DEM_OPEN_WITH_LABEL: 'Show DoD Studio in Open With for .dem Files',
@@ -333,7 +331,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     scanWorkersHint: (totalGb) => totalGb
       ? `≈1.2 GB per worker; this PC has ${totalGb} GB`
       : '≈1.2 GB per worker',
-    CLEAR_PREVIEWS_BUTTON: 'Clear Previews...',
     NOTIFY_PATCHING_LABEL: 'Patching Started/Complete',
     NOTIFY_PATCHING_TITLE: 'One notification when patching begins, one when your demos are ready and capture is about to start. Not per-demo — decal clearing makes patching take real time now, but a toast per demo patched would be noise.',
     NOTIFY_DEMO_LOADING_LABEL: 'Demo Loading',

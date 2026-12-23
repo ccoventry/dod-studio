@@ -299,6 +299,8 @@ pub fn poll() {
     // not the fallback timer thread's ticks.
     if engine::on_engine_thread() {
         crate::hang::beat();
+        crate::crash_test::poll();
+        crate::crash_dump::keep_filter();
     }
     // Cvar-backed polling: each reads a `CVAR_*` pointer that stays null
     // when its cvar did not register, and then does nothing.
@@ -553,9 +555,7 @@ fn log_level_changes() {
     if name.is_empty() {
         return;
     }
-    let hash = name.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
+    let hash = analysis::fnv1a::fnv1a32(&[name]);
     if LAST.swap(hash, Ordering::Relaxed) != hash {
         unsafe { crate::debug::report(&format!("level: {}", String::from_utf8_lossy(name))) };
     }

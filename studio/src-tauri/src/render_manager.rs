@@ -24,7 +24,7 @@ use native::hlcr::renderer::{
     RenderUpdate, RenderWakeLock, hold_render_wake_lock, job_peak_reservation_estimate,
     job_reservation_estimate, run_render_job,
 };
-use native::hlcr::scanner::{ClipData, ClipType, clip_is_skip_eligible, scan_folder_background};
+use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::log_markdown;
@@ -48,6 +48,8 @@ mod autosave;
 mod clear;
 #[path = "render_job_codec.rs"]
 mod job_codec;
+#[path = "render_job_view.rs"]
+mod job_view;
 #[path = "render_start.rs"]
 mod start;
 pub use autosave::RenderAutosaveSummary;
@@ -55,6 +57,7 @@ use autosave::{
     RecoverySettings, autosave_path, mark_finished_in_autosave_to, recovered_config, recovered_jobs,
 };
 use clear::ClearOutcome;
+pub use job_view::RenderJobView;
 
 #[path = "render_slots.rs"]
 mod slots;
@@ -229,127 +232,6 @@ fn stamp_finished_render(attempt: &RenderAttempt, take_key: &str) -> Option<Stri
 fn first_error_line(log: &str) -> Option<String> {
     let line = log.lines().map(str::trim).find(|l| !l.is_empty())?;
     Some(line.chars().take(200).collect())
-}
-
-#[derive(Clone, Serialize)]
-pub struct RenderJobView {
-    pub id: String,
-    pub name: String,
-    pub stream: String,
-    /// The stream folder inside `take_folder` this job renders from (`all`,
-    /// or `hudColor` for a HUD pair): what the take preview (#1069) shows.
-    pub stream_folder: String,
-    pub frames: usize,
-    pub date: String,
-    pub status: String,
-    pub speed: String,
-    pub progress: u32,
-    pub error_log: Option<String>,
-    /// e.g. "ProRes @ 300fps" — this job's own settings, not the panel's
-    /// current ones. A single summary string rather than separate
-    /// codec/fps columns so a future new setting doesn't need its own
-    /// column too.
-    pub settings_summary: String,
-    /// Encoded output file, once finished. Empty until then.
-    pub output_path: String,
-    /// Real size of the encoded file, once finished. `None` otherwise — the
-    /// frontend shows a dash rather than a per-row estimate for anything not
-    /// yet Finished.
-    pub output_size_bytes: Option<u64>,
-    /// Source take folder (captured BMPs/WAV) — always known, even before
-    /// this job has rendered, so "reveal in Explorer" works pre- and
-    /// post-render.
-    pub take_folder: String,
-    /// The take's key in the project's take index (`session/block`, as
-    /// `render_take_finished` sends it), so the frontend can tell whose
-    /// highlight a clip is (#429's nameplates). Empty for a take outside a
-    /// session folder.
-    pub take_key: String,
-    /// This job's codec as a `RenderCodec::to_str_id()` value — what
-    /// `set_render_job_codec` expects back, and what the frontend checks
-    /// against `"source_copy"` to show the Skip toggle as checked.
-    pub codec_id: String,
-    /// This job's raw custom-codec args, when `codec_id == "custom"` —
-    /// empty otherwise. The frontend carries this forward across a Skip
-    /// toggle the same way it already does `codec_id`, so unchecking Skip
-    /// restores the actual args, not just the fact that the codec was Custom.
-    pub custom_codec_args: String,
-    /// Whether "Skip (keep original)" is an offerable choice for this job —
-    /// only true for an OBS-shaped clip (its own muxed-in audio, not HUD/alpha,
-    /// a captured video). `set_render_job_codec` enforces the same rule; this
-    /// is what lets the frontend decide whether to show the toggle at all.
-    pub skip_available: bool,
-    /// Every recorded render of this job's stream of the take, oldest first
-    /// (#438).
-    pub history: Vec<HistoryEntry>,
-    /// When the attempt rendering now started: the history's `started` entry
-    /// with this time is in progress, any other `started` one was cut off.
-    pub current_attempt: Option<u64>,
-    /// Why the take is a partial OBS take (#2110), which the row says; take
-    /// cleanup leaves such a take alone. `None` for a whole take.
-    pub partial: Option<native::obs::take_state::PartialTake>,
-}
-
-impl RenderJobRuntime {
-    fn to_view(&self) -> RenderJobView {
-        let is_source_copy = self.codec == RenderCodec::SourceCopy;
-        // Custom's `label()` is just the fixed word "Custom" -- the actual
-        // args live in `custom_codec_args`, so the summary has to build them
-        // in specially rather than through `label()` alone.
-        let codec_label = if self.codec == RenderCodec::Custom {
-            format!("Custom ({})", self.custom_codec_args)
-        } else {
-            self.codec.label().to_string()
-        };
-        RenderJobView {
-            id: self.id.clone(),
-            name: self
-                .clip
-                .clip_name
-                .clone()
-                .unwrap_or_else(|| self.clip.base_name.clone()),
-            stream: if self.clip.clip_type == ClipType::HudOnly {
-                "HUD ONLY".to_string()
-            } else {
-                self.clip.img_folder.clone()
-            },
-            stream_folder: self.clip.img_folder.clone(),
-            frames: self.clip.frame_count,
-            date: self.clip.date.clone(),
-            status: self.status.clone(),
-            speed: self.speed.clone(),
-            progress: self.progress,
-            error_log: self.error_log.clone(),
-            // Skip mode never reads `fps` — showing it would imply a setting
-            // that has no effect on a plain file copy. Nor does a captured
-            // video, which carries its own rate.
-            settings_summary: if is_source_copy || self.clip.video_file.is_some() {
-                codec_label
-            } else {
-                match self.take_fps {
-                    Some(fps) => format!("{} @ {}fps (as captured)", codec_label, fps),
-                    None => format!("{} @ {}fps (Render Settings)", codec_label, self.fps),
-                }
-            },
-            output_path: self.output_path.clone(),
-            output_size_bytes: self.output_size_bytes,
-            take_folder: self.clip.take_folder.clone(),
-            take_key: take_key(std::path::Path::new(&self.clip.take_folder)).unwrap_or_default(),
-            codec_id: self.codec.to_str_id().to_string(),
-            custom_codec_args: self.custom_codec_args.clone(),
-            skip_available: clip_is_skip_eligible(&self.clip),
-            history: {
-                let stream = attempt_stream(&self.clip);
-                self.history
-                    .iter()
-                    .filter(|h| h.attempt.stream == stream)
-                    .cloned()
-                    .collect()
-            },
-            current_attempt: self.current_attempt,
-            partial: self.clip.partial,
-        }
-    }
 }
 
 // ── Manager state ────────────────────────────────────────────────────────────
@@ -650,13 +532,13 @@ impl RenderManager {
             .map(|j| j.clip.take_folder.clone())
     }
 
-    /// The queued jobs' takes and settings, for [`first_wave_pieces`]: copied
-    /// out so the estimates, which read take headers, run without the lock.
-    pub(crate) fn queued_takes(&self) -> Vec<QueuedTake> {
+    /// The takes and settings of the jobs in `statuses`, copied out so the
+    /// estimates, which read take files and headers, run without the lock.
+    pub(crate) fn takes_in(&self, statuses: &[&str]) -> Vec<JobTake> {
         lock_or_recover(&self.jobs)
             .iter()
-            .filter(|j| j.status == "Queued")
-            .map(|j| QueuedTake {
+            .filter(|j| statuses.contains(&j.status.as_str()))
+            .map(|j| JobTake {
                 clip: j.clip.clone(),
                 codec: j.codec,
                 custom_args: j.custom_codec_args.clone(),
@@ -1550,8 +1432,8 @@ async fn scan_and_merge(
     Ok(summary)
 }
 
-/// One queued job's take and settings, as [`first_wave_pieces`] reads them.
-pub(crate) struct QueuedTake {
+/// One job's take and settings, as [`first_wave_pieces`] and the footer read them.
+pub(crate) struct JobTake {
     clip: ClipData,
     codec: RenderCodec,
     custom_args: String,
@@ -1587,13 +1469,13 @@ impl PieceRoom {
 
 /// What the first jobs to start need on the export drives, one figure per
 /// job, since each job writes to one drive: the largest `max_concurrent`
-/// estimates among the `queued` takes ([`RenderManager::queued_takes`]),
+/// estimates among the `queued` takes ([`RenderManager::takes_in`]),
 /// which is what `run_render_job`'s drive routing checks as they start
 /// together, with room as `room` says. Later jobs reserve from what
 /// finished renders actually wrote (#120). Reads take headers: run it off
 /// the async worker.
 fn first_wave_pieces(
-    queued: &[QueuedTake],
+    queued: &[JobTake],
     max_concurrent: usize,
     room: PieceRoom,
 ) -> (Vec<u64>, Option<Vec<u64>>) {
@@ -1605,7 +1487,7 @@ fn first_wave_pieces(
     let one_piece = largest(
         queued
             .iter()
-            .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args))
+            .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args, t.fps))
             .collect(),
     );
     if room == PieceRoom::ClipAlone {
@@ -1674,7 +1556,7 @@ pub async fn start_queued_render(
     let makes_room = crate::take_cleanup_manager::makes_room(&app);
     if state.makes_room_for_start(makes_room, &config.export_directories) {
         let stop = state.make_room_stop();
-        let queued = state.queued_takes();
+        let queued = state.takes_in(&["Queued"]);
         let targets = config.export_directories.clone();
         let max_concurrent = config.max_concurrent_renders;
         let room = PieceRoom::for_batch(resumable, &config.export_directories);
@@ -1786,22 +1668,14 @@ pub async fn cancel_render_job(
     job_id: String,
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
-    let mut jobs = lock_or_recover(&state.jobs);
-    let mutated = jobs
-        .iter_mut()
-        .find(|j| j.id == job_id)
-        .and_then(|job| state.cancel_row(job))
-        .unwrap_or(false);
-    drop(jobs);
-    if mutated {
-        state.sync_idle_autosave();
-    }
+    // A Rendering row being stopped leaves the recovery file too (#1916).
+    let (_, queued) = state.cancel_rows_to(&autosave_path(), |j| j.id == job_id);
     // A Queued job's status just changed here, directly — not from inside
     // the scheduler loop, which is what every other snapshot emission relies
     // on and isn't running at all if Start Render Batch hasn't been clicked
     // yet. Without this, the row silently stays "Queued" in the UI until
     // something unrelated happens to trigger the next snapshot. See #121.
-    if mutated {
+    if queued > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(())
@@ -1912,25 +1786,15 @@ pub async fn cancel_render_jobs(
     state: tauri::State<'_, RenderManager>,
     job_ids: Vec<String>,
 ) -> Result<(), String> {
-    let mut cancelled = 0usize;
-    let mut mutated = false;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut().filter(|j| job_ids.contains(&j.id)) {
-            if let Some(changed) = state.cancel_row(job) {
-                cancelled += 1;
-                mutated |= changed;
-            }
-        }
-    }
+    let (cancelled, _) = state.cancel_rows_to(&autosave_path(), |j| job_ids.contains(&j.id));
     log_markdown(&crate::messages::render::ticked_jobs_cancelled(
         cancelled,
         job_ids.len(),
     ));
     // A Queued job changed status outside the scheduler loop, which may not
-    // be running at all; the loop handles a Rendering one's own update.
-    if mutated {
-        state.sync_idle_autosave();
+    // be running at all; the loop handles a Rendering one's own update. A
+    // Rendering row being stopped left the recovery file above (#1916).
+    if cancelled > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(())
@@ -1944,17 +1808,9 @@ pub async fn cancel_queued_render_jobs(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
 ) -> Result<usize, String> {
-    let mut cancelled = 0usize;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut().filter(|j| j.status == "Queued") {
-            state.cancel_row(job);
-            cancelled += 1;
-        }
-    }
+    let (cancelled, _) = state.cancel_rows_to(&autosave_path(), |j| j.status == "Queued");
     log_markdown(&crate::messages::render::queued_jobs_cancelled(cancelled));
     if cancelled > 0 {
-        state.sync_idle_autosave();
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(cancelled)
@@ -2045,13 +1901,13 @@ pub async fn clear_render_queue(
 /// h264_nvenc). The frontend's label says so explicitly rather than implying
 /// a number this loose is a real prediction.
 /// Async so the main thread never waits on the jobs lock, which a scan's merge
-/// holds (#2022).
+/// holds (#2022). Take files are read off that lock (#1918).
 #[tauri::command(async)]
 pub fn get_render_required_estimate_gb(state: tauri::State<'_, RenderManager>) -> f64 {
-    let total: u64 = lock_or_recover(&state.jobs)
+    let total: u64 = state
+        .takes_in(&["Queued", "Rendering"])
         .iter()
-        .filter(|j| j.status == "Queued" || j.status == "Rendering")
-        .map(|j| job_reservation_estimate(&j.clip, j.codec, &j.custom_codec_args))
+        .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args, t.fps))
         .sum();
     total as f64 / 1_073_741_824.0
 }

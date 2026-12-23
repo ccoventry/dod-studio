@@ -463,7 +463,7 @@ async fn with_resumable_renders_off_a_take_is_not_segmented() {
 /// What `reserve_room` reserved for `job`, and whether it is segmented.
 async fn reserved_for(job: &RenderJob) -> (u64, bool) {
     let ledger = Arc::new(Mutex::new(HashMap::new()));
-    let (_, _guard, segments) = super::super::reserve_room(job, &ledger, FPS)
+    let (_, _guard, segments) = super::super::reserve_room(job, &ledger)
         .await
         .expect("room on the test drive");
     let reserved = ledger.lock().unwrap().values().sum();
@@ -482,7 +482,7 @@ async fn with_resumable_renders_off_room_is_reserved_for_the_clip_alone() {
     let mut config = config_for(&[&export], RenderCodec::ProRes422, "ffmpeg");
     let clip = clip_for(&take, None, false);
     let one_piece =
-        crate::hlcr::renderer::job_reservation_estimate(&clip, RenderCodec::ProRes422, "");
+        crate::hlcr::renderer::job_reservation_estimate(&clip, RenderCodec::ProRes422, "", FPS);
     let on = job_for(clip.clone(), config.clone());
     assert_eq!(reserved_for(&on).await, (2 * one_piece, true));
 
