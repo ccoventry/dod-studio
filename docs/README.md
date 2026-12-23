@@ -5,7 +5,8 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 ## Start here
 - [features.md](features.md) — what DoD Studio does today, page by page.
 - [app_architecture.md](app_architecture.md) — how the Tauri app, `native` and the parsers fit together, and the rules they follow.
-- [coding_standards.md](coding_standards.md) — how code here is written: one area per file, one task per function, names, types, errors, duplication, tests.
+- [coding_standards.md](coding_standards.md) — how code here is written: one area per file, one task per function, names, types, errors, duplication, tests, third-party tool versions.
+- [ui_guidelines.md](ui_guidelines.md) — how Studio's pages talk and behave: plain copy, chips and legends, grey out rather than explain after the click, warn rather than restrict, what a feature may decide for the user, keyboard shortcuts.
 - [goldsrc_dod_quirks.md](goldsrc_dod_quirks.md) — engine and DoD behaviour the pipeline depends on. Read before touching capture or patching.
 - [vac_safety.md](vac_safety.md) — what keeps the hook DLL away from VAC-secured servers.
 
@@ -41,6 +42,7 @@ Reference for people and coding agents working on DoD Studio. Work in progress l
 - [goldsrc-hooks/README.md](../goldsrc-hooks/README.md) — what each module does, how to build the DLL and test it in the game.
 - [dodstudio_commands.md](dodstudio_commands.md) — every `ds_*` cvar and command. Also the source of the wiki's Commands page.
 - [hook_setting_rules.md](hook_setting_rules.md) — how a hook console name is chosen and what its setting defaults to (stock look by default); moved out of CLAUDE.md, which keeps a summary.
+- [goldsrc_offline_analysis.md](goldsrc_offline_analysis.md) — read the shipped files before proposing a live test: pefile and capstone, `client.dll`'s RTTI, the sources to cross-check, the traps, and what to check before concluding from a test.
 - [goldsrc_client_dll_internals.md](goldsrc_client_dll_internals.md) — how DoD's `client.dll` is wired and how the hook reaches it.
 - [goldsrc_client_dll_survey.md](goldsrc_client_dll_survey.md) — what in `client.dll` can be controlled.
 - [goldsrc_hw_dll_survey.md](goldsrc_hw_dll_survey.md) — what in `hw.dll` HLAE already owns, how the engine reads a `playdemo` demo, and what is left.
