@@ -666,13 +666,27 @@ impl<'a> BatchLog<'a> {
             // The journal is taken aside and named in the log before the log
             // is written whole, so neither a cut nor a failed removal adds
             // its lines twice.
-            let taken = take_journal(&path).unwrap_or_else(|e| {
-                crate::log_markdown(&crate::messages::rename_log_not_saved(
-                    journal_of(&path).display(),
-                    e,
-                ));
-                None
-            });
+            let taken = match take_journal(&path) {
+                Ok(taken) => taken,
+                Err(e) => {
+                    // Another program holds the journal. The log and its
+                    // journal already hold every rename saved, so the rest go
+                    // in as lines: the log written whole would hold the
+                    // journal's lines a second time.
+                    let journal = journal_of(&path);
+                    crate::log_markdown(&crate::messages::rename_log_not_saved(
+                        journal.display(),
+                        e,
+                    ));
+                    if let Err(e) = append_to_journal(&journal, &self.log.renames[self.saved..]) {
+                        crate::log_markdown(&crate::messages::rename_log_not_saved(
+                            journal.display(),
+                            e,
+                        ));
+                    }
+                    return Some(path);
+                }
+            };
             self.log
                 .folded
                 .extend(taken.iter().map(|t| file_name(t.as_path())));
@@ -700,28 +714,46 @@ impl<'a> BatchLog<'a> {
     }
 }
 
-/// The log at `path` with the renames of its journals added: those taken
-/// aside and not named in `folded` (a batch's end or an Undo cut off before
-/// it saved), then, with `live`, the journal a batch adds to now. An undone
+/// Which of a log's journals [`read_log_with_journals`] adds.
+enum Journals {
+    /// Only those taken aside: what an Undo puts back, which leaves the
+    /// journal a batch adds to now for that batch's end.
+    TakenOnly,
+    /// Those taken aside, then the journal a batch adds to now.
+    TakenAndLive,
+}
+
+/// The log at `path` with the renames of its journals added (see
+/// [`read_log_with_journals`]).
+fn read_log(path: &Path) -> Option<RenameLog> {
+    read_log_with_journals(path, Journals::TakenAndLive, &taken_journals(path))
+}
+
+/// The log at `path` with the renames of the journals taken aside added,
+/// not those of the journal a batch adds to now; what an Undo reads once it
+/// has taken that journal aside (#1945).
+fn read_log_without_live_journal(path: &Path) -> Option<RenameLog> {
+    read_log_with_journals(path, Journals::TakenOnly, &taken_journals(path))
+}
+
+/// The log at `path` with the renames of its journals added: those in
+/// `taken` (its journals taken aside) not named in `folded` (a batch's end
+/// or an Undo cut off before it saved), then, with
+/// [`Journals::TakenAndLive`], the journal a batch adds to now. An undone
 /// log gets none: an Undo took them in. `None` when the log can't be read.
-fn read_log_with(path: &Path, live: bool) -> Option<RenameLog> {
+fn read_log_with_journals(path: &Path, journals: Journals, taken: &[PathBuf]) -> Option<RenameLog> {
     let mut log: RenameLog = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     if !log.undone {
-        for taken in taken_journals(path) {
-            if !log.folded.contains(&file_name(&taken)) {
-                log.renames.extend(read_journal(&taken));
+        for taken in taken {
+            if !log.folded.contains(&file_name(taken)) {
+                log.renames.extend(read_journal(taken));
             }
         }
-        if live {
+        if matches!(journals, Journals::TakenAndLive) {
             log.renames.extend(read_journal(&journal_of(path)));
         }
     }
     Some(log)
-}
-
-/// [`read_log_with`] its live journal.
-fn read_log(path: &Path) -> Option<RenameLog> {
-    read_log_with(path, true)
 }
 
 /// Whether the log at `path` (with its journals) still holds just
@@ -783,14 +815,21 @@ fn save_log(path: &Path, log: &RenameLog) -> std::io::Result<()> {
         })
 }
 
-/// The logs in `log_dir`, newest first (their names sort by time).
+/// The logs in `log_dir`, newest first (their names sort by time), each
+/// with its journals' renames added ([`read_log`]). The folder is listed
+/// once for them all, not once per log: it is never pruned.
 fn logs(log_dir: &Path) -> Vec<(PathBuf, RenameLog)> {
     let Ok(entries) = std::fs::read_dir(log_dir) else {
         return Vec::new();
     };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
+    let files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let taken: Vec<PathBuf> = files
+        .iter()
+        .filter(|p| is_taken_journal(p))
+        .cloned()
+        .collect();
+    let mut paths: Vec<PathBuf> = files
+        .into_iter()
         .filter(|p| {
             p.file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with("rename_"))
@@ -802,7 +841,8 @@ fn logs(log_dir: &Path) -> Vec<(PathBuf, RenameLog)> {
     paths
         .into_iter()
         .filter_map(|p| {
-            let log = read_log(&p)?;
+            let own = taken_journals_among(&p, &taken);
+            let log = read_log_with_journals(&p, Journals::TakenAndLive, &own)?;
             Some((p, log))
         })
         .collect()
@@ -836,7 +876,7 @@ pub fn undo_last_reporting(
     convert_records: &Path,
     on_done: &mut dyn FnMut(usize, usize),
 ) -> RenameOutcome {
-    let Some((path, _)) = logs(log_dir).into_iter().find(|(_, log)| !log.undone) else {
+    let Some((path, listed)) = logs(log_dir).into_iter().find(|(_, log)| !log.undone) else {
         return RenameOutcome::default();
     };
     // The batch's journal is taken aside first, so a batch still running in
@@ -847,10 +887,25 @@ pub fn undo_last_reporting(
             path.display(),
             e,
         ));
-        return RenameOutcome::default();
+        // Another program holds the journal. Each rename is reported, so the
+        // page says why nothing went back; the log is left as it was, so the
+        // Undo stays offered.
+        return RenameOutcome {
+            failed: listed
+                .renames
+                .iter()
+                .rev()
+                .map(|pair| RenameFailure {
+                    from: pair.to.clone(),
+                    to: pair.from.clone(),
+                    error: crate::messages::RENAME_UNDO_LOG_BUSY.to_string(),
+                })
+                .collect(),
+            ..RenameOutcome::default()
+        };
     }
     let taken = taken_journals(&path);
-    let Some(mut log) = read_log_with(&path, false) else {
+    let Some(mut log) = read_log_without_live_journal(&path) else {
         return RenameOutcome::default();
     };
     let mut outcome = RenameOutcome::default();
@@ -958,7 +1013,8 @@ fn keep_for_next_undo(
 #[path = "demo_rename_journal.rs"]
 mod journal;
 use journal::{
-    append_to_journal, journal_of, read_journal, remove_taken, take_journal, taken_journals,
+    append_to_journal, is_taken_journal, journal_of, read_journal, remove_taken, take_journal,
+    taken_journals, taken_journals_among,
 };
 
 #[cfg(test)]

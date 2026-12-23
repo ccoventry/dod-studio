@@ -666,6 +666,11 @@ pub const RENAME_NOT_IN_PLACE: &str =
     "a demo is only renamed within its own folder, never moved to another";
 pub const RENAME_SOURCE_GONE: &str = "the demo is no longer there";
 pub const RENAME_TARGET_EXISTS: &str = "a file with the new name is already there";
+/// Why each demo of an Undo stayed put when another program held the
+/// batch's undo log open (#1945); the activity log gets the error itself
+/// ([`rename_undo_journal_busy`]).
+pub const RENAME_UNDO_LOG_BUSY: &str =
+    "another program has the undo log open, so nothing was put back; try Undo again";
 
 pub fn rename_bad_name(name: &str) -> String {
     format!("`{name}` isn't a usable demo name")

@@ -16,13 +16,18 @@ pub(super) fn journal_of(path: &Path) -> PathBuf {
 
 /// Adds `pairs` to `journal`, one line each, in one write, so a Studio cut
 /// off mid-write leaves at worst a torn last line, which [`read_journal`]
-/// skips. Not flushed to the disk itself, which a closed or crashed Studio
-/// does not need (the system writes it), only a power cut. The file is
-/// opened for each write and closed after it, so an Undo in another Studio
-/// can always take it aside.
+/// skips. Each write starts with a newline, so a line torn by a write that
+/// failed partway (a full disk, a network folder that dropped) is never
+/// glued onto the first line of the next. Not flushed to the disk itself,
+/// which a closed or crashed Studio does not need (the system writes it),
+/// only a power cut. The file is opened for each write and closed after it,
+/// so an Undo in another Studio can always take it aside.
 pub(super) fn append_to_journal(journal: &Path, pairs: &[RenamePair]) -> std::io::Result<()> {
     use std::io::Write;
-    let mut lines = Vec::new();
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let mut lines = vec![b'\n'];
     for pair in pairs {
         lines.extend(serde_json::to_vec(pair)?);
         lines.push(b'\n');
@@ -35,7 +40,8 @@ pub(super) fn append_to_journal(journal: &Path, pairs: &[RenamePair]) -> std::io
 }
 
 /// The renames in `journal`, in order; none when there is none. A line that
-/// can't be read (torn by a Studio cut off mid-write) is skipped.
+/// can't be read (torn by a Studio cut off mid-write) is skipped, and so is
+/// the empty line each write starts with.
 pub(super) fn read_journal(journal: &Path) -> Vec<RenamePair> {
     let Ok(bytes) = std::fs::read(journal) else {
         return Vec::new();
@@ -66,24 +72,50 @@ pub(super) fn take_journal(path: &Path) -> std::io::Result<Option<PathBuf>> {
 /// The journals of the log at `path` taken aside and not yet removed,
 /// oldest first.
 pub(super) fn taken_journals(path: &Path) -> Vec<PathBuf> {
-    let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else {
+    let Some(dir) = path.parent() else {
         return Vec::new();
     };
-    let prefix = format!("{}.journal.", stem.to_string_lossy());
+    taken_journals_among(path, &taken_in(dir))
+}
+
+/// Every journal taken aside in the log folder `dir`, of any log.
+fn taken_in(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut taken: Vec<(Option<std::time::SystemTime>, PathBuf)> = entries
+    entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            let name = file_name(p);
-            name.starts_with(&prefix) && name.ends_with(".taken")
+        .filter(|p| is_taken_journal(p))
+        .collect()
+}
+
+/// Whether `file` in the log folder is a journal taken aside (of any log),
+/// so a reader of many logs lists the folder once and finds each log's
+/// with [`taken_journals_among`].
+pub(super) fn is_taken_journal(file: &Path) -> bool {
+    file_name(file).ends_with(".taken")
+}
+
+/// The journals of the log at `path` among `taken` (journals taken aside
+/// in its folder, see [`is_taken_journal`]), oldest first.
+pub(super) fn taken_journals_among(path: &Path, taken: &[PathBuf]) -> Vec<PathBuf> {
+    let Some(stem) = path.file_stem() else {
+        return Vec::new();
+    };
+    let prefix = format!("{}.journal.", stem.to_string_lossy());
+    let mut own: Vec<(Option<std::time::SystemTime>, PathBuf)> = taken
+        .iter()
+        .filter(|p| file_name(p).starts_with(&prefix))
+        .map(|p| {
+            (
+                std::fs::metadata(p).and_then(|m| m.modified()).ok(),
+                p.clone(),
+            )
         })
-        .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
         .collect();
-    taken.sort();
-    taken.into_iter().map(|(_, p)| p).collect()
+    own.sort();
+    own.into_iter().map(|(_, p)| p).collect()
 }
 
 /// Removes journals whose lines a log now holds; a failure is logged and
