@@ -10,6 +10,7 @@ const HANDOFF: StartBy = StartBy::Handoff {
 };
 use super::*;
 use native::hlcr::autosave::{RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus};
+use native::hlcr::scanner::ClipType;
 
 /// A hand-off's refusal as the user reads it (#2011).
 fn handoff_refusal(manager: &RenderManager, error: String, clears_seen: Option<usize>) -> String {
