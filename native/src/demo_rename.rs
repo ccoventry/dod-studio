@@ -576,7 +576,9 @@ pub fn apply_reporting(
 /// A running batch's Undo log (#1945). The log file is written after the
 /// first rename; each rename after it is added as one line to the log's
 /// journal (`rename_<time>_<n>.journal` beside it) as soon as it is done,
-/// and at the end the log is written whole and the journal goes. So a batch
+/// and at the end the log is written whole and the journal goes, unless
+/// another program holds the journal, when the rest are added to it as lines
+/// (or, if it can't be written either, go in a log of their own). So a batch
 /// cut off (Studio closed, a crash) keeps the Undo for every rename it
 /// added, while a big batch does not rewrite the whole log after every demo.
 /// [`read_log`] reads a log with its journal's lines added. A rename the
@@ -648,8 +650,10 @@ impl<'a> BatchLog<'a> {
         }
     }
 
-    /// Writes the log whole and lets its journal go; the batch's newest log,
-    /// if any. An Undo in another Studio (this one's is off while the batch
+    /// Writes the log whole and lets its journal go, unless another program
+    /// holds the journal, when the rest are added to it as lines (or, if it
+    /// can't be written either, go in a log of their own); the batch's newest
+    /// log, if any. An Undo in another Studio (this one's is off while the batch
     /// runs) may have reached the log meanwhile: saving over it would bring
     /// back the renames it put back. That Undo takes the journal aside first
     /// ([`take_journal`]), so the lines added after it are in a new journal:
@@ -683,6 +687,14 @@ impl<'a> BatchLog<'a> {
                             journal.display(),
                             e,
                         ));
+                        // Neither moved nor written: the rest go in a log of
+                        // their own, so their Undo is kept.
+                        let rest = RenameLog {
+                            renames: self.log.renames.split_off(self.saved),
+                            folded: Vec::new(),
+                            ..self.log
+                        };
+                        return write_log(self.dir, &rest).or(Some(path));
                     }
                     return Some(path);
                 }

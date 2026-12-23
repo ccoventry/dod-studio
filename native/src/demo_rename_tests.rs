@@ -338,6 +338,50 @@ fn a_batch_end_that_cannot_take_the_journal_aside_counts_each_rename_once() {
     assert_eq!(undoable(&logs).map(|b| b.count), Some(renames.len()));
 }
 
+/// A journal another program holds from before the batch's last rename to
+/// past its end can be neither added to nor taken aside: the renames it
+/// could not take go in a log of their own, so every rename keeps its Undo
+/// (#1945 review).
+#[cfg(windows)]
+#[test]
+fn a_journal_held_across_the_last_rename_keeps_its_undo_in_a_log_of_its_own() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_journal_held_last");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let renames = [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")];
+    let mut batch = BatchLog::new(&logs);
+    let mut held = None;
+    for (i, (from, to)) in renames.into_iter().enumerate() {
+        if i == 2 {
+            // Readable, but neither movable nor writable: a sharing violation.
+            let journal = journal_of(batch.path.as_ref().unwrap());
+            held = Some(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(1)
+                    .open(journal)
+                    .unwrap(),
+            );
+        }
+        std::fs::write(dir.join(from), from).unwrap();
+        std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+        batch.renamed(pair(&dir, from, to));
+    }
+    assert!(batch.finish().is_some());
+    drop(held);
+    let first = undo_last(&logs, &records);
+    let second = undo_last(&logs, &records);
+    assert_eq!(
+        first.renamed.len() + second.renamed.len(),
+        renames.len(),
+        "{first:?} {second:?}"
+    );
+    for (from, _) in renames {
+        assert!(dir.join(from).exists(), "{from}");
+    }
+    assert_eq!(undoable(&logs), None);
+}
+
 /// An Undo that can't take the batch's journal aside (another program holds
 /// it open) puts nothing back and reports each rename with why, so the page
 /// says so; the batch stays offered, and the next Undo puts it back (#1945
