@@ -31,7 +31,7 @@ export const REPORT_STRINGS = {
     SHOW_FILE_TITLE: 'Show this file in Explorer',
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
-    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. The logs still name the demos, maps and players you worked with. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins this PC remembers masked as words, but it can still hold anything else that was in memory. Some can stay in a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, and a PC name or sign-in right before .dll or .exe. Nothing is sent: you save one file and choose where it goes.',
+    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. In the logs, your PC name and the Steam sign-ins this PC remembers are masked where they name the PC or the account: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps them, so a demo, map or player name elsewhere in a line keeps its name, and the logs still name the demos, maps and players you worked with. A password setting\'s value is blanked in the logs: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins masked as words, but it can still hold anything else that was in memory. Some can stay in a log or a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space. Nothing is sent: you save one file and choose where it goes.',
     SAVE_BUTTON: 'Save report…',
     // Shown only while the form is what the saved zip holds, so nothing
     // unsaved is cleared (#1621).
@@ -82,6 +82,22 @@ export const REPORT_STRINGS = {
     TEXT_ZIP_HINT: '(The logs are in the .zip attached below.)',
     textCut: (name) => `(Cut to fit a web address: the whole text is ${name} in the .zip.)`,
     UNKNOWN_VERSION: 'unknown',
+    // The crash prompt (crash_notice.js): a toast at start or when Studio
+    // comes back to the front after the game or Studio closed unexpectedly.
+    crashToast: (what, time, more) => `${what} closed unexpectedly at ${time}.${more ? ` ${more}` : ''} Report it?`,
+    CRASH_WHAT_GAME: 'The game',
+    CRASH_WHAT_STUDIO: 'DoD Studio',
+    crashMore: (count) => `${count} more waiting.`,
+    CRASH_REVIEW: 'Review',
+    CRASH_NOT_NOW: 'Not now',
+    CRASH_NEVER: "Don't ask again",
+    // The description a crash's report starts with; the user adds what they
+    // were doing.
+    crashDescription: (what, time, detail) => `${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}.\n\nWhat I was doing: `,
+    CRASH_PROMPT_LABEL: 'After a crash',
+    CRASH_PROMPT_ASK: 'Ask me to report it',
+    CRASH_PROMPT_OFF: "Don't ask",
+    crashPromptFailed: (err) => `The crash setting could not be saved: ${err}`,
     // Log lines (#873).
     openedLog: 'Report a problem: opened',
     newReportLog: 'Report a problem: started a new report',
@@ -89,5 +105,7 @@ export const REPORT_STRINGS = {
     otherWayLog: 'Report a problem: showed the file and copied the text',
     githubFailedLog: (err) => `Report a problem: the GitHub issue page could not be opened: ${err}`,
     filesGoneLog: (count) => `Report a problem: ${count} ticked file(s) were gone when saving; the report says so`,
+    crashReviewLog: (id) => `Report a problem: opened for crash ${id}`,
+    crashNotNowLog: (id) => `Report a problem: crash ${id} set aside for now`,
   },
 };

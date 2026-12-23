@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use analysis::fnv1a::fnv1a32;
 use dod::le::{i32_at, u32_at};
 use serde::Serialize;
 
@@ -45,19 +46,6 @@ const MAP_DIRS: [&str; 2] = ["dod", "dod_downloads"];
 /// The folders a wad can be in, in the order the build looks
 /// (`goldsrc.map_textures`).
 const WAD_DIRS: [&str; 2] = ["dod", "valve"];
-
-/// FNV-1a, 32-bit, over `parts` in order: `hdcommon.fnv1a32`, the hook's
-/// `fnv1a32`.
-pub fn fnv1a32(parts: &[&[u8]]) -> u32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for part in parts {
-        for &b in *part {
-            hash ^= u32::from(b);
-            hash = hash.wrapping_mul(0x0100_0193);
-        }
-    }
-    hash
-}
 
 /// A texture name as it starts its file name: `hdcommon.file_stem_name`.
 /// Lowercased, with the characters Windows refuses in a file name, and

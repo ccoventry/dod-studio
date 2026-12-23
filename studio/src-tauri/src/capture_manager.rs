@@ -221,8 +221,6 @@ pub struct CapturePayload {
     #[serde(default)]
     pub auto_clear_logs: bool,
     #[serde(default)]
-    pub auto_clear_previews: bool,
-    #[serde(default)]
     pub auto_clear_temp_demos: bool,
     /// Timestamped batch id (e.g. `session_20260813_142233`) stamped by the
     /// frontend before dispatch; routes capture output into its own
@@ -340,7 +338,7 @@ pub struct SerializedStreak {
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
     /// The scanned file's size and start hash, checked against the file on
-    /// disk before a batch or preview patches it (#196). Absent from
+    /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
     #[serde(default)]
     pub source_key: Option<String>,
@@ -511,7 +509,6 @@ pub(crate) fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     cfg.hook_runs_batch = payload.hook_runs_batch;
     cfg.keep_game_behind = payload.keep_game_behind;
     cfg.auto_clear_logs = payload.auto_clear_logs;
-    cfg.auto_clear_previews = payload.auto_clear_previews;
     cfg.auto_clear_temp_demos = payload.auto_clear_temp_demos;
     cfg.session_id = payload.session_id.clone();
     cfg.init_commands = payload.init_commands.clone();
