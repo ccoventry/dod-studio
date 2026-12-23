@@ -149,7 +149,7 @@ mod tests {
     /// of it. None is in the tree (78 MB and more); set `DOD_CAMERA_DEMOS` to
     /// the folder holding them, or keep them in the PRE install's `dod\`.
     #[test]
-    #[ignore = "needs the #920 wsod25_ply2_m3_h2 demos"]
+    #[ignore = "needs the #920 wsod25_ply2_m3_h2 demos: DOD_CAMERA_DEMOS or the PRE install's dod folder"]
     fn the_rebuilt_copy_from_920_has_no_camera_data_and_the_recording_has() {
         const REBUILT: &str = "wsod25_ply2_m3_h2_m00cat.dem";
         const RECORDED: &str = "wsod25_ply2_m3_h2_m00cat-1_dod_armory_b6.dem";
