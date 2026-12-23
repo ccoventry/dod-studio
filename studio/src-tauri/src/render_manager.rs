@@ -1668,22 +1668,14 @@ pub async fn cancel_render_job(
     job_id: String,
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
-    let mut jobs = lock_or_recover(&state.jobs);
-    let mutated = jobs
-        .iter_mut()
-        .find(|j| j.id == job_id)
-        .and_then(|job| state.cancel_row(job))
-        .unwrap_or(false);
-    drop(jobs);
-    if mutated {
-        state.sync_idle_autosave();
-    }
+    // A Rendering row being stopped leaves the recovery file too (#1916).
+    let (_, queued) = state.cancel_rows_to(&autosave_path(), |j| j.id == job_id);
     // A Queued job's status just changed here, directly — not from inside
     // the scheduler loop, which is what every other snapshot emission relies
     // on and isn't running at all if Start Render Batch hasn't been clicked
     // yet. Without this, the row silently stays "Queued" in the UI until
     // something unrelated happens to trigger the next snapshot. See #121.
-    if mutated {
+    if queued > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(())
@@ -1794,25 +1786,15 @@ pub async fn cancel_render_jobs(
     state: tauri::State<'_, RenderManager>,
     job_ids: Vec<String>,
 ) -> Result<(), String> {
-    let mut cancelled = 0usize;
-    let mut mutated = false;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut().filter(|j| job_ids.contains(&j.id)) {
-            if let Some(changed) = state.cancel_row(job) {
-                cancelled += 1;
-                mutated |= changed;
-            }
-        }
-    }
+    let (cancelled, _) = state.cancel_rows_to(&autosave_path(), |j| job_ids.contains(&j.id));
     log_markdown(&crate::messages::render::ticked_jobs_cancelled(
         cancelled,
         job_ids.len(),
     ));
     // A Queued job changed status outside the scheduler loop, which may not
-    // be running at all; the loop handles a Rendering one's own update.
-    if mutated {
-        state.sync_idle_autosave();
+    // be running at all; the loop handles a Rendering one's own update. A
+    // Rendering row being stopped left the recovery file above (#1916).
+    if cancelled > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(())
@@ -1826,17 +1808,9 @@ pub async fn cancel_queued_render_jobs(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
 ) -> Result<usize, String> {
-    let mut cancelled = 0usize;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut().filter(|j| j.status == "Queued") {
-            state.cancel_row(job);
-            cancelled += 1;
-        }
-    }
+    let (cancelled, _) = state.cancel_rows_to(&autosave_path(), |j| j.status == "Queued");
     log_markdown(&crate::messages::render::queued_jobs_cancelled(cancelled));
     if cancelled > 0 {
-        state.sync_idle_autosave();
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(cancelled)
