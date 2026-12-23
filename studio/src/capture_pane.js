@@ -8,6 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { leaveOutDemosWithNoMap } from './no_map_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
 import { showToast } from './toast.js';
@@ -1142,19 +1143,20 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
 
   /**
    * Reads every Batch Capture Config field from the DOM plus the given
-   * cross-pane `state` (scanned demos, target drives) and assembles the
-   * `start_capture_batch` IPC payload. Returns `null` (after toasting the
-   * reason) if a required field is missing — callers must check for that
-   * before proceeding.
+   * cross-pane `state` (target drives) and assembles the
+   * `start_capture_batch` IPC payload, with the selected highlights of
+   * `demos`, the picked demos the batch captures (#2228). Returns `null`
+   * (after toasting the reason) if a required field is missing — callers
+   * must check for that before proceeding.
    */
-  function buildCapturePayload(state) {
+  function buildCapturePayload(state, demos) {
     const selectedStreaks = [];
     // Index-aligned with selectedStreaks — the owning demo's path, needed to
     // derive each streak's durable uid (streakUid takes demoPath + streak)
     // for the take index below.
     const selectedDemoPaths = [];
-    if (state.currentScannedDemos) {
-      state.currentScannedDemos.forEach(demo => {
+    if (demos) {
+      demos.forEach(demo => {
         if (demo.streaks) {
           demo.streaks.forEach(streak => {
             // Opt-in model (detail_pane.js) — see computeRequiredCaptureBytes above.
@@ -1281,21 +1283,22 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         return;
       }
 
+      precheck.step('maps');
+      // A demo damaged before its map starts never loads, and the batch would
+      // wait minutes on it: it is left out and named (#2228).
+      const picked = leaveOutDemosWithNoMap((state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true)));
+      if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
+      const pickedPaths = picked.map((d) => d.path);
       // A map a session crashed on before, for a reason the demo file can't
       // show (#207): ask before patching.
-      precheck.step('maps');
-      const pickedPaths = (state.currentScannedDemos || [])
-        .filter((d) => (d.streaks || []).some((s) => s.selected === true))
-        .map((d) => d.path);
       if (!(await confirmCrashMaps(pickedPaths))) return;
       // A demo over the game's entity limit needs no ask: the batch plays
       // a trimmed copy of it (#207, trimmed_demos.rs). One with no camera
       // data captures a frozen view (#920).
-      const picked = (state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true));
       if (!(await confirmNoCameraData(picked))) return;
 
       precheck.step('paths');
-      const activePayload = buildCapturePayload(state);
+      const activePayload = buildCapturePayload(state, picked);
       if (!activePayload) return; // buildCapturePayload already toasted the reason
 
       try {
