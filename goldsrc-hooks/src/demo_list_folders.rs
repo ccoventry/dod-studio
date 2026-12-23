@@ -22,9 +22,13 @@
 //!   fill is the only code that passes it -- gets this module's listing of the
 //!   current folder instead: `../`, each subfolder as `name/`, then the demos.
 //!   Every row is a full path from `dod/`, so a demo row is already what
-//!   `viewdemo` needs; one with a space is wrapped in quotes, which the
-//!   demo bar passes through unchanged. Every other call goes straight to the
-//!   file system.
+//!   `viewdemo` needs; one with a space or a `:` is wrapped in quotes, which
+//!   the demo bar passes through unchanged. A demo whose path has a `;` is
+//!   left out of the game's window (its own folders and Studio's analysed
+//!   demos alike): the movie builds' bar cuts the line there even inside
+//!   quotes, and the 2017 build's bar would run the rest as a second
+//!   command, so that build refuses the row. The Demos tab still lists and
+//!   loads it (#2148). Every other call goes straight to the file system.
 //! - **The window's `OnCommand`** (slot 87). `load` on a row ending in `/`
 //!   makes that folder current and runs the fill again, which re-reads the
 //!   list; any other row, and any other command, goes to the window's own
@@ -451,7 +455,9 @@ pub fn drives_rows(drives: &[char], up_row: bool) -> Vec<String> {
 
 /// Studio's analysed demos as rows: the up row when `up_row`, then each
 /// demo that is still on disk, as a quoted full path the way the drive
-/// listings spell theirs, sorted by name.
+/// listings spell theirs, sorted by name. The game's window (`up_row`)
+/// leaves out a demo whose path has a `;`, as [`rows`] does: its demo bar
+/// can't load one (#2148).
 pub fn studio_rows(
     paths: impl IntoIterator<Item = String>,
     on_disk: impl Fn(&str) -> bool,
@@ -460,6 +466,7 @@ pub fn studio_rows(
     let mut demos: Vec<String> = paths
         .into_iter()
         .map(|path| path.trim().replace('\\', "/"))
+        .filter(|path| !(up_row && path.contains(';')))
         .filter(|path| is_drive_path(path) && on_disk(path))
         .map(|path| format!("\"{path}\""))
         .collect();
@@ -866,6 +873,17 @@ fn rows(
             out.push(format!("{folder}{name}/"));
         } else if name.to_ascii_lowercase().ends_with(".dem") {
             let path = format!("{folder}{name}");
+            // The game's window (the one with the up row) hands a demo row to
+            // its demo bar. The movie builds' bar cuts `viewdemo <row>` at
+            // the first `;`, quoted or not, and so opens a file that is not
+            // there; the 2017 build's bar doesn't cut, so the rest would run
+            // as a second command, and `refuse_load` refuses the row. Either
+            // way it can't load from there: such a demo is left out of that
+            // window and loads from the Demos tab, which runs its own quoted
+            // line (#2148).
+            if up_row && path.contains(';') {
+                continue;
+            }
             // The demo bar runs `viewdemo <row>` unquoted, and the console
             // splits an unquoted `D:/...` at the `:`.
             demos.push(if path.contains(' ') || path.contains(':') {

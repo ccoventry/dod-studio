@@ -40,7 +40,8 @@ ALWAYS_ALL = [
 # outside their own folder: `localizations/` (analysis's build script),
 # `blender/` and `vegas/` (bundled by tauri.conf.json, which tauri-build checks),
 # rustfmt/clippy config, and the frontend files a Rust test reads to
-# check a mirrored constant (scan_version.js, agr_rate.js, covered_demos.js), and the two pages
+# check a mirrored constant (scan_version.js, agr_rate.js, covered_demos.js,
+# watch_in_game_logic.js), and the two pages
 # that read the scan event's `scan_id` field (queue_scan.js, rescan_recent.js),
 # and the Clear Queue refusals' words the Render tab matches
 # (render_clear_refusals.js). A new Rust test that reads a file outside the
@@ -54,6 +55,7 @@ RUST = [
     "studio/src/scan_version.js", "studio/src/agr_rate.js", "studio/src/covered_demos.js",
     "studio/src/queue_scan.js", "studio/src/rescan_recent.js",
     "studio/src/render_clear_refusals.js",
+    "studio/src/watch_in_game_logic.js",
 ]
 
 # Hooks 32-bit: the hook crate, the crates it depends on, and the native files
@@ -65,9 +67,11 @@ HOOKS = [
 
 # The Playwright suite: the frontend, its harness and its config. Vitest is not
 # here; it reads Rust and web-analyzer files, so it runs on every PR (in
-# Frontend lint).
+# Frontend lint). tauri.conf.json holds the content security policy the suite
+# serves the app shell with (tests/e2e/fixtures.js, #2157).
 FRONTEND = ["studio/"]
 FRONTEND_EXCLUDE = ["studio/src-tauri/"]
+FRONTEND_ALSO = ["studio/src-tauri/tauri.conf.json"]
 
 # Web analyzer and Python: the wasm build's crates, the web analyzer's page and
 # tests, and every Python file CI compiles or tests. The page is bundled with
@@ -78,9 +82,7 @@ WEB_AND_PYTHON = [
     "studio/src/", "studio/tests/web/", "studio/vite.config.web.js", "studio/playwright.config.web.js",
 ]
 
-DOCS = ["docs/", "*.md"]
-
-OUTPUTS = ["everything", "docs_only", "rust", "hooks", "frontend", "web_python"]
+OUTPUTS = ["everything", "rust", "hooks", "frontend", "web_python"]
 
 
 def matches(path, pattern):
@@ -103,16 +105,14 @@ def decide(event, base, paths):
     paths = [p.strip().replace("\\", "/") for p in paths if p.strip()]
     everything = event != "pull_request" or base != "dev" or not paths or any_match(paths, ALWAYS_ALL)
     if everything:
-        return {name: name != "docs_only" for name in OUTPUTS}
+        return {name: True for name in OUTPUTS}
     areas = {
         "rust": any_match(paths, RUST),
         "hooks": any_match(paths, HOOKS),
-        "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE),
+        "frontend": any_match(paths, FRONTEND, FRONTEND_EXCLUDE) or any_match(paths, FRONTEND_ALSO),
         "web_python": any_match(paths, WEB_AND_PYTHON),
     }
-    # Only a report line: a README inside a crate still runs that crate's jobs.
-    docs_only = not any(areas.values()) and all(any(matches(p, d) for d in DOCS) for p in paths)
-    return {"everything": False, "docs_only": docs_only, **areas}
+    return {"everything": False, **areas}
 
 
 def main(argv=None):
@@ -126,8 +126,9 @@ def main(argv=None):
     result = decide(args.event, args.base, paths)
     for name in OUTPUTS:
         print(f"{name}={'true' if result[name] else 'false'}")
-    print(f"{len([p for p in paths if p.strip()])} changed files: "
-          + ", ".join(n for n in OUTPUTS if result[n]), file=sys.stderr)
+    # "none" so a docs-only PR's line doesn't end in nothing (#2175).
+    areas = ", ".join(n for n in OUTPUTS if result[n]) or "none"
+    print(f"{len([p for p in paths if p.strip()])} changed files: {areas}", file=sys.stderr)
     return 0
 
 

@@ -11,8 +11,11 @@
 //! - [`secrets`]: a password's value blanked in the logs.
 //! - [`bundle`]: the zip, with a long log cut to its end.
 //! - [`versions`]: Studio, channel, engine build, HLAE, Windows.
+//! - [`crash_notices`]: the crashes since Studio last looked, which it asks
+//!   the user to report.
 
 pub mod bundle;
+pub mod crash_notices;
 pub mod files;
 pub mod identity;
 pub mod mask;

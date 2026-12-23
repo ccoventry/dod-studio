@@ -589,7 +589,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   }
 
   const filteredDemos = getVisibleDemos();
-  renderQueueTotals(filteredDemos, currentDemos.length);
+  renderQueueTotals(filteredDemos, currentDemos.length, currentSame);
 
   if (filteredDemos.length === 0) {
     tableBody.innerHTML =

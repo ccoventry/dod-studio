@@ -70,6 +70,12 @@ always ends the game it started, and only that one.
                                 log, so it sets ds_spec_match_pov 1 first (off by
                                 default since #1770); set it back after if needed
 
+`waitfor`, `expect` and `expect_not` read the hook log too, and the hook's start-up
+line ("demo_damage: watching Host_EndGame (+0x...) and Host_Error (+0x...)") names
+both engine functions within a second of launch. To match the engine's own end or
+error, write `Host_EndGame:` / `Host_Error:` with the colon, as play_through.py's
+END_WAIT does (#2069).
+
 Examples:
 
     python goldsrc-hooks/tools/game_probe.py --install pre --demo ktps8w1-m00cat_soul_lenn_h2 ^

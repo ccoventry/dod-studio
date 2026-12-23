@@ -82,6 +82,22 @@ export const REPORT_STRINGS = {
     TEXT_ZIP_HINT: '(The logs are in the .zip attached below.)',
     textCut: (name) => `(Cut to fit a web address: the whole text is ${name} in the .zip.)`,
     UNKNOWN_VERSION: 'unknown',
+    // The crash prompt (crash_notice.js): a toast at start or when Studio
+    // comes back to the front after the game or Studio closed unexpectedly.
+    crashToast: (what, time, more) => `${what} closed unexpectedly at ${time}.${more ? ` ${more}` : ''} Report it?`,
+    CRASH_WHAT_GAME: 'The game',
+    CRASH_WHAT_STUDIO: 'DoD Studio',
+    crashMore: (count) => `${count} more waiting.`,
+    CRASH_REVIEW: 'Review',
+    CRASH_NOT_NOW: 'Not now',
+    CRASH_NEVER: "Don't ask again",
+    // The description a crash's report starts with; the user adds what they
+    // were doing.
+    crashDescription: (what, time, detail) => `${what} closed unexpectedly at ${time}${detail ? ` (${detail})` : ''}.\n\nWhat I was doing: `,
+    CRASH_PROMPT_LABEL: 'After a crash',
+    CRASH_PROMPT_ASK: 'Ask me to report it',
+    CRASH_PROMPT_OFF: "Don't ask",
+    crashPromptFailed: (err) => `The crash setting could not be saved: ${err}`,
     // Log lines (#873).
     openedLog: 'Report a problem: opened',
     newReportLog: 'Report a problem: started a new report',
@@ -89,5 +105,7 @@ export const REPORT_STRINGS = {
     otherWayLog: 'Report a problem: showed the file and copied the text',
     githubFailedLog: (err) => `Report a problem: the GitHub issue page could not be opened: ${err}`,
     filesGoneLog: (count) => `Report a problem: ${count} ticked file(s) were gone when saving; the report says so`,
+    crashReviewLog: (id) => `Report a problem: opened for crash ${id}`,
+    crashNotNowLog: (id) => `Report a problem: crash ${id} set aside for now`,
   },
 };

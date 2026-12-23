@@ -146,6 +146,12 @@ fn ensure_listener(app: AppHandle, pid: u32) {
     });
 }
 
+/// Whether a review runs in game `pid`: its answers are being read until it
+/// ends (a watch stops it before sending its own batch, #2113).
+pub fn review_running_in(pid: u32) -> bool {
+    *lock_or_recover(&LISTENING) == Some(pid)
+}
+
 /// Reads `pid`'s events pipe until the review ends or the game is gone,
 /// emitting each review line. The pipe keeps lines written while nobody read
 /// it, so an answer given during a reconnect still arrives. It takes one
@@ -295,6 +301,9 @@ pub async fn start_highlight_review(
         }
     };
     crate::review_copies::sent(copies);
+    // The review reads the game's events pipe, which takes one reader: Watch
+    // in Game's follow lets go of it (#2113).
+    crate::watch_in_game::let_go_of_the_game();
     native::log_markdown(&crate::messages::review::highlights_sent(
         count, pid, launched,
     ));
