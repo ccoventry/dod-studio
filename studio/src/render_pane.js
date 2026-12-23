@@ -50,8 +50,7 @@ import { startClipRelink } from './clip_relink.js';
 import { startVegasRelinkExport } from './vegas_relink_export.js';
 import { startVegasScriptInstall } from './vegas_script_install.js';
 import { startTakeTidy } from './take_tidy.js';
-import { save } from '@tauri-apps/plugin-dialog';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickSaveFile } from './pick_path.js';
 import { notify } from './os_notifications.js';
 import { finishClipsOwnsJobs, finishCodecsInUse } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
@@ -687,10 +686,10 @@ async function exportMarkerList(getTakeIndex, getAllDemos) {
     showToast(STRINGS.RENDER.EXPORT_MARKERS_NONE, 'info');
     return;
   }
-  const path = await whileDialogOpens(() => save({
+  const path = await pickSaveFile({
     defaultPath: 'dod_markers.csv',
     filters: [{ name: 'CSV', extensions: ['csv'] }],
-  })).catch((err) => {
+  }).catch((err) => {
     console.error('Save dialog failed:', err);
     return null;
   });
@@ -819,12 +818,6 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     if (!takeIndex || !demos) return;
 
     const uids = new Set(resolveTake(takeIndex, takeKey));
-    // Logged unconditionally (hit or miss) so a lookup against a real,
-    // already-loaded index is visible even when it resolves nothing — the
-    // index's total entry count here is exactly what the previous
-    // "[take-index] Loaded from ..." log reported, proving this lookup runs
-    // against that same loaded data rather than something rebuilt in memory.
-    console.log(`[take-index] Resolving ${takeKey} against ${Object.keys(takeIndex).length} loaded take(s) — found ${uids.size} uid(s)`, Array.from(uids));
     if (uids.size === 0) return;
 
     let advanced = 0;
