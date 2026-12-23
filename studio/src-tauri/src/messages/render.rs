@@ -119,12 +119,10 @@ fn normalized_custom_args(args: &str) -> String {
 /// argument text, never a per-take expanded command, so every take of one
 /// custom setup shares it.
 pub fn custom_args_hash(args: &str) -> String {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in normalized_custom_args(args).bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    format!("{hash:08x}")
+    format!(
+        "{:08x}",
+        analysis::fnv1a::fnv1a32(&[normalized_custom_args(args).as_bytes()])
+    )
 }
 
 /// What follows `codec=` on a take line: the codec id, and for Custom also
@@ -564,6 +562,7 @@ mod tests {
         );
         // Pinned so a change to the hash is a deliberate one.
         assert_eq!(custom_args_hash(""), "811c9dc5");
+        assert_eq!(custom_args_hash("abc"), "1a47e90b");
     }
 
     #[test]
