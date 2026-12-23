@@ -112,6 +112,12 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/hlcr/renderer.rs", 1199),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
+    // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
+    // job; the Undo log's journal lives in `demo_rename_journal.rs`. The
+    // review's round 3 cases (a journal another program holds open at the
+    // batch's end or at Undo, and the log read split by which journals it
+    // adds) took it over the prompt.
+    ("native/src/demo_rename.rs", 1050),
 ];
 
 #[test]
