@@ -10,8 +10,10 @@ use serde::Serialize;
 pub const LOG_DAYS: i64 = 2;
 
 /// A text log longer than this goes in as its last this-many bytes, at a line
-/// start, with a note saying so. A day of the hook's debug logging has reached
-/// 102 MB; an ordinary day is 2-14 MB, and the end is where a problem is.
+/// start, with a note saying so. Before the hook log's daily cap (#2164) a day
+/// of its debug logging reached 102 MB; a day now stops at 50 MB, past which
+/// only the crash, session and map lines go in, up to 60 MB. An ordinary day
+/// is 2-14 MB, and the end is where a problem is.
 pub const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
 const ACTIVITY_PREFIX: &str = "activity_";
