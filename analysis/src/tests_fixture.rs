@@ -319,7 +319,7 @@ mod damaged {
     /// minute or two after the clan match went live. Not in the tree (19.6 MB);
     /// set `DOD_DAMAGED_DEMO` to it, or keep it in the POST install's `dod\`.
     #[test]
-    #[ignore = "needs hltv-2508021304-dod_solitude_b2.dem from #811"]
+    #[ignore = "needs hltv-2508021304-dod_solitude_b2.dem from #811: DOD_DAMAGED_DEMO or the POST install's dod folder"]
     fn the_damaged_demo_from_811_reads_up_to_its_break() {
         let path = std::env::var_os("DOD_DAMAGED_DEMO")
             .map(std::path::PathBuf::from)
@@ -365,7 +365,7 @@ mod damaged {
     /// 115 MB each); set `DOD_SALVAGE_DEMOS` to the folder holding them, or
     /// keep them in the PRE install's `dod\`.
     #[test]
-    #[ignore = "needs the four damaged monday-wsod25_r07 demos from #15"]
+    #[ignore = "needs the four damaged monday-wsod25_r07 demos from #15: DOD_SALVAGE_DEMOS or the PRE install's dod folder"]
     fn the_damaged_pov_demos_from_15_read_up_to_their_first_hole() {
         const DEMOS: [&str; 4] = [
             "monday-wsod25_r07_m1_h1.dem",

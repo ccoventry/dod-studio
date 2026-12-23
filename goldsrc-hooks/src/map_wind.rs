@@ -238,12 +238,6 @@ fn level_name() -> Option<&'static [u8]> {
     (!name.is_empty()).then_some(name)
 }
 
-fn fnv1a(bytes: &[u8]) -> u32 {
-    bytes.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    })
-}
-
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -270,7 +264,7 @@ fn log_map_wind() {
     let (Some(wind), Some(name)) = (map_wind(), level_name()) else {
         return;
     };
-    let (bits, hash) = (pack(wind), fnv1a(name));
+    let (bits, hash) = (pack(wind), analysis::fnv1a::fnv1a32(&[name]));
     if LOGGED_WIND.load(Ordering::Relaxed) == bits && LOGGED_LEVEL.load(Ordering::Relaxed) == hash {
         return;
     }
