@@ -148,7 +148,13 @@ pub fn install() {
         return;
     }
     #[cfg(target_arch = "x86")]
-    std::thread::spawn(move || server::serve(receiver));
+    if let Err(e) = crate::threads::spawn("ds_events_pipe", move || server::serve(receiver)) {
+        unsafe {
+            crate::debug::report(&format!(
+                "events: the pipe thread did not start ({e}); Studio reads qconsole.log instead"
+            ))
+        };
+    }
     #[cfg(not(target_arch = "x86"))]
     drop(receiver);
     if try_wrap() {
