@@ -31,7 +31,7 @@
 //! `AddSearchPath` runs on the thread that opens the demo, the engine's.
 //!
 //! Without the hook DLL, a demo on another drive still needs a copy in
-//! `dod\` (a batch) or a patched copy (a preview).
+//! `dod\` (a batch), and Launch Preview can't play it (#2269).
 //!
 //! `tools/verify_demo_other_drives.py` checks the slots and the `:` assert
 //! against both movie installs.

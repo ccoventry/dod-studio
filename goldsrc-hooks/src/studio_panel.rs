@@ -417,17 +417,6 @@ const ROW_KEY: &CStr = c"demoname";
 /// [`ROW_KEY`], the list's own first column, shows just the name (#409).
 const PATH_KEY: &CStr = c"dodstudio_path";
 
-/// The `viewdemo` line for a row of the Load Demo list: the row as is when it
-/// is already quoted or has no space, quoted otherwise.
-fn viewdemo_line(row: &str) -> String {
-    let row = row.trim();
-    if row.starts_with('"') || !row.contains(' ') {
-        format!("viewdemo {row}\n")
-    } else {
-        format!("viewdemo \"{row}\"\n")
-    }
-}
-
 /// What each page is allocated, comfortably more than `PropertyPage` (the
 /// smallest Options page, a subclass with its own fields, is 0xc0 on
 /// pre-Anniversary and 0xcc on Anniversary). Extra room is never touched.

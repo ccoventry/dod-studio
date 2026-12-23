@@ -303,7 +303,7 @@ function rowButtons(p) {
       title="${escapeHtml(STRINGS.MAP_WADS.GET_BUTTON_TITLE)}">${STRINGS.MAP_WADS.GET_BUTTON}</button>`;
   }
   return `${buildButtons(p)}
-    <button class="map-download-btn" data-key="${p.key}">
+    <button class="map-download-btn" data-key="${escapeHtml(p.key)}">
       ${STRINGS.MAPS.DOWNLOAD_BUTTON}
     </button>`;
 }
