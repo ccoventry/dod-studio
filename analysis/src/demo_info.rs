@@ -315,10 +315,11 @@ pub(crate) fn is_hltv_demo(demo: &Demo) -> bool {
 /// A message only an HLTV proxy's recording carries: `svc_hltv`, or a
 /// director command that drives the auto-director's camera.
 ///
-/// Not *any* `svc_director` (#351): DoD Studio injects its own into every
-/// patched preview of a POV demo, and those read as HLTV. Its injections are
-/// only DRC_CMD_MESSAGE (0x06) and DRC_CMD_STUFFTEXT (0x0A) -- bookmarks and
-/// console commands -- and neither moves a camera, so they don't count. The
+/// Not *any* `svc_director` (#351): DoD Studio injects its own into a
+/// patched copy of a POV demo, and those read as HLTV. Its injections are
+/// only DRC_CMD_STUFFTEXT (0x0A) console commands, and DRC_CMD_MESSAGE (0x06)
+/// bookmarks in a Launch Preview copy from before #2269; neither moves a
+/// camera, so they don't count. The
 /// same rule was worked out in `examples/hltv_shot_gap_probe.rs` (3f3663e).
 pub(crate) fn is_hltv_message(message: &EngineMessage) -> bool {
     const DRC_CMD_MESSAGE: u8 = 0x06;

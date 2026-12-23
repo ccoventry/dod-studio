@@ -92,39 +92,14 @@ fn write_director_event_payload(
     Ok(total_bytes as i32)
 }
 
-// Forces the spectator view into one player's eyes by injecting
-// `DRC_CMD_INEYE`, as a **standalone** network-message frame.
-//
-// Standalone is the whole point. An HLTV demo carries every player's
-// highlights and its camera is the auto-director's, so putting the view on the
-// player a clip is about used to mean clicking through spectator targets by
-// hand. The first attempt at doing it from the stream prepended this
-// svc_director inside the *existing* frame's payload instead of writing its
-// own frame, and the result would not play at all -- "illegal server message"
-// and "packet read overflow" on load, which is the documented consequence of
-// interleaving injected messages into an existing packet.
-//
-// Used by `preview_cli --player`; see `HIJACK_REASSERT_SECONDS` for why it is
-// written repeatedly rather than once.
-//
-// It is NOT about first-person demos. Those already record the only camera
-// they have, and the Highlights table filters a POV demo down to the recording
-// player (`isVisibleStreak`, `detail_pane.js`), so nothing there needs a view
-// hijack. Other players' streaks are scanned out of a POV demo only so the
-// Demo Analyzer can build a scoreboard from them.
-//
-// Anything reasoning about where the capture camera is — the decal flush's
-// visibility test most of all — reads the demo's recorded `refparams`, which
-// is correct exactly while this stays unused. Switching it on moves the camera
-// away from what those samples describe, and the flush would have to follow.
 // GoldSrc's director stream cannot aim DoD's spectator camera. DoD 1.3's
 // client handles DRC commands 1-10 only -- its jump table has exactly ten
 // entries behind a `cmp cmd-1, 9 / ja default` bounds check -- so DRC_CMD_CHASE
 // (11) and DRC_CMD_INEYE (12) fall straight through and are discarded. The
 // in-eye hijack that used to live here was removed once that was read out of
-// client.dll; see docs/goldsrc_client_dll_internals.md. The two director
-// commands this file does inject, MESSAGE (6) and STUFFTEXT (10), are inside
-// the handled range, which is why they work.
+// client.dll; see docs/goldsrc_client_dll_internals.md. The director command
+// this file does inject, STUFFTEXT (10), is inside the handled range, which
+// is why it works.
 
 // ── Stream patcher ────────────────────────────────────────────────────────────
 
@@ -269,14 +244,17 @@ impl StreamPatcher {
             reader.seek(SeekFrom::Start(original_offset as u64))?;
             let mut dir_count_buf = [0u8; 4];
             if reader.read_exact(&mut dir_count_buf).is_ok() {
-                let dir_count = i32::from_le_bytes(dir_count_buf);
+                let dir_count =
+                    i32::from_le_bytes(dir_count_buf).clamp(0, crate::patch::MAX_DIR_ENTRIES);
                 for _ in 0..dir_count {
                     let mut entry = [0u8; crate::patch::DIR_ENTRY_SIZE];
-                    if reader.read_exact(&mut entry).is_ok() {
-                        let offset = le_i32(&entry, 84)?;
-                        let file_length = le_i32(&entry, 88)?;
-                        dir_entries.push((offset, file_length));
+                    // The file ends before the count does: the rest is gone.
+                    if reader.read_exact(&mut entry).is_err() {
+                        break;
                     }
+                    let offset = le_i32(&entry, 84)?;
+                    let file_length = le_i32(&entry, 88)?;
+                    dir_entries.push((offset, file_length));
                 }
             }
             reader.seek(SeekFrom::Start(crate::patch::DEMO_HEADER_SIZE as u64))?;
@@ -571,33 +549,37 @@ impl StreamPatcher {
         let mut dir_count_buf = [0u8; 4];
         if reader.read_exact(&mut dir_count_buf).is_ok() {
             writer.write_all(&dir_count_buf)?;
-            let dir_count = i32::from_le_bytes(dir_count_buf);
+            let dir_count =
+                i32::from_le_bytes(dir_count_buf).clamp(0, crate::patch::MAX_DIR_ENTRIES);
 
             let mut accumulated_shift = 0i32;
 
             for i in 0..dir_count {
                 let mut entry = [0u8; 92];
-                if reader.read_exact(&mut entry).is_ok() {
-                    let idx = i as usize;
-                    let inj_bytes = *injected_per_entry.get(idx).unwrap_or(&0);
-                    let inj_frames = *frames_per_entry.get(idx).unwrap_or(&0);
-
-                    let mut frame_count = le_i32(&entry, 80)?;
-                    frame_count += inj_frames;
-                    entry[80..84].copy_from_slice(&frame_count.to_le_bytes());
-
-                    let mut offset = le_i32(&entry, 84)?;
-                    offset += accumulated_shift;
-                    entry[84..88].copy_from_slice(&offset.to_le_bytes());
-
-                    let mut file_length = le_i32(&entry, 88)?;
-                    file_length += inj_bytes;
-                    entry[88..92].copy_from_slice(&file_length.to_le_bytes());
-
-                    accumulated_shift += inj_bytes;
-
-                    writer.write_all(&entry)?;
+                // Past the file's end. A partial last entry is dropped, as it
+                // always was: the failed read has already taken its bytes.
+                if reader.read_exact(&mut entry).is_err() {
+                    break;
                 }
+                let idx = i as usize;
+                let inj_bytes = *injected_per_entry.get(idx).unwrap_or(&0);
+                let inj_frames = *frames_per_entry.get(idx).unwrap_or(&0);
+
+                let mut frame_count = le_i32(&entry, 80)?;
+                frame_count += inj_frames;
+                entry[80..84].copy_from_slice(&frame_count.to_le_bytes());
+
+                let mut offset = le_i32(&entry, 84)?;
+                offset += accumulated_shift;
+                entry[84..88].copy_from_slice(&offset.to_le_bytes());
+
+                let mut file_length = le_i32(&entry, 88)?;
+                file_length += inj_bytes;
+                entry[88..92].copy_from_slice(&file_length.to_le_bytes());
+
+                accumulated_shift += inj_bytes;
+
+                writer.write_all(&entry)?;
             }
         }
         let _ = std::io::copy(&mut reader, &mut writer); // Catch any trailing garbage

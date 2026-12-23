@@ -10,7 +10,7 @@ import { pickPath } from './pick_path.js';
 import { showToast } from './toast.js';
 import { clockLong, durationTextMs } from './time_format.js';
 import { fileNameOf, pathKey, shownPath } from './path_display.js';
-import { KINDS, playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
+import { KINDS, playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -94,7 +94,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     if (rows.length === 0) {
       const tr = document.createElement('tr');
       const td = cell(s.NO_RESULTS_ROW);
-      td.colSpan = 7;
+      td.colSpan = 8;
       td.className = 'table-empty';
       tr.append(td);
       body.append(tr);
@@ -102,6 +102,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     for (const row of rows) {
       const tr = document.createElement('tr');
       const inProject = inProjectCell(row);
+      const sameMatch = sameMatchCell(row);
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.className = 'find-by-player-row-cb';
@@ -115,6 +116,8 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
       const tick = document.createElement('td');
       box.setAttribute('aria-label', s.tickRowLabel(fileNameOf(row.path)));
       tick.append(box);
+      // The band is drawn on this first cell.
+      if (sameMatch.bandTitle) tick.title = sameMatch.bandTitle;
       const copies = row.copies || [];
       const others = row.otherLengths || [];
       const lengthText = (secs) => (secs == null ? s.LENGTH_UNKNOWN : clockLong(secs));
@@ -134,10 +137,13 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
         cell(row.playerName, row.playerName),
         file,
         cell(inProject.text, inProject.title),
+        cell(sameMatch.text, sameMatch.title),
       );
       if (row.inProject || row.splitPieces || row.otherLengthHeld) tr.classList.add('find-by-player-held');
+      if (sameMatch.band) tr.classList.add(sameMatch.band);
       body.append(tr);
     }
+    $('#find-by-player-match-legend').hidden = sameMatchCount(rows) === 0;
     // Ticks only for rows still not in the project.
     ticked = new Set(rows.filter((r) => !r.inProject && ticked.has(r.path)).map((r) => r.path));
     updateAddButton();
