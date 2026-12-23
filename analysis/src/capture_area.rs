@@ -573,7 +573,7 @@ mod tests {
     /// anyone capping, or when the cleared flags don't match the cap breaks.
     /// `cargo test -p analysis --release -- --ignored --nocapture capture_area_tags`.
     #[test]
-    #[ignore]
+    #[ignore = "reads up to 80 match demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
     fn capture_area_tags_on_real_demos() {
         let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
             .map(std::path::PathBuf::from)
