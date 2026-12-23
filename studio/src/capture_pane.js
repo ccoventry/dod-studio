@@ -18,7 +18,6 @@ import { attachCommandSuggest } from './command_suggest.js';
 import { refreshCfgWarnings, bannedCommandCount } from './cfg_warnings.js';
 import { isObsConnected, obsConnectionChecked } from './obs_status.js';
 import { runObsConnectionTest, launchObsAndRetry, setObsCheckListener } from './obs_connection_ui.js';
-import { initClearPreviewsModal } from './orphaned_previews_modal.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { refreshRollFloors } from './roll_floors.js';
 import { streakUid, isSkipped, markBlockCaptured } from './take_index.js';
@@ -689,7 +688,6 @@ export function batchSettingsPayload(state) {
   const keepGameBehindVal = document.querySelector("#config-keep-game-behind")?.checked ?? true;
 
   const autoClearLogsVal = document.querySelector("#config-auto-clear-logs")?.checked || false;
-  const autoClearPreviewsVal = document.querySelector("#config-auto-clear-previews")?.checked || false;
   const autoClearTempDemosVal = document.querySelector("#config-auto-clear-temp-demos")?.checked || false;
 
   // Mark the fields for when the user goes to Configuration; the toast says now.
@@ -699,13 +697,13 @@ export function batchSettingsPayload(state) {
     return null;
   }
 
-  // capture_directories is the physical BMP/patched-demo output pool —
-  // native/src/patch/builder.rs routes capture output there and
-  // capture_engine.rs mklinks a junction per entry. It must be actual
-  // output directories, NEVER state.scanPaths (the demo *source* files
-  // the user added for scanning); mklinking a junction against a .dem
-  // file aborts the batch. Sourced from Capture Output — required, no
-  // fallback.
+  // capture_directories is the physical BMP/patched-demo output pool. In
+  // native/src: patch/builder/alloc.rs picks each block's folder from it,
+  // patch/builder/workspace.rs links a `_route_N` junction to its session
+  // folder (the path helper_cfg.rs's cfg captures through), and the batch
+  // links a `dod_pool_N` junction per entry (capture_engine/workspace.rs).
+  // Output directories only, NEVER state.scanPaths (the demo *source* files):
+  // a junction to a .dem file aborts the batch. Set in Capture Output; no fallback.
   const outputDrivePool = (state.targetDrives || []).filter(Boolean);
 
   if (outputDrivePool.length === 0) {
@@ -755,7 +753,6 @@ export function batchSettingsPayload(state) {
     fast_forward_speed: fastForwardSpeedVal,
     kill_gaps: readKillGaps(),
     auto_clear_logs: autoClearLogsVal,
-    auto_clear_previews: autoClearPreviewsVal,
     auto_clear_temp_demos: autoClearTempDemosVal,
     init_commands: initCommandsPayload,
     custom_commands: customCommandsPayload,
@@ -849,7 +846,6 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   });
 
   setObsCheckListener(() => refreshLaunchGuard());
-  initClearPreviewsModal();
   initStandaloneLaunchButton();
   initImportCfgButton();
 
@@ -926,7 +922,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // Checkboxes read by persistAppSettings/buildCapturePayload but with no
   // change listener of their own — same missing-wiring bug as the Timing
   // Options fields above, just on Path Routing / Capture Output checkboxes.
-  ['#config-auto-clear-logs', '#config-auto-clear-previews',
+  ['#config-auto-clear-logs',
    '#config-auto-clear-temp-demos', '#config-save-local-patched',
    '#config-notify-patching', '#config-notify-demo-loading', '#config-notify-between-clips',
    '#config-notify-captures-done', '#config-notify-renders-done', '#config-notify-error',

@@ -4,6 +4,7 @@
 // one pane in its own harness, so this is the one that notices a main.js
 // wiring slip (#683).
 import { test, expect, waitForBoot } from './fixtures.js';
+import { trackRequests } from './boot_requests.js';
 
 const GIB = 1024 ** 3;
 
@@ -285,8 +286,7 @@ test('Ungroup redraws Highlight Details at once, and Select All then ticks only 
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
 });
 
-test('Launch Preview on a group plays the part with the ticked highlight, says so, and Copy View Command names it (#1646 review B3)', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('Launch Preview on a group plays the part with the ticked highlight and says so (#1646 review B3)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {
       files_exist: ({ paths }) => paths.map(() => true),
@@ -305,8 +305,26 @@ test('Launch Preview on a group plays the part with the ticked highlight, says s
   const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')
     .map((c) => c.args.streaks.map((s) => s.source_demo)));
   expect(sent).toEqual([['H:/added/h1_p2.dem']]);
-  await page.locator('#process-modal-copy-command-btn').dispatchEvent('click');
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('viewdemo h1_p2_preview');
+});
+
+test('A preview the open game refuses shows why and offers no relaunch (#2269)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      files_exist: ({ paths }) => paths.map(() => true),
+      check_engine_processes: () => true,
+      send_preview_to_running_game: () => Promise.reject({ message: "The game can't open h1_p1.dem where it is", refused: true }),
+    });
+  });
+  await groupedHalf(page);
+  await page.evaluate(() => {
+    document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
+    document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
+  });
+  await page.locator('#btn-launch-preview').dispatchEvent('click');
+  await expect(page.locator('#toast-container')).toContainText("Preview failed: The game can't open h1_p1.dem where it is");
+  await expect(page.locator('#process-detector-modal')).toBeHidden();
+  const killed = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'kill_engine_processes').length);
+  expect(killed).toBe(0);
 });
 
 test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
@@ -400,6 +418,20 @@ test('the boot watchdog hears the boot finish and shows nothing', async ({ page 
   await page.goto('/index.html');
   await waitForBoot(page);
   await expect(page.locator('#boot-watchdog-banner')).toHaveCount(0);
+});
+
+// The watchdog's log line counts scripts from the page's resource-timing
+// buffer, which holds 250 entries unless boot_watchdog.js raises it (#1957).
+// A boot here loads more than 250 scripts, so the page's own count passes
+// 250 only when the page raised the buffer.
+test("the page's timing buffer keeps every script a boot loads, past the default 250 (#1957)", async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const arrived = trackRequests(page).scripts();
+  const timed = await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter((entry) => /\.js(\?|$)/.test(entry.name)).length);
+  expect(arrived).toBeGreaterThan(250);
+  expect(timed).toBeGreaterThan(250);
 });
 
 test('a boot whose scripts never arrive reloads once, then says to restart', async ({ page }) => {
