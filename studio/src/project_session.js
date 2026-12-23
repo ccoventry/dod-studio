@@ -4,9 +4,7 @@
 // owns the queue, the take index and the Teams list; they're reassigned
 // there, so they're reached through getters and setters rather than held.
 
-import { save } from '@tauri-apps/plugin-dialog';
-import { pickPath } from './pick_path.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickPath, pickSaveFile } from './pick_path.js';
 import { defaultProjectsDir, readProjectFile, logFrontendEvent } from './ipc_bridge.js';
 import {
   projectSavedLine, projectOpenedLine, projectFailedLine, projectUpdatedLine, projectNewerLine,
@@ -204,10 +202,10 @@ export function createProjectSession({
         logFrontendEvent(projectNeedsCopyLine(currentSessionPath));
         return null;
       }
-      return whileDialogOpens(() => save(projectCopyDialogOptions(currentSessionPath)));
+      return pickSaveFile(projectCopyDialogOptions(currentSessionPath));
     }
-    return currentSessionPath || whileDialogOpens(async () =>
-      save(projectSaveDialogOptions(await defaultProjectsDir())));
+    return currentSessionPath || pickSaveFile(async () =>
+      projectSaveDialogOptions(await defaultProjectsDir()));
   }
 
   // The first save in a newer format: the one-time summary, in the log
@@ -230,7 +228,7 @@ export function createProjectSession({
       if (quiet || !(err instanceof ProjectFileError)) throw err;
       logFrontendEvent(projectFailedLine('save the project', path, err.message));
       showToast(err.message, 'error', UPDATE_TOAST_MS);
-      const copy = await whileDialogOpens(() => save(projectCopyDialogOptions(path)));
+      const copy = await pickSaveFile(projectCopyDialogOptions(path));
       if (!copy) return null;
       return { filePath: copy, raised: await saveProjectFile(copy, projectFile) };
     }

@@ -135,9 +135,7 @@ export const HIGHLIGHTS_STRINGS = {
     mergedBadgeTitle: (mergedCount) => `Merged with ${mergedCount - 1} other highlight(s) into one take — they were recorded together and share this take folder.`,
     HLAE_PATH_REQUIRED: 'Set the HLAE and Half-Life executable paths in Configuration → Paths before previewing.',
     PREVIEW_LAUNCHING_TOAST: 'Preview launching in HLAE...',
-    copiedViewCommand: (cmd) => `Copied "${cmd}" to clipboard.`,
     sentToRunningGame: (cmd) => `Sent "${cmd}" to the running game.`,
-    COPY_VIEW_COMMAND_FAILED: 'Failed to copy the view command to clipboard.',
     LAUNCHING_HLAE_TOAST: 'Launching HLAE...',
   },
   // ── camera_data.js: demos with no camera data (#920) ───────────────────

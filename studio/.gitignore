@@ -9,6 +9,8 @@ lerna-debug.log*
 
 node_modules
 dist
+# The e2e suite's built shell (vite.config.e2e.js).
+dist-e2e
 dist-ssr
 *.local
 
