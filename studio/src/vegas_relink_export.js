@@ -8,10 +8,8 @@
 // file, which is only ever read. The bar and line under the buttons show each
 // step from the click to the end.
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile, readProjectFile, filesExist, logFrontendEvent } from './ipc_bridge.js';
-import { whileDialogOpens } from './dialog_wait.js';
-import { pickPath } from './pick_path.js';
+import { pickPath, pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { showBar, hideBar } from './progress_view.js';
 import { STRINGS } from './strings.js';
@@ -58,10 +56,10 @@ const defaultIo = {
   }),
   read: readProjectFile,
   exists: filesExist,
-  pickSave: (defaultPath) => whileDialogOpens(() => save({
+  pickSave: (defaultPath) => pickSaveFile({
     defaultPath,
     filters: [RELINK_SAVE_FILTER, { name: 'All files', extensions: ['*'] }],
-  })).catch((err) => {
+  }).catch((err) => {
     console.error('Save dialog failed:', err);
     return null;
   }),

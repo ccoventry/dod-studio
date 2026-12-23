@@ -87,16 +87,21 @@ export async function refreshMapWarnings(demoPaths, gamePath) {
     return;
   }
 
+  const changesBefore = queueChanges;
   const rows = await checkDemoMaps(demoPaths, gamePath);
   if (!Array.isArray(rows)) return;
+  // The queue changed during the check: rows of demos it no longer holds
+  // would put their maps back on the banner (#2007 review).
+  const stillQueued = queueChanges === changesBefore ? null : queueNow;
 
   for (const row of rows) {
+    if (stillQueued && !stillQueued.has(row.demoPath)) continue;
     if (row.mapName) syncWadProblem(row);
     if (row.mapName && row.state !== 'fromLibrary') libraryUses.delete(problemKey(row));
     // Plays right, on the build Studio puts in place (#1547).
     if (row.state === 'fromLibrary') {
       problems.delete(problemKey(row));
-      addLibraryUse(libraryUses, row.mapName, row.expectedChecksum, row.demoName);
+      addLibraryUse(libraryUses, row.mapName, row.expectedChecksum, row.demoName, row.demoPath);
       continue;
     }
     // `unverifiable` is a demo that states no build (an HLTV demo states it in
@@ -177,8 +182,85 @@ function syncWadProblem(row) {
   });
 }
 
+/** Bumped by each change to the queue's demos below, with the queue as it
+ *  then was: a map check that ends after one takes no row for a demo that
+ *  left meanwhile (#2007 review), since Rescan Recent Sessions' scans start
+ *  checks they don't wait for before opening the next project. */
+let queueChanges = 0;
+let queueNow = new Set();
+
+/** Keeps `entries` (problems or library uses, each with `demoPaths` and the
+ *  file names in `demos`) to the demos in `queued`, dropping one left with
+ *  none. True when one changed. */
+function keepEntriesFor(entries, queued) {
+  let changed = false;
+  for (const [key, entry] of entries) {
+    const paths = entry.demoPaths ?? [];
+    const kept = paths.filter((path) => queued.has(path));
+    if (kept.length === paths.length) continue;
+    changed = true;
+    if (kept.length === 0) {
+      entries.delete(key);
+      continue;
+    }
+    const keptNames = new Set(kept.map(fileName));
+    entry.demoPaths = kept;
+    entry.demos = entry.demos.filter((name) => keptNames.has(name));
+  }
+  return changed;
+}
+
+/** Keeps each problem, and each demo in the note under the banner, to the
+ *  demos still in the queue (`demoPaths`), dropping one left with none: the
+ *  banner is about the queue's demos, and a queue replaced in place (Rescan
+ *  Recent Sessions opening one project after another, #2007) otherwise kept
+ *  the maps of demos no longer in it. Matched by path, so a demo of the same
+ *  file name in another folder keeps nothing. Redraws only when something
+ *  went. An empty queue is resetMapWarnings's. */
+export function keepMapWarningsFor(demoPaths) {
+  const queued = new Set(demoPaths);
+  queueChanges += 1;
+  queueNow = queued;
+  const changed = keepEntriesFor(problems, queued);
+  if (keepEntriesFor(libraryUses, queued) || changed) render();
+}
+
+/** Moves `oldPath` to `newPath` in one entry's paths and names. */
+function renameIn(entry, oldPath, newPath) {
+  const paths = entry.demoPaths ?? [];
+  const at = paths.indexOf(oldPath);
+  if (at < 0) return false;
+  if (paths.includes(newPath)) paths.splice(at, 1);
+  else paths[at] = newPath;
+  const oldName = fileName(oldPath);
+  const newName = fileName(newPath);
+  if (oldName !== newName) {
+    if (!paths.some((path) => fileName(path) === oldName)) entry.demos = entry.demos.filter((name) => name !== oldName);
+    if (!entry.demos.includes(newName)) entry.demos.push(newName);
+  }
+  return true;
+}
+
+/** A queued demo is at another path now (Find moved demos, an identical
+ *  copy used in its place): its map is still what it was, so its rows follow
+ *  it, as the queue's other per-path state does (#2007 review). */
+export function renameMapWarningPath(oldPath, newPath) {
+  if (oldPath === newPath) return;
+  let changed = false;
+  for (const entries of [problems, libraryUses]) {
+    for (const entry of entries.values()) changed = renameIn(entry, oldPath, newPath) || changed;
+  }
+  for (const paths of dismissedKeys.values()) {
+    if (paths.delete(oldPath)) paths.add(newPath);
+  }
+  if (queueNow.delete(oldPath)) queueNow.add(newPath);
+  if (changed) render();
+}
+
 /** Forget everything — used when the queue is cleared. */
 export function resetMapWarnings() {
+  queueChanges += 1;
+  queueNow = new Set();
   problems = new Map();
   libraryUses = new Map();
   dismissed = false;

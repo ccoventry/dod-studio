@@ -461,7 +461,11 @@ before it takes a lock, then holds it for one store:
 
 A new thread follows the same pattern: do the slow work outside the lock, hand
 the result over with one store (or a channel), and read it from the frame path
-with `try_lock`/`try_read`, never a blocking `lock`.
+with `try_lock`/`try_read`, never a blocking `lock`. Start it with
+`crate::threads::spawn` (a `std::thread::Builder::spawn`, never
+`std::thread::spawn` or `std::thread::scope`, which panic and end the game when
+Windows can't make the thread), log the error and undo what was set up for it
+(`source-checks/tests/hook_threads.rs`, #2168).
 
 ## Building
 

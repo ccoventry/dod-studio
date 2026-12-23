@@ -423,7 +423,6 @@ pub fn run() {
             audit_cmd::list_fixed_drives,
             audit_cmd::cancel_audit,
             crash_maps_manager::crash_map_warnings,
-            crash_maps_manager::forget_crash_map,
             report_cmd::report_files,
             report_cmd::report_check_files,
             report_cmd::report_versions,

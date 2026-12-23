@@ -789,6 +789,35 @@ mod test {
             assert!(open_demo_from_bytes(&bytes).is_err());
         }
 
+        #[test]
+        fn a_strict_parse_error_names_its_reason_in_words_not_bytes() {
+            let mut bytes = fixture();
+            bytes[540..544].copy_from_slice(&0x7fff_ffffu32.to_le_bytes());
+            let err = open_demo_from_bytes(&bytes).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                format!(
+                    "cannot parse demo: directory offset 2147483647 is outside the file ({} bytes)",
+                    bytes.len()
+                )
+            );
+        }
+
+        /// A frame cut short is nom's own `Eof` error, whose input is the
+        /// rest of the file: named by its kind, never printed.
+        #[test]
+        fn a_strict_parse_error_without_a_message_names_its_kind_not_the_bytes() {
+            let mut bytes = fixture()[..600].to_vec();
+            // Offset 0 reads the frames from the header, as an unfinalised
+            // demo's are, so the parse reaches the cut.
+            bytes[540..544].copy_from_slice(&0i32.to_le_bytes());
+            let err = open_demo_from_bytes(&bytes).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                "cannot parse demo: the file ends partway through a frame"
+            );
+        }
+
         /// Cutting the file anywhere past the header must not panic. Most cuts
         /// land mid-frame; a few happen to be parseable.
         #[test]

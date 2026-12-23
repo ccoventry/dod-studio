@@ -244,24 +244,23 @@ pub fn check_delta_continuity(demo: &Demo) -> IntegrityReport {
 
 /// Parses a demo and runs [`check_delta_continuity`] on it, and counts its
 /// camera frames. A demo that does not parse at all is a byte-level break,
-/// which this reports as the error.
+/// which this reports as the error: `dem-patch`'s own words for it (#2234).
 pub fn check_demo_bytes(bytes: &[u8]) -> Result<IntegrityReport, String> {
-    let demo = dem::open_demo_from_bytes(bytes).map_err(|e| {
-        format!(
-            "cannot parse the demo: {}",
-            parse_error_reason(&e.to_string())
-        )
-    })?;
+    let demo = dem::open_demo_from_bytes(bytes).map_err(|e| e.to_string())?;
     let mut report = check_delta_continuity(&demo);
     report.camera = camera_frames(&demo);
     crate::release_frames(demo);
     Ok(report)
 }
 
-/// The text a `dem-patch` parse error carries, rather than its byte dump.
-/// `nom_fail` puts its message in the nom error's `input`, which `Display`
-/// prints as a list of byte values; any other nom error's `input` is the rest
-/// of the file, so that is cut short instead of printed whole.
+/// The text a `dem-patch` parse error carries, rather than its byte dump,
+/// for every caller that shows one: [`crate::repair`]'s parse, the analysis
+/// in `lib.rs`, `native`'s demo split and the hook's answer from an older
+/// Studio. `dem-patch` writes its errors in words since #2234, which come
+/// back as they are; an older Studio still prints nom's error, where
+/// `nom_fail`'s message is a list of byte values, shown as its text. Any
+/// text over 200 characters (another nom error's `input` is the rest of the
+/// file) is cut short instead of printed whole.
 pub fn parse_error_reason(error: &str) -> String {
     const MAX: usize = 200;
     let message = error
@@ -413,7 +412,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_demo_is_an_error_not_a_panic() {
         let err = check_demo_bytes(b"not a demo at all").unwrap_err();
-        assert!(err.starts_with("cannot parse the demo: "), "{err}");
+        assert_eq!(err, "cannot parse demo: magic is not HLDEMO: `not a de`");
     }
 
     fn fixture_demo() -> Demo {

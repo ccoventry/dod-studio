@@ -255,7 +255,13 @@ pub fn start() {
         *queue = Some(receiver);
     }
     #[cfg(target_arch = "x86")]
-    std::thread::spawn(move || server::serve(sender));
+    if let Err(e) = crate::threads::spawn("ds_remote_pipe", move || server::serve(sender)) {
+        unsafe {
+            crate::debug::report(&format!(
+                "remote: the pipe thread did not start ({e}); no commands from Studio this session"
+            ))
+        };
+    }
     #[cfg(not(target_arch = "x86"))]
     drop(sender);
 }
