@@ -55,7 +55,7 @@ fn a_damaged_fixture_breaks_at_the_same_place_without_its_sounds() {
 /// install's `dod` folder. Ignored because CI has no demos:
 /// `cargo test -p analysis --release -- --ignored skipping_sounds`.
 #[test]
-#[ignore]
+#[ignore = "checks more demos than the fixture: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn skipping_sounds_changes_no_demos_analysis() {
     let paths = crate::tests::comparison_demos();
     assert!(

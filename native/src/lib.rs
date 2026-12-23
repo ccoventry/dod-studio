@@ -458,13 +458,62 @@ pub fn activity_log_day() -> String {
     chrono::Local::now().format("%Y%m%d").to_string()
 }
 
+/// Held while a line is written, so two threads' lines never interleave and
+/// the session header and midnight pointers are written once.
+static LOG_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Appends `msg` to today's activity log as one timestamped line.
 pub fn log_markdown(msg: &str) {
+    let _guard = lock_or_recover(&LOG_MUTEX);
+    write_log_line(msg);
+}
+
+/// [`log_markdown`] for a panic hook, which can run on a thread that is
+/// already inside `log_markdown` holding its lock: waiting there would hang
+/// the process instead of letting it end. When the lock is free (the usual
+/// case) the line goes through the normal path; when it is held, by this
+/// thread or another, the line is appended on its own, with no session
+/// header or midnight pointer, since a line that may interleave is better
+/// than none.
+pub fn log_markdown_from_panic(msg: &str) {
+    match LOG_MUTEX.try_lock() {
+        Ok(_guard) => write_log_line(msg),
+        // A thread that panicked while writing earlier left it poisoned; the
+        // log itself is still fine to append to.
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            let _guard = poisoned.into_inner();
+            write_log_line(msg);
+        }
+        Err(std::sync::TryLockError::WouldBlock) => append_bare_line(msg),
+    }
+}
+
+/// `msg` as one activity-log line, `* [HH:MM:SS] msg`, with its newline.
+fn timestamped_line(msg: &str) -> String {
+    format!("* [{}] {}\n", chrono::Local::now().format("%H:%M:%S"), msg)
+}
+
+/// One timestamped line appended to today's file, nothing else.
+fn append_bare_line(msg: &str) {
+    use std::io::Write;
+    // Best effort throughout: this runs as the process ends, with nowhere
+    // left to report a folder or a write that failed.
+    let _ = std::fs::create_dir_all(activity_log_dir());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(activity_log_path())
+    {
+        let _ = f.write_all(timestamped_line(msg).as_bytes());
+        let _ = f.sync_all();
+    }
+}
+
+/// The body of [`log_markdown`]; the caller holds [`LOG_MUTEX`].
+fn write_log_line(msg: &str) {
     {
         use chrono::Local;
         use std::io::Write;
-
-        static LOG_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = lock_or_recover(&LOG_MUTEX);
 
         let dir = activity_log_dir();
         let _ = std::fs::create_dir_all(&dir);
@@ -533,8 +582,7 @@ pub fn log_markdown(msg: &str) {
                     let _ = writeln!(f, "* {}", notice);
                 }
             }
-            let time_str = Local::now().format("%H:%M:%S").to_string();
-            let _ = writeln!(f, "* [{}] {}", time_str, msg);
+            let _ = f.write_all(timestamped_line(msg).as_bytes());
             let _ = f.sync_all();
         }
     }
@@ -633,6 +681,26 @@ mod activity_log_tests {
         assert!(path.exists(), "nothing was written to {}", path.display());
         let body = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(body.contains("activity log redirect probe"));
+    }
+
+    /// A panic hook that runs while its own thread holds the log's lock (a
+    /// panic inside `log_markdown`) must still write, not wait forever.
+    #[test]
+    fn a_panic_line_is_written_while_the_log_lock_is_held() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let held = lock_or_recover(&LOG_MUTEX);
+        log_markdown_from_panic("panic probe while the lock is held");
+        drop(held);
+        let body = std::fs::read_to_string(activity_log_path()).unwrap_or_default();
+        assert!(body.contains("panic probe while the lock is held"));
+    }
+
+    #[test]
+    fn a_panic_line_is_written_when_the_log_lock_is_free() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        log_markdown_from_panic("panic probe with the lock free");
+        let body = std::fs::read_to_string(activity_log_path()).unwrap_or_default();
+        assert!(body.contains("panic probe with the lock free"));
     }
 
     /// No logger backend is registered, so a `log::` macro in the desktop
