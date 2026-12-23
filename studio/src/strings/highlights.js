@@ -267,6 +267,12 @@ export const HIGHLIGHTS_STRINGS = {
       else if (name.startsWith('ds_demo_seek') || name === 'dem_jump') what = 'jump to that time';
       return `A review is running in the game, so it didn't ${what}. End the review first (Stop), then try again.`;
     },
+    // #2252: the game sent an answer, or a kill range and note, for a
+    // highlight the queue no longer has; `key` is the highlight's uid.
+    answerNotInQueueLog: ({ verdict, key }) =>
+      `[review] answer ${verdict} for ${key} not saved: that highlight is no longer in the queue`,
+    editNotInQueueLog: ({ key }) =>
+      `[review] kill range and note for ${key} not saved: that highlight is no longer in the queue`,
   },
   CLIP_NAME: {
     TEMPLATE_LABEL: 'Clip Name Template:',
