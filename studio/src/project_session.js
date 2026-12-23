@@ -482,12 +482,6 @@ export function createProjectSession({
       attachCaptures(takeIndex, data.takeCaptures);
       attachRenders(takeIndex, data.takeRenders);
       setTakeIndex(takeIndex);
-      // Deliberately verbose: this is the only place takeIndex is ever
-      // populated from disk, so logging it here — with exactly what
-      // came out of the file, before anything else touches it — is
-      // what makes it possible to prove a later auto-Rendered flip
-      // came from this loaded data and not a leftover in-memory state.
-      console.log(`[take-index] Loaded from ${selected}: ${Object.keys(takeIndex).length} take(s)`, takeIndex);
       // Tolerant the same way: a project saved before the Teams list
       // (#445) has no `teams`, and loads with none named or merged.
       setProjectTeams(normalizeProjectTeams(data.teams));

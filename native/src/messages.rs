@@ -1296,6 +1296,15 @@ pub fn cli_error_analyzing(path: impl Display, err: impl Display) -> String {
     format!("Error analyzing {}: {}", path, err)
 }
 
+/// A demo whose deaths came before their spawns: those lives are left out of
+/// the report's lifespans (#1998).
+pub fn cli_invalid_lifespans(path: impl Display, count: usize) -> String {
+    let lives = if count == 1 { "life" } else { "lives" };
+    format!(
+        "Warning: {path}: {count} {lives} left out of the lifespans (each death is stamped before its spawn)"
+    )
+}
+
 pub fn cli_analyzing_input(path: impl Display) -> String {
     format!("Analyzing input demo: {}", path)
 }

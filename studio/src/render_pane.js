@@ -819,12 +819,6 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
     if (!takeIndex || !demos) return;
 
     const uids = new Set(resolveTake(takeIndex, takeKey));
-    // Logged unconditionally (hit or miss) so a lookup against a real,
-    // already-loaded index is visible even when it resolves nothing — the
-    // index's total entry count here is exactly what the previous
-    // "[take-index] Loaded from ..." log reported, proving this lookup runs
-    // against that same loaded data rather than something rebuilt in memory.
-    console.log(`[take-index] Resolving ${takeKey} against ${Object.keys(takeIndex).length} loaded take(s) — found ${uids.size} uid(s)`, Array.from(uids));
     if (uids.size === 0) return;
 
     let advanced = 0;
