@@ -7,7 +7,8 @@
 //!   Windows account away.
 //! - [`scrub`]: the Windows user name out of every attached text file.
 //! - [`mask`]: the account, the PC and the Steam sign-in masked in a crash
-//!   dump.
+//!   dump, and the PC and the Steam sign-in in the text files too.
+//! - [`secrets`]: a password's value blanked in the logs.
 //! - [`bundle`]: the zip, with a long log cut to its end.
 //! - [`versions`]: Studio, channel, engine build, HLAE, Windows.
 //! - [`crash_notices`]: the crashes since Studio last looked, which it asks
@@ -19,6 +20,7 @@ pub mod files;
 pub mod identity;
 pub mod mask;
 pub mod scrub;
+pub mod secrets;
 pub mod versions;
 
 #[cfg(test)]

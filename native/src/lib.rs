@@ -453,9 +453,16 @@ fn prune_old_activity_logs(dir: &std::path::Path) {
 }
 
 /// The local date (`yyyymmdd`) of the activity log file a line written now
-/// goes to, for state that must restart with each day's file (#1886).
-pub fn activity_log_day() -> String {
-    chrono::Local::now().format("%Y%m%d").to_string()
+/// goes to. Private: state that must restart with each day's file (#1886)
+/// takes the day from [`log_markdown_on_day`], since a day read here and a
+/// line logged after it can fall either side of midnight (#2000).
+fn activity_log_day() -> String {
+    log_day(chrono::Local::now())
+}
+
+/// The activity log day file a line written at `at` goes to.
+fn log_day(at: chrono::DateTime<chrono::Local>) -> String {
+    at.format("%Y%m%d").to_string()
 }
 
 /// Held while a line is written, so two threads' lines never interleave and
@@ -464,8 +471,25 @@ static LOG_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Appends `msg` to today's activity log as one timestamped line.
 pub fn log_markdown(msg: &str) {
+    log_markdown_on_day(|_| Some(msg));
+}
+
+/// [`log_markdown`] for a line that depends on the day file it goes to:
+/// `line` gets that file's day (`yyyymmdd`, as in its name) and returns the
+/// line, or `None` to write nothing. The day is read once, under the log's
+/// lock, so once-per-day state and the file it is about agree across
+/// midnight (#2000). `line` must not log.
+pub fn log_markdown_on_day<S: std::fmt::Display>(line: impl FnOnce(&str) -> Option<S>) {
+    log_line_at(chrono::Local::now, line);
+}
+
+/// [`log_markdown_on_day`] with the clock passed in, for tests.
+fn log_line_at<S: std::fmt::Display>(
+    now: impl FnOnce() -> chrono::DateTime<chrono::Local>,
+    line: impl FnOnce(&str) -> Option<S>,
+) {
     let _guard = lock_or_recover(&LOG_MUTEX);
-    write_log_line(msg);
+    write_log_line(now, line);
 }
 
 /// [`log_markdown`] for a panic hook, which can run on a thread that is
@@ -477,12 +501,12 @@ pub fn log_markdown(msg: &str) {
 /// than none.
 pub fn log_markdown_from_panic(msg: &str) {
     match LOG_MUTEX.try_lock() {
-        Ok(_guard) => write_log_line(msg),
+        Ok(_guard) => write_log_line(chrono::Local::now, |_| Some(msg)),
         // A thread that panicked while writing earlier left it poisoned; the
         // log itself is still fine to append to.
         Err(std::sync::TryLockError::Poisoned(poisoned)) => {
             let _guard = poisoned.into_inner();
-            write_log_line(msg);
+            write_log_line(chrono::Local::now, |_| Some(msg));
         }
         Err(std::sync::TryLockError::WouldBlock) => append_bare_line(msg),
     }
@@ -509,15 +533,21 @@ fn append_bare_line(msg: &str) {
     }
 }
 
-/// The body of [`log_markdown`]; the caller holds [`LOG_MUTEX`].
-fn write_log_line(msg: &str) {
+/// The body of [`log_line_at`]; the caller holds [`LOG_MUTEX`].
+fn write_log_line<S: std::fmt::Display>(
+    now: impl FnOnce() -> chrono::DateTime<chrono::Local>,
+    line: impl FnOnce(&str) -> Option<S>,
+) {
     {
         use chrono::Local;
         use std::io::Write;
 
         let dir = activity_log_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let today = activity_log_day();
+        let today = log_day(now());
+        let Some(msg) = line(&today) else {
+            return;
+        };
         let log_path_md = dir.join(format!("activity_{}.md", today));
         let is_first_write =
             !SESSION_HEADER_WRITTEN.swap(true, std::sync::atomic::Ordering::SeqCst);
@@ -582,7 +612,7 @@ fn write_log_line(msg: &str) {
                     let _ = writeln!(f, "* {}", notice);
                 }
             }
-            let _ = f.write_all(timestamped_line(msg).as_bytes());
+            let _ = f.write_all(timestamped_line(&msg.to_string()).as_bytes());
             let _ = f.sync_all();
         }
     }
@@ -681,6 +711,75 @@ mod activity_log_tests {
         assert!(path.exists(), "nothing was written to {}", path.display());
         let body = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(body.contains("activity log redirect probe"));
+    }
+
+    /// #2000: a line decided on its day file (a Custom render's definition
+    /// line, once per file) is written once in each day's file across
+    /// midnight, since the day it is decided for is the file it goes to.
+    #[test]
+    fn a_once_per_day_line_at_midnight_is_written_once_in_each_days_file() {
+        use chrono::TimeZone;
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let at = |day, h, m, s| {
+            chrono::Local
+                .with_ymd_and_hms(2000, 1, day, h, m, s)
+                .earliest()
+                .expect("a local time on 1-2 January 2000")
+        };
+        let probe = "midnight probe";
+        let mut seen = std::collections::HashSet::new();
+        let days = with_scratch_log_dir("midnight_log", |dir| {
+            for clock in [at(1, 23, 59, 59), at(2, 0, 0, 0), at(2, 0, 0, 1)] {
+                log_line_at(
+                    || clock,
+                    |day: &str| seen.insert(day.to_string()).then_some(probe),
+                );
+            }
+            ["20000101", "20000102"].map(|day| {
+                let path = dir.join(format!("activity_{day}.md"));
+                std::fs::read_to_string(&path).unwrap_or_default()
+            })
+        });
+        for (day, body) in ["20000101", "20000102"].iter().zip(days) {
+            assert_eq!(body.matches(probe).count(), 1, "{day}: {body}");
+        }
+    }
+
+    /// A line decided as `None` writes nothing: no day file is made.
+    #[test]
+    fn a_line_decided_as_none_writes_no_file() {
+        use chrono::TimeZone;
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let clock = chrono::Local
+            .with_ymd_and_hms(2000, 1, 3, 12, 0, 0)
+            .earliest()
+            .expect("a local time on 3 January 2000");
+        let written = with_scratch_log_dir("none_log", |dir| {
+            log_line_at(|| clock, |_: &str| None::<&str>);
+            dir.join(format!("activity_{}.md", log_day(clock))).exists()
+        });
+        assert!(!written, "a None line made a day file");
+    }
+
+    /// Runs `body` with the activity log in its own scratch folder, then puts
+    /// `DOD_STUDIO_LOG_DIR`, the last line's day and the session header flag
+    /// back, so the year-2000 files stay out of the kept test log folder and
+    /// today's test log gets no "continued from" pointer to them. Hold
+    /// `ENV_VAR_TEST_MUTEX`.
+    fn with_scratch_log_dir<T>(tag: &str, body: impl FnOnce(&std::path::Path) -> T) -> T {
+        let scratch = crate::test_support::Scratch::new(tag);
+        let previous_dir = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        let previous_day = lock_or_recover(&LAST_LOG_DATE).clone();
+        let header_written = SESSION_HEADER_WRITTEN.load(std::sync::atomic::Ordering::SeqCst);
+        unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", scratch.path()) };
+        let out = body(scratch.path());
+        match previous_dir {
+            Some(p) => unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) },
+            None => unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") },
+        }
+        *lock_or_recover(&LAST_LOG_DATE) = previous_day;
+        SESSION_HEADER_WRITTEN.store(header_written, std::sync::atomic::Ordering::SeqCst);
+        out
     }
 
     /// A panic hook that runs while its own thread holds the log's lock (a
