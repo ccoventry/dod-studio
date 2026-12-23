@@ -26,7 +26,7 @@ export function trackRequests(page) {
     /** URLs asked for and not answered yet. */
     unanswered: () => [...unanswered].map((request) => request.url()),
     failed: () => [...state.failed],
-    /** Scripts that arrived since the last `reset`; the page's own resource-timing buffer stops at 250 entries. */
+    /** Scripts that arrived since the last `reset`, every request Playwright saw; the page's own count reads its resource-timing buffer, which a page can fill or clear. */
     scripts: () => state.scriptsDone,
     /** Forgets everything: called when the page is reloaded, so the new load is read on its own. */
     reset() {
