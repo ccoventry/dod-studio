@@ -33,7 +33,8 @@ function guard(overrides = {}) {
   const app = {
     needsSavePrompt: () => true,
     requestUnsavedChangesConfirmation: vi.fn(async () => 'discard'),
-    persistAppSettings: vi.fn(async () => {}),
+    flushReviewLibrary: vi.fn(async () => {}),
+    persistAppSettings: vi.fn(async () => ({ failed: false })),
     ...overrides,
   };
   vi.stubGlobal('window', { addEventListener: () => {} });
@@ -85,13 +86,57 @@ describe('close guard (#1747)', () => {
     expect(closingFlag.setClosing).toHaveBeenLastCalledWith(true);
   });
 
-  it('a close whose settings save fails clears the closing flag again and never destroys the window', async () => {
+  it('refuses to start without the review-library flush or the settings save, so a missing wire is loud (#2012)', () => {
+    vi.stubGlobal('window', { addEventListener: () => {} });
+    const base = { needsSavePrompt: () => false, requestUnsavedChangesConfirmation: async () => 'discard' };
+    expect(() => startCloseGuard({ ...base, persistAppSettings: async () => ({}) })).toThrow(/flushReviewLibrary/);
+    expect(() => startCloseGuard({ ...base, flushReviewLibrary: async () => {} })).toThrow(/persistAppSettings/);
+  });
+
+  it('writes the review marks after marking Studio as closing and before the settings save (#2012)', async () => {
     closingFlag.setClosing.mockClear();
-    guard({ persistAppSettings: vi.fn(async () => { throw new Error('disk full'); }) });
+    const order = [];
+    guard({
+      flushReviewLibrary: vi.fn(async () => { order.push(['flush', closingFlag.setClosing.mock.calls.length]); }),
+      persistAppSettings: vi.fn(async () => { order.push(['save']); return { failed: false }; }),
+    });
+    await closeHandler({ preventDefault: () => {} });
+    expect(order).toEqual([['flush', 1], ['save']]);
+  });
+
+  it("the settings save's own answer reaches the guard, so a failed save keeps Studio open (#2012)", async () => {
+    // As main.js passes it: the function itself, not a wrapper that could
+    // drop its { failed } answer.
+    const persistAppSettings = vi.fn(async () => ({ failed: true, error: 'The game folder is empty' }));
+    closingFlag.showToast.mockClear();
+    guard({ persistAppSettings });
     destroy.mockClear();
-    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('disk full');
+    await closeHandler({ preventDefault: () => {} });
+    expect(persistAppSettings).toHaveBeenCalledTimes(1);
+    expect(destroy).not.toHaveBeenCalled();
+    expect(closingFlag.showToast.mock.calls.at(-1)[0]).toBe(
+      STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed('The game folder is empty')),
+    );
+  });
+
+  it('a close whose settings save throws keeps Studio open, says why and logs the error with its stack (#2012)', async () => {
+    closingFlag.setClosing.mockClear();
+    closingFlag.showToast.mockClear();
+    ipc.logFrontendEvent.mockClear();
+    const err = new Error('disk full');
+    guard({ persistAppSettings: vi.fn(async () => { throw err; }) });
+    destroy.mockClear();
+    await expect(closeHandler({ preventDefault: () => {} })).resolves.toBeUndefined();
     expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
     expect(destroy).not.toHaveBeenCalled();
+    expect(closingFlag.showToast).toHaveBeenCalledTimes(1);
+    expect(closingFlag.showToast).toHaveBeenCalledWith(
+      STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed('disk full')),
+      'error',
+      0,
+      { sticky: true },
+    );
+    expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_SETTINGS_SAVE_THREW_LOG('disk full', err.stack));
   });
 
   it('a close whose settings save fails keeps Studio open and says why (#2012)', async () => {
@@ -105,8 +150,24 @@ describe('close guard (#1747)', () => {
     expect(closingFlag.showToast).toHaveBeenCalledWith(
       STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed('Access is denied. (os error 5)')),
       'error',
-      6000,
+      0,
+      { sticky: true },
     );
+  });
+
+  it('the next close takes the sticky stay-open toast down before it saves again (#2012)', async () => {
+    const toast = { remove: vi.fn() };
+    closingFlag.showToast.mockReturnValueOnce(toast);
+    let fail = true;
+    guard({ persistAppSettings: vi.fn(async () => {
+      if (!fail) expect(toast.remove).toHaveBeenCalledTimes(1);
+      return { failed: fail, error: 'disk full' };
+    }) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(toast.remove).not.toHaveBeenCalled();
+    fail = false;
+    await closeHandler({ preventDefault: () => {} });
+    expect(toast.remove).toHaveBeenCalledTimes(1);
   });
 
   it('the close after a failed save quits even if that save fails too, and logs it (#2012)', async () => {
@@ -125,12 +186,22 @@ describe('close guard (#1747)', () => {
   });
 
   it('the close after a save that threw quits even if its save throws too (#2012)', async () => {
+    closingFlag.showToast.mockClear();
     guard({ persistAppSettings: vi.fn(async () => { throw new Error('bad field'); }) });
-    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('bad field');
     destroy.mockClear();
+    await expect(closeHandler({ preventDefault: () => {} })).resolves.toBeUndefined();
+    expect(destroy).not.toHaveBeenCalled();
+    expect(closingFlag.showToast).toHaveBeenCalledWith(
+      STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed('bad field')),
+      'error',
+      0,
+      { sticky: true },
+    );
+    closingFlag.showToast.mockClear();
     ipc.logFrontendEvent.mockClear();
     await closeHandler({ preventDefault: () => {} });
     expect(destroy).toHaveBeenCalledTimes(1);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
     expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG('bad field'));
   });
 

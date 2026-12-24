@@ -24,9 +24,15 @@ const CLOSE_FAILED_TOAST_MS = 6000;
 
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
- *   from project_session.js, persistAppSettings() saves the settings file.
+ *   from project_session.js, flushReviewLibrary() writes the review marks
+ *   still queued (it never rejects), persistAppSettings() saves the settings
+ *   file and answers { failed, error } (settings_sync.js).
  */
-export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }) {
+export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary, persistAppSettings }) {
+  // A wrapper that dropped the save's answer kept Studio closing on a failed
+  // save in the real app (#2012), so both are passed as they are.
+  if (typeof flushReviewLibrary !== 'function') throw new Error('startCloseGuard needs flushReviewLibrary');
+  if (typeof persistAppSettings !== 'function') throw new Error('startCloseGuard needs persistAppSettings');
   // Settings are flushed before the window closes: list_editor.js (Init/Custom
   // Commands, numeric fields) only writes on 'change' (blur/Enter), so closing
   // while a field still has focus would otherwise drop an edit that's already
@@ -39,6 +45,8 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
   // read-only settings folder) can't keep Studio from closing. The same rule
   // as a batch that does not stop (batch_close_prompt.js, #1835).
   let saveFailedOnLastClose = false;
+  // The sticky toast that said so, taken down when the next close starts.
+  let notSavedToast = null;
   appWindow.onCloseRequested(async (event) => {
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
@@ -60,27 +68,30 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     // without an error toast (#2012). A save that fails leaves Studio open,
     // so its errors show again.
     clearTimeout(stillOpenTimer);
+    notSavedToast?.remove();
+    notSavedToast = null;
     setClosing(true);
     const generation = closingGeneration();
     const quitEvenIfUnsaved = saveFailedOnLastClose;
+    await flushReviewLibrary();
     let saved;
     try {
       saved = await persistAppSettings();
     } catch (err) {
-      if (!quitEvenIfUnsaved) {
-        saveFailedOnLastClose = true;
-        setClosing(false);
-        throw err;
-      }
+      // A save that throws (a field read before its try) is a failed save
+      // too: the same toast, and the error with its stack in the log.
+      logFrontendEvent(STRINGS.CLOSE_SETTINGS_SAVE_THREW_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
       saved = { failed: true, error: err?.message ?? err };
     }
     if (saved?.failed) {
       if (!quitEvenIfUnsaved) {
         // saveSettings' own toast was held back as Studio was closing, so
         // this one says why the save failed and that Studio stayed open.
+        // Sticky, as the batch's stay-open toast is (#1835): it says what
+        // the next close does.
         saveFailedOnLastClose = true;
         setClosing(false);
-        showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', CLOSE_FAILED_TOAST_MS);
+        notSavedToast = showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', 0, { sticky: true }) ?? null;
         return;
       }
       logFrontendEvent(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG(saved.error));
