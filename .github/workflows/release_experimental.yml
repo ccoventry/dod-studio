@@ -68,12 +68,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
-          if FOUND=$(gh release view experimental-latest 2>&1); then
+          # Asked of the REST API, since `gh release view` can say "release not
+          # found" for a lookup that failed; only a 404 means there is none.
+          # No slash before `repos`: Git Bash would rewrite it to a path.
+          if FOUND=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/experimental-latest" \
+              --jq '"assets: " + ([.assets[].name] | join(" ")) + " "' 2>&1); then
+            if [[ "$FOUND" != *" latest.json "* ]]; then
+              echo "::error::experimental-latest has no latest.json (a run that died while uploading?). Delete that release and its tag, then run this again."
+              exit 1
+            fi
             MANIFEST=$(gh release download experimental-latest --pattern latest.json --output -) || {
-              echo "::error::experimental-latest has no latest.json to read (a run that died while uploading?). Delete that release and its tag, then run this again."
+              echo "::error::Could not download experimental-latest's latest.json. Run this again."
               exit 1
             }
-            CURRENT=$(node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(0, 'utf8')).version))" <<< "$MANIFEST")
+            CURRENT=$(node -e "
+              let version = 'unreadable';
+              try { version = String(JSON.parse(require('fs').readFileSync(0, 'utf8')).version); } catch {}
+              process.stdout.write(version);
+            " <<< "$MANIFEST")
             # Both are X.Y.Z-N with a numeric N, where semver's order is the
             # order of the four numbers.
             NEXT="$EXPERIMENTAL_VERSION" CURRENT="$CURRENT" node -e "
@@ -90,7 +102,7 @@ jobs:
                 process.exit(1);
               }
             "
-          elif [[ "$FOUND" == *"release not found"* ]]; then
+          elif [[ "$FOUND" == *"(HTTP 404)"* ]]; then
             echo "No experimental-latest release yet: nothing to compare the version with."
           else
             echo "::error::Could not look up experimental-latest: ${FOUND}"

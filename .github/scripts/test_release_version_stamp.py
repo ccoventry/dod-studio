@@ -144,8 +144,8 @@ class StampTests(unittest.TestCase):
         ]
         for current, version, passes in cases:
             with self.subTest(current=current, version=version):
-                gh = 'gh() { echo "release not found" >&2; return 1; }\n' if current is None else (
-                    'gh() { [ "$2" = view ] || echo \'{"version":"' + current + '"}\'; }\n')
+                gh = 'gh() { echo "gh: Not Found (HTTP 404)" >&2; return 1; }\n' if current is None else (
+                    'gh() { [ "$1" = api ] && echo "assets: a.exe latest.json " || echo \'{"version":"' + current + '"}\'; }\n')
                 done, _ = self.run_step(workflow, name=name, env_over={"RELEASE_VERSION": version}, stand_ins=gh)
                 self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
                 if not passes:
@@ -154,9 +154,12 @@ class StampTests(unittest.TestCase):
     def test_a_current_experimental_release_that_cannot_be_read_stops_the_run(self):
         # Neither may read as "no release yet", which skips the comparison.
         name = "Check the version is above the current experimental release"
+        listed = 'gh() { if [ "$1" = api ]; then echo "assets: a.exe latest.json "; else '
         cases = {
-            "Could not look up experimental-latest": 'gh() { echo "HTTP 502" >&2; return 1; }\n',
-            "has no latest.json to read": 'gh() { [ "$2" = view ]; }\n',
+            "Could not look up experimental-latest": 'gh() { echo "gh: Bad Gateway (HTTP 502)" >&2; return 1; }\n',
+            "has no latest.json": 'gh() { echo "assets: a.exe latest.json.sig "; }\n',
+            "Could not download experimental-latest's latest.json": listed + "return 1; fi; }\n",
+            "unreadable, is not X.Y.Z-N": listed + "echo '<html>'; fi; }\n",
         }
         for message, gh in cases.items():
             with self.subTest(message):
