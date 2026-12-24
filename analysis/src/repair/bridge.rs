@@ -62,8 +62,8 @@ pub(crate) struct Bridged {
     pub bytes_kept: usize,
     /// The original's frame area.
     pub bytes_total: usize,
-    /// The end of the file was not reached: the recording never resumed
-    /// after the last hole.
+    /// The end of the recording was not reached: it never resumed after the
+    /// last hole, or what follows that hole does not parse to its end.
     pub stopped_early: bool,
 }
 
@@ -113,6 +113,8 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
         }
+        // Whether this stretch is kept up to where its frames stop.
+        let mut kept_whole = starts.is_empty();
         if !starts.is_empty() {
             match trim_to_parse(
                 bytes,
@@ -124,6 +126,7 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
                 &starts,
             ) {
                 Some(seg) => {
+                    kept_whole = seg.stop == cut;
                     segments.push(seg);
                     // The median of the kept frames' last times, never the
                     // last frame's own: a frame the damage reached can be
@@ -139,8 +142,10 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             }
         }
         if reached_end {
-            // The recording ends where the file was cut off.
-            stopped_early = no_directory;
+            // The repair ends before the recording does: the file was cut
+            // off, or the end of the last stretch does not parse (or none of
+            // it does), which no cut lists.
+            stopped_early = no_directory || !kept_whole;
             break;
         }
         if hole == MAX_HOLES {
