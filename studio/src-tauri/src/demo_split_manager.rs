@@ -11,11 +11,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use native::demo_maps_scan::{DemoMaps, find_multi_map_demos};
 use native::demo_split::{MapSegment, quick_demo_segments};
 use native::demo_split_run::{
-    Keep, MapFailure, SplitProgress, SplitReport, Written, split_file_report,
+    Keep, MapFailure, SplitProgress, SplitReport, Written, split_file_report, sweep_left_parts,
 };
 use native::demo_split_status::{SplitStatus, split_status};
+use native::patch::protocol47_files::record::named_part_files;
 use tauri::{AppHandle, Emitter};
 
+use crate::protocol47_convert_manager::record_dir;
 use crate::settings_manager::SettingsManager;
 
 #[derive(Default)]
@@ -202,7 +204,8 @@ fn game_map_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Runs a split that `cancel` can stop, emitting `split_progress` (the
+/// Clears the part files earlier splits left in the demo's folder, then runs
+/// a split that `cancel` can stop, emitting `split_progress` (the
 /// demo's path plus [`SplitProgress`]) at most every [`PROGRESS_EVERY_MS`],
 /// and always when a map moves to a new stage, so a map's Finished or Failed
 /// is never dropped while others are checked beside it (#876).
@@ -219,6 +222,10 @@ fn split_with_events(
         Keep::AtLeast(secs) => crate::messages::split::maps_of_at_least(*secs),
     };
     native::log_markdown(&crate::messages::split::split_started(path, &what));
+    let named = named_part_files(&record_dir());
+    for part in sweep_left_parts(Path::new(path), &named, std::time::SystemTime::now()) {
+        native::log_markdown(&crate::messages::split::part_removed(part.display()));
+    }
     let last = AtomicU32::new(0);
     let mut stages = StageChanges::default();
     let result = split_file_report(

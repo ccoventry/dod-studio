@@ -5,6 +5,8 @@
 
 use crate::demo_split::{MapSegment, extract, found_segments, read_error, segments, split_name_at};
 use crate::patch::protocol47::new_part_file;
+use crate::patch::protocol47_files::recover::sweep_part_files_named;
+use crate::patch::protocol47_files::swap::ASIDE_SUFFIX;
 use crate::sys::file_in_use::retry_while_in_use;
 use crate::sys::file_move::move_no_replace;
 
@@ -241,8 +243,8 @@ fn save_new(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::path
 
 /// Writes `bytes` to a part file of its own beside `target` and returns its
 /// path. Named by [`new_part_file`], so two splits of one demo never share
-/// one, and one a closed Studio left is cleared with the conversions' own
-/// (`protocol47_files::recover::sweep_part_files`). A failed one is removed.
+/// one; one a closed Studio left is cleared by [`sweep_left_parts`]. A failed
+/// one is removed.
 fn write_part(target: &std::path::Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
     use std::io::Write as _;
     let failed = |e| crate::messages::could_not_write(target.display(), e);
@@ -254,6 +256,37 @@ fn write_part(target: &std::path::Path, bytes: &[u8]) -> Result<std::path::PathB
         return Err(failed(e));
     }
     Ok(part)
+}
+
+/// Whether `name`, a part file's, is of a map a split writes: the name it was
+/// for has `_split<N>_` in it ([`split_name_at`]). Undo's moved-aside demos
+/// (`.undo.part`) are not.
+fn is_split_part(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some((stem, rest)) = lower.rsplit_once(".dem.") else {
+        return false;
+    };
+    let is_split_name = stem.match_indices("_split").any(|(at, tag)| {
+        let after = &stem[at + tag.len()..];
+        after
+            .split_once('_')
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    });
+    is_split_name && !rest.ends_with(ASIDE_SUFFIX)
+}
+
+/// Removes, in the folder of `demo`, the part files that splits cut off (a
+/// closed Studio, a crash) left: before a new split writes there, since each
+/// can be as large as a map's demo. Only by the rules of
+/// `protocol47_files::recover::sweep_part_files`: Studio's own part naming,
+/// its process gone, not written just now, in no program and not in `named`
+/// (the ones a convert record names). Returns the removed ones.
+pub fn sweep_left_parts(
+    demo: &std::path::Path,
+    named: &std::collections::HashSet<String>,
+    now: std::time::SystemTime,
+) -> Vec<std::path::PathBuf> {
+    sweep_part_files_named(demo.parent(), &is_split_part, named, now).removed
 }
 
 /// Moves `part` to `dir/name.dem`, or to the first of `name (2).dem` and so

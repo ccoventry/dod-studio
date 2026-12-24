@@ -96,7 +96,8 @@ fn claim_job(
     })
 }
 
-fn record_dir() -> PathBuf {
+/// Where the convert records are.
+pub(crate) fn record_dir() -> PathBuf {
     native::shared::paths::get_appdata_dir().join(record::RECORD_FOLDER)
 }
 

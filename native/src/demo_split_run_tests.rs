@@ -307,6 +307,40 @@ fn a_map_cut_off_midway_does_not_count_as_already_split() {
     assert_eq!(found, [None]);
 }
 
+/// Only a split's own part files go, and only once nothing can still be
+/// writing them.
+#[test]
+fn a_split_clears_the_part_files_splits_cut_off_left() {
+    use crate::patch::protocol47_files::recover::ORPHAN_PART_AGE;
+    let dir = Scratch::new("split_sweep");
+    // No process has this id.
+    let left = |name: &str| dir.join(format!("{name}.999999999-0.part"));
+    let own = dir.join(format!("m_split2_flash.dem.{}-0.part", std::process::id()));
+    let gone = [left("m_split1_anzio.dem"), left("other_split12_flash.dem")];
+    let stay = [
+        // A convert's, one a convert record names, one being written.
+        left("m.dem"),
+        left("m_split3_named.dem"),
+        own,
+        dir.join("m_split1_anzio.dem.999999999-0.undo.part"),
+        // Not Studio's part naming, and demos.
+        dir.join("m_split1_anzio.part"),
+        dir.join("m_split1_anzio.dem"),
+        dir.join("m.dem"),
+    ];
+    for file in gone.iter().chain(&stay) {
+        std::fs::write(file, b"x").unwrap();
+    }
+    let named = std::iter::once(hl_demo_auditor::comparable_path(&stay[1])).collect();
+    let demo = dir.join("m.dem");
+    let now = std::time::SystemTime::now();
+    assert!(sweep_left_parts(&demo, &named, now).is_empty(), "too new");
+    let mut removed = sweep_left_parts(&demo, &named, now + 2 * ORPHAN_PART_AGE);
+    removed.sort();
+    assert_eq!(removed, gone);
+    assert!(stay.iter().all(|file| file.exists()));
+}
+
 #[test]
 fn a_map_that_cannot_be_placed_leaves_no_part_file() {
     let dir = Scratch::new("split_not_placed");

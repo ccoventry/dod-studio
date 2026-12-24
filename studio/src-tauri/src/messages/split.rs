@@ -38,6 +38,11 @@ pub fn split_started(demo: impl Display, what: &str) -> String {
     format!("[split] splitting {demo} ({what})")
 }
 
+/// A part file a split that was cut off left was removed.
+pub fn part_removed(part: impl Display) -> String {
+    format!("[split] removed a part file a split cut off left: {part}")
+}
+
 /// What a split was asked for: the ticked maps.
 pub fn ticked_maps(n: usize) -> String {
     format!("{n} map(s) ticked")
