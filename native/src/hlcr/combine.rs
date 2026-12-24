@@ -49,7 +49,7 @@ pub struct CombinePlan {
 pub async fn probe(ffmpeg: &Path, clip: &Path) -> Result<ClipInfo, String> {
     let mut cmd = Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x08000000);
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     cmd.kill_on_drop(true)
         .args(["-hide_banner", "-i"])
         .arg(clip)
@@ -358,7 +358,7 @@ pub async fn combine(
     }
     let mut cmd = Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x08000000);
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     cmd.kill_on_drop(true)
         .args(combine_args(plan, list, &held.partial))
         .stdout(Stdio::piped())

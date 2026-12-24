@@ -57,9 +57,7 @@
 //!
 //! Registered with the rest of the console surface (`commands::install`),
 //! through the client's `pfnAddCommand`, the same slot on both engine
-//! builds; nothing here touches `hw.dll`'s code. That slot flags a command as
-//! the client's, and the engine writes a flagged command's name into a demo
-//! being recorded in live play, as it does for every `ds_` command.
+//! builds; nothing here touches `hw.dll`'s code.
 
 use std::ffi::CString;
 

@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { cutOffDemo } from './repair.js';
+import { counted } from '../plural.js';
 
 /**
  * "(2 upgraded, 3 already cached, 1 failed)", or nothing when all are 0
@@ -164,7 +165,7 @@ export const ANALYZER_STRINGS = {
     partialRecordingBoth: (fmt) => `Partial recording — demo started with ${fmt} remaining and ended before the match concluded.`,
     partialRecordingStartedLate: (fmt) => `Partial recording — demo started with ${fmt} remaining on the clock.`,
     partialRecordingEndedEarly: (fmt) => `Partial recording — demo ended before the match concluded (${fmt} remaining at cutoff).`,
-    groupLabelWithCount: (label, count) => `${label} — ${count} player(s)`,
+    groupLabelWithCount: (label, count) => `${label} — ${counted(count, 'player', 'players')}`,
     COL_NAME: 'Name',
     COL_CLASS: 'Class',
     COL_SCORE: 'Score',
@@ -218,7 +219,7 @@ export const ANALYZER_STRINGS = {
     AVG_DISTANCE_TITLE: 'Avg. Distance',
     DISTANCE_UNKNOWN_TITLE: 'Position unknown',
     DISTANCE_AVERAGE_NOTE: 'Averaged over the kills where the position of both players is known; team kills are left out.',
-    distanceMeasured: (measured, total) => `${measured} of ${total} kills`,
+    distanceMeasured: (measured, total) => `${measured} of ${counted(total, 'kill', 'kills')}`,
     metres: (m) => `${m.toFixed(1)} m`,
     // #448: how far a player walked.
     TRAVEL_TITLE: 'Distance Walked',
@@ -252,7 +253,7 @@ export const ANALYZER_STRINGS = {
     KILL_MAP_LOADING: 'Loading the map…',
     killMapNoOverview: (map) => `No map picture for ${map}, so deaths can't be placed on it. The app looks in the game's dod\\overviews folder.`,
     KILL_MAP_NO_KILLS: 'No deaths recorded.',
-    killMapCoverage: (placed, total) => `${placed} of ${total} deaths shown.`,
+    killMapCoverage: (placed, total) => `${placed} of ${counted(total, 'death', 'deaths')} shown.`,
     KILL_MAP_POV_NOTE: 'This demo was recorded by a player, and only has positions for enemies that player could see — so some deaths are missing, and some kills have no distance.',
     killMapDiedLegend: (team) => `${team} player died`,
     killMapTooltip: (victim, killer, weapon) => killer ? `${victim} killed by ${killer} (${weapon})` : `${victim} died (${weapon})`,

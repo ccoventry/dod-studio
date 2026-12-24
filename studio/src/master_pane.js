@@ -7,7 +7,7 @@ import { isDemoTracked, isRangeModified } from './take_index.js';
 import { logFrontendEvent, indexDemoPlayers } from './ipc_bridge.js';
 import { listen } from '@tauri-apps/api/event';
 import { groupPlayers } from './player_filter.js';
-import { themedConfirm } from './themed_confirm.js';
+import { isAnyDialogOpen, themedConfirm } from './themed_confirm.js';
 import { TRASH_ICON_SVG } from './list_editor.js';
 import { STRINGS } from './strings.js';
 import { overLimitBadge } from './packet_entity_limit.js';
@@ -27,6 +27,7 @@ import { groupRow, checkState } from './queue_group_row.js';
 import { headingRow, syncHeadingChecks } from './queue_heading.js';
 import { createQueueRowTicks } from './queue_row_ticks.js';
 import { partNeedsALook } from './queue_part_warning.js';
+import { refuseBusyDemos } from './queue_demo_jobs.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
@@ -417,7 +418,7 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     const activeTab = document.querySelector('.nav-tab-btn.active')?.dataset.nav;
-    if (activeTab !== 'workspace') return;
+    if (activeTab !== 'workspace' || isAnyDialogOpen()) return;
 
     // Group header lines (#685, #823) are not demos, so the arrows step over them.
     const rows = Array.from(document.querySelectorAll('#master-demo-table-body tr:not(.queue-match-header)'));
@@ -454,13 +455,16 @@ export function getCheckedDemoPaths() {
  * Takes one demo out of the queue, as its row's remove button does: the other
  * rows keep their ticks and the selection follows its demo. Asks nothing; a
  * caller confirms a tracked demo first. Review's missing-demo Remove uses it
- * too (#1376). Returns false when the demo had already left the queue.
+ * too (#1376). Returns false when the demo had already left the queue, or
+ * when a Split or Repair of it runs, which a toast says (#2137).
  */
 export function removeQueuedDemo(demo) {
   // By identity, not a row index captured earlier: a confirm awaited before
   // this call lets another delete or a Clear button shift every index.
   const idx = currentDemos.indexOf(demo);
   if (idx === -1) return false;
+  // A Split or Repair of it may have started during that confirm (#2137).
+  if (!refuseBusyDemos([demo]).length) return false;
   currentDemos.splice(idx, 1);
   // queue_state.js's remove returns the surviving selectedDemoIdx (the same
   // demo, shifted down; or a fresh default if the removed row was the one
@@ -479,6 +483,8 @@ export function removeQueuedDemo(demo) {
  * if that was never wired up. Resolves whether the demo was removed.
  */
 export async function removeQueuedDemoAsking(demo) {
+  // Refused before the confirm, not after it (#2137).
+  if (!refuseBusyDemos([demo]).length) return false;
   if (isDemoTracked(demo)) {
     const proceed = currentOnRequestTrackedDeleteConfirm
       ? await currentOnRequestTrackedDeleteConfirm(demo)

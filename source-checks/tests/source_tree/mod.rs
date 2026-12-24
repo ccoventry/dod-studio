@@ -251,6 +251,18 @@ pub fn declares_mod(line: &str) -> bool {
 /// Everything after a test module is still kept, wherever the module sits.
 pub fn without_test_modules(code: &str) -> String {
     let lines: Vec<&str> = code.lines().collect();
+    kept_lines(code)
+        .into_iter()
+        .map(|at| lines[at])
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The 0-based numbers of the lines [`without_test_modules`] keeps, so a
+/// check can read the same lines of the file as written (`console_windows.rs`
+/// reads which program a spawn starts from its unblanked text).
+pub fn kept_lines(code: &str) -> Vec<usize> {
+    let lines: Vec<&str> = code.lines().collect();
     let mut kept = Vec::new();
     let mut at = 0;
     while at < lines.len() {
@@ -268,10 +280,10 @@ pub fn without_test_modules(code: &str) -> String {
                 continue;
             }
         }
-        kept.push(lines[at]);
+        kept.push(at);
         at += 1;
     }
-    kept.join("\n")
+    kept
 }
 
 /// The non-test code of a file: nothing for a test file, else the file
