@@ -211,12 +211,72 @@ fn checks_run_side_by_side_up_to_the_limit_and_keep_their_order() {
         now.fetch_sub(1, Ordering::SeqCst);
         j * 2
     };
-    let out = run_bounded(3, jobs, &work);
+    let limits = Limits { jobs: 3, bytes: 0 };
+    let out = run_bounded(limits, jobs, &|_| 0, &work);
     assert_eq!(out, (0..10).map(|j| j * 2).collect::<Vec<_>>());
     assert_eq!(pulled.load(Ordering::SeqCst), 10);
     let most = most.load(Ordering::SeqCst);
     assert!(most > 1, "ran side by side");
     assert!(most <= 3, "never more than the limit: {most}");
+}
+
+/// A long check holds up only its own place: once a short one beside it ends,
+/// the next starts. Job 0 here ends only when job 3 has started, which a wait
+/// for the oldest check never gets to.
+#[test]
+fn a_check_starts_as_soon_as_any_other_ends() {
+    let (last_started, last_starts) = std::sync::mpsc::channel();
+    let last_starts = std::sync::Mutex::new(last_starts);
+    let work = |j: usize| match j {
+        0 => last_starts
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .is_ok(),
+        3 => last_started.send(()).is_ok(),
+        _ => true,
+    };
+    let limits = Limits { jobs: 2, bytes: 0 };
+    let out = run_bounded(limits, 0..4, &|_| 0, &work);
+    assert_eq!(out, [true; 4], "job 3 started while job 0 still ran");
+}
+
+/// Two big maps are not checked side by side, and one over the limit by
+/// itself still runs.
+#[test]
+fn checks_side_by_side_stay_within_the_bytes_limit() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let now = AtomicUsize::new(0);
+    let most = AtomicUsize::new(0);
+    let work = |bytes: usize| {
+        let sum = now.fetch_add(bytes, Ordering::SeqCst) + bytes;
+        most.fetch_max(sum, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        now.fetch_sub(bytes, Ordering::SeqCst);
+        bytes
+    };
+    let limits = Limits {
+        jobs: 4,
+        bytes: 100,
+    };
+    let run = |jobs: &[usize]| {
+        most.store(0, Ordering::SeqCst);
+        let out = run_bounded(limits, jobs.iter().copied(), &|j| *j, &work);
+        assert_eq!(out, jobs);
+        most.load(Ordering::SeqCst)
+    };
+    assert_eq!(run(&[60, 60, 60]), 60);
+    assert!(run(&[60, 40, 60, 40]) <= 100);
+    assert_eq!(run(&[300, 10]), 300);
+}
+
+#[test]
+#[should_panic(expected = "the check broke")]
+fn a_check_that_panics_ends_the_split_rather_than_hang_it() {
+    let limits = Limits { jobs: 2, bytes: 0 };
+    run_bounded(limits, 0..3, &|_| 0, &|j| {
+        assert_ne!(j, 1, "the check broke")
+    });
 }
 
 #[test]

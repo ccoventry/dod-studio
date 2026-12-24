@@ -62,7 +62,7 @@ pub struct SplitProgress {
     /// 0.0 to 1.0 over the whole split.
     pub fraction: f32,
     /// "reading" the demo; then, for one map, "waiting" its turn, "writing"
-    /// it, "checking" it read back, and "finished", "failed" or "cancelled".
+    /// it (and waiting for room to check it), "checking" it read back, and "finished", "failed" or "cancelled".
     pub stage: &'static str,
     /// The map this is about; empty while reading.
     pub map: String,
@@ -137,45 +137,94 @@ impl SplitReport {
     }
 }
 
-/// At most this many maps are checked at once. Each check is a full parse of
-/// the written map, a few hundred MB for a long one, on top of the source
-/// demo's own parse.
+/// How much [`run_bounded`] runs at once.
+#[derive(Clone, Copy)]
+struct Limits {
+    jobs: usize,
+    /// Of the files being worked on. One bigger than this runs alone.
+    bytes: usize,
+}
+
+/// At most this many maps are checked at once.
 const MAX_CHECKS_AT_ONCE: usize = 4;
 
-/// Runs `work` on each job of `jobs`, up to `max` at once, each on a thread
-/// of its own. The next job is pulled, on this thread, only once one of the
-/// `max` is free, so `jobs` can do work of its own (here: write the map out
-/// of a demo that can't leave this thread) without running ahead. Results
-/// come back in the jobs' order.
+/// The maps checked at once are at most this many bytes of demo together.
+/// Each check decodes the written map whole, which takes 7-8 times its
+/// file's size in memory (370-895 MB for demos of 47-124 MB,
+/// `docs/demo_analyzer_load_performance.md`), on top of the source demo's
+/// own decode: this keeps the checks to about 1.1 GB.
+const MAX_CHECKED_BYTES_AT_ONCE: usize = 150_000_000;
+
+/// The jobs [`run_bounded`] has going, and what the ended ones returned.
+struct Running<R> {
+    /// Each job, as it ends: its place, its bytes and its result.
+    ended: std::sync::mpsc::Receiver<(usize, usize, std::thread::Result<R>)>,
+    jobs: usize,
+    bytes: usize,
+    results: Vec<(usize, R)>,
+}
+
+impl<R> Running<R> {
+    /// Waits until one job, whichever is first, ends. A job that panicked
+    /// panics here.
+    fn wait_for_one(&mut self) {
+        // Never `Err`: `run_bounded` holds a sender of its own.
+        let Ok((place, bytes, result)) = self.ended.recv() else {
+            return;
+        };
+        self.jobs -= 1;
+        self.bytes -= bytes;
+        match result {
+            Ok(r) => self.results.push((place, r)),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+}
+
+/// Runs `work` on each job of `jobs`, each on a thread of its own, as many at
+/// once as `limits` allow; `bytes_of` says how big a job is. The next job is
+/// pulled, on this thread, only once fewer than `limits.jobs` are going, so
+/// `jobs` can do work of its own (here: write the map out of a demo that
+/// can't leave this thread) without running ahead; it then starts once its
+/// bytes fit too. Results come back in the jobs' order, whichever ended first.
 fn run_bounded<J: Send, R: Send>(
-    max: usize,
+    limits: Limits,
     jobs: impl Iterator<Item = J>,
+    bytes_of: &dyn Fn(&J) -> usize,
     work: &(dyn Fn(J) -> R + Sync),
 ) -> Vec<R> {
-    let max = max.max(1);
-    let mut results = Vec::new();
+    let (sender, ended) = std::sync::mpsc::channel();
+    let mut running = Running {
+        ended,
+        jobs: 0,
+        bytes: 0,
+        results: Vec::new(),
+    };
     std::thread::scope(|s| {
-        let mut running = std::collections::VecDeque::new();
-        let join = |h: std::thread::ScopedJoinHandle<'_, R>| match h.join() {
-            Ok(r) => r,
-            Err(panic) => std::panic::resume_unwind(panic),
-        };
-        for job in jobs {
-            running.push_back(s.spawn(move || work(job)));
-            while running.len() >= max {
-                #[expect(
-                    clippy::expect_used,
-                    reason = "the loop runs only while `running` holds at least `max` (1 or more)"
-                )]
-                let oldest = running.pop_front().expect("one running");
-                results.push(join(oldest));
+        for (place, job) in jobs.enumerate() {
+            let bytes = bytes_of(&job);
+            while running.jobs > 0 && running.bytes + bytes > limits.bytes {
+                running.wait_for_one();
+            }
+            running.jobs += 1;
+            running.bytes += bytes;
+            let sender = sender.clone();
+            s.spawn(move || {
+                // Caught so that a panicking job still says it ended; without
+                // that, this would wait for it forever.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(job)));
+                let _ = sender.send((place, bytes, result));
+            });
+            while running.jobs >= limits.jobs.max(1) {
+                running.wait_for_one();
             }
         }
-        while let Some(h) = running.pop_front() {
-            results.push(join(h));
+        while running.jobs > 0 {
+            running.wait_for_one();
         }
     });
-    results
+    running.results.sort_by_key(|(place, _)| *place);
+    running.results.into_iter().map(|(_, r)| r).collect()
 }
 
 /// Makes `dir/name.dem`, or `name (2).dem` and so on when that exists, and
@@ -354,7 +403,8 @@ pub fn split_file_cancellable(
 /// the demo once (#876). The maps are cut out and written one at a time on
 /// this thread (the parsed demo stays on it), and each is checked, read
 /// back as a demo with exactly that one map, and saved on a thread of its
-/// own while the next is written: up to `MAX_CHECKS_AT_ONCE` at once.
+/// own while the next is written: up to `MAX_CHECKS_AT_ONCE` maps and
+/// `MAX_CHECKED_BYTES_AT_ONCE` at once.
 ///
 /// One map failing doesn't stop the others. `cancel` stops it after the
 /// demo is read, before a map starts, while one is written, and before one
@@ -486,12 +536,19 @@ pub fn split_file_report(
         report(k, i, stage, 1.0, Some(&outcome));
         (i, outcome)
     };
-    let workers = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(MAX_CHECKS_AT_ONCE);
+    let limits = Limits {
+        jobs: std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(MAX_CHECKS_AT_ONCE),
+        bytes: MAX_CHECKED_BYTES_AT_ONCE,
+    };
+    let bytes_of = |job: &Job| match job {
+        Job::Settled(..) => 0,
+        Job::Check(_, cut) => cut.bytes.len(),
+    };
 
     let mut out = SplitReport::default();
-    for (i, outcome) in run_bounded(workers, jobs, &work) {
+    for (i, outcome) in run_bounded(limits, jobs, &bytes_of, &work) {
         match outcome {
             MapOutcome::Written(w) => out.written.push(w),
             MapOutcome::Failed(error) => out.failed.push(MapFailure {
