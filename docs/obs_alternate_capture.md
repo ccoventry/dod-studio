@@ -283,7 +283,9 @@ ends the batch as a cancel. If a later OBS reports the output inactive
 while a start would still be ignored, the old loss comes back with only the 750 ms resend as a
 net, and the take check below keeps such a clip from being counted captured. The take check
 after a batch counts a take captured only when a file is under its folder, not the empty
-`take0000\all` folder OBS mode makes before a start.
+`take0000\all` folder OBS mode makes before a start. A clip whose start did not happen (its folder
+could not be made, or OBS's start failed) is not captured whatever its folder holds, and Last
+Batch shows it as Missing, also after a catch-up (#2271).
 
 **OBS's own boxes come to the front**: "Failed to start recording" (above) and "New update
 available" when OBS starts with update checks on (OBS Settings → General). Studio's Launch OBS, and

@@ -16,6 +16,8 @@
 //! - **salvaged**: OBS's `StopRecord` failed at the clip's end (its
 //!   recording had already ended, or the connection dropped), and the take
 //!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
+//! - **not recorded**: OBS's recording of the clip did not start (#2271),
+//!   so whatever its folder holds is not the clip's recording.
 //!
 //! A whole take that started in time leaves no file. An older Studio that
 //! finds one counts it as part of the take, as it counted the take before.
@@ -38,6 +40,11 @@ pub struct ObsTakeState {
     /// (#2066): a partial take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub salvaged: bool,
+    /// OBS's recording of this clip did not start (#2271): its folder could
+    /// not be made or the start failed, so nothing in it is the clip's
+    /// recording. Not a partial take: there is no take.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_recorded: bool,
 }
 
 /// Writes `state` into `block_folder`, or removes the file when there is
@@ -181,6 +188,7 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                not_recorded: false,
             },
         );
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
@@ -189,6 +197,7 @@ mod tests {
             recording: false,
             started_late_ms: Some(605),
             salvaged: false,
+            not_recorded: false,
         };
         save(block.path(), late);
         assert_eq!(read(block.path()), Some(late));
@@ -232,6 +241,7 @@ mod tests {
             recording,
             started_late_ms: late,
             salvaged,
+            not_recorded: false,
         };
         assert_eq!(state(false, None, false).partial(), None);
         assert_eq!(
@@ -329,6 +339,7 @@ mod tests {
                 recording: true,
                 started_late_ms: Some(605),
                 salvaged: false,
+                not_recorded: false,
             },
         );
         note_salvaged(&late);
@@ -339,6 +350,7 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(605),
                 salvaged: true,
+                not_recorded: false,
             })
         );
     }

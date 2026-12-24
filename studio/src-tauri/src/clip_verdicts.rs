@@ -92,10 +92,7 @@ fn video_fps(manifest: &CaptureManifest) -> Option<f64> {
 /// highlights stay to capture again and the clean-up leaves it alone.
 fn mark_started_late(verified: &mut [VerifiedBlock], late_starts: &[native::obs::LateStart]) {
     for late in late_starts {
-        let Some(block) = verified
-            .iter_mut()
-            .find(|b| Path::new(&b.take_folder) == late.take_folder)
-        else {
+        let Some(block) = block_at_folder(verified, &late.take_folder) else {
             continue;
         };
         block.started_late_ms = Some(late.late.as_millis() as u64);
@@ -109,31 +106,52 @@ fn mark_started_late(verified: &mut [VerifiedBlock], late_starts: &[native::obs:
     }
 }
 
+/// The take the batch checked in `folder`, as the OBS session names it.
+fn block_at_folder<'a>(
+    verified: &'a mut [VerifiedBlock],
+    folder: &Path,
+) -> Option<&'a mut VerifiedBlock> {
+    verified
+        .iter_mut()
+        .find(|b| Path::new(&b.take_folder) == folder)
+}
+
 /// Marks each take whose OBS recording did not start (#2271) as not
 /// captured, not renderable: nothing was recorded for its clip, so whatever
 /// its folder holds is not its recording, and its highlights stay to
-/// capture again. Last Batch shows it as missing; the activity log says why.
+/// capture again. What the folder's content said of the take (cut short,
+/// short) goes too. Marked as reached (`obs_not_recorded`), so Last Batch
+/// shows it as Missing also when the failed start ended the batch; the
+/// activity log says why.
 fn mark_not_recorded(verified: &mut [VerifiedBlock], folders: &[std::path::PathBuf]) {
     for folder in folders {
-        let Some(block) = verified
-            .iter_mut()
-            .find(|b| Path::new(&b.take_folder) == folder)
-        else {
+        let Some(block) = block_at_folder(verified, folder) else {
             continue;
         };
-        block.captured = false;
-        block.renderable = false;
-        log_markdown(&crate::messages::capture::take_verify_obs_not_recorded(
-            &block.take_key,
-            &block.take_folder,
-        ));
+        mark_one_not_recorded(block);
     }
+}
+
+/// Marks one take whose OBS recording did not start (#2271), for the
+/// batch's own report and the catch-up's state file alike.
+pub(crate) fn mark_one_not_recorded(block: &mut VerifiedBlock) {
+    block.obs_not_recorded = true;
+    block.captured = false;
+    block.renderable = false;
+    block.cut_short = false;
+    block.cut_by = None;
+    block.short_take = None;
+    log_markdown(&crate::messages::capture::take_verify_obs_not_recorded(
+        &block.take_key,
+        &block.take_folder,
+    ));
 }
 
 /// Puts each clip's verdict on its take: a failed clip is not captured, a
 /// short one stays captured with the warning. A take the batch's end cut
 /// short or whose video stopped early already says why it isn't whole, and
-/// keeps that. Returns how many captured takes are short.
+/// keeps that, as does a clip OBS did not record. Returns how many captured
+/// takes are short.
 fn mark_verdicts(
     manifest: &CaptureManifest,
     verified: &mut [VerifiedBlock],
@@ -143,7 +161,11 @@ fn mark_verdicts(
     let mut short = 0;
     for (block, verdict) in verified.iter_mut().zip(verdicts) {
         let Some(verdict) = verdict else { continue };
-        if block.cut_short || block.started_late_ms.is_some() || block.obs_salvaged {
+        if block.cut_short
+            || block.started_late_ms.is_some()
+            || block.obs_salvaged
+            || block.obs_not_recorded
+        {
             continue;
         }
         block.clip_verdict = Some(verdict);
@@ -283,6 +305,7 @@ mod tests {
                 skipped_by_game: None,
                 no_video: false,
                 obs_salvaged: false,
+                obs_not_recorded: false,
             })
             .collect()
     }
@@ -449,13 +472,28 @@ mod tests {
     fn a_clip_obs_did_not_record_is_not_captured_whatever_its_folder_holds() {
         let m = manifest("obs", &[None, None, None]);
         let mut blocks = on_disk(&m);
+        // What the folder's file made of the take goes with it: Cancel cut
+        // the clip, but nothing of it was recorded.
+        blocks[1].cut_short = true;
+        blocks[1].cut_by = Some(crate::capture_manager::CutBy::Cancel);
         let evidence = ClipEvidence {
             not_recorded: vec!["a_b1".into()],
             ..ClipEvidence::default()
         };
         apply(&m, &mut blocks, &evidence);
-        let got: Vec<_> = blocks.iter().map(|b| (b.captured, b.renderable)).collect();
-        assert_eq!(got, [(true, true), (false, false), (true, true)]);
+        let got: Vec<_> = blocks
+            .iter()
+            .map(|b| (b.captured, b.renderable, b.obs_not_recorded, b.cut_short))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (true, true, false, false),
+                (false, false, true, false),
+                (true, true, false, false)
+            ]
+        );
+        assert_eq!(blocks[1].cut_by, None);
     }
 
     /// #1398's case S: the game's clip had no start, the take folder held
