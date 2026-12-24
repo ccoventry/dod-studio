@@ -41,9 +41,10 @@ const LINE_HEIGHT: f32 = 48.0;
 /// off is the bullet reaching the wall behind them.
 const BODY_REACH: f32 = 48.0;
 
-/// How old the packet before the kill's may be for its holes to count. A
-/// demo's packets are 6 to 31 ms apart, and the fastest gun fires a round
-/// every 50 ms or so.
+/// How old the packet before the kill's may be for its holes to count. Most
+/// packets are 7 to 37 ms apart in the demos measured, and the fastest gun
+/// fires a round every 50 ms or so. A late `DeathMsg` after a longer gap
+/// reads as no wallshot.
 const PACKET_REACH: Duration = Duration::from_millis(45);
 
 /// One `TE_GUNSHOTDECAL`.

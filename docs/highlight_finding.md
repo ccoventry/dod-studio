@@ -74,7 +74,8 @@ that also takes the killer's place from the shot's own event placed both players
   line and one 130 off, so another player's bullet is not mistaken for the killing one.
 - 21 kills had a wall's hole there, and all 21 also had a hole on the victim.
 - The first rule tried (any hole near the line within 0.15 s, #449) adds 12 more kills. Their holes are
-  at least 37 ms from the kill, in other packets, and other shots made them.
+  37 to 133 ms before or after the kill, so other shots made them. Only one is near enough for the packet
+  before the kill's to count, and it has no hole on the victim.
 
 The analyzer marks 12 of those 21. For 8 it never knew where the killer stood (a POV demo places other
 players only while the recorder could see them), and 1 is a warm-up kill it drops. The recorder's own
@@ -84,9 +85,9 @@ kills all had both players placed.
 any kill looked at in game. #449's in-game check (26 kills in 4 HLTV demos: 7 through a wall, 10 not, 9
 unclear) was of the 0.15 s rule.
 
-**What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never
-placed, and holes a recording lost, read as `false` too. A bullet that clips the edge of cover in front
-of a victim in plain sight is `true`.
+**What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never placed,
+a `DeathMsg` that came more than 45 ms after its shot, and holes a recording lost, read as `false` too. A
+bullet that clips the edge of cover in front of a victim in plain sight is `true`.
 
 ## Alternatives checked
 

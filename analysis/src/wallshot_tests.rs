@@ -238,6 +238,23 @@ fn a_frame_that_is_no_packet_does_not_end_one() {
 }
 
 #[test]
+fn a_real_packets_frame_settles_the_kill_before_it_starts_the_next() {
+    let demo = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).unwrap();
+    let mut frames = demo.directory.entries.iter().flat_map(|e| &e.frames);
+    let packet = frames.find(|f| matches!(f.frame_data, FrameData::NetworkMessage(_)));
+    let packet = packet.unwrap();
+    let mut state = standing();
+    send_both_holes(&mut state);
+    state.current_time.real_offset += Duration::from_millis(12);
+    use_wallshot_updates(&mut state, &AnalyzerEvent::Frame(packet));
+    kill_with(&mut state, VICTIM as u8, Weapon::Garand);
+    // The next packet comes late: the kill must be judged before it starts.
+    state.current_time.real_offset += Duration::from_millis(100);
+    use_wallshot_updates(&mut state, &AnalyzerEvent::Frame(packet));
+    assert_eq!(wallshots(&state), [true]);
+}
+
+#[test]
 fn an_earlier_shot_of_the_burst_does_not_count() {
     let mut state = standing();
     send_both_holes(&mut state);
