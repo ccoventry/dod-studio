@@ -156,6 +156,39 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  it('Space with the focus on a control outside the menu presses nothing and reaches no list', () => {
+    const { win, list, menu } = menuPage({ activeElement: { tagName: 'BUTTON', closest: () => null } });
+    const event = key('keydown', { key: ' ' });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(menu.close).not.toHaveBeenCalled();
+  });
+
+  it("Alt + Space keeps its default, so Windows opens the window's own menu", () => {
+    const { win } = menuPage({ activeElement: { tagName: 'BUTTON', closest: () => null } });
+    const event = key('keydown', { key: ' ', altKey: true });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("Space on a menu's own button or item keeps its default, so it presses that", () => {
+    for (const where of ['button', 'item']) {
+      const { win } = menuPage({ activeElement: menuThing(where) });
+      const event = key('keydown', { key: ' ' });
+      win.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+  });
+
+  it("a space typed into a text field stays the field's", () => {
+    const { win, list } = menuPage({ activeElement: { tagName: 'INPUT', type: 'text', closest: () => null } });
+    const event = key('keydown', { key: ' ' });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(list).toHaveBeenCalled();
+  });
+
   it('Esc closes the menu and reaches nothing else', () => {
     const { win, menu, list } = menuPage();
     win.dispatchEvent(key('keydown', { key: 'Escape' }));
@@ -218,10 +251,10 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
 
   it('with no menu open the keys, letters included, go on to the page', () => {
     const { win, menu, list } = menuPage({ open: false });
-    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'n']) {
+    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', ' ', 'n']) {
       win.dispatchEvent(key('keydown', { key: k }));
     }
-    expect(list).toHaveBeenCalledTimes(7);
+    expect(list).toHaveBeenCalledTimes(8);
     expect(menu.close).not.toHaveBeenCalled();
   });
 });
