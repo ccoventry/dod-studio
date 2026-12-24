@@ -21,6 +21,29 @@ download `DoD.Studio_<version>_x64-setup.exe` and run it. Windows 10 or 11, 64-b
 - Just want stats from one demo? The **[web analyzer](https://ccoventry.github.io/dod-studio/)**
   reads a demo in your browser, with nothing to install.
 
+### If Windows warns you
+
+DoD Studio isn't code-signed: a signing certificate costs money, and this is a
+free project. So Windows can't tell who made it, and may say so:
+
+- **"Windows protected your PC"** when you run the installer: click
+  **More info**, then **Run anyway**. Windows shows this for a program it
+  doesn't know yet, not because it found something in it.
+- **Smart App Control** (Windows 11, when it is on) can block DoD Studio with no
+  way to allow one program. Turning it off lowers the protection for every
+  program on the PC, so that choice is yours; the
+  [web analyzer](https://ccoventry.github.io/dod-studio/) works either way.
+- **Your antivirus** may warn about `dodstudio_goldsrc_hooks.dll`, or move it to
+  quarantine. DoD Studio loads that file into the game to change how demos play
+  back, and loading a DLL into another program is also what some malware does.
+  Restore it only if your copy of DoD Studio came from the
+  [Releases page](https://github.com/ccoventry/dod-studio/releases).
+
+Only run an installer you got from that page. To check yours, compare its
+SHA-256 with the one the page lists beside the file (in PowerShell:
+`Get-FileHash <file>`). Updates DoD Studio installs itself are checked for you:
+each one carries the project's own signature, and Studio refuses one without it.
+
 ## What you need
 
 - **Day of Defeat on Steam.** Pre-Anniversary and 25th Anniversary are both
