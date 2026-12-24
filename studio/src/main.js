@@ -199,7 +199,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Initialize modular UI panes
   initThemedConfirm();
-  initAuditorPane({ getDemos: queue.getDemos, relocateMoved: (pairs) => projectDemos.relocateMovedDemos(pairs), onSettingsChange: () => persistAppSettings() });
+  const auditorPane = initAuditorPane({ getDemos: queue.getDemos, relocateMoved: (pairs) => projectDemos.relocateMovedDemos(pairs), isHeld: () => batchGuard.isHeld() || isBatchStillRunningInGame(), onSettingsChange: () => persistAppSettings() });
   initAuditorTabs();
   initSplitPane();
   createRepairPane(); // Damaged Demos (#15)
@@ -298,7 +298,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves), demosMoving: auditorPane.isMovingDemos,
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.

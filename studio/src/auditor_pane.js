@@ -20,10 +20,11 @@ import { BYTES_PER_MB } from './byte_size.js';
 
 /// Demo Auditor › Duplicates (#844). `getDemos` is the project's queue:
 /// copies in it are kept first and never start ticked. `relocateMoved(pairs)`
-/// points queued demos at the files Consolidate moved (#872).
+/// points queued demos at the files Consolidate moved (#872), and `isHeld`
+/// says a capture batch is running or about to, when it moves none.
 /// `onSettingsChange` saves the app settings when "Show demos backed up in
 /// archives" changes (#929).
-export function initAuditorPane({ getDemos = () => [], relocateMoved = () => 0, onSettingsChange = () => {} } = {}) {
+export function initAuditorPane({ getDemos = () => [], relocateMoved = () => 0, isHeld = () => false, onSettingsChange = () => {} } = {}) {
   let currentAuditResults = [];
   // Demos without copies and the folders walked, for Consolidate (#872).
   let currentSingles = [];
@@ -558,6 +559,7 @@ export function initAuditorPane({ getDemos = () => [], relocateMoved = () => 0, 
   consolidate = createAuditConsolidate({
     getAudit: () => ({ groups: currentAuditResults, singles: currentSingles, roots: currentRoots }),
     isBusy: () => running || !!deleting,
+    isHeld,
     setBusy: (on) => {
       consolidating = on;
       folders.setLocked(on);
@@ -577,9 +579,11 @@ export function initAuditorPane({ getDemos = () => [], relocateMoved = () => 0, 
     onMoved: () => {
       currentAuditResults = [];
       currentSingles = [];
+      backedUp = [];
       ticked = new Set();
       renderAuditResults();
       if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="table-empty">${STRINGS.AUDITOR.CONSOLIDATED_ROW}</td></tr>`;
     },
   });
+  return { isMovingDemos: consolidate.isMovingDemos };
 }

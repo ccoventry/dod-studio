@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   consolidateRequest, hasDemos, planView, consolidateProgressView, singlesAfterDelete,
-  recycledFollowPairs,
+  recycledFollowPairs, movedFiles,
 } from './audit_consolidate.js';
 import { STRINGS } from './strings.js';
 
@@ -84,6 +84,22 @@ describe('audit_consolidate (#872)', () => {
     });
     expect(planView(plan({ moves: [], recycle: [] })).ready).toBe(false);
     expect(planView(null).ready).toBe(false);
+  });
+
+  it('says what stays and why', () => {
+    const { text } = planView(plan({ kept_originals: 2, stay_online_only: 1, copies_of_staying: 1, converted_copies: 3 }));
+    expect(text).toContain('2 kept protocol-47 originals move with their converted demos.');
+    expect(text).toContain('1 stored only in the cloud left there.');
+    expect(text).toContain('1 copy not recycled, because the demo kept stays where it is.');
+    expect(text).toContain('3 copies not recycled, because they were converted from protocol 47 and the original is kept beside them.');
+  });
+
+  it('lists the kept originals that moved with their demos', () => {
+    const kept = [{ from: 'C:\\a_p47.dem', to: 'F:\\a_p47.dem' }];
+    expect(movedFiles({ moved: [{ from: 'C:\\a.dem', to: 'F:\\a.dem', kept }, { from: 'C:\\b.dem', to: 'F:\\b.dem' }] })).toEqual([
+      { from: 'C:\\a.dem', to: 'F:\\a.dem' }, ...kept, { from: 'C:\\b.dem', to: 'F:\\b.dem' },
+    ]);
+    expect(movedFiles(null)).toEqual([]);
   });
 
   it('refuses to start when the copies between drives do not fit', () => {

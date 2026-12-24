@@ -11,20 +11,21 @@ import {
   consolidatePlan, consolidateRun, consolidateUndo, consolidateUndoable, consolidateCancel,
 } from './ipc_bridge.js';
 import {
-  consolidateRequest, hasDemos, planView, consolidateProgressView, recycledFollowPairs,
+  consolidateRequest, hasDemos, planView, consolidateProgressView, recycledFollowPairs, movedFiles,
 } from './audit_consolidate.js';
 
 /**
  * @param {object} pane  What this needs from auditor_pane.js:
  *   getAudit() → { groups, singles, roots } the current results,
- *   isBusy() an audit or delete is running, setBusy(on) lock the pane's
- *   other controls, showProgress(view) / hideProgress() / setStatus(text),
+ *   isBusy() an audit or delete is running, isHeld() a capture batch is
+ *   running or about to (it plays the demos where they are), setBusy(on) lock
+ *   the pane's other controls, showProgress(view) / hideProgress() / setStatus(text),
  *   relocateMoved(pairs) → how many queue rows followed their demo,
  *   markNotCopies(paths) the copies found to differ from their kept demo,
  *   and onMoved() the results are stale now.
  */
 export function createAuditConsolidate({
-  getAudit, isBusy = () => false, setBusy = () => {}, showProgress = () => {}, hideProgress = () => {},
+  getAudit, isBusy = () => false, isHeld = () => false, setBusy = () => {}, showProgress = () => {}, hideProgress = () => {},
   setStatus = () => {}, relocateMoved = () => 0, markNotCopies = () => {}, onMoved = () => {},
 }) {
   const toggleBtn = document.querySelector('#audit-consolidate-btn');
@@ -149,6 +150,14 @@ export function createAuditConsolidate({
     if (failed.length) showToast(STRINGS.AUDITOR.consolidateFailedToast(failed.length, failed[0].error), 'error', 12000);
   }
 
+  /// While a capture batch runs or starts: says why nothing moves, and
+  /// returns true for the caller to stop.
+  function refuseDuringBatch() {
+    if (!isHeld()) return false;
+    showToast(STRINGS.AUDITOR.CONSOLIDATE_HELD, 'info');
+    return true;
+  }
+
   async function runJob(kind, job, status, followPairs = () => []) {
     working = kind;
     setBusy(true);
@@ -156,7 +165,7 @@ export function createAuditConsolidate({
     showProgress(consolidateProgressView({ step: kind === 'undo' ? 'undoing' : 'moving' }));
     try {
       const outcome = await job();
-      const queued = relocateMoved([...(outcome.moved ?? []), ...followPairs(outcome)]);
+      const queued = relocateMoved([...movedFiles(outcome), ...followPairs(outcome)]);
       setStatus(status(outcome, queued));
       reportFailures(outcome);
       // A copy with other bytes is a different demo: marked, as the delete does.
@@ -176,14 +185,15 @@ export function createAuditConsolidate({
   }
 
   startBtn?.addEventListener('click', async () => {
-    if (!ready || working) return;
+    if (!ready || working || refuseDuringBatch()) return;
     const n = Number(startBtn.dataset.moves || 0);
     const ok = await themedConfirm(previewEl?.textContent ?? '', {
       title: STRINGS.AUDITOR.CONSOLIDATE_CONFIRM_TITLE,
       confirmLabel: STRINGS.AUDITOR.consolidateConfirmLabel(n),
       footer: STRINGS.AUDITOR.CONSOLIDATE_CONFIRM_FOOTER,
     });
-    if (!ok) return;
+    // The question can stay open for long: a batch may have started since.
+    if (!ok || refuseDuringBatch()) return;
     const req = request();
     await runJob('run', () => consolidateRun(req), STRINGS.AUDITOR.consolidatedStatus,
       (outcome) => recycledFollowPairs(req, outcome));
@@ -200,8 +210,8 @@ export function createAuditConsolidate({
   });
 
   undoBtn?.addEventListener('click', async () => {
-    if (!undoable || working) return;
-    if (!(await themedConfirm(STRINGS.AUDITOR.CONSOLIDATE_UNDO_CONFIRM))) return;
+    if (!undoable || working || refuseDuringBatch()) return;
+    if (!(await themedConfirm(STRINGS.AUDITOR.CONSOLIDATE_UNDO_CONFIRM)) || refuseDuringBatch()) return;
     await runJob('undo', () => consolidateUndo(), STRINGS.AUDITOR.undoneStatus);
   });
 
@@ -213,5 +223,7 @@ export function createAuditConsolidate({
       else refreshButtons();
     },
     refreshButtons,
+    /// Whether demos are being moved now, by a run or its Undo.
+    isMovingDemos: () => !!working,
   };
 }

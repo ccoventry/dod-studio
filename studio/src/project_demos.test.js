@@ -435,6 +435,42 @@ describe('Start Capture Batch', () => {
     expect(await setUp([picked()]).pickedDemosPresent()).toBe(true);
     expect(showToast).not.toHaveBeenCalled();
   });
+
+  it('waits while Consolidate moves demos, before it looks for any', async () => {
+    expect(await setUp([picked()], { demosMoving: () => true }).pickedDemosPresent()).toBe(false);
+    expect(showToast.mock.calls[0][0]).toContain('is moving demos');
+    expect(locateMissingDemos).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Demo Auditor moved demos (#872)', () => {
+  it('points the queued ones at their files, and hands the moves on for their match and half', async () => {
+    const [a, b] = [row('a.dem', { streaks: [{ source_demo: 'C:/old/a.dem', uid: 'x' }] }), row('b.dem')];
+    const [refreshQueue, onRelocated] = [vi.fn(), vi.fn(async () => {})];
+    const app = setUp([a, b], { refreshQueue, onRelocated });
+    const moved = app.relocateMovedDemos([
+      { from: 'c:\\old\\A.dem', to: 'F:\\Demos\\a_2.dem' }, { from: 'C:\\old\\other.dem', to: 'F:\\Demos\\other.dem' },
+    ]);
+    expect(moved).toBe(1);
+    expect([a.path, a.name, a.streaks[0].source_demo]).toEqual(['F:\\Demos\\a_2.dem', 'a_2.dem', 'F:\\Demos\\a_2.dem']);
+    expect(b.path).toBe('C:/old/b.dem');
+    expect(refreshQueue).toHaveBeenCalledWith(true);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'F:\\Demos\\a_2.dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('never puts two rows on one file', () => {
+    const [a, b] = [row('a.dem'), row('b.dem')];
+    const app = setUp([a, b]);
+    // b's file was a recycled copy of a's.
+    expect(app.relocateMovedDemos([{ from: b.path, to: a.path }])).toBe(0);
+    expect(b.path).toBe('C:/old/b.dem');
+  });
+
+  it('marks no row missing while the demos are on the move', async () => {
+    const a = row('a.dem');
+    expect(await setUp([a], { demosMoving: () => true }).markDemosGone([a])).toEqual([]);
+    expect(locateMissingDemos).not.toHaveBeenCalled();
+  });
 });
 
 // A relocated row's analyzer cache entry follows it and the queue is grouped

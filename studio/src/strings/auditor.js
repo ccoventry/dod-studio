@@ -130,12 +130,17 @@ export const AUDITOR_STRINGS = {
       }
       if (p.renamed) parts.push(`rename ${p.renamed}`);
       let text = parts.join(', ') + '.';
+      if (p.kept_originals) text += ` ${p.kept_originals} kept protocol-47 original${p.kept_originals === 1 ? ' moves' : 's move'} with ${p.kept_originals === 1 ? 'its' : 'their'} converted demo${p.kept_originals === 1 ? '' : 's'}.`;
       if (p.already_there) text += ` ${p.already_there} already there.`;
       const inGame = p.stay_in_game_folders + p.copies_in_game_folders;
       if (inGame) text += ` ${inGame} in game folders left where they are.`;
+      if (p.stay_online_only) text += ` ${p.stay_online_only} stored only in the cloud left there.`;
+      if (p.copies_of_staying) text += ` ${p.copies_of_staying} cop${p.copies_of_staying === 1 ? 'y' : 'ies'} not recycled, because the demo kept stays where it is.`;
+      if (p.converted_copies) text += ` ${p.converted_copies} cop${p.converted_copies === 1 ? 'y' : 'ies'} not recycled, because ${p.converted_copies === 1 ? 'it was' : 'they were'} converted from protocol 47 and the original is kept beside ${p.converted_copies === 1 ? 'it' : 'them'}.`;
       return text;
     },
-    NOTHING_TO_CONSOLIDATE: 'Nothing to move: every demo is already there or in a game folder.',
+    NOTHING_TO_CONSOLIDATE: 'Nothing to move: every demo is already there, in a game folder or stored only in the cloud.',
+    CONSOLIDATE_HELD: 'A capture batch is running and plays the demos where they are. Move them once it has finished.',
     consolidateNoSpace: (need, free) => `Not enough space: the demos copied from other drives need ${need} and ${free} is free.`,
     CONSOLIDATE_CONFIRM_TITLE: 'Consolidate Demos',
     CONSOLIDATE_CONFIRM_FOOTER: 'Undo puts the moved demos back. Copies in the Recycle Bin can be restored from there. Other project files that list a moved demo will ask you to locate it.',

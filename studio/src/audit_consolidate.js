@@ -86,12 +86,18 @@ export function consolidateProgressView(p) {
   };
 }
 
+/// Every file a run or an Undo moved, as `{ from, to }`: the demos, and the
+/// original kept beside each one converted from protocol 47 (#1553).
+export function movedFiles(outcome) {
+  return (outcome?.moved ?? []).flatMap(({ from, to, kept = [] }) => [{ from, to }, ...kept]);
+}
+
 /// Where each copy the run recycled went: to its kept demo, which it matched
 /// byte for byte, wherever that is now. A queued row on a recycled copy (the
 /// Keep pick was another copy) follows it, as rows on moved demos do.
 export function recycledFollowPairs(request, outcome) {
   const key = (p) => shownPath(p ?? '').replace(/\//g, '\\').toLowerCase();
-  const movedTo = new Map((outcome?.moved ?? []).map((m) => [key(m.from), m.to]));
+  const movedTo = new Map(movedFiles(outcome).map((m) => [key(m.from), m.to]));
   const recycled = new Set((outcome?.recycled ?? []).map(key));
   return (request?.recycle ?? [])
     .filter((c) => c.keep && recycled.has(key(c.path)))
