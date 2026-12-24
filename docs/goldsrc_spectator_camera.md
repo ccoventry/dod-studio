@@ -892,9 +892,12 @@ leftover by `CHudSpectator`'s own copy (`this+0x1b28`), taken out in the other
 cameras and put back on the way into chase. A noted clock that would ease the
 pitch is moved back to 2 s before the client's. No code is patched. In a POV
 demo played as POV `g_iUser3` is the recorder's own and is never written, but a
-noted clock ahead of the client's is moved back the same way (#1970): the
-recorder's own mortar is always noted at or before the clock, so only a jump
-past the demo's end, or a load that noted a later clock, puts it ahead. Live
+noted clock more than 0.5 s ahead of the client's is moved back the same way
+(#1970). The recorder's own mortar is never noted more than a frame's step back
+ahead of the clock (a POV demo's clock almost never steps back, and then by 1
+to 17 ms, #927), so only a jump past the demo's end, or a load that noted a
+later clock, puts it that far ahead; closer than that, the game's easing
+amplifies nothing and is left as stock draws it. Live
 play is never touched; a POV demo under `dem_forcehltv 1` counts as HLTV. A view
 with nothing left over is not written to, so it looks the same at `0` and `1`.
 

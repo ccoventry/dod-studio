@@ -44,8 +44,10 @@
 //! In a POV demo played as POV the value is the recorder's own and is never
 //! written, but a noted clock ahead of the client's is moved back too (#1970):
 //! a jump past the demo's end takes the clock below 0, under the 0 each load
-//! notes, and the pitch came out near 10^12. A real mortar is noted at or
-//! before the clock, so this never changes a recorded easing. Live play is
+//! notes, and the pitch came out near 10^12. Only a clock more than
+//! [`POV_AHEAD_SECONDS`] ahead is moved: a real mortar is never noted more
+//! than a frame's step back ahead of the clock, and closer than that the game
+//! amplifies nothing, so a recorded easing is drawn as stock. Live play is
 //! never touched.
 //!
 //! Its own switch, [`NAME`], on by default although it changes the picture:
@@ -106,6 +108,12 @@ const NOTED_OFFSET_AT: usize = 2;
 /// moved: twice that, clear of any rounding.
 const EASING_SECONDS: f32 = 1.0;
 const PAST_EASING: f32 = 2.0 * EASING_SECONDS;
+/// How far a noted clock may be ahead of a POV demo's before it is moved
+/// back. A POV demo's clock (almost) never steps back, and then by 1 to 17 ms
+/// (`docs/goldsrc_dod_quirks.md`, #927), so a real mortar's clock is never
+/// this far ahead; for `t` down to minus this, `3t^2 - 2t^3` is at most 1, so
+/// nothing is thrown off.
+const POV_AHEAD_SECONDS: f32 = 0.5;
 
 /// `g_iUser3`'s address, resolved against [`SCANNED_BASE`]; 0 when not found.
 static VALUE: AtomicUsize = AtomicUsize::new(0);
@@ -163,12 +171,13 @@ fn settle(on: bool, seen: Seen) -> (i32, bool) {
 /// What to set the noted clock to so the pitch isn't wrongly eased at client
 /// time `now`, or `None` when it is left alone. In an HLTV view no easing is
 /// right: each load notes 0, so a clock under [`EASING_SECONDS`] is eased by
-/// too, with no leftover. In a POV demo only a noted clock ahead of `now` is
-/// wrong: the recorder's own mortar is noted at or before the clock (#1970).
+/// too, with no leftover. In a POV demo only a noted clock more than
+/// [`POV_AHEAD_SECONDS`] ahead of `now` is wrong: the recorder's own mortar
+/// is never noted further ahead than a frame's step back of the clock (#1970).
 fn past_easing(playback: Playback, noted: f32, now: f32) -> Option<f32> {
     let wrong = match playback {
         Playback::Hltv => now - noted < EASING_SECONDS,
-        Playback::Pov => noted > now,
+        Playback::Pov => noted - now > POV_AHEAD_SECONDS,
     };
     wrong.then_some(now - PAST_EASING)
 }
@@ -238,7 +247,7 @@ impl Tally {
         let easings = self.easings.load(Ordering::Relaxed);
         (leftovers > 0 || director > 0 || easings > 0).then(|| {
             format!(
-                "HLTV stuck pitch fix: {}, this session cleared {leftovers} leftover value(s), kept the auto-director's target out of the view {director} time(s) and stopped {easings} mortar easing(s)",
+                "Stuck pitch fix: {}, this session cleared {leftovers} leftover value(s), kept the auto-director's target out of the view {director} time(s) and stopped {easings} mortar easing(s)",
                 if on { "on" } else { "off" }
             )
         })
@@ -409,7 +418,7 @@ fn addresses() -> Option<Addresses> {
         if let Err(why) = &found {
             unsafe {
                 crate::debug::report(&format!(
-                    "spectator_stuck_pitch: not installed -- an HLTV demo's view may stay level after a POV demo: {why}"
+                    "spectator_stuck_pitch: not installed -- an HLTV demo's view may stay level after a POV demo, and a jump past a demo's end may throw its pitch off: {why}"
                 ))
             };
         }
@@ -513,7 +522,7 @@ fn easing_line(playback: Playback, noted: f32, now: f32) -> String {
             "spectator_stuck_pitch: the game took an HLTV view for one leaving a mortar at {noted:.2} s, with the clock at {now:.2} s; its pitch is left as recorded (#1958)"
         ),
         Playback::Pov => format!(
-            "spectator_stuck_pitch: a POV demo's clock is at {now:.2} s, behind the mortar's at {noted:.2} s (a jump past the demo's end); its pitch is not eased (#1970)"
+            "spectator_stuck_pitch: a POV demo's clock is at {now:.2} s, behind the mortar's at {noted:.2} s (after a jump past the demo's end, or a load); its pitch is not eased (#1970)"
         ),
     }
 }
@@ -767,18 +776,27 @@ mod tests {
     /// each load writes (#1970).
     #[test]
     fn a_noted_clock_ahead_of_a_pov_demos_clock_is_moved_back() {
-        for (noted, now) in [(0.0, -7859.0), (0.0, -7860.0), (52.93, 12.09), (0.0, -0.01)] {
+        for (noted, now) in [(0.0, -7859.0), (0.0, -7860.0), (52.93, 12.09), (0.0, -0.51)] {
             let moved = past_easing(Playback::Pov, noted, now).expect("it is ahead");
             assert!(now - moved >= EASING_SECONDS, "{noted} at {now}");
             assert_eq!(past_easing(Playback::Pov, moved, now), None);
         }
+        // At the margin and inside it: left as stock draws it.
+        for (noted, now) in [(0.0, -POV_AHEAD_SECONDS), (0.0, -0.25)] {
+            assert_eq!(
+                past_easing(Playback::Pov, noted, now),
+                None,
+                "{noted} at {now}"
+            );
+        }
     }
 
     /// The recorder's own mortar, deployed or put away at 30 s: the second
-    /// of easing after it is what the recording showed.
+    /// of easing after it is what the recording showed. 29.983 s: the clock
+    /// stepped back 17 ms on the next frame, the most measured (#927).
     #[test]
     fn a_pov_demos_own_mortar_easing_is_kept() {
-        for now in [30.0, 30.25, 30.5, 30.99] {
+        for now in [30.0, 30.25, 30.5, 30.99, 29.999, 29.983] {
             assert_eq!(past_easing(Playback::Pov, 30.0, now), None, "at {now}");
         }
     }
@@ -796,6 +814,10 @@ mod tests {
             "{pov}"
         );
         assert!(pov.contains("#1970"), "{pov}");
+        assert!(
+            pov.contains("a jump past the demo's end, or a load"),
+            "{pov}"
+        );
     }
 
     #[test]
@@ -806,6 +828,7 @@ mod tests {
         tally.new_demo();
         assert!(tally.easing_stopped(Playback::Pov, 0.0, -7859.0).is_some());
         let line = tally.status_line(true).expect("something was stopped");
+        assert!(line.starts_with("Stuck pitch fix: on,"), "{line}");
         assert!(line.contains("stopped 3 mortar easing(s)"), "{line}");
     }
 
@@ -930,6 +953,28 @@ mod tests {
                 "spectate-only {spectating}, demo {in_demo}, noted {noted}"
             );
         }
+
+        // Switched off: `0` is the stock game, so a POV demo's clock ahead is
+        // left where it is. Leaked, so nothing can see a dangling pointer.
+        let cvar: *mut engine::CvarSPartial = Box::leak(Box::new(engine::CvarSPartial {
+            name: std::ptr::null(),
+            string: std::ptr::null(),
+            flags: 0,
+            value: 0.0,
+            next: std::ptr::null_mut(),
+        }));
+        SETTING.set_cvar(cvar);
+        SPECTATE_ONLY.store(0, Ordering::Relaxed);
+        PLAYING.store(1, Ordering::Relaxed);
+        // Safety: inside `client`, used by this thread only.
+        let after = unsafe {
+            *(value_at as *mut i32) = 3;
+            *(noted_at as *mut f32) = AHEAD;
+            before_calc_refdef();
+            (*(value_at as *const i32), *(noted_at as *const f32))
+        };
+        assert_eq!(after, (3, AHEAD), "a POV demo with the switch at 0");
+        SETTING.set_cvar(std::ptr::null_mut());
     }
 
     #[test]
