@@ -1192,3 +1192,68 @@ fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
     assert_eq!(failed.outcome(), "error");
     assert_ne!(failed.outcome(), "planned");
 }
+
+/// A manager as the last batch left it: an OBS batch whose start reached
+/// the game, cancelled for a stop reason.
+fn manager_after_an_obs_batch() -> CaptureManager {
+    let manager = CaptureManager::new();
+    manager
+        .batch_start
+        .set(native::game_handoff::StartState::Sent);
+    let mut config = PatcherConfig::default();
+    config.capture_mode = native::patch::CaptureMode::Obs;
+    *lock_or_recover(&manager.last_config) = Some(config);
+    manager
+        .stop_cause
+        .set(native::capture_engine::StopReason::Room {
+            clip: 1,
+            why: "no room".into(),
+        });
+    manager
+        .cancel_token
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    manager
+}
+
+/// #2264: a close just after Start reads the new batch, not the last one:
+/// the claim itself resets the start state and the config, before any await
+/// of the batch start, so the close prompt reads `Preparing` and no OBS mode.
+#[test]
+fn a_claimed_batch_reads_as_preparing_with_no_config_before_any_await() {
+    let manager = manager_after_an_obs_batch();
+    claim_batch(&manager).unwrap();
+    assert!(manager.is_running());
+    assert_eq!(
+        manager.batch_start.get(),
+        native::game_handoff::StartState::Preparing
+    );
+    assert!(lock_or_recover(&manager.last_config).is_none());
+    assert!(
+        !manager
+            .cancel_token
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert_eq!(manager.stop_cause.get(), None);
+}
+
+/// A Start refused while a batch runs leaves that batch's state as it is.
+#[test]
+fn a_refused_claim_leaves_the_running_batch_alone() {
+    let manager = manager_after_an_obs_batch();
+    *lock_or_recover(&manager.is_running) = true;
+    assert_eq!(
+        claim_batch(&manager).unwrap_err(),
+        crate::messages::CAPTURE_BATCH_ALREADY_RUNNING
+    );
+    assert_eq!(
+        manager.batch_start.get(),
+        native::game_handoff::StartState::Sent
+    );
+    assert!(lock_or_recover(&manager.last_config).is_some());
+    assert!(
+        manager
+            .cancel_token
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert!(manager.stop_cause.get().is_some());
+}

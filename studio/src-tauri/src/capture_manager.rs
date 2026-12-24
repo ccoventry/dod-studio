@@ -1262,6 +1262,30 @@ fn renders_while_capturing(
         && !crate::test_capture::keeps_its_take(session_id)
 }
 
+/// Claims the running flag for a new batch, or refuses while one runs, and
+/// clears what the last batch left in the same lock: its cancel, its stop
+/// reason, its start state and its config. A close of Studio reads these as
+/// soon as the flag is up (`batch_close.rs`), so a reset after the awaits
+/// that follow let a close just after Start read the last batch's `Sent`
+/// and capture mode, and a cancel sent then was wiped (#2264). A refused
+/// claim touches none of them: they are the running batch's.
+fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
+    let mut running = lock_or_recover(&manager.is_running);
+    if *running {
+        return Err(crate::messages::CAPTURE_BATCH_ALREADY_RUNNING.to_string());
+    }
+    *running = true;
+    manager
+        .cancel_token
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    manager.stop_cause.clear();
+    manager
+        .batch_start
+        .set(native::game_handoff::StartState::Preparing);
+    *lock_or_recover(&manager.last_config) = None;
+    Ok(())
+}
+
 /// Async entry point called by the Tauri `start_capture_batch` command.
 pub async fn start_capture_batch_impl(
     app_handle: tauri::AppHandle,
@@ -1292,27 +1316,12 @@ pub async fn start_capture_batch_impl(
     // Rejected before the running flag is claimed, so a refused batch does not
     // leave the manager wedged.
     // ── Guard: reject concurrent batches ──────────────────────────────────────
-    {
-        let mut running = lock_or_recover(&manager.is_running);
-        if *running {
-            return Err(crate::messages::CAPTURE_BATCH_ALREADY_RUNNING.to_string());
-        }
-        *running = true;
-    }
+    claim_batch(manager)?;
 
     // The game's events pipe takes one reader, so Watch in Game's follow lets
     // go of it; a Test Capture removes the earlier ones first (#2113).
     crate::watch_in_game::let_go_of_the_game();
     crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id).await;
-
-    // ── Reset cancel token from any prior run ──────────────────────────────────
-    manager
-        .cancel_token
-        .store(false, std::sync::atomic::Ordering::Relaxed);
-    manager.stop_cause.clear();
-    manager
-        .batch_start
-        .set(native::game_handoff::StartState::Preparing);
 
     // ── Build PatcherConfig from the IPC payload ───────────────────────────────
     let mut patcher_config = config_from_payload(&payload);
