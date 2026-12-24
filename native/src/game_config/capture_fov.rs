@@ -1,6 +1,7 @@
 //! The FOV a capture will run at: what Initial Commands state, what an
 //! executed game config sets, and the configured default, in that order.
 
+use super::console_line::leading_number;
 use super::{cfg_scan, game_dir_for, init_stated};
 use crate::patch::types::PatcherConfig;
 
@@ -39,13 +40,16 @@ pub fn capture_fov_stated_by_init(config: &PatcherConfig) -> Option<f32> {
 /// valid `default_fov`. One rule for Initial Commands (and the configs they
 /// `exec`) and for the start-up configs, so the same lines resolve the same
 /// way in either place. Values are read unquoted (real .cfg syntax quotes
-/// every value); 0, a negative or a word is no FOV.
+/// every value) and as the number they start with, as the game reads them
+/// (`105//wide` is 105; `console_line::leading_number`); 0, a negative or a
+/// word is no FOV.
 fn fov_from<'a>(settings: impl Iterator<Item = (&'a str, &'a str)> + Clone) -> Option<f32> {
     let last_valid = |name: &str| {
         settings
             .clone()
             .filter(|(cvar, _)| cvar.eq_ignore_ascii_case(name))
-            .filter_map(|(_, value)| cfg_scan::unquote(value).parse::<f32>().ok())
+            .filter_map(|(_, value)| leading_number(&cfg_scan::unquote(value)))
+            .map(|v| v as f32)
             .filter(|v| v.is_finite() && *v > 0.0)
             .last()
     };
@@ -298,5 +302,16 @@ mod tests {
             capture_fov_resolved(&execd),
             capture_fov_resolved(&start_up)
         );
+    }
+
+    #[test]
+    fn a_start_up_mirv_fov_with_a_comment_glued_on_is_the_number_in_front() {
+        let (_root, exe) = fake_game("glued_fov", "mirv_fov 105//wide\n", None);
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            ..PatcherConfig::default()
+        };
+
+        assert_eq!(capture_fov_resolved(&config), 105.0);
     }
 }

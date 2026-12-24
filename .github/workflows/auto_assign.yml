@@ -21,6 +21,7 @@ permissions:
 jobs:
   assign:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Assign the repo owner when no one is assigned
         env:

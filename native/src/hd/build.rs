@@ -532,15 +532,30 @@ anime = realesrgan-x4plus-anime
         }
     }
 
+    /// Held by each test that runs a real build. The scripts share one
+    /// scratch folder per style (`hdcommon.work_dir`, `world_plain` here), so
+    /// two at once clear and remake each other's (#2159). Studio itself runs
+    /// one build at a time.
+    pub(in crate::hd) static REAL_BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The real thing: whatever Python this PC resolves to runs a real
     /// `build_all.py` against a tiny fake install (one embedded-texture map,
     /// nothing else), with the plain style, so no GPU or upscaler is needed.
     #[test]
-    #[ignore = "needs a Python with numpy, Pillow and SciPy"]
+    #[ignore = "needs a Python 3.10 or newer that imports numpy, Pillow and SciPy: the py launcher's default (py -3), else python.exe on PATH; no GPU or upscaler"]
     fn a_plain_build_runs_for_real() {
+        let _one_at_a_time = lock_recover::lock_or_recover(&REAL_BUILD);
         let tools = Scratch::new("hd_build_real_tools");
         let status = python::resolve(&tools);
-        let using = status.using.expect("a usable Python on this PC");
+        let using = status.using.clone().unwrap_or_else(|| {
+            panic!(
+                "no Python 3.10 or newer with numpy, Pillow and SciPy (tried py -3, then python.exe on PATH); unusable: {}",
+                status
+                    .found_unusable
+                    .as_ref()
+                    .map_or_else(|| "none found".to_string(), |p| format!("{p:?}"))
+            )
+        });
 
         let game = Scratch::new("hd_build_real_game");
         let maps = game.join("dod").join("maps");
