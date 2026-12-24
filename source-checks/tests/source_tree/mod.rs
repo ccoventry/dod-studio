@@ -6,7 +6,8 @@
 )]
 
 //! Shared by the source-tree standards tests (`test_attribute_scan.rs`,
-//! `file_ceilings.rs`, `demo_playing_check.rs`, `hook_threads.rs`): finds the
+//! `file_ceilings.rs`, `demo_playing_check.rs`, `hook_threads.rs`,
+//! `console_windows.rs`, `engine_builds.rs`): finds the
 //! workspace's `.rs` files and reads them without comments and string
 //! contents, so brace counting and word searches are not fooled by `"{"` or a
 //! `// fn helper` note, and leaves out test modules and test files
@@ -256,6 +257,8 @@ pub fn without_test_modules(code: &str) -> String {
 /// test module is kept, wherever the module sits. Attributes between the cfg
 /// and the `mod` (`#[path = "x_tests.rs"]`) are dropped with it. Any other
 /// item under a test cfg (#1720's `QUEUE_TEST_LOCK` static) keeps its lines.
+/// A check can read the same lines of the file as written (`console_windows.rs`
+/// reads which program a spawn starts from its unblanked text).
 pub fn kept_lines(code: &str) -> Vec<usize> {
     let lines: Vec<&str> = code.lines().collect();
     let mut kept = Vec::new();
