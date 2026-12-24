@@ -156,6 +156,31 @@ describe('checkMaps', () => {
   });
 });
 
+describe('lastCutOff', () => {
+  it('says a file cut off before its end from the same call, and nothing while unknown (#1983)', async () => {
+    const { status } = checker({ repairable: true, maps: [], no_directory: true, cut_at_hole: true });
+    expect(status.lastCutOff(DAMAGED.path)).toBe(false);
+    await status.check(DAMAGED.path);
+    expect(status.lastCutOff(DAMAGED.path)).toBe(true);
+    const gap = checker({ repairable: true, maps: [], no_directory: false, cut_at_hole: false });
+    await gap.status.check(DAMAGED.path);
+    expect(gap.status.lastCutOff(DAMAGED.path)).toBe(false);
+  });
+
+  it('is not said of a gap in a file that also lost its directory: the damage is the gap', async () => {
+    const both = checker({ repairable: true, maps: [], no_directory: true, cut_at_hole: false });
+    await both.status.check(DAMAGED.path);
+    expect(both.status.lastCutOff(DAMAGED.path)).toBe(false);
+  });
+
+  it('forgets it when a repair finds nothing to repair', async () => {
+    const { status } = checker({ repairable: true, maps: [], no_directory: true, cut_at_hole: true });
+    await status.check(DAMAGED.path);
+    noteRepairResult(DAMAGED.path, { verdict: 'not_damaged' }, status);
+    expect(status.lastCutOff(DAMAGED.path)).toBe(false);
+  });
+});
+
 describe('mapsToSplit', () => {
   it("asks a damaged demo's \"Already split\" with the scan's maps, any other with its own", async () => {
     const { ask, status } = checker({ repairable: true, maps: ['a', 'b', 'c'] });

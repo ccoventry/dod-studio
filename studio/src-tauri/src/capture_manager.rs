@@ -1414,8 +1414,9 @@ pub async fn start_capture_batch_impl(
         }
 
         // #644: with "Only when space is needed", finished takes make room on
-        // the capture drives before build_batch_queue routes blocks to them.
-        // The Capture footer shows each step.
+        // the capture drives before build_batch_queue routes blocks to them,
+        // once more when a delete failed (#1988). The Capture footer shows
+        // each step.
         if crate::take_cleanup_manager::makes_room(&app_handle_clone) {
             let need = native::hlcr::take_cleanup::SpaceNeed {
                 targets: patcher_config.capture_directories.clone(),
@@ -1423,12 +1424,11 @@ pub async fn start_capture_batch_impl(
                 fallback_pieces: None,
                 headroom_bytes: native::sys::disk::MIN_DRIVE_HEADROOM_BYTES,
             };
-            crate::take_cleanup_manager::make_room(
+            crate::take_cleanup_manager::make_room_at_batch_start(
                 &app_handle_clone,
                 crate::take_cleanup_manager::RoomFor::Capture,
-                need,
-                Some(&cancel_token_arc),
-                crate::take_cleanup_manager::ShortReport::Report,
+                &need,
+                &cancel_token_arc,
                 |line, done, total| {
                     let _ = app_handle_clone.emit(
                         "capture_status",
