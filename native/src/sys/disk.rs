@@ -220,13 +220,15 @@ fn pool_free_bytes_with(
     let mut seen = std::collections::HashSet::new();
     let mut total: u64 = 0;
     for p in paths {
-        if let Some(key) = volume_key(p)
-            && !seen.insert(key)
-        {
+        let key = volume_key(p);
+        if key.as_ref().is_some_and(|key| seen.contains(key)) {
             continue;
         }
+        // Only an answer counts the volume: a folder on a subst drive whose
+        // own folder is gone has none, though the disk behind it does.
         if let Some(free) = free_of(p) {
             total += free;
+            seen.extend(key);
         }
     }
     total
@@ -505,6 +507,22 @@ mod tests {
         let reversed: Vec<PathBuf> = paths.iter().rev().cloned().collect();
         assert_eq!(pool_free_bytes_with(&reversed, free), 140);
         assert_eq!(pool_free_bytes_with(&[], free), 0);
+    }
+
+    /// Two folders on one volume, the first with no answer (a subst drive
+    /// whose folder was deleted): the volume still counts, once.
+    #[cfg(windows)]
+    #[test]
+    fn a_volume_counts_though_one_of_its_folders_has_no_answer() {
+        use std::path::PathBuf;
+        let free = |p: &std::path::Path| (!p.ends_with("gone")).then_some(40);
+        let mut paths: Vec<PathBuf> = [r"D:\gone", r"D:\caps", r"D:\more"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(pool_free_bytes_with(&paths, free), 40);
+        paths.reverse();
+        assert_eq!(pool_free_bytes_with(&paths, free), 40);
     }
 
     /// #1430's live test: C: below the setting read "Drive not found" in the
