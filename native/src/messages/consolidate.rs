@@ -5,6 +5,8 @@
 use std::fmt::Display;
 use std::path::Path;
 
+use crate::sys::file_in_use::is_in_use;
+
 /// A path as Explorer shows it: the audit's canonical paths carry a `\\?\`
 /// (or `\\?\UNC\`) prefix, which the Duplicates table hides too.
 pub use hl_demo_auditor::shown_path as shown;
@@ -12,6 +14,65 @@ pub use hl_demo_auditor::shown_path as shown;
 pub const NO_DESTINATION: &str = "choose the folder to move the demos into first";
 pub const SOURCE_GONE: &str = "the demo is no longer there";
 pub const TARGET_EXISTS: &str = "a file with that name is already there";
+
+/// Why Windows refused a step, in plain words: the toast shows this, and the
+/// activity log has Windows' own ([`raw_error`]).
+pub fn plain_reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    if is_in_use(e) {
+        return "another program has it open".to_string();
+    }
+    let reason = match e.kind() {
+        ErrorKind::PermissionDenied => "Windows doesn't allow it (a read-only or protected file?)",
+        ErrorKind::NotFound => "the file, its folder or its drive isn't there",
+        ErrorKind::AlreadyExists => TARGET_EXISTS,
+        ErrorKind::StorageFull => "the drive is full",
+        ErrorKind::ReadOnlyFilesystem => "the drive is write-protected",
+        ErrorKind::HostUnreachable
+        | ErrorKind::NetworkUnreachable
+        | ErrorKind::NetworkDown
+        | ErrorKind::TimedOut => "the network drive doesn't answer",
+        _ => {
+            return match e.raw_os_error() {
+                Some(code) => format!("Windows couldn't do it (error {code})"),
+                None => "Windows couldn't do it".to_string(),
+            };
+        }
+    };
+    reason.to_string()
+}
+
+/// Activity log: Windows' own words for a failure the user is told plainly.
+pub fn raw_error(path: &Path, err: impl Display) -> String {
+    format!("[demo auditor] {}: {err}", shown(path))
+}
+
+/// Activity log: a move between drives whose original can't be seen, so its
+/// copy was kept.
+pub fn original_not_seen(from: &Path, to: &Path, err: impl Display) -> String {
+    format!(
+        "[consolidate] deleting {} after its copy to {} failed ({err}), but it can't be seen any more: the copy was kept, and the demo counts as moved",
+        shown(from),
+        shown(to)
+    )
+}
+
+/// The folder the demos went to can't be reached, so nothing is put back and
+/// the Undo waits.
+pub fn destination_away(dest: &Path) -> String {
+    format!(
+        "{} isn't there. If its drive is unplugged or off, connect it and press Undo again",
+        shown(dest)
+    )
+}
+
+/// The Undo log's journal can't be read just now.
+pub fn log_unreadable(reason: impl Display) -> String {
+    format!("the log that Undo needs could not be read ({reason}). Try again in a moment")
+}
+
+/// Windows' Recycle Bin call failed; its own words go to the activity log.
+pub const BIN_REFUSED: &str = "Windows couldn't put it in the Recycle Bin";
 
 pub fn destination_bad(dest: &Path) -> String {
     format!(
@@ -125,6 +186,16 @@ pub fn copy_is_the_kept_copy(copy: &Path) -> String {
     format!("Not deleted: {} is the copy being kept", shown(copy))
 }
 
+/// One of the two is on a network drive that can't say whether they are two
+/// files or one reached by two paths.
+pub fn copy_not_told_apart(copy: &Path, keep: &Path) -> String {
+    format!(
+        "Not deleted: {} may be the same file as the copy being kept, {}, reached by another path",
+        shown(copy),
+        shown(keep)
+    )
+}
+
 pub fn copy_compare_failed(copy: &Path, keep: &Path, err: impl Display) -> String {
     format!(
         "Not deleted: {} could not be compared with {}: {}",
@@ -132,4 +203,32 @@ pub fn copy_compare_failed(copy: &Path, keep: &Path, err: impl Display) -> Strin
         shown(keep),
         err
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_reason_is_plain_words_not_windows_own() {
+        let raw = Error::other("Access is denied. (os error 5)");
+        assert_eq!(plain_reason(&raw), "Windows couldn't do it");
+        assert_eq!(
+            plain_reason(&ErrorKind::StorageFull.into()),
+            "the drive is full"
+        );
+        assert!(plain_reason(&ErrorKind::PermissionDenied.into()).contains("read-only"));
+        assert!(plain_reason(&Error::from_raw_os_error(9999)).contains("error 9999"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_has_open_is_named_as_that() {
+        use crate::sys::file_in_use::ERROR_SHARING_VIOLATION;
+        assert_eq!(
+            plain_reason(&Error::from_raw_os_error(ERROR_SHARING_VIOLATION)),
+            "another program has it open"
+        );
+    }
 }

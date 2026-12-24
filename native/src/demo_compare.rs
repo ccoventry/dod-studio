@@ -3,13 +3,19 @@
 //! Demo Auditor's Duplicates delete or Consolidate recycles a copy, it is
 //! compared byte for byte with the copy its group keeps (#871, #872).
 
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+
+use crate::sys::file_identity::{identity_of, is_network_path};
+use crate::sys::file_in_use::{is_in_use, retry_while_in_use};
 
 /// A path as Explorer shows it, without the audit's `\\?\` prefix: the
 /// messages here use it, and so does Studio's delete error. The other two
 /// are for Studio's compare with a kept copy inside a zip (#929).
 pub use crate::messages::consolidate::{copy_compare_failed, kept_copy_missing, shown};
+
+use crate::messages::consolidate::{plain_reason, raw_error};
 
 /// Why [`check_same_contents`] refused a copy.
 #[derive(Debug, PartialEq)]
@@ -31,6 +37,13 @@ impl Refusal {
     }
 }
 
+/// The refusal's text when a file can't be read: plain words, with Windows'
+/// own in the activity log.
+fn compare_failed(copy: &Path, keep: &Path, e: &std::io::Error) -> String {
+    crate::log_markdown(&raw_error(copy, format!("against {}: {e}", shown(keep))));
+    copy_compare_failed(copy, keep, plain_reason(e))
+}
+
 /// Bytes read from each file per comparison step.
 const COMPARE_CHUNK: usize = 1 << 20;
 
@@ -48,26 +61,74 @@ fn read_chunk(file: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
 
 /// Whether `copy` is a true copy of `keep`: another file with every byte
 /// the same. The audit's key reads only the first 64 KiB, so two different
-/// demos can share a group; this keeps a delete from trusting that.
+/// demos can share a group; this keeps a delete from trusting that. One file
+/// reached by two paths (`C:\Demos` and the same folder as `\\MYPC\Demos`) is
+/// refused too: deleting that copy would delete the only one.
 pub fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
-    use crate::messages::consolidate::copy_is_the_kept_copy;
+    use crate::messages::consolidate::{copy_is_the_kept_copy, copy_not_told_apart};
     let kept_is_there = keep.symlink_metadata().is_ok_and(|m| m.is_file());
     if !kept_is_there {
         return Err(Refusal::Other(kept_copy_missing(copy, keep)));
     }
-    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(copy), std::fs::canonicalize(keep))
-        && a == b
-    {
-        return Err(Refusal::Other(copy_is_the_kept_copy(copy)));
+    let real = (std::fs::canonicalize(copy), std::fs::canonicalize(keep));
+    // A path that can't be resolved may be a network one, so it counts as one.
+    let on_network = match &real {
+        (Ok(a), Ok(b)) if a == b => return Err(Refusal::Other(copy_is_the_kept_copy(copy))),
+        (Ok(a), Ok(b)) => is_network_path(a) || is_network_path(b),
+        _ => true,
+    };
+    let unreadable = |e: std::io::Error| Refusal::Other(compare_failed(copy, keep, &e));
+    let (mut a, mut b) = if on_network {
+        open_apart(copy, keep)
+            .map_err(unreadable)?
+            .ok_or_else(|| Refusal::Other(copy_not_told_apart(copy, keep)))?
+    } else {
+        (
+            File::open(copy).map_err(unreadable)?,
+            File::open(keep).map_err(unreadable)?,
+        )
+    };
+    match (identity_of(&a), identity_of(&b)) {
+        (Some(a), Some(b)) if a == b => {
+            return Err(Refusal::Other(copy_is_the_kept_copy(copy)));
+        }
+        (Some(_), Some(_)) => {}
+        _ if on_network => return Err(Refusal::Other(copy_not_told_apart(copy, keep))),
+        _ => {}
     }
-    let unreadable = |e: std::io::Error| Refusal::Other(copy_compare_failed(copy, keep, e));
-    let mut a = std::fs::File::open(copy).map_err(unreadable)?;
-    let mut b = std::fs::File::open(keep).map_err(unreadable)?;
     let (len_a, len_b) = (
         a.metadata().map_err(unreadable)?.len(),
         b.metadata().map_err(unreadable)?.len(),
     );
     compare_readers(copy, keep, (&mut a, len_a), (&mut b, len_b))
+}
+
+/// Opens `copy` and `keep` where one may be on a network drive, or `None`
+/// when they may be one file. A server can number its files its own way, so
+/// two different identities prove little there. `copy` is opened so that
+/// nothing else can open it meanwhile, which the file's own system enforces
+/// whatever path is used: when `keep` then can't be opened for being in use,
+/// it may be the same file.
+fn open_apart(copy: &Path, keep: &Path) -> std::io::Result<Option<(File, File)>> {
+    let copy = retry_while_in_use(|| open_alone(copy))?;
+    match File::open(keep) {
+        Ok(keep) => Ok(Some((copy, keep))),
+        Err(e) if is_in_use(&e) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Opens `path` for reading, refusing every other open of it until it closes.
+#[cfg(windows)]
+fn open_alone(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    File::options().read(true).share_mode(0).open(path)
+}
+
+/// Other systems have no such open; there the identity is all there is.
+#[cfg(not(windows))]
+fn open_alone(path: &Path) -> std::io::Result<File> {
+    File::open(path)
 }
 
 /// Whether `a` (the copy, `len_a` bytes) and `b` (the kept copy) hold the
@@ -80,7 +141,7 @@ pub fn compare_readers(
     (b, len_b): (&mut dyn Read, u64),
 ) -> Result<(), Refusal> {
     use crate::messages::consolidate::copy_differs_from_kept;
-    let unreadable = |e: std::io::Error| Refusal::Other(copy_compare_failed(copy, keep, e));
+    let unreadable = |e: std::io::Error| Refusal::Other(compare_failed(copy, keep, &e));
     let differs = |at: u64| Refusal::NotACopy(copy_differs_from_kept(copy, keep, at));
     if len_a != len_b {
         return Err(differs(len_a.min(len_b)));
@@ -143,6 +204,53 @@ pub(crate) mod tests {
         let keep = file(&s, "keep.dem", &demo_bytes(1));
         let copy = file(&s, "copy.dem", &demo_bytes(1));
         assert_eq!(check_same_contents(&copy, &keep), Ok(()));
+    }
+
+    /// Two paths that don't resolve to one another, one file: a hard link
+    /// stands in for a folder that is also shared on the network.
+    #[test]
+    fn one_file_under_two_paths_is_not_a_copy_of_itself() {
+        let s = Scratch::new("compare_one_file");
+        let keep = file(&s, "keep.dem", &demo_bytes(1));
+        let copy = s.path().join("other_name.dem");
+        std::fs::hard_link(&keep, &copy).unwrap();
+        let Err(Refusal::Other(err)) = check_same_contents(&copy, &keep) else {
+            panic!("the kept file under another path must be refused");
+        };
+        assert!(err.contains("is the copy being kept"), "{err}");
+    }
+
+    /// The open that tells a network path's file from the kept one without
+    /// its identity.
+    #[cfg(windows)]
+    #[test]
+    fn files_that_may_be_one_are_not_opened_apart() {
+        let s = Scratch::new("compare_open_apart");
+        let keep = file(&s, "keep.dem", b"abc");
+        let copy = file(&s, "copy.dem", b"abc");
+        let link = s.path().join("link.dem");
+        std::fs::hard_link(&keep, &link).unwrap();
+        assert!(open_apart(&copy, &keep).unwrap().is_some());
+        assert!(open_apart(&link, &keep).unwrap().is_none());
+    }
+
+    /// The real thing: this PC's own disk, reached as a network share.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs an administrator account, which can open this PC's C$ share"]
+    fn a_file_reached_through_this_pcs_own_share_is_not_a_copy() {
+        let s = Scratch::new("compare_own_share");
+        let keep = file(&s, "keep.dem", &demo_bytes(1));
+        let plain = shown(&std::fs::canonicalize(&keep).unwrap());
+        let shared = format!(r"\\localhost\{}", plain.replacen(':', "$", 1));
+        let shared = Path::new(&shared);
+        assert!(shared.is_file(), "{} can't be opened", shared.display());
+        for (copy, keep) in [(shared, keep.as_path()), (keep.as_path(), shared)] {
+            assert!(matches!(
+                check_same_contents(copy, keep),
+                Err(Refusal::Other(_))
+            ));
+        }
     }
 
     #[test]
