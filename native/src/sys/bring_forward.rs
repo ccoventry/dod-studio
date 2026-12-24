@@ -503,6 +503,79 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
+    /// Looks after which a test's watch is ended as `Superseded`, so a watch
+    /// that never notices what the test sets up fails at once rather than
+    /// running its full `WAIT`.
+    const LOOK_CAP: u32 = 20;
+
+    #[test]
+    fn a_launcher_still_running_keeps_the_watch_going() {
+        // Gone at the first look, running for looks 2 to 6 (1.25 s or more),
+        // gone after. A grace of 1 s that the running looks didn't reset
+        // runs out at look 7; reset, it runs out 1 s after look 7, about four
+        // looks later (#2249).
+        let current = AtomicU64::new(1);
+        let mut looks = 0;
+        let watch = Watch {
+            launch: launch(Vec::new(), 1000),
+            launcher_pid: 1,
+            launcher_exe: "launcher.exe".to_string(),
+            launcher_gone_grace: Duration::from_secs(1),
+            turn: 1,
+        };
+        let outcome = watch.run_with(&current, Instant::now(), || {
+            looks += 1;
+            if looks >= LOOK_CAP {
+                current.store(2, Ordering::SeqCst);
+            }
+            Look {
+                games: Vec::new(),
+                launcher_running: (2..=6).contains(&looks),
+            }
+        });
+        assert_eq!(outcome, Outcome::NoWindow);
+        // Without the reset the grace started at look 1 has run out by look 7
+        // (six sleeps, 1.5 s or more, since sleeps never run short), so the
+        // watch ends at look 7 exactly. With it, the grace starts again at
+        // look 7, so the watch can't end before look 8 however slow the
+        // runner; asking for more would fail a correct watch whose thread
+        // stalls 0.75 s in one sleep.
+        assert!(looks >= 8, "the watch ended after {looks} looks");
+    }
+
+    #[test]
+    fn this_launchs_game_closing_before_its_window_ends_the_watch() {
+        // A game started after the launch is in the first look and gone from
+        // the second, before any window showed: the watch ends there, though
+        // the launcher still runs. u32::MAX - 1 is no pid Windows gives (they
+        // are multiples of 4), so `win::visible_window` finds no window.
+        let current = AtomicU64::new(1);
+        let mut looks = 0;
+        let game = GameProcess {
+            pid: u32::MAX - 1,
+            started: 2000,
+        };
+        let watch = Watch {
+            launch: launch(Vec::new(), 1000),
+            launcher_pid: 1,
+            launcher_exe: "launcher.exe".to_string(),
+            launcher_gone_grace: Duration::ZERO,
+            turn: 1,
+        };
+        let outcome = watch.run_with(&current, Instant::now(), || {
+            looks += 1;
+            if looks >= LOOK_CAP {
+                current.store(2, Ordering::SeqCst);
+            }
+            Look {
+                games: if looks == 1 { vec![game] } else { Vec::new() },
+                launcher_running: true,
+            }
+        });
+        assert_eq!(outcome, Outcome::NoWindow);
+        assert_eq!(looks, 2);
+    }
+
     #[test]
     fn the_real_process_list_ends_the_watch_once_the_launcher_has_gone() {
         // Through `run`, so its reading of the real list is tested: the

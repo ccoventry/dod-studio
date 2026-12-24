@@ -810,6 +810,11 @@ pub(crate) fn mark_cut_short(
     block.obs_salvaged = false;
     if block.cut_short {
         block.cut_by = Some(cut_by);
+        // The session's last stop succeeded, so the take's own state reads
+        // whole: the Render tab and take cleanup only see the disk (#2115).
+        if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
+            native::obs::take_state::note_cut_by_batch_end(Path::new(&block.take_folder));
+        }
     }
     block.short_take = None;
     block.captured = false;

@@ -45,11 +45,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised to 2277 by #2113: Render While Capturing's rule stays here with
     // one more condition, that a Test Capture keeps its take. Raised to 2292
     // by #2113's round-5 review: that rule is its own small fn,
-    // renders_while_capturing, so its three conditions have a test. Raised
-    // to 2298 by #2264: claim_batch claims the running flag and resets what
-    // the last batch left in one lock, so a close just after Start reads the
-    // new batch, and its refusal and reset have a test.
-    ("studio/src-tauri/src/capture_manager.rs", 2298),
+    // renders_while_capturing, so its three conditions have a test.
+    // 2297 by #2115: mark_cut_short writing the cut OBS clip into its take's
+    // state (the writing is `native::obs::take_state::note_cut_by_batch_end`).
+    // Raised to 2303 by #2264: claim_batch claims the running flag and resets
+    // what the last batch left in one lock, so a close just after Start reads
+    // the new batch, and its refusal and reset have a test.
+    ("studio/src-tauri/src/capture_manager.rs", 2303),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -111,8 +113,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
-    // catalog for every `native` area, so it grows with the app.
-    ("native/src/messages.rs", 2237),
+    // catalog for every `native` area, so it grows with the app. Raised from
+    // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
+    ("native/src/messages.rs", 2300),
     ("native/src/decals/decal_probe.rs", 1763),
     ("native/src/obs/client.rs", 1271),
     ("native/src/hlcr/renderer.rs", 1199),
