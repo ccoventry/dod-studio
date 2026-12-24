@@ -964,6 +964,18 @@ pub fn game_left_open(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] Left the game open (PID {pid}): `{lines}`")
 }
 
+/// `taskkill` refused to end a process that is still running, or could not
+/// run at all (#2148). Launch and capture both end processes this way.
+pub fn taskkill_failed(pid: u32, why: impl Display) -> String {
+    format!("[process] Could not end process {pid} with taskkill: {why}")
+}
+
+/// The batch's game was still listed once the wait after ending it ran out
+/// (#2148), worded as [`launcher_still_running`].
+pub fn game_still_running_after_kill(pid: u32, secs: u64) -> String {
+    format!("[capture] The game (PID {pid}) was still running {secs} s after it was ended")
+}
+
 pub fn game_unreachable_to_stop(pid: u32, outcome: impl std::fmt::Debug) -> String {
     format!(
         "[HLAE] Could not reach the game (PID {pid}) to stop its recording and demo: {outcome:?}"
@@ -1107,16 +1119,22 @@ pub fn batch_failed_see_log(reason: impl Display) -> String {
     format!("{reason} — see [HLAE] lines above in this log for timing.")
 }
 
-pub fn mklink_unusable_path(junction: impl Display, target: impl Display) -> String {
-    format!("Can't link {junction} to {target}: the path has characters mklink can't take")
+pub fn folder_link_unusable_path(junction: impl Display, target: impl Display) -> String {
+    format!("Can't link {junction} to {target}: the path is empty or not valid Unicode")
 }
 
-pub fn mklink_failed(junction: impl Display, target: impl Display, stderr: impl Display) -> String {
-    format!("Could not link {junction} to {target} (mklink): {stderr}")
+pub fn folder_link_failed(
+    junction: impl Display,
+    target: impl Display,
+    err: impl Display,
+) -> String {
+    format!("Could not link {junction} to {target}: {err}")
 }
 
-pub fn mklink_not_run(junction: impl Display, err: impl Display) -> String {
-    format!("Could not run mklink to link {junction}: {err}")
+/// A folder link's target is on a network share, which a junction can't
+/// point at (#1915).
+pub fn junction_to_network_path(target: impl Display) -> String {
+    format!("{target} is a network path; a folder link needs a local drive")
 }
 
 pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String {
@@ -1125,16 +1143,16 @@ pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String
 
 pub fn capture_dir_unusable_path(junction: impl Display, dir: impl Display) -> String {
     format!(
-        "Can't link {junction} to capture directory {dir}: the path has characters mklink can't take"
+        "Can't link {junction} to capture directory {dir}: the path is empty or not valid Unicode"
     )
 }
 
 pub fn capture_dir_link_failed(
     junction: impl Display,
     dir: impl Display,
-    stderr: impl Display,
+    err: impl Display,
 ) -> String {
-    format!("Could not link {junction} to capture directory {dir} (mklink): {stderr}")
+    format!("Could not link {junction} to capture directory {dir}: {err}")
 }
 
 pub fn invalid_demo_path(path: impl Display) -> String {

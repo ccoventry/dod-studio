@@ -3047,3 +3047,42 @@ fn route_links_are_made_when_the_game_path_is_typed_with_forward_slashes() {
     assert!(route.join("take.avi").is_file());
     std::fs::remove_dir(&route).unwrap();
 }
+
+/// #1915: a `_route_N` link that can't be made (here its game folder is
+/// missing) still lets the build go on, and says so in the activity log
+/// instead of showing up only as takes that never arrive.
+#[cfg(windows)]
+#[test]
+fn a_route_link_that_fails_is_logged() {
+    let root = Scratch::new("route_link_fails");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    // A folder name no earlier run left in the log.
+    let caps = root.join(format!("caps_{}_{nanos}", std::process::id()));
+    let config = PatcherConfig {
+        game_path: root.join("no_game").join("hl.exe").display().to_string(),
+        capture_directories: vec![caps.clone()],
+        session_id: "session_1".into(),
+        ..PatcherConfig::default()
+    };
+    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
+    let route = root.join("no_game").join("_route_0");
+    // Every day's file, so a line written just before midnight is found.
+    let log: String = std::fs::read_dir(crate::activity_log_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("activity_"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .collect();
+    assert!(
+        log.lines()
+            .any(|line| line.contains(&caps.display().to_string())
+                && line.contains(&route.display().to_string())),
+        "no line about {} in {}",
+        route.display(),
+        crate::activity_log_dir().display()
+    );
+}
