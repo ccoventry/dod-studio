@@ -160,8 +160,15 @@ export async function mapsToSplit(path, own, damaged, status = repairableStatus)
   return repairMaps(own, await status.checkMaps(path, own));
 }
 
-/** Studio's one checker, over IPC. */
-export const repairableStatus = createRepairableCheck({ ask: demoRepairable, log: logFrontendEvent });
+/**
+ * Studio's one checker, over IPC. `ask` reads the IPC call only when a check
+ * runs, so a module that imports this file for `forgetRepairTry` (queue_scan.js)
+ * needs no `demoRepairable` in a test's IPC mock.
+ */
+export const repairableStatus = createRepairableCheck({
+  ask: (path) => demoRepairable(path),
+  log: (line) => logFrontendEvent(line),
+});
 
 /**
  * What a repair's RepairResult came to, as Highlight Details words it
