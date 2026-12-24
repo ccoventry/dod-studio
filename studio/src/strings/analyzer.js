@@ -111,6 +111,12 @@ export const ANALYZER_STRINGS = {
       + 'Only the first is analysed, and highlights and captures use it too. Split it to use the rest.',
     multiMapAlreadySplit: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}) and was already split. `
       + 'This report covers the first.',
+    // #1938: the first map, all the report covers, has no kills (a short
+    // warm-up before the map change), so the report looks broken without it.
+    multiMapNoKills: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}). `
+      + 'Only the first is analysed, and it has no kills: everything after the map change is left out. Split it to use the rest.',
+    multiMapAlreadySplitNoKills: (maps) => `This demo recorded ${maps.length} maps (${maps.join(', ')}) and was already split. `
+      + 'This report covers only the first, which has no kills: open the split demos for the rest.',
     multiMapAlreadySplitTitle: (files) => `Split next to it into: ${files.join(', ')}`,
     MULTI_MAP_SPLIT_BUTTON: 'Split now',
     MULTI_MAP_SPLIT_TITLE: 'Writes each map out as a demo of its own, next to this one, and opens the first. '
