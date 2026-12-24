@@ -178,22 +178,48 @@ pub(crate) fn ci_fixture_with_a_table_changed_at_the_end() -> Vec<u8> {
     demo.write_to_bytes().unwrap()
 }
 
-/// FFmpeg for the tests that need it: `DODSTUDIO_TEST_FFMPEG`, else
-/// `ffmpeg` on PATH. `None` when the variable is unset and no `ffmpeg` runs,
-/// and those tests skip (pass). Panics when the variable names an FFmpeg
-/// that doesn't run: whoever set it meant the tests to check something.
+/// The variable that names FFmpeg for every test that runs one (#2019).
+const TEST_FFMPEG_VAR: &str = "DODSTUDIO_TEST_FFMPEG";
+
+/// The segment and render tests' old name for [`TEST_FFMPEG_VAR`], still read
+/// when that one is unset, with a warning, so a PC set up for them keeps
+/// running them.
+const OLD_TEST_FFMPEG_VAR: &str = "DOD_FFMPEG";
+
+/// FFmpeg for the tests that need it: `DODSTUDIO_TEST_FFMPEG`, else the old
+/// `DOD_FFMPEG`, else `ffmpeg` on PATH. `None` when neither variable is set
+/// and no `ffmpeg` runs, and those tests skip (pass). Panics when a variable
+/// names an FFmpeg that doesn't run: whoever set it meant the tests to check
+/// something.
 pub(crate) fn test_ffmpeg() -> Option<PathBuf> {
-    choose_test_ffmpeg(
-        std::env::var_os("DODSTUDIO_TEST_FFMPEG").map(PathBuf::from),
-        |program| {
-            std::process::Command::new(program)
-                .arg("-version")
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        },
-    )
+    let set = set_test_ffmpeg(
+        std::env::var_os(TEST_FFMPEG_VAR).map(PathBuf::from),
+        std::env::var_os(OLD_TEST_FFMPEG_VAR).map(PathBuf::from),
+    );
+    if let Some((OLD_TEST_FFMPEG_VAR, _)) = &set {
+        eprintln!(
+            "{OLD_TEST_FFMPEG_VAR} is the old name for {TEST_FFMPEG_VAR}: set {TEST_FFMPEG_VAR} instead"
+        );
+    }
+    choose_test_ffmpeg(set, |program| {
+        std::process::Command::new(program)
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+/// [`test_ffmpeg`] for an `#[ignore]`d test that can't run without FFmpeg:
+/// panics, naming the variable to set, when there is none.
+pub(crate) fn required_test_ffmpeg() -> PathBuf {
+    test_ffmpeg().unwrap_or_else(|| panic!("{}", missing_test_ffmpeg_message()))
+}
+
+/// What [`required_test_ffmpeg`] says when it finds no FFmpeg.
+fn missing_test_ffmpeg_message() -> String {
+    format!("no FFmpeg: set {TEST_FFMPEG_VAR} to ffmpeg.exe's path, or put ffmpeg on PATH")
 }
 
 /// Whether `ffmpeg -encoders` lists `name`, for a test whose encoder only
@@ -214,15 +240,28 @@ fn lists_encoder(encoders: &str, name: &str) -> bool {
         .any(|row| row.split_whitespace().nth(1) == Some(name))
 }
 
-/// [`test_ffmpeg`]'s decision, given the variable's value and a check of
-/// whether a program runs.
-fn choose_test_ffmpeg(set: Option<PathBuf>, runs: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+/// Which variable names the tests' FFmpeg, and its value: the current name
+/// wins over the old one.
+fn set_test_ffmpeg(
+    current: Option<PathBuf>,
+    old: Option<PathBuf>,
+) -> Option<(&'static str, PathBuf)> {
+    current
+        .map(|path| (TEST_FFMPEG_VAR, path))
+        .or_else(|| old.map(|path| (OLD_TEST_FFMPEG_VAR, path)))
+}
+
+/// [`test_ffmpeg`]'s decision, given the variable that is set (its name and
+/// value) and a check of whether a program runs.
+fn choose_test_ffmpeg(
+    set: Option<(&'static str, PathBuf)>,
+    runs: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
     match set {
-        Some(path) if runs(&path) => Some(path),
-        Some(path) => panic!(
-            "DODSTUDIO_TEST_FFMPEG is set to {}, which doesn't run",
-            path.display()
-        ),
+        Some((_, path)) if runs(&path) => Some(path),
+        Some((variable, path)) => {
+            panic!("{variable} is set to {}, which doesn't run", path.display())
+        }
         None => {
             let on_path = PathBuf::from("ffmpeg");
             runs(&on_path).then_some(on_path)
@@ -335,6 +374,54 @@ mod tests {
     fn a_set_test_ffmpeg_that_does_not_run_fails_instead_of_skipping() {
         // A typo in the path must not turn "checked on this FFmpeg" into a
         // silent skip.
-        choose_test_ffmpeg(Some(PathBuf::from("C:/nowhere/ffmpeg.exe")), |_| false);
+        choose_test_ffmpeg(
+            Some((TEST_FFMPEG_VAR, PathBuf::from("C:/nowhere/ffmpeg.exe"))),
+            |_| false,
+        );
+    }
+
+    /// #2019: the panic names the variable that was set, so a bad old
+    /// `DOD_FFMPEG` doesn't read as the current one.
+    #[test]
+    #[should_panic(expected = "DOD_FFMPEG is set to")]
+    fn a_bad_old_variable_is_named_in_the_panic() {
+        choose_test_ffmpeg(
+            set_test_ffmpeg(None, Some(PathBuf::from("C:/nowhere/ffmpeg.exe"))),
+            |_| false,
+        );
+    }
+
+    /// #2019: every FFmpeg test reads one variable; the segment tests' old
+    /// `DOD_FFMPEG` is still taken when it is the only one set, and loses to
+    /// the current name when both are.
+    #[test]
+    fn the_current_variable_wins_and_the_old_one_is_a_fallback() {
+        let current = PathBuf::from("C:/tools/current/ffmpeg.exe");
+        let old = PathBuf::from("C:/tools/old/ffmpeg.exe");
+        assert_eq!(
+            set_test_ffmpeg(Some(current.clone()), Some(old.clone())),
+            Some(("DODSTUDIO_TEST_FFMPEG", current.clone()))
+        );
+        assert_eq!(
+            set_test_ffmpeg(Some(current.clone()), None),
+            Some(("DODSTUDIO_TEST_FFMPEG", current))
+        );
+        assert_eq!(
+            set_test_ffmpeg(None, Some(old.clone())),
+            Some(("DOD_FFMPEG", old.clone()))
+        );
+        assert_eq!(set_test_ffmpeg(None, None), None);
+        // The old variable's FFmpeg is the one used, not PATH's.
+        assert_eq!(
+            choose_test_ffmpeg(set_test_ffmpeg(None, Some(old.clone())), |_| true),
+            Some(old)
+        );
+    }
+
+    /// #2019: with no FFmpeg, a test that needs one says which variable to
+    /// set, not "FFmpeg runs", which read like an NVENC fault.
+    #[test]
+    fn the_missing_ffmpeg_message_names_the_variable() {
+        assert!(missing_test_ffmpeg_message().contains("set DODSTUDIO_TEST_FFMPEG"));
     }
 }

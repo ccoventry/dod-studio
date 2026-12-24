@@ -1,5 +1,5 @@
 //! Tests of segmented renders (#1451). The ones marked `#[ignore]` run a
-//! real FFmpeg (`DOD_FFMPEG` names ffmpeg.exe) on small takes made by it, at
+//! real FFmpeg (`DODSTUDIO_TEST_FFMPEG` names ffmpeg.exe) on small takes made by it, at
 //! 3 fps so a 70-frame take is three segments of 30, 30 and 10 frames.
 
 use std::collections::HashMap;
@@ -598,9 +598,9 @@ fn a_take_written_again_at_the_same_length_gets_a_new_key() {
 // ── With a real FFmpeg ───────────────────────────────────────────────────────
 
 fn real_ffmpeg() -> String {
-    let ffmpeg = std::env::var("DOD_FFMPEG").expect("DOD_FFMPEG must name ffmpeg.exe");
-    assert!(Path::new(&ffmpeg).is_file(), "no FFmpeg at {ffmpeg}");
-    ffmpeg
+    crate::test_support::required_test_ffmpeg()
+        .display()
+        .to_string()
 }
 
 fn ffmpeg_ok(ffmpeg: &str, cwd: &Path, args: &[String]) {
@@ -758,7 +758,7 @@ fn finished_clip(updates: &[RenderUpdate]) -> PathBuf {
 /// sample, running to the picture's end (one piece stops it at the last
 /// whole audio packet, `-shortest`).
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_segmented_render_matches_the_one_piece_render() {
     let ffmpeg = real_ffmpeg();
     let cases = [
@@ -831,7 +831,7 @@ async fn a_segmented_render_matches_the_one_piece_render() {
 /// disk is joined as it is, not rendered again. It is made from another
 /// picture here, so the clip shows which one was used.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_stopped_render_resumes_from_its_finished_segments() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_resume");
@@ -936,7 +936,7 @@ fn segment_zero_copy(
 /// Finished): the join fails, no clip is left and the segments are removed,
 /// so the next render starts afresh.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_damaged_segment_fails_the_join_instead_of_a_short_clip() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_damaged");
@@ -998,7 +998,7 @@ async fn a_damaged_segment_fails_the_join_instead_of_a_short_clip() {
 /// concat list's path as a URL, so the join runs in the segment folder and
 /// names everything by bare name.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn an_export_folder_with_a_hash_in_its_name_joins() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_hash");
@@ -1023,7 +1023,7 @@ async fn an_export_folder_with_a_hash_in_its_name_joins() {
 /// After the join the row's Speed cell shows the whole render's speed, as a
 /// one-piece row keeps FFmpeg's last one, instead of going blank (#1512).
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_segmented_renders_speed_cell_ends_with_its_whole_speed() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_speed");
@@ -1091,7 +1091,7 @@ fn a_render_that_rendered_nothing_itself_shows_no_speed() {
 /// the frames there are, so the segmented render, whose last segment comes
 /// out short, falls back to that instead of failing.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_short_take");
@@ -1131,7 +1131,7 @@ async fn a_take_whose_last_frame_is_damaged_renders_in_one_piece() {
 /// the kept segment is thrown away, so the last report says nothing is kept
 /// and the log times the whole take (#2006).
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_resume_that_falls_back_to_one_piece_reports_no_kept_segments() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_resume_then_short");
@@ -1192,7 +1192,7 @@ fn with_runners(mut config: RenderConfig, runners: usize) -> RenderConfig {
 /// Every segment started at once on three runners joins into the same
 /// frames and sound as the one-piece render, and the bar only rises.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn segments_rendered_at_once_match_the_one_piece_render() {
     let ffmpeg = real_ffmpeg();
     // Every segmented codec renders at once the same as in one piece
@@ -1258,7 +1258,7 @@ fn partial_segments(export: &Path) -> Vec<String> {
 /// the runners again, they render from the start and the joined clip
 /// matches the one-piece render, with the bar only rising.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_reclaim");
@@ -1315,7 +1315,7 @@ async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
 /// One segment failing (its frames are missing) stops the ones running
 /// beside it: the job ends with that error, and no clip or segment is left.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_segment_failing_stops_the_others_and_leaves_nothing() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_at_once_fails");
@@ -1351,7 +1351,7 @@ async fn a_segment_failing_stops_the_others_and_leaves_nothing() {
 /// The last segment coming out short while the others run beside it: they
 /// are stopped and the take renders in one piece, as with one runner.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn a_short_segment_beside_others_sends_the_take_to_one_piece() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_at_once_short");
@@ -1378,7 +1378,7 @@ async fn a_short_segment_beside_others_sends_the_take_to_one_piece() {
 /// Cancelled once, and its segments are removed (#1451's rule). Cancel seen
 /// before any segment started ends it the same way.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn cancel_stops_every_segment_running() {
     let ffmpeg = real_ffmpeg();
     for (name, cancel_at_start) in [("running", false), ("before", true)] {
@@ -1428,7 +1428,7 @@ async fn cancel_stops_every_segment_running() {
 /// frames there are, whether or not runners are free beside it: the segment
 /// after it failing (no pictures at all) does not decide.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
 async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it() {
     let ffmpeg = real_ffmpeg();
     for runners in [1, 3] {
