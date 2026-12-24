@@ -89,10 +89,10 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  A dialog that comes up over a menu left open (a session opened from
  *  Explorer while File is open, the window's X) closes it at the first key,
  *  any key at all, since Space would press the focused item too; the key
- *  then goes on to the dialog. The focus is not put back, and a focus left on a menu's
- *  button or item lets go, so neither Enter nor Space can open the menu
- *  again or click a control behind the dialog; `dialogOpen` is for tests, as
- *  in startAltMenuKeys.
+ *  then goes on to the dialog. The focus is not put back, and a focus left
+ *  on a menu's button or item lets go, so neither Enter nor Space can open
+ *  the menu again or click a control behind the dialog; `dialogOpen` is for
+ *  tests, as in startAltMenuKeys.
  *
  *  `menu` is the open menu as the keys see it: `rows()` gives the open
  *  level's rows (a submenu's, while one is open from the keys), or null when
