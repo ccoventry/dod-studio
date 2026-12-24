@@ -54,14 +54,15 @@ pub fn summary_line(report: &RepairReport) -> String {
     )
 }
 
-/// The recording breaks and never resumes. That break is not one of the
-/// report's holes (each has recording on both sides), so with `gaps` listed
-/// it comes after the last of them, and with none it is the only one.
+/// The recording breaks and the rest, if the file holds any, could not be
+/// read. That break is not one of the report's holes (each has recording on
+/// both sides), so with `gaps` listed it comes after the last of them, and
+/// with none it is the only one.
 pub fn ends_at_break(gaps: usize) -> &'static str {
     if gaps == 0 {
-        "  the recording breaks and never resumes, so the repair ends at the break"
+        "  the recording breaks and the rest could not be read, so the repair ends at the break"
     } else {
-        "  after the last gap the recording breaks once more and never resumes, so the repair ends at that break"
+        "  after the last gap the recording breaks once more and the rest could not be read, so the repair ends at that break"
     }
 }
 
@@ -110,6 +111,18 @@ mod tests {
         assert_eq!(
             hole_line(1, &hole),
             "  gap 1: 0:39 to 1:08 into the recording, 29 s lost"
+        );
+    }
+
+    #[test]
+    fn a_repair_that_ends_at_a_break_says_the_rest_could_not_be_read() {
+        assert_eq!(
+            ends_at_break(0),
+            "  the recording breaks and the rest could not be read, so the repair ends at the break"
+        );
+        assert_eq!(
+            ends_at_break(2),
+            "  after the last gap the recording breaks once more and the rest could not be read, so the repair ends at that break"
         );
     }
 

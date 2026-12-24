@@ -357,6 +357,9 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
         }));
     }
     log(&format!("analysing {}", path.display()));
+    // Taken before the read: a demo finished meanwhile is not cached with the
+    // analysis of its first part (#1971, `analysis::cache::store`).
+    let before = analysis::cache::read_stamp(path);
     let bytes = std::fs::read(path).map_err(|e| format!("could not read the demo: {e}"))?;
     let analysis = analysis::Analysis::try_from_bytes_with_progress(&bytes, |done, total| {
         if total > 0 && GENERATION.load(Ordering::Acquire) == generation {
@@ -367,8 +370,12 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
     })?;
     drop(bytes);
     let saved = root.as_deref().and_then(|root| {
-        let info = analysis::cache::FileInfo::of(path).ok()?;
-        analysis::cache::store(root, path, &info, &analysis)
+        let file_info = analysis::cache::FileInfo::of(path).ok()?;
+        let read = analysis::cache::DemoRead {
+            before: before?,
+            file_info: &file_info,
+        };
+        analysis::cache::store(root, path, &read, &analysis)
     });
     Ok((
         streaks_of(&analysis),
