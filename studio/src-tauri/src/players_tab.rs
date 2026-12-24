@@ -7,7 +7,7 @@ use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use native::player_overrides::{self, SpriteImage, cvar_line};
+use native::player_overrides::{self, PlayerTable, SpriteImage, cvar_line};
 use native::sys::game_remote::{Sent, send_console_commands};
 
 use crate::settings_manager::{AppSettings, SettingsManager};
@@ -18,11 +18,22 @@ const PIPE_WAIT: Duration = Duration::from_secs(120);
 /// Between two looks for the pipe: only watching a process come up.
 const PIPE_POLL: Duration = Duration::from_millis(500);
 
-/// Writes the Players table where the hook DLL reads it. A failure is said
-/// in the activity log rather than failing the save: the rest of the
-/// settings are already written, and the hook keeps its last copy.
+/// Writes the Players table where the hook DLL reads it, when its text
+/// changed. A failure is said in the activity log rather than failing the
+/// save: the rest of the settings are already written, and the hook keeps
+/// its last copy.
 pub fn mirror_table(settings: &AppSettings) {
-    if let Err(e) = player_overrides::write_table(&settings.players) {
+    mirror_table_to(&player_overrides::table_path(), &settings.players);
+}
+
+/// [`mirror_table`] for the table file at `path`, so a test can give it one.
+fn mirror_table_to(path: &Path, players: &PlayerTable) {
+    let Some(text) = player_overrides::changed_table_text(path, players) else {
+        return;
+    };
+    // Replaced whole: the hook rereads the table when its modified time
+    // moves, and a write in place could let it read half of it (#2169).
+    if let Err(e) = crate::file_replace::replace_file(path, &text) {
         native::log_markdown(&crate::messages::settings::players_table_not_written(e));
     }
 }
@@ -129,4 +140,61 @@ pub fn send_when_listening(on: bool) {
             std::thread::sleep(PIPE_POLL);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+    use native::player_overrides::{PlayerRow, table_text};
+
+    fn one_player() -> PlayerTable {
+        PlayerTable {
+            players: vec![PlayerRow {
+                name: "Brain".into(),
+                png: "brain.png".into(),
+                ..PlayerRow::default()
+            }],
+            ..PlayerTable::default()
+        }
+    }
+
+    /// The table goes in whole through the temp-file-and-rename helper,
+    /// which leaves no `.tmp` beside it (#2169).
+    #[test]
+    fn a_changed_table_is_written_with_nothing_left_beside_it() {
+        let dir = Scratch::new("players_tab_write");
+        let path = dir.path().join("goldsrc_hooks_players.txt");
+        mirror_table_to(&path, &one_player());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            table_text(&one_player())
+        );
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["goldsrc_hooks_players.txt"]);
+    }
+
+    /// The hook rereads the table when its modified time moves, so an
+    /// unchanged table is left as it is.
+    #[test]
+    fn an_unchanged_table_is_not_rewritten() {
+        let dir = Scratch::new("players_tab_unchanged");
+        let path = dir.path().join("goldsrc_hooks_players.txt");
+        mirror_table_to(&path, &one_player());
+        let long_ago = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        mirror_table_to(&path, &one_player());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            long_ago
+        );
+    }
 }
