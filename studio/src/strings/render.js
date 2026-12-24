@@ -91,10 +91,10 @@ export const RENDER_STRINGS = {
     FIND_MOVED_PICK_ACTION: 'Look in a folder…',
     FIND_MOVED_PICK_TITLE: 'Folder to look for the videos in',
     findMovedFailed: (err) => `Couldn't look for the project's videos: ${err}`,
-    // #429, #1514: the nameplate and relink scripts into VEGAS's script menu.
-    VEGAS_SCRIPT_BUTTON: 'Add Scripts to VEGAS',
-    VEGAS_SCRIPT_TITLE: 'Copy the VEGAS scripts (nameplates, and relinking moved clips) into Documents\\Vegas Script Menu (made if it is not there), replacing older copies of them. Then in VEGAS Pro use Tools > Scripting > Rescan Script Menu Folder.',
-    vegasScriptDone: (path) => `Scripts copied to ${path}. In VEGAS Pro use Tools > Scripting > Rescan Script Menu Folder, then pick them from Tools > Scripting.`,
+    // #429, #1514, #2067: opens the window that picks the VEGAS scripts to
+    // put in VEGAS's script menu (strings/vegas_scripts.js).
+    VEGAS_SCRIPT_BUTTON: 'Add Scripts to VEGAS…',
+    VEGAS_SCRIPT_TITLE: "Pick which of DoD Studio's VEGAS scripts to copy into Documents\\Vegas Script Menu, and see which copies there are older than this version's.",
     // #1514: the relink list for a VEGAS project made before the clips moved.
     RELINK_EXPORT_BUTTON: 'Export VEGAS Relink List…',
     RELINK_EXPORT_TITLE: "Save a list of where each video rendered for the loaded project used to be and where it is now, from the moves Find Moved Videos found. In VEGAS Pro, run the DoD Studio Relink Clips script on your project: it points every moved clip at its new file and keeps your edit. Save it beside your .veg project and the script finds it by itself.",

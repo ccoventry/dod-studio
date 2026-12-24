@@ -1,26 +1,248 @@
 // vegas_script_install.js
-// The "Add Scripts to VEGAS" button on the Render tab (#429, #1514): copies
-// the bundled VEGAS scripts (nameplates, relink) into VEGAS's script menu folder. The copy, the
-// activity-log lines and the folder lookup are the backend's
+// The Render tab's "Add Scripts to VEGAS…" button and the window it opens
+// (#429, #1514, #2067): a row per VEGAS script Studio ships, each with a tick
+// box and the state of its copy in VEGAS's script menu, and Install for the
+// ticked ones. A copy older than this Studio's is shown as out of date and
+// ticked, and a copy under an earlier name can be sent to the Recycle Bin
+// with its own button, never by itself (#1928). At start-up the button gets
+// a mark when a copy needs the user. The rules are vegas_scripts_logic.js's;
+// the copies, the reads and the activity-log lines are the backend's
 // (`vegas_manager.rs`).
 
-import { vegasInstallScript } from './ipc_bridge.js';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { vegasScriptsStatus, vegasInstallScripts, vegasRemoveOldCopy } from './ipc_bridge.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import {
+  INSTALLED, defaultTicks, needsAttention, attentionCount, idsToInstall, selectAllState, toggleAll, scriptText,
+} from './vegas_scripts_logic.js';
 
-/** Wires the button. `install` is injectable for tests. A failure is already
- *  toasted by the IPC wrapper. */
-export function startVegasScriptInstall({ install = vegasInstallScript } = {}) {
-  const button = document.querySelector('#vegas-script-install-btn');
-  button?.addEventListener('click', async () => {
-    button.disabled = true;
-    try {
-      const path = await install();
-      showToast(STRINGS.RENDER.vegasScriptDone(path), 'success');
-    } catch {
-      // Toasted and logged where it was caught (ipc_bridge.js).
-    } finally {
-      button.disabled = false;
+/** Each state's chip: its text and hover text keys in STRINGS.VEGAS_SCRIPTS. */
+const STATE_KEYS = {
+  [INSTALLED.CURRENT]: ['STATE_CURRENT', 'STATE_CURRENT_TITLE'],
+  [INSTALLED.DIFFERENT]: ['STATE_DIFFERENT', 'STATE_DIFFERENT_TITLE'],
+  [INSTALLED.MISSING]: ['STATE_MISSING', 'STATE_MISSING_TITLE'],
+};
+
+/**
+ * Wires the button and its window, and checks the script menu once for the
+ * button's mark. Every IPC call and the page are injectable for tests;
+ * failures of Install and Send to Recycle Bin are already toasted by the IPC
+ * wrappers. Returns `{ open, checkForMark }`.
+ */
+export function startVegasScriptInstall({
+  status = vegasScriptsStatus,
+  install = vegasInstallScripts,
+  removeOldCopy = vegasRemoveOldCopy,
+  openHelp = openUrl,
+  doc = document,
+} = {}) {
+  const S = STRINGS.VEGAS_SCRIPTS;
+  const $ = (selector) => doc.querySelector(selector);
+  const button = $('#vegas-script-install-btn');
+  const mark = $('#vegas-script-install-mark');
+  const modal = $('#vegas-scripts-modal');
+  const folderEl = $('#vegas-scripts-folder');
+  const allBox = $('#vegas-scripts-all');
+  const listEl = $('#vegas-scripts-list');
+  const statusEl = $('#vegas-scripts-status');
+  const installBtn = $('#vegas-scripts-install-btn');
+
+  let scripts = [];
+  let ticks = new Set();
+  let busy = false;
+
+  function setStatus(text) {
+    if (statusEl) statusEl.textContent = text;
+  }
+
+  function markButton() {
+    if (!mark) return;
+    const n = attentionCount(scripts);
+    mark.hidden = n === 0;
+    mark.textContent = n === 0 ? '' : S.buttonMark(n);
+    mark.title = n === 0 ? '' : S.buttonMarkTitle(n);
+  }
+
+  function stateChip(script) {
+    const [textKey, titleKey] = STATE_KEYS[script.installed] ?? STATE_KEYS[INSTALLED.MISSING];
+    const chip = doc.createElement('span');
+    chip.className = 'vegas-scripts-state';
+    chip.textContent = S[textKey];
+    chip.title = S[titleKey];
+    return chip;
+  }
+
+  function oldCopyLine(name) {
+    const line = doc.createElement('div');
+    line.className = 'vegas-scripts-old';
+    const text = doc.createElement('span');
+    text.textContent = S.oldCopy(name);
+    text.title = S.OLD_COPY_TITLE;
+    const remove = doc.createElement('button');
+    remove.type = 'button';
+    remove.className = 'danger-btn vegas-scripts-remove-old';
+    remove.textContent = S.REMOVE_OLD_BUTTON;
+    remove.title = S.REMOVE_OLD_TITLE;
+    remove.disabled = busy;
+    remove.addEventListener('click', () => removeOld(name));
+    line.append(text, remove);
+    return line;
+  }
+
+  function scriptRow(script) {
+    const { title, description } = scriptText(script, S.SCRIPTS);
+    const row = doc.createElement('li');
+    row.className = `vegas-scripts-row state-${script.installed}`;
+    row.classList.toggle('attention', needsAttention(script));
+    row.dataset.scriptId = script.id;
+    row.title = script.file_name;
+    const pick = doc.createElement('label');
+    pick.className = 'vegas-scripts-pick';
+    const box = doc.createElement('input');
+    box.type = 'checkbox';
+    box.checked = ticks.has(script.id);
+    box.disabled = busy;
+    box.addEventListener('change', () => {
+      if (box.checked) ticks.add(script.id);
+      else ticks.delete(script.id);
+      // Only the controls: redrawing the rows would take the focus off this box.
+      renderControls();
+    });
+    const name = doc.createElement('span');
+    name.className = 'vegas-scripts-name';
+    name.textContent = title;
+    pick.append(box, name);
+    const about = doc.createElement('p');
+    about.className = 'vegas-scripts-description';
+    about.textContent = description;
+    row.append(pick, stateChip(script), about, ...(script.old_copies || []).map(oldCopyLine));
+    return row;
+  }
+
+  function render() {
+    listEl?.replaceChildren(...scripts.map(scriptRow));
+    renderControls();
+  }
+
+  /** Select all and Install, from the ticks. */
+  function renderControls() {
+    const all = selectAllState(scripts, ticks);
+    if (allBox) {
+      allBox.checked = all === 'all';
+      allBox.indeterminate = all === 'some';
+      allBox.disabled = busy || scripts.length === 0;
     }
+    const n = idsToInstall(scripts, ticks).length;
+    if (installBtn) {
+      installBtn.textContent = S.installButton(n);
+      installBtn.title = n === 0 ? S.INSTALL_NONE_TITLE : S.INSTALL_TITLE;
+      installBtn.disabled = busy || n === 0;
+    }
+  }
+
+  /** Reads the menu again; the rows and the button's mark follow. */
+  async function readMenu() {
+    const report = await status();
+    scripts = report?.scripts || [];
+    if (folderEl) folderEl.textContent = report?.folder ? S.folderLine(report.folder) : '';
+    markButton();
+  }
+
+  /** Reads the menu again after a change, saying so in the window when it
+   *  can't. */
+  async function readMenuShowingFailure() {
+    try {
+      await readMenu();
+      setStatus('');
+    } catch (err) {
+      setStatus(S.readFailed(err?.message ?? err));
+    }
+  }
+
+  /** Runs `work` with the window's controls off, then draws it again. */
+  async function whileBusy(work) {
+    busy = true;
+    render();
+    try {
+      await work();
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  function show(shown) {
+    if (modal) modal.style.display = shown ? 'flex' : 'none';
+  }
+
+  async function open() {
+    if (busy) return;
+    show(true);
+    setStatus(S.READING);
+    scripts = [];
+    await whileBusy(async () => {
+      try {
+        await readMenu();
+        ticks = defaultTicks(scripts);
+        setStatus('');
+      } catch (err) {
+        setStatus(S.readFailed(err?.message ?? err));
+      }
+    });
+    installBtn?.focus?.();
+  }
+
+  async function installTicked() {
+    const ids = idsToInstall(scripts, ticks);
+    if (ids.length === 0 || busy) return;
+    await whileBusy(async () => {
+      setStatus(S.INSTALLING);
+      try {
+        const folder = await install(ids);
+        showToast(S.installDone(ids.length, folder), 'success');
+        ids.forEach((id) => ticks.delete(id));
+      } catch {
+        // Toasted and logged where it was caught (ipc_bridge.js).
+      }
+      await readMenuShowingFailure();
+    });
+  }
+
+  async function removeOld(name) {
+    if (busy) return;
+    await whileBusy(async () => {
+      setStatus(S.REMOVING);
+      try {
+        await removeOldCopy(name);
+        showToast(S.removeOldDone(name), 'success');
+      } catch {
+        // Toasted and logged where it was caught (ipc_bridge.js).
+      }
+      await readMenuShowingFailure();
+    });
+  }
+
+  /** The start-up check for the button's mark. Quiet when the menu can't be
+   *  read: the backend logs why, and the window says it when opened. */
+  async function checkForMark() {
+    try {
+      await readMenu();
+    } catch {
+      // Logged by the backend (vegas_scripts_status); nothing to mark.
+    }
+  }
+
+  button?.addEventListener('click', () => open());
+  allBox?.addEventListener('change', () => {
+    ticks = toggleAll(scripts, ticks);
+    render();
   });
+  installBtn?.addEventListener('click', () => installTicked());
+  $('#vegas-scripts-close-btn')?.addEventListener('click', () => show(false));
+  $('#vegas-scripts-help-btn')?.addEventListener('click', () => {
+    Promise.resolve(openHelp(S.HELP_URL)).catch((err) => console.error('Error opening the VEGAS scripts page:', err));
+  });
+  checkForMark();
+  return { open, checkForMark };
 }

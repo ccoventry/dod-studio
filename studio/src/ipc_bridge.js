@@ -1837,13 +1837,36 @@ export async function blenderStatus(gamePath) {
     });
 }
 
-/** Copies the bundled VEGAS nameplate script into Documents\Vegas Script Menu
- *  (#429). Resolves to the installed file's path. */
-export async function vegasInstallScript() {
-  return invoke("vegas_install_script")
+/** How VEGAS's script menu has each script Studio ships (#2067, #1928):
+ *  `{ folder, scripts: [{ id, file_name, installed: 'missing' | 'current' |
+ *  'different', old_copies }] }`. Not toasted: the window shows the error,
+ *  and the start-up check stays quiet. */
+export async function vegasScriptsStatus() {
+  return invoke("vegas_scripts_status")
     .catch((err) => {
-      console.error("IPC Execution Error (vegas_install_script):", err);
+      console.error("IPC Execution Error (vegas_scripts_status):", err);
+      throw err;
+    });
+}
+
+/** Copies the scripts `ids` names into Documents\Vegas Script Menu (#429,
+ *  #2067). Resolves to that folder's path. */
+export async function vegasInstallScripts(ids) {
+  return invoke("vegas_install_scripts", { ids })
+    .catch((err) => {
+      console.error("IPC Execution Error (vegas_install_scripts):", err);
       showToast(STRINGS.IPC.vegasScriptFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** Sends the old copy `fileName` of one of Studio's VEGAS scripts to the
+ *  Recycle Bin (#1928). */
+export async function vegasRemoveOldCopy(fileName) {
+  return invoke("vegas_remove_old_copy", { fileName })
+    .catch((err) => {
+      console.error("IPC Execution Error (vegas_remove_old_copy):", err);
+      showToast(STRINGS.IPC.vegasRemoveOldFailed(err), 'error');
       throw err;
     });
 }

@@ -55,6 +55,7 @@ pub mod take_delete;
 pub mod take_tidy;
 pub mod tool_versions;
 pub mod trimmed_copies;
+pub mod vegas;
 pub mod viewdemo_clock;
 pub mod windows_drive;
 
@@ -2210,13 +2211,6 @@ pub fn agr_capture(fps: impl Display) -> String {
          movie recorder, its picture sent to FFmpeg's null muxer)."
     )
 }
-
-// ── vegas.rs ─────────────────────────────────────────────────────────────
-
-pub const VEGAS_NO_SCRIPT: &str = "This copy of DoD Studio doesn't have all its VEGAS scripts to install (the vegas folder in the DoD Studio repo).";
-
-pub const VEGAS_NO_DOCUMENTS: &str =
-    "Windows did not say where your Documents folder is, so the VEGAS script cannot be placed.";
 
 /// Pins every function above against the exact `format!`/literal it replaced
 /// at its original call site (text copied verbatim from the pre-PR source,

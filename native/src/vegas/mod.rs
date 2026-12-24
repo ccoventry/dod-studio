@@ -1,17 +1,74 @@
 //! Putting DoD Studio's VEGAS Pro scripts into VEGAS's script menu (#429,
-//! #1514). VEGAS lists the scripts in `Documents\Vegas Script Menu`; the app
-//! ships the scripts in the repo's `vegas` folder and copies them there on
-//! request.
+//! #1514, #2067). VEGAS lists the scripts in `Documents\Vegas Script Menu`;
+//! the app ships the scripts in the repo's `vegas` folder and copies the ones
+//! the user picks there on request. [`catalogue`] lists them; [`menu`] reads
+//! and changes the menu folder.
 
 use std::path::{Path, PathBuf};
 
-/// The scripts' file names, in the repo's `vegas` folder, the app's bundle
-/// and VEGAS's menu folder: the nameplates (#429) and the relink (#1514).
-/// Only files of these names are ever overwritten.
-pub const SCRIPT_FILES: [&str; 2] = ["DoD Studio Nameplates.cs", "DoD Studio Relink Clips.cs"];
+pub mod catalogue;
+pub mod menu;
+
+pub use catalogue::{CATALOGUE, Catalogue, VegasScript};
+
+use crate::messages::vegas as msg;
 
 /// The folder VEGAS reads its script menu from, inside `documents`.
 const MENU_FOLDER: &str = "Vegas Script Menu";
+
+/// Why reading or changing VEGAS's script menu failed.
+#[derive(Debug)]
+pub enum VegasError {
+    /// Neither the bundle nor the repo holds every script of the catalogue.
+    NoScripts,
+    /// Windows gave no Documents folder.
+    NoDocuments,
+    /// The menu folder couldn't be made.
+    CreateMenuFolder {
+        folder: PathBuf,
+        source: std::io::Error,
+    },
+    /// A script or its icon couldn't be copied into the menu folder.
+    Copy {
+        from: PathBuf,
+        to: PathBuf,
+        source: std::io::Error,
+    },
+    /// A shipped script couldn't be read to compare with the installed copy.
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// An id the catalogue doesn't have.
+    UnknownScript(String),
+    /// A file name that isn't an earlier name of a catalogue script: only
+    /// those are ever removed.
+    NotAnOldCopy(String),
+    /// An old copy couldn't go to the Recycle Bin.
+    Recycle { path: PathBuf, reason: String },
+}
+
+impl std::fmt::Display for VegasError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::NoScripts => msg::NO_SCRIPTS.to_string(),
+            Self::NoDocuments => msg::NO_DOCUMENTS.to_string(),
+            Self::CreateMenuFolder { folder, source } => {
+                msg::create_menu_folder(folder.display(), source)
+            }
+            Self::Copy { from, to, source } => {
+                msg::copy_failed(from.display(), to.display(), source)
+            }
+            Self::Read { path, source } => msg::read_failed(path.display(), source),
+            Self::UnknownScript(id) => msg::unknown_script(id),
+            Self::NotAnOldCopy(name) => msg::not_an_old_copy(name),
+            Self::Recycle { path, reason } => msg::recycle_failed(path.display(), reason),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for VegasError {}
 
 /// The scripts as the repo has them, for a dev build, which has no bundled copy.
 pub fn dev_script_dir() -> PathBuf {
@@ -22,8 +79,8 @@ pub fn dev_script_dir() -> PathBuf {
 
 /// The folder to install from: the app's bundled copy (`vegas-scripts` in its
 /// resources), else the repo's; a debug build tries the repo's first, as
-/// [`crate::blender::scripts_dir`] does. Only a folder holding every one of
-/// [`SCRIPT_FILES`] counts, so an older bundle never installs half of them.
+/// [`crate::blender::scripts_dir`] does. Only a folder holding every script of
+/// [`CATALOGUE`] counts, so an older bundle never installs half of them.
 /// `None` when neither has them all.
 pub fn script_source(bundled_dir: Option<&Path>) -> Option<PathBuf> {
     let bundled = bundled_dir.map(Path::to_path_buf);
@@ -35,30 +92,26 @@ pub fn script_source(bundled_dir: Option<&Path>) -> Option<PathBuf> {
     order
         .into_iter()
         .flatten()
-        .find(|dir| SCRIPT_FILES.iter().all(|name| dir.join(name).is_file()))
+        .find(|dir| holds_every_script(&CATALOGUE, dir))
+}
+
+/// Whether `dir` holds the `.cs` file of every script of `catalogue`.
+fn holds_every_script(catalogue: &Catalogue, dir: &Path) -> bool {
+    catalogue
+        .scripts
+        .iter()
+        .all(|script| dir.join(catalogue.file_name(script)).is_file())
 }
 
 /// The user's real Documents folder (it may be redirected, for example to
 /// OneDrive), from Windows' known-folder lookup.
-pub fn documents_dir() -> Result<PathBuf, String> {
-    dirs::document_dir().ok_or_else(|| crate::messages::VEGAS_NO_DOCUMENTS.to_string())
+pub fn documents_dir() -> Result<PathBuf, VegasError> {
+    dirs::document_dir().ok_or(VegasError::NoDocuments)
 }
 
-/// Copies each of [`SCRIPT_FILES`] from `source_dir` into
-/// `documents\Vegas Script Menu`, creating that folder, and replaces earlier
-/// copies of them. Nothing else in the folder is touched. Returns the menu
-/// folder.
-pub fn install_scripts(source_dir: &Path, documents: &Path) -> Result<PathBuf, String> {
-    let folder = documents.join(MENU_FOLDER);
-    std::fs::create_dir_all(&folder).map_err(|e| crate::messages::labeled(folder.display(), e))?;
-    for name in SCRIPT_FILES {
-        let source = source_dir.join(name);
-        let target = folder.join(name);
-        std::fs::copy(&source, &target).map_err(|e| {
-            crate::messages::labeled(format!("{} to {}", source.display(), target.display()), e)
-        })?;
-    }
-    Ok(folder)
+/// VEGAS's script menu folder inside `documents`.
+pub fn menu_folder(documents: &Path) -> PathBuf {
+    documents.join(MENU_FOLDER)
 }
 
 #[cfg(test)]
@@ -66,89 +119,70 @@ mod tests {
     use super::*;
     use crate::test_support::Scratch;
 
-    fn sources_in(dir: &Path, text: &str) -> PathBuf {
-        let folder = dir.join("src");
-        std::fs::create_dir_all(&folder).unwrap();
-        for name in SCRIPT_FILES {
-            std::fs::write(folder.join(name), format!("{text} {name}")).unwrap();
-        }
-        folder
-    }
-
-    #[test]
-    fn install_creates_the_menu_folder_and_copies_every_script() {
-        let scratch = Scratch::new("vegas_install_new");
-        let source = sources_in(scratch.path(), "v1");
-        let docs = scratch.path().join("Documents");
-        let installed = install_scripts(&source, &docs).unwrap();
-        assert_eq!(installed, docs.join("Vegas Script Menu"));
-        for name in SCRIPT_FILES {
-            assert_eq!(
-                std::fs::read_to_string(installed.join(name)).unwrap(),
-                format!("v1 {name}")
-            );
-        }
-    }
-
-    #[test]
-    fn install_replaces_older_copies_and_leaves_other_scripts_alone() {
-        let scratch = Scratch::new("vegas_install_overwrite");
-        let docs = scratch.path().join("Documents");
-        let menu = docs.join("Vegas Script Menu");
-        std::fs::create_dir_all(&menu).unwrap();
-        std::fs::write(menu.join(SCRIPT_FILES[0]), "old").unwrap();
-        std::fs::write(menu.join("Other.cs"), "theirs").unwrap();
-        let source = sources_in(scratch.path(), "new");
-        install_scripts(&source, &docs).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(menu.join(SCRIPT_FILES[0])).unwrap(),
-            format!("new {}", SCRIPT_FILES[0])
-        );
-        assert_eq!(
-            std::fs::read_to_string(menu.join("Other.cs")).unwrap(),
-            "theirs"
-        );
-    }
-
-    #[test]
-    fn a_missing_source_error_names_both_paths() {
-        let scratch = Scratch::new("vegas_install_missing");
-        let docs = scratch.path().join("Documents");
-        let source = scratch.path().join("nope");
-        let err = install_scripts(&source, &docs).unwrap_err();
-        assert!(
-            err.contains(&source.join(SCRIPT_FILES[0]).display().to_string()),
-            "{err}"
-        );
-        assert!(err.contains("Vegas Script Menu"), "{err}");
-    }
-
-    #[test]
-    fn an_uncreatable_menu_folder_error_names_the_folder() {
-        let scratch = Scratch::new("vegas_install_blocked");
-        let source = sources_in(scratch.path(), "x");
-        // A file where the Documents folder should be.
-        let docs = scratch.path().join("Documents");
-        std::fs::write(&docs, "file").unwrap();
-        let err = install_scripts(&source, &docs).unwrap_err();
-        let folder = docs.join("Vegas Script Menu");
-        assert!(err.contains(&folder.display().to_string()), "{err}");
-    }
-
     #[test]
     fn the_repo_holds_every_script() {
         let found = script_source(None).expect("vegas/ holds the scripts");
-        for name in SCRIPT_FILES {
-            assert!(found.join(name).is_file(), "{name}");
+        for script in CATALOGUE.scripts {
+            assert!(
+                found.join(CATALOGUE.file_name(script)).is_file(),
+                "{}",
+                script.id
+            );
         }
     }
 
     #[test]
     fn a_folder_missing_one_script_is_not_a_source() {
         let scratch = Scratch::new("vegas_bundled_partial");
-        std::fs::write(scratch.path().join(SCRIPT_FILES[0]), "only one").unwrap();
+        let first = CATALOGUE.file_name(&CATALOGUE.scripts[0]);
+        std::fs::write(scratch.path().join(first), "only one").unwrap();
+        assert!(!holds_every_script(&CATALOGUE, scratch.path()));
         let found = script_source(Some(scratch.path()));
         // Only the repo's copy can answer.
         assert!(found.is_none_or(|f| f != scratch.path()));
+    }
+
+    #[test]
+    fn square_brackets_in_file_names_are_plain_characters() {
+        // The owner's scripts may start with "[DoD Studio] " (#2067); a
+        // glob would read the brackets as a set of characters.
+        const BRACKETED: Catalogue = Catalogue {
+            prefix: "[DoD Studio] ",
+            past_prefixes: &[],
+            scripts: &[VegasScript {
+                id: "x",
+                stem: "X",
+                old_names: &[],
+            }],
+        };
+        let scratch = Scratch::new("vegas_bracket_source");
+        assert!(!holds_every_script(&BRACKETED, scratch.path()));
+        std::fs::write(scratch.path().join("D.cs"), "a one-letter match").unwrap();
+        assert!(!holds_every_script(&BRACKETED, scratch.path()));
+        std::fs::write(scratch.path().join("[DoD Studio] X.cs"), "x").unwrap();
+        assert!(holds_every_script(&BRACKETED, scratch.path()));
+    }
+
+    #[test]
+    fn the_menu_folder_is_vegas_script_menu_in_documents() {
+        assert_eq!(
+            menu_folder(Path::new("D:/Docs")),
+            Path::new("D:/Docs").join("Vegas Script Menu")
+        );
+    }
+
+    #[test]
+    fn errors_name_what_failed() {
+        let err = VegasError::Copy {
+            from: PathBuf::from("a.cs"),
+            to: PathBuf::from("b.cs"),
+            source: std::io::Error::other("denied"),
+        };
+        assert_eq!(err.to_string(), "a.cs to b.cs: denied");
+        assert!(
+            VegasError::NotAnOldCopy("Mine.cs".into())
+                .to_string()
+                .starts_with("Mine.cs isn't")
+        );
     }
 }

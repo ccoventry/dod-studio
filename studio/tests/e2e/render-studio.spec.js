@@ -1191,30 +1191,75 @@ test.describe('take checks (#1084)', () => {
   });
 });
 
-// #429, #1514: the button that copies the VEGAS scripts into VEGAS's script menu.
+// #429, #1514, #2067, #1928: the window that picks the VEGAS scripts for
+// VEGAS's script menu and shows which copies there are out of date.
+const VEGAS_MENU = 'D:/OneDrive/Documents/Vegas Script Menu';
+const vegasRow = (id, installed, oldCopies = []) => ({ id, file_name: `DoD Studio ${id}.cs`, installed, old_copies: oldCopies });
+
 test.describe('Add Scripts to VEGAS', () => {
-  test('the click asks the backend and the toast says where the scripts went', async ({ page }) => {
+  test('the window lists the scripts, ticks the out-of-date one and installs only the ticked ones', async ({ page }) => {
     await gotoHarness(page);
-    await page.evaluate(() => {
-      window.__mockInvokeHandlers['vegas_install_script'] =
-        () => 'D:/OneDrive/Documents/Vegas Script Menu';
-    });
+    await page.evaluate((folder) => {
+      window.__testVegasState = { nameplates: 'current', relink_clips: 'different' };
+      window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({
+        folder,
+        scripts: Object.entries(window.__testVegasState).map(([id, installed]) => ({ id, file_name: `DoD Studio ${id}.cs`, installed, old_copies: [] })),
+      });
+      window.__mockInvokeHandlers['vegas_install_scripts'] = ({ ids }) => {
+        ids.forEach((id) => { window.__testVegasState[id] = 'current'; });
+        return folder;
+      };
+    }, VEGAS_MENU);
     await page.locator('#vegas-script-install-btn').click();
-    await expect(page.locator('#toast-container')).toContainText('Scripts copied to D:/OneDrive/Documents/Vegas Script Menu');
-    await expect(page.locator('#toast-container')).toContainText('Tools > Scripting > Rescan Script Menu Folder');
-    expect(await invocationsFor(page, 'vegas_install_script')).toHaveLength(1);
-    await expect(page.locator('#vegas-script-install-btn')).toBeEnabled();
+    await expect(page.locator('#vegas-scripts-modal')).toBeVisible();
+    const nameplates = page.locator('li[data-script-id="nameplates"]');
+    const relink = page.locator('li[data-script-id="relink_clips"]');
+    await expect(nameplates).toContainText('Installed');
+    await expect(relink).toContainText('Out of date');
+    await expect(nameplates.locator('input[type=checkbox]')).not.toBeChecked();
+    await expect(relink.locator('input[type=checkbox]')).toBeChecked();
+    await expect(page.locator('#vegas-scripts-install-btn')).toHaveText('Install 1 script');
+    await page.locator('#vegas-scripts-install-btn').click();
+    await expect(page.locator('#toast-container')).toContainText(`1 script copied to ${VEGAS_MENU}`);
+    expect(await invocationsFor(page, 'vegas_install_scripts')).toEqual([{ ids: ['relink_clips'] }]);
+    await expect(relink).toContainText('Installed');
+    await expect(page.locator('#vegas-scripts-install-btn')).toBeDisabled();
   });
 
   test('a failed copy toasts the backend error naming the path', async ({ page }) => {
     await gotoHarness(page);
-    await page.evaluate(() => {
-      window.__mockInvokeHandlers['vegas_install_script'] =
+    await page.evaluate((row) => {
+      window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({ folder: 'D:/Documents/Vegas Script Menu', scripts: [row] });
+      window.__mockInvokeHandlers['vegas_install_scripts'] =
         () => Promise.reject('D:/Documents/Vegas Script Menu: Access is denied.');
-    });
+    }, vegasRow('nameplates', 'missing'));
     await page.locator('#vegas-script-install-btn').click();
-    await expect(page.locator('#toast-container')).toContainText("Couldn't add the script to VEGAS: D:/Documents/Vegas Script Menu: Access is denied.");
-    await expect(page.locator('#vegas-script-install-btn')).toBeEnabled();
+    await page.locator('#vegas-scripts-install-btn').click();
+    await expect(page.locator('#toast-container')).toContainText("Couldn't add the scripts to VEGAS: D:/Documents/Vegas Script Menu: Access is denied.");
+    await expect(page.locator('#vegas-scripts-install-btn')).toBeEnabled();
+  });
+
+  test('an old copy goes to the Recycle Bin only from its own button, and the mark goes with it', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+      window.__testOldCopies = ['[DoD Studio] Old Nameplates.cs'];
+      window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({
+        folder: 'D:/Docs/Vegas Script Menu',
+        scripts: [{ id: 'nameplates', file_name: 'DoD Studio nameplates.cs', installed: 'current', old_copies: window.__testOldCopies }],
+      });
+      window.__mockInvokeHandlers['vegas_remove_old_copy'] = () => { window.__testOldCopies = []; };
+    });
+    await gotoHarness(page);
+    await expect(page.locator('#vegas-script-install-mark')).toHaveText('⚠ 1');
+    await page.locator('#vegas-script-install-btn').click();
+    const old = page.locator('li[data-script-id="nameplates"] .vegas-scripts-old');
+    await expect(old).toContainText('Old copy: [DoD Studio] Old Nameplates.cs');
+    expect(await invocationsFor(page, 'vegas_remove_old_copy')).toHaveLength(0);
+    await old.getByRole('button', { name: 'Send to Recycle Bin' }).click();
+    expect(await invocationsFor(page, 'vegas_remove_old_copy')).toEqual([{ fileName: '[DoD Studio] Old Nameplates.cs' }]);
+    await expect(page.locator('#toast-container')).toContainText('[DoD Studio] Old Nameplates.cs is in the Recycle Bin');
+    await expect(old).toHaveCount(0);
+    await expect(page.locator('#vegas-script-install-mark')).toBeHidden();
   });
 });
 
