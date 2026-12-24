@@ -290,6 +290,30 @@ fn a_saved_map_never_takes_a_name_already_there() {
         b"old"
     );
     assert_eq!(std::fs::read(&p).unwrap(), b"new");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 2, "the old one and the new one, no part file");
+}
+
+/// Studio closed while a map was being written: what is left is not a demo,
+/// and the map does not count as already split.
+#[test]
+fn a_map_cut_off_midway_does_not_count_as_already_split() {
+    let dir = Scratch::new("split_cut_off");
+    let target = dir.join("m_split1_anzio.dem");
+    let part = write_part(&target, b"half a map").unwrap();
+    assert!(part.is_file() && !target.exists());
+    assert_ne!(part.extension(), target.extension());
+    let found = crate::demo_maps_scan::split_files(&dir.join("m.dem"), &["dod_anzio".into()]);
+    assert_eq!(found, [None]);
+}
+
+#[test]
+fn a_map_that_cannot_be_placed_leaves_no_part_file() {
+    let dir = Scratch::new("split_not_placed");
+    let part = write_part(&dir.join("m_split1_anzio.dem"), b"a map").unwrap();
+    let err = place_part(&part, &dir.join("no such folder"), "m_split1_anzio").unwrap_err();
+    assert!(err.contains("no such folder"), "{err}");
+    assert!(!part.exists());
 }
 
 /// Split now on such a demo fails with the reason and writes nothing, so the

@@ -4,6 +4,8 @@
 //! (#876). What the maps are and how one is cut out is `demo_split.rs`.
 
 use crate::demo_split::{MapSegment, extract, found_segments, read_error, segments, split_name_at};
+use crate::patch::protocol47::new_part_file;
+use crate::sys::file_move::move_no_replace;
 
 /// One demo a split wrote.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -227,34 +229,53 @@ fn run_bounded<J: Send, R: Send>(
     running.results.into_iter().map(|(_, r)| r).collect()
 }
 
-/// Makes `dir/name.dem`, or `name (2).dem` and so on when that exists, and
-/// writes `bytes` to it. Creating the file is what claims the name, so two
-/// maps saved at once can never pick the same one.
+/// Saves `bytes` as `dir/name.dem`, or `name (2).dem` and so on when that
+/// exists. Written to a part file first, so a Studio closed midway leaves no
+/// cut-off demo that [`split_files`](crate::demo_maps_scan::split_files)
+/// would take for the map already split.
 fn save_new(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let part = write_part(&dir.join(format!("{name}.dem")), bytes)?;
+    place_part(&part, dir, name)
+}
+
+/// Writes `bytes` to a part file of its own beside `target` and returns its
+/// path. Named by [`new_part_file`], so two splits of one demo never share
+/// one, and one a closed Studio left is cleared with the conversions' own
+/// (`protocol47_files::recover::sweep_part_files`). A failed one is removed.
+fn write_part(target: &std::path::Path, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
     use std::io::Write as _;
+    let failed = |e| crate::messages::could_not_write(target.display(), e);
+    let (part, mut file) = new_part_file(target).map_err(failed)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&part);
+        return Err(failed(e));
+    }
+    Ok(part)
+}
+
+/// Moves `part` to `dir/name.dem`, or to the first of `name (2).dem` and so
+/// on that is free. The move itself claims the name, so two maps saved at
+/// once can never take the same one. When it can't be moved, it is removed.
+fn place_part(
+    part: &std::path::Path,
+    dir: &std::path::Path,
+    name: &str,
+) -> Result<std::path::PathBuf, String> {
     for n in 1.. {
         let path = if n == 1 {
             dir.join(format!("{name}.dem"))
         } else {
             dir.join(format!("{name} ({n}).dem"))
         };
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                return match file.write_all(bytes) {
-                    Ok(()) => Ok(path),
-                    Err(e) => {
-                        drop(file);
-                        let _ = std::fs::remove_file(&path);
-                        Err(crate::messages::could_not_write(path.display(), e))
-                    }
-                };
-            }
+        match move_no_replace(part, &path) {
+            Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(crate::messages::could_not_write(path.display(), e)),
+            Err(e) => {
+                let _ = std::fs::remove_file(part);
+                return Err(crate::messages::could_not_write(path.display(), e));
+            }
         }
     }
     unreachable!("an unused name")
