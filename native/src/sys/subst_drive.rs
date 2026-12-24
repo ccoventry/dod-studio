@@ -18,6 +18,12 @@ pub fn path_behind(path: &Path) -> Option<PathBuf> {
     path_behind_with(path, dos_device)
 }
 
+/// Whether `path` is on a `subst` drive whose folder isn't there: the letter is
+/// still listed, but the drive can't be opened. Asks the disk.
+pub fn is_dead(path: &Path) -> bool {
+    path_behind(path).is_some() && path.ancestors().last().is_some_and(|root| !root.is_dir())
+}
+
 /// [`path_behind`] with `device_of` answering what a drive letter's device is.
 fn path_behind_with(path: &Path, device_of: impl Fn(char) -> Option<String>) -> Option<PathBuf> {
     let mut behind: Option<PathBuf> = None;
@@ -105,7 +111,7 @@ pub(crate) mod test_drive {
         pub(crate) fn over(folder: &Path) -> Self {
             use std::sync::atomic::{AtomicUsize, Ordering};
             static TRIED: AtomicUsize = AtomicUsize::new(0);
-            const LETTERS: [char; 6] = ['Y', 'W', 'V', 'U', 'T', 'S'];
+            const LETTERS: [char; 8] = ['Y', 'W', 'V', 'U', 'T', 'S', 'R', 'Q'];
             let letter = std::iter::from_fn(|| LETTERS.get(TRIED.fetch_add(1, Ordering::SeqCst)))
                 .copied()
                 .find(|letter| dos_device(*letter).is_none())
@@ -215,5 +221,20 @@ mod tests {
             path_behind(&drive.root().join("takes")),
             Some(folder.join("takes"))
         );
+    }
+
+    #[test]
+    fn a_subst_drive_is_dead_only_while_its_folder_is_not_there() {
+        let folder = crate::test_support::Scratch::new("subst_drive_dead");
+        let behind = folder.join("captures");
+        std::fs::create_dir(&behind).unwrap();
+        let drive = test_drive::TestDrive::over(&behind);
+        let not_made_yet = drive.root().join("takes").join("b1");
+        assert!(!is_dead(&not_made_yet));
+        std::fs::remove_dir(&behind).unwrap();
+        assert!(is_dead(&not_made_yet));
+        assert!(is_dead(&drive.root()));
+        // Not a `subst` drive: only not made yet.
+        assert!(!is_dead(&behind));
     }
 }

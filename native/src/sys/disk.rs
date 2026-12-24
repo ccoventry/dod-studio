@@ -250,7 +250,8 @@ pub fn forget_free_space() {
 
 /// Free bytes on the volume `path` is on, or `None` when that can't be told:
 /// a malformed, relative or non-directory path, or one under no known mount.
-/// A path on a `subst` drive is on the volume of the folder behind it (#2274).
+/// A path on a `subst` drive is on the volume of the folder behind it (#2274),
+/// and on none once that folder is gone.
 pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -266,28 +267,15 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
 
     let epoch = FREE_SPACE_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
 
-    // Windows lists no disk for a `subst` drive.
-    let behind = super::subst_drive::path_behind(path);
-    let path = behind.as_deref().unwrap_or(path);
-
-    // Normalise path to a lowercase forward-slash key in a single pass.
-    let path_key: String = path
-        .to_string_lossy()
-        .chars()
-        .map(|c| {
-            if c == '\\' {
-                '/'
-            } else {
-                c.to_ascii_lowercase()
-            }
-        })
-        .collect();
+    // The path as given, not the one behind a `subst` drive: the folder can be
+    // there, or be made, by its own path while a drive over it is dead.
+    let cache_key = match_key(path);
 
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
 
     // Fast path: return cached value if within TTL.
     if let Ok(guard) = cache.lock()
-        && let Some(&(last, bytes, cached_epoch)) = guard.get(&path_key)
+        && let Some(&(last, bytes, cached_epoch)) = guard.get(&cache_key)
         && cached_epoch == epoch
         && last.elapsed().as_millis() < TTL_MS
     {
@@ -305,7 +293,13 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     // time — "doesn't exist yet" alone isn't disqualifying.
     let result = match diagnose_path(path) {
         PathStatus::Malformed | PathStatus::NotAbsolute | PathStatus::NotADirectory => None,
+        // Windows lists no disk for a `subst` drive, so the folder behind it is
+        // matched instead. With that folder gone the drive is one that isn't
+        // there, not a folder still to be made on a disk with room.
+        PathStatus::NotFound if super::subst_drive::is_dead(path) => None,
         PathStatus::Ok | PathStatus::NotFound => {
+            let behind = super::subst_drive::path_behind(path);
+            let path_key = match_key(behind.as_deref().unwrap_or(path));
             let disks_mutex = DISKS.get_or_init(|| {
                 Mutex::new((Disks::new_with_refreshed_list(), Instant::now(), epoch))
             });
@@ -325,18 +319,7 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
                 let mut best_len = 0usize;
 
                 for disk in disks.list() {
-                    // Normalise mount point in-place without an extra owned String.
-                    let mount_cow = disk.mount_point().to_string_lossy();
-                    let mount_key: String = mount_cow
-                        .chars()
-                        .map(|c| {
-                            if c == '\\' {
-                                '/'
-                            } else {
-                                c.to_ascii_lowercase()
-                            }
-                        })
-                        .collect();
+                    let mount_key = match_key(disk.mount_point());
 
                     if path_key.starts_with(&mount_key) && mount_key.len() > best_len {
                         best_len = mount_key.len();
@@ -352,10 +335,24 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
 
     // Store result in cache.
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(path_key, (Instant::now(), result, epoch));
+        guard.insert(cache_key, (Instant::now(), result, epoch));
     }
 
     result
+}
+
+/// `path` lowercased with forward slashes, so two spellings of one path match.
+fn match_key(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|c| {
+            if c == '\\' {
+                '/'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect()
 }
 
 /// Whether a disk list re-listed at `refreshed_at` is still young enough at
@@ -440,6 +437,23 @@ mod tests {
             let bytes = get_available_bytes(&path);
             assert!(bytes.is_some_and(|b| b > 0), "{}", path.display());
         }
+    }
+
+    /// #2274: a drive over a deleted folder is no place to capture to, though
+    /// the disk that folder was on has room.
+    #[cfg(windows)]
+    #[test]
+    fn a_subst_drive_whose_folder_was_deleted_has_no_free_space() {
+        let folder = crate::test_support::Scratch::new("subst_dead");
+        let behind = folder.join("captures");
+        std::fs::create_dir(&behind).unwrap();
+        let drive = crate::sys::subst_drive::test_drive::TestDrive::over(&behind);
+        std::fs::remove_dir(&behind).unwrap();
+        for path in [drive.root(), drive.root().join("takes").join("b1")] {
+            assert_eq!(get_available_bytes(&path), None, "{}", path.display());
+        }
+        // By its own path the folder is only not made yet.
+        assert!(get_available_bytes(&behind.join("takes").join("b1")).is_some_and(|b| b > 0));
     }
 
     /// #2274: counted apart, the disk's free space was planned with twice.
