@@ -380,6 +380,12 @@ enum TakeInRecord {
         /// Whether a folder on the way down from the record holds another
         /// take beside this one, as listed now.
         shared: bool,
+        /// Whether a take of this name could sit in another folder below
+        /// the record with the same name as the one holding it (`parent_twice`),
+        /// so Studio's default name can't tell the two apart.
+        parent_twice: bool,
+        /// The take folder, for the wavs a default name can name.
+        folder: PathBuf,
     },
 }
 
@@ -395,8 +401,10 @@ enum Claim {
     /// its rows show the attempt and cleanup never counts it.
     OnlyTakeHere,
     /// No take's: beside other takes with a video naming no take or no
-    /// video, or a video naming a take in a way Studio's default name
-    /// doesn't (`VideoNames::Unsure`).
+    /// video, a video naming a take in a way Studio's default name
+    /// doesn't (`VideoNames::Unsure`), or Studio's default name for this
+    /// take where another folder below the record can be named like the
+    /// one holding it (`parent_twice`).
     Unclaimed,
     /// Another take's.
     Another,
@@ -423,15 +431,18 @@ impl TakeInRecord {
             shared |= holds_another_take(&dir, part);
             dir.push(part);
         }
+        let parent = take_folder
+            .parent()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         Self::Below {
             path: parts.join("/"),
             name,
-            parent: take_folder
-                .parent()
-                .and_then(Path::file_name)
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            parent_twice: parent_twice(record_dir, &parts, &parent),
+            parent,
             shared,
+            folder: take_folder.to_path_buf(),
         }
     }
 
@@ -465,6 +476,8 @@ impl TakeInRecord {
             name,
             parent,
             shared,
+            parent_twice,
+            folder,
         } = self
         else {
             return Claim::Sure;
@@ -476,13 +489,45 @@ impl TakeInRecord {
                 Path::new(path),
             ));
         }
-        match video_names(&attempt.output_path, parent, name) {
-            VideoNames::Take(take) => mine(take.eq_ignore_ascii_case(name)),
+        let wavs = || super::scanner::collect_wav_files(folder);
+        match video_names(&attempt.output_path, parent, name, wavs) {
+            VideoNames::Take(take) if !take.eq_ignore_ascii_case(name) => Claim::Another,
+            VideoNames::Take(_) if *parent_twice => Claim::Unclaimed,
+            VideoNames::Take(_) => Claim::Sure,
             VideoNames::Unsure => Claim::Unclaimed,
             VideoNames::NoTake if *shared => Claim::Unclaimed,
             VideoNames::NoTake => Claim::OnlyTakeHere,
         }
     }
+}
+
+/// Whether another folder below `record_dir` than the one holding the take
+/// can be named like it (`parent`), with a take of the same name in it, so
+/// Studio's default name, `<parent>_<take>_...`, may be either take's: a
+/// record in `A` with takes `A/take0000` and `A/A/take0000`. `parts` is the
+/// take's path below the record. A take is at most `MAX_ANCESTOR_DEPTH`
+/// below its record, so the other folder is the record's own (seen from the
+/// take two down), or one in it named like the record (seen from the take
+/// right in it; listed now, so one since removed isn't seen). A take folder
+/// there named like the record (`take0000/take0000` beside
+/// `take0000/take0001`) counts only while it holds a folder of the take's
+/// name, as a take holds no takes.
+fn parent_twice(record_dir: &Path, parts: &[String], parent: &str) -> bool {
+    let named_parent = |n: &std::ffi::OsStr| n.to_string_lossy().eq_ignore_ascii_case(parent);
+    let [above @ .., _, _] = parts else {
+        let own = parts.last().map(String::as_str).unwrap_or_default();
+        return std::fs::read_dir(record_dir).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                let name = entry.file_name();
+                named_parent(&name)
+                    && entry.file_type().is_ok_and(|t| t.is_dir())
+                    && (!super::take_record::is_take_number_folder(&name)
+                        || entry.path().join(own).is_dir())
+            })
+        });
+    };
+    record_dir.file_name().is_some_and(named_parent)
+        || above.iter().any(|p| p.eq_ignore_ascii_case(parent))
 }
 
 /// Whether `dir` holds a take folder (`take_record::is_take_number_folder`)
@@ -504,6 +549,10 @@ fn holds_another_take(dir: &Path, own: &str) -> bool {
 enum VideoNames {
     /// Studio's default name for a take: `<parent>_<take>_...`, `parent`
     /// being the folder holding the take. The take's name, lowercased.
+    /// For the take asked about, only with what Studio puts after its name
+    /// (`_all_`, `_hud_`, or one of its wavs' names first), so a take whose
+    /// name starts another's (`take0000` beside `take0000_old`) never reads
+    /// as the other's.
     Take(String),
     /// A take's number (`take` and digits) anywhere else: a take renamed or
     /// copied by hand (`take0001 - Copy`), or one in another folder below
@@ -518,7 +567,15 @@ enum VideoNames {
 /// (`take0000/take0001` gives `take0000_take0001_all_<hash>`): Studio's
 /// default name is read past it, and when the name doesn't start with it,
 /// its words don't count.
-fn video_names(output_path: &str, parent: &str, own: &str) -> VideoNames {
+///
+/// `wavs` lists the take's wavs (`scanner::collect_wav_files`), read only
+/// when a name goes on past the take's name otherwise than `_all_`/`_hud_`.
+fn video_names(
+    output_path: &str,
+    parent: &str,
+    own: &str,
+    wavs: impl FnOnce() -> Vec<String>,
+) -> VideoNames {
     let file_name = output_path
         .rsplit(['/', '\\'])
         .next()
@@ -537,8 +594,12 @@ fn video_names(output_path: &str, parent: &str, own: &str) -> VideoNames {
         .flatten();
     let (rest, left_out) = match after_parent {
         Some(rest) => {
-            if rest.starts_with(&format!("{own}_")) {
-                return VideoNames::Take(own);
+            if let Some(tail) = rest.strip_prefix(&format!("{own}_")) {
+                return if follows_take_name(tail, wavs) {
+                    VideoNames::Take(own)
+                } else {
+                    VideoNames::Unsure
+                };
             }
             if let Some((first, _)) = rest.split_once('_')
                 && is_take_number(first)
@@ -557,6 +618,26 @@ fn video_names(output_path: &str, parent: &str, own: &str) -> VideoNames {
     } else {
         VideoNames::NoTake
     }
+}
+
+/// Whether `tail`, what follows `<parent>_<take>_` in a video's lowercased
+/// name, is what Studio's default name puts there (`renderer::OutputNaming`):
+/// the stream (`all_`, `hud_`), after the wav's name when the wav isn't
+/// `sound.wav` (`renderer::wav_part`), for a wav in the take (`wavs`).
+fn follows_take_name(tail: &str, wavs: impl FnOnce() -> Vec<String>) -> bool {
+    let stream_first = |t: &str| t.starts_with("all_") || t.starts_with("hud_");
+    stream_first(tail)
+        || wavs().iter().any(|wav| {
+            let stem = Path::new(wav)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            stem != "sound"
+                && tail
+                    .strip_prefix(&stem)
+                    .and_then(|t| t.strip_prefix('_'))
+                    .is_some_and(stream_first)
+        })
 }
 
 /// Whether a word is `take` and digits, as HLAE numbers takes.

@@ -414,7 +414,7 @@ fn the_folder_holding_the_file_reads_every_attempt() {
 #[test]
 fn a_video_names_a_take_only_by_studios_default_name() {
     let take = |t: &str| VideoNames::Take(t.to_string());
-    let named = |path: &str| video_names(path, "movies", "take0001");
+    let named = |path: &str| video_names(path, "movies", "take0001", Vec::new);
     assert_eq!(named("D:/o/movies_take0001_all_ab.mp4"), take("take0001"));
     assert_eq!(named("D:/o/MOVIES_TAKE0001_all_ab.mp4"), take("take0001"));
     assert_eq!(
@@ -440,7 +440,8 @@ fn a_video_names_a_take_only_by_studios_default_name() {
         video_names(
             "D:/o/movies_take0001 - Copy_all_ab.mp4",
             "movies",
-            "take0001 - Copy"
+            "take0001 - Copy",
+            Vec::new
         ),
         take("take0001 - copy")
     );
@@ -448,21 +449,80 @@ fn a_video_names_a_take_only_by_studios_default_name() {
         video_names(
             "D:/o/movies_take0001_all_ab.mp4",
             "movies",
-            "take0001 - Copy"
+            "take0001 - Copy",
+            Vec::new
         ),
         take("take0001")
     );
     // The folder holding the take, named like one.
-    let in_take0000 = |path: &str| video_names(path, "take0000", "take0001");
+    let in_take0000 = |path: &str| video_names(path, "take0000", "take0001", Vec::new);
     assert_eq!(
         in_take0000("D:/o/take0000_take0001_all_ab.mp4"),
         take("take0001")
     );
     assert_eq!(
-        video_names("D:/o/TAKE0000_take0000_all_ab.mp4", "take0000", "take0000"),
+        video_names(
+            "D:/o/TAKE0000_take0000_all_ab.mp4",
+            "take0000",
+            "take0000",
+            Vec::new
+        ),
         take("take0000")
     );
     assert_eq!(in_take0000("D:/o/clip take0000.mp4"), VideoNames::NoTake);
+}
+
+/// #2316 review: past the take's name, Studio's default name puts the
+/// stream, after a wav's name for a wav other than `sound.wav` in the take;
+/// anything else may be a take whose name starts with this one's
+/// (`take0000_old` beside `take0000`), so it is no take's.
+#[test]
+fn a_default_name_names_a_take_only_with_its_stream_or_its_wav_next() {
+    let take = |t: &str| VideoNames::Take(t.to_string());
+    let wavs = || vec!["sound.wav".to_string(), "Voice_Over.WAV".to_string()];
+    let named = |path: &str| video_names(path, "movies", "take0000", wavs);
+    assert_eq!(named("D:/o/movies_take0000_all_ab12.mp4"), take("take0000"));
+    assert_eq!(
+        named("D:/o/movies_take0000_hud_ab12_2.mov"),
+        take("take0000")
+    );
+    assert_eq!(
+        named("D:/o/movies_take0000_voice_over_all_ab12.mp4"),
+        take("take0000")
+    );
+    // A take beside it whose name starts with this one's, or a wav not in
+    // the take.
+    assert_eq!(
+        named("D:/o/movies_take0000_old_all_ab12.mp4"),
+        VideoNames::Unsure
+    );
+    assert_eq!(
+        named("D:/o/movies_take0000_sound_all_ab12.mp4"),
+        VideoNames::Unsure
+    );
+    assert_eq!(
+        named("D:/o/movies_take0000_voice_all_ab12.mp4"),
+        VideoNames::Unsure
+    );
+    // The take whose name starts with the other's reads its own render, and
+    // the other's as the other's.
+    let old = |path: &str| video_names(path, "movies", "take0000_old", wavs);
+    assert_eq!(
+        old("D:/o/movies_take0000_old_all_ab12.mp4"),
+        take("take0000_old")
+    );
+    assert_eq!(old("D:/o/movies_take0000_all_ab12.mp4"), take("take0000"));
+    // The wavs are read only when the name needs them.
+    let unread = || -> Vec<String> { panic!("wavs read for a stream right after the take") };
+    assert_eq!(
+        video_names(
+            "D:/o/movies_take0000_all_ab12.mp4",
+            "movies",
+            "take0000",
+            unread
+        ),
+        take("take0000")
+    );
 }
 
 /// #2316: a take two folders below the record, in a folder of its own

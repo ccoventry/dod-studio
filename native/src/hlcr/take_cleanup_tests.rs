@@ -731,6 +731,66 @@ fn a_take_two_folders_down_is_never_finished_by_a_same_named_takes_render() {
     );
 }
 
+/// A frame-sequence take with a sound at `take`.
+fn recorded_take(take: &Path) {
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+}
+
+/// #2316 review: a take renamed by hand to a name that starts with the
+/// take beside it (`take0000_old` beside `take0000`). A render of
+/// `take0000_old` saved before take names starts with `take0000_` too, and
+/// finishes `take0000_old` only: `take0000` was never rendered.
+#[test]
+fn a_render_of_a_take_named_like_another_plus_more_never_finishes_the_other() {
+    let capture = Scratch::new("take_cleanup_name_starts_another");
+    let folder = capture.join("movies");
+    let take = folder.join("take0000");
+    let old = folder.join("take0000_old");
+    recorded_take(&take);
+    recorded_take(&old);
+    let out = rendered(&capture, "movies_take0000_old_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![old.clone()]);
+    assert_eq!(kept_after_finish(&old, is_file), None);
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316 review: a record in `A` with a take in it and a folder `A` in it
+/// holding a take of the same name (`A/take0000`, `A/A/take0000`): Studio's
+/// default name is `A_take0000_...` for both, so a render saved before take
+/// names finishes neither.
+#[test]
+fn a_default_name_two_takes_share_finishes_neither() {
+    let capture = Scratch::new("take_cleanup_folder_in_its_namesake");
+    let folder = capture.join("A");
+    let near = folder.join("take0000");
+    let far = folder.join("A").join("take0000");
+    recorded_take(&near);
+    recorded_take(&far);
+    let out = rendered(&capture, "A_take0000_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert!(found(&capture).is_empty(), "either may be the one rendered");
+    for take in [&near, &far] {
+        assert_eq!(
+            kept_after_finish(take, is_file),
+            Some(KeptAfterFinish::Unfinished)
+        );
+    }
+}
+
 /// A partial OBS take (#2110) rendered by hand is finished by its history,
 /// and still never goes by itself: not after its clip finished, not to make
 /// room. A whole take beside it does.
