@@ -7,10 +7,11 @@
 //! move the code that belongs to another area into a module of its own.
 //!
 //! Lines count non-test code, the rule the standard gives for the 1,000-line
-//! prompt: everything before the file's first top-level inline
-//! `#[cfg(test)] mod x {`, less the lines of any `#[cfg(test)] mod x;` (#2247),
-//! and nothing for `tests.rs` / `*_tests.rs` files. Each ceiling is the size on the
-//! day it was set plus about 3%.
+//! prompt: every line but those of the file's top-level test modules (under
+//! `#[cfg(test)]` or `#[cfg(all(test, ..))]`, any visibility), each inline one
+//! through its closing `}` and each `mod x;` its own lines, wherever it sits
+//! (#2247), and nothing for `tests.rs` / `*_tests.rs` files. Each ceiling is the
+//! size on the day it was set plus about 3%.
 //!
 //! Ceilings come down as well as up (#2172): one more than about 5% above its
 //! file's size fails, so a PR that moves code out lowers the number to the new
@@ -21,7 +22,8 @@
 mod source_tree;
 
 use source_tree::{
-    non_test_line_numbers, non_test_lines, read, relative, rust_files, workspace_root,
+    non_test_code, non_test_line_numbers, non_test_lines, read, relative, rust_files,
+    workspace_root,
 };
 
 /// The size prompt of `docs/coding_standards.md` section 1, in non-test lines.
@@ -270,7 +272,7 @@ fn an_out_of_line_test_module_does_not_end_the_count() {
 }
 
 #[test]
-fn an_inline_test_module_still_ends_the_count() {
+fn an_inline_test_module_at_the_end_drops_through_its_closing_brace() {
     let path = workspace_root().join("dod/src/example.rs");
     let at_end = [
         "fn a() {}",
@@ -302,4 +304,92 @@ fn an_inline_test_module_still_ends_the_count() {
     ]
     .join("\n");
     assert_eq!(non_test_lines(&path, &both), 1);
+}
+
+#[test]
+fn a_test_module_in_the_middle_of_a_file_does_not_hide_the_code_after_it() {
+    let path = workspace_root().join("analysis/src/example.rs");
+    let one_line = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod t { fn x() {} }",
+        "fn b() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &one_line), 2);
+    assert_eq!(non_test_line_numbers(&path, &one_line), vec![0, 3]);
+    let spread = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod cached_paths_tests {",
+        "    fn x() {",
+        "    }",
+        "}",
+        "pub fn b() {",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_line_numbers(&path, &spread), vec![0, 6, 7]);
+    // `non_test_code`, which the other source checks judge, keeps the same lines.
+    assert_eq!(
+        non_test_code("analysis/src/example.rs", &spread),
+        "fn a() {}\npub fn b() {\n}"
+    );
+}
+
+#[test]
+fn a_brace_in_a_string_or_comment_does_not_end_a_test_module() {
+    let path = workspace_root().join("goldsrc-hooks/src/example.rs");
+    let src = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    // a } in a comment",
+        "    const S: &str = \"}\";",
+        "    const RAW: &str = r#\"",
+        "}",
+        "\"#;",
+        "}",
+        "fn b() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_line_numbers(&path, &src), vec![0, 9]);
+}
+
+#[test]
+fn a_test_module_with_a_visibility_is_recognised() {
+    let path = workspace_root().join("native/src/example.rs");
+    for vis in ["pub ", "pub(crate) ", "pub(super) ", "pub(in crate::hd) "] {
+        let at_end = format!(
+            "fn a() {{}}\nfn b() {{}}\n#[cfg(test)]\n{vis}mod tests {{\n    fn t() {{}}\n}}"
+        );
+        assert_eq!(non_test_lines(&path, &at_end), 2, "{vis}");
+        let out_of_line = format!("#[cfg(test)]\n{vis}mod tests;\nfn a() {{}}");
+        assert_eq!(non_test_line_numbers(&path, &out_of_line), vec![2], "{vis}");
+    }
+}
+
+#[test]
+fn a_cfg_all_test_module_is_test_code_but_a_cfg_any_test_module_is_not() {
+    let path = workspace_root().join("native/src/example.rs");
+    let windows_only = [
+        "fn a() {}",
+        "#[cfg(all(test, windows))]",
+        "mod tests {",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &windows_only), 1);
+    // `review_keys.rs`' 32-bit draw module builds outside tests too.
+    let shipped = [
+        "#[cfg(any(target_arch = \"x86\", test))]",
+        "mod draw;",
+        "#[cfg(all(not(test), windows))]",
+        "mod prod {",
+        "}",
+        "fn a() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &shipped), 6);
 }
