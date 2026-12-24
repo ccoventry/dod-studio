@@ -14,8 +14,9 @@
 //!   end.
 //! - **Which zoom.** `fov` in `svc_clientdata` is the server's own word (the
 //!   `Scope` message only says it changed, and drifts once one is missed). A
-//!   kill counts as zoomed when any frame from the fire key going down to the
-//!   one after the kill was: at the press the server's word is a round trip
+//!   kill counts as zoomed when any frame from the fire key going down (or
+//!   [`LOOK_BACK`] before the kill, if that is earlier) to the one after the
+//!   kill was: at the press the server's word is a round trip
 //!   old (a quickscope), and by the kill a bolt rifle may have left its scope.
 
 use crate::entity_replay::{ClientDataReplay, EntityFields, field_f32};
@@ -128,6 +129,11 @@ impl ShotTracker {
             .fov
             .current()
             .map(|Fov(fov)| *fov > 0.0 && *fov < ZOOMED_BELOW);
+        // The clock stepped back (a new signon): nothing before says when.
+        if self.zoom.back().is_some_and(|(last, _)| at < *last) {
+            self.zoom.clear();
+            self.pressed_at = None;
+        }
         self.zoom.push_back((at, zoomed));
         self.settle();
         while self
@@ -254,8 +260,8 @@ pub fn use_recorder_shot_updates(state: &mut AnalyzerState, event: &AnalyzerEven
             }
         }
         AnalyzerEvent::Finalization => {
-            // A kill in the demo's last packet.
-            state.shots.settle();
+            // A kill in the demo's last packet, whose zoom no frame has read.
+            state.shots.frame(now, 0);
             for pending in std::mem::take(&mut state.shots.pending) {
                 let Some(kill) = state.kill_positions.get_mut(pending.kill) else {
                     continue;
@@ -410,6 +416,35 @@ mod tests {
         let stale = client_data(Some(5), delta(&[("origin[0]", 1.0)]));
         use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&stale));
         assert!(state.shots.fov.current().is_none());
+    }
+
+    #[test]
+    fn a_clock_that_steps_back_forgets_the_zoom_before_it() {
+        let mut shots = ShotTracker {
+            zoom: VecDeque::from([(100.0, Some(true))]),
+            pressed_at: Some(100.0),
+            ..Default::default()
+        };
+        shots.frame(1.0, 0);
+        shots.killed(0, 1.0);
+        shots.frame(1.1, 0);
+        assert_eq!(shots.pending[0].zoomed, None);
+    }
+
+    #[test]
+    fn a_kill_in_the_last_packet_reads_that_packets_zoom() {
+        use crate::entity_replay::tests::delta;
+        use crate::position::tests::client_data;
+        let mut state = AnalyzerState::default();
+        for fov in [90.0, 20.0] {
+            state.shots.frame(0.0, 0);
+            let message = client_data(None, delta(&[("fov", fov)]));
+            use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+        }
+        crate::position::tests::death(&mut state, 1, 2, Weapon::Springfield);
+        state.shots.killed(0, 0.0);
+        use_recorder_shot_updates(&mut state, &AnalyzerEvent::Finalization);
+        assert_eq!(state.kill_positions[0].shot.unwrap().zoomed, Some(true));
     }
 
     #[test]
