@@ -35,6 +35,8 @@ pub mod game_cvars;
 /// The game tells Studio, over the same pipe, a demo it plays is damaged
 /// (#1373).
 pub mod game_damage_notices;
+/// Opening a game's pipe only when that game serves it (#1959).
+pub mod game_pipe;
 pub mod game_remote;
 /// The game asks Studio, over the same pipe, to review its demo (#1142).
 pub mod game_review_requests;
