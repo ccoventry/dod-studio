@@ -90,8 +90,7 @@ pub struct CfgScan {
 }
 
 /// A config line using a renamed console name (#555's, or a `ds_` one
-/// since): the old name as written,
-/// the name that replaced it, and where.
+/// since): the old name as written, the name that replaced it, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenamedConsoleName {
     pub old: String,
@@ -442,9 +441,8 @@ pub fn stated_values(
 /// `r_decals` is the reason this list exists. It bounds how far the engine's
 /// rotating decal index may travel before it wraps; it evicts nothing.
 /// Lowering it mid-demo strands every decal sitting above the new limit —
-/// permanently, for the rest of playback — and the decal flush's entire
-/// design rests on the ring being set once at demo load and never touched
-/// again.
+/// permanently, for the rest of playback — and the decal flush's design
+/// rests on the ring being set once at demo load and never touched again.
 ///
 /// `mirv_fov` is the same shape of problem: `game_config::capture_fov_resolved`
 /// reads it once, from `init_commands`/the detected game config, as a pre-pass
@@ -694,17 +692,19 @@ pub fn fatal_cvar_hazards(scan: &CfgScan) -> Vec<FatalCvarSetting> {
         .collect()
 }
 
-/// Commands from `list` that appear in `commands`, as (matched cvar, whole
-/// trimmed line) pairs, in the order they were found.
+/// Listed commands in `commands` as (matched cvar, whole trimmed line) pairs,
+/// in order, matching each `;` command the game runs ([`commands_in`], #2233).
 fn commands_matching(list: &[&str], commands: &[String]) -> Vec<(String, String)> {
     commands
         .iter()
-        .filter_map(|raw| {
+        .flat_map(|raw| {
             let trimmed = raw.trim();
-            let head = trimmed.split_whitespace().next()?;
-            list.iter()
-                .find(|h| head.eq_ignore_ascii_case(h))
-                .map(|h| ((*h).to_string(), trimmed.to_string()))
+            commands_in(trimmed).into_iter().filter_map(move |command| {
+                let head = command.split_whitespace().next()?;
+                list.iter()
+                    .find(|h| head.eq_ignore_ascii_case(h))
+                    .map(|h| ((*h).to_string(), trimmed.to_string()))
+            })
         })
         .collect()
 }
@@ -1266,7 +1266,7 @@ fn read_config(
 /// a word would start ([`without_comment`]). So `// old; fps_max 60` runs
 /// `fps_max 60`, `name a//b` sets `a//b`, and a command that is only a comment
 /// is no command. Each command comes back trimmed, its comment cut off.
-pub(crate) fn commands_in(line: &str) -> Vec<String> {
+pub fn commands_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;

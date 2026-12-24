@@ -95,12 +95,6 @@ export async function refreshCfgWarnings(
   render();
 }
 
-/** The cvar half of `cvar value` — `b.command` is the full typed line
- *  (arguments and all), but BANNED_REASONS is keyed by the bare cvar. */
-function cvarOf(command) {
-  return String(command).trim().split(/\s+/)[0] ?? '';
-}
-
 /** Where a stated value came from (native/src/game_config/cfg_report.rs's ValueSourceRow). */
 export function describeSource(v, cvar) {
   switch (v.kind) {
@@ -228,9 +222,11 @@ function render() {
   // section above — MID_DEMO_HAZARDS is a superset of BANNED_COMMANDS on the
   // Rust side, so without this a banned command would otherwise also show up
   // here as a mere "breaks the decal flush" hazard, understating a command
-  // that's actually going to block Start Capture Batch outright.
-  const bannedScheduledCvars = new Set(bannedScheduled.map((b) => cvarOf(b.command)));
-  const hazards = custom.filter((c) => c.kind === 'hazard' && !bannedScheduledCvars.has(cvarOf(c.command)));
+  // that's actually going to block Start Capture Batch outright. Keyed by
+  // each row's matched cvar, not its line's first word: one `;` line can hold
+  // a banned command and a hazard both (#2233).
+  const bannedScheduledCvars = new Set(bannedScheduled.map((b) => b.cvar));
+  const hazards = custom.filter((c) => c.kind === 'hazard' && !bannedScheduledCvars.has(c.cvar));
   // Each conflict shows once: under Scheduled Commands when a Before is part
   // of it (that one is the last word), otherwise under Initial Commands.
   const initConflicts = conflicts.filter((c) => !c.scheduled);
@@ -255,7 +251,7 @@ function render() {
   // merely advisory.
   if (bannedInit.length > 0) {
     const rows = bannedInit
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[cvarOf(b.command)]))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[b.cvar]))}</code></li>`)
       .join('');
     initParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }
@@ -324,7 +320,7 @@ function render() {
   // First of all — this one blocks Start Capture Batch.
   if (bannedScheduled.length > 0) {
     const rows = bannedScheduled
-      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[cvarOf(b.command)]))}</code></li>`)
+      .map((b) => `<li><code>${escapeHtml(STRINGS.CFG.bannedRowDetailed(b.command, STRINGS.CFG.BANNED_REASONS[b.cvar]))}</code></li>`)
       .join('');
     schedParts.push(section(STRINGS.CFG.BANNED_TITLE, STRINGS.CFG.BANNED_ADVICE, rows, 'var(--danger)'));
   }

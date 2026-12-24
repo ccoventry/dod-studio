@@ -1,0 +1,91 @@
+name: Release build check
+
+# The release build, tried before a release (#2158). CI never builds what
+# ships: it runs no `npm run build` or `tauri build`, no installer, no release
+# profile (`lto`, `panic = "abort"`) and no release 32-bit hook DLL (its
+# studio job uses an empty placeholder DLL). A break in any of them showed
+# first when a release was cut. This builds them the way release_stable.yml
+# does, with the same toolchain pins, and publishes nothing: no version stamp,
+# no signing key, no release.
+#
+# Not on PRs (a full release build is ~15-20 min of Windows runner per run):
+# on each push to dev, so a break shows against the merge that caused it, and
+# weekly, building dev. A schedule fires only from the default branch, so the
+# weekly run starts once this file is on main. A newer dev push cancels the
+# older run still building: the newer commit has everything the older one had.
+on:
+  push:
+    branches: [dev]
+  schedule:
+    - cron: "41 6 * * 3" # Wednesdays, 06:41 UTC
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to build. Leave blank for the branch this runs from."
+        required: false
+
+permissions:
+  contents: read
+
+# Keyed by what is built, so two manual runs for different refs don't queue
+# behind (or cancel) each other (#2158).
+concurrency:
+  group: release-build-check-${{ github.event_name }}-${{ github.event.inputs.ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  release-build:
+    name: Release build
+    runs-on: windows-latest
+    # 16.5 min with no Rust cache on its trial run (PR #2197): hook DLL 2.5,
+    # app 12.5, both installers 0.5; the release workflows take 15-23 min.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # dev on the weekly run (the next release); otherwise the pushed
+          # commit, or the ref a manual run names.
+          ref: ${{ github.event.inputs.ref || (github.event_name == 'schedule' && 'dev') || '' }}
+
+      # Same toolchain and pins as release_stable.yml.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.98.1
+          targets: i686-pc-windows-msvc
+
+      # This job's own cache: rust-cache keys it by job id, so the release
+      # workflows' `release` jobs never restore it, nor this job theirs. Only
+      # the workspace layout is the same. Saved only from dev (docs/ci_rules.md).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> target"
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+
+      # The real release DLL, which tauri.conf.json bundles from this path.
+      - name: Build goldsrc-hooks (32-bit, release)
+        run: cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --locked
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: studio
+        run: npm ci
+
+      # Its own step so a frontend break fails in seconds, before the Rust
+      # build; `tauri build` runs it again as its beforeBuildCommand.
+      - name: npm run build
+        working-directory: studio
+        run: npm run build
+
+      # The release profile and both installers (MSI and NSIS, with the NSIS
+      # hooks), as tauri-action builds them, but without the updater's signed
+      # artifacts: those need the release signing key, which this workflow
+      # never gets. `--locked` after `--` goes to cargo.
+      - name: tauri build (release profile, installers)
+        working-directory: studio
+        shell: bash
+        run: npx tauri build --ci --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
