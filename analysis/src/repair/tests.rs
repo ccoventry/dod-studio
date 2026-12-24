@@ -256,6 +256,45 @@ fn a_demo_damaged_to_its_end_is_repaired_up_to_the_break() {
     assert_eq!(find_first_hole(&bytes), None);
 }
 
+/// A hole, a resume point after it that reads, and then damage inside a
+/// frame too far from the end for the trim to reach: the stretch after the
+/// hole never parses whole, so it is left out and the repair is the recording
+/// up to the hole. It says so, rather than reporting a repair that lost
+/// nothing.
+#[test]
+fn a_stretch_after_the_last_hole_that_never_parses_is_reported_as_lost() {
+    let original = crate::tests_fixture::fixture();
+    // Two thirds of the fixture: past the frames a resume point is checked
+    // on, and more than `MAX_TRIM_FRAMES` frames before the end.
+    let mut bytes = message_damaged_fixture_at(2, 3);
+    let at = original.len() / 4;
+    bytes[at..at + 100_000].fill(0xEE);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(report.percent_kept() < 30.0, "{report:?}");
+    assert!(report.ends_at_last_hole, "{report:?}");
+}
+
+/// As above with the damaged frame near the end: the stretch after the hole is
+/// kept up to that frame, the frames from there on are trimmed off, and the
+/// repair says it ends early.
+#[test]
+fn a_last_stretch_trimmed_before_the_end_is_reported_as_ending_there() {
+    let original = crate::tests_fixture::fixture();
+    let mut bytes = message_damaged_fixture_at(199, 200);
+    let at = original.len() / 4;
+    bytes[at..at + 100_000].fill(0xEE);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert!(report.percent_kept() < 99.0, "{report:?}");
+    assert!(report.ends_at_last_hole, "{report:?}");
+}
+
 /// Damage right where playback starts, behind an intact signon. The signon's
 /// last frames sit next to the hole, and their times spread over the map's
 /// loading (17 to 22.7 s in the fixture): judged as edge frames, three were
@@ -564,6 +603,12 @@ fn a_file_shorter_than_a_demo_header_has_no_hole() {
 /// The fixture with one mid-file network frame's messages overwritten, its
 /// frame header (and so its length) left intact.
 fn message_damaged_fixture() -> Vec<u8> {
+    message_damaged_fixture_at(1, 2)
+}
+
+/// [`message_damaged_fixture`] with the damaged frame `numerator /
+/// denominator` of the way through the network frames.
+fn message_damaged_fixture_at(numerator: usize, denominator: usize) -> Vec<u8> {
     let mut bytes = crate::tests_fixture::fixture();
     let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
     let spans: Vec<_> = demo
@@ -577,7 +622,7 @@ fn message_damaged_fixture() -> Vec<u8> {
         })
         .filter(|span| span.len() > 64)
         .collect();
-    let span = spans[spans.len() / 2].clone();
+    let span = spans[spans.len() * numerator / denominator].clone();
     bytes[span].fill(0xEE);
     bytes
 }
