@@ -79,8 +79,13 @@ pub struct EntityCounts {
 }
 
 impl EntityCounts {
-    /// Studio's own.
+    /// Studio's own; in a build that redirects the analyzer cache
+    /// (`analyzer_cache_root`), a temp folder in their place, so `cargo test`
+    /// never adds a scratch demo's count to the developer's own (#2030).
     pub fn studio() -> Self {
+        if crate::redirects_by_build() {
+            return Self::at(&std::env::temp_dir().join("dod_studio_test_entity_counts"));
+        }
         Self::at(&crate::shared::paths::get_local_appdata_dir().join(COUNTS_DIR))
     }
 
@@ -121,7 +126,8 @@ impl EntityCounts {
         }
     }
 
-    fn file(&self, id: &FileId) -> PathBuf {
+    /// The file `id`'s count is kept in, whether or not there is one.
+    pub fn file(&self, id: &FileId) -> PathBuf {
         self.dir.join(format!("{}.txt", id.0))
     }
 

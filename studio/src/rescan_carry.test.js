@@ -70,10 +70,10 @@ describe('carrying work across a rescan', () => {
     expect(other.notes).toBeUndefined();
     const report = rescanReport([{ previous, result }]);
     expect(report.toast).toEqual({
-      text: expect.stringContaining('kept the work on 0 of 1 highlights'),
+      text: expect.stringContaining('kept the work on 0 of 1 highlight'),
       type: 'warning',
     });
-    expect(report.log[0]).toBe('[rescan] kept the work on 0 of 1 highlight(s) across 1 demo(s)');
+    expect(report.log[0]).toBe('[rescan] kept the work on 0 of 1 highlight across 1 demo');
     expect(report.log[1]).toBe('[rescan] a.dem:');
     expect(report.log[2]).toContain('NOT KEPT');
     expect(report.log[2]).toContain('no highlight in the new scan has the same player and kills');
