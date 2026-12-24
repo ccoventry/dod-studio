@@ -27,8 +27,10 @@ const CEILINGS = {
   'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
   'detail_pane.js': 797, // +3: the Try column's import, heading and cell, Watch in Game and Test Capture (#2113), the cell and its wiring in watch_in_game_cell.js; +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
   // Every frontend call into the backend goes through it, one thin wrapper per
-  // command (#2172: its size, 2313, plus 3%).
-  'ipc_bridge.js': 2382,
+  // command (#2172: its size, 2313, plus 3%). +6: the VEGAS script window's
+  // three wrappers (status, install the ticked, remove an old copy) in place
+  // of the one install wrapper (#2067).
+  'ipc_bridge.js': 2388,
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   'overview_draw.js': 908,
