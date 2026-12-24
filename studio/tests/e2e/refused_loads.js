@@ -7,9 +7,11 @@
 // on the Windows CI runners: in 802 e2e shard logs of 2026-12-10 to 12-24, 20
 // boots stalled, and each time one script out of about 300 had failed with
 // net::ERR_CONNECTION_REFUSED while the same dev server went on answering the
-// rest. Why Windows refuses that one connection is not known. Nothing in the
-// app can cause it, so loading again hides no app bug; any other failure is
-// left for the test to meet.
+// rest. Why Windows refuses that one connection is not known, and nothing in the
+// app causes it. Any other failure is left for the test to meet, and so are the
+// page errors of a load that is repeated. What a repeated load can't undo: with
+// only a stylesheet refused, the app has run once and its localStorage stays.
+// Modules a page asks for later, by `await import()`, are not watched.
 import { trackRequests } from './boot_requests.js';
 
 /** How often a page is loaded in all before a refused script is left to fail the test. */
