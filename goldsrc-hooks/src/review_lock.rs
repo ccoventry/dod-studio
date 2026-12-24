@@ -266,13 +266,14 @@ pub fn refused_label(command: &str) -> String {
 /// they came (#2129). A batch sent to an open game stops the review and then
 /// disconnects in one message (`native::patch::batch_reuse::REUSE_LINES`),
 /// but the stop only goes into the command buffer, so the review still holds
-/// the lock when the next line is read. The lines after Studio's own stop
-/// line (a lone `ds_demo_review stop`) go into the buffer after it and run
-/// once it has ended the review, so they are not refused. Any other
-/// `ds_demo_review` command after it locks them again, from the next command
-/// on, in its own line too: a start may begin a new review, and the rest are
-/// left to the lock. All this only matters when a review was running as the
-/// frame began; a start read while none runs locks nothing this frame.
+/// the lock when the next line is read. The lines after Studio's own stop (a
+/// lone `ds_demo_review stop` command, the last review command of a line that
+/// runs) go into the buffer after it and run once it has ended the review, so
+/// they are not refused. Any other `ds_demo_review` command after it locks
+/// them again, from the next command on, in its own line too: a start may
+/// begin a new review, and the rest are left to the lock. All this only
+/// matters when a review was running as the frame began; a start read while
+/// none runs locks nothing this frame.
 #[derive(Debug, Default)]
 pub struct StudioLines {
     stop_queued: bool,
@@ -280,7 +281,7 @@ pub struct StudioLines {
 
 impl StudioLines {
     /// The locked commands in a line Studio sent over the game's pipe, given
-    /// whether a review runs, unless Studio's stop line came before them in
+    /// whether a review runs, unless Studio's own stop came before them in
     /// this frame. The line is refused whole when there are any: Studio's
     /// lines are one command each, and half a line run is worse than none.
     /// Remembers the last review command of a line that runs; a refused line
@@ -726,6 +727,18 @@ mod tests {
             ["viewdemo"]
         );
         assert!(frame.refused(true, "disconnect").is_empty());
+    }
+
+    #[test]
+    fn a_stop_inside_quotes_is_not_a_stop() {
+        let mut frame = StudioLines::default();
+        assert!(
+            frame
+                .refused(true, "echo \"x;ds_demo_review stop;\"")
+                .is_empty()
+        );
+        assert_eq!(frame.refused(true, "disconnect"), ["disconnect"]);
+        assert_eq!(lockable_in("viewdemo \"a;disconnect\""), ["viewdemo"]);
     }
 
     #[test]
