@@ -242,7 +242,9 @@ Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST. Both were recorded with `ds_
   the end, so for a POV recording the hook's damaged-demo notice says forced
   HLTV doesn't work on it past there, that it isn't damage Repair can fix and
   to try it with `dem_forcehltv 0`, and offers no Repair
-  (`goldsrc-hooks/src/demo_damage.rs`).
+  (`goldsrc-hooks/src/demo_damage.rs`). The hook asks the look-ahead who made
+  the demo on the first frame after a forced load, so an HLTV recording, once
+  read (about a second later), is reported as before.
 
 ## Follow-ups
 

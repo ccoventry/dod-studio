@@ -46,12 +46,15 @@
 //! `docs/goldsrc_demo_salvage.md`) also reaches the parser and stops there,
 //! at `dem_forcehltv 0` too. So a message-parser end while the demo playing
 //! was loaded with `dem_forcehltv 1` (`forcehltv_now::loaded_forced`) and is
-//! a POV recording (`lookahead::recording`, read on the frame after the end;
-//! one not read yet counts too) gets its own line and its own event,
-//! `DEMO_FORCED_HLTV`: forced HLTV doesn't work on it past there, it isn't
-//! damage that Repair can fix, and to try it with `dem_forcehltv 0`. A
-//! spectator's or a proxy's recording plays as HLTV either way, so its
-//! parser end is reported as damage, as before.
+//! a POV recording gets its own line and its own event, `DEMO_FORCED_HLTV`:
+//! forced HLTV doesn't work on it past there, it isn't damage that Repair
+//! can fix, and to try it with `dem_forcehltv 0`. Who made the demo is
+//! `lookahead::recording`, which the first frame after a forced load asks
+//! for, so the look-ahead's read has landed about a second later; the stop
+//! reads it on the frame after the end. A spectator's or a proxy's
+//! recording, once the hook has read it, plays as HLTV either way, so its
+//! parser end is reported as damage, as before. A stop in that first second,
+//! or after a read that failed, counts as a POV recording's.
 //!
 //! ## `viewdemo`
 //!
@@ -293,6 +296,10 @@ static NOTICED: AtomicU32 = AtomicU32::new(0);
 /// Set by [`on_host_end`] when [`PENDING`] holds a notice for [`poll`].
 static WAITING: AtomicBool = AtomicBool::new(false);
 static PENDING: Mutex<Option<Damage>> = Mutex::new(None);
+/// Set by a named `viewdemo` ([`viewdemo_started`]) and taken by the next
+/// [`poll`]: a forced load asks the look-ahead who made the demo then, so
+/// its read has landed (about a second later) before a stop (#2297).
+static ASK_RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// What [`on_host_end`] (or the `viewdemo` catch) saw when a demo stopped on
 /// a damaged frame, at the entity limit or under forced HLTV.
@@ -470,8 +477,9 @@ fn under_forced_hltv(
 /// `lookahead::recording()` says on the frame after the end (not inside
 /// `Host_Error`): a spectator's or a proxy's recording plays as HLTV either
 /// way, so `dem_forcehltv` changed nothing and its parser end is
-/// [`Cause::Damaged`], as before. A POV recording, or one not read yet,
-/// stays [`Cause::ForcedHltv`]; any other cause is kept.
+/// [`Cause::Damaged`], as before. A POV recording, or one not read yet (a
+/// stop in the second after the load, whose read [`poll`] started, or a
+/// read that failed), stays [`Cause::ForcedHltv`]; any other cause is kept.
 fn as_recorded(cause: Cause, recording: Option<Recording>) -> Cause {
     match (cause, recording) {
         (Cause::ForcedHltv, Some(Recording::Spectator)) => Cause::Damaged,
@@ -576,8 +584,14 @@ unsafe extern "C" fn on_host_end(which: u32, fmt: *const c_char, args: *const us
 }
 
 /// Reports a damaged demo's end, once, on the frame after it. Runs every
-/// frame from `commands::poll`; one atomic load when nothing happened.
+/// frame from `commands::poll`; two atomic loads when nothing happened. On
+/// the first frame after a forced `viewdemo` it also starts the look-ahead's
+/// read of who made the demo ([`asks_recording`]), on the frame rather than
+/// in the wrapper so the look-ahead already names this play.
 pub fn poll() {
+    if asks_recording(&ASK_RECORDING, crate::forcehltv_now::loaded_forced()) {
+        let _ = crate::lookahead::recording();
+    }
     if let Some(damage) = viewdemo::poll() {
         report(damage);
     }
@@ -598,6 +612,20 @@ pub fn viewdemo_started(name: &str) {
     }
     let path = std::path::PathBuf::from(demo_file_path(name));
     viewdemo::started(name.to_string(), path);
+    ASK_RECORDING.store(true, Ordering::Release);
+}
+
+/// Whether [`poll`] asks the look-ahead who made the demo now: once after a
+/// `viewdemo` (`asked` is set by [`viewdemo_started`] and taken here,
+/// whatever the answer), and only when that load was forced
+/// (`loaded_forced` is `forcehltv_now::loaded_forced()`). Nothing else may
+/// read the file during play (`ds_spec_match_pov 0`, the default), and a
+/// first ask at the stop would start the read too late for [`as_recorded`].
+/// The cost is the read Match POV already makes, for forced loads only.
+fn asks_recording(asked: &AtomicBool, loaded_forced: Option<bool>) -> bool {
+    asked.load(Ordering::Acquire)
+        && asked.swap(false, Ordering::AcqRel)
+        && loaded_forced == Some(true)
 }
 
 /// Says a demo is damaged (or hit the entity limit, or stopped under forced
@@ -611,7 +639,8 @@ fn report(mut damage: Damage) {
         forced = if damage.cause == Cause::ForcedHltv {
             " under dem_forcehltv 1, not damage Repair can fix (#2297)"
         } else {
-            " under dem_forcehltv 1, but a spectator's recording: damage (#2297)"
+            " under dem_forcehltv 1, but a spectator's recording: reported as damage, \
+             as before (#2297)"
         };
     }
     NOTICED.fetch_add(1, Ordering::Relaxed);
@@ -883,6 +912,23 @@ mod tests {
         for cause in [Cause::Damaged, Cause::DamagedAtLoad, Cause::EntityLimit] {
             assert_eq!(as_recorded(cause, Some(Recording::Spectator)), cause);
         }
+    }
+
+    #[test]
+    fn a_forced_viewdemo_asks_who_made_the_demo_once_and_nothing_else_asks() {
+        // A forced load: asked on the first frame, and not again.
+        let asked = AtomicBool::new(true);
+        assert!(asks_recording(&asked, Some(true)));
+        assert!(!asks_recording(&asked, Some(true)));
+        // A load as recorded, or not known (a playdemo reset it): not asked,
+        // and the ask is spent, so a later forced frame doesn't ask either.
+        for loaded in [Some(false), None] {
+            let asked = AtomicBool::new(true);
+            assert!(!asks_recording(&asked, loaded), "{loaded:?}");
+            assert!(!asks_recording(&asked, Some(true)), "{loaded:?}");
+        }
+        // No viewdemo (a playdemo, or every frame after the first): not asked.
+        assert!(!asks_recording(&AtomicBool::new(false), Some(true)));
     }
 
     #[test]
