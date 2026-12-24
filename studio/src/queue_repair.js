@@ -108,14 +108,14 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     try {
       result = await repairDemo(startedOn);
     } catch (err) {
-      noteRepairFailed(demo.path, err);
+      noteRepairFailed(startedOn, err);
       showToast(R.queueFailed(name, err), 'error', 8000);
       progress.end(job, R.queueFailed(name, err));
       return false;
     } finally {
       unlisten();
     }
-    noteRepairResult(demo.path, result);
+    noteRepairResult(startedOn, result);
     if (result.verdict !== 'repaired') {
       notSaved(name, job, result);
       return false;
