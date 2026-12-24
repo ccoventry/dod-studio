@@ -106,7 +106,7 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     }).catch(() => () => {});
     let result;
     try {
-      result = await repairDemo(demo.path);
+      result = await repairDemo(startedOn);
     } catch (err) {
       showToast(R.queueFailed(name, err), 'error', 8000);
       progress.end(job, R.queueFailed(name, err));
