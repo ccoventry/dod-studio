@@ -985,7 +985,9 @@ fn spawn_scheduler(
             if native::hlcr::renderer::is_exiting() {
                 return;
             }
-            handles.cancel_rows_if_clearing();
+            // Rows Clear Queue cancelled are sent this pass (#2317), not
+            // only once the render it waits on has stopped.
+            let cancelled_now = handles.cancel_rows_if_clearing();
 
             // Read every pass: a capture starting or ending changes it (#861).
             let while_capturing = handles.while_capturing.load(Ordering::SeqCst);
@@ -998,7 +1000,7 @@ fn spawn_scheduler(
                 game_busy.then(|| handles.renders_while_capturing.load(Ordering::SeqCst)),
             );
             let game = Game::recording_if(game_busy);
-            let mut dirty = false;
+            let mut dirty = cancelled_now;
             let mut rendered_now: Vec<String> = Vec::new();
             while let Ok(update) = rx.try_recv() {
                 if let Some(take_folder) = apply_render_update(

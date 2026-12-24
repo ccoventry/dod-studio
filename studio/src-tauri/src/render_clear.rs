@@ -114,20 +114,27 @@ impl RenderManager {
 impl SchedulerHandles {
     /// The scheduler's pass while Clear Queue stops the batch: every
     /// Rendering row's FFmpeg is told to stop and every Queued row becomes
-    /// Cancelled. Does nothing when no Clear Queue is pending.
-    pub(super) fn cancel_rows_if_clearing(&self) {
+    /// Cancelled. Does nothing when no Clear Queue is pending. Returns whether
+    /// a row became Cancelled, so the pass sends the page the list: a render
+    /// slow to stop sends nothing until it has, and the page went on showing
+    /// the cancelled rows as Queued for the whole wait (#2317).
+    #[must_use = "the page is sent the list only when a row changed"]
+    pub(super) fn cancel_rows_if_clearing(&self) -> bool {
         let mut jobs = lock_or_recover(&self.jobs);
         if !self.clearing.load(Ordering::SeqCst) {
-            return;
+            return false;
         }
+        let mut cancelled_any = false;
         for job in jobs.iter_mut() {
             if job.status == "Rendering" || job.status == "Queued" {
                 job.cancel_flag.store(true, Ordering::Relaxed);
                 if job.status == "Queued" {
                     job.status = "Cancelled".to_string();
+                    cancelled_any = true;
                 }
             }
         }
+        cancelled_any
     }
 
     /// Whether the scheduler's pass may start rows: room under the cap
