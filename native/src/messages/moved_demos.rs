@@ -44,6 +44,14 @@ pub fn same_place_line(found: usize, looked_for: usize, ms: u128) -> String {
     )
 }
 
+/// The relocated demos whose analyzer cache entry followed them to their new
+/// path (#1973); the rest are read again when they are next grouped or scanned.
+pub fn cache_followed_line(followed: usize, relocated: usize, ms: u128) -> String {
+    format!(
+        "[project] analyzer cache: {followed} of {relocated} relocated demo(s) keep their entry at the new path ({ms} ms)"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +65,10 @@ mod tests {
         assert_eq!(
             locate_reads_line(3, 1),
             "[project] read the first 64 KB of 3 file(s) to tell them apart; 1 file(s) in the cloud left unread"
+        );
+        assert_eq!(
+            cache_followed_line(1, 2, 5),
+            "[project] analyzer cache: 1 of 2 relocated demo(s) keep their entry at the new path (5 ms)"
         );
         assert_eq!(
             same_place_line(36, 37, 12),

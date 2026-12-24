@@ -170,6 +170,12 @@ class SummaryTests(unittest.TestCase):
         self.assertIsNone(s["last_demo_s"])
         self.assertIsNone(s["end_line"])
 
+    def test_a_run_whose_game_wrote_no_hook_log_is_flagged(self):
+        s = pt.summarize(self.report("", pt.NEXT_DEMO, no_hook_log="the game wrote no hook log at x"))
+        self.assertIn("NO HOOK LOG", pt.table_line({"install": "pre", "demo": "a"}, s))
+        s = pt.summarize(self.report("", pt.NEXT_DEMO))
+        self.assertNotIn("NO HOOK LOG", pt.table_line({"install": "pre", "demo": "a"}, s))
+
     def test_a_backwards_clock_step_counts_as_a_jump(self):
         self.assertEqual(pt.clock_jumps([1956.4, 4.4, 5.0]), [(1956.4, 4.4)])
 

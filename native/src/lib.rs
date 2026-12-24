@@ -217,7 +217,9 @@ fn run_analyzer_cached_in<F>(
 where
     F: FnMut(usize, usize),
 {
-    if let Some((file_info, analysis)) = analysis::cache::load(root, demo_path) {
+    if let Some((file_info, analysis)) = analysis::cache::load(root, demo_path)
+        && !cached_before_cut_off_was_noted(&analysis, demo_path)
+    {
         return Ok((file_info, analysis, true));
     }
     let before_read = patch::entity_counts::FileId::of(demo_path);
@@ -225,6 +227,18 @@ where
     counts.keep_analysed(demo_path, before_read.as_ref(), &analysis.demo_info);
     store_in_analyzer_cache(root, demo_path, &file_info, &analysis);
     Ok((file_info, analysis, false))
+}
+
+/// Whether a cached `analysis` of the demo at `path` has no damage although
+/// the file has lost its directory: a file cut off right on a frame edge
+/// reads to its end, and was cached as whole before #1983 noted it as
+/// damaged. Such an entry is read again, so the queue offers its Repair. Only
+/// the header and the directory are read, a few hundred bytes; no schema bump
+/// is needed, which would parse every cached demo again for about 1 file in
+/// 100. A file that can't be read keeps its entry.
+fn cached_before_cut_off_was_noted(analysis: &Analysis, path: &std::path::Path) -> bool {
+    analysis.demo_info.damage.is_none()
+        && matches!(hl_demo_auditor::repair::lost_directory_in(path), Ok(true))
 }
 
 /// Deletes the `v<N>` folders under the analyzer cache that an older schema
@@ -633,7 +647,7 @@ mod activity_log_tests {
     /// enough others to make the interleaving likely. Any test that reads or
     /// writes through `redirected_log_dir()` must hold this for its full
     /// touch-env-through-assert span, not just the `set_var` call.
-    static ENV_VAR_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) static ENV_VAR_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// The invariant: a test run must not write outside the repo and its
     /// scratch. This is the one that matters — everything else here just
@@ -901,6 +915,33 @@ mod analyzer_cache_tests {
         fs::write(&half_written, bytes).unwrap();
         assert_eq!(analysed_count(&dir, &half_written, || ()), None);
         assert!(!dir.join("counts").exists());
+    }
+
+    /// A file cut off right on a frame edge, cached with no damage as it was
+    /// before #1983: the entry is read again, so the damage (and the queue's
+    /// Repair) comes back.
+    #[test]
+    fn a_cut_off_demo_cached_as_whole_is_analysed_again() {
+        let dir = Scratch::new("analysis_cut_off_cached");
+        let whole = test_support::ci_fixture();
+        let edge = analysis::repair::find_first_hole(&whole[..whole.len() / 2])
+            .unwrap()
+            .byte_offset as usize;
+        let demo = dir.join("cut.dem");
+        fs::write(&demo, &whole[..edge]).unwrap();
+        let root = dir.join("cache");
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let run = || {
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
+                .unwrap()
+        };
+        let (file_info, mut stale, _) = run();
+        assert!(stale.demo_info.damage.is_some());
+        stale.demo_info.damage = None;
+        store_in_analyzer_cache(&root, &demo, &file_info, &stale);
+        let (_, fresh, from_cache) = run();
+        assert!(!from_cache);
+        assert!(fresh.demo_info.damage.is_some_and(|d| d.is_cut_off()));
     }
 
     #[test]
