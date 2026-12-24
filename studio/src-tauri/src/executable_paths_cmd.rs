@@ -31,11 +31,16 @@ pub async fn validate_paths(hlae_path: String, hl_path: String) -> Result<bool, 
 pub async fn check_hlae_ffmpeg(
     hlae_path: String,
     ffmpeg_path: Option<String>,
+    hl_path: Option<String>,
 ) -> Result<native::shared::hlae_ffmpeg_report::HlaeFfmpegReport, String> {
     messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
         native::shared::hlae_ffmpeg_report::report(
             std::path::Path::new(&hlae_path),
             ffmpeg_path.as_deref(),
+            hl_path
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .map(std::path::Path::new),
         )
     }))
     .await

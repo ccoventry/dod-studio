@@ -283,11 +283,11 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 /// [`NAME`] `2`: a log line for every round, not only the first few. For
 /// checking a session against the offline probe.
 static EVERY_ROUND: AtomicBool = AtomicBool::new(false);
-/// [`NAME`]'s cvar, or, when it could not be one, on, as the cvar's
-/// default is.
-pub static SETTING: Setting = Setting::new(NAME, true);
+/// [`NAME`]'s cvar, or, when it could not be one, off, as the cvar's
+/// default is (#1822).
+pub static SETTING: Setting = Setting::new(NAME, false);
 
-/// [`NAME`]'s value: its cvar, or its default (on) without one. `0` off,
+/// [`NAME`]'s value: its cvar, or its default (off) without one. `0` off,
 /// `1` on, `2` on and logging every round.
 pub(crate) fn level() -> f32 {
     SETTING
@@ -648,21 +648,15 @@ pub(crate) fn playing_now() -> Playing {
 }
 
 fn playing(engfuncs: &ClEngineFuncsPartial) -> Playing {
-    let api = engfuncs.p_demo_api;
-    if api.is_null() || unsafe { ((*api).is_playingback)() } == 0 {
+    if !engine::playing_demo() {
         return Playing::Nothing;
     }
     if unsafe { (engfuncs.is_spectate_only)() } != 0 {
         return Playing::Hltv;
     }
-    // Safety: the engine's own accessor; a demo is playing, so a level is
-    // loaded, and the pointer is checked before it is read.
-    let local = unsafe { (engfuncs.get_local_player)() } as usize;
-    if local == 0 || !crate::crash::readable(local, 4) {
+    let Some(recorder) = engine::local_player().map(|e| e.index) else {
         return Playing::Nothing;
-    }
-    // Safety: `cl_entity_t` starts with its index, readable as checked.
-    let recorder = unsafe { *(local as *const i32) };
+    };
     usize::try_from(recorder)
         .ok()
         .filter(|i| (1..SLOTS).contains(i))

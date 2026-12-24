@@ -9,18 +9,22 @@
 // a `.render_autosave.json` crash-recovery lockfile, and a wake lock held
 // for the batch's duration.
 
+use crate::render_custom_args_log::{log_custom_args_once, take_codec};
 use crate::render_export_dirs::LiveExportDirs;
+use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
+use crate::render_log_stats::{self, BatchTotals, RenderStats};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
-use native::hlcr::autosave::{RenderJobStatus as AutosaveJobStatus, RenderSessionData};
+use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
-use native::hlcr::renderer::thread_share::{Game, LiveThreadShare, ShareCount, thread_share};
+use native::hlcr::renderer::segment_runners::SegmentRunners;
+use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
     RenderUpdate, RenderWakeLock, hold_render_wake_lock, job_peak_reservation_estimate,
     job_reservation_estimate, run_render_job,
 };
-use native::hlcr::scanner::{ClipData, clip_is_skip_eligible, scan_folder_background};
+use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::log_markdown;
@@ -36,15 +40,28 @@ use tauri::{AppHandle, Emitter};
 #[path = "render_scan_merge.rs"]
 mod scan_merge;
 pub use scan_merge::ScanMergeSummary;
-use scan_merge::{NewJobSettings, ScannedTake, merge_scan};
+use scan_merge::{NewJobSettings, ScannedTake, read_scanned, take_rate};
 
 #[path = "render_autosave.rs"]
 mod autosave;
+#[path = "render_clear.rs"]
+mod clear;
+#[path = "render_job_codec.rs"]
+mod job_codec;
+#[path = "render_job_view.rs"]
+mod job_view;
+#[path = "render_start.rs"]
+mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_entry, autosave_path, recovered_config, recovered_jobs,
-    recovery_summary, save_autosave, write_autosave,
+    RecoverySettings, autosave_path, mark_finished_in_autosave_to, recovered_config, recovered_jobs,
 };
+use clear::ClearOutcome;
+pub use job_view::RenderJobView;
+
+#[path = "render_slots.rs"]
+mod slots;
+use slots::{RunnerBook, ShareFor, concurrency_cap, share_for, start_order};
 
 /// Codec is a string id ("prores" (HQ) | "prores_422" | "prores_lt" |
 /// "prores_4444" | "dnxhr" | "h264" | "h264_nvenc" | ...) mapped
@@ -60,6 +77,14 @@ pub struct RenderBatchPayload {
     #[serde(default)]
     pub custom_codec_args: String,
     pub fps: u32,
+    /// The rate the batch captured these takes at, from a caller that knows
+    /// it (a render started while the batch still runs, Finish Clips): a take
+    /// whose own `dodstudio_take.json` is not written yet is logged at it
+    /// (#2010).
+    #[serde(default)]
+    pub capture_fps: Option<u32>,
+    /// Only the FFmpeg for a state before Settings load; Settings' own is
+    /// followed from Start on (#1658).
     pub ffmpeg_path: Option<String>,
     /// JIT multi-drive export pool, priority order — `run_render_job` picks
     /// the first entry with 20 GiB+ free.
@@ -69,27 +94,6 @@ pub struct RenderBatchPayload {
     /// file of each of those takes is named after its highlight.
     #[serde(default)]
     pub clip_names: std::collections::HashMap<String, String>,
-}
-
-/// Resolve the FFmpeg binary path using the same fallback chain as the
-/// legacy `settings::resolve_ffmpeg_path()`: override → bundled local →
-/// system PATH.
-pub(crate) fn resolve_ffmpeg(override_path: Option<&String>) -> PathBuf {
-    if let Some(p) = override_path {
-        let pb = PathBuf::from(p);
-        if !p.trim().is_empty() && pb.exists() {
-            return pb;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
-        let local = parent.join("local/tools/ffmpeg.exe");
-        if local.exists() {
-            return local;
-        }
-    }
-    PathBuf::from("ffmpeg")
 }
 
 // ── Per-job runtime state ───────────────────────────────────────────────────
@@ -127,18 +131,27 @@ struct RenderJobRuntime {
     /// — snapshotted alongside `codec` for the same reason: Reset always
     /// re-runs with exactly what the job was queued with.
     custom_codec_args: String,
-    /// Render Settings' Source FPS when queued: used only for a take whose
-    /// `dodstudio_take.json` doesn't record its capture rate (`take_fps`).
+    /// Render Settings' Source FPS when queued: used only for a take with no
+    /// recorded capture rate (`take_fps`).
     fps: u32,
-    /// The rate the take was captured at, from its `dodstudio_take.json`
-    /// (`take_meta::recorded_fps`), read when the row is made. A render reads
-    /// the frames at this rate when there is one (#14).
+    /// The rate the take was captured at: from its `dodstudio_take.json`
+    /// (`take_meta::recorded_fps`), else the batch's capture rate when the
+    /// take is rendered while its batch still runs and has no file yet
+    /// (#2010); read when the row is made. A render reads the frames at this
+    /// rate when there is one (#14).
     take_fps: Option<u32>,
     /// This take's render history (#438), read from its `dodstudio_take.json`
     /// when the job is queued and kept current as attempts start and end.
     history: Vec<HistoryEntry>,
     /// When the attempt in progress started, to find it again when it ends.
     current_attempt: Option<u64>,
+    /// A monotonic clock for the same attempt, so the render time in the log
+    /// ignores the system clock being set mid-render (#1864). `None` for a
+    /// row that has not started here.
+    attempt_clock: Option<std::time::Instant>,
+    /// Whether the render in progress kept segments an earlier one finished
+    /// (#2006), as the renderer reports it; reset as each attempt starts.
+    resumed: bool,
 }
 
 /// One past attempt as the job table shows it: the recorded attempt, and
@@ -221,129 +234,36 @@ fn first_error_line(log: &str) -> Option<String> {
     Some(line.chars().take(200).collect())
 }
 
-#[derive(Clone, Serialize)]
-pub struct RenderJobView {
-    pub id: String,
-    pub name: String,
-    pub stream: String,
-    /// The stream folder inside `take_folder` this job renders from (`all`,
-    /// or `hudColor` for a HUD pair): what the take preview (#1069) shows.
-    pub stream_folder: String,
-    pub frames: usize,
-    pub date: String,
-    pub status: String,
-    pub speed: String,
-    pub progress: u32,
-    pub error_log: Option<String>,
-    /// e.g. "ProRes @ 300fps" — this job's own settings, not the panel's
-    /// current ones. A single summary string rather than separate
-    /// codec/fps columns so a future new setting doesn't need its own
-    /// column too.
-    pub settings_summary: String,
-    /// Encoded output file, once finished. Empty until then.
-    pub output_path: String,
-    /// Real size of the encoded file, once finished. `None` otherwise — the
-    /// frontend shows a dash rather than a per-row estimate for anything not
-    /// yet Finished.
-    pub output_size_bytes: Option<u64>,
-    /// Source take folder (captured BMPs/WAV) — always known, even before
-    /// this job has rendered, so "reveal in Explorer" works pre- and
-    /// post-render.
-    pub take_folder: String,
-    /// The take's key in the project's take index (`session/block`, as
-    /// `render_take_finished` sends it), so the frontend can tell whose
-    /// highlight a clip is (#429's nameplates). Empty for a take outside a
-    /// session folder.
-    pub take_key: String,
-    /// This job's codec as a `RenderCodec::to_str_id()` value — what
-    /// `set_render_job_codec` expects back, and what the frontend checks
-    /// against `"source_copy"` to show the Skip toggle as checked.
-    pub codec_id: String,
-    /// This job's raw custom-codec args, when `codec_id == "custom"` —
-    /// empty otherwise. The frontend carries this forward across a Skip
-    /// toggle the same way it already does `codec_id`, so unchecking Skip
-    /// restores the actual args, not just the fact that the codec was Custom.
-    pub custom_codec_args: String,
-    /// Whether "Skip (keep original)" is an offerable choice for this job —
-    /// only true for an OBS-shaped clip (its own muxed-in audio, not HUD/alpha,
-    /// a captured video). `set_render_job_codec` enforces the same rule; this
-    /// is what lets the frontend decide whether to show the toggle at all.
-    pub skip_available: bool,
-    /// Every recorded render of this job's stream of the take, oldest first
-    /// (#438).
-    pub history: Vec<HistoryEntry>,
-    /// When the attempt rendering now started: the history's `started` entry
-    /// with this time is in progress, any other `started` one was cut off.
-    pub current_attempt: Option<u64>,
-}
-
-impl RenderJobRuntime {
-    fn to_view(&self) -> RenderJobView {
-        let is_source_copy = self.codec == RenderCodec::SourceCopy;
-        // Custom's `label()` is just the fixed word "Custom" -- the actual
-        // args live in `custom_codec_args`, so the summary has to build them
-        // in specially rather than through `label()` alone.
-        let codec_label = if self.codec == RenderCodec::Custom {
-            format!("Custom ({})", self.custom_codec_args)
-        } else {
-            self.codec.label().to_string()
-        };
-        RenderJobView {
-            id: self.id.clone(),
-            name: self
-                .clip
-                .clip_name
-                .clone()
-                .unwrap_or_else(|| self.clip.base_name.clone()),
-            stream: if self.clip.clip_type == "hud_only" {
-                "HUD ONLY".to_string()
-            } else {
-                self.clip.img_folder.clone()
-            },
-            stream_folder: self.clip.img_folder.clone(),
-            frames: self.clip.frame_count,
-            date: self.clip.date.clone(),
-            status: self.status.clone(),
-            speed: self.speed.clone(),
-            progress: self.progress,
-            error_log: self.error_log.clone(),
-            // Skip mode never reads `fps` — showing it would imply a setting
-            // that has no effect on a plain file copy. Nor does a captured
-            // video, which carries its own rate.
-            settings_summary: if is_source_copy || self.clip.video_file.is_some() {
-                codec_label
-            } else {
-                match self.take_fps {
-                    Some(fps) => format!("{} @ {}fps (as captured)", codec_label, fps),
-                    None => format!("{} @ {}fps (Render Settings)", codec_label, self.fps),
-                }
-            },
-            output_path: self.output_path.clone(),
-            output_size_bytes: self.output_size_bytes,
-            take_folder: self.clip.take_folder.clone(),
-            take_key: take_key(std::path::Path::new(&self.clip.take_folder)).unwrap_or_default(),
-            codec_id: self.codec.to_str_id().to_string(),
-            custom_codec_args: self.custom_codec_args.clone(),
-            skip_available: clip_is_skip_eligible(&self.clip),
-            history: {
-                let stream = attempt_stream(&self.clip);
-                self.history
-                    .iter()
-                    .filter(|h| h.attempt.stream == stream)
-                    .cloned()
-                    .collect()
-            },
-            current_attempt: self.current_attempt,
-        }
-    }
-}
-
 // ── Manager state ────────────────────────────────────────────────────────────
 
 pub struct RenderManager {
     jobs: Arc<Mutex<Vec<RenderJobRuntime>>>,
+    /// A Start holds the run, from its claim until the batch's end or that
+    /// Start's refusal. Written only under `jobs`.
     is_rendering: Arc<AtomicBool>,
-    global_cancel: Arc<AtomicBool>,
+    /// The Start holding the run may still be refused (#1881): a hand-off
+    /// waits (`render_start.rs`).
+    starting: AtomicBool,
+    /// Clear Queue (#70) while a batch holds the run: the scheduler cancels
+    /// every row and the list is emptied once the renders have stopped, as a
+    /// Rendering row can't be removed under a live FFmpeg; the recovery file
+    /// goes at once and nothing writes it while set (#1904). Set and cleared
+    /// only under `jobs` (`render_clear.rs`, #1885).
+    clearing: Arc<AtomicBool>,
+    /// Every Clear Queue that emptied the list (at once, at a batch's end, or
+    /// at a Start's commit or refusal), counted under `jobs`, so a hand-off
+    /// that waited says why its row is gone (`render_start.rs`).
+    clears: Arc<AtomicUsize>,
+    /// Every batch that ended (`end_batch_if_idle`), counted under `jobs`, so
+    /// a hand-off that finds nothing queued can tell that a batch which has
+    /// since ended took its clip (#2024).
+    batches_ended: Arc<AtomicUsize>,
+    /// Every cancel request that caught a Queued or Rendering row, and every
+    /// Queued row taken out of the list (Remove, Delete Take, a scan that
+    /// finds its take gone), counted under `jobs`: such a row since a
+    /// hand-off's queue may be its clip's, so a batch that ended since did
+    /// not take that clip (#2024). Clear Queue is counted by `clears`.
+    cancels: AtomicUsize,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     /// Persisted so Start can run the existing job list again (after a
@@ -359,10 +279,6 @@ pub struct RenderManager {
     /// (which several jobs starting in the same scheduler tick would all
     /// see as identical).
     export_reservations: Arc<Mutex<HashMap<PathBuf, u64>>>,
-    /// Clear Queue (#70) while a batch runs: the scheduler empties the list
-    /// once the cancelled renders have stopped, since a Rendering row can't
-    /// be removed under a live FFmpeg.
-    clear_on_finish: Arc<AtomicBool>,
     /// A Scan for Takes is walking the folders (#772): a second one waits.
     scanning: AtomicBool,
     /// The next unused job id: a scan merges into the list (#772), so new
@@ -386,45 +302,7 @@ pub struct RenderManager {
     export_dirs: LiveExportDirs,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
-}
-
-/// What the scheduler may run at once: the batch's own number, or, while a
-/// capture runs, Render While Capturing's "Renders at once" (at least one, at most
-/// the batch's own number). Each of those renders still gets the threads one
-/// of the batch's usual renders would (the scheduler's `thread_share`), so
-/// the setting decides how much of the machine the renders take from the
-/// game: one render at 4 at once measured ~1/3 of a 16-thread CPU busy.
-fn concurrency_cap(configured: usize, while_capturing: Option<usize>) -> usize {
-    let configured = configured.max(1);
-    match while_capturing {
-        Some(renders) => configured.min(renders.max(1)),
-        None => configured,
-    }
-}
-
-/// The order queued jobs start in, given each one's index in the list and
-/// whether its take is on the drive a held capture waits on: those first,
-/// since only they free its room (#1438), then the rest, each in list order.
-fn start_order(queued: impl IntoIterator<Item = (usize, bool)>) -> Vec<usize> {
-    let (first, rest): (Vec<_>, Vec<_>) = queued.into_iter().partition(|&(_, on)| on);
-    first.into_iter().chain(rest).map(|(i, _)| i).collect()
-}
-
-/// The thread share for the jobs as they stand plus `starting` about to
-/// start: the Rendering ones and those, or while a capture records, the
-/// batch's own `batch_renders` (`thread_share`, #1512).
-fn share_for(
-    jobs: &[RenderJobRuntime],
-    starting: usize,
-    batch_renders: usize,
-    game: Game,
-) -> usize {
-    let rendering = jobs.iter().filter(|j| j.status == "Rendering").count();
-    thread_share(ShareCount {
-        running: rendering + starting,
-        batch_renders,
-        game,
-    })
+    ffmpeg: LiveFfmpegPath,
 }
 
 /// One render job of a take, for Render While Capturing's space check (#861).
@@ -438,11 +316,12 @@ pub(crate) struct TakeRender {
 struct SchedulerHandles {
     jobs: Arc<Mutex<Vec<RenderJobRuntime>>>,
     is_rendering: Arc<AtomicBool>,
-    global_cancel: Arc<AtomicBool>,
+    clearing: Arc<AtomicBool>,
+    clears: Arc<AtomicUsize>,
+    batches_ended: Arc<AtomicUsize>,
     wake_lock: Arc<Mutex<Option<RenderWakeLock>>>,
     render_session: Arc<Mutex<Option<RenderSessionData>>>,
     export_reservations: Arc<Mutex<HashMap<PathBuf, u64>>>,
-    clear_on_finish: Arc<AtomicBool>,
     while_capturing: Arc<AtomicBool>,
     renders_while_capturing: Arc<AtomicUsize>,
     capture_held: Arc<AtomicBool>,
@@ -454,18 +333,21 @@ struct SchedulerHandles {
 /// What one job's config takes from the moment it starts rather than from
 /// the batch's: the export folders (#1430) and "Resumable renders" (#1451)
 /// as Settings has them now, its share of the threads (and the live one its
-/// segments recount from, #1512), and its clip tag.
+/// segments recount from, #1512), the runners its segments may use (#1512),
+/// and its clip tag.
 struct PerJob {
     export_directories: Vec<PathBuf>,
     thread_share: usize,
     clip_tag: Option<String>,
     resumable: bool,
     live_thread_share: LiveThreadShare,
+    segment_runners: SegmentRunners,
 }
 
 /// The config `job` renders with: codec and fps from the job itself, not
 /// the batch's shared config (see the comment on `RenderJobRuntime`), and
-/// `per_job`. The rest (FFmpeg path, source folder) is the batch's.
+/// `per_job`. The rest (FFmpeg path, source folder) is the batch's: the
+/// scheduler keeps its FFmpeg current each pass (`FfmpegInUse`).
 fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) -> RenderConfig {
     RenderConfig {
         export_directories: per_job.export_directories,
@@ -476,6 +358,7 @@ fn job_config(config: &RenderConfig, job: &RenderJobRuntime, per_job: PerJob) ->
         clip_tag: per_job.clip_tag,
         resumable_renders: per_job.resumable,
         live_thread_share: per_job.live_thread_share,
+        segment_runners: per_job.segment_runners,
         ..config.clone()
     }
 }
@@ -496,13 +379,16 @@ impl RenderManager {
         Self {
             jobs: Arc::new(Mutex::new(Vec::new())),
             is_rendering: Arc::new(AtomicBool::new(false)),
-            global_cancel: Arc::new(AtomicBool::new(false)),
+            starting: AtomicBool::new(false),
+            clearing: Arc::new(AtomicBool::new(false)),
+            clears: Arc::new(AtomicUsize::new(0)),
+            batches_ended: Arc::new(AtomicUsize::new(0)),
+            cancels: AtomicUsize::new(0),
             wake_lock: Arc::new(Mutex::new(None)),
             render_session: Arc::new(Mutex::new(None)),
             last_config: Arc::new(Mutex::new(None)),
             recovery_gap: Arc::new(Mutex::new(None)),
             export_reservations: Arc::new(Mutex::new(HashMap::new())),
-            clear_on_finish: Arc::new(AtomicBool::new(false)),
             scanning: AtomicBool::new(false),
             next_job_id: AtomicUsize::new(0),
             while_capturing: Arc::new(AtomicBool::new(false)),
@@ -511,7 +397,19 @@ impl RenderManager {
             room_volume: Arc::new(RwLock::new(None)),
             export_dirs: LiveExportDirs::default(),
             resumable: LiveResumable::default(),
+            ffmpeg: LiveFfmpegPath::default(),
         }
+    }
+
+    /// What the exports running now have claimed on `volume`
+    /// (`export_reservations`): room a capture clip sent to that drive
+    /// would compete for (#1489).
+    pub(crate) fn exports_reserved_on(&self, volume: &str) -> u64 {
+        lock_or_recover(&self.export_reservations)
+            .iter()
+            .filter(|(path, _)| native::hlcr::take_cleanup::volume_of(path) == volume)
+            .map(|(_, &bytes)| bytes)
+            .sum()
     }
 
     /// Render While Capturing (#861): a capture batch with it on started
@@ -539,6 +437,11 @@ impl RenderManager {
     /// and `save_settings` update: each render reads it as it starts.
     pub(crate) fn resumable(&self) -> LiveResumable {
         self.resumable.clone()
+    }
+
+    /// FFmpeg as Settings has it (#1658), read again by Start and each render.
+    pub(crate) fn ffmpeg(&self) -> LiveFfmpegPath {
+        self.ffmpeg.clone()
     }
 
     /// The volume (`volume_of`) a capture holds for room on, whose takes'
@@ -604,7 +507,7 @@ impl RenderManager {
             }
             jobs.retain(|j| j.clip.take_folder != take_folder);
         }
-        clear_batch_state_if_empty(self);
+        settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
         Ok(())
     }
@@ -629,13 +532,13 @@ impl RenderManager {
             .map(|j| j.clip.take_folder.clone())
     }
 
-    /// The queued jobs' takes and settings, for [`first_wave_pieces`]: copied
-    /// out so the estimates, which read take headers, run without the lock.
-    pub(crate) fn queued_takes(&self) -> Vec<QueuedTake> {
+    /// The takes and settings of the jobs in `statuses`, copied out so the
+    /// estimates, which read take files and headers, run without the lock.
+    pub(crate) fn takes_in(&self, statuses: &[&str]) -> Vec<JobTake> {
         lock_or_recover(&self.jobs)
             .iter()
-            .filter(|j| j.status == "Queued")
-            .map(|j| QueuedTake {
+            .filter(|j| statuses.contains(&j.status.as_str()))
+            .map(|j| JobTake {
                 clip: j.clip.clone(),
                 codec: j.codec,
                 custom_args: j.custom_codec_args.clone(),
@@ -667,9 +570,9 @@ impl RenderManager {
                     return Err(refusal);
                 }
             }
-            jobs.retain(|j| !take_folders.contains(&j.clip.take_folder));
+            self.remove_rows(&mut jobs, |j| take_folders.contains(&j.clip.take_folder));
         }
-        clear_batch_state_if_empty(self);
+        settle_batch_state(self);
         emit_jobs_snapshot(app, &self.jobs);
         Ok(())
     }
@@ -689,15 +592,14 @@ impl RenderManager {
 
     /// What Start runs with, and how many rows it starts. A recovered batch
     /// that couldn't rebuild its config says what a scan has to fill in.
-    fn start_config(&self) -> Result<(RenderConfig, usize), String> {
-        let starting = lock_or_recover(&self.jobs)
-            .iter()
-            .filter(|j| j.status == "Queued")
-            .count();
+    /// `jobs` is the list, which the caller holds locked.
+    fn start_config(&self, jobs: &[RenderJobRuntime]) -> Result<(RenderConfig, usize), String> {
+        let starting = jobs.iter().filter(|j| j.status == "Queued").count();
         if starting == 0 {
             return Err(crate::messages::NOTHING_QUEUED_TO_RENDER.to_string());
         }
-        match lock_or_recover(&self.last_config).clone() {
+        let queued = lock_or_recover(&self.last_config).clone();
+        match queued {
             Some(mut config) => {
                 // The folders Settings has now, not the ones the last scan
                 // brought (#1430).
@@ -741,11 +643,12 @@ impl RenderManager {
         SchedulerHandles {
             jobs: self.jobs.clone(),
             is_rendering: self.is_rendering.clone(),
-            global_cancel: self.global_cancel.clone(),
+            clearing: self.clearing.clone(),
+            clears: self.clears.clone(),
+            batches_ended: self.batches_ended.clone(),
             wake_lock: self.wake_lock.clone(),
             render_session: self.render_session.clone(),
             export_reservations: self.export_reservations.clone(),
-            clear_on_finish: self.clear_on_finish.clone(),
             while_capturing: self.while_capturing.clone(),
             renders_while_capturing: self.renders_while_capturing.clone(),
             capture_held: self.capture_held.clone(),
@@ -764,12 +667,69 @@ fn emit_jobs_snapshot(app: &AppHandle, jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>)
     let _ = app.emit("render_jobs_snapshot", views);
 }
 
+/// What the log says about a render that just ended (#1864). `took_ms` is
+/// measured by the caller. Footage is the take's frames over the rate it was
+/// captured at: a video take carries its own rate and ignores Render
+/// Settings' Source FPS, so without a recorded rate its footage is left out.
+/// It is left out too when this render resumed an earlier one: a resumed
+/// render reuses the segments that attempt finished and times only the rest,
+/// so time against the whole take would flatter the ratio. The renderer says
+/// so itself (`RenderUpdate::Resumed`, #2006), as it alone knows whether it
+/// kept segments: a guess from the history missed a resume at another
+/// rate and claimed one when the segments were thrown away. The file's size
+/// is only for a render that finished.
+fn ended_render_stats(job: &RenderJobRuntime, success: bool, took_ms: Option<u64>) -> RenderStats {
+    let rate = if job.clip.video_file.is_some() {
+        job.take_fps
+    } else {
+        Some(job.take_fps.unwrap_or(job.fps))
+    };
+    RenderStats {
+        took_ms,
+        size_bytes: if success { job.output_size_bytes } else { None },
+        footage_ms: if job.resumed {
+            None
+        } else {
+            rate.and_then(|fps| render_log_stats::footage_ms(job.clip.frame_count, fps))
+        },
+    }
+}
+
+/// Notes whether row `id`'s render in progress kept segments an earlier one
+/// finished, as the renderer reports it (#2006).
+fn note_resumed(jobs: &Mutex<Vec<RenderJobRuntime>>, id: &str, kept: bool) {
+    if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id) {
+        job.resumed = kept;
+    }
+}
+
+impl RenderJobRuntime {
+    /// Records that an attempt started at `started` (Unix ms): what the next
+    /// update finds it by, its monotonic clock, and no kept segments yet, so
+    /// a retry that renders in one piece never inherits the last attempt's
+    /// resume (#2006).
+    fn begin_attempt(&mut self, started: u64) {
+        self.current_attempt = Some(started);
+        self.attempt_clock = Some(std::time::Instant::now());
+        self.resumed = false;
+    }
+}
+
+/// Milliseconds since the Unix epoch, 0 when the clock reads before it.
+fn unix_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Applies one update from a running job. Returns the take folder of a job
 /// that just finished successfully, for the automatic take cleanup (#644).
 fn apply_render_update(
     app: &AppHandle,
     jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    totals: &mut BatchTotals,
     update: RenderUpdate,
 ) -> Option<String> {
     match update {
@@ -783,6 +743,10 @@ fn apply_render_update(
             if let Some(job) = lock_or_recover(jobs).iter_mut().find(|j| j.id == id) {
                 job.speed = speed;
             }
+            None
+        }
+        RenderUpdate::Resumed(id, kept) => {
+            note_resumed(jobs, &id, kept);
             None
         }
         RenderUpdate::Status(id, status) => {
@@ -825,13 +789,23 @@ fn apply_render_update(
             // with `render_take_finished` so the project records the video
             // (#1264).
             let mut finished_attempt: Option<RenderAttempt> = None;
-            let mut finished_clip: Option<ClipData> = None;
+            // How long it took, how big the file is and how long the footage
+            // plays, for the log lines and the batch's totals (#1864).
+            let mut stats = RenderStats::default();
+            let mut outcome_seen: Option<RenderOutcome> = None;
+            let (mut codec_label, mut custom_args) = (String::new(), None::<String>);
             {
                 let mut guard = lock_or_recover(jobs);
                 if let Some(job) = guard.iter_mut().find(|j| j.id == id) {
                     // #438: how this attempt ended, for the take's history.
                     // Status updates have already run, so "Cancelled" is
                     // already set for a cancelled job.
+                    let took_ms = job
+                        .attempt_clock
+                        .take()
+                        .map(|clock| clock.elapsed().as_millis() as u64);
+                    stats = ended_render_stats(job, success, took_ms);
+                    (codec_label, custom_args) = take_codec(&job.codec, &job.custom_codec_args);
                     if let Some(started) = job.current_attempt.take() {
                         let outcome = if success {
                             RenderOutcome::Finished
@@ -840,6 +814,7 @@ fn apply_render_update(
                         } else {
                             RenderOutcome::Failed
                         };
+                        outcome_seen = Some(outcome);
                         let error = (outcome == RenderOutcome::Failed)
                             .then(|| err_log.as_deref().and_then(first_error_line))
                             .flatten();
@@ -885,11 +860,10 @@ fn apply_render_update(
                         }
                     }
                     if success {
-                        finished_clip = Some(job.clip.clone());
                         just_finished = Some((
                             job.clip.take_folder.clone(),
                             job.clip.base_name.clone(),
-                            job.clip.clip_type.clone(),
+                            job.clip.clip_type,
                             job.output_path.clone(),
                         ));
                     } else {
@@ -897,6 +871,9 @@ fn apply_render_update(
                     }
                     job.error_log = err_log;
                 }
+            }
+            if let Some(outcome) = outcome_seen {
+                totals.add(outcome, &stats);
             }
             if let Some((take_folder, started, stream, outcome, path, size, error)) = attempt_ended
                 && let Err(e) = native::hlcr::take_meta::record_render_end(
@@ -914,6 +891,7 @@ fn apply_render_update(
                     &e,
                 ));
             }
+            log_custom_args_once(custom_args.as_deref());
             if let Some((take_folder, base_name, clip_type, _)) = &just_finished {
                 let key = take_key(std::path::Path::new(take_folder));
                 let content_hash = finished_attempt
@@ -926,6 +904,8 @@ fn apply_render_update(
                     take_folder,
                     base_name,
                     clip_type,
+                    &codec_label,
+                    &stats,
                 ));
                 let _ = app.emit(
                     "render_take_finished",
@@ -945,21 +925,14 @@ fn apply_render_update(
                     &id,
                     base_name,
                     err_log.as_deref().unwrap_or("(no error log)"),
+                    &codec_label,
+                    &stats,
                 ));
             }
-            // Autosave only tracks success — matches dev's ui.rs exactly.
-            if success && let Some(session) = lock_or_recover(render_session).as_mut() {
-                if let Some(clip) = &finished_clip
-                    && let Some(rj) = autosave_entry(session, clip)
-                {
-                    rj.status = AutosaveJobStatus::Completed;
-                    if let Some((_, _, _, output_path)) = &just_finished {
-                        rj.output_path = output_path.clone();
-                    }
-                }
-                if let Ok(json) = serde_json::to_string_pretty(session) {
-                    let _ = std::fs::write(autosave_path(), json);
-                }
+            // Autosave only tracks success; the row is checked under the jobs
+            // lock, so a Retry that just put it back is not marked done.
+            if success {
+                mark_finished_in_autosave_to(&autosave_path(), jobs, render_session, &id);
             }
             just_finished.map(|(take_folder, _, _, _)| take_folder)
         }
@@ -968,20 +941,32 @@ fn apply_render_update(
 
 /// Concurrent job scheduler — ports dev's `HlcrState::update_channels`
 /// per-frame scheduling loop (`hlcr/ui.rs`, deleted at HEAD) to a periodic
-/// async poll: starts queued jobs up to `max_concurrent_renders`, sharing
-/// the CPU threads between the renders running (`share_for`, so a lone job
-/// gets them all) and keeping that share current for running segmented
-/// renders (#1512), and tears down (wake lock, autosave lockfile) once
-/// nothing is Rendering or Queued.
-fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConfig) {
+/// async poll: starts queued jobs up to `max_concurrent_renders` FFmpegs,
+/// gives the runners no queued job needs to running segmented renders'
+/// segments (`RunnerBook`, #1512), sharing the CPU threads between the
+/// FFmpegs running (`share_for`, so a lone one gets them all) and keeping
+/// that share current for the segments (#1512), and tears down (wake lock,
+/// autosave lockfile) once nothing is Rendering or Queued. Only a committed
+/// Start runs one (`_committed`).
+fn spawn_scheduler(
+    app: AppHandle,
+    handles: SchedulerHandles,
+    mut config: RenderConfig,
+    mut ffmpeg: FfmpegInUse,
+    _committed: start::Committed,
+) {
     tokio::spawn(async move {
         let (tx, rx) = std::sync::mpsc::channel::<RenderUpdate>();
         // Takes with a job that finished in this run, for the automatic take
         // cleanup (#644) once the run ends.
         let mut finished_takes: Vec<String> = Vec::new();
+        // What this run's renders add up to, for its end line (#1864).
+        let mut totals = BatchTotals::default();
+        let batch_started = std::time::Instant::now();
         // The export pool follows Settings while the batch runs (#1430):
         // Render While Capturing keeps one batch going for days.
         let mut export_dirs = handles.export_dirs.follow(&config.export_directories);
+        // So does the FFmpeg (#1658): a Retry after fixing the setting runs it.
         // Each take folder's volume, looked up once (it asks Windows): the
         // start order reads it under the jobs lock every pass while a capture
         // holds (#1438).
@@ -989,6 +974,8 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
         // The thread share every job of this run follows (#1512), set at the
         // end of each pass.
         let live_thread_share = LiveThreadShare::new(config.max_concurrent_renders.max(1));
+        // Each running job's runners (#1512), regranted at the end of each pass.
+        let mut runner_book = RunnerBook::default();
 
         loop {
             // Studio is closing (#1439): its way out has stopped the renders
@@ -998,17 +985,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
             if native::hlcr::renderer::is_exiting() {
                 return;
             }
-            if handles.global_cancel.load(Ordering::SeqCst) {
-                let mut guard = lock_or_recover(&handles.jobs);
-                for job in guard.iter_mut() {
-                    if job.status == "Rendering" || job.status == "Queued" {
-                        job.cancel_flag.store(true, Ordering::Relaxed);
-                        if job.status == "Queued" {
-                            job.status = "Cancelled".to_string();
-                        }
-                    }
-                }
-            }
+            handles.cancel_rows_if_clearing();
 
             // Read every pass: a capture starting or ending changes it (#861).
             let while_capturing = handles.while_capturing.load(Ordering::SeqCst);
@@ -1024,9 +1001,13 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
             let mut dirty = false;
             let mut rendered_now: Vec<String> = Vec::new();
             while let Ok(update) = rx.try_recv() {
-                if let Some(take_folder) =
-                    apply_render_update(&app, &handles.jobs, &handles.render_session, update)
-                {
+                if let Some(take_folder) = apply_render_update(
+                    &app,
+                    &handles.jobs,
+                    &handles.render_session,
+                    &mut totals,
+                    update,
+                ) {
                     // A HUD pair's two jobs can finish in one pass: the take
                     // is looked at once.
                     if while_capturing && !rendered_now.contains(&take_folder) {
@@ -1055,21 +1036,33 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
             if exports_changed {
                 log_markdown(&crate::messages::render::export_dirs_changed(&exports_now));
             }
+            // Once a pass, before the jobs lock: every job of it runs the same.
+            ffmpeg.apply_for(&app, &mut config, handles.resumable.is_on());
             let started_any = {
                 let mut guard = lock_or_recover(&handles.jobs);
-                let active_count = guard.iter().filter(|j| j.status == "Rendering").count();
+                // FFmpegs, not rows: a segmented render may run several (#1512).
+                runner_book.forget_ended(&guard);
+                let active_count = runner_book.occupied(&guard);
                 let mut started = 0usize;
-                // Checked again under the lock: the way out may have begun
-                // since the top of this pass.
-                if active_count < max_concurrent && !native::hlcr::renderer::is_exiting() {
+                // Checked again under the lock: the way out or a Clear Queue
+                // may have begun since the top of this pass.
+                if handles.may_start_rows(
+                    active_count,
+                    max_concurrent,
+                    native::hlcr::renderer::is_exiting(),
+                ) {
                     let limit = max_concurrent - active_count;
                     let queued_count = guard.iter().filter(|j| j.status == "Queued").count();
                     let jobs_starting = queued_count.min(limit);
                     // The renders running once these start, so a lone job
                     // gets every thread instead of only 1/max of them; while
                     // a capture runs (#861), one usual render's share.
-                    let starting_share =
-                        share_for(&guard, jobs_starting, config.max_concurrent_renders, game);
+                    let rendering = guard.iter().filter(|j| j.status == "Rendering").count();
+                    let starting_share = share_for(
+                        rendering + jobs_starting,
+                        config.max_concurrent_renders,
+                        game,
+                    );
                     // Before any job starts: one spawned in this pass must
                     // not read the share of the pass before (#1512).
                     live_thread_share.set(starting_share);
@@ -1104,10 +1097,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
                             // #438: recorded as Started before
                             // FFmpeg runs, written once the lock is released.
                             let attempt = RenderAttempt {
-                                started_unix_ms: std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_millis() as u64)
-                                    .unwrap_or(0),
+                                started_unix_ms: unix_now_ms(),
                                 stream: attempt_stream(&job.clip),
                                 codec: job.codec.to_str_id().to_string(),
                                 custom_codec_args: if job.codec == RenderCodec::Custom {
@@ -1121,7 +1111,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
                                 output_size_bytes: None,
                                 error: None,
                             };
-                            job.current_attempt = Some(attempt.started_unix_ms);
+                            job.begin_attempt(attempt.started_unix_ms);
                             // #1442: the tag the project finds this video by.
                             let clip_tag = take_key(std::path::Path::new(&job.clip.take_folder))
                                 .map(|key| {
@@ -1145,6 +1135,7 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
                                     clip_tag,
                                     resumable: handles.resumable.is_on(),
                                     live_thread_share: live_thread_share.clone(),
+                                    segment_runners: runner_book.link(&job_id),
                                 },
                             );
                             let tx2 = tx.clone();
@@ -1164,11 +1155,19 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
                         }
                     }
                 }
-                // Every pass, not only when a job starts: a segmented
-                // render's next segment takes the threads the renders that
-                // finished left (#1512), or keeps the batch's share while a
-                // capture runs.
-                live_thread_share.set(share_for(&guard, 0, config.max_concurrent_renders, game));
+                // Every pass, not only when a job starts: with nothing
+                // queued, free runners go to running segmented renders, and
+                // a segment's threads follow the FFmpegs running (#1512), or
+                // keep the batch's share while a capture runs.
+                runner_book.regrant(
+                    &guard,
+                    max_concurrent,
+                    ShareFor {
+                        live: &live_thread_share,
+                        batch_renders: config.max_concurrent_renders,
+                        game,
+                    },
+                );
                 started > 0
             };
             for (take_folder, attempt) in attempts_started {
@@ -1194,41 +1193,54 @@ fn spawn_scheduler(app: AppHandle, handles: SchedulerHandles, config: RenderConf
             if native::hlcr::renderer::is_exiting() {
                 return;
             }
-            let finished = {
-                let mut guard = lock_or_recover(&handles.jobs);
-                let has_active_or_queued = guard
-                    .iter()
-                    .any(|j| j.status == "Rendering" || j.status == "Queued");
-                if !has_active_or_queued {
-                    *lock_or_recover(&handles.wake_lock) = None; // Drop releases the wake lock.
-                    let _ = std::fs::remove_file(autosave_path());
-                    *lock_or_recover(&handles.render_session) = None;
-                    // Clear Queue (#70) asked while this batch ran: every
-                    // render has stopped by now, so the whole list can go.
-                    if handles.clear_on_finish.swap(false, Ordering::SeqCst) {
-                        guard.clear();
-                        log_markdown(crate::messages::render::CLEAR_QUEUE_EMPTIED);
-                    }
-                    handles.global_cancel.store(false, Ordering::SeqCst);
-                    handles.is_rendering.store(false, Ordering::SeqCst);
-                    lock_or_recover(&STREAM_TAG_FAILURES).clear();
-                }
-                !has_active_or_queued
-            };
-            if finished {
+            if handles.end_batch_if_idle(&autosave_path()) {
                 break;
             }
 
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
 
-        log_markdown(crate::messages::render::SCHEDULER_EXITING);
+        log_markdown(&crate::messages::render::scheduler_exiting(
+            &totals,
+            batch_started.elapsed().as_millis() as u64,
+        ));
         emit_jobs_snapshot(&app, &handles.jobs);
         let _ = app.emit("render_batch_finished", serde_json::json!({}));
         // After the batch's own end, so its summary and the finish step
         // (#440) count these rows before they leave the list.
         crate::take_cleanup_manager::after_render_batch(&app, finished_takes);
     });
+}
+
+impl SchedulerHandles {
+    /// Ends the batch when no row is Rendering or Queued: the wake lock, the
+    /// recovery file and its session, `is_rendering` and the rest go in the
+    /// same jobs lock as the check. A scan, a Retry or a Reset (which write the
+    /// file under that lock) either land before it, and the loop keeps going
+    /// for their rows, or after it, and find no batch running.
+    fn end_batch_if_idle(&self, autosave: &Path) -> bool {
+        let mut guard = lock_or_recover(&self.jobs);
+        if guard
+            .iter()
+            .any(|j| j.status == "Rendering" || j.status == "Queued")
+        {
+            return false;
+        }
+        *lock_or_recover(&self.wake_lock) = None; // Drop releases the wake lock.
+        let _ = std::fs::remove_file(autosave);
+        *lock_or_recover(&self.render_session) = None;
+        // Clear Queue (#70) asked while this batch ran: every render has
+        // stopped by now, so the whole list can go.
+        if self.clearing.swap(false, Ordering::SeqCst) {
+            guard.clear();
+            self.clears.fetch_add(1, Ordering::SeqCst);
+            log_markdown(crate::messages::render::CLEAR_QUEUE_EMPTIED);
+        }
+        self.is_rendering.store(false, Ordering::SeqCst);
+        self.batches_ended.fetch_add(1, Ordering::SeqCst);
+        lock_or_recover(&STREAM_TAG_FAILURES).clear();
+        true
+    }
 }
 
 /// Scans and stages a batch as `Queued` jobs — real rows in the job table,
@@ -1301,6 +1313,9 @@ async fn scan_and_merge(
         payload.max_concurrent_renders,
     ));
 
+    // Open before the walk: a take whose delete ends from here on is left out
+    // of this scan's merge, whatever its folder holds then (#2022).
+    let scan = crate::take_leaving::scan_window();
     // The folders of the rows already listed, to tell a take that is gone
     // from one this scan just didn't reach. Checked with the walk below, off
     // the jobs lock.
@@ -1313,6 +1328,7 @@ async fn scan_and_merge(
 
     let scan_app = app.clone();
     let clip_names = payload.clip_names.clone();
+    let batch_capture_fps = payload.capture_fps;
     let (scanned, gone_folders): (Vec<ScannedTake>, HashSet<String>) =
         crate::messages::spawn_blocking_result(tokio::task::spawn_blocking({
             let dirs = payload.render_directories.clone();
@@ -1351,42 +1367,12 @@ async fn scan_and_merge(
                 while let Ok(clip) = clip_rx.try_recv() {
                     clips.push(clip);
                 }
-                // Each take's history and surviving output are read here too,
-                // so the merge below only moves rows around under the lock.
-                let scanned: Vec<ScannedTake> = clips
-                    .into_iter()
-                    .map(|mut clip| {
-                        clip.clip_name = take_key(std::path::Path::new(&clip.take_folder))
-                            .and_then(|key| clip_names.get(&key).cloned());
-                        let history = history_for(&clip.take_folder);
-                        // A stream rendered before, with the file still
-                        // there, comes in as Finished (#70): Start renders
-                        // what has no render yet, and Retry queues it again.
-                        let finished_output =
-                            last_finished_output(&history, &attempt_stream(&clip));
-                        let take_fps = native::hlcr::take_meta::recorded_fps(std::path::Path::new(
-                            &clip.take_folder,
-                        ));
-                        ScannedTake {
-                            clip,
-                            history,
-                            finished_output,
-                            take_fps,
-                        }
-                    })
-                    .collect();
-                let gone: HashSet<String> = known_folders
-                    .into_iter()
-                    .filter(|f| !std::path::Path::new(f).is_dir())
-                    .collect();
-                (scanned, gone)
+                read_scanned(clips, known_folders, &clip_names, batch_capture_fps)
             }
         }))
         .await?;
 
-    let ffmpeg_path = resolve_ffmpeg(payload.ffmpeg_path.as_ref())
-        .to_string_lossy()
-        .into_owned();
+    let ffmpeg_path = path_for_setting(&payload.ffmpeg_path);
     let export_directories: Vec<PathBuf> = payload
         .export_directories
         .iter()
@@ -1407,6 +1393,7 @@ async fn scan_and_merge(
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     };
     let new_job_settings = NewJobSettings {
         codec: config.target_codec,
@@ -1414,32 +1401,14 @@ async fn scan_and_merge(
         fps: config.fps,
     };
 
-    // The merge and the autosave rewrite share one jobs lock, so the
-    // scheduler can neither start a row mid-merge nor tear the autosave down
-    // between the two (see its exit check). Nothing here touches the disk
-    // but the autosave write itself. The merge works on a copy and the list
-    // is swapped only once it returns: taking the list out instead would
-    // leave it empty under a poisoned lock if the merge panicked, and the
-    // next lock_or_recover would read "nothing queued" while a render still
-    // runs (the scheduler's exit check would then drop the autosave and the
-    // session). A copy of a few hundred rows per scan is cheap.
-    let (summary, empty) = {
-        let mut guard = lock_or_recover(&state.jobs);
-        let mut next_id = state.next_job_id.load(Ordering::SeqCst);
-        let (merged, summary) = merge_scan(
-            guard.clone(),
-            scanned,
-            &gone_folders,
-            &new_job_settings,
-            &mut next_id,
-        );
-        state.next_job_id.store(next_id, Ordering::SeqCst);
-        *guard = merged;
-        if !guard.is_empty() {
-            write_autosave(&state.render_session, &guard, &config);
-        }
-        (summary, guard.is_empty())
-    };
+    let (summary, empty) = state.merge_into_list(
+        &autosave_path(),
+        scanned,
+        &gone_folders,
+        &scan,
+        &new_job_settings,
+        &config,
+    )?;
     log_markdown(&crate::messages::render::queue_batch_found(
         summary.total,
         summary.added,
@@ -1450,7 +1419,7 @@ async fn scan_and_merge(
     ));
 
     if empty {
-        clear_batch_state_if_empty(state);
+        settle_batch_state(state);
     } else {
         // What the next Start runs with; a batch already rendering keeps the
         // config it started with.
@@ -1463,8 +1432,8 @@ async fn scan_and_merge(
     Ok(summary)
 }
 
-/// One queued job's take and settings, as [`first_wave_pieces`] reads them.
-pub(crate) struct QueuedTake {
+/// One job's take and settings, as [`first_wave_pieces`] and the footer read them.
+pub(crate) struct JobTake {
     clip: ClipData,
     codec: RenderCodec,
     custom_args: String,
@@ -1500,13 +1469,13 @@ impl PieceRoom {
 
 /// What the first jobs to start need on the export drives, one figure per
 /// job, since each job writes to one drive: the largest `max_concurrent`
-/// estimates among the `queued` takes ([`RenderManager::queued_takes`]),
+/// estimates among the `queued` takes ([`RenderManager::takes_in`]),
 /// which is what `run_render_job`'s drive routing checks as they start
 /// together, with room as `room` says. Later jobs reserve from what
 /// finished renders actually wrote (#120). Reads take headers: run it off
 /// the async worker.
 fn first_wave_pieces(
-    queued: &[QueuedTake],
+    queued: &[JobTake],
     max_concurrent: usize,
     room: PieceRoom,
 ) -> (Vec<u64>, Option<Vec<u64>>) {
@@ -1518,7 +1487,7 @@ fn first_wave_pieces(
     let one_piece = largest(
         queued
             .iter()
-            .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args))
+            .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args, t.fps))
             .collect(),
     );
     if room == PieceRoom::ClipAlone {
@@ -1534,27 +1503,47 @@ fn first_wave_pieces(
 /// Starts the scheduler on whatever `queue_render_batch` already staged.
 /// Takes no settings of its own — a queued job carries its own
 /// codec/fps snapshot (including any Skip toggle applied while it sat
-/// Queued), and batch-wide infrastructure (ffmpeg path, export pool,
-/// concurrency) came from `queue_render_batch`'s payload via `last_config`.
+/// Queued); concurrency and the source folder come from the queue payload
+/// via `last_config`, while the FFmpeg and the export folders are Settings' as
+/// they are at Start (#1658, #1430) and are followed while the batch runs.
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.
+///
+/// `handoff` is Render While Capturing's: it queues each clip and calls this,
+/// and a batch that already runs takes the clip, so that is a success
+/// (#1868); it waits out another Start's FFmpeg check, and is refused while
+/// Clear Queue stops the batch (#1881, `claim_start`). Any other Start while
+/// a batch runs is refused. `clears_seen` is the `clears` of the queue's
+/// summary, so a Clear Queue that took the clip just before this Start is
+/// refused in its own words too (#2011, `cleared_since_queue`); "Finish clips
+/// automatically" sends it too, with `handoff` off (#2023). A hand-off's
+/// `ends_seen` and `cancels_seen` are the summary's `batches_ended` and
+/// `cancels`, so a batch that took the clip and ended before this Start is
+/// no failure (#2024, `taken_by_ended_batch`).
 #[tauri::command]
 pub async fn start_queued_render(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
+    handoff: Option<bool>,
+    clears_seen: Option<usize>,
+    ends_seen: Option<usize>,
+    cancels_seen: Option<usize>,
 ) -> Result<(), String> {
-    if state.is_rendering.swap(true, Ordering::SeqCst) {
-        log_markdown(crate::messages::render::START_REJECTED);
-        return Err(crate::messages::RENDER_BATCH_ALREADY_IN_PROGRESS.to_string());
-    }
-    let (config, starting) = match state.start_config() {
-        Ok(found) => found,
-        Err(e) => {
-            state.is_rendering.store(false, Ordering::SeqCst);
-            return Err(e);
-        }
+    let autosave = autosave_path();
+    let send_list = || emit_jobs_snapshot(&app, &state.jobs);
+    let by = start::StartBy::from_command(handoff, clears_seen, ends_seen, cancels_seen);
+    let Some((claim, config, starting)) =
+        state.claim_start_settled(by, &autosave, &send_list).await?
+    else {
+        return Ok(());
     };
+    // The FFmpeg Settings has now (#1658). A missing pick is never refused
+    // here: it falls back or is announced, and a render with none fails on
+    // its own. This fails only when its blocking task panicked or was
+    // cancelled (a JoinError); `claim` then gives the run back as it drops.
+    let (config, ffmpeg) = state.ffmpeg().start_for(&app, config).await?;
+    let committed = claim.commit()?;
     // "Resumable renders" (#1451) as Settings has it now. Each render reads
     // it again as it starts (`job_config`), so a change reaches a running
     // batch's next renders; this is the value for the room made up front and
@@ -1562,9 +1551,12 @@ pub async fn start_queued_render(
     let resumable = state.resumable().is_on();
 
     // #644: with "Only when space is needed", finished takes make room on the
-    // export drives before the first jobs reserve theirs there.
-    if crate::take_cleanup_manager::makes_room(&app) && !config.export_directories.is_empty() {
-        let queued = state.queued_takes();
+    // export drives before the first jobs reserve theirs there; not for a
+    // batch Clear Queue stops, which also stops a cleanup already running.
+    let makes_room = crate::take_cleanup_manager::makes_room(&app);
+    if state.makes_room_for_start(makes_room, &config.export_directories) {
+        let stop = state.make_room_stop();
+        let queued = state.takes_in(&["Queued"]);
         let targets = config.export_directories.clone();
         let max_concurrent = config.max_concurrent_renders;
         let room = PieceRoom::for_batch(resumable, &config.export_directories);
@@ -1581,9 +1573,10 @@ pub async fn start_queued_render(
                 &cleanup_app,
                 crate::take_cleanup_manager::RoomFor::Finish,
                 need,
-                None,
+                Some(&stop),
+                crate::take_cleanup_manager::ShortReport::Report,
                 |_, _, _| {},
-            )
+            );
         }))
         .await;
     }
@@ -1598,40 +1591,12 @@ pub async fn start_queued_render(
             resumable,
         ));
     });
-    state.global_cancel.store(false, Ordering::SeqCst);
+    // The last step that can still be refused is behind us: the recovery file
+    // is written only for a batch that really starts (#1690).
+    state.write_start_autosave(&config);
     *lock_or_recover(&state.wake_lock) = hold_render_wake_lock();
-    spawn_scheduler(app, state.handles(), config);
+    spawn_scheduler(app, state.handles(), config, ffmpeg, committed);
 
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn cancel_render_batch(
-    app: AppHandle,
-    state: tauri::State<'_, RenderManager>,
-) -> Result<(), String> {
-    log_markdown(crate::messages::render::CANCEL_BATCH_REQUESTED);
-    if state.is_rendering.load(Ordering::SeqCst) {
-        state.global_cancel.store(true, Ordering::SeqCst);
-    } else {
-        // Nothing is actively rendering, so this is a staged batch (queued
-        // via queue_render_batch, Start not yet clicked) — no scheduler loop
-        // is running to ever observe global_cancel in that state. Mark every
-        // Queued job Cancelled directly instead — mirrors exactly what the
-        // scheduler loop above does when global_cancel fires mid-render, so
-        // Cancel All behaves the same regardless of whether Start was ever
-        // clicked. Rows stay in the list (Reset can still revive one, Remove
-        // All clears them) rather than being wiped outright.
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut() {
-            if job.status == "Queued" {
-                job.cancel_flag.store(true, Ordering::Relaxed);
-                job.status = "Cancelled".to_string();
-            }
-        }
-        drop(jobs);
-        emit_jobs_snapshot(&app, &state.jobs);
-    }
     Ok(())
 }
 
@@ -1649,38 +1614,51 @@ pub async fn set_render_job_codec(
     codec: String,
     custom_codec_args: Option<String>,
 ) -> Result<(), String> {
-    let requested = RenderCodec::from_str_id(&codec);
-    let mut jobs = lock_or_recover(&state.jobs);
-    let Some(job) = jobs.iter_mut().find(|j| j.id == job_id) else {
-        return Err(crate::messages::no_such_job(&job_id));
-    };
-    if job.status != "Queued" {
-        return Err(crate::messages::job_not_queued(&job_id, &job.status));
-    }
-    if requested == RenderCodec::SourceCopy && !clip_is_skip_eligible(&job.clip) {
-        return Err(crate::messages::SKIP_ONLY_FOR_OBS_TAKE.to_string());
-    }
-    job.codec = requested;
-    // Only meaningful when `requested == Custom`, but set unconditionally --
-    // the frontend always sends the value that belongs with `codec` (empty
-    // for every built-in codec), so there is nothing to special-case here.
-    job.custom_codec_args = custom_codec_args.unwrap_or_default();
-    log_markdown(&crate::messages::render::job_codec_set(
+    state.set_job_codec(
+        &autosave_path(),
         &job_id,
-        requested.to_str_id(),
-    ));
-    // Into the autosave too, so a crash before this job renders recovers it
-    // with the codec it was given, not the batch's (#85).
-    if let Some(session) = lock_or_recover(&state.render_session).as_mut()
-        && let Some(rj) = autosave_entry(session, &job.clip)
-    {
-        rj.codec = Some(job.codec.to_str_id().to_string());
-        rj.custom_codec_args = Some(job.custom_codec_args.clone());
-        save_autosave(session);
-    }
-    drop(jobs);
+        RenderCodec::from_str_id(&codec),
+        custom_codec_args.unwrap_or_default(),
+    )?;
     emit_jobs_snapshot(&app, &state.jobs);
     Ok(())
+}
+
+impl RenderManager {
+    /// Cancels one row, under the jobs lock its caller holds: a Rendering
+    /// row is told to stop and a Queued one becomes Cancelled, and either is
+    /// counted in `cancels` for the hand-off's check (#2024). `None` for a
+    /// row that is neither, left alone; else whether its status changed.
+    fn cancel_row(&self, job: &mut RenderJobRuntime) -> Option<bool> {
+        if job.status != "Queued" && job.status != "Rendering" {
+            return None;
+        }
+        job.cancel_flag.store(true, Ordering::Relaxed);
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+        let queued = job.status == "Queued";
+        if queued {
+            job.status = "Cancelled".to_string();
+        }
+        Some(queued)
+    }
+
+    /// Takes the rows `remove` picks out of the list, under the jobs lock
+    /// its caller holds, counting each Queued one in `cancels` as a cancel
+    /// is counted (#2024). Returns how many went.
+    fn remove_rows(
+        &self,
+        jobs: &mut Vec<RenderJobRuntime>,
+        remove: impl Fn(&RenderJobRuntime) -> bool,
+    ) -> usize {
+        let before = jobs.len();
+        let queued = jobs
+            .iter()
+            .filter(|j| j.status == "Queued" && remove(j))
+            .count();
+        self.cancels.fetch_add(queued, Ordering::SeqCst);
+        jobs.retain(|j| !remove(j));
+        before - jobs.len()
+    }
 }
 
 #[tauri::command]
@@ -1690,41 +1668,42 @@ pub async fn cancel_render_job(
     job_id: String,
 ) -> Result<(), String> {
     log_markdown(&crate::messages::render::cancel_job_requested(&job_id));
-    let mut jobs = lock_or_recover(&state.jobs);
-    let mutated = if let Some(job) = jobs.iter_mut().find(|j| j.id == job_id) {
-        job.cancel_flag.store(true, Ordering::Relaxed);
-        if job.status == "Queued" {
-            job.status = "Cancelled".to_string();
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    drop(jobs);
+    // A Rendering row being stopped leaves the recovery file too (#1916).
+    let (_, queued) = state.cancel_rows_to(&autosave_path(), |j| j.id == job_id);
     // A Queued job's status just changed here, directly — not from inside
     // the scheduler loop, which is what every other snapshot emission relies
     // on and isn't running at all if Start Render Batch hasn't been clicked
     // yet. Without this, the row silently stays "Queued" in the UI until
     // something unrelated happens to trigger the next snapshot. See #121.
-    if mutated {
+    if queued > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(())
 }
 
 /// Once a removal empties the job list entirely, there's nothing left to
-/// Reset against — clear the same batch-scoped state `cancel_render_batch`
-/// used to wipe unconditionally, so a stale `last_config`/autosave file
+/// Reset against — clear the batch-scoped state
+/// (the old whole-batch cancel wiped it unconditionally), so a stale `last_config`/autosave file
 /// doesn't linger describing a batch that no longer has any rows.
-fn clear_batch_state_if_empty(state: &RenderManager) {
-    if lock_or_recover(&state.jobs).is_empty() {
-        *lock_or_recover(&state.last_config) = None;
-        *lock_or_recover(&state.recovery_gap) = None;
-        let _ = std::fs::remove_file(autosave_path());
-        *lock_or_recover(&state.render_session) = None;
+fn settle_batch_state(state: &RenderManager) {
+    settle_batch_state_to(state, &autosave_path());
+}
+
+/// [`settle_batch_state`] with the recovery file at `autosave`. The empty
+/// check and the resets share one jobs lock, so a scan merging rows in can't
+/// land between them and lose its config and file (#1905 review).
+fn settle_batch_state_to(state: &RenderManager, autosave: &Path) {
+    let jobs = lock_or_recover(&state.jobs);
+    if !jobs.is_empty() {
+        drop(jobs);
+        // Rows left: the recovery file offers only the ones still to render.
+        state.sync_idle_autosave_to(autosave);
+        return;
     }
+    *lock_or_recover(&state.last_config) = None;
+    *lock_or_recover(&state.recovery_gap) = None;
+    let _ = std::fs::remove_file(autosave);
+    *lock_or_recover(&state.render_session) = None;
 }
 
 /// Deletes one row outright — unlike Cancel, there's no Reset back from this.
@@ -1745,33 +1724,10 @@ pub async fn remove_render_job(
     if jobs[idx].status == "Rendering" {
         return Err(crate::messages::job_still_rendering(&job_id));
     }
-    jobs.remove(idx);
+    state.remove_rows(&mut jobs, |j| j.id == job_id);
     drop(jobs);
     log_markdown(&crate::messages::render::job_removed(&job_id));
-    clear_batch_state_if_empty(&state);
-    emit_jobs_snapshot(&app, &state.jobs);
-    Ok(())
-}
-
-/// Bulk form of `remove_render_job` — clears every row except whatever is
-/// actively Rendering (Queued, Cancelled, Finished and Error all qualify).
-#[tauri::command]
-pub async fn remove_non_rendering_render_jobs(
-    app: AppHandle,
-    state: tauri::State<'_, RenderManager>,
-) -> Result<(), String> {
-    let mut jobs = lock_or_recover(&state.jobs);
-    let before = jobs.len();
-    jobs.retain(|j| j.status == "Rendering");
-    let removed_count = before - jobs.len();
-    drop(jobs);
-    if removed_count == 0 {
-        return Ok(());
-    }
-    log_markdown(&crate::messages::render::non_rendering_removed(
-        removed_count,
-    ));
-    clear_batch_state_if_empty(&state);
+    settle_batch_state(&state);
     emit_jobs_snapshot(&app, &state.jobs);
     Ok(())
 }
@@ -1801,48 +1757,16 @@ pub async fn reset_render_job(
     state: tauri::State<'_, RenderManager>,
     job_id: String,
 ) -> Result<(), String> {
-    let mut previous_status = None;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        if let Some(job) = jobs.iter_mut().find(|j| j.id == job_id) {
-            previous_status = Some(job.status.clone());
-            requeue(job);
-        }
-    }
+    let previous_status = state
+        .requeue_rows(&autosave_path(), |j| j.id == job_id)?
+        .into_iter()
+        .next();
     log_markdown(&crate::messages::render::job_reset(
         &job_id,
         &previous_status,
     ));
     emit_jobs_snapshot(&app, &state.jobs);
     log_requeued(&state, &format!("reset_render_job {}", job_id));
-    Ok(())
-}
-
-/// Bulk form of `reset_render_job` — every Cancelled/Finished/Error row goes
-/// back to Queued in one shot, e.g. after fixing whatever caused a batch of
-/// failures and wanting to retry all of them without clicking Reset one row
-/// at a time.
-#[tauri::command]
-pub async fn reset_all_render_jobs(
-    app: AppHandle,
-    state: tauri::State<'_, RenderManager>,
-) -> Result<(), String> {
-    let mut reset_count = 0usize;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut() {
-            if is_terminal(job) {
-                requeue(job);
-                reset_count += 1;
-            }
-        }
-    }
-    if reset_count == 0 {
-        return Ok(());
-    }
-    log_markdown(&crate::messages::render::all_jobs_reset(reset_count));
-    emit_jobs_snapshot(&app, &state.jobs);
-    log_requeued(&state, "reset_all_render_jobs");
     Ok(())
 }
 
@@ -1862,28 +1786,15 @@ pub async fn cancel_render_jobs(
     state: tauri::State<'_, RenderManager>,
     job_ids: Vec<String>,
 ) -> Result<(), String> {
-    let mut cancelled = 0usize;
-    let mut mutated = false;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut().filter(|j| job_ids.contains(&j.id)) {
-            if job.status == "Rendering" || job.status == "Queued" {
-                job.cancel_flag.store(true, Ordering::Relaxed);
-                cancelled += 1;
-            }
-            if job.status == "Queued" {
-                job.status = "Cancelled".to_string();
-                mutated = true;
-            }
-        }
-    }
+    let (cancelled, _) = state.cancel_rows_to(&autosave_path(), |j| job_ids.contains(&j.id));
     log_markdown(&crate::messages::render::ticked_jobs_cancelled(
         cancelled,
         job_ids.len(),
     ));
     // A Queued job changed status outside the scheduler loop, which may not
-    // be running at all; the loop handles a Rendering one's own update.
-    if mutated {
+    // be running at all; the loop handles a Rendering one's own update. A
+    // Rendering row being stopped left the recovery file above (#1916).
+    if cancelled > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
     }
     Ok(())
@@ -1897,15 +1808,7 @@ pub async fn cancel_queued_render_jobs(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
 ) -> Result<usize, String> {
-    let mut cancelled = 0usize;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut().filter(|j| j.status == "Queued") {
-            job.cancel_flag.store(true, Ordering::Relaxed);
-            job.status = "Cancelled".to_string();
-            cancelled += 1;
-        }
-    }
+    let (cancelled, _) = state.cancel_rows_to(&autosave_path(), |j| j.status == "Queued");
     log_markdown(&crate::messages::render::queued_jobs_cancelled(cancelled));
     if cancelled > 0 {
         emit_jobs_snapshot(&app, &state.jobs);
@@ -1921,16 +1824,11 @@ pub async fn reset_render_jobs(
     state: tauri::State<'_, RenderManager>,
     job_ids: Vec<String>,
 ) -> Result<(), String> {
-    let mut reset_count = 0usize;
-    {
-        let mut jobs = lock_or_recover(&state.jobs);
-        for job in jobs.iter_mut().filter(|j| job_ids.contains(&j.id)) {
-            if is_terminal(job) {
-                requeue(job);
-                reset_count += 1;
-            }
-        }
-    }
+    let reset_count = state
+        .requeue_rows(&autosave_path(), |j| {
+            job_ids.contains(&j.id) && is_terminal(j)
+        })?
+        .len();
     if reset_count == 0 {
         return Ok(());
     }
@@ -1953,9 +1851,9 @@ pub async fn remove_render_jobs(
 ) -> Result<usize, String> {
     let removed_count = {
         let mut jobs = lock_or_recover(&state.jobs);
-        let before = jobs.len();
-        jobs.retain(|j| j.status == "Rendering" || !job_ids.contains(&j.id));
-        before - jobs.len()
+        state.remove_rows(&mut jobs, |j| {
+            j.status != "Rendering" && job_ids.contains(&j.id)
+        })
     };
     if removed_count == 0 {
         return Ok(0);
@@ -1964,33 +1862,25 @@ pub async fn remove_render_jobs(
         removed_count,
         job_ids.len(),
     ));
-    clear_batch_state_if_empty(&state);
+    settle_batch_state(&state);
     emit_jobs_snapshot(&app, &state.jobs);
     Ok(removed_count)
 }
 
 /// Clear Queue (#70): every row goes. With a batch running, the renders are
-/// cancelled first and the scheduler empties the list once they have
-/// stopped (`clear_on_finish`); the frontend confirms before asking for that.
+/// cancelled first and the list is emptied once they have stopped
+/// (`render_clear.rs`); the frontend confirms before asking for that.
 #[tauri::command]
 pub async fn clear_render_queue(
     app: AppHandle,
     state: tauri::State<'_, RenderManager>,
 ) -> Result<(), String> {
-    if state.is_rendering.load(Ordering::SeqCst) {
+    let ClearOutcome::Cleared(count) = state.clear_or_defer(&autosave_path()) else {
         log_markdown(crate::messages::render::CLEAR_QUEUE_CANCELLING);
-        state.clear_on_finish.store(true, Ordering::SeqCst);
-        state.global_cancel.store(true, Ordering::SeqCst);
         return Ok(());
-    }
-    let count = {
-        let mut jobs = lock_or_recover(&state.jobs);
-        let count = jobs.len();
-        jobs.clear();
-        count
     };
     log_markdown(&crate::messages::render::queue_cleared(count));
-    clear_batch_state_if_empty(&state);
+    settle_batch_state(&state);
     emit_jobs_snapshot(&app, &state.jobs);
     Ok(())
 }
@@ -2010,12 +1900,14 @@ pub async fn clear_render_queue(
 /// for real-vs-estimated size ratios observed live (~70-160x for
 /// h264_nvenc). The frontend's label says so explicitly rather than implying
 /// a number this loose is a real prediction.
-#[tauri::command]
+/// Async so the main thread never waits on the jobs lock, which a scan's merge
+/// holds (#2022). Take files are read off that lock (#1918).
+#[tauri::command(async)]
 pub fn get_render_required_estimate_gb(state: tauri::State<'_, RenderManager>) -> f64 {
-    let total: u64 = lock_or_recover(&state.jobs)
+    let total: u64 = state
+        .takes_in(&["Queued", "Rendering"])
         .iter()
-        .filter(|j| j.status == "Queued" || j.status == "Rendering")
-        .map(|j| job_reservation_estimate(&j.clip, j.codec, &j.custom_codec_args))
+        .map(|t| job_reservation_estimate(&t.clip, t.codec, &t.custom_args, t.fps))
         .sum();
     total as f64 / 1_073_741_824.0
 }
@@ -2047,12 +1939,7 @@ pub fn check_render_autosave(
     // Only treat it as a real interruption when nothing is actively running,
     // and nothing is queued either (#771): a reload over a staged batch
     // leaves the file there too, and Recover would replace the live queue.
-    if state.holds_batch() {
-        return None;
-    }
-    let json = std::fs::read_to_string(autosave_path()).ok()?;
-    let session: RenderSessionData = serde_json::from_str(&json).ok()?;
-    recovery_summary(session)
+    state.recovery_offer_in(&autosave_path())
 }
 
 #[tauri::command(async)]
@@ -2077,15 +1964,8 @@ pub fn recover_render_batch(
     state: tauri::State<'_, RenderManager>,
     settings: tauri::State<'_, crate::settings_manager::SettingsManager>,
 ) -> Result<Vec<RenderJobView>, String> {
-    let path = autosave_path();
-    let json = std::fs::read_to_string(&path)
-        .map_err(|e| format!("Couldn't read {}: {}", path.display(), e))?;
-    let session: RenderSessionData = serde_json::from_str(&json)
-        .map_err(|e| format!("Couldn't parse {}: {}", path.display(), e))?;
     let recovery_settings = RecoverySettings::from(&*lock_or_recover(&settings.inner));
-    let views = state.install_recovered(session, &recovery_settings);
-    let _ = std::fs::remove_file(&path);
-    Ok(views)
+    state.recover_from(&autosave_path(), &recovery_settings)
 }
 
 /// The job list as this process holds it (#771). The page asks for it on

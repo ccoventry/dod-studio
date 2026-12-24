@@ -16,8 +16,10 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 /// A stand-in FFmpeg: writes "half" to its last argument (the output, as
-/// FFmpeg's) and then waits, like a combine still running. A batch file, so
-/// no FFmpeg is needed for CI.
+/// FFmpeg's) and then waits ~30 s, like a combine still running. A batch
+/// file, so no FFmpeg is needed for CI. The wait is `ping`: `waitfor` refuses
+/// a signal name with an underscore and so ended at once, and the combine
+/// then removed the unfinished file before the test saw it (flaky, #1524).
 const FAKE_FFMPEG: &str = "@echo off\r
 :next\r
 if \"%~2\"==\"\" goto write\r
@@ -25,7 +27,7 @@ shift\r
 goto next\r
 :write\r
 echo half> \"%~1\"\r
-waitfor /t 30 dodstudio_fake_ffmpeg_%RANDOM% >nul 2>&1\r
+ping -n 31 127.0.0.1 >nul\r
 ";
 
 fn scratch() -> PathBuf {

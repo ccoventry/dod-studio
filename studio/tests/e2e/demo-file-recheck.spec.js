@@ -65,6 +65,7 @@ test.describe('a demo file that changes while Studio is open', () => {
     await comeBack(page);
     await expect(row(page, 'harrington.dem').locator('.locate-demo-btn')).toHaveCount(0);
     await expect(row(page, 'harrington.dem').locator('.use-found-copy-btn')).toHaveCount(0);
+    await expect(toast(page).filter({ hasText: '1 demo is back.' })).toBeVisible();
   });
 
   test('Use found copy points the row at the renamed file', async ({ page }) => {

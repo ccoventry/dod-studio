@@ -1,0 +1,529 @@
+//! What the recorded view does on a stair step or a duck tap, and whether
+//! one falls inside a grenade's screen shake (#1745).
+//!
+//! `ds_view_hide_screen_shake` rebuilds the recorded eye while a shake runs
+//! (`goldsrc-hooks/src/screen_effects.rs`), with the recorder's stair
+//! smoothing worked out again on the recorded body
+//! (`goldsrc-hooks/src/stair_smoothing.rs`, built into this probe as it is,
+//! so the probe checks the hook's own code). This prints, per frame, the
+//! numbers that rebuild reads from the recorded `ref_params_s`: the server
+//! clock (`svc_time`, the viewdemo bar), the frame's own time, the client
+//! time, `simorg` z, `viewheight` z, `vieworg` z, the eye offset `vieworg -
+//! simorg - viewheight - 1/32` (horizontal size and up), `onground`, the
+//! duck key and whether a `ScreenShake` (1 s) is running.
+//!
+//!     cargo run --release -p analysis --example shake_step_probe -- <demo> <from s> <to s>
+//!
+//! `from` and `to` are on the viewdemo bar's clock, in seconds.
+//!
+//! With `--survey` instead of the times it counts, for the whole demo, the
+//! frames inside a shake where the recorder stepped (`simorg` z moved 4-20
+//! units on the ground in one frame) or changed duck height (`viewheight` z
+//! moved), the largest per-frame jump of `viewheight` z, and the frames with
+//! the engine's view smoothing flag on.
+//!
+//! With `--model` it runs the client's stair smoothing on every recorded
+//! frame and prints how far it lands from the recorded eye outside shakes,
+//! and how many frames `RecordedFrames::at` (the hook's lookup) can't find.
+//! `SHOW=1` also prints each frame it misses by more than a unit.
+//!
+//! With `--hook` it plays the demo as the hook sees it: rendered frames at
+//! `--fps 30,60,120,300` (the default), each handed the later recorded
+//! frame's time and `onground` with the body and eye blended between the two
+//! recorded frames, inside each shake window (the shake's own length and the
+//! 0.1 s tail). On those frames it compares three ways of getting the
+//! recorder's stair smoothing against the client's own on the recorded
+//! frames, blended the same way: `old`, the rendered frames alone with the
+//! state read outside shakes and run on through deaths (the hook before
+//! #1745's review); `rendered`, `stair_smoothing::carry` (the hook's fallback
+//! until the demo is read); and `recorded`, `RecordedFrames::at` with that
+//! fallback (what the hook draws). It counts the misses of more than 4 units
+//! (a run of rendered frames counts once) and the respawns inside a window
+//! each one misses.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "dev-only probe run by hand: a panic on bad input is its error report (#1179)"
+)]
+use dem::open_demo_from_bytes;
+use dem::types::{EngineMessage, FrameData, MessageData, NetMessage};
+
+#[path = "../../goldsrc-hooks/src/stair_smoothing.rs"]
+#[allow(
+    dead_code,
+    reason = "the hook's own file: the probe calls only what it compares"
+)]
+mod stair_smoothing;
+
+use stair_smoothing::{RecordedFrames, Sample, Stair, carry, read, step};
+
+const NUDGE: f32 = 1.0 / 32.0;
+/// How long past a shake's own end the hook keeps correcting the view
+/// (`screen_effects::MARGIN`).
+const MARGIN: f32 = 0.1;
+/// A miss bigger than this, in units, is counted.
+const MISS: f32 = 4.0;
+/// How long after a respawn a miss counts as the respawn's, in seconds.
+const RESPAWN_SPAN: f32 = 0.15;
+
+struct Row {
+    svc: f32,
+    /// The frame's own time: the clock the demo player plays the file on.
+    time: f32,
+    sim: [f32; 3],
+    vh_z: f32,
+    org_z: f32,
+    eye_h: f32,
+    eye_up: f32,
+    onground: i32,
+    duck: bool,
+    health: i32,
+    spectator: i32,
+    shake: bool,
+    /// The client time (`ref_params_s.time`).
+    rtime: f32,
+    smoothing: i32,
+    intermission: i32,
+    /// The first network frame of a directory entry.
+    entry_start: bool,
+}
+
+impl Row {
+    fn sample(&self) -> Sample {
+        Sample {
+            time: self.rtime,
+            body: self.sim,
+            eye_below: self.eye_up,
+            onground: self.onground != 0,
+            own_eye: self.health > 0 && self.spectator == 0 && self.intermission == 0,
+            smoothing: self.smoothing != 0,
+        }
+    }
+}
+
+/// The frames, and each `ScreenShake`'s window on the client clock.
+fn rows(path: &str) -> (Vec<Row>, Vec<(f32, f32)>) {
+    let bytes = std::fs::read(path).expect("read demo");
+    let demo = open_demo_from_bytes(&bytes).expect("parse demo");
+    let mut out = Vec::new();
+    let mut windows: Vec<(f32, f32)> = Vec::new();
+    let mut svc = 0.0f32;
+    let mut shake_until = f32::MIN;
+    for entry in &demo.directory.entries {
+        let mut entry_start = true;
+        for frame in &entry.frames {
+            let FrameData::NetworkMessage(bt) = &frame.frame_data else {
+                continue;
+            };
+            let p = &bt.1.info.refparams;
+            if let MessageData::Parsed(msgs) = &bt.1.messages {
+                for m in msgs {
+                    match m {
+                        NetMessage::EngineMessage(em) => {
+                            if let EngineMessage::SvcTime(st) = &**em {
+                                svc = st.time;
+                            }
+                        }
+                        NetMessage::UserMessage(um) => {
+                            let name = String::from_utf8_lossy(&um.name);
+                            if name.trim_end_matches('\0').ends_with("ScreenShake")
+                                && um.data.len() >= 4
+                            {
+                                let d =
+                                    u16::from_le_bytes([um.data[2], um.data[3]]) as f32 / 4096.0;
+                                shake_until = shake_until.max(frame.time + d);
+                                // As `screen_effects::advance`: a shake during
+                                // another stretches it.
+                                match windows.last_mut() {
+                                    Some(w) if p.time >= w.0 && p.time <= w.1 => {
+                                        w.1 = w.1.max(p.time + d);
+                                    }
+                                    _ => windows.push((p.time, p.time + d)),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let info = &bt.1.info;
+            let eye: Vec<f32> = (0..3)
+                .map(|i| p.view_origin[i] - p.sim_org[i] - p.view_height[i] - NUDGE)
+                .collect();
+            out.push(Row {
+                svc,
+                time: frame.time,
+                sim: [p.sim_org[0], p.sim_org[1], p.sim_org[2]],
+                vh_z: p.view_height[2],
+                org_z: p.view_origin[2],
+                eye_h: eye[0].hypot(eye[1]),
+                eye_up: eye[2],
+                onground: p.on_ground,
+                duck: info.usercmd.buttons & 4 != 0,
+                health: p.health,
+                spectator: p.spectator,
+                shake: frame.time <= shake_until,
+                rtime: p.time,
+                smoothing: p.smoothing,
+                intermission: p.intermission,
+                entry_start,
+            });
+            entry_start = false;
+        }
+    }
+    (out, windows)
+}
+
+fn survey(path: &str, rows: &[Row]) {
+    let mut steps = (0, 0);
+    let mut ducks = (0, 0);
+    let mut max_vh_jump = 0.0f32;
+    for w in rows.windows(2) {
+        let [a, b] = w else { continue };
+        if b.health <= 0 || b.spectator != 0 || a.health <= 0 {
+            continue;
+        }
+        let dz = (b.sim[2] - a.sim[2]).abs();
+        let step = b.onground != 0 && a.onground != 0 && (4.0..=20.0).contains(&dz);
+        let duck = (b.vh_z - a.vh_z).abs() > 1e-3;
+        max_vh_jump = max_vh_jump.max((b.vh_z - a.vh_z).abs());
+        if step {
+            steps.0 += 1;
+            steps.1 += usize::from(b.shake);
+        }
+        if duck {
+            ducks.0 += 1;
+            ducks.1 += usize::from(b.shake);
+        }
+    }
+    let smoothed = rows.iter().filter(|r| r.smoothing != 0).count();
+    println!(
+        "{path}: steps {} ({} in a shake), viewheight changes {} ({} in a shake), biggest viewheight jump {:.2}, \
+         frames with the engine's view smoothing on {smoothed}",
+        steps.0, steps.1, ducks.0, ducks.1, max_vh_jump
+    );
+}
+
+/// The client's own smoothing on every recorded frame: the reference the
+/// hook's ways are measured against. Its state stands still on a frame that
+/// is not the recorder's own living eye, as the client's does.
+fn client_offsets(rows: &[Row]) -> Vec<f32> {
+    let mut state: Option<Stair> = None;
+    rows.iter()
+        .map(|r| {
+            if r.entry_start {
+                state = None;
+            }
+            let sample = r.sample();
+            if !sample.own_eye {
+                return 0.0;
+            }
+            let (next, below) = match state {
+                None => {
+                    let s = read(&sample);
+                    (s, s.oldz - sample.body[2])
+                }
+                Some(s) => step(s, &sample),
+            };
+            state = Some(next);
+            below
+        })
+        .collect()
+}
+
+/// The hook's table of the recorded frames.
+fn recorded_frames(rows: &[Row]) -> RecordedFrames {
+    let mut frames = RecordedFrames::default();
+    for r in rows {
+        if r.entry_start {
+            frames.new_segment();
+        }
+        frames.push(&r.sample());
+    }
+    frames.finish();
+    frames
+}
+
+/// How well the smoothing worked out on every recorded frame matches the
+/// recorded eye height outside shakes, on the recorder's own living eye.
+fn model(path: &str, rows: &[Row]) {
+    let each = client_offsets(rows);
+    let frames = recorded_frames(rows);
+    let mut errors = Vec::new();
+    let mut unmatched = 0;
+    let mut moving = 0;
+    for (r, up) in rows.iter().zip(&each) {
+        // Not a death or spectator camera, which sit far off the body with
+        // `health` still above 0.
+        if !r.sample().own_eye || r.eye_h > 8.0 || r.shake {
+            continue;
+        }
+        if frames.at(r.rtime, r.sim).is_none_or(|got| got != *up) {
+            unmatched += 1;
+        }
+        if r.eye_up.abs() > 0.01 || up.abs() > 0.01 {
+            moving += 1;
+            errors.push((up - r.eye_up).abs());
+            if (up - r.eye_up).abs() > 1.0 && std::env::var_os("SHOW").is_some() {
+                println!(
+                    "  {:.3} sim {:.2} vh {:.2} eye_up {:+.2} model {:+.2} ground {} smooth {} eye_h {:.2}",
+                    r.svc, r.sim[2], r.vh_z, r.eye_up, up, r.onground, r.smoothing, r.eye_h
+                );
+            }
+        }
+    }
+    errors.sort_by(f32::total_cmp);
+    let at = |q: usize| {
+        errors
+            .get(errors.len().saturating_sub(1) * q / 100)
+            .copied()
+            .unwrap_or(0.0)
+    };
+    println!(
+        "{path}: {moving} frames with a stair offset; model error median {:.3} p95 {:.3} p99 {:.3} max {:.3}, \
+         over 1 unit {}, over {MISS} units {}; frames the lookup gave another answer or none {unmatched}",
+        at(50),
+        at(95),
+        at(99),
+        at(100),
+        errors.iter().filter(|e| **e > 1.0).count(),
+        errors.iter().filter(|e| **e > MISS).count(),
+    );
+}
+
+/// The misses of one way of getting the smoothing: runs of rendered frames
+/// off by more than [`MISS`], frames off, respawns missed.
+#[derive(Default, Clone, Copy)]
+struct Misses {
+    events: usize,
+    frames: usize,
+    respawns: usize,
+    in_run: bool,
+    respawn_counted: bool,
+}
+
+impl Misses {
+    fn add(&mut self, error: f32, after_respawn: bool, respawn_start: bool) {
+        if respawn_start {
+            self.respawn_counted = false;
+        }
+        let miss = !(error <= MISS);
+        if miss {
+            self.frames += 1;
+            if !self.in_run {
+                self.events += 1;
+            }
+            if after_respawn && !self.respawn_counted {
+                self.respawns += 1;
+                self.respawn_counted = true;
+            }
+        }
+        self.in_run = miss;
+    }
+
+    fn sum(&mut self, other: Misses) {
+        self.events += other.events;
+        self.frames += other.frames;
+        self.respawns += other.respawns;
+    }
+}
+
+/// What [`hook`] found in one demo at one frame rate.
+#[derive(Default)]
+struct HookRun {
+    /// Rendered frames inside shake windows, on the recorder's own eye.
+    frames: usize,
+    respawns: usize,
+    /// Rendered frames `RecordedFrames::at` found nothing for.
+    unmatched: usize,
+    /// `old`, `rendered`, `recorded`.
+    misses: [Misses; 3],
+}
+
+/// The hook's view of one demo at `fps` rendered frames a second.
+fn hook(rows: &[Row], windows: &[(f32, f32)], fps: f32) -> HookRun {
+    let each = client_offsets(rows);
+    let frames = recorded_frames(rows);
+    let shaking = |t: f32| windows.iter().any(|w| t >= w.0 && t <= w.1 + MARGIN);
+    let mut old = Stair {
+        oldz: 0.0,
+        time: 0.0,
+    };
+    let mut fallback = old;
+    let mut run = HookRun::default();
+    let mut respawn_at = f32::MIN;
+    let mut last_respawn = usize::MAX;
+    let Some(first) = rows.first() else {
+        return run;
+    };
+    let mut t = first.time;
+    let mut b = 1;
+    while b < rows.len() {
+        while b < rows.len() && rows[b].time < t {
+            b += 1;
+        }
+        let Some(rb) = rows.get(b) else { break };
+        let ra = &rows[b - 1];
+        let span = rb.time - ra.time;
+        let f = if span > 0.0 {
+            ((t - ra.time) / span).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        t += 1.0 / fps;
+        // A seek or another map: the demo player doesn't blend across it.
+        if !(0.0..0.5).contains(&span) {
+            continue;
+        }
+        let lerp = |x: f32, y: f32| x + (y - x) * f;
+        let body = [0, 1, 2].map(|i| lerp(ra.sim[i], rb.sim[i]));
+        let sample = Sample {
+            time: rb.rtime,
+            body,
+            eye_below: lerp(ra.eye_up, rb.eye_up),
+            onground: rb.onground != 0,
+            own_eye: rb.sample().own_eye,
+            smoothing: false,
+        };
+        let in_shake = shaking(rb.rtime);
+        // The hook before the review: read outside, step inside, dead frames
+        // included.
+        let old_drawn = if in_shake {
+            let (state, below) = step(old, &sample);
+            old = state;
+            below
+        } else {
+            old = read(&sample);
+            0.0
+        };
+        let (state, fallback_drawn) = carry(fallback, &sample, true, in_shake);
+        fallback = state;
+        if !in_shake || !sample.own_eye {
+            continue;
+        }
+        let looked_up = frames.at(rb.rtime, body);
+        run.unmatched += usize::from(looked_up.is_none());
+        let drawn = looked_up.unwrap_or(fallback_drawn);
+        let truth = lerp(each[b - 1], each[b]);
+        // The first living recorded frame after a death or spectating.
+        let respawn_start = !ra.sample().own_eye && last_respawn != b;
+        if respawn_start {
+            last_respawn = b;
+            run.respawns += 1;
+            respawn_at = rb.rtime;
+        }
+        let after_respawn = (0.0..RESPAWN_SPAN).contains(&(rb.rtime - respawn_at));
+        run.frames += 1;
+        for (m, got) in run
+            .misses
+            .iter_mut()
+            .zip([old_drawn, fallback_drawn, drawn])
+        {
+            m.add((got - truth).abs(), after_respawn, respawn_start);
+        }
+    }
+    run
+}
+
+fn hook_survey(paths: &[&String], fps_list: &[f32]) {
+    let demos: Vec<(&String, Vec<Row>, Vec<(f32, f32)>)> = paths
+        .iter()
+        .map(|p| {
+            let (rows, windows) = rows(p);
+            (*p, rows, windows)
+        })
+        .collect();
+    for &fps in fps_list {
+        let mut total = HookRun::default();
+        let mut demos_hit = [0; 3];
+        for (path, rows, windows) in &demos {
+            let run = hook(rows, windows, fps);
+            total.frames += run.frames;
+            total.respawns += run.respawns;
+            total.unmatched += run.unmatched;
+            for i in 0..3 {
+                total.misses[i].sum(run.misses[i]);
+                demos_hit[i] += usize::from(run.misses[i].events > 0);
+            }
+            if std::env::var_os("SHOW").is_some() {
+                println!(
+                    "  {path} @{fps}: {} frames, {} respawns, lookups missed {}; events old {} rendered {} recorded {}",
+                    run.frames,
+                    run.respawns,
+                    run.unmatched,
+                    run.misses[0].events,
+                    run.misses[1].events,
+                    run.misses[2].events
+                );
+            }
+        }
+        println!(
+            "{fps} fps, {} demos: {} rendered frames in shake windows, {} respawns in them, lookups missed {}",
+            demos.len(),
+            total.frames,
+            total.respawns,
+            total.unmatched
+        );
+        for (name, (m, hit)) in ["old", "rendered", "recorded"]
+            .iter()
+            .zip(total.misses.iter().zip(demos_hit))
+        {
+            println!(
+                "  {name:<9} misses over {MISS} units: {} events in {hit} demos ({} frames), respawns missed {}",
+                m.events, m.frames, m.respawns
+            );
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let fps_at = args.iter().position(|a| a == "--fps");
+    let paths: Vec<&String> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| !a.starts_with("--") && fps_at.is_none_or(|f| *i != f + 1))
+        .map(|(_, a)| a)
+        .collect();
+    if args.iter().any(|a| a == "--hook") {
+        let fps: Vec<f32> = fps_at
+            .and_then(|i| args.get(i + 1))
+            .map_or(vec![30.0, 60.0, 120.0, 300.0], |list| {
+                list.split(',').map(|f| f.parse().expect("fps")).collect()
+            });
+        hook_survey(&paths, &fps);
+        return;
+    }
+    if args.iter().any(|a| a == "--model") {
+        for path in &paths {
+            model(path, &rows(path).0);
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--survey") {
+        for path in &paths {
+            survey(path, &rows(path).0);
+        }
+        return;
+    }
+    let path = &args[0];
+    let from: f32 = args[1].parse().expect("from");
+    let to: f32 = args[2].parse().expect("to");
+    println!("svc\ttime\tclient\tsim_z\tvh_z\torg_z\teye_h\teye_up\tground\tduck\thp\tshake");
+    for r in rows(path).0.iter().filter(|r| r.svc >= from && r.svc <= to) {
+        println!(
+            "{:.3}\t{:.3}\t{:.6}\t{:.2}\t{:.2}\t{:.2}\t{:.2}\t{:+.2}\t{}\t{}\t{}\t{}",
+            r.svc,
+            r.time,
+            r.rtime,
+            r.sim[2],
+            r.vh_z,
+            r.org_z,
+            r.eye_h,
+            r.eye_up,
+            r.onground,
+            u8::from(r.duck),
+            r.health,
+            u8::from(r.shake)
+        );
+    }
+}

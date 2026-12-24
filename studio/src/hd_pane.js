@@ -1179,7 +1179,7 @@ export function initHdPane() {
 
   cancelBtn?.addEventListener('click', () => {
     cancelBtn.disabled = true;
-    hdCancel().catch(() => {});
+    hdCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   buildBtn?.addEventListener('click', async () => {
@@ -1212,7 +1212,7 @@ export function initHdPane() {
 
   buildCancelBtn?.addEventListener('click', () => {
     buildCancelBtn.disabled = true;
-    hdCancel().catch(() => {});
+    hdCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
 
   pythonPickBtn?.addEventListener('click', async () => {
@@ -1260,7 +1260,7 @@ export function initHdPane() {
     try {
       await hdSetUpscaler(null);
     } catch {
-      return;
+      return; // hdSetUpscaler already toasts the failure
     }
     refresh();
   });
@@ -1269,7 +1269,7 @@ export function initHdPane() {
     try {
       await hdSetPython(null);
     } catch {
-      return;
+      return; // hdSetPython already toasts the failure
     }
     refresh();
   });

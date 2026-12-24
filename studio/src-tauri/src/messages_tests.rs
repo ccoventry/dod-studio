@@ -1,5 +1,47 @@
 use super::*;
 
+/// The words studio/src/render_clear_refusals.js matches for the constant
+/// `name`, read from the file: the one line holding `name = /^...`.
+fn frontend_refusal_words(name: &str) -> String {
+    let js = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/render_clear_refusals.js"),
+    )
+    .unwrap();
+    let line = js
+        .lines()
+        .find(|l| l.contains(&format!("{name} = /^")))
+        .unwrap_or_else(|| panic!("render_clear_refusals.js defines {name}"));
+    let start = line.find("/^").unwrap() + 2;
+    let end = line.rfind("/i").unwrap();
+    line[start..end].to_string()
+}
+
+#[test]
+fn the_clear_queue_refusal_starts_with_the_words_the_frontend_matches() {
+    let words = frontend_refusal_words("CLEAR_QUEUE_WORDS");
+    assert!(!words.is_empty());
+    assert!(
+        RENDER_QUEUE_CLEARING.to_lowercase().starts_with(&words),
+        "RENDER_QUEUE_CLEARING must start with `{words}` (studio/src/render_clear_refusals.js)"
+    );
+    assert!(!RENDER_QUEUE_CLEARING.contains("already in progress"));
+}
+
+#[test]
+fn the_start_emptied_refusal_starts_with_the_words_the_frontend_matches() {
+    let words = frontend_refusal_words("START_EMPTIED_WORDS");
+    assert!(!words.is_empty());
+    assert!(
+        RENDER_START_EMPTIED_BY_CLEAR
+            .to_lowercase()
+            .starts_with(&words),
+        "RENDER_START_EMPTIED_BY_CLEAR must start with `{words}` (studio/src/render_clear_refusals.js)"
+    );
+    // A Render While Capturing clip emptied this way is rendered only by a
+    // new scan, so the message says how.
+    assert!(RENDER_START_EMPTIED_BY_CLEAR.contains("Scan for Takes"));
+}
+
 #[test]
 fn dropped_when_patched_lists_each_command_or_says_nothing() {
     assert_eq!(dropped_when_patched(&[]), None);
@@ -91,10 +133,6 @@ fn capture_manager_messages_match_their_original_inline_text() {
         "This demo has no highlights to preview."
     );
     assert_eq!(
-        FAILED_TO_BUILD_PREVIEW_JOBS,
-        "Failed to build any preview patch jobs."
-    );
-    assert_eq!(
         CONFIGURE_OBS_PATH_BEFORE_LAUNCHING,
         "Configure the OBS executable path before launching."
     );
@@ -119,17 +157,6 @@ fn capture_manager_messages_match_their_original_inline_text() {
         "Failed to create the game folder `dod` beside hl.exe: access denied"
     );
     assert_eq!(
-        failed_to_patch_preview_demo("demo1.dem", "bad frame"),
-        format!(
-            "Failed to patch preview demo for {}: {}",
-            "demo1.dem", "bad frame"
-        )
-    );
-    assert_eq!(
-        failed_to_write_preview_sidecar("disk full"),
-        format!("Failed to write preview sidecar: {}", "disk full")
-    );
-    assert_eq!(
         failed_to_launch_hlae_for_preview("not found"),
         format!("Failed to launch HLAE for preview: {}", "not found")
     );
@@ -142,28 +169,12 @@ fn capture_manager_messages_match_their_original_inline_text() {
         format!("Failed to launch OBS: {}", "not found")
     );
     assert_eq!(
-        game_directory_not_found("C:/games/dod"),
-        format!("Game directory not found: {}", "C:/games/dod")
-    );
-    assert_eq!(
         COULD_NOT_RESOLVE_DOD_DIRECTORY,
         "Could not resolve the game folder next to hl.exe"
     );
     assert_eq!(
-        FAILED_TO_BUILD_PREVIEW_PATCH_JOB,
-        "Failed to build the preview patch job"
-    );
-    assert_eq!(
         failed_to_send_to_running_game("pipe closed"),
         "Could not send the preview to the running game: pipe closed"
-    );
-    assert_eq!(
-        COULD_NOT_RESOLVE_PREVIEW_FILE_STEM,
-        "Could not resolve the preview demo's file stem"
-    );
-    assert_eq!(
-        failed_to_read_dod_directory("access denied"),
-        format!("Failed to read dod directory: {}", "access denied")
     );
 }
 
@@ -290,10 +301,6 @@ fn settings_manager_messages_match_their_original_inline_text() {
         failed_to_serialize_settings("bad value"),
         format!("Failed to serialize settings: {}", "bad value")
     );
-    assert_eq!(
-        failed_to_write_settings_file(std::path::Path::new("C:/settings.json"), "disk full"),
-        "Failed to write settings file C:/settings.json: disk full"
-    );
 }
 
 #[test]
@@ -337,6 +344,14 @@ fn small_manager_messages_match_their_original_inline_text() {
     assert_eq!(menu_size_check_stopped("x"), "menu size check stopped: x");
     assert_eq!(menu_size_change_stopped("x"), "menu size change stopped: x");
     assert_eq!(
+        menu_size_logged(true, "D:/hl/dod", &Ok(())),
+        "[menu size] turned on for D:/hl/dod"
+    );
+    assert_eq!(
+        menu_size_logged(false, "D:/hl/dod", &Err("nope".into())),
+        "[menu size] turning off failed for D:/hl/dod: nope"
+    );
+    assert_eq!(
         could_not_list_to_copy("D:/dod", "denied"),
         "Couldn't list D:/dod to copy it: denied"
     );
@@ -362,4 +377,10 @@ async fn spawn_blocking_result_reports_a_panic_as_a_crashed_task() {
         err.starts_with("Background task crashed: "),
         "expected the \"Background task crashed: {{}}\" prefix, got {err:?}"
     );
+}
+
+#[test]
+fn studios_panic_line_starts_with_the_mark_the_crash_prompt_finds_it_by() {
+    let line = studio_panicked("index 7 out of range", "src/x.rs:1:2", "main");
+    assert!(line.starts_with(native::messages::problem_report::STUDIO_PANIC_MARK));
 }

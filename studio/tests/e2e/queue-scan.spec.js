@@ -67,6 +67,42 @@ test('listing a drive shows its progress, and Cancel while listing adds nothing'
   await expect(page.locator('#scan-progress')).toHaveAttribute('hidden');
 });
 
+test('Cancel while checking which demos are new asks the backend once and adds nothing (#1992)', async ({ page }) => {
+  await gotoHarness(page);
+  const status = page.locator('#scan-status');
+  const cancel = page.locator('#cancel-scan-btn');
+
+  await startAddFolder(page, 'E:/demos');
+  await page.evaluate(() => window.__mockEmit('scan_progress', {
+    scanned: 0, found: 0, cancelled: false, keying: true, keyed: 40, total: 381,
+    status: 'Checking which demos are new: 40 of 381',
+  }));
+  await expect(status).toHaveText(/^Checking which demos are new/);
+  await expect(cancel).toBeEnabled();
+
+  await cancel.click();
+  const cancels = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'cancel_scan'));
+  expect(cancels).toHaveLength(1);
+  await expect(status).toHaveText(/^Cancelling… · 0:0\d$/);
+  await expect(cancel).toBeDisabled();
+  // A keying line already on its way doesn't take that back.
+  await page.evaluate(() => window.__mockEmit('scan_progress', {
+    scanned: 0, found: 0, cancelled: false, keying: true, keyed: 41, total: 381,
+    status: 'Checking which demos are new: 41 of 381',
+  }));
+  await expect(status).toHaveText(/^Cancelling… · 0:0\d$/);
+
+  await page.evaluate(() => window.__mockEmit('scan_progress', {
+    scanned: 0, found: 0, status: 'Cancelled', cancelled: true, unchanged: 0, skipped: [],
+  }));
+  await page.evaluate(() => window.__finishScan({ demos: [], unchanged: 0, copies: [], cancelled: true }));
+  await page.evaluate(() => window.__added);
+  await expect(status).toHaveText(/^Cancelled after \d+\.\d s: nothing added$/);
+  expect(await page.evaluate(() => window.__recent)).toEqual([]);
+  await expect(page.locator('#add-folder-btn')).toBeEnabled();
+  await expect(cancel).toBeDisabled();
+});
+
 test('a folder whose scan finishes goes into Recent (#533)', async ({ page }) => {
   await gotoHarness(page);
   await startAddFolder(page, 'D:/demos');
@@ -180,4 +216,33 @@ test('one bar from looking for demos, through reading them, to grouping them', a
   await expect(bar).toHaveAttribute('hidden');
   await expect(page.locator('#add-folder-btn')).toBeEnabled();
   await expect(page.locator('.toast', { hasText: 'Scanning' })).toHaveCount(0);
+});
+
+test('an earlier scan\'s last event leaves the next scan\'s line and Cancel alone (#1737)', async ({ page }) => {
+  await gotoHarness(page);
+  const status = page.locator('#scan-status');
+  const cancel = page.locator('#cancel-scan-btn');
+
+  await startAddFolder(page, 'D:/one');
+  const firstId = await page.evaluate(() => window.__scanId);
+  await page.evaluate(() => window.__finishScan({ demos: [], unchanged: 0, copies: [], cancelled: false, skipped: 0 }));
+  await page.evaluate(() => window.__added);
+
+  await page.evaluate(() => { delete window.__finishScan; });
+  await startAddFolder(page, 'D:/two');
+  const secondId = await page.evaluate(() => window.__scanId);
+  expect(secondId).not.toBe(firstId);
+  await expect(cancel).toBeEnabled();
+
+  // The first scan's final event lands now, with a demo it could not read.
+  await page.evaluate((id) => window.__mockEmit('scan_progress', {
+    scan_id: id, scanned: 1, found: 0, status: 'Complete', cancelled: false, unchanged: 0,
+    skipped: [{ name: 'x.dem', reason: 'not a demo' }],
+  }), firstId);
+  await expect(cancel).toBeEnabled();
+
+  await page.evaluate(() => window.__finishScan({ demos: [], unchanged: 0, copies: [], cancelled: false, skipped: 0 }));
+  await page.evaluate(() => window.__added);
+  await expect(status).toHaveText(/^Done in \d+\.\d s/);
+  await expect(status).not.toContainText('could not be read');
 });

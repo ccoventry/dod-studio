@@ -4,6 +4,11 @@
 use std::fmt::Display;
 
 /// The page's edits for `map` were saved.
+/// The high-quality image upload carried no `x-overview` header.
+pub fn hd_image_without_details() -> String {
+    "the high-quality image arrived without its details".to_string()
+}
+
 pub fn edits_saved(map: impl Display) -> String {
     format!("[overview] saved edits for {map}")
 }
@@ -24,6 +29,10 @@ mod tests {
 
     #[test]
     fn overview_lines_keep_their_wording() {
+        assert_eq!(
+            hd_image_without_details(),
+            "the high-quality image arrived without its details"
+        );
         assert_eq!(edits_saved("m"), "[overview] saved edits for m");
         assert_eq!(edits_reset("m"), "[overview] reset edits for m");
         assert_eq!(

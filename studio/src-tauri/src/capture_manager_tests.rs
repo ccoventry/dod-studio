@@ -28,6 +28,85 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
     assert_eq!(p["lagging"], true);
     assert_eq!(p["recent_skipped_pct"], 0.0);
 }
+
+/// Render While Capturing (#861) renders a batch's takes only when the
+/// setting is on, the batch is not AGR, and it is not a Test Capture (#2113).
+#[test]
+fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture() {
+    use native::patch::CaptureMode;
+    let real = "session_20261217_100000";
+    assert!(renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(
+        false,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(true, CaptureMode::Agr, real));
+    assert!(!renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        "test_capture_20261217_100000"
+    ));
+}
+
+/// An OBS clip OBS never recorded (#2027) leaves the `take0000\all`
+/// folder OBS mode made before the start, and its take state file: not
+/// captured, so its highlight stays ticked. The recorded one beside it is.
+#[test]
+fn an_obs_take_with_only_its_empty_folders_is_not_captured() {
+    let scratch = Scratch::new("obs_take_never_recorded");
+    let session = scratch.path().join("session_1");
+    let recorded = session.join("dodstudio_chain_01_b0");
+    let lost = session.join("dodstudio_chain_01_b1");
+    for block in [&recorded, &lost] {
+        std::fs::create_dir_all(block.join("take0000").join("all")).unwrap();
+        std::fs::write(block.join(native::obs::take_state::FILE), b"{}").unwrap();
+    }
+    std::fs::write(
+        recorded.join("take0000").join("all").join("video.mp4"),
+        b"x",
+    )
+    .unwrap();
+
+    let manifest = CaptureManifest {
+        session_id: "session_1".into(),
+        blocks: [&recorded, &lost]
+            .iter()
+            .enumerate()
+            .map(|(block_index, folder)| native::patch::types::CaptureBlock {
+                demo_name: "d".into(),
+                block_index,
+                drive_index: 0,
+                take_folder: folder.to_path_buf(),
+                take_key: String::new(),
+                source_streak_indices: vec![],
+                start_tick: 0,
+                end_tick: 1,
+                record_start_tick: 0,
+                record_stop_tick: 1,
+                ramped_gaps: 0,
+                plan: None,
+                planned_bytes: None,
+                route_link: None,
+            })
+            .collect(),
+        capture_fps: 120,
+        capture_mode: "obs".into(),
+        agr_fps: 0,
+        streak_uids: vec![],
+        streak_sources: vec![],
+        project_path: None,
+        settings: None,
+    };
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured, "the recorded clip");
+    assert!(!verified[1].captured, "the clip OBS never recorded");
+}
+
 /// Render While Capturing (#861) deletes a take once its clip renders,
 /// before the batch ends: the block still counts as captured, isn't one
 /// Render Studio missed, and writing the capture settings keeps its
@@ -80,6 +159,8 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
                 record_stop_tick: 1,
                 ramped_gaps: 0,
                 plan: None,
+                planned_bytes: None,
+                route_link: None,
             })
             .collect(),
         capture_fps: 120,
@@ -147,6 +228,8 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
                     record_stop_tick: 1,
                     ramped_gaps: 0,
                     plan,
+                    planned_bytes: None,
+                    route_link: None,
                 },
             )
             .collect(),
@@ -281,7 +364,6 @@ fn sample_payload() -> CapturePayload {
         initial_delay: 3.0,
         fast_forward_speed: 0.05,
         auto_clear_logs: false,
-        auto_clear_previews: false,
         auto_clear_temp_demos: false,
         session_id: "session_test".to_string(),
         init_commands: vec!["exec autoexec".to_string()],
@@ -453,6 +535,29 @@ fn test_read_cfg_commands_on_an_all_comment_file_is_empty() {
     let (_dir, path) = write_temp_cfg("empty", "// just a header\n// nothing else\n");
     let commands = read_cfg_commands_blocking(path.clone()).unwrap();
     assert!(commands.is_empty());
+}
+
+#[test]
+fn read_cfg_commands_keeps_a_command_after_a_commented_out_one() {
+    // The game splits a line at `;` before it looks for `//`, so it runs
+    // `fps_max 60` here; a line that is only a comment is still dropped
+    // (#1960, #2232).
+    let (_dir, path) = write_temp_cfg("after_comment", "// old; fps_max 60\n// note\n");
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(commands, vec!["fps_max 60"]);
+}
+
+#[test]
+fn read_cfg_commands_gives_each_command_of_a_line_its_own_entry() {
+    let (_dir, path) = write_temp_cfg(
+        "split_line",
+        "mirv_fov 90; sensitivity 3 // aim\nbind k \"echo a; echo b\"\n",
+    );
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(
+        commands,
+        vec!["mirv_fov 90", "sensitivity 3", "bind k \"echo a; echo b\""]
+    );
 }
 
 #[test]
@@ -630,6 +735,8 @@ fn cut_short_manifest(order: &[(&str, usize)]) -> CaptureManifest {
                 record_stop_tick: 0,
                 ramped_gaps: 0,
                 plan: None,
+                planned_bytes: None,
+                route_link: None,
             })
             .collect(),
         capture_fps: 300,
@@ -663,6 +770,9 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             clip_verdict: None,
             ramped_gaps: 0,
             not_reached: false,
+            skipped_by_game: None,
+            no_video: false,
+            obs_salvaged: false,
         })
         .collect()
 }
@@ -968,4 +1078,117 @@ fn a_skipped_demo_sharing_the_tick_does_not_take_the_cut() {
     mark_cut_short(&manifest, &mut blocks, records, CutBy::Cancel);
     let cut: Vec<_> = blocks.iter().map(|b| b.cut_short).collect();
     assert_eq!(cut, vec![false, false, true, false]);
+}
+
+/// #1685: a stop for room is not a Cancel: its own status, outcome and cut,
+/// with the clip and the reason for the footer and the toast.
+#[test]
+fn a_batch_stopped_for_room_is_not_ended_like_a_cancel() {
+    let end = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    assert_eq!(
+        (end.status, end.outcome, end.error, end.cut_by),
+        ("Stopped for room", "stopped", false, CutBy::Room)
+    );
+    assert_ne!(end.outcome, "planned");
+    assert_eq!(end.ended_by(), Some(CutBy::Room));
+    assert_eq!(end.stopped_for, Some((13, "no room on G:".to_string())));
+    assert!(
+        BatchEnd::cancelled(Records::default())
+            .stopped_for
+            .is_none()
+    );
+    assert_eq!(
+        CutBy::Room.not_reached_text(),
+        "the batch stopped for lack of room"
+    );
+}
+
+/// #1685: the keys the frontend reads to tell a stop for room from a Cancel,
+/// and the `ended_by` word its strings are keyed on.
+#[test]
+fn the_last_status_names_a_stop_for_room_and_a_cancel_does_not() {
+    let room = BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into());
+    let status = room.status_event(Some(12), Some(31), Some(0));
+    assert_eq!(status["status"], "Stopped for room");
+    assert_eq!(status["stopped_for"], "room");
+    assert_eq!(status["stopped_clip"], 13);
+    assert_eq!(status["stopped_why"], "no room on G:");
+    assert_eq!(status["clips_captured"], 12);
+    assert!(status.get("error").is_none());
+
+    let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
+    assert_eq!(cancelled["status"], "Cancelled");
+    assert!(cancelled.get("stopped_for").is_none());
+
+    assert_eq!(serde_json::to_value(CutBy::Room).unwrap(), "room");
+    assert_eq!(
+        serde_json::to_value(
+            BatchEnd::stopped_for_room(Records::default(), 1, String::new()).ended_by()
+        )
+        .unwrap(),
+        "room"
+    );
+}
+
+/// #1888: only a cancel's last status carries `cancelled`, the key the
+/// frontend reads a cancel from.
+#[test]
+fn only_a_cancelled_batch_ends_marked_cancelled() {
+    let cancelled = BatchEnd::cancelled(Records::default()).status_event(None, None, None);
+    assert_eq!(cancelled["cancelled"], true);
+    for other in [
+        BatchEnd::complete(),
+        BatchEnd::stopped_for_room(Records::default(), 13, "no room on G:".into()),
+        BatchEnd::failed("hl.exe ended", Records::default(), true),
+    ] {
+        let status = other.status_event(Some(3), Some(3), Some(0));
+        assert!(status.get("cancelled").is_none(), "{status}");
+    }
+}
+
+/// #1899: a batch that reached the game has its takes checked, so its end
+/// event never says otherwise.
+#[test]
+fn a_batch_that_reached_the_game_does_not_skip_the_take_check() {
+    for end in [
+        BatchEnd::complete(),
+        BatchEnd::cancelled(Records::default()),
+        BatchEnd::failed("crashed", Records::default(), true),
+        BatchEnd::stopped_for_room(Records::default(), 2, "no room".into()),
+    ] {
+        let event = end.status_event(Some(1), Some(2), Some(0));
+        assert!(event.get("no_take_check").is_none());
+        // A take check that found nothing to check sends no takes either.
+        let unchecked = end.status_event(None, None, None);
+        assert_eq!(unchecked["no_take_check"], true);
+    }
+}
+
+/// #1888: a batch that ended before its game started (making room, a
+/// trimmed or protocol-48 copy, patching) shows its line as a cancel or an
+/// error, and names the outcome its manifest file is closed with
+/// (`manifest_file`'s tests close one).
+#[test]
+fn a_batch_ended_before_the_game_is_a_cancel_or_an_error() {
+    for line in [
+        crate::messages::CAPTURE_CANCELLED_BEFORE_THE_GAME,
+        crate::messages::CAPTURE_CANCELLED_WHILE_TRIMMING,
+    ] {
+        let end = PreGameEnd::Cancelled(line.to_string());
+        let event = end.status_event();
+        assert_eq!(event["running"], false);
+        assert_eq!(event["cancelled"], true);
+        assert_eq!(event["status"], line);
+        assert_eq!(event["no_take_check"], true);
+        assert!(event.get("error").is_none());
+        assert_eq!(end.outcome(), "cancelled");
+    }
+    let failed = PreGameEnd::Failed("no room on D:".into());
+    let event = failed.status_event();
+    assert_eq!(event["error"], true);
+    assert_eq!(event["status"], "no room on D:");
+    assert_eq!(event["no_take_check"], true);
+    assert!(event.get("cancelled").is_none());
+    assert_eq!(failed.outcome(), "error");
+    assert_ne!(failed.outcome(), "planned");
 }

@@ -46,13 +46,33 @@ describe('parseReleaseNotes', () => {
   });
 
   it('folds the PR titles into "everything else"', () => {
-    expect(more).toEqual({ summary: 'All 3 pull requests', items: ['CI: cache from dev only (#346)', 'Docs: tidy (#649)'] });
+    expect(more).toEqual({ summary: 'All 3 pull requests', items: ['CI: cache from dev only (#346)', 'Docs: tidy (#649)'], groups: [] });
     expect(JSON.stringify(blocks)).not.toContain('#346');
   });
 
   it('a body with no notes (v0.1.x) reads as empty', () => {
     expect(parseReleaseNotes('See assets below to download.')).toEqual({ blocks: [], more: null });
     expect(parseReleaseNotes(null)).toEqual({ blocks: [], more: null });
+  });
+
+  it('an experimental body: new section first, folded notes without the PR titles', () => {
+    const body = [
+      'Built from commit abc.', '',
+      '## New since 0.2.1-15', '', '### New', '', '- Fresh (#5)', '',
+      '<details><summary>Everything since v0.2.0</summary>', '',
+      '### New', '', '- Fresh (#5)', '- Older (#2)', '',
+      '### All 3 pull requests', '', '- Fresh title (#5)', '- CI (#3)', '- Older title (#2)', '',
+      '</details>', '',
+      '**Full diff:** https://example.test',
+    ].join('\n');
+    const { blocks: b, more: m } = parseReleaseNotes(body);
+    expect(b[0]).toEqual({ type: 'heading', level: 2, text: 'New since 0.2.1-15' });
+    expect(b[2]).toEqual({ type: 'list', items: ['Fresh (#5)'] });
+    expect(m).toEqual({
+      summary: 'Everything since v0.2.0',
+      items: ['Fresh (#5)', 'Older (#2)'],
+      groups: [{ heading: 'New', items: ['Fresh (#5)', 'Older (#2)'] }],
+    });
   });
 
   it('leaves out HTML comments', () => {
@@ -109,5 +129,17 @@ describe('bundledNotesOrNull', () => {
     expect(bundledNotesOrNull('## New\n- A')).toBe('## New\n- A');
     expect(bundledNotesOrNull('<!doctype html><html>')).toBeNull();
     expect(bundledNotesOrNull('  ')).toBeNull();
+  });
+});
+
+describe('parseReleaseNotes: the notes lead with their own heading', () => {
+  const NL = String.fromCharCode(10);
+  it("starts a stable body at What's new", () => {
+    const { blocks } = parseReleaseNotes(['See assets below to download.', '', "## What's new", '', '### Capture', '- A thing.'].join(NL));
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: "What's new" });
+  });
+  it('starts an experimental body at New since <build>', () => {
+    const { blocks } = parseReleaseNotes(['On-demand build.', '', '## New since 0.2.1-17', '', '### New', '- A thing. (#1)'].join(NL));
+    expect(blocks[0]).toEqual({ type: 'heading', level: 2, text: 'New since 0.2.1-17' });
   });
 });

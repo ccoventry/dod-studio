@@ -87,7 +87,7 @@ pub const NAME: &str = console_name!("hud_hide_plugin_text");
 
 /// From the channel-name table read to the call and the `add esp, 0x10`
 /// after it; only the patched call's `rel32` is pinned.
-const BUILDS: [Build; 2] = [
+const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         pattern: "8B 14 BD ?? ?? ?? ?? 68 FF 01 00 00 C1 E7 09 89 56 24 8D 9F ?? ?? ?? ?? \
@@ -101,6 +101,14 @@ const BUILDS: [Build; 2] = [
                   89 77 28 E8 ?? ?? ?? ?? 50 56 E8 ?? ?? ?? ?? FF 77 24 C6 83 ?? ?? ?? ?? 00 \
                   E8 8E 26 FF FF 83 C4 10",
         at: 49,
+    },
+    // The 2020 code at other addresses: only the pinned rel32 differs.
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        pattern: "8B 14 BD ?? ?? ?? ?? 68 FF 01 00 00 C1 E7 09 89 56 24 8D 9F ?? ?? ?? ?? \
+                  89 5E 28 E8 ?? ?? ?? ?? 50 53 E8 ?? ?? ?? ?? 8B 46 24 C6 87 ?? ?? ?? ?? 00 \
+                  50 E8 F7 5D FF FF 83 C4 10",
+        at: 50,
     },
 ];
 

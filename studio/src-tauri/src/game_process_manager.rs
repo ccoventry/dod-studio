@@ -1,108 +1,16 @@
 // game_process_manager.rs
 // The game, HLAE and Steam as processes: Launch Game, reusing or closing a
-// game that is already running, the running-process guard, and watching a
-// launch for the game's error boxes.
+// game that is already running, and the running-process guard. Watching a
+// launch for the game's error boxes is `launch_error_boxes.rs`.
 
 use lock_recover::lock_or_recover;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use native::log_markdown;
 use native::patch::PatcherConfig;
 use native::patch::launch_settings::RunningGameCheck;
 use serde::Deserialize;
-use tauri::{Emitter, Manager};
-
-/// The newest launch's error-box watcher; every launch bumps it (#726).
-static CURRENT_ERROR_BOX_WATCH: AtomicU64 = AtomicU64::new(0);
-
-/// One launch's error-box watcher: which boxes it has reported, and whether a
-/// newer launch has taken over. The watcher sees every `hl.exe`, not just the
-/// one its launch started, and keeps going while any game runs, so a game
-/// closed and started again within 5 seconds (#666's "close and start
-/// again") kept the first launch's watcher alive beside the new one's, and
-/// each box was logged and toasted twice (#726). Only the newest watcher
-/// reports; an older one stops on its next look.
-struct ErrorBoxWatch {
-    generation: u64,
-    reported: Vec<isize>,
-}
-
-impl ErrorBoxWatch {
-    fn start(current: &AtomicU64) -> Self {
-        Self {
-            generation: current.fetch_add(1, Ordering::SeqCst) + 1,
-            reported: Vec::new(),
-        }
-    }
-
-    /// False once a newer launch's watcher has started.
-    fn is_current(&self, current: &AtomicU64) -> bool {
-        current.load(Ordering::SeqCst) == self.generation
-    }
-
-    /// True the first time this watcher sees box `window`.
-    fn first_sighting(&mut self, window: isize) -> bool {
-        if self.reported.contains(&window) {
-            return false;
-        }
-        self.reported.push(window);
-        true
-    }
-}
-
-/// After a preview or Launch Game: reports any error box the game, the HLAE
-/// launcher or its injector shows (`native::sys::dialogs`) as an
-/// `external_error` event, each box once. Report only, unlike a batch: the
-/// user is at the game, so the box stays for them to close. Stops once the
-/// launcher has exited and no game has been running for 5 seconds, or when
-/// a newer launch starts its own watcher.
-pub(crate) fn watch_for_error_dialogs(
-    app: tauri::AppHandle,
-    mut launcher: native::sys::launcher::Launcher,
-) {
-    let mut watch = ErrorBoxWatch::start(&CURRENT_ERROR_BOX_WATCH);
-    std::thread::spawn(move || {
-        let launcher_pid = launcher.id();
-        let mut launcher_running = true;
-        let mut last_game_seen = std::time::Instant::now();
-        let mut sys = native::sys::process::snapshot();
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            if !watch.is_current(&CURRENT_ERROR_BOX_WATCH) {
-                break;
-            }
-            native::sys::process::refresh(&mut sys);
-            if launcher_running && !matches!(launcher.exit_status(&sys), Ok(None)) {
-                launcher_running = false;
-            }
-            let game_pids = native::sys::process::game_pids_in(&sys);
-            let mut launcher_pids = native::sys::process::injector_pids_in(&sys, launcher_pid);
-            if launcher_running {
-                launcher_pids.push(launcher_pid);
-            }
-            if !game_pids.is_empty() {
-                last_game_seen = std::time::Instant::now();
-            }
-            for dialog in native::sys::dialogs::error_dialogs(&game_pids, &launcher_pids) {
-                if !watch.first_sighting(dialog.window) {
-                    continue;
-                }
-                log_markdown(&crate::messages::game_process::launch_error_box(
-                    dialog.pid,
-                    dialog.full_text(),
-                ));
-                let _ = app.emit("external_error", dialog.summary());
-            }
-            if !launcher_running
-                && launcher_pids.is_empty()
-                && last_game_seen.elapsed() > std::time::Duration::from_secs(5)
-            {
-                break;
-            }
-        }
-    });
-}
+use tauri::Manager;
 
 /// Process ids of every running `hl.exe` -- the games Studio could be talking
 /// to. `hlae.exe` is left out: it is the launcher, not the game.
@@ -131,8 +39,18 @@ pub async fn launch_standalone_game(
     app: tauri::AppHandle,
     request: Option<LaunchRequest>,
 ) -> Result<(), String> {
+    launch_game_watched(app, request.unwrap_or_default())
+        .await
+        .map(|_| ())
+}
+
+/// Launch Game's launch, and the watch on it, for a caller that waits on the
+/// game (Review highlights, #1598).
+pub(crate) async fn launch_game_watched(
+    app: tauri::AppHandle,
+    request: LaunchRequest,
+) -> Result<crate::launch_error_boxes::LaunchWatch, String> {
     let settings = saved_settings(&app);
-    let request = request.unwrap_or_default();
 
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         if settings.hlae_path.trim().is_empty() || settings.hl_path.trim().is_empty() {
@@ -148,13 +66,15 @@ pub async fn launch_standalone_game(
         let patcher_config = launch_config(&settings, &request);
         let mut cmd = patcher_config.build_hlae_process("");
         native::tool_versions::log_hlae_launch(&patcher_config);
+        let before_launch = native::sys::process::games();
         let launcher = native::sys::launcher::Launcher::spawn(&mut cmd)
             .map_err(crate::messages::failed_to_launch_hlae)?;
-        watch_for_error_dialogs(app, launcher);
+        let watch =
+            crate::launch_error_boxes::watch_for_error_dialogs(app, launcher, before_launch);
         // Configuration > Players' box (#428), once the game takes commands.
         crate::players_tab::send_when_listening(settings.players.use_in_game);
 
-        Ok(())
+        Ok(watch)
     }))
     .await
 }
@@ -252,7 +172,11 @@ pub async fn check_running_game(
                 &wanted.exe,
                 launch.resolution_width,
                 launch.resolution_height,
-                hook_dll_log(running, wanted, differs),
+                format!(
+                    "{}{}",
+                    hook_dll_log(running, wanted, differs),
+                    data_folder_log(running, wanted, differs)
+                ),
             ));
         }
         Ok(check)
@@ -288,6 +212,23 @@ fn hook_dll_log(
     }
 }
 
+/// The data folder part of the activity log's mismatch line (#1923), empty
+/// when the hook's data folder is not what differs.
+fn data_folder_log(
+    running: &native::patch::launch_settings::GameLaunch,
+    wanted: &native::patch::launch_settings::GameLaunch,
+    differs: &[native::patch::launch_settings::LaunchDifference],
+) -> String {
+    use native::patch::launch_settings::LaunchDifference;
+    if !differs.contains(&LaunchDifference::DataFolder) {
+        return String::new();
+    }
+    crate::messages::game_process::launch_data_folder_differs(
+        running.data_folder.as_deref().unwrap_or("?"),
+        wanted.data_folder.as_deref().unwrap_or("?"),
+    )
+}
+
 /// The open game a capture batch can run in instead of Force Relaunch
 /// (#725), by PID, or `None` when it needs a fresh game. The activity log
 /// says why not (`native::patch::batch_reuse`).
@@ -300,40 +241,57 @@ pub async fn running_game_for_batch(
 ) -> Result<Option<u32>, String> {
     let launch = launch_config(&saved_settings(&app), &request.unwrap_or_default());
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        use native::patch::batch_reuse::{ReuseFacts, game_to_reuse};
-        let running = native::patch::launch_settings::check_running_game(&launch.launch_settings());
-        let pid = match &running {
-            RunningGameCheck::Match { pid } | RunningGameCheck::Mismatch { pid, .. } => Some(*pid),
-            RunningGameCheck::None => None,
-        };
-        let modules = pid.and_then(native::sys::modules::loaded_modules);
-        let pipe_answers = pid.is_some_and(|pid| {
-            matches!(
-                native::sys::game_remote::send_console_commands(pid, &[]),
-                Ok(native::sys::game_remote::Sent::Delivered)
-            )
-        });
-        let hook_dll = launch.goldsrc_hooks_dll();
-        let verdict = game_to_reuse(&ReuseFacts {
+        Ok(open_game_for_batch(
+            &launch,
+            native::patch::CaptureMode::from_str_id(&capture_mode),
             hook_runs_batch,
-            capture_mode: native::patch::CaptureMode::from_str_id(&capture_mode),
-            running: &running,
-            hook_dll: hook_dll.as_deref(),
-            modules: modules.as_deref(),
-            pipe_answers,
-            asks_this_studio: pid.is_some_and(native::sys::studio_pipe::game_asks_this_studio),
-        });
-        match &verdict {
-            Ok(pid) => log_markdown(&crate::messages::game_process::launch_batch_reuses_game(
-                *pid,
-            )),
-            Err(why) => log_markdown(
-                &crate::messages::game_process::launch_open_game_cannot_take_batch(why),
-            ),
-        }
-        Ok(verdict.ok())
+        )
+        .ok())
     }))
     .await
+}
+
+/// The open game a batch launched with `launch` would run in (#725), or why
+/// none can take it (`batch_reuse::game_to_reuse`); either is logged. Blocks:
+/// it reads the game's modules and asks its pipe. Also Watch in Game's
+/// (#2113).
+pub(crate) fn open_game_for_batch(
+    launch: &PatcherConfig,
+    capture_mode: native::patch::CaptureMode,
+    hook_runs_batch: bool,
+) -> Result<u32, String> {
+    use native::patch::batch_reuse::{ReuseFacts, game_to_reuse};
+    let running = native::patch::launch_settings::check_running_game(&launch.launch_settings());
+    let pid = match &running {
+        RunningGameCheck::Match { pid } | RunningGameCheck::Mismatch { pid, .. } => Some(*pid),
+        RunningGameCheck::None => None,
+    };
+    let modules = pid.and_then(native::sys::modules::loaded_modules);
+    let pipe_answers = pid.is_some_and(|pid| {
+        matches!(
+            native::sys::game_remote::send_console_commands(pid, &[]),
+            Ok(native::sys::game_remote::Sent::Delivered)
+        )
+    });
+    let hook_dll = launch.goldsrc_hooks_dll();
+    let verdict = game_to_reuse(&ReuseFacts {
+        hook_runs_batch,
+        capture_mode,
+        running: &running,
+        hook_dll: hook_dll.as_deref(),
+        modules: modules.as_deref(),
+        pipe_answers,
+        asks_this_studio: pid.is_some_and(native::sys::studio_pipe::game_asks_this_studio),
+    });
+    match &verdict {
+        Ok(pid) => log_markdown(&crate::messages::game_process::launch_batch_reuses_game(
+            *pid,
+        )),
+        Err(why) => {
+            log_markdown(&crate::messages::game_process::launch_open_game_cannot_take_batch(why))
+        }
+    }
+    verdict
 }
 
 /// How long a game gets to close before the restart gives up.
@@ -401,7 +359,7 @@ pub fn start_steam() -> Result<(), String> {
         .arg(exe)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("{} ({e})", crate::messages::STEAM_NOT_FOUND))
+        .map_err(crate::messages::steam_would_not_start)
 }
 
 /// Aggressively terminates every running `hl.exe`/`hlae.exe` instance.
@@ -421,26 +379,6 @@ pub fn kill_engine_processes() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// #726: a game closed and started again within 5 s left the first
-    /// launch's watcher running beside the new one's; both saw the new
-    /// game's box and it was logged and toasted twice. One box, one report.
-    #[test]
-    fn a_box_is_reported_once_when_a_relaunch_starts_a_second_watcher() {
-        let current = AtomicU64::new(0);
-        let mut first_launch = ErrorBoxWatch::start(&current);
-        let mut relaunch = ErrorBoxWatch::start(&current);
-        let new_games_box = 0x1234;
-        let mut reports = 0;
-        for watch in [&mut first_launch, &mut relaunch] {
-            if watch.is_current(&current) && watch.first_sighting(new_games_box) {
-                reports += 1;
-            }
-        }
-        assert_eq!(reports, 1);
-        assert!(relaunch.is_current(&current));
-        assert!(!relaunch.first_sighting(new_games_box));
-    }
 
     /// The running-game check compares against what a launch would use: the
     /// caller's unsaved values over the saved settings, blanks ignored (#666).
@@ -470,5 +408,35 @@ mod tests {
         assert_eq!(cfg.game_path, "C:/post/hl.exe");
         assert_eq!(cfg.hlae_path, "C:/hlae/hlae.exe");
         assert_eq!((cfg.resolution_width, cfg.resolution_height), (3440, 1440));
+    }
+
+    /// The activity log's mismatch line names both data folders when the
+    /// running game's hook keeps its files in another Studio's (#1923).
+    #[test]
+    fn the_mismatch_log_names_both_data_folders_only_when_they_differ() {
+        use native::patch::launch_settings::{GameLaunch, LaunchDifference};
+        let side = |folder: &str| GameLaunch {
+            install: "PRE".into(),
+            exe: "C:/pre/hl.exe".into(),
+            width: None,
+            height: None,
+            game_folder: None,
+            hook_dll: None,
+            hook_label: None,
+            hook_build: None,
+            data_folder: Some(folder.into()),
+        };
+        let running = side("G:/live/dod-studio");
+        let wanted = side("C:/Users/x/AppData/Roaming/dod-studio");
+        let line = data_folder_log(&running, &wanted, &[LaunchDifference::DataFolder]);
+        assert!(line.contains("G:/live/dod-studio"), "{line}");
+        assert!(
+            line.contains("C:/Users/x/AppData/Roaming/dod-studio"),
+            "{line}"
+        );
+        assert_eq!(
+            data_folder_log(&running, &wanted, &[LaunchDifference::Resolution]),
+            ""
+        );
     }
 }

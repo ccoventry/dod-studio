@@ -13,11 +13,17 @@ offset lines up with its own tokens; only the binaries can prove:
   3. The filtered buffer's executor is called with a line limit of 1 (`push 1;
      push 0; push <buffer>`), the reason a long seek's commands linger.
 
+The 2017 build (7561, `--build-7561 <folder>`) has neither pattern: it has
+one command buffer, which its `Cbuf_Execute` runs whole every frame. For
+its `hw.dll` this checks `ONE_BUFFER` matches once (and in no other build),
+that Cbuf_Init names no "filteredcmd_text", and that the function loops
+back while `cmd_text` holds anything (its only stop is a `wait`).
+
 Patterns and offsets are read out of `filtered_commands.rs` rather than
 restated.
 
 Usage:
-    python goldsrc-hooks/tools/verify_filtered_commands_offsets.py [hw.dll ...]
+    python goldsrc-hooks/tools/verify_filtered_commands_offsets.py [hw.dll ...] [--build-7561 <folder>]
 
 Defaults to both movie installs. Needs `pip install pefile`.
 """
@@ -26,6 +32,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -47,6 +56,14 @@ def sites():
     if len(out) != 2:
         sys.exit(f"expected 2 sites in {RUST}, found {len(out)}")
     return out
+
+
+def one_buffer():
+    text = RUST.read_text(encoding="utf-8")
+    m = re.search(r'const ONE_BUFFER: \(&str, &str\) = \(\s*"([^"]+)",\s*"(.*?)",\s*\);', text, re.S)
+    if not m:
+        sys.exit(f"could not find `const ONE_BUFFER` in {RUST}")
+    return m.group(1), " ".join(m.group(2).replace("\\", " ").split())
 
 
 def compile_pattern(pattern):
@@ -103,6 +120,29 @@ def check(path, all_sites):
         print(f"  ok   {build}: Cbuf_Execute at +{start:#x} runs filteredcmd_text "
               f"(+{read - base:#x}) one line a frame")
         matched.append(build)
+    name, pattern = one_buffer()
+    single = [m.start() for m in compile_pattern(pattern).finditer(image)]
+    if single and (matched or len(single) > 1 or filtered is not None):
+        print(f"  FAIL {name}: ONE_BUFFER matches {len(single)} time(s) in a build with "
+              f"{'a filtered buffer' if filtered is not None else 'its own pattern'}")
+        ok = False
+    elif single:
+        start = single[0]
+        # The loop's tail: `mov edx, [cursize]; test edx, edx; jne <top>`,
+        # back to the line scan, so it runs the whole buffer.
+        cursize = image[start + 11:start + 15]
+        tail = re.search(b"\x8b\x15" + re.escape(cursize) + b"\x85\xd2\x0f\x85(.{4})", image[start:start + 0x100], re.S)
+        back = tail and start + tail.end() + struct.unpack("<i", tail.group(1))[0]
+        loops = bool(tail) and start < back < start + tail.start()
+        has_overflow = b"Cbuf_AddText: overflow\n\0" in image and b"Cbuf_AddTextToBuffer" not in image
+        if not (loops and has_overflow):
+            print(f"  FAIL {name}: Cbuf_Execute at +{start:#x} doesn't loop over one whole buffer "
+                  f"(loops back: {loops}, single-buffer strings: {has_overflow})")
+            ok = False
+        else:
+            print(f"  ok   {name}: Cbuf_Execute at +{start:#x} runs its one buffer (cursize "
+                  f"{struct.unpack('<I', cursize)[0]:#x}) whole each frame, no filteredcmd_text: nothing to drop")
+        matched.append(name)
     if len(matched) != 1:
         print(f"  FAIL: {len(matched)} builds matched, expected exactly one")
         ok = False
@@ -110,7 +150,12 @@ def check(path, all_sites):
 
 
 def main():
+    extra = build_7561.take()
     dlls = [Path(p) for p in sys.argv[1:]] or DEFAULT_DLLS
+    if extra:
+        dlls = dlls + [build_7561.dll(extra, "hw.dll")]
+    else:
+        build_7561.skipped()
     all_sites = sites()
     ok = True
     for path in dlls:

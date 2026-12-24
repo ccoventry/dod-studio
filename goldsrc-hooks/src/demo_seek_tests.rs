@@ -1,5 +1,47 @@
 use super::*;
 
+static QUEUE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Held by every test that fills or empties [`QUEUED`](super::QUEUED), here and in
+/// `review_tests.rs` (#1624): the queue is one global, so two of them in
+/// parallel would see each other's seek. It starts and ends each test with
+/// an empty queue, a failed test included.
+pub(crate) struct QueueTestGuard(
+    #[allow(dead_code, reason = "held for its Drop")] std::sync::MutexGuard<'static, ()>,
+);
+
+/// Takes the queue for one test: see [`QueueTestGuard`].
+pub(crate) fn hold_queue_for_test() -> QueueTestGuard {
+    let guard = QueueTestGuard(lock_or_recover(&QUEUE_TEST_LOCK));
+    *lock_or_recover(&QUEUED) = None;
+    guard
+}
+
+impl Drop for QueueTestGuard {
+    fn drop(&mut self) {
+        *lock_or_recover(&QUEUED) = None;
+    }
+}
+
+/// Queues a seek to `seconds` the way `start` does under `viewdemo`, for a
+/// test in another module.
+pub(crate) fn queue_seek_for_test(seconds: f64) {
+    *lock_or_recover(&QUEUED) = Some(Queued {
+        name: SEEK_TO_NAME,
+        seconds,
+        relative: false,
+        then: None,
+        watch: Watch::default(),
+        queued: std::time::Instant::now(),
+        last_look: std::time::Instant::now(),
+    });
+}
+
+/// Whether a seek is waiting for its demo's load.
+pub(crate) fn is_a_seek_queued() -> bool {
+    lock_or_recover(&QUEUED).is_some()
+}
+
 #[test]
 fn seconds_parse_as_numbers() {
     assert_eq!(parse_time("610"), Ok(610.0));
@@ -241,12 +283,32 @@ fn a_rewind_counts_as_sent_once_the_clock_it_sent_at_falls() {
 /// of the old seek's steps or follow-up.
 #[test]
 fn loading_another_demo_drops_a_seek_still_on_its_way() {
+    let _one_at_a_time = lock_or_recover(&PENDING_TEST_LOCK);
     let mut seek = Pending::new(939.0, Some("spec_mode 4".into()), 300.0);
     seek.steps = 60;
     *PENDING.lock().unwrap() = Some(seek);
     assert_eq!(cancel_pending(), Some(939.0));
     assert!(!seeking());
     assert_eq!(cancel_pending(), None);
+}
+
+/// Held by the tests that fill [`PENDING`](super::PENDING), one global.
+static PENDING_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A review stopped while its highlight's seek still lands: the seek keeps
+/// its target, and runs `stopsound` instead of the camera line (#1744).
+#[test]
+fn a_stop_mid_seek_swaps_the_camera_line_for_stopsound() {
+    let _one_at_a_time = lock_or_recover(&PENDING_TEST_LOCK);
+    *PENDING.lock().unwrap() = None;
+    assert!(!replace_follow_up("stopsound"), "no seek on its way");
+    *PENDING.lock().unwrap() = Some(Pending::new(296.0, Some("spec_mode 4".into()), 120.0));
+    assert!(replace_follow_up("stopsound"));
+    let seek = PENDING.lock().unwrap().take().expect("still on its way");
+    assert_eq!(
+        (seek.target, seek.then.as_deref()),
+        (296.0, Some("stopsound"))
+    );
 }
 
 /// The float of #893 on `ktps8w1-m00cat_soul_lenn_h2` (Anniversary): the
@@ -273,6 +335,23 @@ fn the_words_after_the_time_are_one_command() {
     );
 }
 
+/// The Highlights tab quotes its camera line (`"spec_mode 4; ds_spec_target 9"`),
+/// so the console hands it over as one word, `;` and all: it must come back
+/// out whole, to run both commands once the seek lands.
+#[test]
+fn a_quoted_follow_up_of_several_commands_runs_whole() {
+    let words = [
+        "596.66".to_string(),
+        "spec_mode 4; ds_spec_target 9".to_string(),
+    ];
+    let (time, rest) = split_time(&words).unwrap();
+    assert_eq!(time, "596.66");
+    assert_eq!(
+        follow_up(rest),
+        Some("spec_mode 4; ds_spec_target 9".to_string())
+    );
+}
+
 /// No name may be the whole start of another: the console's autocomplete
 /// swaps the shorter one for the longer when space is pressed.
 #[test]
@@ -287,5 +366,49 @@ fn no_name_is_the_start_of_another() {
 
 #[test]
 fn the_builds_are_told_apart() {
-    assert_ne!(BUILDS[0].time_date_stamp, BUILDS[1].time_date_stamp);
+    // Every pair, so a build added later (the 2017 one was the third) can't
+    // copy another's stamp and size and be told apart by name only.
+    for (i, a) in BUILDS.iter().enumerate() {
+        for b in &BUILDS[i + 1..] {
+            assert!(
+                (a.time_date_stamp, a.size_of_image) != (b.time_date_stamp, b.size_of_image),
+                "{} and {} have the same stamp and size",
+                a.name,
+                b.name
+            );
+        }
+    }
+}
+
+#[test]
+fn a_seek_waiting_for_its_demo_is_dropped_when_cancelled() {
+    let _held = hold_queue_for_test();
+    queue_seek_for_test(605.0);
+    cancel_queued("a review took over the demo's load");
+    assert!(!is_a_seek_queued());
+}
+
+#[test]
+fn the_status_line_says_where_the_clock_stopped_and_that_it_is_paused() {
+    let c = Clock {
+        active: true,
+        loading: false,
+        paused: true,
+        now: 1102.0125,
+        start: 5.0,
+        end: 1347.25,
+        time_scale: 1.0,
+    };
+    assert_eq!(
+        clock_status(&c),
+        "demo player: clock 1102.013 s (18:22.01), demo 5.0..1347.2 s, paused, speed 1"
+    );
+    let playing = Clock {
+        paused: false,
+        loading: true,
+        ..c
+    };
+    assert!(clock_status(&playing).contains(", playing, loading, speed 1"));
+    let none = Clock { active: false, ..c };
+    assert_eq!(clock_status(&none), "demo player: no demo");
 }

@@ -308,3 +308,101 @@ fn the_disk_estimate_bills_the_blocks_the_batch_records() {
     assert_eq!(billed.len(), 7);
     assert_eq!(estimate_batch_capture_blocks(&streaks, &config), billed);
 }
+
+/// #1497: every block carries the figure the planner routed it to its drive
+/// by, for Render While Capturing's room checks: a merged block its merged
+/// estimate (not the sum of its highlights'), and a 30 fps demo's block its
+/// estimate at 30 fps. The running batch used to split the batch total by
+/// record span, which put the merged block at 1.10x and the 30 fps block at
+/// 0.55x of these.
+#[test]
+fn each_block_carries_the_bytes_the_plan_routed_it_by() {
+    let root = Scratch::new("batch_golden_planned_bytes");
+    let config = config(&root, CaptureMode::DirectToVideo);
+    let mut streaks = payload();
+    for streak in streaks
+        .iter_mut()
+        .filter(|s| s.source_demo.contains("charlie"))
+    {
+        streak.demo_fps = 30.0;
+    }
+    let (jobs, _headroom) = build_golden_batch(&streaks, &config);
+    let blocks: Vec<&crate::patch::types::CaptureBlock> =
+        jobs.iter().flat_map(|job| job.blocks.iter()).collect();
+    let planned: Vec<Option<u64>> = plan_batch(&streaks, &config)
+        .iter()
+        .zip(&jobs)
+        .flat_map(|(pass, job)| {
+            job.blocks
+                .iter()
+                .map(|b| Some(pass.block_bytes[b.block_index]))
+        })
+        .collect();
+    assert_eq!(
+        blocks.iter().map(|b| b.planned_bytes).collect::<Vec<_>>(),
+        planned
+    );
+    let merged = blocks
+        .iter()
+        .find(|b| b.source_streak_indices.len() > 1)
+        .expect("the payload merges two highlights");
+    let sum_of_parts: u64 = merged
+        .source_streak_indices
+        .iter()
+        .map(|&i| block_byte_estimate(&config, &streaks[i], FPS))
+        .sum();
+    assert!(
+        merged
+            .planned_bytes
+            .is_some_and(|b| b > 0 && b < sum_of_parts)
+    );
+    let slow = blocks
+        .iter()
+        .find(|b| b.source_streak_indices == [7])
+        .expect("charlie's block");
+    assert_eq!(
+        slow.planned_bytes,
+        Some(block_byte_estimate(&config, &streaks[7], 30.0))
+    );
+    assert_ne!(
+        slow.planned_bytes,
+        Some(block_byte_estimate(&config, &streaks[7], FPS))
+    );
+}
+
+/// Watch in Game (#2113) plans the capture's batch on a drive that has no
+/// room for its takes, since it records none, and leaves no route junction
+/// behind it.
+#[test]
+fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
+    let root = Scratch::new("batch_watch_plan");
+    let mut config = config(&root, CaptureMode::FrameSequence);
+    // A capture drive that can't exist: a real capture is refused room.
+    config.capture_directories = vec![root.join("no_room")];
+    let streaks = payload();
+    let refused = build_batch_queue_with(
+        streaks.clone(),
+        &config,
+        &std::collections::HashMap::new(),
+        |_| Some(0),
+    );
+    assert!(refused.is_err(), "a capture with no room is refused");
+
+    let jobs = build_watch_queue(streaks.clone(), &config).expect("a watch needs no room");
+    let (captured, _) = build_golden_batch(&streaks, &config);
+    let file = |jobs: &[PatchJob]| {
+        crate::patch::runtime_batch::batch_file_playing(
+            jobs,
+            &streaks,
+            config.decal_flush,
+            &std::collections::HashMap::new(),
+            false,
+        )
+        .unwrap()
+    };
+    assert_eq!(file(&jobs), file(&captured), "the same plan as a capture");
+    // The capture planned just above made its junction again: a watch's
+    // own build takes it out.
+    build_watch_queue(streaks, &config).unwrap();
+    assert!(!root.join("game").join(drive_route(0)).exists());
+}

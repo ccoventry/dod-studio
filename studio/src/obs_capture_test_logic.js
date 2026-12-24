@@ -22,7 +22,7 @@ export const LEVEL = { STEADY: 'steady', BORDERLINE: 'borderline', NOT_STEADY: '
 const QUALITY_DOWN = { max: 'high', high: 'standard', standard: 'small' };
 
 /** The display name of an OBS Quality id, from its dropdown option. */
-export function qualityName(id) {
+function qualityName(id) {
   const names = {
     small: 'Small', standard: 'Standard', high: 'High', max: 'Max', obs_simple: "OBS's own",
   };
@@ -35,7 +35,7 @@ export function levelName(level) {
   return STRINGS.OBS_TEST.LEVEL_NOT_STEADY;
 }
 
-export function causeName(cause) {
+function causeName(cause) {
   if (cause === 'encoder') return STRINGS.OBS_TEST.CAUSE_ENCODER;
   if (cause === 'rendering') return STRINGS.OBS_TEST.CAUSE_RENDERING;
   if (cause === 'game') return STRINGS.OBS_TEST.CAUSE_GAME;

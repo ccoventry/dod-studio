@@ -176,6 +176,7 @@ mod tests {
             exe: None,
             cmd: cmd.iter().map(|a| a.to_string()).collect(),
             hook: Default::default(),
+            data_dir: None,
         }
     }
 
@@ -247,7 +248,7 @@ mod tests {
     /// opens one on the desktop.
     #[cfg(windows)]
     #[test]
-    #[ignore]
+    #[ignore = "starts pings through WMI; run alone, as another test's WMI launch stops the watch"]
     fn a_launcher_that_starts_during_the_watch_is_ended() {
         use std::os::windows::process::CommandExt;
         let args: Vec<String> = ["-n", "30", "127.0.0.77"]

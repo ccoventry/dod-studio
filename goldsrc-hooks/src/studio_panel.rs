@@ -67,8 +67,10 @@
 //! every one against how GameUI builds its own Load Demo and Options windows,
 //! on both movie installs.
 
-// The window is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, unused_imports, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::lock_or_recover;
 use std::ffi::CStr;
@@ -82,6 +84,8 @@ mod demos_tab;
 mod panel_toggles;
 /// The Settings tab's changes and the layout files, kept between launches.
 mod saved_settings;
+/// The game's own console and VCR bar kept in use where the window can't open.
+mod unavailable;
 
 use demos_tab::*;
 pub(crate) use panel_toggles::viewdemo_in_panel;
@@ -90,6 +94,9 @@ pub use panel_toggles::{
     CONSOLE_IN_PANEL, CONSOLE_NAME, VIEWDEMO_IN_PANEL, VIEWDEMO_NAME, after_viewdemo,
     bare_viewdemo, engine_toggleconsole, write_game_menu,
 };
+#[cfg(test)]
+pub(crate) use saved_settings::READ_AT_START;
+pub(crate) use saved_settings::start_value;
 use saved_settings::*;
 
 pub const NAME: &str = console_name!("ui_panel");
@@ -293,7 +300,7 @@ pub struct Build {
     pub dragger_column: usize,
 }
 
-pub const BUILDS: [Build; 2] = [
+pub const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -356,6 +363,39 @@ pub const BUILDS: [Build; 2] = [
         list_column_order: 0xa8,
         dragger_column: 0x74,
     },
+    // The 2017 GameUI is the 2020 one's code a little lower in the file: the
+    // same classes and fields, every function and vftable moved.
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        operator_new: 0x7_a293,
+        frame_ctor: 0x4_a4a0,
+        frame_ctor_fourth_arg: false,
+        font_scales_with_screen: false,
+        text_entry_vftable: 0x9_ef34,
+        text_entry_font: 0xe8,
+        load_control_settings: 0x4_d540,
+        frame_size: 0x110,
+        sheet_ctor: 0x7_7300,
+        sheet_size: 0xac,
+        page_ctor: 0x6_5460,
+        check_button_vftable: 0xa_02f4,
+        rich_text_set_text_wide: 0x5_42d0,
+        file_dialog_ctor: 0x2_0550,
+        file_dialog_fill: 0x2_07c0,
+        keyvalues_new: 0x5_3a30,
+        keyvalues_ctor: 0x5_23a0,
+        progress_bar_vftable: 0xa_0dcc,
+        combo_box_vftable: 0x9_ebbc,
+        combo_menu: 0x13c,
+        menu_item_vftable: 0xa_1604,
+        list_sort_column: 0xfc,
+        list_sort_ascending: 0x104,
+        list_columns: 0x78,
+        list_column_order: 0xa4,
+        dragger_column: 0x70,
+    },
 ];
 
 /// Our own Load Demo window's panel name: not the stock one's, so a VCR bar's
@@ -376,17 +416,6 @@ const ROW_KEY: &CStr = c"demoname";
 /// Where the Demos tab keeps a row's real path from `dod/` once
 /// [`ROW_KEY`], the list's own first column, shows just the name (#409).
 const PATH_KEY: &CStr = c"dodstudio_path";
-
-/// The `viewdemo` line for a row of the Load Demo list: the row as is when it
-/// is already quoted or has no space, quoted otherwise.
-fn viewdemo_line(row: &str) -> String {
-    let row = row.trim();
-    if row.starts_with('"') || !row.contains(' ') {
-        format!("viewdemo {row}\n")
-    } else {
-        format!("viewdemo \"{row}\"\n")
-    }
-}
 
 /// What each page is allocated, comfortably more than `PropertyPage` (the
 /// smallest Options page, a subclass with its own fields, is 0xc0 on
@@ -1048,6 +1077,8 @@ mod hook {
     mod demos_tab;
     /// The Demos tab's counting bar (#409).
     mod folder_progress;
+    /// Which GameUI.dll build the window runs on, checked once (#1567).
+    mod gameui_build;
     /// The icons in the Demos tab's list (#779).
     mod list_icons;
     /// The Playback tab's loading progress (#465).
@@ -1070,6 +1101,8 @@ mod hook {
     mod vcr_sync;
 
     use demos_tab::*;
+    use gameui_build::gameui;
+    pub(super) use gameui_build::lasting_reason;
 
     type Vpanel = u32;
     type CreateInterfaceFn = unsafe extern "C" fn(*const c_char, *mut i32) -> *mut c_void;
@@ -1516,17 +1549,6 @@ mod hook {
                 )
             }
         }
-    }
-
-    fn gameui() -> Result<(usize, &'static Build), String> {
-        let base = module(c"GameUI.dll").ok_or("GameUI.dll is not loaded yet")?;
-        // Safety: a module handle the loader gave us.
-        let identity = unsafe { crate::pe::image_identity(base as *mut u8) };
-        BUILDS
-            .iter()
-            .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-            .map(|b| (base, b))
-            .ok_or_else(|| "GameUI.dll is a build this was not checked against".to_string())
     }
 
     /// The panel GameUI's own dialogs hang from: `TaskBar`, the parent of its
@@ -2349,8 +2371,9 @@ mod hook {
                 let Some(cvar) = bound_cvar(&name) else {
                     continue;
                 };
-                // A Settings.res edited under an older DLL still names the
-                // pre-#555 cvars; the layout is ours, so the box still works.
+                // A Settings.res edited under an older DLL still names
+                // renamed cvars (#555's `dodstudio_*` and the `ds_` renames
+                // since); the layout is ours, so the box still works.
                 let current = crate::names::current_name(cvar);
                 let cvar: &str = &current;
                 let object = vgui.object(control);
@@ -2607,7 +2630,8 @@ mod hook {
     }
 
     /// After the console key: once the console window is up, hides it and
-    /// opens our window on the Console tab, its input line focused.
+    /// opens our window on the Console tab, its input line focused. Where
+    /// the window can't open, the console window stays (`unavailable`).
     unsafe fn console_to_tab(vgui: &Vgui) {
         let pending = CONSOLE_PENDING.load(Ordering::Relaxed);
         if pending == 0 {
@@ -2619,17 +2643,34 @@ mod hook {
                 return;
             };
             CONSOLE_PENDING.store(0, Ordering::Relaxed);
-            vgui.set_visible(console, false);
-            CONSOLE_OPENED_BY_KEY.store(true, Ordering::Release);
-            let line = match ensure_window(vgui, false)
-                .and_then(|(object, vp, _)| show(vgui, object, vp, Some(CONSOLE_PAGE)))
-            {
-                Ok(state) => format!("the console key opened the Console tab -- {state}"),
-                Err(why) => format!("the console key could not open the Console tab -- {why}"),
+            let done = unavailable::console_key(
+                lasting_reason(),
+                |on| {
+                    vgui.set_visible(console, on);
+                    CONSOLE_OPENED_BY_KEY.store(!on, Ordering::Release);
+                },
+                || {
+                    ensure_window(vgui, false)
+                        .and_then(|(object, vp, _)| show(vgui, object, vp, Some(CONSOLE_PAGE)))
+                },
+            );
+            let line = match done {
+                unavailable::ConsoleKey::Tab(state) => {
+                    // The input line gets the keyboard once it is on the tab
+                    // and the window's own Activate has run: a few frames
+                    // from now.
+                    FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
+                    format!("the console key opened the Console tab -- {state}")
+                }
+                unavailable::ConsoleKey::KeptStock(why) => {
+                    unavailable::note("the console key opened the game's own console", &why);
+                    return;
+                }
+                unavailable::ConsoleKey::StockBack(why) => {
+                    unavailable::note_back(&why);
+                    return;
+                }
             };
-            // The input line gets the keyboard once it is on the tab and the
-            // window's own Activate has run: a few frames from now.
-            FOCUS_ENTRY.store(FOCUS_ENTRY_FRAMES, Ordering::Relaxed);
             crate::debug::report(&format!("studio_panel: {line}"));
         }
     }
@@ -2789,6 +2830,10 @@ mod hook {
                 VIEWDEMO_PENDING.store(pending - 1, Ordering::Relaxed);
                 if vgui.bar().is_some_and(|bar| vgui.visible(bar)) {
                     VIEWDEMO_PENDING.store(0, Ordering::Relaxed);
+                    if let Some(why) = lasting_reason() {
+                        unavailable::note("viewdemo kept the game's own VCR bar", &why);
+                        return;
+                    }
                     let line = match ensure_window(&vgui, false)
                         .and_then(|(object, vp, _)| show(&vgui, object, vp, Some(PLAYBACK_PAGE)))
                     {
@@ -2971,8 +3016,9 @@ mod hook {
                 Ok(())
             }
             Action::Engine(line) => {
-                // A layout edited under an older DLL keeps its pre-#555
-                // names: the layouts are ours, so they still run.
+                // A layout edited under an older DLL keeps its renamed
+                // names (#555's `dodstudio_*` and the `ds_` renames since):
+                // the layouts are ours, so they still run.
                 let line = crate::names::current_command(line);
                 let ran = std::ffi::CString::new(format!("{line}\n"))
                     .is_ok_and(|l| crate::engine::client_cmd(&l));
@@ -3407,6 +3453,17 @@ fn request(argument: Option<&str>) -> Result<Request, String> {
 /// `1` opens it, `0` closes it, `reset` writes the default layouts back and
 /// rebuilds it, a tab's name (`highlights`) opens it on that tab.
 pub unsafe extern "C" fn command() {
+    // Said in full once a session; after that, one short console line.
+    #[cfg(target_arch = "x86")]
+    if let Some(why) = hook::lasting_reason() {
+        if let unavailable::Said::Again(times) = unavailable::note("ds_ui_panel did nothing", &why)
+        {
+            crate::commands::console_print(&format!(
+                "{NAME}: the DoD Studio window can't open on this install (reason above; asked {times} times this session)\n"
+            ));
+        }
+        return;
+    }
     let result: Result<String, String> = request(argument().as_deref()).and_then(|request| {
         #[cfg(target_arch = "x86")]
         if let Request::Tab(page) = request {

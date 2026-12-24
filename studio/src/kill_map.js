@@ -4,8 +4,8 @@
 // world position on a map's overview image, and summing engagement distances.
 // Pure, so it is tested without a DOM (kill_map.test.js).
 
-// The unit conversion lives with the per-kill distance helpers, which the web
-// analyzer copies; the Kill Map keeps importing it from here.
+// The unit conversion lives with the per-kill distance helpers, which need
+// nothing from the Kill Map; its callers import it from here.
 export { METRES_PER_UNIT, unitsToMetres } from './kill_distance.js';
 
 // DoD's client lays the overview out with a fixed 1.33 aspect, whatever the

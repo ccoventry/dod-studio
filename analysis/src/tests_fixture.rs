@@ -319,7 +319,7 @@ mod damaged {
     /// minute or two after the clan match went live. Not in the tree (19.6 MB);
     /// set `DOD_DAMAGED_DEMO` to it, or keep it in the POST install's `dod\`.
     #[test]
-    #[ignore = "needs hltv-2508021304-dod_solitude_b2.dem from #811"]
+    #[ignore = "needs hltv-2508021304-dod_solitude_b2.dem from #811: DOD_DAMAGED_DEMO or the POST install's dod folder"]
     fn the_damaged_demo_from_811_reads_up_to_its_break() {
         let path = std::env::var_os("DOD_DAMAGED_DEMO")
             .map(std::path::PathBuf::from)
@@ -365,7 +365,7 @@ mod damaged {
     /// 115 MB each); set `DOD_SALVAGE_DEMOS` to the folder holding them, or
     /// keep them in the PRE install's `dod\`.
     #[test]
-    #[ignore = "needs the four damaged monday-wsod25_r07 demos from #15"]
+    #[ignore = "needs the four damaged monday-wsod25_r07 demos from #15: DOD_SALVAGE_DEMOS or the PRE install's dod folder"]
     fn the_damaged_pov_demos_from_15_read_up_to_their_first_hole() {
         const DEMOS: [&str; 4] = [
             "monday-wsod25_r07_m1_h1.dem",
@@ -479,4 +479,33 @@ fn capture_areas() {
     assert_eq!(visits.len(), 8);
     assert!(visits.iter().all(|(area, left)| *area <= 1 && *left));
     assert_eq!(state.capture_areas.attackers.len(), 21);
+}
+
+#[test]
+fn distance_walked_follows_the_recorders_team_and_what_the_recorder_saw() {
+    let state = &analysis().state;
+    let recorder = player("CI_FIXTURE DEMO TESTER");
+    // Pinned as measured (travel_probe): 38,150 units is 969 m over 282 s.
+    assert!(
+        (recorder.travel.distance - 38_150.0).abs() < 5.0,
+        "{:?}",
+        recorder.travel
+    );
+    assert!(
+        (recorder.travel.seconds - 282.0).abs() < 0.5,
+        "{:?}",
+        recorder.travel
+    );
+    for p in &state.players {
+        let t = p.travel;
+        if t.seconds >= 30.0 {
+            assert!(t.distance / t.seconds < 250.0, "{}: {t:?}", p.name);
+        }
+        // Followed time never passes the demo's length.
+        assert!(t.seconds <= state.current_time.viewdemo_offset.as_secs_f32());
+        // An enemy is followed only while the recorder could see them.
+        if p.team != recorder.team {
+            assert!(t.seconds < recorder.travel.seconds, "{}: {t:?}", p.name);
+        }
+    }
 }

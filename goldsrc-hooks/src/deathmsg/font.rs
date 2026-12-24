@@ -114,9 +114,10 @@
 //! Tahoma drew. They apply to our font only: the game's own font is one
 //! scheme font the hook never draws with.
 
-// The patching runs only in the 32-bit DLL; a host build (workspace clippy,
-// tests) keeps the tables and helpers for the unit tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, unused_imports, reason = "32-bit-only patching")
+)]
 
 use lock_recover::lock_or_recover;
 use std::borrow::Cow;

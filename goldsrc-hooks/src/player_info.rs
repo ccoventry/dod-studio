@@ -36,8 +36,6 @@
 //! Every read is of a fixed `.data` array in a mapped `client.dll`, bounded
 //! to 1..=32 first, so it can't fault or run past the table.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 /// `g_PlayerExtraInfo`, as an RVA in `client.dll`.
 const TABLE_RVA: usize = 0xe9_118;
 /// `sizeof(extra_player_info_t)`.
@@ -79,6 +77,16 @@ pub(crate) fn is_dead(base: usize, index: i32) -> Option<bool> {
     let at = field_address(base, index, DEAD_AT)?;
     // Safety: as in `team`.
     Some(unsafe { *(at as *const u8) } != 0)
+}
+
+/// Sets player `index`'s `dead`, for the one player a POV demo played as
+/// HLTV never sends it for (`forcehltv_camera`).
+pub(crate) fn set_dead(base: usize, index: i32, dead: bool) {
+    if let Some(at) = field_address(base, index, DEAD_AT) {
+        // Safety: as in `team`; written on the engine's thread, as the
+        // client's own message handlers write it.
+        unsafe { *(at as *mut u8) = u8::from(dead) };
+    }
 }
 
 #[cfg(test)]

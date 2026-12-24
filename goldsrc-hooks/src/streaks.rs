@@ -4,7 +4,7 @@
 //! ## Where the analysis comes from
 //!
 //! The analyzer cache Studio shares (`analysis::cache`, under
-//! `%APPDATA%\dod-studio\analyzer_cache`): a demo Studio's Demo Analyzer or
+//! `analyzer_cache` in the data folder, `data_folder`): a demo Studio's Demo Analyzer or
 //! Master Queue scan already read, or one shown here before, is there and
 //! takes a few milliseconds. Anything else is analysed by DoD Studio itself
 //! when it is running (its analysis pipe, `studio_pipe`), else here, on a thread of its own at
@@ -20,8 +20,10 @@
 //! A streak's time is its first kill's on the `viewdemo` bar, the units
 //! `ds_demo_seek_to` takes (`analysis`' `viewdemo_offset`).
 
-// Only the 32-bit build has the window; a host check still compiles this.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
@@ -62,7 +64,8 @@ impl Streak {
         }
         let mut weapons: Vec<&str> = Vec::new();
         for (_, weapon) in kills {
-            if !weapons.contains(&weapon.as_str()) {
+            let weapon = analysis::weapon_label(weapon);
+            if !weapons.contains(&weapon) {
                 weapons.push(weapon);
             }
         }
@@ -72,8 +75,12 @@ impl Streak {
             .iter()
             .enumerate()
             .map(|(i, (time, weapon))| match i {
-                0 => weapon.clone(),
-                _ => format!("(+{}) {weapon}", gap_text(*time - in_order[i - 1].0)),
+                0 => analysis::weapon_label(weapon).to_string(),
+                _ => format!(
+                    "(+{}) {}",
+                    gap_text(*time - in_order[i - 1].0),
+                    analysis::weapon_label(weapon)
+                ),
             })
             .collect::<Vec<_>>()
             .join(", ");
@@ -305,38 +312,25 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
         return Ok((streaks_of(&analysis), "from the analyzer cache"));
     }
     // DoD Studio, when it runs, analyses it in its own (64-bit) process.
-    // When it saved the result for another cache version than this DLL reads
-    // (#684), the result is in a folder this DLL never looks in: say so, and
-    // analyse in the game instead when the demo fits.
-    let mut mismatch = None;
-    match ask_studio(path, generation) {
-        Some(Ok(Some(theirs))) if theirs != analysis::cache::SCHEMA_VERSION => {
-            let why = version_mismatch(theirs, analysis::cache::SCHEMA_VERSION);
-            log(&format!(
-                "{}: {why} Analysing in the game instead.",
-                path.display()
-            ));
-            mismatch = Some(why);
+    let answer = ask_studio(path, generation);
+    let load_studios = || {
+        root.as_deref()
+            .and_then(|root| analysis::cache::load(root, path))
+            .map(|(_, analysis)| streaks_of(&analysis))
+    };
+    let mismatch = match after_asking(answer, load_studios, root.as_deref()) {
+        AfterAsking::Use(found) => return Ok((found, "analysed by DoD Studio")),
+        AfterAsking::Fail(why) => return Err(why),
+        AfterAsking::AnalyseInGame(why) => {
+            if let Some(why) = &why {
+                log(&format!(
+                    "{}: {why} Analysing in the game instead.",
+                    path.display()
+                ));
+            }
+            why
         }
-        Some(Ok(_)) => {
-            return root
-                .as_deref()
-                .and_then(|root| analysis::cache::load(root, path))
-                .map(|(_, analysis)| (streaks_of(&analysis), "analysed by DoD Studio"))
-                .ok_or_else(|| {
-                    "DoD Studio read it, but its result is not in the cache".to_string()
-                });
-        }
-        // An older Studio sends the parse error with its byte dump; the
-        // Highlights tab has one line for it.
-        Some(Err(why)) => {
-            return Err(format!(
-                "DoD Studio could not read it: {}",
-                analysis::integrity::parse_error_reason(&why)
-            ));
-        }
-        None => {}
-    }
+    };
     let size = std::fs::metadata(path)
         .map_err(|e| format!("could not read the demo: {e}"))?
         .len();
@@ -353,8 +347,8 @@ fn find(path: &Path, generation: u64) -> Result<(Found, &'static str), String> {
             free >> 20,
             largest >> 20
         ));
-        // With the versions apart, opening it in Studio wouldn't help: the
-        // DLL is what needs changing.
+        // With the versions apart, or Studio's cache not this game's,
+        // opening it in Studio wouldn't help: say why instead.
         return Err(mismatch.unwrap_or_else(|| {
             "too big to read inside the game. Open it once in DoD Studio's Demo Analyzer, and it shows here"
                 .to_string()
@@ -412,6 +406,68 @@ fn parse_reply(line: &str) -> Reply {
         Reply::Failed(why.to_string())
     } else {
         Reply::Other
+    }
+}
+
+/// What [`find`] does after asking DoD Studio.
+#[derive(Debug, PartialEq, Eq)]
+enum AfterAsking<T> {
+    /// Studio's result, read from this game's analyzer cache.
+    Use(T),
+    /// Analyse in the game; the reason Studio's result can't be used, when
+    /// there is one, which is also the error if the demo is too big.
+    AnalyseInGame(Option<String>),
+    /// Give up with this error.
+    Fail(String),
+}
+
+/// Decides from Studio's `answer` ([`ask_studio`]'s) what [`find`] does,
+/// calling `load` for Studio's result only when Studio says it saved one
+/// for the cache version this DLL reads. `cache` is this game's cache
+/// folder, for the message.
+///
+/// Studio saves into its own data folder's cache, which is this game's only
+/// when the game asks the Studio that started it. A game started by
+/// `game_probe.py` with `DOD_STUDIO_DATA_DIR` set, or one whose Studio has
+/// closed, asks whichever Studio serves the plain pipe (#1923): its result
+/// is then not in this game's cache, so the demo is analysed in the game, as
+/// when Studio saved it for another cache version (#684).
+fn after_asking<T>(
+    answer: Option<Result<Option<u32>, String>>,
+    load: impl FnOnce() -> Option<T>,
+    cache: Option<&Path>,
+) -> AfterAsking<T> {
+    match answer {
+        None => AfterAsking::AnalyseInGame(None),
+        Some(Ok(Some(theirs))) if theirs != analysis::cache::SCHEMA_VERSION => {
+            AfterAsking::AnalyseInGame(Some(version_mismatch(
+                theirs,
+                analysis::cache::SCHEMA_VERSION,
+            )))
+        }
+        Some(Ok(_)) => match load() {
+            Some(found) => AfterAsking::Use(found),
+            None => AfterAsking::AnalyseInGame(Some(saved_elsewhere(cache))),
+        },
+        // An older Studio sends the parse error with its byte dump; the
+        // Highlights tab has one line for it.
+        Some(Err(why)) => AfterAsking::Fail(format!(
+            "DoD Studio could not read it: {}",
+            analysis::integrity::parse_error_reason(&why)
+        )),
+    }
+}
+
+/// Why Studio's result can't be used when it isn't in this game's cache.
+/// Another data folder is the usual cause (#1923), but a result Studio could
+/// not save lands nowhere either, so the line names both.
+fn saved_elsewhere(cache: Option<&Path>) -> String {
+    match cache {
+        Some(cache) => format!(
+            "DoD Studio read it, but its result is not in this game's analyzer cache ({}): the Studio that answered keeps another data folder, or could not save it.",
+            cache.display()
+        ),
+        None => "DoD Studio read it, but this game has no analyzer cache folder to read its result from (APPDATA is not set).".to_string(),
     }
 }
 
@@ -508,11 +564,10 @@ fn log(message: &str) {
     unsafe { crate::debug::report(&format!("streaks: {message}")) };
 }
 
-/// `%APPDATA%\dod-studio\analyzer_cache`, where Studio keeps it
-/// (`native::shared::paths::get_appdata_dir`, `dirs::config_dir()`).
+/// `analyzer_cache` in the data folder Studio passed (`data_folder`, #1923),
+/// where Studio keeps it (`native::shared::paths::get_appdata_dir`).
 pub fn cache_root() -> Option<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(|dir| PathBuf::from(dir).join("dod-studio").join("analyzer_cache"))
+    crate::data_folder::data_dir().map(|dir| dir.join("analyzer_cache"))
 }
 
 /// The analysis must not take frames from the game.
@@ -529,6 +584,65 @@ mod tests {
 
     fn kills(list: &[(f32, &str)]) -> Vec<(f32, String)> {
         list.iter().map(|(t, w)| (*t, w.to_string())).collect()
+    }
+
+    /// #1923: Studio answered "done" but saved into another data folder's
+    /// cache, so the demo is analysed in the game, not failed.
+    #[test]
+    fn a_result_studio_saved_elsewhere_is_analysed_in_the_game() {
+        let cache = Path::new(r"G:\live\dod-studio\analyzer_cache");
+        let ours = Some(analysis::cache::SCHEMA_VERSION);
+        let got = after_asking::<u8>(Some(Ok(ours)), || None, Some(cache));
+        let AfterAsking::AnalyseInGame(Some(why)) = got else {
+            panic!("expected analyse in the game, got {got:?}");
+        };
+        assert!(why.contains(r"G:\live\dod-studio\analyzer_cache"), "{why}");
+        assert!(why.contains("or could not save it"), "{why}");
+        // No cache folder at all (APPDATA unset): said as such, not as a path.
+        let got = after_asking::<u8>(Some(Ok(ours)), || None, None);
+        assert!(
+            matches!(&got, AfterAsking::AnalyseInGame(Some(why)) if why.contains("no analyzer cache folder")),
+            "{got:?}"
+        );
+        // A Studio from before #684 says no version: same outcome.
+        assert!(matches!(
+            after_asking::<u8>(Some(Ok(None)), || None, Some(cache)),
+            AfterAsking::AnalyseInGame(Some(_))
+        ));
+    }
+
+    #[test]
+    fn a_result_in_this_games_cache_is_used() {
+        let ours = Some(analysis::cache::SCHEMA_VERSION);
+        assert_eq!(
+            after_asking(Some(Ok(ours)), || Some(7u8), None),
+            AfterAsking::Use(7)
+        );
+    }
+
+    #[test]
+    fn another_cache_version_is_analysed_in_the_game_without_loading() {
+        let theirs = Some(analysis::cache::SCHEMA_VERSION + 1);
+        let got = after_asking::<u8>(
+            Some(Ok(theirs)),
+            || panic!("must not load another version's result"),
+            None,
+        );
+        assert!(
+            matches!(got, AfterAsking::AnalyseInGame(Some(why)) if why.contains("analyzer cache v"))
+        );
+    }
+
+    #[test]
+    fn no_studio_is_analysed_in_the_game_and_studios_error_fails() {
+        assert_eq!(
+            after_asking::<u8>(None, || None, None),
+            AfterAsking::AnalyseInGame(None)
+        );
+        assert!(matches!(
+            after_asking::<u8>(Some(Err("bad demo".into())), || None, None),
+            AfterAsking::Fail(why) if why.starts_with("DoD Studio could not read it")
+        ));
     }
 
     /// #811: a demo cut short lists the highlights before the cut, and the
@@ -615,6 +729,66 @@ mod tests {
         );
     }
 
+    /// The in-game tab's Details and Dur. columns match the Highlights page's
+    /// on the table Studio and `CaptureStreak::update_visuals` are tested on
+    /// (#2203). Each case's kills are chosen by its indexes as
+    /// `update_visuals` chooses them. The tab lists a streak's kills by time
+    /// and the page keeps them as given, so a case with kills out of time
+    /// order is not the tab's to match.
+    #[test]
+    fn details_match_the_highlights_pages_table() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../test-fixtures/streak_visuals.json")).unwrap();
+        let mut checked = Vec::new();
+        let mut skipped = Vec::new();
+        for case in table.as_array().unwrap() {
+            let name = case["case"].as_str().unwrap();
+            let all: Vec<(i32, f32, String)> =
+                serde_json::from_value(case["kills"].clone()).unwrap();
+            let index = |key: &str| case[key].as_u64().unwrap() as usize;
+            let end = index("end_index").min(all.len() - 1);
+            let start = index("start_index").min(end);
+            let chosen: Vec<(f32, String)> = all[start..=end]
+                .iter()
+                .map(|(_, time, weapon)| (*time, weapon.clone()))
+                .collect();
+            if chosen.windows(2).any(|w| w[1].0 < w[0].0) {
+                skipped.push(name);
+                continue;
+            }
+            let streak = Streak::new("milo", &chosen).unwrap();
+            assert_eq!(streak.kills, index("kill_count"), "{name}");
+            assert_eq!(
+                streak.details,
+                case["timeline_string"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(
+                streak.duration_text(),
+                case["duration_string"].as_str().unwrap(),
+                "{name}"
+            );
+            checked.push(name);
+        }
+        assert!(
+            checked.iter().any(|name| name.contains("no weapon name")),
+            "{checked:?}"
+        );
+        // Only the one known out-of-order case is skipped, so a second one
+        // can't quietly drop out of this check.
+        assert_eq!(
+            skipped,
+            ["a kill timed before the one before it counts as no gap"]
+        );
+    }
+
+    #[test]
+    fn the_weapons_list_names_a_kill_with_no_weapon_unknown() {
+        // The weapons column names a kill with no weapon the same way.
+        let streak = Streak::new("milo", &kills(&[(1.0, ""), (2.0, "K98"), (3.0, " ")])).unwrap();
+        assert_eq!(streak.weapons, "Unknown, K98");
+    }
+
     #[test]
     fn free_address_space_is_measured() {
         let (free, largest) = free_address_space().unwrap();
@@ -655,15 +829,26 @@ mod tests {
         );
     }
 
-    /// A real demo, analysed the way the game does it: run with
-    /// `DODSTUDIO_STREAKS_DEMO=<path> cargo test -p goldsrc-hooks --target
-    /// i686-pc-windows-msvc -- --ignored --nocapture` to see it fits a 32-bit
-    /// process.
+    /// A real demo, analysed the way the game does it, its first highlights
+    /// printed: run with `DODSTUDIO_STREAKS_DEMO=<path> cargo test -p
+    /// goldsrc-hooks --target i686-pc-windows-msvc -- --ignored --nocapture`
+    /// to see a long one fits a 32-bit process. Without the variable it reads
+    /// the CI fixture, so a run of every ignored test passes (#2159); the
+    /// fixture's highlights are checked by
+    /// `the_tab_lists_the_highlights_analysis_keeps`.
     #[test]
-    #[ignore]
+    #[ignore = "prints a demo's highlights for a person to read: DODSTUDIO_STREAKS_DEMO, else the CI fixture"]
     fn a_real_demo_is_analysed() {
-        let path = std::env::var_os("DODSTUDIO_STREAKS_DEMO").expect("DODSTUDIO_STREAKS_DEMO");
-        let bytes = std::fs::read(&path).unwrap();
+        let path = std::env::var_os("DODSTUDIO_STREAKS_DEMO")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../test-fixtures/ci_fixture.dem"
+                )
+                .into()
+            });
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let analysis = analysis::Analysis::try_from_bytes(&bytes).unwrap();
         let streaks = streaks_of(&analysis);
         println!(

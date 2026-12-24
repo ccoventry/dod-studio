@@ -41,7 +41,7 @@ export function setRenderPresets(list) {
 }
 
 /** Shows the preset the fields currently match, or "—" when they match none. */
-export function syncPresetSelect() {
+function syncPresetSelect() {
   const select = $('#render-preset-select');
   if (!select) return;
   const none = document.createElement('option');

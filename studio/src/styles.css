@@ -1,175 +1,5 @@
-/* ── Absolute CSS reset — overrides Vite/browser defaults ─────────────────── */
-/* Must appear before any other rules so specificity is established early.    */
-
-/* Remove Vite's injected link styling that shows blue underlined anchors. */
-a, a:visited, a:hover, a:active {
-  color: inherit;
-  text-decoration: none;
-}
-
-/* Prevent browsers from applying their UA button styles which Vite doesn't
-   fully suppress in dev-mode (Chromium applies a system font and border). */
-button, input, select, textarea {
-  font-family: inherit;
-  font-size: inherit;
-  color: inherit;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-/* Checkboxes/radios need their native control box + checkmark — the reset
-   above strips it entirely with nothing to replace it, leaving an invisible
-   (but still clickable) hit area. Re-enable native rendering and theme it. */
-input[type="checkbox"], input[type="radio"] {
-  appearance: auto;
-  -webkit-appearance: auto;
-  accent-color: var(--primary-accent);
-  width: 14px;
-  height: 14px;
-  cursor: pointer;
-}
-
-/* Vite's index.css resets line-height to 1 which collapses egui-style rows. */
-html {
-  line-height: 1.4;
-}
-
-/* ── Layout / Box model reset ─────────────────────────────────────────────── */
-
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-:root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--text);
-  background-color: var(--bg-dark);
-
-  --bg-dark: #121212;
-  --bg-panel: #1e1e1e;
-  --bg-card: #252525;
-  --bg-input: #181818;
-  --border-color: #383838;
-  --border-accent: #555555;
-  --primary-accent: #2b5c8f;
-  --primary-hover: #3772b0;
-  --text-muted: #888888;
-  --text: #d0d0d0;
-
-  /* Colour tokens: every colour the UI paints, by role (#49). A theme sets these. */
-  /* Text */
-  --text-strong: #ffffff;
-  --text-emphasis: #eeeeee;
-  --text-bright: #e0e0e0;
-  --text-soft: #dddddd;
-  --text-secondary: #cccccc;
-  --text-subtle: #aaaaaa;
-  --text-quiet: #999999;
-  --text-faint: #666666;
-  --text-dim: #555555;
-  --text-on-light: #111111;
-  /* Surfaces */
-  --surface-black: #000000;
-  --surface-sunken: #141414;
-  --surface-well: #161616;
-  --surface-inset: #1a1a1a;
-  --surface-subrow: #1b1b1b;
-  --surface-row: #1c1c1c;
-  --surface-control: #222222;
-  --surface-raised: #2a2a2a;
-  --surface-menu: #2b2c30;
-  --surface-hover: #383838;
-  --surface-active: #444444;
-  /* Borders */
-  --border-faint: #282828;
-  --border-soft: #333333;
-  --border-mid: #444444;
-  /* Accent and info blues */
-  --accent-line: #4a82bd;
-  --info: #4a86c5;
-  --link: #4a90e2;
-  --accent-alt: #4a90d9;
-  --info-bright: #2196f3;
-  --info-light: #64b5f6;
-  --focus: #64a0ff;
-  --info-border: #2f4a68;
-  --purple: #ce93d8;
-  --cyan: #26c6da;
-  --sky: #7ec8e3;
-  /* Success greens */
-  --ok: #4caf50;
-  --ok-setup: #4caf7a;
-  --ok-light: #66bb6a;
-  --ok-lighter: #81c784;
-  --ok-update: #5fb85f;
-  --ok-bright: #8ade75;
-  --ok-steady: #7fc77f;
-  --ok-pattern: #3ea86b;
-  --ok-pattern-dim: #2f6b47;
-  --ok-border: #2e5a42;
-  --ok-vivid: #22c55e;
-  --ok-keep: #8fd18f;
-  /* Errors */
-  --danger: #f44336;
-  --danger-light: #ef5350;
-  --danger-bright: #ef4444;
-  --danger-hot: #ff5555;
-  --danger-soft: #e07a5f;
-  --danger-coral: #ff6b6b;
-  --danger-rose: #e57373;
-  --danger-chat: #dc3232;
-  --danger-pale: #ff9999;
-  /* Warnings */
-  --warn: #ffb74d;
-  --warn-gold: #fbbf24;
-  --warn-amber: #d9a441;
-  --warn-orange: #ffa726;
-  --warn-deep: #ff9800;
-  --warn-sand: #e0b050;
-  --warn-ochre: #e0a040;
-  --warn-border: #6b5226;
-  --warn-salmon: #ff8a5c;
-  --warn-yellow: #ffdd00;
-  --warn-lime: #d5e34f;
-  --warn-note: #f0c060;
-  --warn-note-bg: #2a2410;
-  --warn-note-border: #b58900;
-  --warn-note-text: #e8dcb0;
-  --warn-cancelled: #ffeb3b;
-  --warn-mark: #ffd54f;
-  --system-tag: #c89650;
-  /* Translucent overlays */
-  --shade-30: rgba(0, 0, 0, 0.3);
-  --shade-40: rgba(0, 0, 0, 0.4);
-  --shade-50: rgba(0, 0, 0, 0.5);
-  --shade-60: rgba(0, 0, 0, 0.6);
-  --scrim: rgba(0, 0, 0, 0.8);
-  --wash-03: rgba(255, 255, 255, 0.03);
-  --wash-04: rgba(255, 255, 255, 0.04);
-  --wash-05: rgba(255, 255, 255, 0.05);
-  --wash-06: rgba(255, 255, 255, 0.06);
-  --wash-08: rgba(255, 255, 255, 0.08);
-  --wash-12: rgba(255, 255, 255, 0.12);
-  --wash-15: rgba(255, 255, 255, 0.15);
-  --text-on-dark-55: rgba(255, 255, 255, 0.55);
-  --wash-70: rgba(255, 255, 255, 0.7);
-  --accent-wash-35: rgba(43, 92, 143, 0.35);
-  --accent-wash-30: rgba(43, 92, 143, 0.3);
-  --ok-update-wash-12: rgba(95, 184, 95, 0.12);
-  --ok-update-wash-25: rgba(95, 184, 95, 0.25);
-  --warn-gold-wash-12: rgba(251, 191, 36, 0.12);
-  --warn-gold-wash-15: rgba(251, 191, 36, 0.15);
-  --warn-gold-line: rgba(251, 191, 36, 0.4);
-  --info-light-wash: rgba(100, 181, 246, 0.12);
-  --purple-wash: rgba(206, 147, 216, 0.12);
-  --focus-line: rgba(100, 160, 255, 0.5);
-  --focus-wash: rgba(100, 160, 255, 0.08);
-  --keep-wash: rgba(90, 200, 120, 0.1);
-}
+@import './base.css';
+@import './analyzer_report.css';
 
 body {
   height: 100vh;
@@ -731,20 +561,6 @@ html.picking-path * {
   background: var(--surface-inset);
 }
 
-/* egui Panel Styling */
-.egui-panel {
-  background: var(--bg-panel);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 10px;
-}
-
-.panel-header {
-  margin-bottom: 8px;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 6px;
-}
-
 /* The Master Demo Queue's filters, a row of their own under its toolbar (#127). */
 .queue-filter-row {
   display: flex;
@@ -771,12 +587,6 @@ html.picking-path * {
   opacity: 0.45;
 }
 
-.panel-header h2, .panel-header h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-strong);
-}
-
 /* The Demo Analyzer's Cache all, beside the Demos title (#569). */
 .analyzer-cache-controls {
   display: flex;
@@ -786,18 +596,6 @@ html.picking-path * {
 
 .analyzer-cache-bar {
   width: 120px;
-}
-
-.flex-between {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  /* Let the two sides drop to their own row when they don't both fit,
-   * rather than fighting over one row and squeezing/overlapping — a
-   * squeeze-to-fit approach here previously collapsed the Highlight
-   * Details title to zero width instead of actually wrapping. */
-  flex-wrap: wrap;
-  row-gap: 6px;
 }
 
 /* Highlight Details' title can carry a full demo filename. On the rare
@@ -840,26 +638,12 @@ html.picking-path * {
   color: var(--text-secondary);
 }
 
-input[type="text"], input[type="number"], input[type="search"], select {
-  background: var(--bg-input);
-  color: var(--text-strong);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 4px 8px;
-  font-size: 12px;
-  outline: none;
-}
-
-input[type="text"]:focus, input[type="number"]:focus, input[type="search"]:focus, select:focus {
-  border-color: var(--primary-accent);
-}
-
 /* The map search: wide enough for a pattern, placeholder included. */
 #hd-maps-search {
   min-width: 18em;
 }
 
-/* The bare `appearance: none` reset above doesn't reliably suppress the
+/* The bare `appearance: none` reset in base.css doesn't reliably suppress the
    native up/down spin buttons on number inputs across Chromium/WebView2
    versions — they can still appear on hover, overlapping the value itself
    in narrow inputs like the Kill Range columns. The spin-button
@@ -873,19 +657,6 @@ input[type="number"]::-webkit-inner-spin-button {
 input[type="number"] {
   appearance: textfield;
   -moz-appearance: textfield;
-}
-
-/* Custom dropdown chevron — the global `appearance: none` reset (top of this
-   file) strips the native arrow with nothing to replace it, so every
-   <select> otherwise looks indistinguishable from a plain text field. */
-select,
-input.search-select-input {
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23aaaaaa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 10px 6px;
-  padding-right: 26px;
-  cursor: pointer;
 }
 
 /* searchable_select.js: a dropdown you can type into. The box looks like a
@@ -966,27 +737,6 @@ input.search-select-input {
   font-style: italic;
 }
 
-button {
-  background: var(--surface-raised);
-  color: var(--text-soft);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 4px 10px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--border-accent);
-  color: var(--text-strong);
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 button.primary-btn {
   background: var(--primary-accent);
   color: var(--text-strong);
@@ -1037,12 +787,6 @@ button.danger-btn {
 }
 
 /* Master Demo Queue Table */
-.table-wrapper {
-  overflow-x: auto;
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-}
-
 #master-demo-table {
   width: 100%;
   border-collapse: collapse;
@@ -1097,9 +841,7 @@ button.danger-btn {
   min-width: 4em !important;
 }
 
-/* Badges drop under a long name instead of squeezing it to nothing, and the
-   Actions cell may wrap so Locate, Use found copy and Remove drop to a second
-   line when the pane is too narrow for all three side by side (#1376). */
+/* Badges drop under a long name instead of squeezing it to nothing (#1376). */
 #master-demo-table td.queue-name-cell {
   flex-wrap: wrap;
 }
@@ -1107,6 +849,44 @@ button.danger-btn {
 #master-demo-table .locate-demo-btn,
 #master-demo-table .use-found-copy-btn {
   white-space: nowrap;
+}
+
+/* Use found copy and Locate under the demo name, on a line of their own; they
+   wrap to two lines when the name column is narrow (#1513). */
+#master-demo-table .queue-missing-actions {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+#master-demo-table .queue-missing-actions .look-again-row-btn {
+  font-size: 0.8em;
+  padding: 1px 6px;
+}
+
+/* How many demos are missing, and Look again, above the table (#1964). */
+.missing-demos-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--danger-light);
+}
+
+.missing-demos-line[hidden],
+.missing-demos-line .spinner[hidden] {
+  display: none;
+}
+
+/* The name cell clips and has no intrinsic width (above), so nothing else
+   holds the column open for the buttons: a floor of one button's width keeps
+   them whole when the pane is dragged to its narrowest, the wrapper scrolling
+   sideways instead of cutting them. On every row's column, so it never
+   changes when a row turns missing (#1513). */
+#master-demo-table th:nth-child(2) {
+  min-width: 96px;
 }
 
 #master-demo-table tr:hover {
@@ -1165,12 +945,6 @@ button.danger-btn {
   background: var(--accent-wash-30) !important;
 }
 
-.table-empty {
-  text-align: center;
-  color: var(--text-muted);
-  padding: 16px !important;
-}
-
 /* Teams list (#445) */
 .teams-unread-row {
   display: flex;
@@ -1204,6 +978,157 @@ button.danger-btn {
   padding: 0 4px;
   font-size: 11px;
   line-height: 1.2;
+}
+
+/* Find by Player (#2061): the window is a flex column, so only the results
+   table scrolls (its header stays put) and the buttons below it stay on
+   screen at any window height. */
+.modal-content.find-by-player,
+.modal-content.queue-attention-window {
+  display: flex;
+  flex-direction: column;
+  width: 92%;
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+}
+
+.find-by-player > * {
+  flex: 0 0 auto;
+}
+
+.find-by-player > .find-by-player-table-wrap {
+  flex: 1 1 auto;
+  min-height: 100px;
+  overflow: auto;
+}
+
+#find-by-player-table,
+.queue-attention-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+
+#find-by-player-table th,
+.queue-attention-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-control);
+  color: var(--text-subtle);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#find-by-player-table td,
+.queue-attention-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The checkbox, Type, Map, Length, Their name, In project and Same match
+   columns have fixed widths; the File column takes the rest and wraps long
+   names. */
+#find-by-player-table th:nth-child(1) { width: 32px; }
+#find-by-player-table th:nth-child(2) { width: 84px; }
+#find-by-player-table th:nth-child(3) { width: 120px; }
+#find-by-player-table th:nth-child(4) { width: 62px; }
+#find-by-player-table th:nth-child(5) { width: 150px; }
+#find-by-player-table th:nth-child(7) { width: 82px; }
+#find-by-player-table th:nth-child(8) { width: 86px; }
+
+/* Rows of one match (#2119) share a band down their left edge, in one of
+   two tints taken in turn, so two matches listed one after the other read
+   apart. Both are over 3:1 against the window (WCAG 1.4.11): --info-light
+   7.5:1, --text-subtle 7.2:1. */
+#find-by-player-table tr.find-by-player-match-odd td:first-child {
+  box-shadow: inset 3px 0 0 var(--info-light);
+}
+#find-by-player-table tr.find-by-player-match-even td:first-child {
+  box-shadow: inset 3px 0 0 var(--text-subtle);
+}
+
+.find-by-player-match-legend {
+  margin: 4px 0;
+}
+
+#find-by-player-table td:nth-child(6) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#find-by-player-table td.table-empty {
+  white-space: normal;
+}
+
+.find-by-player-grid {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.find-by-player-grid input {
+  flex: 1;
+}
+
+.find-by-player-kinds,
+.find-by-player-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.find-by-player-footer {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.find-by-player-folders {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  max-height: 72px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.find-by-player-folders li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 1px 0;
+}
+
+.find-by-player-folders li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-by-player-remove {
+  padding: 0 6px;
+  line-height: 1.2;
+}
+
+.find-by-player-cloud {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#find-by-player-table tr.find-by-player-held td {
+  color: var(--text-muted);
 }
 
 /* Configuration Tabs */
@@ -1472,6 +1397,20 @@ button.danger-btn {
   display: none;
 }
 
+/* Demos the game's batch skipped, and why (#2025), one line each. */
+#skipped-demos-warning {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+#skipped-demos-warning[hidden] {
+  display: none;
+}
+
 #export-pool-free-indicator,
 #render-footer-pool-free,
 #footer-audit-summary {
@@ -1602,10 +1541,38 @@ button.danger-btn {
   cursor: not-allowed;
 }
 
+.preview-progress {
+  margin-bottom: 8px;
+}
+
 .scan-status-row {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* A long file name breaks rather than run out of the panel. */
+.scan-status-row .status-indicator {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* queue_progress.js: exactly two lines high while a job asks for it; a name
+   too long even for that ends in an ellipsis. */
+.scan-status-row .two-lines {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  height: 2lh;
+}
+
+.scan-status-row:has(.two-lines) {
+  align-items: flex-start;
+}
+
+.scan-status-row .spinner {
+  flex-shrink: 0;
 }
 
 .demo-link-console {
@@ -1643,10 +1610,118 @@ button.danger-btn {
 }
 
 /* A confirmation opens on top of whichever modal asked for it (#356). With
-   every .modal at 1000, DOM order decided, and a modal declared after this
-   one (Clear Previews) covered the confirm it opened. */
+   every .modal at 1000, DOM order decides, and a modal declared after this
+   one would cover the confirm it opens. */
 #themed-confirm-modal {
   z-index: 1100;
+}
+
+/* Which demo the Demo Analyzer opens (analyzer_demo_choice_dialog.js): asked
+   when files arrive from Explorer, whatever window is up, so over all of them
+   (Setup's Make a movie copy is at 1050). */
+#analyzer-choice-modal {
+  z-index: 1060;
+}
+
+/* The unsaved-changes prompt: closing Studio asks it whatever is open, that
+   question included. Under a themed confirm, which its Save may open. */
+#unsaved-changes-modal {
+  z-index: 1070;
+}
+
+/* The list of moved demos (moved_demos_dialog.js): under every other dialog,
+   so one that opens without waiting, like closing Studio's, is never behind it. */
+#moved-demos-modal {
+  z-index: 999;
+}
+
+#moved-demos-modal .moved-demos-content {
+  max-width: 560px;
+  padding: 20px;
+}
+
+.moved-demos-all {
+  margin-top: 12px;
+}
+
+.moved-demos-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.moved-demos-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  word-break: break-word;
+}
+
+.moved-demos-row[hidden] {
+  display: none;
+}
+
+.moved-demos-lines {
+  display: flex;
+  flex-direction: column;
+}
+
+.moved-demos-name {
+  font-weight: 600;
+}
+
+.moved-demos-folder {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.moved-demos-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
+#analyzer-choice-modal .analyzer-choice-content {
+  max-width: 560px;
+  padding: 20px;
+}
+
+.analyzer-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.analyzer-choice-demo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  word-break: break-word;
+}
+
+.analyzer-choice-name {
+  font-weight: 600;
+}
+
+.analyzer-choice-folder,
+.analyzer-choice-note {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.analyzer-choice-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  justify-content: flex-end;
 }
 
 .modal-content {
@@ -1719,158 +1794,154 @@ button.danger-btn {
   border-color: var(--accent-line);
 }
 
-/* ── Demo Analyzer ─────────────────────────────────────────────────────────── */
-
-.analyzer-subtabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 6px;
-  margin-bottom: 10px;
-  flex-shrink: 0;
-}
-
-.analyzer-subtab-btn {
-  background: var(--surface-control);
-  color: var(--text-subtle);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 4px 12px;
-}
-
-.analyzer-subtab-btn.active {
-  background: var(--primary-accent);
-  color: var(--text-strong);
-  border-color: var(--accent-line);
-}
-
-/* Same button:hover:not(:disabled) specificity override as the other
-   .active:hover tab-button rules in this file. */
-.analyzer-subtab-btn.active:hover {
-  background: var(--primary-accent);
-  color: var(--text-strong);
-  border-color: var(--accent-line);
-}
-
-.analyzer-tab-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 4px 2px;
-}
-
-.analyzer-empty {
-  color: var(--text-muted);
-  padding: 24px;
-  text-align: center;
-}
-
 /* Under "Analyzing demo… 40%" while a demo opens (analyzer_loading.js). */
 .analyzer-loading-bar {
   max-width: 320px;
   margin: -12px auto 0;
 }
 
-.analyzer-heading {
-  font-size: 15px;
-  color: var(--text-strong);
-  margin-bottom: 10px;
-}
-
-.analyzer-section {
-  margin-bottom: 14px;
-}
-
-.analyzer-section-title {
-  font-size: 12px;
+/* #1547: a demo that plays on an old map build from Studio's map builds, and
+   the Master Queue's note of those demos: news, not a warning. */
+.analyzer-info-banner,
+.map-builds-note {
+  border: 1px solid var(--border-color);
   color: var(--text-secondary);
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 4px;
-  margin-bottom: 6px;
-}
-
-.analyzer-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px;
-}
-
-.analyzer-kv-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.analyzer-kv-table .kv-label {
-  color: var(--text-muted);
-  padding: 3px 10px 3px 0;
-  white-space: nowrap;
-  vertical-align: top;
-}
-
-.analyzer-kv-table .kv-value {
-  /* A file name with no spaces would run under the next column (#46). */
-  overflow-wrap: break-word;
-  padding: 3px 0;
-  color: var(--text-emphasis);
-}
-
-.analyzer-kv-table thead th {
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border-color);
-  font-size: 11px;
-}
-
-.analyzer-table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: 12px;
-}
-
-.analyzer-table th {
-  background: var(--surface-control);
-  color: var(--text-subtle);
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border-color);
-  font-weight: 600;
-  position: sticky;
-  top: 0;
-}
-
-.analyzer-table td {
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border-faint);
-}
-
-.scoreboard-group-header td {
-  padding-top: 10px;
-  font-weight: 700;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.scoreboard-spacer-row td {
-  padding: 2px;
-  border-bottom: none;
-}
-
-.scoreboard-player-row:hover {
-  background: var(--wash-05);
-}
-
-.analyzer-total-row td {
-  border-top: 1px solid var(--border-color);
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.analyzer-warning-banner {
-  background: var(--warn-gold-wash-12);
-  border: 1px solid var(--warn-gold-line);
-  color: var(--warn-gold);
   border-radius: 3px;
   padding: 8px 12px;
   font-size: 12px;
   margin-bottom: 10px;
+}
+
+.map-builds-note {
+  margin: 8px 0;
+}
+
+/* #2065: the Master Demo Queue's needs-attention bar, which stays while
+   anything needs attention, and its Review & fix window (the Find by Player
+   window's layout, so only the body scrolls). */
+.queue-attention-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-bar[hidden] {
+  display: none;
+}
+
+.queue-attention-bar-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-attention-review-btn {
+  flex-shrink: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-window > .queue-attention-body {
+  flex: 1 1 auto;
+  min-height: 100px;
+  overflow: auto;
+}
+
+.queue-attention-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.queue-attention-heading h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+}
+
+/* The window's Split and Repair are full-size buttons, not the row's badges. */
+.queue-attention-window .multimap-split-btn,
+.queue-attention-window .damaged-repair-btn {
+  flex-shrink: 0;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 2px;
+  color: var(--text-soft);
+  background: var(--surface-raised);
+  border-color: var(--border-color);
+}
+
+.queue-attention-window .multimap-split-btn:hover:not(:disabled),
+.queue-attention-window .damaged-repair-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-accent);
+  color: var(--text-strong);
+}
+
+#map-warning-banner {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 12px;
+}
+
+#map-warning-banner[hidden] {
+  display: none;
+}
+
+/* A section's table: about eight rows show, then it scrolls. */
+.queue-attention-table-wrap {
+  max-height: 300px;
+  overflow: auto;
+}
+
+.queue-attention-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.queue-attention-table th:nth-child(1) { width: 26%; }
+.queue-attention-table th:nth-child(3) { width: 200px; }
+.queue-attention-table th:nth-child(4) { width: 64px; }
+.queue-attention-maps-table th:nth-child(1) { width: 130px; }
+.queue-attention-maps-table th:nth-child(2) { width: auto; }
+.queue-attention-maps-table th:nth-child(3) { width: 26%; }
+.queue-attention-maps-table th:nth-child(4) { width: 260px; }
+.queue-attention-maps-table th:nth-child(5) { width: 64px; }
+
+.queue-attention-table td.queue-attention-x {
+  overflow: visible;
+  text-overflow: clip;
+  text-align: center;
+}
+
+.queue-attention-maps-table .map-warning-actions {
+  white-space: normal;
+}
+
+.queue-attention-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.demo-group-ungroup-btn {
+  flex-shrink: 0;
+  font-size: 0.75em;
+  font-weight: normal;
+  padding: 0 6px;
 }
 
 /* #217: a demo that recorded more than one map, above every analyzer tab. */
@@ -1912,49 +1983,6 @@ button.danger-btn {
 .split-progress-text {
   font-size: 0.9em;
   color: var(--text-muted);
-}
-
-.analyzer-toolbar {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 10px;
-}
-
-.analyzer-hero-card {
-  border: 1.5px solid var(--border-color);
-  border-radius: 4px;
-  padding: 12px;
-  background: var(--bg-card);
-  margin-bottom: 12px;
-}
-
-.analyzer-hero-name {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--text-strong);
-}
-
-.analyzer-hero-sub {
-  font-size: 11px;
-  letter-spacing: 0.5px;
-  margin-top: 2px;
-}
-
-.analyzer-hero-links a {
-  color: var(--link);
-  text-decoration: underline;
-}
-
-.analyzer-hero-status {
-  display: flex;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-color);
-  font-size: 11px;
-  color: var(--text-secondary);
 }
 
 /* #207: a demo this install's game can't play. #920: one with no camera data. */
@@ -2150,6 +2178,8 @@ button.danger-btn {
 }
 
 .batch-results-row-missing td:first-child,
+.batch-results-row-skipped td:first-child,
+.batch-results-row-no_video td:first-child,
 .batch-results-row-failed td:first-child {
   color: var(--danger-light);
 }
@@ -2157,6 +2187,7 @@ button.danger-btn {
 .batch-results-row-unrenderable td:first-child,
 .batch-results-row-cut_short td:first-child,
 .batch-results-row-late td:first-child,
+.batch-results-row-obs_salvaged td:first-child,
 .batch-results-row-short td:first-child,
 .batch-results-row-short_plan td:first-child {
   color: var(--warn);
@@ -2167,7 +2198,8 @@ button.danger-btn {
   color: var(--text-muted);
 }
 
-.batch-results-row-ok td:first-child {
+.batch-results-row-ok td:first-child,
+.batch-results-row-rendered td:first-child {
   color: var(--ok-light);
 }
 
@@ -2229,235 +2261,6 @@ button.danger-btn {
 
 .command-suggest-noop .command-suggest-name {
   opacity: 0.6;
-}
-
-/* #192: the Flags tab. */
-.analyzer-team-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  margin-right: 4px;
-  vertical-align: baseline;
-}
-
-.analyzer-flag-cards {
-  grid-template-columns: repeat(2, 1fr);
-}
-
-.analyzer-steam-ids {
-  display: flex;
-  gap: 6px 16px;
-  flex-wrap: wrap;
-  align-items: center;
-  margin-top: 8px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.analyzer-copy-btn {
-  padding: 1px 6px;
-  font-size: 10px;
-  margin-left: 4px;
-}
-
-.analyzer-stat-cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-.analyzer-stat-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 3px;
-  padding: 10px;
-}
-
-.stat-title {
-  font-size: 10px;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.stat-value {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--text-strong);
-  margin-top: 4px;
-}
-
-.stat-badge {
-  font-size: 10.5px;
-  margin-top: 2px;
-}
-
-/* Was a 2-column grid (Weapon Breakdown next to Kill Streaks) — squeezed
-   Kill Streaks into half-width on anything narrower than an ultrawide
-   monitor (#148). Stacked full-width instead; Kill Streaks especially
-   needed the room. */
-.analyzer-stacked-sections {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.analyzer-progress {
-  display: inline-block;
-  width: 60px;
-  height: 6px;
-  background: var(--surface-raised);
-  border-radius: 2px;
-  overflow: hidden;
-  vertical-align: middle;
-}
-
-.analyzer-progress-fill {
-  height: 100%;
-  background: var(--primary-accent);
-}
-
-.analyzer-progress-label {
-  font-size: 10.5px;
-  color: var(--text-quiet);
-  margin-left: 4px;
-}
-
-.killstreak-subrow td {
-  color: var(--text-quiet);
-  border-bottom: none;
-}
-
-.analyzer-collapsible {
-  margin-bottom: 10px;
-}
-
-.analyzer-collapsible summary {
-  cursor: pointer;
-  font-weight: 600;
-  padding: 6px 0;
-}
-
-.analyzer-timeline-legend {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 8px;
-  font-size: 12px;
-}
-
-.analyzer-timeline-tooltip {
-  position: absolute;
-  pointer-events: none;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: 3px;
-  padding: 4px 8px;
-  font-size: 11px;
-  white-space: nowrap;
-  z-index: 5;
-}
-
-/* Kill Map tab (#448): the overview image with an SVG of death markers laid
-   exactly over it, both scaled together. */
-.analyzer-killmap {
-  position: relative;
-  max-width: 1024px;
-  margin-bottom: 8px;
-}
-
-.analyzer-killmap img {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-}
-
-.analyzer-killmap svg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.analyzer-killmap circle {
-  stroke: var(--surface-black);
-  stroke-width: 1.5;
-  cursor: default;
-}
-
-.analyzer-killmap circle:hover {
-  stroke: var(--text-strong);
-  stroke-width: 2.5;
-}
-
-.analyzer-note {
-  color: var(--text-muted);
-  font-size: 12px;
-  margin-bottom: 8px;
-}
-
-.analyzer-weapon-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 8px;
-  font-size: 11px;
-}
-
-.weapon-filter-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.weapon-filter-toggle-all {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-weight: 600;
-  cursor: pointer;
-  padding: 0;
-}
-
-.weapon-filter-group label {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-}
-
-.legend-swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  margin-right: 5px;
-  vertical-align: middle;
-}
-
-.analyzer-chat-log {
-  max-height: 60vh;
-  overflow-y: auto;
-  background: var(--surface-sunken);
-  border: 1px solid var(--border-color);
-  border-radius: 2px;
-  padding: 6px 10px;
-}
-
-.analyzer-chat-row {
-  font-size: 12px;
-  padding: 2px 0;
-  line-height: 1.5;
-}
-
-.chat-timestamp {
-  color: var(--text-faint);
-  font-family: monospace;
-  margin-right: 4px;
 }
 
 /* Demo Analyzer — Explorer sidebar (Quick Links + folder tree) + single-folder
@@ -2777,10 +2580,6 @@ button.danger-btn {
 .analyzer-demo-row.selected {
   background: var(--accent-wash-35);
   color: var(--text-strong);
-}
-
-.text-muted {
-  color: var(--text-muted);
 }
 
 /* Keyboard Navigation Highlight */
@@ -3623,6 +3422,17 @@ input[type="checkbox"].hd-box-pattern {
   width: 30%;
 }
 
+/* Watch in Game and Test Capture (#2113): two small buttons, side by side. */
+#detail-streaks-table td.col-try {
+  white-space: nowrap;
+}
+#detail-streaks-table .streak-try-btn {
+  padding: 0 5px;
+  min-width: 0;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+
 /* Clip names are long (demo, player, kills), so the Clip Name column grows
    with the row instead of staying at the input's minimum (#46). */
 #detail-streaks-table th.col-clip-name {
@@ -3656,6 +3466,12 @@ input[type="checkbox"].hd-box-pattern {
    narrow layout below can tighten them without !important. */
 #detail-streaks-table td {
   padding: 8px;
+}
+
+/* A row that grows (a flag wraps in a narrow Kills column) must not move
+   the box being typed in. */
+#detail-streaks-table td:has(> .streak-notes-input) {
+  vertical-align: top;
 }
 
 #detail-streaks-table .streak-clip-name-input {
@@ -3721,6 +3537,16 @@ input[type="checkbox"].hd-box-pattern {
   #detail-streaks-table .col-details {
     display: none;
   }
+
+  /* The Try buttons stack (#2113): side by side they pushed a 699 px pane
+     23 px past its edge. */
+  #detail-streaks-table td.col-try {
+    white-space: normal;
+  }
+
+  #detail-streaks-table .streak-try-btn {
+    display: block;
+  }
 }
 
 /* What was going on at the flags at the highlight's kills (#1132,
@@ -3735,6 +3561,79 @@ input[type="checkbox"].hd-box-pattern {
   white-space: nowrap;
   color: var(--text-muted);
   cursor: help;
+}
+
+/* A highlight another copy of its recording holds (#1584,
+   queue_same_highlights.js): under the kill count. */
+.same-highlight-badge {
+  margin-top: 2px;
+  /* Never wider than the Kills column, whatever the demo's name. */
+  max-width: 100%;
+  font-size: 0.75em;
+  color: var(--text-subtle);
+  cursor: help;
+}
+
+/* The other copy's name, on one line under the text. Its start gives way to
+   an ellipsis; its end, where copies' names differ, always shows. */
+.same-highlight-name {
+  display: flex;
+  white-space: pre;
+}
+
+.same-highlight-name-start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The slot a row's note goes in (detail_pane.js redraws it while a note is
+   typed): nothing at all when empty, so it never moves the part chip that
+   follows it onto a line of its own. */
+.same-highlight-slot {
+  /* Sized by the cell, never the cell by it: a flag typed into a note must
+     not widen the Kills column and move the box being typed in. */
+  width: 0;
+  min-width: 100%;
+}
+
+.same-highlight-slot:empty {
+  display: none;
+}
+
+/* The Kills column keeps room for a flag's longest word even while no row
+   shows a flag, so a flag wraps over a few lines, not many; the slot
+   itself adds nothing to the column's width (above). */
+.streak-kills {
+  min-width: 5rem;
+}
+
+/* Two copies' marks or notes differ: the owner has to settle it. The flag
+   and its button share one line when the Kills column has room, and wrap
+   when it has not: a nowrap line made the first flag typed into a note
+   widen the column and shift every column after it under the caret. */
+.same-highlight-conflict-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.same-highlight-badge.same-highlight-conflict {
+  margin-top: 0;
+  color: var(--warn-deep);
+  font-weight: bold;
+}
+
+.same-highlight-use-btn {
+  font-size: 0.75em;
+  padding: 1px 4px;
+  background: transparent;
+  color: var(--warn-deep);
+  border: 1px solid var(--warn-deep);
+  border-radius: 2px;
+  cursor: pointer;
 }
 
 .streak-notes-input {
@@ -4683,6 +4582,14 @@ button.setup-skip:hover:not(:disabled) {
   opacity: 0.6;
 }
 
+/* A partial OBS take (#2110): the mark beside its name. */
+.rj-partial {
+  color: var(--warn-amber);
+  font-size: 0.8em;
+  font-weight: 600;
+  cursor: help;
+}
+
 .take-sheet-checks h3 {
   margin: 12px 0 4px;
   font-size: 1em;
@@ -4729,6 +4636,146 @@ button.setup-skip:hover:not(:disabled) {
 
 .whats-new-scroll > h3:first-child {
   margin-top: 4px;
+}
+
+/* Report a problem / Suggest something (#934), report_problem.js. */
+.report-content {
+  max-width: 640px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.report-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding-right: 6px;
+}
+
+.report-scroll > h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.report-choice {
+  border: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+/* display: flex above would otherwise win over the hidden attribute. */
+.report-choice[hidden] {
+  display: none;
+}
+
+.report-choice legend {
+  width: 100%;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+}
+
+.report-label {
+  display: block;
+  margin: 4px 0;
+  color: var(--text-muted);
+}
+
+.report-description {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.report-files,
+.report-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.report-file {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-faint);
+}
+
+.report-file label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.report-file-name {
+  overflow-wrap: anywhere;
+}
+
+.report-file-size {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.report-file-what {
+  grid-column: 1 / -1;
+  padding-left: 22px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.report-versions li {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.report-privacy {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.report-progress,
+.report-saved {
+  margin-top: 10px;
+}
+
+.report-send-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-too-big,
+.report-public,
+.report-next {
+  font-size: 12px;
+}
+
+.report-public {
+  color: var(--text-muted);
+}
+
+.report-too-big {
+  color: var(--warn);
+}
+
+.report-footer {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+
+/* Start a new report sits apart from Close and Save, on the left (#1621). */
+.report-new-btn {
+  margin-right: auto;
 }
 
 .whats-new-status {
@@ -4815,11 +4862,6 @@ button.setup-skip:hover:not(:disabled) {
   overflow-y: auto;
   border-top: 1px solid var(--border-color);
   padding-top: 8px;
-}
-
-.update-modal-notes h3 {
-  font-size: 13px;
-  margin-bottom: 4px;
 }
 
 /* A flex summary loses the browser's own triangle, so it draws one. */
@@ -5019,4 +5061,148 @@ input.field-invalid { border-color: var(--danger-light); }
 /* The placeholder says what to type; the default input width cut it (#46). */
 #blender-frames-input {
   min-width: 22em;
+}
+
+/* The line under a save prompt's question names the project file, whose name
+   can be long with no space to break at (#1747). */
+#unsaved-changes-target,
+#clear-all-target {
+  overflow-wrap: anywhere;
+}
+
+/* #1668: Highlight Details' warning for a damaged demo, above the list. */
+.detail-damage-warning {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--danger-light);
+  border-radius: 2px;
+  color: var(--danger-light);
+  font-size: 0.9em;
+}
+
+.detail-damage-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.detail-damage-afterroll {
+  flex-basis: 100%;
+  color: var(--text-muted);
+}
+
+/* The setting values view (#478, setting_values.js). */
+.setting-values-content {
+  width: min(1100px, 92vw);
+  /* Fixed, so the window doesn't shrink and move while a name is typed. */
+  height: 88vh;
+  max-height: 88vh;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+}
+
+.setting-values-source {
+  font-weight: bold;
+  margin: 0 0 4px;
+}
+
+.setting-values-source.setting-values-live {
+  color: var(--ok);
+}
+
+.setting-values-notes {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.setting-values-controls {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.setting-values-table-wrap {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+}
+
+.setting-values-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.setting-values-table th:nth-child(1) {
+  width: 21%;
+}
+
+.setting-values-table th:nth-child(2),
+.setting-values-table th:nth-child(3) {
+  width: 13%;
+}
+
+.setting-values-table th:nth-child(4),
+.setting-values-table th:nth-child(5) {
+  width: 26.5%;
+}
+
+.setting-values-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-dark);
+  text-align: left;
+}
+
+.setting-values-table th,
+.setting-values-table td {
+  padding: 3px 8px;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.setting-values-dim {
+  color: var(--text-muted);
+}
+
+.setting-values-changed {
+  color: var(--warn-salmon);
+}
+
+/* A value that isn't the setting's default (#1980). */
+.setting-values-not-default {
+  color: var(--info-light);
+}
+
+/* The other build's default, and what else is blue. */
+.setting-values-has-tooltip {
+  cursor: help;
+}
+
+.setting-values-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+/* What a newly started game sets and other stated values, live (#478). */
+.setting-values-small {
+  opacity: 0.75;
+  font-size: 11px;
+}
+
+.setting-values-count,
+.setting-values-not-settings {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 6px;
 }

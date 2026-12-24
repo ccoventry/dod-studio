@@ -7,7 +7,9 @@ nodes (issue #330). It needs no per-build address, but it does rely on four
 facts only the binary can prove:
 
   1. The engine's `cl_enginefunc_t` is where the SDK says: slots 38/39 are
-     `Cmd_Argc`/`Cmd_Argv` and slot 20 is `pfnClientCmd`. The table is found
+     `Cmd_Argc`/`Cmd_Argv`, slot 20 is `pfnClientCmd` and slot 37 is
+     `Cvar_SetValue`, which `old_name_notice.rs` sets a renamed name's new
+     cvar with (#1877). The table is found
      by its shape -- `.text` pointers, then the six API-struct pointers at
      82..87 (`pTriAPI` .. `pVoiceTweak`), then `.text` again.
   2. Slot 102 returns the list head (`mov eax, [head]; ret`, possibly behind
@@ -18,14 +20,21 @@ facts only the binary can prove:
   4. The engine registers `playdemo` and `viewdemo` as commands at all, and
      `connect`, `listen`, `retry` and `reconnect`, which `connect_guard.rs`
      wraps the same way (issue #451).
+  5. Slot 101 (`pfnGetFirstCvarPtr`) returns the cvar list head, which
+     `cvar_list.rs` walks for Studio's setting values view (#478): the
+     function that prints "Can't register variable %s, already defined"
+     (`Cvar_RegisterVariable`) links new cvars into that same global, through
+     `next` at `+0x10`, and stores the parsed value at `+0xc`: the SDK's
+     `cvar_t` `{ name, string, flags, value, next }`.
 
 The offsets come out of the Rust sources rather than being restated here.
 
 Usage:
     python goldsrc-hooks/tools/verify_cmd_list_slots.py [path-to-hw.dll ...]
 
-Defaults to both installs: the pre-Anniversary movies build and the stock
-25th Anniversary one (read only). Needs `pip install pefile capstone`.
+Defaults to both movie installs: `Half-Life - PRE-Anniversary for Movies`
+and `Half-Life - POST-Anniversary for Movies` (25th Anniversary engine), read
+only. Needs `pip install pefile capstone`.
 """
 
 import re
@@ -45,7 +54,7 @@ DEFAULT_DLLS = [
     STEAM / "Half-Life - POST-Anniversary for Movies" / "hw.dll",
 ]
 SRC = Path(__file__).resolve().parent.parent / "src"
-RUST = [SRC / "cmd_list.rs", SRC / "demo_reload.rs", SRC / "connect_guard.rs", SRC / "engine" / "client_cmd.rs"]
+RUST = [SRC / "cmd_list.rs", SRC / "cvar_list.rs", SRC / "demo_reload.rs", SRC / "connect_guard.rs", SRC / "engine" / "client_cmd.rs"]
 
 
 def rust_const(name, rust=RUST):
@@ -121,6 +130,30 @@ def verify(path):
     check(any("[ebp + 8]" in i for i in argv), f"slot 39 (Cmd_Argv) takes an index: {argv[:6]}")
     client_cmd = rust_const("SLOT_CLIENT_CMD")
     check(client_cmd == 20, f"SLOT_CLIENT_CMD is 20 (pfnClientCmd), as engine/client_cmd.rs documents")
+    # Cvar_SetValue writes a whole number with "%d" before it calls Cvar_Set.
+    set_value = body(slot(37), limit=40)
+    pushed = [int(i.split()[1], 16) - base for i in set_value if re.match(r"push 0x[0-9a-f]+$", i)]
+    check(any(img[p:p + 3] == b"%d\0" for p in pushed if 0 <= p < len(img) - 3),
+          f"slot 37 (Cvar_SetValue) pushes \"%d\": {set_value[:8]}")
+    # ...and it calls Cvar_Set: the function that pushes "Cvar_Set: variable
+    # %s not found". Read straight through, not by `body`, since the 25th
+    # Anniversary build jumps over its "%f" branch, and any call counts, since
+    # that build's last one is the stack-cookie check.
+    calls = []
+    for ins in md.disasm(img[slot(37):slot(37) + 0xc0], base + slot(37)):
+        if ins.mnemonic == "call" and ins.op_str.startswith("0x"):
+            calls.append(int(ins.op_str, 16) - base)
+        if ins.mnemonic == "ret":
+            break
+    not_found = img.find(b"Cvar_Set: variable %s not found")
+    def pushes_not_found(rva):
+        return not_found >= 0 and any(
+            f"push {base + not_found:#x}" == f"{i.mnemonic} {i.op_str}"
+            for i in md.disasm(img[rva:rva + 0x80], base + rva))
+    cvar_set = [c for c in calls if pushes_not_found(c)]
+    check(len(cvar_set) == 1,
+          f"slot 37 calls Cvar_Set once, the function that pushes \"Cvar_Set: variable %s not found\": "
+          f"{[hex(c) for c in cvar_set]} of calls {[hex(c) for c in calls]}")
 
     # -- 2. the list walkers --------------------------------------------------
     first = rust_const("SLOT_GET_FIRST_CMD_FUNCTION_HANDLE")
@@ -163,13 +196,42 @@ def verify(path):
     for command in (b"playdemo", b"viewdemo", b"connect", b"listen", b"retry", b"reconnect"):
         check(img.find(command + b"\0") >= 0, f"`{command.decode()}` is a string in the engine")
 
+    # -- 5. the cvar list (#478) ----------------------------------------------
+    first_cvar = rust_const("SLOT_GET_FIRST_CVAR_PTR")
+    cvar_head = body(slot(first_cvar))
+    check(len(cvar_head) == 2 and re.match(r"mov eax, dword ptr \[0x[0-9a-f]+\]$", cvar_head[0])
+          and cvar_head[1] == "ret", f"slot {first_cvar} returns the cvar list head: {cvar_head}")
+    found = re.search(r"\[(0x[0-9a-f]+)\]", cvar_head[0]) if cvar_head else None
+    cvar_global = int(found.group(1), 16) if found else None
+    check(cvar_global is not None and cvar_global != head_global,
+          f"the cvar list head {cvar_global and hex(cvar_global)} is not the command list's")
+    message = img.find(b"Can't register variable %s, already defined\n\0")
+    register = []
+    if message >= 0:
+        pattern = struct.pack("<I", base + message)
+        i = img.find(pattern, t0, t1)
+        while i != -1:
+            register.append(i)
+            i = img.find(pattern, i + 1, t1)
+    links = False
+    for use in register:
+        start = img.rfind(b"\x55\x8b\xec", t0, use)
+        text_ins = [f"{i.mnemonic} {i.op_str}" for i in md.disasm(img[start:use + 0x140], base + start)]
+        on_head = cvar_global is not None and any(f"[{cvar_global:#x}]" in t for t in text_ins)
+        next_at_10 = any(re.match(r"mov dword ptr \[e\w\w \+ 0x10\], e\w\w$", t) for t in text_ins)
+        value_at_c = any(re.match(r"fstp dword ptr \[e\w\w \+ 0xc\]$", t) for t in text_ins)
+        if on_head and next_at_10 and value_at_c:
+            links = True
+            print(f"     +{start:#x}: Cvar_RegisterVariable links into [{cvar_global:#x}], next at +0x10, value at +0xc")
+    check(links, "Cvar_RegisterVariable links cvars into slot 101's list, next at +0x10, value at +0xc")
+
     return ok
 
 
 def main():
     dlls = [Path(p) for p in sys.argv[1:]] or DEFAULT_DLLS
     ok = all([verify(p) for p in dlls])
-    print("\nCOMMAND LIST VERIFIED" if ok else "\nMISMATCH -- do not ship")
+    print("\nCOMMAND AND CVAR LISTS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 
 

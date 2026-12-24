@@ -5,6 +5,15 @@ channels (`stable`, `experimental`) relate to `main`/`dev`. Written up because
 this isn't obvious from the workflow files alone and is easy to forget
 between releases — refer back here instead of re-deriving it.
 
+## Two kinds of dev build
+
+"Dev" names two different things, and they behave differently, so the docs, issues and PRs use two terms:
+
+- **Local dev:** Studio run from the repo with `npm run tauri dev` or `cargo run`. No installer; resources load from the repo tree.
+- **Experimental build** (the older name was "dev channel build"): the installed, on-demand build the "Release studio (Experimental)" workflow publishes (tag `experimental-latest`, the experimental channel below).
+
+The distinction is load-bearing for anything about resource or localization loading: the weapon-name bug (PRs #176, #177, #178) only ever showed in the installed build, since local dev ran from inside the repo tree. When a report says "the dev build" and the two would behave differently, ask which one before diagnosing.
+
 ## Where a version number lives
 
 Four files carry a `version` field, but they don't all mean the same thing:
@@ -31,6 +40,16 @@ So a routine merge to `main` just becomes the next patch automatically — `0.1.
 
 The workflow also accepts an optional `workflow_dispatch` `version` input — a manual override for the rare case that needs one (e.g. skipping a patch number, or re-cutting a release). Leave it blank for the normal auto-computed path.
 
+**No release with unchecked test steps (#1909).** Before a `dev` → `main` release PR, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked (these are steps of PRs merged before the test-before-merge rule, docs/pr_rules.md, "Test steps run before merge"; no new step is added for a merged PR): run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands before the release.
+
+**Right after each stable release, check the web analyzer.** The same push to `main` publishes the site (`.github/workflows/deploy_web.yml`), and a failed run leaves the previous site up with no other sign. Check that:
+- the "Deploy Web App to GitHub Pages" run on `main` is green (if it failed on a download, re-run it);
+- `https://ccoventry.github.io/dod-studio/` loads with its styles;
+- dropping `test-fixtures/ci_fixture.dem` on it fills all 8 tabs, and the Chat Log's Team filter starts with "All";
+- the browser's network panel shows `assets/web_analyzer_bg-<hash>.wasm` served as `application/wasm`, and no 404.
+
+**Right after each stable release, merge `main` back into `dev`:** a PR from a branch off `dev` that merges `origin/main` (a merge commit, never a squash, CLAUDE.md), so the release's merge commit is on `dev` too. It changes no files, so a check of its empty diff is its review: its findings comment is `## Review findings` / `none`, and the merge train takes it like any other PR (PR #1800 is the example).
+
 Published as a real (non-draft, non-prerelease) GitHub Release tagged `v<version>` and named `DoD Studio v<version>` (releases up to v0.1.3 were named "DoD Tools Studio"). The body is "See assets below to download." followed by the release notes, covering the PRs merged since the previous stable tag (see "Release notes" below). The `stable` update channel polls this via GitHub's `/releases/latest` alias, which only ever resolves to a release like this one.
 
 ## Experimental channel — manual, on-demand
@@ -52,7 +71,7 @@ Neither release workflow runs the tests. Every commit on `dev` and `main` arrive
 
 - **On the commit itself, or on a commit with the same tree.** A stable release builds main's `dev` → `main` merge commit, and CI never runs on main, so its CI is on the merge's second parent (`dev`'s tip) or the PR head. That counts because the rulesets require an up-to-date branch: the merge commit's tree equals the PR head's, and CI's pull_request run tested exactly that tree. A commit no CI run tested (an admin push, say) fails.
 - **The latest run per commit counts**, so a re-run replaces a failure. `success`, `neutral` and `skipped` pass, as in the rulesets.
-- **It waits** (up to 45 minutes) while a run is still going, e.g. dev's push CI right after a merge.
+- **It waits** (up to 25 minutes, the workflows' `--timeout`) while a run is still going, e.g. dev's push CI right after a merge.
 
 Locally: `python .github/scripts/require_ci_passed.py --sha <commit> --branch main`.
 
@@ -80,7 +99,9 @@ Matched like the `Release note:` line (case-insensitive, `notes` too, bold or li
 
 **A hand-written summary per version.** When `.github/release_notes/<version>.md` exists, its content is printed first under "What's new". The version is the experimental workflow's input without the `-<run number>` (an experimental `0.2.0-57` build reads `0.2.0.md`) or the stable workflow's computed version, so one file serves both the experimental builds heading to a version and its stable release. Write it for a release worth a summary (0.2.0 has one); routine patches need none.
 
-**In the app.** The same step copies the body to `studio/public/release_notes.md` (gitignored), which Vite puts beside `index.html`, so the build's What's New window (`whats_new.js`, #1013) shows its own notes offline. The window reads them with `release_notes_view.js`: it leaves out what comes before the first heading (the workflow's first line) and the "Full diff" link, and folds the `<details>` list of PR titles. Other versions come from `GET /repos/ccoventry/dod-studio/releases` (`native::shared::release_history`), so a change to the body's layout shows in the app too.
+**New since the previous experimental build.** The experimental workflow passes `--since-experimental`, so the body opens with `## New since <previous version>`: the `### New` / `### Fixed` / `### Changed` notes of the PRs merged after the commit the current `experimental-latest` release was built from. Everything below it (the since-the-stable-tag notes and the list of every PR title, `### All N pull requests`) folds into one `<details>` titled "Everything since vX.Y.Z" (the app shows that fold with its New / Fixed / Changed headings and no PR titles). The script reads that release (`gh release view experimental-latest`) in the Collect release notes step, before the delete step removes it: the version from its name ("DoD Studio 0.2.1-15 (experimental)"), the commit from its body ("Built from commit <40 hex>"). With no such release, no commit line, or a commit that is not an ancestor of the target, the section is left out and the body is the old layout (stderr says why); nothing fails. `Supersedes release note:` applies first over the whole range, so a superseded PR is in neither list. Stable releases do not pass the flag and are unchanged. For a local dry run, `--since-commit <sha> --since-version 0.2.1-15` names the previous build by hand.
+
+**In the app.** The same step copies the body to `studio/public/release_notes.md` (gitignored), which Vite puts beside `index.html`, so the build's What's New window (`whats_new.js`, #1013) shows its own notes offline. The window reads them with `release_notes_view.js`: it leaves out what comes before the first heading (the workflow's first line) and the "Full diff" link, and folds the `<details>` list of PR titles under "everything else" (in an experimental body that fold holds the grouped notes, and the "All N pull requests" title list is left out, so the app shows the new-since section first and the notes since the stable tag folded below it). Other versions come from `GET /repos/ccoventry/dod-studio/releases` (`native::shared::release_history`), so a change to the body's layout shows in the app too.
 
 **Locally** (needs `gh` logged in; prints to stdout without `--output`):
 
@@ -99,10 +120,15 @@ They changed once, from `DoD Tools Studio` / `com.dodtools.studio` / `desktop-st
 
 A push to `main` also runs `.github/workflows/sync_wiki.yml`, which publishes `docs/wiki/` and the generated Commands page to the GitHub wiki (#493); that is separate from the releases.
 
-## Open questions (not yet decided — your call)
+## Settled questions
 
-**Should the experimental channel's version input auto-detect instead of staying manual?**
-Right now it asks you to type a version guess every time. It *could* mirror stable's approach — read `dev`'s own `Cargo.toml` major.minor and auto-compute a patch guess the same way (highest existing `v<major>.<minor>.*` tag + 1), making the input optional with that as the default and a manual override still available for a deliberate minor/major signal. The one thing that computation can't know on its own is *intent* — whether the work currently on `dev` is heading toward a patch or a minor/major bump — so it would still occasionally need a manual override, just less often than every single dispatch. Worth doing if the manual entry keeps being a "wait, what number was I on" moment; not worth doing if it rarely comes up. (This would mean editing `release_experimental.yml` — flag if you want that built.)
+The owner answered these on the standing question list: auto-detect waits until typing the version becomes a pain, an experimental release is cut only when new work has landed on `dev` since the last one, never in lockstep with a stable release, and the app stays unsigned for now. The reasoning stays below.
 
-**Should a stable release also trigger a matching experimental release, so the experimental channel doesn't fall behind?**
-Depends on what "falls behind" means at the moment it happens. Right after a `dev` → `main` merge, `dev` and `main` are usually at the *same commit* (the merge that cut the stable release is the same commit dev was already on) — so re-cutting an experimental release in that exact window would just republish identical code under a different version string. The real risk isn't "the experimental channel is missing what stable has" (it never is, right after a merge) — it's "`experimental-latest` still points at an *older* prerelease build from before that merge," which could look stale to someone checking the experimental channel even though `dev` the branch has already moved on. So the more useful trigger is probably: cut a fresh experimental release whenever meaningful new work has landed on `dev` *since* the last experimental release — not automatically lockstep with every stable cutover, which would frequently be a same-commit no-op.
+**Should the experimental channel's version input auto-detect instead of staying manual?** Not yet.
+Right now it asks you to type a version guess every time. It *could* mirror stable's approach — read `dev`'s own `Cargo.toml` major.minor and auto-compute a patch guess the same way (highest existing `v<major>.<minor>.*` tag + 1), making the input optional with that as the default and a manual override still available for a deliberate minor/major signal. The one thing that computation can't know on its own is *intent* — whether the work currently on `dev` is heading toward a patch or a minor/major bump — so it would still occasionally need a manual override, just less often than every single dispatch. Worth doing if the manual entry keeps being a "wait, what number was I on" moment; not worth doing if it rarely comes up. (This would mean editing `release_experimental.yml`, when the owner asks for it.)
+
+**Should a stable release also trigger a matching experimental release, so the experimental channel doesn't fall behind?** No.
+Depends on what "falls behind" means at the moment it happens. Right after a `dev` → `main` merge, `dev` and `main` are usually at the *same commit* (the merge that cut the stable release is the same commit dev was already on) — so re-cutting an experimental release in that exact window would just republish identical code under a different version string. The real risk isn't "the experimental channel is missing what stable has" (it never is, right after a merge) — it's "`experimental-latest` still points at an *older* prerelease build from before that merge," which could look stale to someone checking the experimental channel even though `dev` the branch has already moved on. So the trigger is: cut a fresh experimental release whenever meaningful new work has landed on `dev` *since* the last experimental release — not automatically lockstep with every stable cutover, which would frequently be a same-commit no-op.
+
+**Should the installer, the app and the hook DLL be code-signed?** Not now.
+None of them is, so Windows SmartScreen and antivirus can warn, most of all about a DLL loaded into another program. Signing needs a certificate, usually from a paid service with an account in the owner's name (SignPath Foundation signs some open source projects free, but whether it would take a tool that loads a DLL into a game is unchecked), and a newly signed file still gets the SmartScreen warning until enough people have run it. So the README's "If Windows warns you" tells players what the warnings mean instead. Look at it again if warnings start costing players. The updater's files are a separate thing: they are signed with the project's minisign key (`TAURI_SIGNING_PRIVATE_KEY` in the release workflows, `plugins.updater.pubkey` in `tauri.conf.json`), and an update without that signature isn't installed.

@@ -209,6 +209,80 @@ test.describe('scan stages a batch, Start is a separate step', () => {
   });
 });
 
+test.describe('what Clear Queue refuses (#1881, #1885)', () => {
+  const CLEARING = 'Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped. Scan for Takes once the list is empty to render what was left out.';
+
+  async function scanRejectedWith(page, error) {
+    await gotoHarness(page);
+    await page.evaluate((e) => {
+      window.__testCaptureLocations = ['C:\\captures'];
+      window.__mockInvokeHandlers['queue_render_batch'] = () => { throw e; };
+    }, error);
+    await page.locator('#scan-render-btn').click();
+    await expect(page.locator('#scan-render-btn')).toBeEnabled();
+  }
+
+  test('says why in its own words and marks nothing wrong with the folders', async ({ page }) => {
+    await scanRejectedWith(page, CLEARING);
+    await expect(page.locator('#toast-container')).toContainText(CLEARING);
+    await expect(page.locator('#toast-container')).not.toContainText('Error scanning render directories');
+    await expect(page.locator('#drive-path-input')).not.toHaveAttribute('aria-invalid', 'true');
+    // The status line says so in the plain colour, not "Scan failed" in red.
+    await expect(page.locator('#render-status')).toHaveText('Status: Scan not added — Clear Queue is stopping the render batch');
+    expect(await page.locator('#render-status').evaluate((el) => el.style.color)).toBe('');
+  });
+
+  test('a folder problem still shows at the folder field', async ({ page }) => {
+    await scanRejectedWith(page, 'C:\\captures is not there');
+    await expect(page.locator('#toast-container')).toContainText('Error scanning render directories: C:\\captures is not there');
+    await expect(page.locator('#drive-path-input')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#render-status')).toHaveText('Status: Scan failed');
+    expect(await page.locator('#render-status').evaluate((el) => el.style.color)).not.toBe('');
+  });
+
+  async function rejectWith(page, command, error) {
+    await page.evaluate(([c, e]) => {
+      window.__mockInvokeHandlers[c] = () => { throw e; };
+    }, [command, error]);
+  }
+
+  test('Retry (N) refused while Clear Queue stops the batch warns in its own words and comes back on', async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Cancelled' })]);
+    await rejectWith(page, 'reset_render_jobs', CLEARING);
+    await page.locator('#retry-render-btn').click();
+    await expect(page.locator('#toast-container .toast-warning')).toContainText(CLEARING);
+    await expect(page.locator('#retry-render-btn')).toBeEnabled();
+  });
+
+  test('a row\'s Reset refused while Clear Queue stops the batch warns, not a red error', async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Cancelled' })]);
+    await rejectWith(page, 'reset_render_job', CLEARING);
+    await page.locator('tr[data-job-id="0"] .render-job-reset-btn').click();
+    await expect(page.locator('#toast-container .toast-warning')).toContainText(CLEARING);
+    await expect(page.locator('#toast-container')).not.toContainText('Could not reset the render job');
+  });
+
+  test('Retry (N) failing for another reason says so as an error', async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Error' })]);
+    await rejectWith(page, 'reset_render_jobs', 'disk gone');
+    await page.locator('#retry-render-btn').click();
+    await expect(page.locator('#toast-container .toast-error')).toContainText('Could not retry the render jobs: disk gone');
+  });
+
+  test('a Start whose list Clear Queue emptied says so as a warning (#1885)', async ({ page }) => {
+    const EMPTIED = 'Clear Queue emptied the list before the batch started.';
+    await gotoHarness(page);
+    await emitSnapshot(page, [job({ id: '0', status: 'Queued' })]);
+    await rejectWith(page, 'start_queued_render', EMPTIED);
+    await page.locator('#start-render-btn').click();
+    await expect(page.locator('#toast-container .toast-warning')).toContainText(EMPTIED);
+    await expect(page.locator('#toast-container')).not.toContainText('Error executing render batch');
+  });
+});
+
 test.describe('issue #772 — Scan for Takes merges into the queue', () => {
   test('Scan works while a take renders, is off only while the scan runs, and says what changed', async ({ page }) => {
     await gotoHarness(page);
@@ -305,7 +379,12 @@ test.describe('Custom codec', () => {
     await expect(hint).not.toContainText('default');
 
     await page.selectOption('#render-codec-select', 'prores_lt');
-    await expect(hint).toContainText('About half the size of HQ');
+    await expect(hint).toContainText('About 2/5 the size of HQ');
+
+    // #1853: the NVENC choices say they need an NVIDIA card.
+    await page.selectOption('#render-codec-select', 'hevc_nvenc');
+    await expect(hint).toContainText('Needs an NVIDIA graphics card');
+    await expect(hint).toContainText('15% smaller');
 
     await page.selectOption('#render-codec-select', 'dnxhr');
     await expect(hint).toBeHidden();
@@ -1136,5 +1215,25 @@ test.describe('Add Scripts to VEGAS', () => {
     await page.locator('#vegas-script-install-btn').click();
     await expect(page.locator('#toast-container')).toContainText("Couldn't add the script to VEGAS: D:/Documents/Vegas Script Menu: Access is denied.");
     await expect(page.locator('#vegas-script-install-btn')).toBeEnabled();
+  });
+});
+
+test.describe('partial OBS take (#2110)', () => {
+  test("a partial take's row says Partial beside its name, and a whole one says nothing", async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [
+      job({ id: '0', name: 'whole' }),
+      job({ id: '1', name: 'cut off', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000', partial: { why: 'salvaged' } }),
+    ]);
+    await expect(page.locator('tr[data-job-id="0"] .rj-name')).toHaveText('whole');
+    await expect(page.locator('tr[data-job-id="0"] .rj-partial')).toHaveCount(0);
+    const mark = page.locator('tr[data-job-id="1"] .rj-partial');
+    await expect(mark).toHaveText('Partial');
+    await expect(mark).toHaveAttribute('title', /OBS's stop failed at the clip's end.*never removes it by itself/);
+
+    // The same row read again once the take is whole loses its mark.
+    await emitSnapshot(page, [job({ id: '1', name: 'cut off', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000' })]);
+    await expect(page.locator('tr[data-job-id="1"] .rj-name')).toHaveText('cut off');
+    await expect(page.locator('tr[data-job-id="1"] .rj-partial')).toHaveCount(0);
   });
 });

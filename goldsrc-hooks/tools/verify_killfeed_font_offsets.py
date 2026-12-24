@@ -44,7 +44,7 @@ whole instructions of the kind the Rust assumes, so this does:
      `VECTOR_COUNT_AT`).
 
 Usage:
-    python goldsrc-hooks/tools/verify_killfeed_font_offsets.py [client.dll] [game-folder ...]
+    python goldsrc-hooks/tools/verify_killfeed_font_offsets.py [client.dll] [game-folder ...] [--build-7561 <folder>]
 
 Defaults to the pre-Anniversary movies install's `client.dll` and both movie
 installs. Needs `pip install pefile capstone`.
@@ -54,6 +54,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -472,9 +475,14 @@ def check_font_manager(hw, vt, slots, src, check):
 
 
 def main():
+    extra = build_7561.take()
     args = [Path(a) for a in sys.argv[1:]]
     dll = next((a for a in args if a.suffix.lower() == ".dll"), DEFAULT_DLL)
     games = [a for a in args if a.is_dir()] or [g for g in DEFAULT_GAMES if g.is_dir()]
+    if extra:
+        games = games + [extra]
+    else:
+        build_7561.skipped()
     src = RUST.read_text(encoding="utf-8")
     if not dll.is_file():
         return print(f"no client.dll at {dll}") or 2

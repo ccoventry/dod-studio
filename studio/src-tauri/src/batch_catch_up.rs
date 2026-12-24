@@ -18,7 +18,8 @@ use crate::capture_manager::{
     CaptureManifest, VerifiedBlock, record_capture_settings, verify_capture_takes_settling,
 };
 use crate::catch_up_takes::{
-    apply_console_log, apply_obs_take_states, apply_unfinished_takes, read_console_log,
+    apply_console_log, apply_obs_take_states, apply_unfinished_takes, follow_moved_takes,
+    read_console_log,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -69,11 +70,13 @@ pub struct CatchUpStart {
 }
 
 /// Planned manifests in `dir` that can be mapped back to highlights. One
-/// written before the highlight ids existed cannot, and is left alone.
+/// written before the highlight ids existed cannot, and is left alone; a
+/// Test Capture's never marks a highlight or feeds its take back (#2113).
 fn catchable_in(dir: &Path) -> Vec<CaptureManifest> {
     crate::manifest_file::read_planned_in(dir)
         .into_iter()
         .filter(|m| !m.streak_uids.is_empty() && !m.blocks.is_empty())
+        .filter(|m| !crate::test_capture::is_test_session(&m.session_id))
         .collect()
 }
 
@@ -83,10 +86,11 @@ fn catchable_in(dir: &Path) -> Vec<CaptureManifest> {
 /// game was recording when it closed (`catch_up_takes`).
 fn catch_up_one(
     dir: &Path,
-    manifest: CaptureManifest,
+    mut manifest: CaptureManifest,
     log: Option<&str>,
     log_path: &Path,
 ) -> CaughtUpBatch {
+    follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
     apply_console_log(&manifest, &mut blocks, log, log_path);
@@ -144,7 +148,7 @@ fn console_log_of(app: &tauri::AppHandle) -> PathBuf {
 /// The running games that could be capturing a batch from before Studio
 /// closed: a game with no HLAE in it (started from Steam) can't be, so the
 /// catch-up doesn't wait for it, and Start Capture Batch isn't held up by it.
-fn games_that_may_be_capturing() -> Vec<u32> {
+pub(crate) fn games_that_may_be_capturing() -> Vec<u32> {
     crate::game_process_manager::running_game_pids()
         .into_iter()
         .filter(|&pid| {
@@ -229,6 +233,8 @@ mod tests {
             record_stop_tick: 100,
             ramped_gaps: 0,
             plan: None,
+            planned_bytes: None,
+            route_link: None,
         }
     }
 
@@ -278,6 +284,56 @@ mod tests {
 
         // Rewritten as unwatched, so the next start leaves it alone.
         assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
+    }
+
+    #[test]
+    fn a_test_capture_is_never_caught_up() {
+        let manifests = Scratch::new("catch_up_test_capture");
+        let takes = Scratch::new("catch_up_test_capture_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let m = manifest(
+            "test_capture_20261217_100000",
+            vec![block(&done, 0, vec![0])],
+            &["u0"],
+        );
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+        assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
+    }
+
+    /// A clip sent to another drive just before Studio closed: its manifest
+    /// file names the drive it left, and the catch-up finds its take where
+    /// it went, through its link (#1489).
+    #[test]
+    fn a_take_sent_to_another_drive_counts_as_captured() {
+        let manifests = Scratch::new("catch_up_moved_batch");
+        let takes = Scratch::new("catch_up_moved_batch_takes");
+        let (a, b) = (
+            takes.path().join("a").join("session_m"),
+            takes.path().join("b").join("session_m"),
+        );
+        for take in [a.join("b0"), b.join("b1")] {
+            std::fs::create_dir_all(&take).unwrap();
+            std::fs::write(take.join("00000.tga"), b"x").unwrap();
+        }
+        let mut blocks = vec![
+            block(&a.join("b0"), 0, vec![0]),
+            block(&a.join("b1"), 1, vec![1]),
+        ];
+        for block in &mut blocks {
+            block.route_link = Some(takes.path().join(format!("_take_m_{}", block.block_index)));
+        }
+        // Clip 1's link still points where Studio sent it.
+        let link = takes.path().join("_take_m_1");
+        native::sys::junction::create(&link, &b).unwrap();
+        let m = manifest("session_m", blocks, &["u0", "u1"]);
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
+
+        let batches = catch_up_in(&manifests, None, &no_log());
+        let _ = native::sys::junction::remove(&link);
+        let captured: Vec<bool> = batches[0].blocks.iter().map(|v| v.captured).collect();
+        assert_eq!(captured, vec![true, true]);
     }
 
     #[test]

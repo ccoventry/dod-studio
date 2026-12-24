@@ -89,8 +89,34 @@ test('Cancel is greyed out while the takes are checked, after a Cancel too', asy
 test('a cancelled batch says so and empties the bar', async ({ page }) => {
   await loadHarness(page);
   await emit(page, { running: true, stage: 'capturing', index: 1, total: 4, status: 'Capturing clip 2 of 4' });
-  await emit(page, { running: false, status: 'Cancelled', clips_captured: 1, clips_total: 4 });
+  await emit(page, { running: false, status: 'Cancelled', cancelled: true, clips_captured: 1, clips_total: 4 });
   await expect(page.locator('#batch-status')).toHaveText('Cancelled');
   expect(await fillPct(page)).toBe(0);
   await expect(slide(page)).toHaveCount(0);
+});
+
+// #1888: a cancel before the game started ends on its line, not "Done".
+test('a batch cancelled before the game says so', async ({ page }) => {
+  await loadHarness(page);
+  await emit(page, { running: true, status: 'Making room: 1 of 3', index: 0, total: 3 });
+  const line = 'Capture cancelled before the game started. Nothing was captured.';
+  await emit(page, { running: false, cancelled: true, status: line });
+  await expect(page.locator('#batch-status')).toHaveText(line);
+  expect(await fillPct(page)).toBe(0);
+});
+
+// #1899: the key reaches Last Batch through capture_pane's own wiring, so a
+// batch that never reached the game doesn't wait for a take check.
+test('Last Batch shows a pre-game end through the real wiring and never says it is checking', async ({ page }) => {
+  await loadHarness(page);
+  await emit(page, { running: true, stage: 'preparing', status: 'Making room: 1 of 3', index: 0, total: 3 });
+  const line = 'Capture cancelled before the game started. Nothing was captured.';
+  await emit(page, { running: false, cancelled: true, no_take_check: true, status: line });
+  const panel = page.locator('#batch-results');
+  await expect(panel).toContainText(line);
+  await expect(panel).not.toContainText('Checking');
+  // A batch that reached the game waits for its take check.
+  await emit(page, { running: true, stage: 'capturing', index: 0, total: 1, status: 'Capturing clip 1 of 1' });
+  await emit(page, { running: false, cancelled: true, status: 'Cancelled' });
+  await expect(panel).toContainText('Checking the takes on disk');
 });

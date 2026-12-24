@@ -16,8 +16,36 @@ pub fn is_large_address_aware(path: &Path) -> std::io::Result<bool> {
     characteristics(&mut file).map(|c| c & IMAGE_FILE_LARGE_ADDRESS_AWARE != 0)
 }
 
+/// The image at `path`'s `TimeDateStamp` and `SizeOfImage`: which compile it
+/// is, the identity goldsrc-hooks checks a loaded DLL against
+/// (`goldsrc-hooks/src/pe.rs`'s `image_identity`). `Err` when the file can't
+/// be read or isn't a PE executable.
+pub fn image_identity(path: &Path) -> std::io::Result<(u32, u32)> {
+    let mut file = std::fs::File::open(path)?;
+    identity(&mut file)
+}
+
 /// The COFF file header's `Characteristics` field.
 fn characteristics(reader: &mut (impl Read + Seek)) -> std::io::Result<u16> {
+    let header = coff_header(reader)?;
+    Ok(u16::from_le_bytes([header[22], header[23]]))
+}
+
+/// `TimeDateStamp` from the COFF header and `SizeOfImage` from the optional
+/// header that follows it (at +56 in both PE32 and PE32+).
+fn identity(reader: &mut (impl Read + Seek)) -> std::io::Result<(u32, u32)> {
+    let header = coff_header(reader)?;
+    let mut optional = [0u8; 60];
+    reader.read_exact(&mut optional)?;
+    Ok((
+        u32::from_le_bytes([header[8], header[9], header[10], header[11]]),
+        u32::from_le_bytes([optional[56], optional[57], optional[58], optional[59]]),
+    ))
+}
+
+/// The `PE\0\0` signature and the COFF file header after it, leaving
+/// `reader` at the optional header.
+fn coff_header(reader: &mut (impl Read + Seek)) -> std::io::Result<[u8; 24]> {
     let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
     let mut dos = [0u8; 64];
     reader.read_exact(&mut dos)?;
@@ -34,7 +62,7 @@ fn characteristics(reader: &mut (impl Read + Seek)) -> std::io::Result<u16> {
     if &header[..4] != b"PE\0\0" {
         return Err(bad("no PE signature"));
     }
-    Ok(u16::from_le_bytes([header[22], header[23]]))
+    Ok(header)
 }
 
 #[cfg(test)]
@@ -61,6 +89,20 @@ mod tests {
             0
         );
         assert!(characteristics(&mut std::io::Cursor::new(vec![0u8; 200])).is_err());
+    }
+
+    #[test]
+    fn reads_the_time_date_stamp_and_size_of_image() {
+        let mut pe = fake_pe(0x0102).into_inner();
+        pe[0x80 + 8..0x80 + 12].copy_from_slice(&0x5f3d_8dccu32.to_le_bytes());
+        pe.resize(0x80 + 24 + 60, 0);
+        pe[0x80 + 24 + 56..].copy_from_slice(&0x0125_9000u32.to_le_bytes());
+        assert_eq!(
+            identity(&mut std::io::Cursor::new(pe)).unwrap(),
+            (0x5f3d_8dcc, 0x0125_9000)
+        );
+        // No optional header to read SizeOfImage from.
+        assert!(identity(&mut fake_pe(0x0102)).is_err());
     }
 
     /// The real installs, when they're on this machine: the pre-Anniversary

@@ -4,7 +4,8 @@
 // startup load. Moved out of main.js (#683), which keeps the lists themselves
 // (pinned folders, capture drives, ...) and hands them over through getState().
 
-import { saveSettings } from './ipc_bridge.js';
+import { saveSettings, logFrontendEvent } from './ipc_bridge.js';
+import { STRINGS } from './strings.js';
 import { getCommandsState, getFastForwardStep, setFastForwardStep } from './capture_pane.js';
 import { renderTimingDiagram } from './timing_diagram.js';
 import { readReviewSettings, applyReviewSettings } from './review_settings.js';
@@ -26,10 +27,11 @@ import { getPlayers, setPlayers } from './players_ui.js';
 import { refreshHookDllRow } from './hook_dll_row.js';
 import { getHiddenInstalls, setHiddenInstalls } from './install_picker.js';
 import { getPickFolders, setPickFolders } from './pick_path.js';
-import { getDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js';
+import { savedDemOpenTarget, applyDemOpenTarget } from './file_types_settings.js';
 import { getKeptJsonProjects, setKeptJsonProjects } from './project_convert.js';
 import { getPinnedReviewed, setPinnedReviewed } from './pinned_review.js';
 import { loadPcId, getPcId, setFormReader, noteFormSaved } from './project_settings.js';
+import { setSelectKeeping, selectValueKeeping } from './select_keep.js';
 
 /**
  * @param {object} app  What this needs from main.js: getState() the lists the
@@ -39,6 +41,14 @@ import { loadPcId, getPcId, setFormReader, noteFormSaved } from './project_setti
  *   and currentCaptureMode().
  */
 export function createSettingsSync({ getState, currentCaptureMode }) {
+  // Set when the startup load failed: the form then holds its blank defaults
+  // (Flush Decals off over a saved on, empty paths), so no save may write them
+  // over the file (#1820 review).
+  let loadFailed = false;
+  function settingsLoadFailed() {
+    loadFailed = true;
+  }
+
   // The settings file's values as the form holds them now: what
   // persistAppSettings saves, and what an open project's own settings are
   // copied from and compared with (project_settings.js, #1085).
@@ -57,21 +67,20 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
 
     const resWidth = numberField('#config-res-width', 1280, { integer: true, positive: true });
     const resHeight = numberField('#config-res-height', 720, { integer: true, positive: true });
-    // Defaults on when the element is missing, matching the backend default —
-    // `?? true` rather than `|| false`, which would silently disable it.
-    const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? true;
+    // Off when the element is missing, as a fresh install's backend default
+    // is (#1820).
+    const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? false;
     const captureMode = currentCaptureMode();
     // Derived from the mode, never read from the checkbox — the select is the
     // authority and the checkbox is a compatibility mirror.
     const ffmpegCapture = captureMode === 'direct_to_video';
-    const ffmpegCaptureCodec = document.querySelector('#config-capture-codec')?.value || 'utvideo';
+    const ffmpegCaptureCodec = selectValueKeeping(document.querySelector('#config-capture-codec'), 'utvideo');
     const obsHost = document.querySelector('#config-obs-host')?.value?.trim() || '127.0.0.1';
     const obsPort = parseInt(document.querySelector('#config-obs-port')?.value, 10) || 4455;
     const obsPassword = document.querySelector('#config-obs-password')?.value || '';
     const obsExePath = document.querySelector('#config-obs-exe-path')?.value?.trim() || '';
 
     const autoClearLogs = document.querySelector('#config-auto-clear-logs')?.checked || false;
-    const autoClearPreviews = document.querySelector('#config-auto-clear-previews')?.checked || false;
     const autoClearTempDemos = document.querySelector('#config-auto-clear-temp-demos')?.checked ?? true;
 
     // OS notification toggles (issue #98), with the backend's defaults when
@@ -85,7 +94,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const notifyRendersDone = document.querySelector('#config-notify-renders-done')?.checked ?? true;
     const notifyError = document.querySelector('#config-notify-error')?.checked ?? true;
     const notifyUpdates = document.querySelector('#config-notify-updates')?.checked ?? true;
-    const updateChannel = document.querySelector('#config-update-channel')?.value || 'stable';
+    const updateChannel = selectValueKeeping(document.querySelector('#config-update-channel'), 'stable');
     const autoCheckUpdates = document.querySelector('#config-auto-check-updates')?.checked ?? true;
 
     const recordStartLead = numberField('#config-record-start-lead', 5.0);
@@ -99,16 +108,16 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const hookRunsBatch = document.querySelector('#config-hook-runs-batch')?.checked ?? true;
     const keepGameBehind = document.querySelector('#config-keep-game-behind')?.checked ?? true;
 
-    const renderCodec = document.querySelector('#render-codec-select')?.value || 'prores_422';
+    const renderCodec = selectValueKeeping(document.querySelector('#render-codec-select'), 'prores_422');
     const renderCustomCodecArgs = document.querySelector('#render-custom-codec-input')?.value || '';
     const renderFps = parseInt(document.querySelector('#render-fps-input')?.value, 10) || 300;
     const renderMaxConcurrent = parseInt(document.querySelector('#render-max-concurrent-input')?.value, 10) || 2;
     const scanWorkers = state.scanWorkers;
     // "When a batch finishes" (#440). Off unless the select says otherwise.
     const finishClipsAfterBatch = document.querySelector('#config-finish-clips')?.value === 'finish';
-    const finishCodecObs = document.querySelector('#config-finish-codec-obs')?.value || 'source_copy';
-    const finishCodecVideo = document.querySelector('#config-finish-codec-video')?.value || 'render_tab';
-    const finishCodecFrames = document.querySelector('#config-finish-codec-frames')?.value || 'render_tab';
+    const finishCodecObs = selectValueKeeping(document.querySelector('#config-finish-codec-obs'), 'source_copy');
+    const finishCodecVideo = selectValueKeeping(document.querySelector('#config-finish-codec-video'), 'render_tab');
+    const finishCodecFrames = selectValueKeeping(document.querySelector('#config-finish-codec-frames'), 'render_tab');
 
     const { init_commands, custom_commands } = getCommandsState();
 
@@ -121,7 +130,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       pinned_folders: state.scanPaths,
       demo_folder_history: state.demoFolderHistory,
       recent_projects: state.recentProjects || [],
-      dem_open_target: getDemOpenTarget(),
+      dem_open_target: savedDemOpenTarget(),
       kept_json_projects: getKeptJsonProjects(),
       scan_folders_for_demos: state.scanFoldersForDemos,
       analyzer_explorer_width: state.analyzerExplorerWidth,
@@ -132,7 +141,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       language: "en",
       capture_fps: captureFps,
       obs_capture_fps: obsCaptureFps,
-      obs_recording_quality: document.querySelector('#config-obs-recording-quality')?.value || '',
+      obs_recording_quality: selectValueKeeping(document.querySelector('#config-obs-recording-quality'), ''),
       agr_fps: agrFps,
       pre_roll_seconds: preRoll,
       post_roll_seconds: postRoll,
@@ -147,7 +156,6 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       obs_password: obsPassword,
       obs_exe_path: obsExePath,
       auto_clear_logs: autoClearLogs,
-      auto_clear_previews: autoClearPreviews,
       auto_clear_temp_demos: autoClearTempDemos,
       notify_patching: notifyPatching,
       notify_demo_loading: notifyDemoLoading,
@@ -209,9 +217,15 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     };
     return settingsPayload;
   }
-  setFormReader(settingsPayloadFromForm);
+  // Nothing to read after a failed load: the form's blank defaults must not
+  // become a project's own settings either.
+  setFormReader(() => (loadFailed ? null : settingsPayloadFromForm()));
 
   async function persistAppSettings() {
+    if (loadFailed) {
+      logFrontendEvent(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
+      return;
+    }
     const settingsPayload = settingsPayloadFromForm();
     // Until the Project settings page exists, an edit here changes the open
     // project's own settings too.
@@ -226,7 +240,7 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     }
   }
 
-  return { persistAppSettings };
+  return { persistAppSettings, settingsLoadFailed };
 }
 
 /**
@@ -291,10 +305,13 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
     const inputEl = document.querySelector('#config-obs-capture-fps');
     if (inputEl) inputEl.value = settings.obs_capture_fps;
   }
-  if (settings.obs_recording_quality) {
-    const selectEl = document.querySelector('#config-obs-recording-quality');
-    if (selectEl) selectEl.value = settings.obs_recording_quality;
-  }
+  // The selects a newer Studio may add values to keep a value they don't
+  // offer for the save (#1580, select_keep.js): these, the finish codecs,
+  // ".dem files open in" and the Review controls. Not the capture mode,
+  // which must show a mode this build can run.
+  setSelectKeeping(
+    document.querySelector('#config-obs-recording-quality'), settings.obs_recording_quality, 'standard',
+  );
   // 0 stays an empty box, whose placeholder is only a hint (config_wiring.js).
   if (settings.agr_fps > 0) {
     const inputEl = document.querySelector('#config-agr-fps');
@@ -319,11 +336,12 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
     if (inputEl) inputEl.value = settings.resolution_height;
   }
   const decalFlushEl = document.querySelector('#config-decal-flush');
-  if (decalFlushEl) decalFlushEl.checked = settings.decal_flush !== false;
+  // The backend always sends the field (a file from before it existed loads
+  // it on, `decal_flush_when_missing`), so only a true ticks the box.
+  if (decalFlushEl) decalFlushEl.checked = settings.decal_flush === true;
   const ffmpegCaptureEl = document.querySelector('#config-ffmpeg-capture');
   if (ffmpegCaptureEl) ffmpegCaptureEl.checked = !!settings.ffmpeg_capture;
-  const captureCodecEl = document.querySelector('#config-capture-codec');
-  if (captureCodecEl && settings.ffmpeg_capture_codec) captureCodecEl.value = settings.ffmpeg_capture_codec;
+  setSelectKeeping(document.querySelector('#config-capture-codec'), settings.ffmpeg_capture_codec, 'utvideo');
   const captureModeEl = document.querySelector('#config-capture-mode');
   if (captureModeEl) {
     // A settings file written before the selector existed has no
@@ -349,8 +367,6 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   // actually about to use it, unlike app launch.
   const autoClearLogsEl = document.querySelector('#config-auto-clear-logs');
   if (autoClearLogsEl) autoClearLogsEl.checked = !!settings.auto_clear_logs;
-  const autoClearPreviewsEl = document.querySelector('#config-auto-clear-previews');
-  if (autoClearPreviewsEl) autoClearPreviewsEl.checked = !!settings.auto_clear_previews;
   const autoClearTempDemosEl = document.querySelector('#config-auto-clear-temp-demos');
   if (autoClearTempDemosEl) autoClearTempDemosEl.checked = settings.auto_clear_temp_demos !== false;
   // Missing reads as the backend default, the same as the save above: off
@@ -369,8 +385,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   if (notifyErrorEl) notifyErrorEl.checked = settings.notify_error !== false;
   const notifyUpdatesEl = document.querySelector('#config-notify-updates');
   if (notifyUpdatesEl) notifyUpdatesEl.checked = settings.notify_updates !== false;
-  const updateChannelEl = document.querySelector('#config-update-channel');
-  if (updateChannelEl) updateChannelEl.value = settings.update_channel || 'stable';
+  setSelectKeeping(document.querySelector('#config-update-channel'), settings.update_channel || 'stable', 'stable');
   const autoCheckUpdatesEl = document.querySelector('#config-auto-check-updates');
   if (autoCheckUpdatesEl) autoCheckUpdatesEl.checked = settings.auto_check_updates !== false;
   applyDemOpenTarget(settings.dem_open_target);
@@ -409,10 +424,7 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   renderTimingDiagram();
   const keepGameBehindEl = document.querySelector('#config-keep-game-behind');
   if (keepGameBehindEl) keepGameBehindEl.checked = settings.keep_game_behind !== false;
-  if (settings.render_codec) {
-    const inputEl = document.querySelector('#render-codec-select');
-    if (inputEl) inputEl.value = settings.render_codec;
-  }
+  setSelectKeeping(document.querySelector('#render-codec-select'), settings.render_codec, 'prores_422');
   if (settings.render_custom_codec_args) {
     const inputEl = document.querySelector('#render-custom-codec-input');
     if (inputEl) inputEl.value = settings.render_custom_codec_args;
@@ -438,9 +450,8 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   [['#config-finish-codec-obs', settings.finish_codec_obs],
    ['#config-finish-codec-video', settings.finish_codec_video],
    ['#config-finish-codec-frames', settings.finish_codec_frames]].forEach(([sel, value]) => {
-    const el = document.querySelector(sel);
-    // Only a value the select offers — assigning an unknown one blanks it.
-    if (el && value && [...el.options].some((o) => o.value === value)) el.value = value;
+    // A value it doesn't offer leaves the select as it is: assigning one blanks it.
+    setSelectKeeping(document.querySelector(sel), value);
   });
   setTakeCleanupSetting(settings.take_after_finish, settings.take_delete_only_when_space_needed);
   setRenderWhileCapturing(settings.render_while_capturing, settings.renders_while_capturing);

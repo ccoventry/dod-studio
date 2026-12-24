@@ -31,6 +31,12 @@
 //!
 //! Found by a byte pattern of `Cbuf_Execute` per build, each unique in its own
 //! `hw.dll`; `tools/verify_filtered_commands_offsets.py` re-derives both.
+//!
+//! The 2017 build (7561) has no filtered buffer: its engine has the one
+//! `cmd_text` ("Cbuf_AddText: overflow", no `Cbuf_AddTextToBuffer`), and
+//! its `Cbuf_Execute` runs all of it every frame, up to a `wait`. A seek's
+//! replayed commands run the frame they arrive, so nothing is left to drop
+//! ([`ONE_BUFFER`]); the keys are still let go after the landing.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -61,6 +67,14 @@ const SITES: &[Site] = &[
         buffer_at: 19,
     },
 ];
+
+/// The 2017 build's `Cbuf_Execute` entry, through its line scan's first
+/// test (a `"`): one buffer, no line limit.
+const ONE_BUFFER: (&str, &str) = (
+    "pre-Anniversary 2017 (7561)",
+    "55 8B EC 81 EC 00 04 00 00 8B 15 ?? ?? ?? ?? 53 56 57 85 D2 0F 84 ?? ?? ?? ?? \
+     8B 1D ?? ?? ?? ?? 33 C9 33 F6 85 D2 7E 22 8A 04 1E 3C 22",
+);
 
 /// `sizebuf_t::cursize`, the same in both builds.
 const CURSIZE: usize = 0x10;
@@ -96,6 +110,16 @@ fn buffer() -> Option<usize> {
         }
     }
     BUFFER.store(1, Ordering::Release);
+    // Safety: as above.
+    if unsafe { scan::find_unique(base, ONE_BUFFER.1) }.is_ok() {
+        unsafe {
+            crate::debug::report(&format!(
+                "filtered_commands: the {} engine has one command buffer and runs all of it every frame, so a long seek leaves no commands to drop",
+                ONE_BUFFER.0
+            ))
+        };
+        return None;
+    }
     unsafe {
         crate::debug::report(&format!(
             "filtered_commands: Cbuf_Execute wasn't found, so a long seek can't drop the commands it replays ({})",
@@ -135,6 +159,11 @@ mod tests {
             );
             assert_eq!(bytes[site.buffer_at + 4], "E8", "{}", site.build);
         }
+    }
+
+    #[test]
+    fn the_one_buffer_pattern_parses() {
+        assert!(scan::Pattern::parse(ONE_BUFFER.1).is_ok());
     }
 
     #[test]

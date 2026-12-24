@@ -15,9 +15,15 @@ export function outdatedLines(outdated) {
   for (const { style, step } of outdated || []) {
     const what = STRINGS.HD.outdatedSteps[step];
     if (!what) continue; // a step this page has no words for (a newer backend)
-    byStyle.set(style, [...(byStyle.get(style) || []), what]);
+    const seen = byStyle.get(style) || { whats: [], notes: new Set() };
+    seen.whats.push(what);
+    // What the rebuild changes that a project mid-capture may want to keep (#2086).
+    const note = STRINGS.HD.outdatedNotes[step]?.(style);
+    if (note) seen.notes.add(note);
+    byStyle.set(style, seen);
   }
-  return [...byStyle].map(([style, whats]) => STRINGS.HD.outdatedStyle(style, whats.join(' and ')));
+  return [...byStyle].map(([style, { whats, notes }]) =>
+    [STRINGS.HD.outdatedStyle(style, whats.join(' and ')), ...notes].join(' '));
 }
 
 /** Fills `box` (hidden when there is nothing to say) from the status report's `outdated`. */

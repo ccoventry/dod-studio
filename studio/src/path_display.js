@@ -2,6 +2,15 @@
 // Showing a long Windows path in a small space: the drive, then as many of
 // the last folders as fit. Pure, so it can be tested on its own.
 
+/** A path as Explorer shows it: no `\\?\` (or `\\?\UNC\`) prefix, which
+ *  canonical paths from the backend carry. */
+export function shownPath(path) {
+  const text = String(path ?? '');
+  if (text.startsWith('\\\\?\\UNC\\')) return `\\\\${text.slice(8)}`;
+  if (text.startsWith('\\\\?\\')) return text.slice(4);
+  return text;
+}
+
 /** The file name at the end of a path. */
 export function fileNameOf(path) {
   return String(path || '').split(/[\\/]/).pop();

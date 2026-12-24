@@ -12,13 +12,24 @@ export default defineConfig({
   // 4 workers on CI's 4-core runner (the default there is 2).
   workers: process.env.CI ? 4 : undefined,
   reporter: 'list',
+  // Removes the temp folders a stopped run left behind (#1595).
+  globalSetup: './tests/e2e/global-setup.js',
   use: {
     baseURL: 'http://localhost:5183',
     trace: 'retain-on-failure',
   },
-  webServer: {
-    command: 'npm run dev:e2e',
-    url: 'http://localhost:5183',
-    reuseExistingServer: !process.env.CI,
-  },
+  webServer: [
+    {
+      command: 'npm run dev:e2e',
+      url: 'http://localhost:5183',
+      reuseExistingServer: !process.env.CI,
+    },
+    // The built app shell under Studio's policy, for built-shell.spec.js
+    // (#2195's review): the build takes about a second.
+    {
+      command: 'npm run preview:e2e',
+      url: 'http://localhost:5184',
+      reuseExistingServer: !process.env.CI,
+    },
+  ],
 });

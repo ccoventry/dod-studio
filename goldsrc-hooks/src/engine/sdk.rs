@@ -146,8 +146,9 @@ pub type AddCommandFn = unsafe extern "C" fn(cmd_name: *const c_char, function: 
 /// `gEngfuncs.GetLocalPlayer` (slot 51). Returns the local player's
 /// `cl_entity_t`. Confirmed by the call site at `client.dll+0x20520`, a
 /// three-instruction thunk that calls this slot and immediately
-/// dereferences the result -- so the engine is expected to return something
-/// readable, and `client.dll` does not check.
+/// dereferences the result, unchecked. The engine does not check either:
+/// before the first level of a session it returns `0xbb8`, not a pointer
+/// (#1783), so call [`crate::engine::local_player`], never this slot directly.
 pub type GetLocalPlayerFn = unsafe extern "C" fn() -> *mut c_void;
 
 /// `gEngfuncs.pfnGetPlayerInfo` (slot 21): fills a [`HudPlayerInfo`] for a
@@ -262,6 +263,15 @@ pub type ConsolePrintFn = unsafe extern "C" fn(text: *const c_char);
 /// it only through `demo_damage::tell::center_print`, which checks the slot
 /// still points at the wrapper each build is known to have.
 pub type CenterPrintFn = unsafe extern "C" fn(text: *const c_char);
+/// Slot 37, `Cvar_SetValue(name, value)`: sets a cvar at once, writing a
+/// value within 0.000001 of a whole number as `%d` and any other as `%f`,
+/// then `Cvar_Set`. DoD's `client.dll` calls it 7 times
+/// (`call [gEngfuncs+0x94]`, `_cl_minimap` at `+0x2293b`, `scr_ofsx` at
+/// `+0x4f2e8`), and on both engine builds the slot's function pushes `"%d"`
+/// and calls the `Cvar_Set` that pushes "Cvar_Set: variable %s not found"
+/// (`tools/verify_cmd_list_slots.py`; the `"%f"` branch and the 1e-6 were
+/// read by hand from the same functions).
+pub type CvarSetValueFn = unsafe extern "C" fn(name: *const c_char, value: f32);
 pub type CmdArgcFn = unsafe extern "C" fn() -> i32;
 pub type CmdArgvFn = unsafe extern "C" fn(arg: i32) -> *const c_char;
 pub type RegisterVariableFn = unsafe extern "C" fn(
@@ -454,6 +464,25 @@ pub struct ClEntityS {
     pub model: *mut ModelSPartial,
 }
 
+impl ClEntityS {
+    /// The newest entry of the engine's position history (`ph`, 64 deep):
+    /// its time, origin and angles, which the engine interpolates `origin`
+    /// and `angles` from. `CL_UpdatePositions` (PRE `hw.dll+0x14f60`, POST
+    /// `+0x1a0ce0`) pushes it with the snapshot's `curstate.animtime`, not
+    /// `msg_time`, and pushes nothing when `CL_CompareTimestamps` says the
+    /// animtime did not change (to 1 ms), so it can be the snapshot before
+    /// the newest message. The angles are as the server sent them: right
+    /// after the push `CL_ProcessEntityUpdate` divides a player's
+    /// `curstate.angles[PITCH]` by -3 (PRE `hw.dll+0x1207c`..`+0x1208b`,
+    /// POST `+0x19feb0`..`+0x19fec9`), so in `wsod25_ply2_m1_h1_hltv` a sent
+    /// 359.10 reads back from `curstate` as 0.30 and from here as 359.10
+    /// (#1892).
+    pub fn newest_position(&self) -> (f32, Vec3, Vec3) {
+        let entry = &self.ph[(self.current_position & 63) as usize];
+        (entry.animtime, entry.origin, entry.angles)
+    }
+}
+
 /// Partial mirror of `ref_params_s` (`common/ref_params.h`) up through the
 /// fields used here: the view's vectors, the frame's time, `simorg` and
 /// `nextView`. Its layout is the same as a demo frame's `refparams` block,
@@ -615,6 +644,12 @@ impl EngineStudioApiPartial {
     pub fn slots_before_view_info(&self) -> &[*mut c_void; 6] {
         &self._slots_before_view_info
     }
+
+    /// `cl_entity_t *GetCurrentEntity(void)`, the table's slot 6, untyped:
+    /// the entity the renderer is drawing.
+    pub fn get_current_entity(&self) -> *mut c_void {
+        self._slots_before_view_info[0]
+    }
 }
 
 /// Partial, offset-accurate mirror of `cl_enginefuncs_s` (see
@@ -622,7 +657,8 @@ impl EngineStudioApiPartial {
 /// lists every field of the real struct in declaration order -- confirmed
 /// against it field-by-field. Every field up through `IsSpectateOnly` is
 /// present, in order, so the ones we actually use (`pfn_add_command`,
-/// `pfn_get_player_info`, `pfn_text_message_get`, `pfn_console_print`, `cmd_argc`,
+/// `pfn_get_player_info`, `pfn_text_message_get`, `pfn_console_print`,
+/// `cvar_set_value`, `cmd_argc`,
 /// `cmd_argv`, `pfn_weapon_anim`,
 /// `pfn_get_game_directory`, `pfn_get_level_name`, `p_event_api`,
 /// `is_spectate_only`) land at the
@@ -668,7 +704,9 @@ pub struct ClEngineFuncsPartial {
     /// pre-Anniversary `hw.dll+0x1362dc` (`+0xb0e0`) and 25th Anniversary
     /// `+0x319b84` (`+0x195480`), 31 slots in (`tools/verify_center_print_offsets.py`).
     pub pfn_center_print: CenterPrintFn,
-    _slots_before_cmd_argc: [*mut c_void; 6], // GetWindowCenterX .. Cvar_SetValue
+    _slots_before_cvar_set_value: [*mut c_void; 5], // GetWindowCenterX .. GetMaxClients
+    /// Slot 37. See [`CvarSetValueFn`].
+    pub cvar_set_value: CvarSetValueFn,
     pub cmd_argc: CmdArgcFn,
     pub cmd_argv: CmdArgvFn,
     _slots_before_get_local_player: [*mut c_void; 11], // Con_Printf .. IsNoClipping

@@ -1,6 +1,13 @@
 // strings/shell.js: the app's text for the window frame, menus, updates, notifications and crash toasts.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+// The first three file names and how many more, for a toast.
+const listNames = (names) => {
+  const shown = names.slice(0, 3).join(', ');
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
+};
+const wasOrWere = (names) => (names.length > 1 ? 'were' : 'was');
+
 export const SHELL_STRINGS = {
   // A sticky toast's close button (toast.js).
   TOAST_DISMISS: 'Dismiss',
@@ -69,6 +76,7 @@ export const SHELL_STRINGS = {
     SPLIT_MAPS: 'Split Maps',
     USE_FOUND_COPY: 'Use found copy',
     LOCATE: 'Locate demo...',
+    LOOK_AGAIN: 'Look again',
     COPY_NAME: 'Copy Demo Name',
     COPY_PATH: 'Copy Path',
     REMOVE: 'Remove from Queue',
@@ -120,6 +128,9 @@ export const SHELL_STRINGS = {
     killEngineFailed: (err) => `Failed to close running engine processes: ${err}`,
     cancelScanError: (err) => `Cancel scan error: ${err}`,
     settingsLoadFailed: (err) => `Failed to load settings: ${err}`,
+    // Logged when a save is skipped because the startup load failed: saving the
+    // form then would write its blank defaults over the file (#1820 review).
+    SETTINGS_SAVE_SKIPPED: '[settings] Not saved: the settings could not be loaded at startup, and saving now would replace them with the blank form. Restart DoD Studio.',
     settingsSaveFailed: (err) => `Failed to save settings: ${err}`,
     auditFailed: (err) => `Audit failed: ${err}`,
     combineFailed: (err) => `Combining the clips failed: ${err}`,
@@ -128,8 +139,6 @@ export const SHELL_STRINGS = {
     deletionFailed: (err) => `Deletion failed: ${err}`,
     cancelAuditError: (err) => `Cancel audit error: ${err}`,
     folderOpenFailed: (err) => `Could not open folder: ${err}`,
-    previewScanFailed: (err) => `Preview scan failed: ${err}`,
-    previewDeletionFailed: (err) => `Preview deletion failed: ${err}`,
     logFileOpenFailed: (err) => `Could not open the log file: ${err}`,
     updateCheckFailed: (err) => `Update check failed: ${err}`,
     updateInstallFailed: (err) => `Update install failed: ${err}`,
@@ -191,8 +200,6 @@ export const SHELL_STRINGS = {
     STATUS_OFFLINE_NONE: "Update checks are off, so only this version's notes show.",
     updatedTo: (v) => `DoD Studio updated to v${v}.`,
     TOAST_ACTION: "See what's new",
-    // The update window: the pending update's notes, before installing it.
-    PENDING_TITLE: "What's in it",
   },
   // ── Update check/install modal (issue #133) ──────────────────────────────
   UPDATE_MODAL: {
@@ -271,10 +278,51 @@ export const SHELL_STRINGS = {
     },
     BUSY_TOAST: 'A scan is running. Drop them again when it has finished.',
     // A demo opened from Explorer into the queue during a scan (#528).
-    openedWhileScanningToast: (names) => {
-      const shown = names.slice(0, 3).join(', ');
-      const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
-      return `A scan is running, so ${shown}${more} was not added. Open it again when the scan has finished.`;
+    openedWhileScanningToast: (names) =>
+      `A scan is running, so ${listNames(names)} ${wasOrWere(names)} not added. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again when the scan has finished.`,
+  },
+  // Files opened from Explorer together that one window can't take
+  // (launch_files.js, #2079's review): never left out without saying so.
+  OPENED_FILES: {
+    projectsNotOpenedToast: (opened, names) =>
+      `A window holds one project, so ${opened} was opened and ${listNames(names)} ${wasOrWere(names)} not.`,
+    // openProject said no (the unsaved-changes prompt cancelled, or Load
+    // Session's dialog up): none of the batch's projects opened.
+    noProjectOpenedToast: (names) => `${listNames(names)} ${wasOrWere(names)} not opened.`,
+    // The Demo Analyzer opens one demo at a time: asked when several arrive
+    // from Explorer and Settings sends them there (analyzer_demo_choice.js).
+    analyzerChoice: {
+      TITLE: 'Open in the Demo Analyzer',
+      message: (n) => `The Demo Analyzer opens one demo at a time, and there are ${n} demos here. Pick the one to view.`,
+      OPEN_ONE_TITLE: 'Open this demo in the Demo Analyzer',
+      OPEN_IN_STUDIO: 'Open all in Studio instead',
+      openInStudioNote: ({ setting, queue }) => `Adds them all to the queue, and sets "${setting}" to ${queue} from now on.`,
+      CANCEL: 'Cancel',
     },
+    analyzerChoiceLog: {
+      asked: (n) => `Open from Explorer: ${n} demos selected and the Demo Analyzer opens one; asked which to open`,
+      added: (n) => `Open from Explorer: ${n} more demo(s) joined the open question`,
+      picked: (n) => `Open from Explorer: one of ${n} demos was picked for the Demo Analyzer`,
+      studio: (n, { setting, queue }) => `Open from Explorer: ${n} demos opened in Studio's queue; "${setting}" is now ${queue}`,
+      studioNotQueued: (n, { setting, queue }) => `Open from Explorer: a scan is running, so ${n} demos were not added; "${setting}" is now ${queue}`,
+      lateCopy: (n, kind) => `Open from Explorer: ${n} demo(s) that came too late for the question were not opened (${kind === 'pick' ? 'a demo was picked' : 'it was cancelled'})`,
+      cancelled: (n) => `Open from Explorer: cancelled, none of the ${n} demos opened`,
+    },
+    // "Open all in Studio instead" while a scan keeps the demos out of the queue.
+    studioScanToast: (names, { setting, queue }) =>
+      `A scan is running, so ${listNames(names)} ${wasOrWere(names)} not added. "${setting}" is now ${queue}: ` +
+      `open ${names.length > 1 ? 'them' : 'it'} again when the scan has finished.`,
+    // A demo that was on its way when the question was cancelled.
+    cancelledToast: (names) =>
+      `${listNames(names)} ${wasOrWere(names)} not opened: the question before was cancelled. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again.`,
+    pickedToast: (names) =>
+      `${listNames(names)} ${wasOrWere(names)} not opened: another demo was picked while ` +
+      `${names.length > 1 ? 'they were' : 'it was'} on ${names.length > 1 ? 'their' : 'its'} way. ` +
+      `Open ${names.length > 1 ? 'them' : 'it'} again.`,
+    failedLog: (err) => `Open from Explorer: taking or opening the files failed: ${err}`,
+    notOpenedLog: (projects) =>
+      `Open from Explorer: ${projects} project(s) of the batch were not opened (one project per window)`,
   },
 };

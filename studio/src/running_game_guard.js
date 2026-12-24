@@ -1,7 +1,7 @@
 // running_game_guard.js
 // Before DoD Studio reuses or starts the game (#666): a running game started
-// with other launch settings (another install, game folder, resolution or
-// hook DLL, #1143) would be reused
+// with other launch settings (another install, game folder, resolution,
+// hook DLL, #1143, or another Studio's data folder, #1923) would be reused
 // as it is, because the game only reads them when it starts. This asks to
 // close it and start again, naming what differs. Called by Launch Preview,
 // Launch Game, Start Capture Batch and Review highlights before their own
@@ -32,6 +32,12 @@ export function runningGameDetails(check) {
   }
   if (check.differs.includes('hook_unreadable') && check.wanted.hook_dll) {
     rows.push({ primary: S.STUDIO_HOOK, secondary: S.hookLine(check.wanted) });
+  }
+  if (check.differs.includes('data_folder')) {
+    rows.push(
+      { primary: S.RUNNING_DATA, secondary: check.running.data_folder },
+      { primary: S.STUDIO_DATA, secondary: check.wanted.data_folder },
+    );
   }
   return rows;
 }

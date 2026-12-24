@@ -4,17 +4,24 @@
 export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
+    resetJobFailed: (err) => `Could not reset the render job: ${err}`,
+    resetJobsFailed: (err) => `Could not retry the render jobs: ${err}`,
+    removeJobFailed: (err) => `Could not remove the render job: ${err}`,
     PANEL_TITLE: 'Render Studio',
     CODEC_LABEL: 'Codec:',
     CODEC_PRORES: 'ProRes 422 HQ',
     CODEC_PRORES_422: 'ProRes 422 (2/3 the size of HQ)',
-    CODEC_PRORES_LT: 'ProRes 422 LT (half the size of HQ)',
-    CODEC_PRORES_4444: 'ProRes 4444 (1.5x the size of HQ)',
+    CODEC_PRORES_LT: 'ProRes 422 LT (about 2/5 the size of HQ)',
+    CODEC_PRORES_4444: 'ProRes 4444 (about 1.3x the size of HQ)',
     // The line under the Codec picker for each ProRes choice (codec_hint.js).
     CODEC_HINT_PRORES: 'Looks the same as the capture; the largest of the three 422 choices, for when file size is no concern.',
-    CODEC_HINT_PRORES_422: 'Recommended for most videos: looks the same as HQ in our tests, about 2/3 the size.',
-    CODEC_HINT_PRORES_LT: 'About half the size of HQ. Fine for game footage; a little more detail is lost in fast motion and fine textures.',
-    CODEC_HINT_PRORES_4444: 'Full colour detail, about 1.5x the size of HQ. Only worth it for heavy colour grading or small coloured text drawn into the picture. No transparency: the separate HUD stream always has its own.',
+    CODEC_HINT_PRORES_422: 'Recommended for most videos: looks the same as HQ in our tests, about 2/3 the size. Short of disk space? ProRes LT is about 3/5 the size of 422 and fine for game footage.',
+    CODEC_HINT_PRORES_LT: 'About 2/5 the size of HQ. Fine for game footage; a little more detail is lost in fast motion and fine textures.',
+    CODEC_HINT_UNCOMPRESSED: 'No compression at all, so files are huge. Half the colour detail, like ProRes 422; opens in VEGAS 14 and 21.',
+    CODEC_HINT_UNCOMPRESSED_RGB: 'No compression, full colour detail, 1.5x the size of Uncompressed 4:2:2. Only worth it for heavy colour grading or small coloured text drawn into the picture; opens in VEGAS 14 and 21.',
+    CODEC_HINT_PRORES_4444: 'Full colour detail, about 1.3x the size of HQ. Only worth it for heavy colour grading or small coloured text drawn into the picture. No transparency: the separate HUD stream always has its own.',
+    CODEC_HINT_H264_NVENC: 'Needs an NVIDIA graphics card. Faster to render than ProRes and a fraction of the size, at a quality close to the capture. Busy clips make bigger files.',
+    CODEC_HINT_HEVC_NVENC: 'Needs an NVIDIA graphics card. The same quality as H.264 (NVENC) in files about 15% smaller, a little slower to render. VEGAS 21 opens it.',
     CODEC_DNXHR: 'DNxHR HQ',
     // #438: each take's render history.
     TABLE_HEADER_HISTORY: 'History',
@@ -73,7 +80,7 @@ export const RENDER_STRINGS = {
         ? `Found ${moved} moved video${moved === 1 ? '' : 's'} and pointed the project at ${moved === 1 ? 'it' : 'them'}.`
         : `No moved videos found${notFound === 0 && !cancelled ? `: all ${total} are where they were rendered` : ''}.`;
       const cloud = cloudSkipped > 0
-        ? ` ${cloudSkipped} file${cloudSkipped === 1 ? ' is' : 's are'} only in the cloud, so ${cloudSkipped === 1 ? 'it was' : 'they were'} left unread (reading would download ${cloudSkipped === 1 ? 'it' : 'them'}).`
+        ? ` ${cloudSkipped} file${cloudSkipped === 1 ? ' is' : 's are'} in the cloud, so ${cloudSkipped === 1 ? 'it was' : 'they were'} left unread (reading could download ${cloudSkipped === 1 ? 'it' : 'them'}).${notFound > 0 && !cancelled ? ' If a missing video is there, copy it to a disk on this PC or move it back, then use Find Moved Videos again (Look in a folder… if it is not in a render export folder).' : ''}`
         : '';
       if (cancelled) return `Stopped. ${found}${cloud}`;
       if (notFound === 0) return `${found}${cloud}`;
@@ -101,12 +108,17 @@ export const RENDER_STRINGS = {
     RELINK_WRITING: 'Writing the relink list…',
     RELINK_NONE: "No video of the loaded project has been moved since Studio started keeping track (Find Moved Videos keeps each one's old place). For videos moved before that, use From a Project Backup… with a copy of the project file from before the move.",
     RELINK_NONE_BACKUP: 'The backup and the loaded project have every video in the same place: nothing to relink.',
+    // #1526: a backup none of whose renders are in the loaded project.
+    RELINK_BACKUP_NO_MATCH: "None of the videos in that copy are in the loaded project: is it a copy of this project file? Nothing to relink.",
+    RELINK_NOT_A_PROJECT: 'not a project file',
     relinkBackupFailed: (path, err) => `Couldn't read ${path} as a project file: ${err}`,
     relinkWriteFailed: (err) => `Couldn't save the relink list: ${err}`,
-    relinkDone: ({ moved, missingTargets = 0 }) => {
+    relinkDone: ({ moved, reused = 0, missingTargets = 0, checkFailed = false }) => {
       const parts = [`${moved} moved video${moved === 1 ? '' : 's'}`];
       const notes = [];
-      if (missingTargets > 0) notes.push(` ${missingTargets} new file${missingTargets === 1 ? " isn't" : "s aren't"} there now: run Find Moved Videos first.`);
+      if (reused > 0) notes.push(` ${reused} file name${reused === 1 ? ' was' : 's were'} used by more than one video across your renames, so the script leaves clips there as they are and names them for you to check.`);
+      if (checkFailed) notes.push(" Couldn't check the new files are there: the script says which ones are missing.");
+      else if (missingTargets > 0) notes.push(` ${missingTargets} new file${missingTargets === 1 ? " isn't" : "s aren't"} there now: run Find Moved Videos first.`);
       return `Relink list saved (${parts.join(', ')}). In VEGAS, run DoD Studio Relink Clips on the project.${notes.join('')}`;
     },
     exportEdlProbing: (count) => `Reading the length of ${count} video${count === 1 ? '' : 's'} for the EDL…`,
@@ -115,9 +127,11 @@ export const RENDER_STRINGS = {
     // #429: the clip manifest beside the EDL, for the nameplate script.
     exportManifestFailed: (err) => `The EDL is saved, but the clip list for the nameplate script isn't: ${err}`,
     CODEC_HUFFYUV: 'HuffYUV (Lossless, AVI)',
-    CODEC_UNCOMPRESSED: 'Uncompressed (AVI, huge)',
+    CODEC_UNCOMPRESSED: 'Uncompressed 4:2:2 (AVI, huge)',
+    CODEC_UNCOMPRESSED_RGB: 'Uncompressed RGB (AVI, 1.5x the size of 4:2:2)',
     CODEC_H264: 'H.264 (Software, MP4)',
     CODEC_H264_NVENC: 'H.264 (NVENC GPU, MP4)',
+    CODEC_HEVC_NVENC: 'HEVC (NVENC GPU, MP4)',
     CODEC_CUSTOM: 'Custom (paste FFmpeg args)',
     CUSTOM_CODEC_LABEL: 'Custom FFmpeg args:',
     CUSTOM_CODEC_PLACEHOLDER: '-c:v mpeg4 -q:v 3',
@@ -222,6 +236,28 @@ export const RENDER_STRINGS = {
     takesDeleteFailed: (deleted, failed, firstError) =>
       `${failed} take${failed === 1 ? '' : 's'} not deleted${deleted > 0 ? ` (${deleted} moved to the Recycle Bin)` : ''}: ${firstError}. Scan for Takes to list ${failed === 1 ? 'it' : 'them'} again.`,
     deleteTakeRefused: (err) => `Couldn't delete the take: ${err}`,
+    // #1527: Tidy Take Folders, the one-off clean-up of folders older
+    // versions left holding only dodstudio_take.json.
+    TIDY_TAKES_BUTTON: 'Tidy Take Folders…',
+    TIDY_TAKES_TITLE: "Older versions of Studio left a take's folder behind holding only dodstudio_take.json once its frames were deleted. Pick a folder: Studio lists every such folder in it first, then keeps each one's record (render history, capture rate) in its app data and removes the folder. Folders holding anything else are never touched.",
+    TIDY_TAKES_PICK_TITLE: 'Folder to tidy take folders in',
+    tidyTakesLooking: (checked) => `Looking for take folders holding only dodstudio_take.json: ${checked} folder${checked === 1 ? '' : 's'} looked in`,
+    tidyTakesTidying: (done, total) => `Tidying take folders: ${done} of ${total}`,
+    tidyTakesNoneFound: (checked, leftAlone, firstReason) => (leftAlone === 0
+      ? `No take folder holds only dodstudio_take.json (${checked} folder${checked === 1 ? '' : 's'} looked in).`
+      : `No take folder can be tidied (${checked} folder${checked === 1 ? '' : 's'} looked in). ${leftAlone} left alone: ${firstReason}`),
+    tidyTakesConfirmTitle: (n) => (n === 1 ? 'Tidy 1 Take Folder' : `Tidy ${n} Take Folders`),
+    tidyTakesConfirmMessage: (n, root, recordsFolder) => `${n === 1 ? 'This folder' : `These ${n} folders`} in ${root} hold only dodstudio_take.json. Each one's record (render history, capture rate) is kept in Studio's app data${recordsFolder ? ` (${recordsFolder})` : ''}, then the file and the folder are deleted for good, and a session folder left empty goes too.`,
+    TIDY_TAKES_CONFIRM_FOOTER: 'Folders holding anything else are never touched.',
+    tidyTakesLeftAloneFooter: (n) => `${n} more ${n === 1 ? 'folder is' : 'folders are'} left alone; the list says why.`,
+    TIDY_TAKES_LEFT_ALONE: 'Left alone',
+    TIDY_TAKES_CONFIRM_BUTTON: 'Tidy',
+    tidyTakesDone: (n, sessions) => `Tidied ${n} take folder${n === 1 ? '' : 's'}${sessions > 0 ? ` and ${sessions} emptied folder${sessions === 1 ? '' : 's'} above them` : ''}; their records are kept in Studio's app data.`,
+    tidyTakesFailed: (done, failed, firstError) => `${failed} take folder${failed === 1 ? '' : 's'} not tidied${done > 0 ? ` (${done} tidied)` : ''}: ${firstError}`,
+    tidyTakesRefused: (err) => `Couldn't tidy take folders: ${err}`,
+    tidyTakesLeftAlone: (n, first) => `${n} left alone: ${first}`,
+    TIDY_TAKES_LOOK_CANCELLED: 'Stopped looking for take folders. Nothing was changed.',
+    TIDY_TAKES_CANCEL_BUTTON: 'Cancel',
     // #1069: a picture of each take, and its contact sheet.
     TABLE_HEADER_PICTURE: 'Picture',
     TABLE_HEADER_PICTURE_TITLE: 'The middle of each take. Hover for a bigger picture, click for nine frames across the take.',
@@ -233,9 +269,18 @@ export const RENDER_STRINGS = {
     takeSheetTitle: (name) => `Take pictures: ${name}`,
     TAKE_SHEET_LOADING: 'Loading the pictures…',
     takeSheetFailed: (err) => `Couldn't show the pictures: ${err}`,
+    TAKE_SHEET_STOPPED_FOR_DELETE: "The pictures stopped because this take is being deleted.",
     takeSheetSeconds: (secs) => `${secs} s`,
     takeSheetFrame: (frame) => `frame ${frame}`,
     TAKE_SHEET_CLOSE: 'Close',
+    // A partial OBS take (#2110): the mark beside its name and its tooltip.
+    PARTIAL_TAKE_LABEL: 'Partial',
+    partialTakeStartedLate: (ms) => `Partial take: OBS started recording ${ms} ms after the clip began, so its opening is missing.`,
+    PARTIAL_TAKE_SALVAGED: "Partial take: OBS's stop failed at the clip's end, so the take may be cut off.",
+    PARTIAL_TAKE_NOT_STOPPED: 'Partial take: Studio never saw OBS stop this recording, so it may not be the whole clip.',
+    PARTIAL_TAKE_UNREADABLE: "Partial take: its OBS state file can't be read, so whether it is the whole clip can't be told.",
+    PARTIAL_TAKE_OTHER: 'Partial take: not the whole clip.',
+    PARTIAL_TAKE_KEPT: `Take cleanup ("After a clip is finished") never removes it by itself: use Delete Take if you don't want it.`,
     // Take checks (#1084): the chip under each take's picture, its tooltip
     // and the list on the contact sheet.
     TAKE_CHECK_OK: 'OK',
@@ -272,6 +317,10 @@ export const RENDER_STRINGS = {
     REQUIRED_ESTIMATED_FOOTER_TITLE: "A loose upper bound, not a tight prediction — most codecs compress well below this, and it can't be known ahead of time how much. Covers every job that hasn't finished yet (Queued + Rendering).",
     REQUIRED_ESTIMATED_DEFAULT: 'Required (Over-estimated): 0.00 GB',
     recoveredJobsToast: (completed, pending) => `Recovered ${completed} completed, ${pending} pending render job(s).`,
+    // #1658: the FFmpeg picked in Configuration > Paths is not there.
+    ffmpegPickMissing: (picked, using) => using
+      ? `The FFmpeg picked in Configuration > Paths isn't there (${picked}); using ${using}. Pick it again there.`
+      : `The FFmpeg picked in Configuration > Paths isn't there (${picked}) and no other FFmpeg was found. Pick it again there.`,
     recoverFailed: (err) => `Failed to recover render batch: ${err}`,
     STATUS_RECOVERING: 'Status: Recovering the render batch…',
     recoveredStatus: (queued) => `Status: Render batch recovered — ${queued} take(s) queued`,
@@ -314,6 +363,8 @@ export const RENDER_STRINGS = {
     NO_RENDER_TAKES_DETECTED: 'No render takes detected.',
     scanDirError: (err) => `Error scanning render directories: ${err}`,
     STATUS_SCAN_FAILED: 'Status: Scan failed',
+    // A scan Clear Queue refused while it stops the batch (#1881).
+    STATUS_SCAN_REFUSED_CLEARING: 'Status: Scan not added — Clear Queue is stopping the render batch',
     INITIALIZING_RENDER_BATCH: 'Initializing render batch...',
     RENDER_BATCH_QUEUED: 'Render batch queued successfully!',
     renderBatchError: (err) => `Error executing render batch: ${err}`,
@@ -353,8 +404,11 @@ export const RENDER_STRINGS = {
     OPEN_EXPORT_FOLDER: 'Open export folder',
     FAILED_STATUS: 'Could not finish the clips — the takes are still there for the Render tab.',
     failedToast: (err) => `Could not finish the clips automatically: ${err}. The takes are still on disk; render them from the Render tab.`,
+    CLEARED_STATUS: 'Clips not finished: Clear Queue emptied the list. The takes are kept.',
+    CLEARED_TOAST: "The clips weren't finished because Clear Queue emptied the list. The takes are kept: Scan for Takes to render them later.",
     NOTHING_FOUND: 'No clips to finish: the Render tab found no takes it can use in this batch.',
     SKIPPED_CANCELLED: 'The batch was cancelled, so its clips were not finished. Render the takes from the Render tab if you want them.',
+    SKIPPED_STOPPED: 'The batch was stopped before it finished, so its clips were not finished. Render the takes from the Render tab if you want them.',
     SKIPPED_NO_EXPORT_DIR: 'Clips were not finished: add an export folder in Configuration → Render Settings first. The takes are still there for the Render tab.',
     SKIPPED_CUSTOM_ARGS: 'Clips were not finished: the Custom codec has no FFmpeg arguments. Add them in Configuration → Render Settings.',
   },
@@ -439,7 +493,9 @@ export const RENDER_STRINGS = {
       `Waiting for renders to free ${short || 'room'} for the next clip${minutes ? ` (about ${minutes} min)` : ''}`,
     stoppedToast: (clip, reason) =>
       `The batch stopped before clip ${clip}: ${reason}. The clips recorded so far are kept.`,
-    queueFailed: (err) => `Couldn't queue a recorded clip for rendering: ${err}`,
+    renderNotStarted: (err) => `A recorded clip's render didn't start: ${err}`,
+    CLIP_RENDER_CLEARED:
+        "A recorded clip wasn't rendered because Clear Queue emptied the list. Its take is kept: Scan for Takes to render it later.",
   },
   // ── FFmpeg Error Log modal ───────────────────────────────────────────────
   ERROR_LOG_MODAL: {

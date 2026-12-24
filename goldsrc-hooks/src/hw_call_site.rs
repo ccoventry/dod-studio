@@ -136,6 +136,11 @@ impl CallSite {
         (address != 0).then(|| call_target(address, &self.stock()))
     }
 
+    /// What the call is, for log lines.
+    pub(crate) fn what(&self) -> &'static str {
+        self.what
+    }
+
     /// The build the call was found in, once found.
     pub(crate) fn build_name(&self) -> Option<&'static str> {
         let index = self.build.load(Ordering::Acquire);

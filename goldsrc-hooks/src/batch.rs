@@ -56,15 +56,15 @@
 //!
 //! Commands and [`poll`] run on the game's main thread.
 
-// The demo player is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::names::console_name;
+// The same waits as the review's (#1994): a demo that hasn't loaded in
+// `LOAD_TIMEOUT` has its load stopped and is skipped.
+use crate::review_load::{LOAD_TIMEOUT, SETTLE_FRAMES, UNSEEN_LOAD_FRAMES};
 
 pub const NAME: &str = console_name!("capture_batch");
 
@@ -74,14 +74,16 @@ pub(crate) const HEADER: &str = "dodstudio-batch 1";
 const USAGE: &str =
     "start \"<batch file>\" | away | hold | go | recording | stop (bare: where it is)";
 
-/// How long a demo may take to load before the batch skips it.
-const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-/// Frames after `viewdemo` before the demo player's state counts: until the
-/// command runs, the player still holds the previous demo.
-const SETTLE_FRAMES: u32 = 30;
-/// Frames after which a demo never seen loading counts as loaded: a small one
-/// can be read between two looks.
-const UNSEEN_LOAD_FRAMES: u32 = 300;
+/// Why a demo is skipped at [`LOAD_TIMEOUT`], and what helps (#1993).
+const LOAD_TIMEOUT_SKIP: &str = "the demo did not load in three minutes, so its load was stopped (a demo on a cloud drive loads slowly in the game; copy it to a local disk)";
+/// [`LOAD_TIMEOUT_SKIP`] while `ds_demo_fast_load` is 0, the likely cause.
+/// The batch still stops and skips: unlike a review, nobody is watching,
+/// and a longer wait would run into Studio's own watchdogs, which end the
+/// whole batch (`FIRST_MARKER_DEADLINE` for the first demo, OBS mode's
+/// stall check for any, in `native::capture_engine::watch`).
+const LOAD_TIMEOUT_SKIP_FAST_LOAD_OFF: &str = "the demo did not load in three minutes, so its load was stopped (ds_demo_fast_load is 0, which loads at the engine's own pace; set it to 1 to load fast)";
+/// [`LOAD_TIMEOUT_SKIP`] when fast loading did not fit this game's build.
+const LOAD_TIMEOUT_SKIP_NOT_PATCHED: &str = "the demo did not load in three minutes, so its load was stopped (fast loading isn't available on this game build, so demos load at the engine's own pace)";
 /// A seek shorter than this just plays on.
 const MIN_SEEK_SECONDS: f64 = 0.5;
 /// How often the log hears where the batch is.
@@ -392,10 +394,12 @@ pub(crate) const WAIT_FOR_RECORDING_LINE: &str =
 static RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// Longest a clip waits for Studio's go-ahead with Studio still there. OBS
-/// starts in 59-85 ms (measured, `docs/obs_alternate_capture.md`), and
-/// Studio's own start, with its one retry, gives up after about 16 s; past
-/// 20 s the answer is lost, so the clip plays on and Studio's late-start
-/// check marks its take if OBS started after the clip did.
+/// starts in 59-85 ms (measured, `docs/obs_alternate_capture.md`). Studio's
+/// own start first waits up to 10 s for OBS to finish the last recording
+/// (#2027), then gives a start 0.75 s and a retried one 15 s more, so it
+/// can give up only after about 26 s; past 20 s the answer is lost, so the
+/// clip plays on and Studio's late-start check marks its take if OBS
+/// started after the clip did.
 const RECORDING_WAIT_MAX: Duration = Duration::from_secs(20);
 
 /// What a clip waiting for its recording does this frame.
@@ -510,7 +514,7 @@ fn go_to(guard: &mut Option<Batch>, at: usize) {
     batch.at = at;
     let demo = batch.plan.demos[at].demo.clone();
     let dod = crate::texture_hires::game_dir();
-    match crate::review::viewdemo_line(&dod.to_string_lossy(), &demo) {
+    match crate::review_load::viewdemo_line(&dod.to_string_lossy(), &demo) {
         Ok(line) if run(line.trim_end()) => {
             trace(&format!(
                 "demo {} of {}: loading {demo}",
@@ -563,17 +567,46 @@ fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
 fn finish(guard: &mut Option<Batch>) {
     let Some(batch) = guard.take() else { return };
     say(&format!(
-        "done: {} demo(s) in {:.0} s{}",
+        "done: {} demo(s) in {:.0} s{}{}",
         batch.plan.demos.len(),
         batch.started.elapsed().as_secs_f64(),
         if batch.skipped.is_empty() {
             String::new()
         } else {
             format!(", {} skipped", batch.skipped.len())
-        }
+        },
+        // Where the last demo is as the `end` lines run: a Watch in Game
+        // pauses here (#2113).
+        crate::demo_seek::clock()
+            .filter(|c| c.active)
+            .map(|c| format!(", clock {:.3}", c.now))
+            .unwrap_or_default()
     ));
     for line in &batch.plan.end {
         run(line);
+    }
+}
+
+/// A demo out of [`LOAD_TIMEOUT`]: why it is skipped, and whether its load
+/// is stopped first. One never seen loading has no load to stop: `viewdemo`
+/// didn't open it, or the hook can't read the demo player (`player_read`).
+/// A stopped load names the engine's own load pace as the cause when the
+/// load ran at it (`pace`).
+fn timed_out(
+    seen_loading: bool,
+    player_read: bool,
+    pace: crate::fast_load::Pace,
+) -> (&'static str, bool) {
+    use crate::fast_load::Pace;
+    if seen_loading {
+        let why = match pace {
+            Pace::Fast => LOAD_TIMEOUT_SKIP,
+            Pace::SettingOff => LOAD_TIMEOUT_SKIP_FAST_LOAD_OFF,
+            Pace::NotPatched => LOAD_TIMEOUT_SKIP_NOT_PATCHED,
+        };
+        (why, true)
+    } else {
+        (crate::review_load::never_started(player_read), false)
     }
 }
 
@@ -594,7 +627,14 @@ pub fn poll() {
             let clock = crate::demo_seek::clock();
             let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
             if since.elapsed() > LOAD_TIMEOUT {
-                skip(&mut guard, "the demo did not load in three minutes".into());
+                let (why, stop) =
+                    timed_out(seen_loading, clock.is_some(), crate::fast_load::pace());
+                // Stopped before the skip, so it can't read on, choppy, after
+                // the last demo or under the next one's load (#1994).
+                if stop {
+                    run(crate::review_load::STOP_LOAD_LINE.trim_end());
+                }
+                skip(&mut guard, why.into());
                 return;
             }
             let ready = frames >= SETTLE_FRAMES

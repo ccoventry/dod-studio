@@ -11,7 +11,7 @@
 //!
 //! ## The handler
 //!
-//! The svc table's opcode 26 entry, the same 13 bytes in both builds:
+//! The svc table's opcode 26 entry, the same 13 bytes in every build:
 //!
 //! ```text
 //!     call MSG_ReadString     ; the text, read out of the message
@@ -25,6 +25,7 @@
 //! | --- | --- | --- |
 //! | pre-Anniversary | `hw.dll+0x1dc80` | `+0x4ba90` |
 //! | 25th Anniversary | `+0x1a9cc0` | `+0x24cde0` |
+//! | pre-Anniversary 2017 (7561) | `+0x1d860` | `+0x4a920` |
 //!
 //! The text is still read, so the message stream stays in step, and the
 //! `pop ecx` still balances the `push`. Only this call changes: the other
@@ -37,14 +38,14 @@
 //! `scr_centertime` (2 s by default).
 //!
 //! `tools/verify_engine_text_offsets.py` checks each build's signature against
-//! both installs' `hw.dll`: that it is the svc table's opcode 26 handler, that
+//! both installs' `hw.dll` (and the 2017 build's, given its DLLs): that it is the svc table's opcode 26 handler, that
 //! the call goes to `SCR_CenterPrint` (`strncpy` of 1023 bytes into the
 //! centre string), and that `pop ecx` follows.
 
 use crate::hw_call_site::{Build, CALL_LEN, CallSite};
 
 /// The whole handler and the padding after it, both calls pinned.
-const BUILDS: [Build; 2] = [
+const BUILDS: [Build; 3] = [
     Build {
         name: "pre-Anniversary",
         pattern: "E8 2B CE 00 00 50 E8 05 DE 02 00 59 C3 90 90 90",
@@ -53,6 +54,11 @@ const BUILDS: [Build; 2] = [
     Build {
         name: "25th Anniversary",
         pattern: "E8 EB 01 01 00 50 E8 15 31 0A 00 59 C3 CC CC CC",
+        at: 6,
+    },
+    Build {
+        name: "pre-Anniversary 2017 (7561)",
+        pattern: "E8 2B C9 00 00 50 E8 B5 D0 02 00 59 C3 90 90 90",
         at: 6,
     },
 ];

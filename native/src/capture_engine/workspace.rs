@@ -5,6 +5,8 @@
 use super::leftovers::Leftovers;
 use super::{CaptureJob, EngineEvent, abort};
 use crate::log_markdown;
+use crate::shared::paths::ScratchClear;
+use crate::sys::mklink::{MklinkError, link_junction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -12,10 +14,7 @@ use std::sync::mpsc::Sender;
 pub(super) struct CaptureCleanupGuard {
     exit_trigger: PathBuf,
     session_junction: PathBuf,
-    auto_clear_logs: bool,
-    auto_clear_temp_demos: bool,
-    auto_clear_previews: bool,
-    save_local_patched_copy: bool,
+    scratch: ScratchClear,
     /// OBS's connection, when this batch is driving one.
     ///
     /// Here rather than in the batch loop because this guard is the only thing
@@ -39,10 +38,7 @@ impl CaptureCleanupGuard {
     pub(super) fn new(
         exit_trigger: PathBuf,
         session_junction: PathBuf,
-        auto_clear_logs: bool,
-        auto_clear_temp_demos: bool,
-        auto_clear_previews: bool,
-        save_local_patched_copy: bool,
+        scratch: ScratchClear,
     ) -> Self {
         // Pre-clean any stale signal dirs/junctions from a previous aborted run.
         if let Err(e) = std::fs::remove_dir_all(&exit_trigger)
@@ -66,10 +62,7 @@ impl CaptureCleanupGuard {
         Self {
             exit_trigger,
             session_junction,
-            auto_clear_logs,
-            auto_clear_temp_demos,
-            auto_clear_previews,
-            save_local_patched_copy,
+            scratch,
             obs: None,
             source_copies: Vec::new(),
             _wake_lock: keepawake::Builder::default()
@@ -117,13 +110,7 @@ impl Drop for CaptureCleanupGuard {
         }
 
         if let Some(game_root) = self.exit_trigger.parent() {
-            crate::shared::paths::clear_capture_scratch(
-                game_root,
-                self.auto_clear_logs,
-                self.auto_clear_temp_demos,
-                self.auto_clear_previews,
-                self.save_local_patched_copy,
-            );
+            crate::shared::paths::clear_capture_scratch(game_root, self.scratch);
         }
         // Whatever the auto-clear settings say: these are never the user's.
         crate::patch::source_copies::remove_all(self.source_copies.iter().map(PathBuf::as_path));
@@ -165,14 +152,13 @@ impl Workspace {
         let exit_trigger = hl_exe_parent.join("DOD_STUDIO_EXIT_TRIGGER");
         let session_junction = hl_exe_parent.join("dodstudio_session");
 
-        let mut cleanup = CaptureCleanupGuard::new(
-            exit_trigger.clone(),
-            session_junction.clone(),
-            config.auto_clear_logs,
-            config.auto_clear_temp_demos,
-            config.auto_clear_previews,
-            config.save_local_patched_copy,
-        );
+        let scratch = ScratchClear {
+            auto_clear_logs: config.auto_clear_logs,
+            auto_clear_temp_demos: config.auto_clear_temp_demos,
+            save_local_patched_copy: config.save_local_patched_copy,
+        };
+        let mut cleanup =
+            CaptureCleanupGuard::new(exit_trigger.clone(), session_junction.clone(), scratch);
         if let Some(batch) = runtime_batch {
             cleanup.source_copies = batch.source_copies.clone();
         }
@@ -220,10 +206,7 @@ impl Workspace {
             exit_trigger: exit_trigger.clone(),
             pool_junctions: pool_junctions.clone(),
             route_junctions,
-            auto_clear_logs: config.auto_clear_logs,
-            auto_clear_temp_demos: config.auto_clear_temp_demos,
-            auto_clear_previews: config.auto_clear_previews,
-            save_local_patched_copy: config.save_local_patched_copy,
+            scratch,
         };
         Some(Self {
             _links: links,
@@ -238,30 +221,17 @@ impl Workspace {
 
 /// Links `session_junction` to `session_dir` with `mklink /J`.
 fn link_session(session_junction: &Path, session_dir: &Path) -> Result<(), String> {
-    let session_junction_str = session_junction.to_str().unwrap_or_default();
-    let session_dir_str = session_dir.to_str().unwrap_or_default();
-    if session_junction_str.is_empty() || session_dir_str.is_empty() {
-        return Err(crate::messages::mklink_unusable_path(
+    link_junction(session_junction, session_dir).map_err(|e| match e {
+        MklinkError::UnusablePath => {
+            crate::messages::mklink_unusable_path(session_junction.display(), session_dir.display())
+        }
+        MklinkError::Failed(stderr) => crate::messages::mklink_failed(
             session_junction.display(),
             session_dir.display(),
-        ));
-    }
-
-    match std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J", session_junction_str, session_dir_str])
-        .output()
-    {
-        Ok(out) if !out.status.success() => Err(crate::messages::mklink_failed(
-            session_junction.display(),
-            session_dir.display(),
-            String::from_utf8_lossy(&out.stderr).trim(),
-        )),
-        Err(e) => Err(crate::messages::mklink_not_run(
-            session_junction.display(),
-            e,
-        )),
-        _ => Ok(()),
-    }
+            stderr,
+        ),
+        MklinkError::NotRun(e) => crate::messages::mklink_not_run(session_junction.display(), e),
+    })
 }
 
 /// Creates each capture folder and links `dod_pool_N` beside hl.exe to it,
@@ -281,34 +251,28 @@ fn link_capture_folders(
                 e,
             ));
         }
-        let junction_str = junction_path.to_str().unwrap_or_default();
-        let target_str = target_dir.to_str().unwrap_or_default();
-        if junction_str.is_empty() || target_str.is_empty() {
-            return Err(crate::messages::capture_dir_unusable_path(
-                junction_path.display(),
-                target_dir.display(),
-            ));
-        }
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", junction_str, target_str])
-            .output();
-        match status {
-            Ok(out) if out.status.success() => {
+        match link_junction(&junction_path, target_dir) {
+            Ok(()) => {
                 log_markdown(&crate::messages::pool_junction_created(
                     junction_path.display(),
                     target_dir.display(),
                 ));
                 leftovers.add_pool_junction(junction_path);
             }
-            Ok(out) => {
-                let err_msg = String::from_utf8_lossy(&out.stderr);
+            Err(MklinkError::UnusablePath) => {
+                return Err(crate::messages::capture_dir_unusable_path(
+                    junction_path.display(),
+                    target_dir.display(),
+                ));
+            }
+            Err(MklinkError::Failed(stderr)) => {
                 return Err(crate::messages::capture_dir_link_failed(
                     junction_path.display(),
                     target_dir.display(),
-                    err_msg.trim(),
+                    stderr,
                 ));
             }
-            Err(e) => {
+            Err(MklinkError::NotRun(e)) => {
                 return Err(crate::messages::mklink_not_run(junction_path.display(), e));
             }
         }
@@ -527,10 +491,10 @@ mod tests {
             let _guard = CaptureCleanupGuard::new(
                 root.join("exit_trigger"),
                 root.join("session_junction"),
-                false,
-                true,
-                false,
-                false,
+                ScratchClear {
+                    auto_clear_temp_demos: true,
+                    ..Default::default()
+                },
             );
         }
 
@@ -557,10 +521,11 @@ mod tests {
             let _guard = CaptureCleanupGuard::new(
                 root.join("exit_trigger"),
                 root.join("session_junction"),
-                false,
-                true,
-                false,
-                true,
+                ScratchClear {
+                    auto_clear_temp_demos: true,
+                    save_local_patched_copy: true,
+                    ..Default::default()
+                },
             );
         }
 
@@ -583,10 +548,7 @@ mod tests {
             let mut guard = CaptureCleanupGuard::new(
                 root.join("exit_trigger"),
                 root.join("session_junction"),
-                false,
-                false,
-                false,
-                false,
+                ScratchClear::default(),
             );
             guard.source_copies = vec![copy.clone()];
         }
@@ -645,6 +607,63 @@ mod tests {
 
         files.remove_with_demo_copies();
         assert!(!demo.exists());
+    }
+
+    /// `root` written with forward slashes, the way a capture folder can be
+    /// typed into Destinations (#1846).
+    #[cfg(windows)]
+    fn forward_slashed(root: &Path, rest: &str) -> PathBuf {
+        PathBuf::from(format!("{}/{rest}", root.display()).replace('\\', "/"))
+    }
+
+    /// A capture folder typed with forward slashes, with or without a
+    /// trailing one and with a space in it, links like any other: `mklink`
+    /// read `/captures` as a switch and stopped every batch (#1846).
+    #[cfg(windows)]
+    #[test]
+    fn a_capture_folder_typed_with_forward_slashes_links() {
+        let root = Scratch::new("workspace_forward_slashes");
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let plain = forward_slashed(&root, "captures/test");
+        let trailing = forward_slashed(&root, "my captures/test/");
+        let mut leftovers = Leftovers::default();
+        link_capture_folders(&[plain.clone(), trailing.clone()], &game, &mut leftovers).unwrap();
+        std::fs::write(plain.join("take.avi"), b"x").unwrap();
+        std::fs::write(trailing.join("take.avi"), b"x").unwrap();
+        assert!(game.join("dod_pool_0").join("take.avi").is_file());
+        assert!(game.join("dod_pool_1").join("take.avi").is_file());
+
+        let session_dir = plain.join("session_1");
+        std::fs::create_dir_all(&session_dir).unwrap();
+        std::fs::write(session_dir.join("take.avi"), b"x").unwrap();
+        let session = game.join("dodstudio_session");
+        link_session(&session, &session_dir).unwrap();
+        assert!(session.join("take.avi").is_file());
+        std::fs::remove_dir(&session).unwrap();
+        drop(leftovers);
+
+        // The game folder typed with forward slashes too: the link side of
+        // each call.
+        let slashed_game = forward_slashed(&root, "slashed_game/");
+        std::fs::create_dir_all(&slashed_game).unwrap();
+        let mut leftovers = Leftovers::default();
+        link_capture_folders(std::slice::from_ref(&plain), &slashed_game, &mut leftovers).unwrap();
+        assert!(
+            root.join("slashed_game")
+                .join("dod_pool_0")
+                .join("take.avi")
+                .is_file()
+        );
+        let session = slashed_game.join("dodstudio_session");
+        link_session(&session, &session_dir).unwrap();
+        assert!(
+            root.join("slashed_game")
+                .join("dodstudio_session")
+                .join("take.avi")
+                .is_file()
+        );
+        std::fs::remove_dir(&session).unwrap();
     }
 
     /// A capture folder that can't be made partway through stops the

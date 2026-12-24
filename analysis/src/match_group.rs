@@ -58,8 +58,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// Fewest shared players, over the smaller roster, for two demos to be the
 /// same game at all. A 6v6 half seen by two recorders shares about all of
 /// them; two games between one clan and two opponents share that clan's
-/// half (0.46-0.67 in WSOD25, where one clan played every match).
-const MIN_SHARE: f64 = 0.6;
+/// half (0.46-0.67 in WSOD25, where one clan played every match). Find by
+/// Player's same-match test uses it too (`native::player_search::same_match`).
+pub const MIN_SHARE: f64 = 0.6;
 /// Share of the shared players on the same side (same half) or the other
 /// side (other half). Measured 0.93-1.00 within a half.
 const SIDE_AGREEMENT: f64 = 0.8;
@@ -87,7 +88,9 @@ const WARM_UP_MARGIN_SECS: f64 = 120.0;
 /// The side a team played: the Allied side (US or British) or Axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Side {
+    /// The Allied side (US or British).
     Allied,
+    /// The Axis side.
     Axis,
 }
 
@@ -100,6 +103,7 @@ impl Side {
         }
     }
 
+    /// The opposing side.
     pub fn other(self) -> Side {
         match self {
             Side::Allied => Side::Axis,
@@ -111,7 +115,9 @@ impl Side {
 /// Which half of its match a demo records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Half {
+    /// The first half.
     First,
+    /// The second half.
     Second,
     /// No signal decided it. A real answer, not an error: a `{half}` built on
     /// it shows that it doesn't know rather than guessing.
@@ -152,7 +158,9 @@ pub enum HalfReason {
 /// A [`Half`] with the signal behind it and the numbers that signal saw.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HalfCall {
+    /// Which half it is.
     pub half: Half,
+    /// The signal that decided it.
     pub reason: HalfReason,
     /// What every signal saw, for a tooltip or a log.
     pub detail: String,
@@ -174,6 +182,7 @@ pub struct MatchHalf<I> {
     pub demos: Vec<I>,
     /// The side each of [`MatchGroup::teams`] played in this half.
     pub sides: [Side; 2],
+    /// The call for this half.
     pub call: HalfCall,
 }
 
@@ -222,10 +231,11 @@ pub fn trim_for_grouping(analysis: &mut Analysis) {
     s.objectives = Default::default();
 }
 
-/// What the grouping needs from one demo.
-struct Features<'a> {
-    analysis: &'a Analysis,
-    map: String,
+/// What the grouping needs from one demo. The split-half detection
+/// (`half_parts.rs`) reads it too.
+pub(crate) struct Features<'a> {
+    pub(crate) analysis: &'a Analysis,
+    pub(crate) map: String,
     modified_unix_secs: Option<u64>,
     playback_secs: f64,
     /// Global id → (name, side), for ids that name a player across demos.
@@ -237,7 +247,7 @@ struct Features<'a> {
     /// Kills after the match went live (`kill_streaks` restart at live).
     kills: usize,
     /// The recording player's id (POV), or `hltv:<proxy name>` (HLTV).
-    recorder: Option<String>,
+    pub(crate) recorder: Option<String>,
     /// Recording seconds (`real_offset`) when the match went live; 0 when it
     /// never did in this recording.
     live_secs: f64,
@@ -245,14 +255,14 @@ struct Features<'a> {
     /// go live (the scoreboard-zeroing Reset→Start).
     clock_at_live: Option<f64>,
     /// The server clock at the recording's first and last frame.
-    clock_start: f64,
-    clock_end: f64,
+    pub(crate) clock_start: f64,
+    pub(crate) clock_end: f64,
     /// The half the server announced, if it did.
     announced: Option<u8>,
 }
 
 impl<'a> Features<'a> {
-    fn of(analysis: &'a Analysis, modified_unix_secs: Option<u64>) -> Self {
+    pub(crate) fn of(analysis: &'a Analysis, modified_unix_secs: Option<u64>) -> Self {
         let s = &analysis.state;
         let mut map = analysis
             .demo_info
@@ -467,10 +477,27 @@ fn end_chat(demos: &[&Features]) -> (usize, usize) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Relation {
+pub(crate) enum Relation {
     SameHalf,
     OtherHalf,
     Unrelated,
+}
+
+/// A name as the name checks compare it: letters and digits, lower-cased, so
+/// a team that changes its tag's punctuation between halves (`pb&j x`,
+/// `pb j x`) keeps its names. A name of symbols only keeps its trimmed,
+/// lower-cased text.
+pub fn name_key(name: &str) -> String {
+    let key: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if key.is_empty() {
+        name.trim().to_lowercase()
+    } else {
+        key
+    }
 }
 
 /// Of the players two demos share, the share showing the same name in both.
@@ -479,7 +506,7 @@ fn name_agreement(a: &Features, b: &Features) -> f64 {
     for (id, (name, _)) in &a.roster {
         if let Some((other, _)) = b.roster.get(id) {
             shared += 1;
-            same += (name == other) as usize;
+            same += (name_key(name) == name_key(other)) as usize;
         }
     }
     ratio(same, shared)
@@ -488,8 +515,8 @@ fn name_agreement(a: &Features, b: &Features) -> f64 {
 /// Names two demos share over the smaller list: the name check for demos
 /// without ids to pair players by.
 fn name_overlap(a: &Features, b: &Features) -> f64 {
-    let na: BTreeSet<&str> = a.named.iter().map(|(n, _)| n.as_str()).collect();
-    let nb: BTreeSet<&str> = b.named.iter().map(|(n, _)| n.as_str()).collect();
+    let na: BTreeSet<String> = a.named.iter().map(|(n, _)| name_key(n)).collect();
+    let nb: BTreeSet<String> = b.named.iter().map(|(n, _)| name_key(n)).collect();
     ratio(na.intersection(&nb).count(), na.len().min(nb.len()))
 }
 
@@ -518,7 +545,7 @@ fn tag_relation(a: &Features, b: &Features) -> Relation {
     }
 }
 
-fn relation(a: &Features, b: &Features) -> Relation {
+pub(crate) fn relation(a: &Features, b: &Features) -> Relation {
     if a.map != b.map {
         return Relation::Unrelated;
     }

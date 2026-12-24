@@ -718,8 +718,6 @@ pub(crate) fn lift_name_cap() -> Result<(), String> {
 
 /// How long a kill notice stays up, in seconds: `hud_deathnotice_time`,
 /// truncated as the game does. `None` before the engine is up.
-// Only the 32-bit demo player rewinds; a host build has none.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
 pub(crate) fn notice_lifetime() -> Option<f64> {
     let engfuncs = engine::engfuncs()?;
     // Safety: the engine's own cvar lookup, with a NUL-terminated name.
@@ -733,8 +731,10 @@ pub(crate) fn notice_lifetime() -> Option<f64> {
 /// landing ([`seek_restamp`]). With `keep` (a plain forward seek shorter than
 /// a notice lifetime) the lines up stay and are re-dated with them. Returns
 /// how many lines went.
-// Only the 32-bit demo player steps; a host build has none.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit demo player steps")
+)]
 pub(crate) fn clear_for_rewind(clock: f64, keep: bool) -> Result<usize, String> {
     let Some(base) = engine::client_module_base() else {
         return Err("client.dll is not loaded yet".to_string());
@@ -1210,8 +1210,11 @@ fn fake(killer: i32, victim: i32, weapon: i32) -> Result<(), String> {
     let Some(engfuncs) = engine::engfuncs() else {
         return Err("the engine function table is not available yet".to_string());
     };
-    let local_player = unsafe { (engfuncs.get_local_player)() } as usize;
-    if !crate::crash::readable(local_player, 4) {
+    // `engine::local_player` decides whether there is one (#1783); the raw
+    // value is fetched only for the message.
+    if engine::local_player().is_none() {
+        // Safety: the engine's own accessor; computes a pointer, reads nothing.
+        let local_player = unsafe { (engfuncs.get_local_player)() } as usize;
         return Err(format!(
             "no level is loaded -- GetLocalPlayer() is {local_player:#x}, which client.dll would dereference without checking and take the game down. Load a demo first."
         ));
@@ -1262,8 +1265,9 @@ fn usage() -> String {
         "usage:\n\
          \x20 {COMMAND} max <{STOCK_MAX}..{MAX_LINES}>      lines of kill feed shown at once (default {STOCK_MAX})\n\
          \x20 {COMMAND} offset <{MIN_OFFSET}..{MAX_OFFSET}> y the feed starts at (default {STOCK_OFFSET})\n\
-         \x20 {COMMAND} offset default      hand y back to the default layout: while\n\
-         \x20                               spectating, just below the spectator bar (at the\n\
+         \x20 {COMMAND} offset default      hand y back to the default layout: the game's,\n\
+         \x20                               or with {below_bar} 1, while spectating,\n\
+         \x20                               just below the spectator bar (at the\n\
          \x20                               top while it is hidden; under the minimap\n\
          \x20                               while _cl_minimap 2 shows it)\n\
          \x20 {COMMAND} block <id>...       hide frags involving these players\n\
@@ -1330,6 +1334,7 @@ fn usage() -> String {
         even::GAME_GAP_BEFORE,
         backdrop::MAX_OUTLINE,
         backdrop::DEFAULT_PADDING,
+        below_bar = crate::spectator_hud::NAME,
     )
 }
 

@@ -155,11 +155,41 @@ struct Watch {
     turn: u64,
 }
 
+/// One look at the process list, as the watch reads it.
+struct Look {
+    /// Every game running.
+    games: Vec<GameProcess>,
+    /// Whether the launcher WMI started is still running.
+    launcher_running: bool,
+}
+
 impl Watch {
     /// Polls the process list until this launch's game shows a window, then
     /// tries to bring it forward. `current` is the newest watch's number.
     fn run(&self, current: &AtomicU64, started: Instant) -> Outcome {
         let mut sys = crate::sys::process::snapshot();
+        self.run_with(current, started, || {
+            crate::sys::process::refresh(&mut sys);
+            Look {
+                games: crate::sys::process::games_in(&sys),
+                launcher_running: crate::sys::launcher::is_running_in(
+                    &sys,
+                    self.launcher_pid,
+                    &self.launcher_exe,
+                ),
+            }
+        })
+    }
+
+    /// [`Watch::run`] with the process list read by `look`, once every
+    /// [`EVERY`]: a test passes a fixed list, so a game another program
+    /// starts during the run can't change its result (#2031).
+    fn run_with(
+        &self,
+        current: &AtomicU64,
+        started: Instant,
+        mut look: impl FnMut() -> Look,
+    ) -> Outcome {
         let mut game: Option<GameProcess> = None;
         let mut launcher_gone_since: Option<Instant> = None;
         while started.elapsed() < WAIT {
@@ -167,8 +197,10 @@ impl Watch {
                 return Outcome::Superseded;
             }
             std::thread::sleep(EVERY);
-            crate::sys::process::refresh(&mut sys);
-            let games = crate::sys::process::games_in(&sys);
+            let Look {
+                games,
+                launcher_running,
+            } = look();
             if game.is_none() {
                 game = self.launch.game_in(&games);
             }
@@ -181,11 +213,7 @@ impl Watch {
                     }
                 }
                 None => {
-                    if crate::sys::launcher::is_running_in(
-                        &sys,
-                        self.launcher_pid,
-                        &self.launcher_exe,
-                    ) {
+                    if launcher_running {
                         launcher_gone_since = None;
                     } else if launcher_gone_since
                         .get_or_insert_with(Instant::now)
@@ -198,6 +226,17 @@ impl Watch {
             }
         }
         Outcome::NoWindow
+    }
+}
+
+/// Brings the open game `pid`'s window to the front now, when Studio is the
+/// window in front: Watch in Game (#2113) plays its clip in a game that is
+/// already running, which no launch brings forward. `NoWindow` when the game
+/// shows none.
+pub fn bring_open_game(pid: u32) -> Outcome {
+    match win::visible_window(pid) {
+        Some(window) => win::bring(window),
+        None => Outcome::NoWindow,
     }
 }
 
@@ -443,14 +482,40 @@ mod tests {
 
     #[test]
     fn a_launch_that_ended_with_no_new_game_stops_the_watch_soon() {
-        // No launcher has this pid, and no game has started since: with no
-        // grace the first look ends the watch, bringing nothing forward.
+        // The launcher has gone and no game is running: with no grace the
+        // first look ends the watch, bringing nothing forward. The list is a
+        // fixed one, so a game started on this PC during the run can't
+        // change the result (#2031).
         let current = AtomicU64::new(1);
         let started = Instant::now();
-        assert_eq!(
-            watch_of_no_launcher(1).run(&current, started),
-            Outcome::NoWindow
-        );
+        let watch = Watch {
+            launch: launch(Vec::new(), 1000),
+            launcher_pid: 1,
+            launcher_exe: "launcher.exe".to_string(),
+            launcher_gone_grace: Duration::ZERO,
+            turn: 1,
+        };
+        let outcome = watch.run_with(&current, started, || Look {
+            games: Vec::new(),
+            launcher_running: false,
+        });
+        assert_eq!(outcome, Outcome::NoWindow);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_real_process_list_ends_the_watch_once_the_launcher_has_gone() {
+        // Through `run`, so its reading of the real list is tested: the
+        // launcher is no process, so the first look must end the watch. The
+        // launch is dated in the far future, so no game running on this PC
+        // (one started during the run included) is taken for its own.
+        let current = AtomicU64::new(1);
+        let started = Instant::now();
+        let watch = Watch {
+            launch: launch(Vec::new(), u64::MAX),
+            ..watch_of_no_launcher(1)
+        };
+        assert_eq!(watch.run(&current, started), Outcome::NoWindow);
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 

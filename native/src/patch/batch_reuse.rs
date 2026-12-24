@@ -286,6 +286,7 @@ mod tests {
             hook_dll: None,
             hook_label: None,
             hook_build: None,
+            data_folder: None,
         };
         let mismatch = RunningGameCheck::Mismatch {
             pid: 42,

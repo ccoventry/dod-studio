@@ -114,7 +114,14 @@ Three seconds of the captured footage, re-encoded (a BMP frame at this resolutio
 | `rawvideo` (and the BMP sequence) | 995 MB | 1.00x |
 | `utvideo` | 486 MB | 0.49x |
 | `ffv1 -level 3` | 420 MB | 0.42x |
-| `libx264 -qp 0` | 267 MB | **0.27x** |
+| `libx264 -qp 0` | 267 MB | **0.27x** (not lossless, see below) |
+
+**The x264 row is not lossless** (#1662). Plain `libx264` only takes YUV, so FFmpeg converts the
+RGB frames to `yuv444p` first, and that conversion rounds. The lossless RGB encoder is `libx264rgb`.
+Re-measured 2026-12-03 on 600 frames of a real 1280x720 capture (1,582 MB raw) with FFmpeg 9.1:
+`utvideo` 806 MB (0.51x), `ffv1 -level 3 -pix_fmt bgr0` 705 MB (0.45x), `libx264rgb -qp 0` 681 MB
+(0.43x, ~65 fps, the slowest), and the old `libx264 -qp 0` 417 MB (0.26x, lossy). Lossless x264 is
+only a little smaller than FFV1.
 
 So a **lossless** intermediate is already a ~2-4x saving with no quality cost at all, which is the
 headline: this does not require accepting worse output. Anything lossy is far smaller again, and is
@@ -183,7 +190,7 @@ bin-packing across a pool of drives at all. Replacing it with one video file per
 
 **The codec choice is the whole story on size.** The wiki example uses `-c:v rawvideo`, which is
 essentially as large as the BMPs it replaces — fine as a first correctness test, useless as the
-shipped default. A lossless-but-fast intermediate (`utvideo`, `ffv1`, or `libx264 -qp 0`) is the
+shipped default. A lossless-but-fast intermediate (`utvideo`, `ffv1`, or `libx264rgb -qp 0`) is the
 realistic target, and picking it is a quality decision that wants the user's judgement, not a
 default chosen here. It is also the same decision that makes #65 attractive to people who are happy
 to trade quality for speed.
@@ -218,12 +225,28 @@ The app already resolves an FFmpeg for Render Studio through the documented wate
 → Bundled Local → System Path). HLAE does not consult that. It looks in exactly two places, per
 `<HLAE>/ffmpeg/readme.advancedfx.txt`:
 
-- `<HLAE>/ffmpeg/bin/ffmpeg.exe`, or
-- a path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`.
+- a path named by `[Ffmpeg] Path=` in `<HLAE>/ffmpeg/ffmpeg.ini`, and only when the ini gives no
+  path (no file, no such key, empty, or longer than 260 characters),
+- `<HLAE>/ffmpeg/bin/ffmpeg.exe`.
+
+That order is HLAE's own (`COutFFMPEGVideoStream` in `shared/AfxOutStreams.cpp`, the same at v2.153.1
+and v2.192.4): the ini wins, so a stale ini beside a working bundled binary still records nothing.
+Studio reports it as a pointer to a missing file (#1571).
+
+Studio reads the ini the way Windows' `GetPrivateProfileStringW` does, which HLAE calls (measured on
+Windows 11): UTF-16 LE with or without a byte-order mark is Unicode, anything else is the ANSI code
+page (a UTF-8 mark is not dropped, so it spoils a `[Ffmpeg]` on the first line); only the first
+`[Ffmpeg]` section counts, `[Ffmpeg` without `]` opens it, and one matched pair of `"` or `'` around
+the value is dropped. A relative `Path=` is resolved against `hl.exe`'s folder (`CreateProcessW`),
+which Studio only knows when the Half-Life executable is set. Its own link writes the plain ASCII file
+when the path is ASCII and UTF-16 LE with a byte-order mark otherwise, so a non-ASCII folder name
+survives HLAE's read.
 
 **On the working install here, neither exists** — that folder contains only the readme. So this
 feature does nothing at all until that is addressed, and it will fail in the least helpful way: a
-capture that runs and produces no video.
+capture that runs and produces no video. The take check now catches that case: a direct-to-video take that holds
+its `sound.wav` and no picture is not marked Captured, and Last Batch, a toast and the activity log
+say HLAE's FFmpeg never started (#2082, `no_video_takes.rs`).
 
 **Recommended handling: detect, then offer to write the `.ini` — never overwrite one.**
 
@@ -294,7 +317,9 @@ Four things settled:
    command uses for the stream names. The scanner's lookup is case-insensitive either way.
 3. **`pix_fmt` is `gbrp`** — lossless planar RGB, no chroma subsampling. This is what makes the
    `extractplanes=r` alpha path safe, and it is the constraint any capture-codec dropdown has to
-   respect: a 4:2:0 codec would destroy the alpha channel silently.
+   respect: a 4:2:0 codec would destroy the alpha channel silently. Each codec option asks for an
+   RGB format its encoder accepts (`CaptureCodec::args`): FFmpeg replaces a refused one with its own
+   pick and only warns, which is how FFV1 and x264 lossless drifted (#1662).
 4. **All three streams and the audio agree exactly** — 1218 frames, 10.150s video against 10.150023s
    of WAV. No drift to correct for.
 
@@ -443,3 +468,22 @@ as 2D sprites, so AA leaves it untouched.
 So: Override + 8xQ on hl.exe's profile, Transparency off, FXAA off. The game window can't be bigger
 than the desktop, so supersampling (DSR) only works fullscreen or with the desktop itself at the DSR
 resolution; it is untested here.
+
+## Step-back review: is this still the best way to capture? (2026-12)
+
+The first capture review (`step_back_reviews.md`) recommended keeping HLAE and testing the render step instead (#1816). What it rests on, so the next capture review starts here:
+
+**Where the time goes** (one PC, RTX 3070 Ti, 2560x1440 or 3440x1440, 300 fps, Ut Video, Render While Capturing on):
+- **Capture runs at a median 6.5x the clip length** (90th percentile 17x), over 537 pairs of consecutive clips in the activity logs from 2026-10-30 to 2026-12-06. Measured as the time between two `[HLAE] Clip N ... recorded: ... (L s)` lines divided by L. Clips in the same demo (6.1x) and the first clip of a new demo (7.4x) hardly differ, so loading demos is not the cost; frames are. These runs include renders sharing the PC.
+- **Capture alone does about 170 frames a second** (2026-10-26, POST, 2560x1440, 300 fps): `fps_max` made no difference, and the limit is the Ut Video encode or writing about 0.8-1 GB/s. A take is about 1 GB per game second.
+- **The render is the slowest step:** ProRes HQ at 300 fps took 14 min for 50 s of footage with 3 jobs at once, about 17x the footage length (2026-10-26). ProRes 422, the default since #1049, is unmeasured for speed; #1816 measures it as its baseline.
+- **Renders slow the capture:** in the WSOD25 recapture (2026-11-13/14, ProRes 422, 3 renders at once) capture ran at 30-50 clips an hour while few renders ran and 7-10 an hour once 3 shared the CPU.
+- The capture failures in those logs are mostly not about the capture method: game asserts (`IsValidIndex`, `IsIdxValid`), the Steam warning box, the game closed by hand.
+
+**Why HLAE stays:** no other tool captures GoldSrc frame by frame with its sound. HLAE's GoldSrc hook has changed little since AfxHookGoldSrc 2.20.0 (HLAE 2.153.0, January 2024; newer releases are about CS2), so new capture features come from our hook DLL, as they already do.
+
+**Turned down:**
+- HLAE's own motion blur (`mirv_sample`): 8-25x the capture time (#727). Blending the 300 fps frames afterwards costs no capture time.
+- The hook DLL capturing by itself (frames from the GPU straight to NVENC, without HLAE's readback and pipe): days of 32-bit R&D and a second capture path to keep. Only worth a look if #1816 shows the pipe is the limit.
+
+**Open, in #1816:** a faster render codec (DNxHR HQ; one report says `prores_ks` runs on one thread in fixed-quality mode, unconfirmed here) and capturing straight to NVENC so there is no render. The capture codec list rules out lossy codecs only because the render always re-encodes; with no render, that reason goes away.

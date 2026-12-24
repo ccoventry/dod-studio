@@ -16,6 +16,10 @@
 //! address is worthless after the fact — modules land wherever the loader put
 //! them that session, and an RVA is what a disassembler can be pointed at.
 //!
+//! A crash nothing handles also gets a minidump, from `crash_dump.rs`'s
+//! unhandled-exception filter, named on a `CRASH:   dump` line after the
+//! block.
+//!
 //! ## Breakpoints get their own, quieter line
 //!
 //! A breakpoint exception (`0x80000003`, an `int3`) is usually harmless: the
@@ -30,7 +34,7 @@
 //! says where.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use windows_sys::Win32::System::Diagnostics::Debug::{
     AddVectoredExceptionHandler, EXCEPTION_POINTERS,
@@ -54,8 +58,22 @@ static BREAKPOINT_SITES: [AtomicUsize; MAX_BREAKPOINT_SITES] =
     [const { AtomicUsize::new(0) }; MAX_BREAKPOINT_SITES];
 
 /// Reading the faulting thread's stack can itself fault, which would re-enter
-/// this handler. One flag is enough: the handler runs on the faulting thread.
-static INSIDE: AtomicBool = AtomicBool::new(false);
+/// this handler. The id of the thread writing a block now, 0 for none: one
+/// block at a time, and a fault inside a block's own logging is known by its
+/// thread, so it is neither logged nor dumped.
+static INSIDE: AtomicU32 = AtomicU32::new(0);
+
+/// Takes [`INSIDE`] for thread `me`; false when any thread holds it.
+fn enter(me: u32) -> bool {
+    INSIDE
+        .compare_exchange(0, me, Ordering::Acquire, Ordering::Relaxed)
+        .is_ok()
+}
+
+/// Gives [`INSIDE`] back.
+fn leave() {
+    INSIDE.store(0, Ordering::Release);
+}
 
 /// How far up the stack to look for return addresses.
 #[cfg(target_arch = "x86")]
@@ -75,6 +93,7 @@ pub fn install() {
         "installed"
     };
     unsafe { crate::debug::report(&format!("crash recorder: {how}")) };
+    crate::crash_dump::start();
 }
 
 /// Only genuinely fatal codes. First-chance C++ exceptions (`0xe06d7363`), the
@@ -104,6 +123,13 @@ fn describe(code: u32) -> Option<&'static str> {
 /// mapped image. `AllocationBase` is the module's load address, so the
 /// difference is exactly the RVA a disassembler wants.
 pub(crate) fn locate(address: usize) -> Option<(String, usize)> {
+    module_at(address).map(|(file, base)| (file, address - base))
+}
+
+/// `(module file name, load address)` for an address in a mapped image:
+/// [`locate`]'s lookup, with the base for a caller that reads the module's
+/// headers (`hang::names`).
+pub(crate) fn module_at(address: usize) -> Option<(String, usize)> {
     if address == 0 {
         return None;
     }
@@ -134,7 +160,7 @@ pub(crate) fn locate(address: usize) -> Option<(String, usize)> {
     }
     let path = String::from_utf8_lossy(&name[..len as usize]).into_owned();
     let file = path.rsplit(['\\', '/']).next().unwrap_or(&path).to_string();
-    Some((file, address - base))
+    Some((file, base))
 }
 
 /// `module+0x1234 (0xdeadbeef)`, or the bare address when it belongs to no
@@ -172,10 +198,11 @@ fn stack_trail(esp: usize) -> Vec<String> {
     frames
 }
 
-/// Whether `len` bytes at `address` are committed, so reading them cannot
-/// fault. Checked before the stack scan rather than leaving the re-entrancy
-/// flag to catch the fallout, and used by [`crate::deathmsg`] to sanity-check
-/// a pointer the game is about to dereference without checking it itself.
+/// Whether `len` bytes at `address` are committed with a protection a read
+/// can't fault on (not no-access, not a guard page), within one region.
+/// Checked before the stack scan rather than leaving the re-entrancy flag to
+/// catch the fallout, and used before reading engine memory the game itself
+/// reads without checking.
 pub(crate) fn readable(address: usize, len: usize) -> bool {
     // Safety: as in `locate` — writes a struct we own, never faults.
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
@@ -186,11 +213,100 @@ pub(crate) fn readable(address: usize, len: usize) -> bool {
             std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
         )
     };
-    if written == 0 || info.State != MEM_COMMIT {
+    if written == 0 || !readable_region(&info) {
         return false;
     }
     let end = info.BaseAddress as usize + info.RegionSize;
-    address + len <= end
+    address.checked_add(len).is_some_and(|last| last <= end)
+}
+
+/// Whether `len` bytes at `address` are committed data a write can't fault
+/// on and that isn't code: writable and not executable, so a pointer stored
+/// there never lands in a code page someone left writable. Used by
+/// `spec_xray` before it writes the engine's `currententity`.
+pub(crate) fn writable_data(address: usize, len: usize) -> bool {
+    // Safety: as in `locate` — writes a struct we own, never faults.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    let written = unsafe {
+        VirtualQuery(
+            address as *const c_void,
+            &mut info,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    let end = info.BaseAddress as usize + info.RegionSize;
+    written != 0
+        && info.State == MEM_COMMIT
+        && is_writable_data(info.Protect)
+        && address.checked_add(len).is_some_and(|last| last <= end)
+}
+
+/// Whether a page protection is writable data: read-write or write-copy,
+/// never an executable, guard or no-access page.
+fn is_writable_data(protect: u32) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        PAGE_GUARD, PAGE_NOACCESS, PAGE_READWRITE, PAGE_WRITECOPY,
+    };
+    protect & (PAGE_GUARD | PAGE_NOACCESS) == 0 && protect & (PAGE_READWRITE | PAGE_WRITECOPY) != 0
+}
+
+/// Whether `info` describes memory a read can't fault on.
+fn readable_region(info: &windows_sys::Win32::System::Memory::MEMORY_BASIC_INFORMATION) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,
+        PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY,
+    };
+    let readable = PAGE_READONLY
+        | PAGE_READWRITE
+        | PAGE_WRITECOPY
+        | PAGE_EXECUTE_READ
+        | PAGE_EXECUTE_READWRITE
+        | PAGE_EXECUTE_WRITECOPY;
+    info.State == MEM_COMMIT
+        && info.Protect & readable != 0
+        && info.Protect & (PAGE_GUARD | PAGE_NOACCESS) == 0
+}
+
+/// The bytes of the NUL-terminated string at `at`, without the NUL, reading
+/// only committed, readable pages. `None` if any of it isn't readable or no
+/// NUL comes within `max` bytes. The engine's copy of a map's entity lump is
+/// read this way (`map_sounds`, `map_old_build`).
+pub(crate) fn read_c_string(at: usize, max: usize) -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+    if at == 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut cursor = at;
+    while out.len() < max {
+        // Safety: VirtualQuery writes a struct we own and never faults.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let written = unsafe {
+            VirtualQuery(
+                cursor as *const std::ffi::c_void,
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        if written == 0 || !readable_region(&info) {
+            return None;
+        }
+        let region_end = (info.BaseAddress as usize).saturating_add(info.RegionSize);
+        let take = region_end.saturating_sub(cursor).min(max - out.len());
+        if take == 0 {
+            return None;
+        }
+        // Safety: `take` bytes from `cursor` lie inside one committed,
+        // readable region, checked just above.
+        let chunk = unsafe { std::slice::from_raw_parts(cursor as *const u8, take) };
+        if let Some(nul) = chunk.iter().position(|&b| b == 0) {
+            out.extend_from_slice(&chunk[..nul]);
+            return Some(out);
+        }
+        out.extend_from_slice(chunk);
+        cursor += take;
+    }
+    None
 }
 
 /// The registers worth having: what the faulting instruction was working with.
@@ -240,10 +356,12 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     if unsafe { crate::patch::is_mendable_fault(info) } {
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    // Safety: returns the calling thread's id; cannot fail.
+    let me = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
     let code = unsafe { (*record).ExceptionCode } as u32;
     if code == BREAKPOINT {
         let address = unsafe { (*record).ExceptionAddress } as usize;
-        if first_sighting(&BREAKPOINT_SITES, address) && !INSIDE.swap(true, Ordering::Acquire) {
+        if first_sighting(&BREAKPOINT_SITES, address) && enter(me) {
             unsafe {
                 crate::debug::report(&format!(
                     "BREAKPOINT: int3 ({BREAKPOINT:#010x}) at {} -- usually harmless; if the game \
@@ -252,20 +370,35 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
                 ))
             };
             record_context("BREAKPOINT", info);
-            INSIDE.store(false, Ordering::Release);
+            leave();
         }
         return EXCEPTION_CONTINUE_SEARCH;
     }
     let Some(what) = describe(code) else {
         return EXCEPTION_CONTINUE_SEARCH;
     };
-    if REPORTS.fetch_add(1, Ordering::Relaxed) >= MAX_REPORTS {
+    // A fault while this thread writes a block is the block's own (a bad
+    // stack read): the fault it describes gets the dump.
+    if INSIDE.load(Ordering::Acquire) == me {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    if INSIDE.swap(true, Ordering::Acquire) {
-        return EXCEPTION_CONTINUE_SEARCH;
+    if REPORTS.fetch_add(1, Ordering::Relaxed) < MAX_REPORTS && enter(me) {
+        log_crash(what, code, record, info);
+        leave();
     }
+    // After the block, so the dump's line follows it in the log.
+    crate::crash_dump::first_chance(info);
+    EXCEPTION_CONTINUE_SEARCH
+}
 
+/// The `CRASH:` block for a fault with a fatal-looking `code`. Called with
+/// [`INSIDE`] held.
+fn log_crash(
+    what: &str,
+    code: u32,
+    record: *mut windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_RECORD,
+    info: *mut EXCEPTION_POINTERS,
+) {
     let address = unsafe { (*record).ExceptionAddress } as usize;
     let mut line = format!(
         "CRASH: {what} ({code:#010x}) at {}",
@@ -286,9 +419,6 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     }
     unsafe { crate::debug::report(&line) };
     record_context("CRASH", info);
-
-    INSIDE.store(false, Ordering::Release);
-    EXCEPTION_CONTINUE_SEARCH
 }
 
 /// The registers and the return addresses on the stack, each line under
@@ -322,6 +452,86 @@ fn first_sighting(seen: &[AtomicUsize], address: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::readable;
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+        VirtualFree,
+    };
+
+    /// A page of our own with `protect`, freed when dropped.
+    struct Page(usize);
+
+    impl Page {
+        fn new(kind: u32, protect: u32) -> Page {
+            // Safety: a fresh allocation the OS places; nothing else uses it.
+            let at = unsafe { VirtualAlloc(std::ptr::null(), 4096, kind, protect) } as usize;
+            assert_ne!(at, 0, "VirtualAlloc failed");
+            Page(at)
+        }
+    }
+
+    impl Drop for Page {
+        fn drop(&mut self) {
+            // Safety: frees exactly the allocation `new` made.
+            unsafe { VirtualFree(self.0 as *mut _, 0, MEM_RELEASE) };
+        }
+    }
+
+    #[test]
+    fn a_committed_read_write_page_is_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        assert!(readable(page.0, 4096));
+    }
+
+    #[test]
+    fn a_committed_no_access_page_is_not_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS);
+        assert!(!readable(page.0, 4));
+    }
+
+    #[test]
+    fn a_reserved_but_uncommitted_page_is_not_readable() {
+        let page = Page::new(MEM_RESERVE, PAGE_NOACCESS);
+        assert!(!readable(page.0, 4));
+    }
+
+    #[test]
+    fn a_length_running_past_the_region_is_not_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        assert!(!readable(page.0, 4097));
+    }
+
+    #[test]
+    fn a_length_that_wraps_the_address_space_is_not_readable() {
+        let page = Page::new(MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        assert!(!readable(page.0, usize::MAX));
+    }
+
+    #[test]
+    fn only_read_write_and_write_copy_pages_are_writable_data() {
+        use windows_sys::Win32::System::Memory::{
+            PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD,
+            PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY,
+        };
+        assert!(is_writable_data(PAGE_READWRITE));
+        assert!(is_writable_data(PAGE_WRITECOPY));
+        assert!(!is_writable_data(PAGE_EXECUTE_READWRITE), "writable code");
+        assert!(!is_writable_data(PAGE_EXECUTE_WRITECOPY), "writable code");
+        assert!(!is_writable_data(PAGE_READONLY));
+        assert!(!is_writable_data(PAGE_EXECUTE_READ));
+        assert!(!is_writable_data(PAGE_NOACCESS));
+        assert!(!is_writable_data(PAGE_READWRITE | PAGE_GUARD), "guard page");
+    }
+
+    #[test]
+    fn our_own_static_is_writable_data_and_our_code_is_not() {
+        static mut SPOT: usize = 0;
+        let spot = std::ptr::addr_of_mut!(SPOT) as usize;
+        assert!(writable_data(spot, size_of::<usize>()));
+        let code = only_read_write_and_write_copy_pages_are_writable_data as *const () as usize;
+        assert!(!writable_data(code, 4));
+    }
+
     use super::*;
 
     #[test]
@@ -345,5 +555,19 @@ mod tests {
     #[test]
     fn breakpoints_stay_out_of_the_crash_list() {
         assert_eq!(describe(BREAKPOINT), None);
+    }
+
+    #[test]
+    fn a_c_string_is_read_up_to_its_nul() {
+        let buf = b"maps/dod_anzio.bsp\0after".to_vec();
+        assert_eq!(
+            read_c_string(buf.as_ptr() as usize, 64).as_deref(),
+            Some(&b"maps/dod_anzio.bsp"[..])
+        );
+        // No NUL within the limit.
+        assert_eq!(read_c_string(buf.as_ptr() as usize, 5), None);
+        // Null and unmapped memory.
+        assert_eq!(read_c_string(0, 64), None);
+        assert_eq!(read_c_string(0x10, 64), None);
     }
 }

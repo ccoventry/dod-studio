@@ -132,11 +132,85 @@ pub async fn review_library_update(
     .await
 }
 
+/// Copies each highlight saved under `from` that `to` lacks: a demo
+/// converted in place from protocol 47, or put back by Undo (#1553), is the
+/// same recording under a new file key, and its marks follow it. The old
+/// key keeps its own, for a copy still under it. True when anything changed.
+fn carry_marks_in(library: &mut Library, from: &str, to: &str) -> bool {
+    let Some(source) = library.demos.get(from).cloned() else {
+        return false;
+    };
+    let target = library.demos.entry(to.to_string()).or_default();
+    if target.name.is_empty() {
+        target.name = source.name;
+    }
+    let mut changed = false;
+    for (id, entry) in source.highlights {
+        if let std::collections::btree_map::Entry::Vacant(slot) = target.highlights.entry(id) {
+            slot.insert(entry);
+            changed = true;
+        }
+    }
+    if changed {
+        library.version = VERSION;
+    }
+    changed
+}
+
+/// [`carry_marks_in`] on Studio's library, for each `(from, to)` key pair.
+///
+/// # Errors
+/// The library can't be read or written.
+pub fn carry_marks(pairs: &[(String, String)]) -> Result<(), String> {
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let _guard = lock_or_recover(&LOCK);
+    let path = library_path();
+    let mut library = read(&path)?;
+    let mut changed = false;
+    for (from, to) in pairs {
+        changed |= carry_marks_in(&mut library, from, to);
+    }
+    if changed {
+        write(&path, &library)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
     use serde_json::json;
+
+    #[test]
+    fn marks_follow_a_demo_to_its_new_key_without_overwriting_any() {
+        let mut lib = Library::default();
+        apply_update(
+            &mut lib,
+            "old",
+            "a.dem",
+            changes(&[
+                ("0#1#2", Some(json!({"curation": "Keep"}))),
+                ("0#5#9", Some(json!({"curation": "Skip"}))),
+            ]),
+        );
+        apply_update(
+            &mut lib,
+            "new",
+            "",
+            changes(&[("0#5#9", Some(json!({"curation": "Keep"})))]),
+        );
+        assert!(carry_marks_in(&mut lib, "old", "new"));
+        let new = &lib.demos["new"];
+        assert_eq!(new.name, "a.dem");
+        assert_eq!(new.highlights["0#1#2"], json!({"curation": "Keep"}));
+        assert_eq!(new.highlights["0#5#9"], json!({"curation": "Keep"}));
+        assert_eq!(lib.demos["old"].highlights.len(), 2);
+        assert!(!carry_marks_in(&mut lib, "old", "new"));
+        assert!(!carry_marks_in(&mut lib, "missing", "new"));
+    }
 
     fn changes(list: &[(&str, Option<Value>)]) -> BTreeMap<String, Option<Value>> {
         list.iter()

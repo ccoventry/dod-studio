@@ -2,6 +2,7 @@
 // Renders the Master Demo Queue table with live per-demo status columns,
 // selected-streak yield counts, and a functional delete action (M1-M4 parity).
 
+import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { isDemoTracked, isRangeModified } from './take_index.js';
 import { logFrontendEvent, indexDemoPlayers } from './ipc_bridge.js';
 import { listen } from '@tauri-apps/api/event';
@@ -21,6 +22,11 @@ import { sortDemos, currentSortBy } from './queue_sort_by.js';
 import { makeClearable } from './clearable_input.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { countsCell, statusCounts, reviewCounts, initCountLegends } from './queue_counts.js';
+import { arrangeQueueRows } from './demo_groups_logic.js';
+import { groupRow, checkState } from './queue_group_row.js';
+import { headingRow, syncHeadingChecks } from './queue_heading.js';
+import { createQueueRowTicks } from './queue_row_ticks.js';
+import { partNeedsALook } from './queue_part_warning.js';
 
 // Feather "bookmark" icon, same stroke="currentColor" pattern as
 // list_editor.js's trash icon — WebView2 renders emoji as a flat monochrome
@@ -89,6 +95,24 @@ const quickFilters = { kills: KILLS_FILTER.ALL, ownerOnly: false, trackedOnly: f
 // than array index, since delete-from-queue splices currentDemos and would
 // otherwise leave an index-based selection pointing at the wrong rows.
 const checkedPaths = new Set();
+// Shift-click ranges, heading and group boxes (#2064, #2063): queue_row_ticks.js.
+// `shownDemos` is the last draw's filtered list, for the Select All box.
+let shownDemos = [];
+const ticks = createQueueRowTicks({
+  checkedPaths,
+  afterChange: () => {
+    syncSelectAllCheckboxState(shownDemos);
+    syncHeadingChecks(document.querySelector('#master-demo-table-body'), (p) => checkedPaths.has(p));
+    syncClearSelectedButtonState();
+  },
+});
+
+/** The row to keep highlighted across a redraw this pane starts: the demo
+ *  last opened (a click on a row or a group row sets it). */
+function openedDemoIdx() {
+  const i = currentDemos.findIndex((d) => d.path === quickFilters.keepPath);
+  return i === -1 ? null : i;
+}
 
 /** Registers what a row's context menu opens (demo_context_menu.js). Called
  *  with `{ demo, row, select, at, fromKeyboard }`. */
@@ -223,6 +247,114 @@ export function setRepairDemoHandlers(handlers) {
   currentRepairHandlers = handlers;
 }
 
+// queue_same_highlights.js's lookups (#1584): a repeat Review never plays
+// isn't counted unmarked, and a mark shown from another copy counts as one.
+let currentSame = NO_SAME_HIGHLIGHTS;
+
+/** Sets the lookups for the highlights another copy of their recording holds. */
+export function setSameHighlights(sameHighlights) {
+  currentSame = sameHighlights;
+}
+
+// missing_demos.js's line above the table, drawn with the queue, and the
+// Look again button of a missing row (#1964).
+let currentMissingDemos = { draw: () => {}, lookAgainButton: () => null };
+
+/** Sets what shows the queue's missing demos: `draw(demos)` and
+ *  `lookAgainButton(demo)`, an element or null. */
+export function setMissingDemosView(view) {
+  currentMissingDemos = view;
+}
+
+// queue_attention.js's panel above the table, drawn with the queue (#2065).
+let currentAttentionView = { draw: () => {} };
+
+/** Sets what draws the needs-attention panel: `draw(demos)`. */
+export function setQueueAttentionView(view) {
+  currentAttentionView = view;
+}
+
+/** What a queue row's Split and Repair buttons run, for the panel's rows
+ *  (#2065): `{ split(demo, update), repair }`, the repair's own pair or null. */
+export function getRowActionHandlers() {
+  return { split: currentOnSplitDemo, repair: currentRepairHandlers };
+}
+
+/** A queued demo is at another path now: its row keeps its tick, who recorded
+ *  it and its place under Tracked only, which are all kept by path. */
+export function renameDemoPath(oldPath, newPath) {
+  if (checkedPaths.delete(oldPath)) checkedPaths.add(newPath);
+  if (lookedUpRecorders.has(oldPath)) {
+    lookedUpRecorders.set(newPath, lookedUpRecorders.get(oldPath));
+    if (newPath !== oldPath) lookedUpRecorders.delete(oldPath);
+  }
+  if (quickFilters.keepPath === oldPath) quickFilters.keepPath = newPath;
+}
+
+// demo_groups.js's "Part n/N" badge for a demo kept in a group (#1646).
+let currentGroupBadge = () => null;
+// demo_groups.js's groups, shown as one row each (#1646 part 2):
+// `viewOf(demo)` the group's view (demo_groups_logic.js's groupView) or
+// null, `isExpanded(view)` and `toggle(view)` for its ▸ / ▾, and
+// `openMenu(view, { at, row, fromKeyboard })` for its right-click menu.
+let currentGroups = { viewOf: () => null, isExpanded: () => false, toggle: () => {}, openMenu: () => {}, ungroup: () => {} };
+
+/**
+ * A demo group's row (queue_group_row.js) wired to the queue: a click
+ * selects its first part, the checkbox ticks every part, and it stands for
+ * the selected demo only while folded (open, the selected part's own row
+ * does, so the arrow keys step through the parts).
+ */
+function groupQueueRow(view, shown, selectedDemoIdx, tableBody) {
+  const expanded = currentGroups.isExpanded(view);
+  const first = view.parts[0];
+  const tr = groupRow(view, {
+    shown,
+    same: currentSame,
+    selected: !expanded && view.parts.some((d) => currentDemos.indexOf(d) === selectedDemoIdx),
+    expanded,
+    // Parts with a warning of their own (missing, damaged, too many
+    // entities...) are flagged on the folded row.
+    attention: view.parts.filter((d) => partNeedsALook(d)).length,
+    checked: checkState(view.parts, (d) => checkedPaths.has(d.path)),
+    onSelect: () => {
+      tableBody.querySelectorAll('tr').forEach((r) => r.classList.remove('table-row-selected'));
+      quickFilters.keepPath = first.path;
+      if (expanded) {
+        renderMasterList(currentDemos, currentDemos.indexOf(first));
+      } else {
+        tr.classList.add('table-row-selected');
+      }
+      if (currentOnSelectDemo) currentOnSelectDemo(first, currentDemos.indexOf(first));
+    },
+    onToggle: () => {
+      currentGroups.toggle(view);
+      renderMasterList(currentDemos, openedDemoIdx());
+    },
+    onCheck: (ticked) => {
+      ticks.tickGroup(view.parts.map((d) => d.path), ticked);
+    },
+    onUngroup: () => currentGroups.ungroup(view),
+    onMenu: (e, fromKeyboard) => {
+      const box = tr.getBoundingClientRect();
+      const at = fromKeyboard ? { x: box.left + 32, y: box.bottom } : { x: e.clientX, y: e.clientY };
+      currentGroups.openMenu(view, { at, row: tr, fromKeyboard });
+    },
+  });
+  ticks.addGroup(tr.querySelector('.demo-group-cb'), view.parts);
+  return tr;
+}
+
+/** Sets how the queue folds demo groups into one row each (demo_groups.js). */
+export function setQueueGroups(groups) {
+  currentGroups = groups;
+}
+
+/** Sets what draws a row's demo-group badge: `(demo) => element | null`. */
+export function setDemoGroupBadge(badge) {
+  currentGroupBadge = badge;
+}
+
 export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLocateDemo, onUseFoundCopy, onSplitDemo) {
   initCountLegends();
   if (onDeleteDemo) {
@@ -277,12 +409,8 @@ export function initMasterPane(onDeleteDemo, onRequestTrackedDeleteConfirm, onLo
       // rows — checking it with an active search shouldn't silently select
       // demos that are hidden right now.
       const visiblePaths = getVisibleDemos().map(d => d.path);
-      if (e.target.checked) {
-        visiblePaths.forEach(p => checkedPaths.add(p));
-      } else {
-        visiblePaths.forEach(p => checkedPaths.delete(p));
-      }
-      renderMasterList(currentDemos, null, currentOnSelectDemo);
+      ticks.tickPaths(visiblePaths, e.target.checked);
+      ticks.forgetAnchor();
     });
   }
 
@@ -343,12 +471,30 @@ export function removeQueuedDemo(demo) {
   return true;
 }
 
+/**
+ * Removes one demo from the queue the way its row's garbage can does:
+ * frictionless for an untracked demo (matches Clear Untracked/Clear Selected,
+ * nothing worth protecting); a tracked one gets the same Clear Selected/All
+ * modal (Save-First included) via main.js's callback, or a plain confirm only
+ * if that was never wired up. Resolves whether the demo was removed.
+ */
+export async function removeQueuedDemoAsking(demo) {
+  if (isDemoTracked(demo)) {
+    const proceed = currentOnRequestTrackedDeleteConfirm
+      ? await currentOnRequestTrackedDeleteConfirm(demo)
+      : await themedConfirm(STRINGS.WORKSPACE.removeDemoConfirm(demo.name || demo.path), { destructive: true });
+    if (!proceed) return false;
+  }
+  return removeQueuedDemo(demo);
+}
+
 /** Clears all row checkboxes — call after Clear Untracked/All, or any other
  *  action that changes the queue wholesale and makes the old selection
  *  meaningless. Clear Selected does NOT use this for rows it never touched —
  *  see setCheckedDemoPaths below. */
 export function clearCheckedPaths() {
   checkedPaths.clear();
+  ticks.forgetAnchor();
   const selectAllCb = document.querySelector('#master-select-all-cb');
   if (selectAllCb) { selectAllCb.checked = false; selectAllCb.indeterminate = false; }
   syncClearSelectedButtonState();
@@ -361,6 +507,7 @@ export function clearCheckedPaths() {
  *  same click (it resets everything, including rows the action never saw). */
 export function setCheckedDemoPaths(paths) {
   checkedPaths.clear();
+  ticks.forgetAnchor();
   (paths || []).forEach((p) => checkedPaths.add(p));
   syncClearSelectedButtonState();
 }
@@ -405,6 +552,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     quickFilters.keepPath = currentDemos[selectedDemoIdx].path;
   }
   syncTrackedOnlyControl();
+  currentMissingDemos.draw(currentDemos);
+  currentAttentionView.draw(currentDemos);
 
   const tableBody = document.querySelector('#master-demo-table-body');
   if (!tableBody) return;
@@ -416,6 +565,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     tableBody.innerHTML =
       `<tr><td colspan="7" class="table-empty">${STRINGS.WORKSPACE.TABLE_EMPTY_NO_DEMOS_IN_DIRS}</td></tr>`;
     renderQueueTotals([], 0);
+    shownDemos = [];
+    ticks.startDraw([]);
     // Notify only on the transition INTO empty, not on every re-render of an
     // already-empty queue. Without this guard, a currentOnSelectDemo(null,
     // null) implementation that calls renderDetailView (Load Session's does)
@@ -438,11 +589,13 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
   }
 
   const filteredDemos = getVisibleDemos();
-  renderQueueTotals(filteredDemos, currentDemos.length);
+  renderQueueTotals(filteredDemos, currentDemos.length, currentSame);
 
   if (filteredDemos.length === 0) {
     tableBody.innerHTML =
       `<tr><td colspan="7" class="table-empty">${STRINGS.WORKSPACE.TABLE_EMPTY_NO_MATCH_SEARCH}</td></tr>`;
+    shownDemos = [];
+    ticks.startDraw([]);
     syncClearSelectedButtonState();
     return;
   }
@@ -462,16 +615,24 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     ? groups.flatMap((g) => [{ header: g }, ...g.demos.map((demo) => ({ demo }))])
     : sortedDemos.map((demo) => ({ demo }));
 
-  rows.forEach(({ header, demo }) => {
+  // A demo group is one row, its parts under it while it is open (#1646).
+  const arranged = arrangeQueueRows(rows, currentGroups.viewOf, currentGroups.isExpanded);
+  shownDemos = filteredDemos;
+  // What a shift-click covers: the demos in the order drawn (a folded
+  // group's parts count, a part listed twice once).
+  ticks.startDraw([...new Set(arranged.flatMap(({ demo, group, shown }) => (group ? shown : demo ? [demo] : [])).map((d) => d.path))]);
+  let headingCount = 0;
+  arranged.forEach(({ header, demo, group, shown, part }) => {
+    if (group) {
+      tableBody.appendChild(groupQueueRow(group, shown, selectedDemoIdx, tableBody));
+      return;
+    }
     if (header) {
-      const tr = document.createElement('tr');
-      tr.className = 'queue-match-header';
-      const td = document.createElement('td');
-      td.colSpan = 7;
-      td.textContent = header.text;
-      if (header.title) td.title = header.title;
-      tr.appendChild(td);
-      tableBody.appendChild(tr);
+      tableBody.appendChild(headingRow(header, {
+        index: headingCount++,
+        isChecked: (p) => checkedPaths.has(p),
+        onTick: (paths, ticked) => ticks.tickGroup(paths, ticked, (n, t) => STRINGS.WORKSPACE.headingCheckLog(header.text, n, t)),
+      }));
       return;
     }
     const originalIdx = currentDemos.indexOf(demo);
@@ -498,12 +659,17 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     const rowCb = document.createElement('input');
     rowCb.type = 'checkbox';
     rowCb.checked = checkedPaths.has(demo.path);
-    rowCb.addEventListener('click', (e) => e.stopPropagation()); // don't select the row
+    rowCb.title = STRINGS.WORKSPACE.ROW_CHECK_TITLE;
+    rowCb.setAttribute('aria-label', STRINGS.WORKSPACE.rowCheckLabel(demo.name));
+    ticks.addRow(demo.path, rowCb);
+    rowCb.addEventListener('click', (e) => {
+      e.stopPropagation(); // don't select the row
+      ticks.clickRow(demo.path, e, STRINGS.WORKSPACE.rangeCheckLog);
+    });
     rowCb.addEventListener('change', (e) => {
       if (e.target.checked) checkedPaths.add(demo.path);
       else checkedPaths.delete(demo.path);
-      syncSelectAllCheckboxState(filteredDemos);
-      syncClearSelectedButtonState();
+      ticks.rowChanged();
     });
     tdCheck.appendChild(rowCb);
 
@@ -518,6 +684,8 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     tdName.style.display = 'flex';
     tdName.style.alignItems = 'center';
     tdName.style.gap = '5px';
+    // A part listed under its group's row (#1646).
+    if (part) tdName.style.paddingLeft = '28px';
 
     // Name comes first (not the badge) so every row's text starts at the
     // same spot — a badge only some rows have would otherwise push the
@@ -559,6 +727,10 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     const multiMap = multiMapHint(demo, currentOnSplitDemo);
     if (multiMap) tdName.appendChild(multiMap);
 
+    // One half split by reconnects, kept as a group (#1646).
+    const groupBadge = currentGroupBadge(demo);
+    if (groupBadge) tdName.appendChild(groupBadge);
+
     // Damaged partway: it plays only up to its first gap (#15).
     const repairHint = damagedRepairHint(demo, currentRepairHandlers);
     if (repairHint) tdName.appendChild(repairHint);
@@ -592,7 +764,7 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     // Col 5: Status, Pending / Captured / Rendered in one cell; col 6: Review,
     // unmarked / Keep / Maybe / Skip (queue_counts.js).
     const tdStatus = countsCell(statusCounts(ownStreaks));
-    const tdReview = countsCell(reviewCounts(ownStreaks));
+    const tdReview = countsCell(reviewCounts(ownStreaks, (s) => !!currentSame.repeatOf(s), currentSame.markOf));
 
     // Col 7: Actions — remove-from-queue only, no status badge  [M3]
     const tdActions = document.createElement('td');
@@ -610,34 +782,28 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
     deleteBtn.setAttribute('aria-label', STRINGS.WORKSPACE.REMOVE_DEMO_TITLE);
     deleteBtn.addEventListener('click', async (e) => {
       e.stopPropagation(); // do not select the row when deleting
-      // Untracked deletes stay frictionless (matches Clear Untracked/Clear
-      // Selected — nothing worth protecting). Tracked ones get the same
-      // Clear Selected/All modal (Save-First included) via main.js's
-      // callback; falls back to a plain confirm() only if that was never
-      // wired up.
-      if (demoIsTracked) {
-        const proceed = currentOnRequestTrackedDeleteConfirm
-          ? await currentOnRequestTrackedDeleteConfirm(demo)
-          : await themedConfirm(STRINGS.WORKSPACE.removeDemoConfirm(demo.name || demo.path), { destructive: true });
-        if (!proceed) return;
-      }
-      removeQueuedDemo(demo);
+      await removeQueuedDemoAsking(demo);
     });
     // A match a missing-demo search found and nobody has used yet (on load,
     // one the user left as missing; while open, a file renamed or moved):
     // one click to use it after all.
+    // The buttons sit under the name, not in the Actions cell: a wider
+    // Actions column shifted every other column when a row turned missing or
+    // came back, and it cannot fit them at 1280 wide (#1513).
+    const missingActions = document.createElement('div');
+    missingActions.className = 'queue-missing-actions';
     if (demo.missing && demo.foundAt && currentOnUseFoundCopy) {
       const useBtn = document.createElement('button');
       useBtn.type = 'button';
       useBtn.className = 'use-found-copy-btn';
       useBtn.textContent = STRINGS.WORKSPACE.USE_FOUND_COPY_BUTTON;
       useBtn.title = STRINGS.WORKSPACE.useFoundCopyTitle(demo.foundAt);
-      useBtn.style.cssText = 'margin-right:6px;font-size:0.8em;padding:1px 6px;';
+      useBtn.style.cssText = 'font-size:0.8em;padding:1px 6px;';
       useBtn.addEventListener('click', (e) => {
         e.stopPropagation(); // do not select the row
         currentOnUseFoundCopy(demo);
       });
-      tdActions.appendChild(useBtn);
+      missingActions.appendChild(useBtn);
     }
     if (demo.missing && currentOnLocateDemo) {
       const locateBtn = document.createElement('button');
@@ -645,13 +811,16 @@ export function renderMasterList(demos, selectedDemoIdx, onSelectDemo) {
       locateBtn.className = 'locate-demo-btn';
       locateBtn.textContent = STRINGS.WORKSPACE.LOCATE_DEMO_BUTTON;
       locateBtn.title = STRINGS.WORKSPACE.LOCATE_DEMO_TITLE;
-      locateBtn.style.cssText = 'margin-right:6px;font-size:0.8em;padding:1px 6px;';
+      locateBtn.style.cssText = 'font-size:0.8em;padding:1px 6px;';
       locateBtn.addEventListener('click', (e) => {
         e.stopPropagation(); // do not select the row
         currentOnLocateDemo(demo);
       });
-      tdActions.appendChild(locateBtn);
+      missingActions.appendChild(locateBtn);
     }
+    const lookAgainBtn = demo.missing ? currentMissingDemos.lookAgainButton(demo) : null;
+    if (lookAgainBtn) missingActions.appendChild(lookAgainBtn);
+    if (missingActions.childElementCount) tdName.appendChild(missingActions);
     tdActions.appendChild(deleteBtn);
 
     tr.appendChild(tdCheck);

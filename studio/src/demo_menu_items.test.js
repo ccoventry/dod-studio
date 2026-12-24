@@ -18,6 +18,13 @@ describe('demoMenuItems', () => {
     expect(items.every((i) => !i || !i.disabled)).toBe(true);
   });
 
+  it('adds Group or Ungroup this half only when the demo has one (#1646)', () => {
+    expect(labels(demoMenuItems({ name: 'a.dem' }, { ...fns(), groupHalf() {} }))).toContain('Group the parts of this half');
+    expect(labels(demoMenuItems({ name: 'a.dem' }, { ...fns(), ungroupHalf() {} }))).toContain('Ungroup this half');
+    const none = labels(demoMenuItems({ name: 'a.dem' }, { ...fns(), groupHalf: null, ungroupHalf: null }));
+    expect(none.some((l) => /group/i.test(l))).toBe(false);
+  });
+
   it('adds Split Maps only when the row has that button', () => {
     const items = demoMenuItems({ name: 'a.dem' }, { ...fns(), split() {} });
     expect(labels(items)).toContain('Split Maps');
@@ -30,12 +37,18 @@ describe('demoMenuItems', () => {
   });
 
   it('dims what needs the file on a missing demo, with the reason, and keeps Locate', () => {
-    const items = demoMenuItems({ name: 'a.dem', missing: true }, { ...fns(), locate() {}, useFound() {} });
+    const items = demoMenuItems({ name: 'a.dem', missing: true }, { ...fns(), locate() {}, lookAgain() {}, useFound() {} });
     const byLabel = Object.fromEntries(items.filter((i) => i && !i.separator).map((i) => [i.label, i]));
     expect(byLabel['Launch Preview'].disabled).toMatch(/missing/);
     expect(byLabel['Open Folder in Explorer'].disabled).toMatch(/missing/);
     expect(byLabel['Locate demo...'].disabled).toBeFalsy();
+    expect(byLabel['Look again'].disabled).toBeFalsy();
     expect(byLabel['Use found copy'].disabled).toBeFalsy();
     expect(byLabel['Copy Path'].disabled).toBeFalsy();
+  });
+
+  it('dims Look again with the reason while a look runs', () => {
+    const items = demoMenuItems({ name: 'a.dem', missing: true }, { ...fns(), lookAgain() {}, lookBlocked: 'already looking' });
+    expect(items.find((i) => i?.label === 'Look again').disabled).toBe('already looking');
   });
 });

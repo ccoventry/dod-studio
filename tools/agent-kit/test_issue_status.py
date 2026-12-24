@@ -103,8 +103,25 @@ class LintTests(unittest.TestCase):
         problems = st.lint(issue(title="[Capture Studio] dodtools_seek and dodstudio_hide_hud"), set())
         self.assertEqual(len(problems), 3)
         self.assertIn("[Capture Studio]", problems[0])
-        for ok in ("[R&D] x", "[Chore] x", "[Spec] x"):
+        for ok in ("[R&D] x", "[Spec] x"):
             self.assertEqual(st.lint(issue(title=ok), set()), [])
+
+    def test_a_chore_prefix_is_flagged(self):
+        self.assertEqual(st.lint(issue(title="[Chore] x"), set()), ["title prefix [Chore] (use the Task issue type)"])
+
+    def test_a_missing_issue_type_is_flagged_except_for_rnd(self):
+        self.assertEqual(st.lint(dict(issue(), issueType=None), set()), ["no issue type (Bug, Feature or Task)"])
+        self.assertEqual(st.lint(dict(issue(), issueType={"name": "Task"}), set()), [])
+        self.assertEqual(st.lint(dict(issue(title="[R&D] x"), issueType=None), set()), [])
+
+    def test_a_priority_label_on_an_open_issue_is_flagged(self):
+        self.assertEqual(st.lint(issue(labels=("area:hd", "priority-low")), set()),
+                         ["priority label: use the Priority field"])
+        self.assertEqual(st.lint(dict(issue(labels=("area:hd", "priority-low")), state="CLOSED"), set()), [])
+
+    def test_a_closed_issue_or_a_pr_without_a_type_is_not_flagged(self):
+        self.assertEqual(st.lint(dict(issue(), state="CLOSED", issueType=None), set()), [])
+        self.assertEqual(st.lint(dict(issue(), url="https://github.com/o/r/pull/5", issueType=None), set()), [])
 
 
 class ForTests(unittest.TestCase):

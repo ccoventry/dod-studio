@@ -108,7 +108,8 @@ pub fn harvest_player_positions(
     want_checksum: u32,
     want_map_name: &str,
 ) -> Result<HashSet<(i32, i32, i32)>, String> {
-    let demo = open_demo_from_bytes(bytes).map_err(|e| format!("parse: {e}"))?;
+    let demo =
+        open_demo_from_bytes(bytes).map_err(crate::messages::player_origins::parse_failed)?;
     if demo.header.map_checksum == 0 {
         let name = String::from_utf8_lossy(
             &demo
@@ -123,14 +124,15 @@ pub fn harvest_player_positions(
         .trim()
         .to_lowercase();
         if name != want_map_name.to_lowercase() {
-            return Err(format!(
-                "no map checksum in this header (an HLTV recording) and map name {name:?} does not match {want_map_name:?}, skipping"
+            return Err(crate::messages::player_origins::other_map_by_name(
+                &name,
+                want_map_name,
             ));
         }
     } else if demo.header.map_checksum != want_checksum {
-        return Err(format!(
-            "map checksum 0x{:08X} does not match 0x{want_checksum:08X} -- different map or build, skipping",
-            demo.header.map_checksum
+        return Err(crate::messages::player_origins::other_map_by_checksum(
+            demo.header.map_checksum,
+            want_checksum,
         ));
     }
     let mut cells: HashSet<(i32, i32, i32)> = HashSet::new();
@@ -183,13 +185,19 @@ pub fn harvest_player_positions(
 /// coordinates are not guaranteed to line up) before it silently corrupts
 /// the cloud. `want_map_name` only matters for an HLTV recording, whose
 /// header carries no usable checksum -- see `harvest_player_positions`.
+///
+/// Returns the merged grid and one line per demo it skipped. The library
+/// prints nothing, since a print here reaches no log when Studio calls it;
+/// the caller shows the lines (#1998).
 pub fn harvest_directory(
     dir: &Path,
     want_checksum: u32,
     want_map_name: &str,
-) -> Result<HashSet<(i32, i32, i32)>, String> {
+) -> Result<(HashSet<(i32, i32, i32)>, Vec<String>), String> {
     let mut merged: HashSet<(i32, i32, i32)> = HashSet::new();
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut skipped: Vec<String> = Vec::new();
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| crate::messages::path_failed(dir.display(), e))?;
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
@@ -199,15 +207,19 @@ pub fn harvest_directory(
         {
             continue;
         }
-        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let bytes =
+            std::fs::read(&path).map_err(|e| crate::messages::path_failed(path.display(), e))?;
         match harvest_player_positions(&bytes, want_checksum, want_map_name) {
             Ok(cells) => merged.extend(cells),
             // One unusable demo (wrong map, wrong build, corrupt file) should
-            // not sink the whole harvest -- report and move on.
-            Err(e) => eprintln!("player_origins: skipping {}: {e}", path.display()),
+            // not sink the whole harvest -- note it for the caller and move on.
+            Err(e) => skipped.push(crate::messages::player_origins::skipping_demo(
+                path.display(),
+                e,
+            )),
         }
     }
-    Ok(merged)
+    Ok((merged, skipped))
 }
 
 /// Distance from a point to the nearest edge of an axis-aligned box,
@@ -270,6 +282,17 @@ pub fn reads_as_background(distance: f32, min: [f32; 3], max: [f32; 3]) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn a_folder_with_one_unreadable_demo_harvests_nothing_and_names_it_as_skipped() {
+        let dir = Scratch::new("player_origins_skips");
+        std::fs::write(dir.path().join("broken.dem"), b"not a demo at all").unwrap();
+        let (cells, skipped) = harvest_directory(dir.path(), 0x1234, "dod_avalanche").unwrap();
+        assert!(cells.is_empty());
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(skipped[0].contains("broken.dem"), "{}", skipped[0]);
+    }
 
     #[test]
     fn point_inside_box_is_zero_distance() {

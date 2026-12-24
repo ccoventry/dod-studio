@@ -3,13 +3,16 @@
     python -m unittest discover -s .github/scripts -p "test_*.py"
 """
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ci_changes import OUTPUTS, decide  # noqa: E402
+from ci_changes import OUTPUTS, decide, main  # noqa: E402
 
 
 def on(paths, event="pull_request", base="dev"):
@@ -17,7 +20,7 @@ def on(paths, event="pull_request", base="dev"):
     return {name for name in OUTPUTS if result[name]}
 
 
-ALL = set(OUTPUTS) - {"docs_only"}
+ALL = set(OUTPUTS)
 
 
 class EverythingTests(unittest.TestCase):
@@ -37,21 +40,31 @@ class EverythingTests(unittest.TestCase):
 
 class AreaTests(unittest.TestCase):
     def test_docs_only_runs_nothing(self):
-        self.assertEqual(on(["docs/README.md", "CLAUDE.md", "tools/agent-kit/README.md"]), {"docs_only"})
+        self.assertEqual(on(["docs/README.md", "CLAUDE.md", "tools/agent-kit/README.md"]), set())
 
     def test_a_readme_inside_a_crate_still_counts_for_the_crate(self):
         self.assertEqual(on(["goldsrc-hooks/README.md"]), {"rust", "hooks"})
 
-    def test_frontend_js_runs_only_e2e(self):
-        self.assertEqual(on(["studio/src/main.js", "studio/tests/e2e/a.spec.js", "studio/index.html"]),
-                         {"frontend"})
+    def test_frontend_files_outside_src_run_only_e2e(self):
+        self.assertEqual(on(["studio/tests/e2e/a.spec.js", "studio/index.html"]), {"frontend"})
+
+    def test_studio_modules_run_the_web_analyzer_too(self):
+        # Its page is bundled with them (#238).
+        for path in ("studio/src/analyzer_report.js", "studio/src/strings/analyzer.js", "studio/src/base.css",
+                     "studio/vite.config.web.js", "studio/playwright.config.web.js", "studio/tests/web/site.spec.js"):
+            self.assertEqual(on([path]), {"frontend", "web_python"}, path)
 
     def test_frontend_files_a_rust_test_reads_run_rust_too(self):
-        self.assertEqual(on(["studio/src/scan_version.js"]), {"frontend", "rust"})
-        self.assertEqual(on(["studio/src/agr_rate.js"]), {"frontend", "rust"})
+        self.assertEqual(on(["studio/src/scan_version.js"]), {"frontend", "rust", "web_python"})
+        self.assertEqual(on(["studio/src/covered_demos.js"]), {"frontend", "rust", "web_python"})
+        self.assertEqual(on(["studio/src/agr_rate.js"]), {"frontend", "rust", "web_python"})
 
     def test_tauri_backend_is_rust_not_frontend(self):
-        self.assertEqual(on(["studio/src-tauri/src/lib.rs", "studio/src-tauri/tauri.conf.json"]), {"rust"})
+        self.assertEqual(on(["studio/src-tauri/src/lib.rs", "studio/src-tauri/capabilities/default.json"]), {"rust"})
+
+    def test_tauri_conf_runs_e2e_too(self):
+        # The e2e suite serves the app shell with its content security policy (#2157).
+        self.assertEqual(on(["studio/src-tauri/tauri.conf.json"]), {"rust", "frontend"})
 
     def test_native_runs_rust_and_hooks_only_for_the_files_hook_tests_read(self):
         self.assertEqual(on(["native/src/capture_engine.rs"]), {"rust"})
@@ -70,8 +83,44 @@ class AreaTests(unittest.TestCase):
     def test_python_tools_run_only_the_python_job(self):
         self.assertEqual(on(["tools/agent-kit/merge_train.py"]), {"web_python"})
 
+    def test_hook_tools_python_runs_the_python_job(self):
+        # Its Hook tools tests step runs goldsrc-hooks/tools/'s tests (#1780);
+        # rust and hooks come from the goldsrc-hooks/ prefix (#1798).
+        self.assertIn("web_python", on(["goldsrc-hooks/tools/game_probe.py"]))
+        self.assertIn("web_python", on(["goldsrc-hooks/tools/test_name_hw_dll.py"]))
+
     def test_windows_separators_are_normalised(self):
-        self.assertEqual(on(["studio\\src\\main.js"]), {"frontend"})
+        self.assertEqual(on(["studio\\src\\main.js"]), {"frontend", "web_python"})
+
+
+class LogLineTests(unittest.TestCase):
+    def log_line(self, paths):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = Path(tmp) / "changed.txt"
+            files.write_text("".join(p + "\n" for p in paths), encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(main(["--event", "pull_request", "--base", "dev", "--files", str(files)]), 0)
+        return err.getvalue().strip()
+
+    def test_a_docs_only_pr_logs_none(self):
+        self.assertEqual(self.log_line(["docs/README.md"]), "1 changed files: none")
+
+    def test_the_log_lists_the_areas_that_run(self):
+        self.assertEqual(self.log_line(["studio/src/main.js"]), "1 changed files: frontend, web_python")
+
+
+class WiringTests(unittest.TestCase):
+    def test_every_area_output_is_read_by_ci(self):
+        # An output no job reads is dead code (docs_only was, #2175). `everything`
+        # is the log's summary line, not a job switch.
+        ci = (Path(__file__).resolve().parent.parent / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for name in OUTPUTS:
+            if name == "everything":
+                continue
+            with self.subTest(output=name):
+                self.assertIn(f"{name}: ${{{{ steps.areas.outputs.{name} }}}}", ci)
+                self.assertIn(f"needs.changes.outputs.{name}", ci)
 
 
 if __name__ == "__main__":

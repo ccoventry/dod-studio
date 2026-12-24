@@ -34,7 +34,7 @@ export const DAMAGED_EVENT = 'game_demo_damaged';
 const REPEAT_MS = 30000;
 
 /** Where the demo stops, as the toast writes it, or '' when unknown. */
-export function noticeClock(notice) {
+function noticeClock(notice) {
   return Number.isFinite(notice?.seconds) ? clockFloor(notice.seconds) : '';
 }
 

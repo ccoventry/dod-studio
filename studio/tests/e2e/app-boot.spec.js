@@ -3,7 +3,8 @@
 // own them, and the app-wide listeners are in place. Every other spec drives
 // one pane in its own harness, so this is the one that notices a main.js
 // wiring slip (#683).
-import { test, expect } from './fixtures.js';
+import { test, expect, waitForBoot } from './fixtures.js';
+import { trackRequests } from './boot_requests.js';
 
 const GIB = 1024 ** 3;
 
@@ -26,6 +27,7 @@ test('boots and wires settings into the folder pools', async ({ page }) => {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   await page.goto('/index.html');
+  await waitForBoot(page);
 
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await expect(page.locator('#config-scan-workers-hint')).toContainText('16');
@@ -47,8 +49,34 @@ test('boots and wires settings into the folder pools', async ({ page }) => {
   expect(errors.filter((m) => /before initialization|is not defined|is not a function/.test(m))).toEqual([]);
 });
 
+test('the line shown while a project opens counts the missing demos it looks for (#1964)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, recent_projects: ['D:/p/one.dodstudio'] }),
+      load_project_session: () => JSON.stringify({
+        version: '0.12.0',
+        demos: ['a', 'b', 'c'].map((n) => ({ name: `${n}.dem`, path: `G:/gone/${n}.dem`, file_key: `k-${n}`, streaks: [] })),
+      }),
+      locate_missing_demos: async ({ demos, searchId }) => {
+        window.__mockEmit('missing_demos_search', { id: searchId, missing: demos.length });
+        await new Promise((resolve) => { window.__endSearch = resolve; });
+        return demos.map((d) => ({ path: d.path, candidate: null }));
+      },
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.locator('#file-menu-btn').click();
+  await page.locator('#recent-projects-menu').hover();
+  await page.locator('.recent-project-item').click();
+  await expect(page.locator('#scan-status')).toHaveText(/^Looking for 3 missing demos…/);
+  await page.evaluate(() => window.__endSearch());
+  await expect(page.locator('#missing-demos-line')).toContainText('3 demos are missing');
+});
+
 test('a fresh install shows no red fields before anything is picked to capture (#25)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await expect(page.locator('#tab-path-routing .field-invalid')).toHaveCount(0);
   await expect(page.locator('#hl-install-choice')).toHaveCount(1);
@@ -56,16 +84,29 @@ test('a fresh install shows no red fields before anything is picked to capture (
 
 test('"Capture Output Free" reads the drives again after finished takes are deleted (#644)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
-  await page.evaluate((gib) => {
+  // A held capture's room request that deleted nothing only takes its bar
+  // down: no drive is read again for it (#1684).
+  const empty = { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null };
+  await page.evaluate(([gib, report]) => {
     window.__mockInvokeHandlers.calculate_export_pool_space = () => 25 * gib;
-    window.__mockEmit('take_cleanup_done', { reason: 'capture', method: 'delete', deleted: [], failed: [], short: null });
-  }, GIB);
+    window.__mockEmit('take_cleanup_done', report);
+  }, [GIB, empty]);
+  await page.waitForTimeout(500);
+  await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
+  await page.evaluate((report) => {
+    window.__mockEmit('take_cleanup_done', {
+      ...report,
+      deleted: [{ take_folder: 'D:/cap/s/b/take0000', take_key: 's/b', size_bytes: 1 }],
+    });
+  }, empty);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('25.0');
 });
 
 test('"After a clip is finished" sits in the Destinations tab, since it acts before captures too (#1094)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   for (const id of ['#config-take-after-finish', '#config-take-delete-when-needed', '#config-take-after-finish-hint']) {
     await expect(page.locator(`#tab-drive-overrides ${id}`)).toHaveCount(1);
     await expect(page.locator(`#tab-render-output ${id}`)).toHaveCount(0);
@@ -78,6 +119,7 @@ test('"Keep free on the Windows drive" loads into Destinations and saves a chang
     window.__mockInvokeHandlers.get_settings = () => ({ ...loaded, windows_drive_keep_free_gb: 80 });
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   const field = page.locator('#tab-drive-overrides #config-windows-drive-keep-free');
   await expect(field).toHaveValue('80');
   // The tab is hidden until opened, so the change is made in the page.
@@ -101,6 +143,7 @@ test('a Windows drive below "Keep free on the Windows drive" shows its real free
     });
   }, GIB);
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#config-windows-drive-keep-free')).toHaveValue('50');
   await expect(page.locator('#export-pool-free-indicator')).toContainText('2.0');
   const guard = await page.evaluate(async () => {
@@ -131,6 +174,7 @@ test("+ Add Folder's folder shows in the Explorer's Recent list straight away", 
     });
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   const quickLinks = page.locator('#analyzer-quick-links');
   await expect(quickLinks.locator('.quicklink-row[data-path="D:/demos"]')).toHaveCount(1);
@@ -141,8 +185,180 @@ test("+ Add Folder's folder shows in the Explorer's Recent list straight away", 
   await expect(quickLinks).toContainText('Recent');
 });
 
+test('a scan that finds one half split by reconnects asks to group it, and the group shows as one demo (#1646)', async ({ page }) => {
+  await page.addInitScript(() => {
+    const demo = (n) => ({
+      name: `h1_p${n}.dem`, path: `H:/added/h1_p${n}.dem`, file_key: `${100 + n}-k${n}`,
+      map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth',
+      local_player_index: 1, tickrate: 100,
+      streaks: [{
+        player_index: 1, start_tick: 1000 * n, end_tick: 1000 * n + 500, kill_count: 3, kills: [],
+        timeline_string: `part ${n} streak`, source_demo: `H:/added/h1_p${n}.dem`,
+      }],
+    });
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => 'H:/added',
+      scan_directory: () => ({ demos: [demo(1), demo(2)], unchanged: 0, copies: [], cancelled: false }),
+      queue_match_groups: () => ({ demos: [], matches: [], split_halves: [{
+        paths: ['H:/added/h1_p1.dem', 'H:/added/h1_p2.dem'], map: 'dod_saints2_b2', recorder: '765',
+        recorder_name: 'stealth', server: 'K@R - Atlanta', confidence: 'Strong', reason: 'part 2 starts 15 s after part 1',
+      }] }),
+      scan_demo_folders: () => [],
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  const prompt = page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]');
+  // The bar says so; Review & fix opens the list (by event: the Setup window covers the page in this boot).
+  await expect(page.locator('#queue-attention-text')).toHaveText('⚠ 2 demos need attention: 1 to group');
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
+  await expect(prompt).toContainText('h1_p1.dem, h1_p2.dem');
+  await expect(prompt).toContainText('Look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
+  // The Setup window covers the page in this boot: the click goes by event.
+  await prompt.getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
+  // One row for the group, its parts folded under it.
+  const groupRow = page.locator('#master-demo-table-body .queue-group-row');
+  await expect(groupRow).toHaveCount(1);
+  await expect(groupRow).toContainText('h1_p1.dem + 1 more (one half in 2 parts)');
+  await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveCount(0);
+  // Its highlights in one list, each naming its part.
+  // The Setup window covers the page in this boot: clicks go by event.
+  await groupRow.dispatchEvent('click');
+  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveText(['part 1/2', 'part 2/2']);
+  // Opened, the parts show under it with their badges.
+  await groupRow.locator('.demo-group-toggle').dispatchEvent('click');
+  await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveText(['Part 1/2', 'Part 2/2']);
+});
+
+/** Boots with a scan that finds one half in two parts (one highlight each), groups it and selects the group. */
+async function groupedHalf(page) {
+  await page.addInitScript(() => {
+    const demo = (n) => ({
+      name: `h1_p${n}.dem`, path: `H:/added/h1_p${n}.dem`, file_key: `${100 + n}-k${n}`,
+      map_name: 'dod_saints2_b2', is_pov: true, recorder_id: 'PLAYER_1', recorder_name: 'stealth',
+      local_player_index: 1, tickrate: 100,
+      streaks: [{
+        player_index: 1, start_tick: 1000 * n, end_tick: 1000 * n + 500, kill_count: 3, kills: [],
+        timeline_string: `part ${n} streak`, source_demo: `H:/added/h1_p${n}.dem`,
+      }],
+    });
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => 'H:/added',
+      scan_directory: () => ({ demos: [demo(1), demo(2)], unchanged: 0, copies: [], cancelled: false }),
+      queue_match_groups: () => ({ demos: [], matches: [], split_halves: [{
+        paths: ['H:/added/h1_p1.dem', 'H:/added/h1_p2.dem'], map: 'dod_saints2_b2',
+        recorder_name: 'stealth', server: 'K@R - Atlanta', confidence: 'Strong', reason: 'part 2 starts 15 s after part 1',
+      }] }),
+      scan_demo_folders: () => [],
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('#add-folder-btn').click());
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
+  await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
+  // The Setup window covers the page in this boot: clicks go by event.
+  await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('click');
+  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(2);
+}
+
+/** Which parts' highlights are ticked, from the queue's own demos. */
+const tickedParts = (page) => page.evaluate(async () => (await import('/src/master_pane.js')).getVisibleDemos()
+  .filter((d) => d.streaks.some((s) => s.selected === true)).map((d) => d.name));
+
+test('in a group, a row ticks its own part and Select All ticks every part (#1646)', async ({ page }) => {
+  await groupedHalf(page);
+  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await expect.poll(() => tickedParts(page)).toEqual(['h1_p2.dem']);
+  await page.locator('#detail-select-all-cb').dispatchEvent('click');
+  await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem', 'h1_p2.dem']);
+});
+
+test('Ungroup redraws Highlight Details at once, and Select All then ticks only the shown demo (#1646 review B2)', async ({ page }) => {
+  await groupedHalf(page);
+  await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('contextmenu', { clientX: 50, clientY: 50 });
+  await page.locator('.context-menu .context-menu-item', { hasText: 'Ungroup this half' }).dispatchEvent('click');
+  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(0);
+  await expect(page.locator('#detail-streaks-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('#detail-demo-title')).toHaveText('Highlight Details: h1_p1.dem');
+  await page.locator('#detail-select-all-cb').dispatchEvent('click');
+  await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
+});
+
+test('Launch Preview on a group plays the part with the ticked highlight and says so (#1646 review B3)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      files_exist: ({ paths }) => paths.map(() => true),
+      check_engine_processes: () => true,
+      send_preview_to_running_game: () => null,
+    });
+  });
+  await groupedHalf(page);
+  await page.evaluate(() => {
+    document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
+    document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
+  });
+  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await page.locator('#btn-launch-preview').dispatchEvent('click');
+  await expect(page.locator('#toast-container')).toContainText('Previewing h1_p2.dem, one part of the group.');
+  const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')
+    .map((c) => c.args.streaks.map((s) => s.source_demo)));
+  expect(sent).toEqual([['H:/added/h1_p2.dem']]);
+});
+
+test('A preview the open game refuses shows why and offers no relaunch (#2269)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      files_exist: ({ paths }) => paths.map(() => true),
+      check_engine_processes: () => true,
+      send_preview_to_running_game: () => Promise.reject({ message: "The game can't open h1_p1.dem where it is", refused: true }),
+    });
+  });
+  await groupedHalf(page);
+  await page.evaluate(() => {
+    document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
+    document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
+  });
+  await page.locator('#btn-launch-preview').dispatchEvent('click');
+  await expect(page.locator('#toast-container')).toContainText("Preview failed: The game can't open h1_p1.dem where it is");
+  await expect(page.locator('#process-detector-modal')).toBeHidden();
+  const killed = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'kill_engine_processes').length);
+  expect(killed).toBe(0);
+});
+
+test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      'plugin:dialog|open': () => 'C:/Movies/hl.exe',
+      diagnose_executable_paths: ({ paths }) => paths.map(() => 'ok'),
+      check_engine_build: ({ gamePath }) => (gamePath === 'C:/Movies/hl.exe'
+        ? {
+          status: 'unsupported',
+          differing: ['hw.dll', 'GameUI.dll'],
+          features: ['studio_window'],
+          exe_build: { number: 7000, date: 'Mar 1 2016' },
+        }
+        : { status: 'supported' }),
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
+  const warning = page.locator('#hl-build-warning');
+  await expect(warning).toBeHidden();
+
+  await page.evaluate(() => document.querySelector('#hl-browse-btn').click());
+  await expect(page.locator('#hl-path-input')).toHaveValue('C:/Movies/hl.exe');
+  await expect(warning).toHaveText(/build 7000 from Mar 1 2016.*the in-game DoD Studio window/);
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'save_settings')
+    .some((c) => JSON.stringify(c.args).includes('C:/Movies/hl.exe')))).toBe(true);
+});
+
 test('swallows reload and session shortcuts and the browser context menu', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   const prevented = await page.evaluate(() => {
     const fire = (type, init) => {
@@ -166,6 +382,7 @@ test('swallows reload and session shortcuts and the browser context menu', async
 
 test("Studio's first sub-tab is Highlights, and every queue filter sits in one Filters row", async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   await expect(page.locator('.capture-detail-subtab-btn[data-capture-subtab="highlights"]')).toHaveText('Highlights');
 
@@ -184,6 +401,7 @@ test("Studio's first sub-tab is Highlights, and every queue filter sits in one F
 
 test('Find Moved Videos is wired to the Render tab and says when the project has no videos (#1442)', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#export-pool-free-indicator')).toContainText('10.0');
   const button = page.locator('#find-moved-videos-btn');
   await expect(button).toHaveText('Find Moved Videos');
@@ -198,8 +416,22 @@ test('Find Moved Videos is wired to the Render tab and says when the project has
 
 test('the boot watchdog hears the boot finish and shows nothing', async ({ page }) => {
   await page.goto('/index.html');
-  await expect.poll(() => page.evaluate(() => window.dodStudioBoot?.state())).toBe('started');
+  await waitForBoot(page);
   await expect(page.locator('#boot-watchdog-banner')).toHaveCount(0);
+});
+
+// The watchdog's log line counts scripts from the page's resource-timing
+// buffer, which holds 250 entries unless boot_watchdog.js raises it (#1957).
+// A boot here loads more than 250 scripts, so the page's own count passes
+// 250 only when the page raised the buffer.
+test("the page's timing buffer keeps every script a boot loads, past the default 250 (#1957)", async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const arrived = trackRequests(page).scripts();
+  const timed = await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter((entry) => /\.js(\?|$)/.test(entry.name)).length);
+  expect(arrived).toBeGreaterThan(250);
+  expect(timed).toBeGreaterThan(250);
 });
 
 test('a boot whose scripts never arrive reloads once, then says to restart', async ({ page }) => {
@@ -207,10 +439,25 @@ test('a boot whose scripts never arrive reloads once, then says to restart', asy
   // One of main.js's imports never answers, as in the tauri dev window that
   // loaded 76 of the page's scripts after a hard reset.
   await page.route('**/src/players_ui.js*', () => {});
+  // no-waitForBoot: the boot never finishes here, and the test is about that.
   // The page's load event never comes while a module hangs.
   await page.goto('/index.html', { waitUntil: 'commit' });
   const banner = page.locator('#boot-watchdog-banner');
   await expect(banner).toContainText('even after a reload', { timeout: 15000 });
   expect(await page.evaluate(() => window.dodStudioBoot.state())).toBe('stuck');
   expect(await page.evaluate(() => sessionStorage.getItem('dodstudio.bootReloaded'))).toBe('1');
+});
+
+// A spec's handler for a command lib.rs doesn't register is never called in the
+// built app; the mock throws for it, so the spec fails instead of passing
+// against a stale name (#2170).
+test('a handler for a command the app does not register fails the test', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.no_such_command = () => null;
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect.poll(() => pageErrors.join('\n')).toContain("a handler for 'no_such_command'");
+  // Expected here; left in place, fixtures.js would fail this test on it.
+  pageErrors.splice(0);
 });

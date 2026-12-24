@@ -53,8 +53,6 @@
 //! the DLL loads keeps the window at the bottom of the stack and puts the
 //! pointer back, until the setting takes over.
 
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
@@ -611,7 +609,19 @@ pub fn start_behind_if_asked() {
     ));
     crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
     crate::behind_imports::install_loaded();
-    std::thread::spawn(watch_start);
+    start_watch(watch_start);
+}
+
+/// Runs `watch` (the start-up watch) on its own thread. If the thread can't
+/// start, the start-up hold is lifted: nothing else ends it, and it would
+/// keep the window behind for good (#2168).
+fn start_watch(watch: fn()) {
+    if let Err(e) = crate::threads::spawn("ds_start_behind", watch) {
+        crate::behind_imports::STARTING_BEHIND.store(false, Ordering::Release);
+        report(&format!(
+            "the start-up watch did not start ({e}); the window is not kept behind"
+        ));
+    }
 }
 
 fn cursor() -> Option<Point> {
@@ -890,5 +900,15 @@ mod tests {
             Point { x: 2000, y: 900 },
             &small
         ));
+    }
+
+    /// A start-up watch whose thread didn't start lifts the start-up hold,
+    /// which nothing else would end (#2168).
+    #[test]
+    fn a_start_up_watch_that_did_not_start_lifts_the_hold() {
+        crate::behind_imports::STARTING_BEHIND.store(true, Ordering::Release);
+        let ((), refused) = crate::threads::failing(|| start_watch(|| {}));
+        assert_eq!(refused, 1);
+        assert!(!crate::behind_imports::STARTING_BEHIND.load(Ordering::Acquire));
     }
 }

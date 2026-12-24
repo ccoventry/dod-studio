@@ -128,7 +128,7 @@ cvar or hook:
   `CHudScope::DrawTriApiScope` (`client+0x46690`): the rifle's `scope_*.spr`
   as four TriAPI quads, refused outright while a demo plays
   (`IsPlayingback()`, `+0x46701`), which is why no demo showed it.
-  `ds_hud_show_scope` now lifts that gate, so the scope shows in a
+  `ds_hud_show_scope 1` (off by default, #1770) lifts that gate, so the scope shows in a
   POV demo whenever the recorder zoomed, and in-eye it gives the watched
   player's rifle instead of the Springfield DoD forces there (#307,
   `goldsrc-hooks/src/demo_scope.rs`). Hiding it needs nothing: it already
@@ -166,7 +166,8 @@ queued text went through the vtable slot the old `vgui2print` hide stubbed:
   into `CHudVGUI2Print`'s own fields; the pixels are drawn later, when
   `CHudVGUI2Print::Draw` runs and reads that state. That call
   (`client+0x3c011`) is the only one that queues `Dod_mg_reload`, so since
-  #342 `ds_hud_hide_hints` points it at a filter that drops the prompt
+  #342 `ds_hud_hide_mg_hint` (`ds_hud_hide_hints` until #1819) points it
+  at a filter that drops the prompt
   (`goldsrc-hooks/src/mg_reload_hint.rs`) and leaves the rest of the element
   drawing.
 - A second queueing method (`client+0x3a830`, the same fields) takes every
@@ -201,7 +202,7 @@ number press still goes to the menu rather than to weapon selection:
 
 | element | what it draws | hidden now by |
 | --- | --- | --- |
-| `saytext` | chat | stock `hud_saytext_internal 0`: `CHudSayText::Draw` (`+0x459e0`) tests it first and draws nothing at 0, the same reach the stub had. Registered with flags 0, so not saved |
+| `saytext` | chat | stock `hud_saytext_internal 0`: `CHudSayText::Draw` (`+0x459e0`) tests it first and draws nothing at 0, the same reach the stub had. Registered with flags 0, so not saved. `ds_hud_chat_move_up` moves it (`chat_position.rs`, #266) |
 | `objectives` | objective icons and capture bars, the objective timer, the reinforcement clock, "Warmup Mode" | stock `cl_hud_objectives 0` (icons), `cl_hud_objtimer 0` (timer), `cl_hud_reinforcements 0` (clock, never drawn while spectating); "Warmup Mode" is `ds_hud_hide_clan_text`'s. All three are `FCVAR_ARCHIVE` |
 | `deathnotice` | the kill feed | stock `hud_deathnotice_time 0`: `MsgFunc_DeathMsg` stamps each new notice to expire that many seconds on, and `Draw` drops an expired one before drawing it. Notices already on screen keep their time. `FCVAR_ARCHIVE` |
 | `icons` | MG deploy, capture area, blood, bandage, TNT, marker arrow (`CHudDodIcons`, one 1507-byte `Draw`, which is why #288 and #289 were one switch) | `ds_map_hide_asset add icon_mg_deploy` / `icon_blood` / `icon_bandage` / `hud_mapmarker`, `sprites/tnt.spr`, and the capture area's sprite by path |
@@ -209,7 +210,7 @@ number press still goes to the menu rather than to weapon selection:
 | `statusbar` | the aimed-at teammate's name and health | `ds_hud_hide_teammate_info` (this mechanism). `CHudStatusBar::Draw` (`+0x477a0`) returns at once while spectating (`+0xe88d4`) or dead, so the line only ever shows for a living POV player's teammate |
 | `menu` | `ShowMenu` text menus | `ds_hud_hide_voice_menus`, `ds_hud_hide_plugin_text` (above) |
 | `train` | tram controls | nothing: no map in use has trams |
-| `vgui2print` | queued centre text and the MG reload prompt | `ds_hud_hide_center_text`, `ds_spec_hide_text`, `ds_hud_hide_hints` (above) |
+| `vgui2print` | queued centre text and the MG reload prompt | `ds_hud_hide_center_text`, `ds_spec_hide_text`, `ds_hud_hide_mg_hint` (above) |
 
 The objective-icons element is coarser than its name suggests:
 `CObjectiveIcons::Draw` also owns the reinforcement-wave countdown clock (a
@@ -218,7 +219,7 @@ separate, internally-gated block inside the same function, distinct from
 the stub could not.
 
 None of this reaches the VGUI2 spectator bars (`goldsrc_spectator_bars.md`)
-or the auto-help panel (#286, `ds_hud_hide_hints`): those are not HUD
+or the auto-help panel (#286, `ds_hud_hints_follow_ah`, #1819): those are not HUD
 elements. Nor the overview map, a mortar aiming HUD, or the sniper scope --
 see the five exclusions above, none of which turned out to be drawn by any
 `Draw` override at all.

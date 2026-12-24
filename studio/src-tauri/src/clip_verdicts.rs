@@ -10,6 +10,8 @@
 //! - The game recorded a clip shorter than planned, or without one of its
 //!   planned kills (#1401): captured, since the take may still be usable,
 //!   but flagged on Last Batch, in a toast and in the activity log.
+//! - The game skipped a clip's demo (#2025): no take, with the hook's reason
+//!   on Last Batch.
 //!
 //! The verdicts themselves are `native::capture_engine::clip_verdict`'s.
 
@@ -26,8 +28,50 @@ use crate::capture_manager::{CaptureManifest, VerifiedBlock};
 pub(crate) struct ClipEvidence {
     /// The clips OBS started recording late (#1109).
     pub late_starts: Vec<native::obs::LateStart>,
+    /// The OBS takes salvaged after their stop failed (#2066), by take folder.
+    pub salvaged: Vec<std::path::PathBuf>,
     /// The hook's summary of each clip it recorded (#1221).
     pub reports: Vec<ClipSummary>,
+    /// The demos the hook's batch skipped, and why (#2025).
+    pub skipped_demos: Vec<SkippedDemo>,
+}
+
+impl ClipEvidence {
+    /// Keeps the demo the hook's batch skipped (#2025) and returns the
+    /// `capture_demo_skipped` payload for the Capture page. `demo_names` are
+    /// the batch's demo files in `DEMO_START` order. A number outside them
+    /// (a hook of another version, a batch file edited by hand) names no
+    /// demo: the payload carries the hook's whole line and nothing is kept.
+    pub(crate) fn note_skipped(
+        &mut self,
+        problem: &native::capture_engine::BatchProblem,
+        demo_names: &[String],
+    ) -> serde_json::Value {
+        let named = problem.demo.and_then(|number| {
+            let file = demo_names.get((number as usize).checked_sub(1)?)?;
+            (!file.is_empty()).then(|| (number, file.clone()))
+        });
+        let Some((number, file)) = named else {
+            return serde_json::json!({ "demo": null, "number": null, "why": problem.line });
+        };
+        self.skipped_demos.push(SkippedDemo {
+            demo: number,
+            file: file.clone(),
+            why: problem.why.clone(),
+        });
+        serde_json::json!({ "demo": file, "number": number, "why": problem.why })
+    }
+}
+
+/// A demo the hook's batch skipped (#2025).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SkippedDemo {
+    /// 1-based, as `DEMO_START` counts it.
+    pub demo: u32,
+    /// The demo's file name, for the activity log.
+    pub file: String,
+    /// Why, in the hook's words.
+    pub why: String,
 }
 
 /// The rate the hook's frame count can be read at: the movie modes' video
@@ -74,7 +118,7 @@ fn mark_verdicts(
     let mut short = 0;
     for (block, verdict) in verified.iter_mut().zip(verdicts) {
         let Some(verdict) = verdict else { continue };
-        if block.cut_short || block.started_late_ms.is_some() {
+        if block.cut_short || block.started_late_ms.is_some() || block.obs_salvaged {
             continue;
         }
         block.clip_verdict = Some(verdict);
@@ -82,6 +126,9 @@ fn mark_verdicts(
             ClipVerdict::Failed(why) => {
                 block.captured = false;
                 block.renderable = false;
+                // The game's own failure is why there is no video (#2082):
+                // a clip it never recorded never started FFmpeg either.
+                block.no_video = false;
                 log_markdown(&crate::messages::capture::take_verify_clip_failed(
                     &block.take_key,
                     why,
@@ -100,6 +147,35 @@ fn mark_verdicts(
     short
 }
 
+/// Puts the game's reason on each clip without a take whose demo the hook's
+/// batch skipped (#2025), so Last Batch says why instead of only "Missing".
+/// A clip the demo recorded before the skip keeps its take, and a clip
+/// cut short by the skip keeps its partial one: only a clip with nothing to
+/// show is marked and counted.
+fn mark_skipped_demos(
+    manifest: &CaptureManifest,
+    verified: &mut [VerifiedBlock],
+    skipped: &[SkippedDemo],
+) {
+    let ordinals = clip_verdict::demo_ordinals(&manifest.blocks);
+    for skip in skipped {
+        let mut count = 0;
+        for (block, _) in verified
+            .iter_mut()
+            .zip(&ordinals)
+            .filter(|(b, o)| **o == skip.demo && !crate::unreached_clips::shows_it_was_reached(b))
+        {
+            block.skipped_by_game = Some(skip.why.clone());
+            count += 1;
+        }
+        if count > 0 {
+            log_markdown(&crate::messages::capture::take_verify_demo_skipped(
+                count, &skip.file, &skip.why,
+            ));
+        }
+    }
+}
+
 /// Applies everything in `evidence` to `verified`. Returns how many
 /// captured takes are shorter than planned, for the batch's last line.
 pub(crate) fn apply(
@@ -108,7 +184,10 @@ pub(crate) fn apply(
     evidence: &ClipEvidence,
 ) -> usize {
     mark_started_late(verified, &evidence.late_starts);
-    mark_verdicts(manifest, verified, &evidence.reports)
+    crate::salvaged_obs_takes::mark_reported_salvaged(verified, &evidence.salvaged);
+    let short = mark_verdicts(manifest, verified, &evidence.reports);
+    mark_skipped_demos(manifest, verified, &evidence.skipped_demos);
+    short
 }
 
 #[cfg(test)]
@@ -140,6 +219,8 @@ mod tests {
                         kill_offsets_secs: vec![1.0],
                         sped_up: Vec::new(),
                     }),
+                    planned_bytes: None,
+                    route_link: None,
                 })
                 .collect(),
             capture_fps: 60,
@@ -173,6 +254,9 @@ mod tests {
                 clip_verdict: None,
                 ramped_gaps: 0,
                 not_reached: false,
+                skipped_by_game: None,
+                no_video: false,
+                obs_salvaged: false,
             })
             .collect()
     }
@@ -197,6 +281,86 @@ mod tests {
         c
     }
 
+    /// #2025: the clips of a demo the game skipped get its reason; a clip it
+    /// recorded before the skip keeps its take, and other demos are untouched.
+    #[test]
+    fn a_skipped_demos_clips_without_a_take_get_the_games_reason() {
+        let mut m = manifest("ffmpeg", &[None, None, None]);
+        m.blocks[2].demo_name = "b".into();
+        let mut blocks = on_disk(&m);
+        blocks[1].captured = false;
+        blocks[2].captured = false;
+        blocks[1].bytes = 0;
+        blocks[2].bytes = 0;
+        let evidence = ClipEvidence {
+            late_starts: vec![],
+            reports: vec![],
+            skipped_demos: vec![SkippedDemo {
+                demo: 1,
+                file: "a.dem".into(),
+                why: "the demo stopped playing".into(),
+            }],
+            salvaged: vec![],
+        };
+        apply(&m, &mut blocks, &evidence);
+        let got: Vec<_> = blocks
+            .iter()
+            .map(|b| b.skipped_by_game.as_deref())
+            .collect();
+        assert_eq!(got, [None, Some("the demo stopped playing"), None]);
+    }
+
+    /// #2025: a clip the skip cut short has a partial take to show, so it is
+    /// not marked skipped; a clip with nothing is.
+    #[test]
+    fn a_clip_cut_short_by_the_skip_keeps_its_own_status() {
+        let m = manifest("ffmpeg", &[None, None]);
+        let mut blocks = on_disk(&m);
+        blocks[0].captured = false;
+        blocks[0].cut_short = true;
+        blocks[1].captured = false;
+        blocks[1].bytes = 0;
+        let evidence = ClipEvidence {
+            skipped_demos: vec![SkippedDemo {
+                demo: 1,
+                file: "a.dem".into(),
+                why: "the demo stopped playing".into(),
+            }],
+            ..ClipEvidence::default()
+        };
+        apply(&m, &mut blocks, &evidence);
+        assert_eq!(blocks[0].skipped_by_game, None);
+        assert!(blocks[1].skipped_by_game.is_some());
+    }
+
+    /// #2025: the payload names the demo by file and number; a number outside
+    /// the batch names no demo and keeps nothing.
+    #[test]
+    fn a_skip_is_noted_by_number_and_an_unknown_number_names_no_demo() {
+        let names = vec!["a.dem".to_string(), "a.dem".to_string()];
+        let problem = |demo, why: &str| native::capture_engine::BatchProblem {
+            demo,
+            why: why.into(),
+            line: format!("the line: {why}"),
+        };
+        let mut evidence = ClipEvidence::default();
+        let got = evidence.note_skipped(&problem(Some(2), "stopped"), &names);
+        assert_eq!(
+            got,
+            serde_json::json!({ "demo": "a.dem", "number": 2, "why": "stopped" })
+        );
+        assert_eq!(evidence.skipped_demos.len(), 1);
+        assert_eq!(evidence.skipped_demos[0].demo, 2);
+        let got = evidence.note_skipped(&problem(Some(7), "stopped"), &names);
+        assert_eq!(
+            got,
+            serde_json::json!({ "demo": null, "number": null, "why": "the line: stopped" })
+        );
+        let got = evidence.note_skipped(&problem(None, "no file"), &names);
+        assert_eq!(got["demo"], serde_json::Value::Null);
+        assert_eq!(evidence.skipped_demos.len(), 1);
+    }
+
     /// #1109: a take OBS started after its clip did is missing the opening.
     #[test]
     fn a_take_obs_started_late_is_not_captured_and_says_by_how_much() {
@@ -208,6 +372,8 @@ mod tests {
                 late: std::time::Duration::from_millis(240),
             }],
             reports: vec![],
+            skipped_demos: vec![],
+            salvaged: vec![],
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -218,12 +384,46 @@ mod tests {
         assert!(blocks.iter().all(|b| !b.cut_short));
     }
 
+    /// #2066, review of #2109: a salvage the session reported marks the
+    /// take though no state file says so; a late start wins over it.
+    #[test]
+    fn a_take_obs_reported_salvaged_is_not_captured() {
+        let m = manifest("obs", &[None, None, None]);
+        let mut blocks = on_disk(&m);
+        let evidence = ClipEvidence {
+            late_starts: vec![native::obs::LateStart {
+                take_folder: "a_b2".into(),
+                late: std::time::Duration::from_millis(240),
+            }],
+            reports: vec![],
+            skipped_demos: vec![],
+            salvaged: vec!["a_b1".into(), "a_b2".into()],
+        };
+        apply(&m, &mut blocks, &evidence);
+        let got: Vec<_> = blocks
+            .iter()
+            .map(|b| (b.captured, b.obs_salvaged, b.started_late_ms))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (true, false, None),
+                (false, true, None),
+                (false, false, Some(240))
+            ]
+        );
+    }
+
     /// #1398's case S: the game's clip had no start, the take folder held
     /// something, and the highlights used to be marked Captured.
     #[test]
     fn a_failed_clip_is_not_captured_however_full_its_folder() {
         let m = manifest("direct_to_video", &[Some(10.0), Some(10.0)]);
         let mut blocks = on_disk(&m);
+        // The take check found it without video too (#2082): the game's
+        // failure, not FFmpeg, is why.
+        blocks[1].no_video = true;
+        blocks[1].captured = false;
         let evidence = ClipEvidence {
             late_starts: vec![],
             reports: vec![
@@ -233,10 +433,12 @@ mod tests {
                 ),
                 report(2, "stop=30 markers=AUDIO_SYNC,STOP_RECORD"),
             ],
+            skipped_demos: vec![],
+            salvaged: vec![],
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 0);
         assert!(blocks[0].captured && blocks[0].clip_verdict.is_none());
-        assert!(!blocks[1].captured && !blocks[1].renderable);
+        assert!(!blocks[1].captured && !blocks[1].renderable && !blocks[1].no_video);
         assert_eq!(
             blocks[1].clip_verdict,
             Some(ClipVerdict::Failed(ClipFailure::NoStart))
@@ -253,6 +455,8 @@ mod tests {
                 1,
                 "start=0 stop=12 frames=720 markers=START_RECORD,STOP_RECORD",
             )],
+            skipped_demos: vec![],
+            salvaged: vec![],
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 1);
         assert!(blocks[0].captured);
@@ -276,6 +480,8 @@ mod tests {
         let evidence = ClipEvidence {
             late_starts: vec![],
             reports: vec![report(1, "start=0 frames=300 markers=START_RECORD")],
+            skipped_demos: vec![],
+            salvaged: vec![],
         };
         apply(&m, &mut blocks, &evidence);
         assert_eq!(blocks[0].clip_verdict, None);

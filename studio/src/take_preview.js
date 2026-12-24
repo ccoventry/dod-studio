@@ -24,7 +24,7 @@ export const RECHECK_MS = 60_000;
 /** A failed picture is retried after this, doubling per failure up to the
  *  cap, so a take FFmpeg can't read isn't hammered. */
 export const RETRY_MS = 30_000;
-export const RETRY_MAX_MS = 5 * 60_000;
+const RETRY_MAX_MS = 5 * 60_000;
 
 /** One picture per take stream; '' for a row that has none to show. */
 export function previewKey(job) {
@@ -37,6 +37,13 @@ export function frameLabel({ secs, frame } = {}) {
   if (Number.isFinite(secs)) parts.push(STRINGS.RENDER.takeSheetSeconds(secs.toFixed(1)));
   if (Number.isFinite(frame)) parts.push(STRINGS.RENDER.takeSheetFrame(frame));
   return parts.join(' · ');
+}
+
+/** The contact sheet's line when its pictures couldn't be shown. A sheet
+ *  stops only when its take is being deleted (#2013), so a cancel says that
+ *  rather than the bare word. */
+export function sheetFailedText(err) {
+  return String(err) === CANCELLED ? STRINGS.RENDER.TAKE_SHEET_STOPPED_FOR_DELETE : STRINGS.RENDER.takeSheetFailed(err);
 }
 
 /** The pass's progress, `null` while nothing is waiting or being made:
@@ -156,7 +163,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
   /** Stops the pass (Delete Take is about to move takes). */
   function pause() {
     paused = true;
-    if (running) cancel().catch(() => {});
+    if (running) cancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   }
 
   function resume() {
@@ -225,7 +232,7 @@ export function createTakePreview({ thumb, sheet, cancel, listen, getFps, onChan
 
 /** The hover preview and the contact sheet window, on the Render table.
  *  `getJob(key)` is the row a thumbnail belongs to. */
-export function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
+function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
   if (!table) return;
   const hoverImg = hover?.querySelector('img');
 
@@ -283,7 +290,7 @@ export function wireTakePreviewViews({ table, preview, getJob, hover, modal }) {
       }
       if (status) status.textContent = '';
     } catch (err) {
-      if (status) status.textContent = STRINGS.RENDER.takeSheetFailed(err);
+      if (status) status.textContent = sheetFailedText(err);
     }
   });
 

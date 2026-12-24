@@ -17,7 +17,7 @@ import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 /** The page's event for a request (review_manager.rs's GAME_REQUEST_EVENT). */
-export const GAME_REVIEW_EVENT = 'game_review_request';
+const GAME_REVIEW_EVENT = 'game_review_request';
 
 /** The queued demo at `path`, or null. */
 export function findQueuedDemo(demos, path) {

@@ -115,17 +115,7 @@ fn watched_player(base: usize) -> i32 {
     if mode != 0 {
         return unsafe { *((base + TARGET_RVA) as *const i32) };
     }
-    let Some(engfuncs) = engine::engfuncs() else {
-        return 0;
-    };
-    // Safety: the game's own map code calls this every frame it draws; the
-    // result is the local player's `cl_entity_t`, `index` first.
-    let local = unsafe { (engfuncs.get_local_player)() } as *const i32;
-    if local.is_null() {
-        0
-    } else {
-        unsafe { *local }
-    }
+    engine::local_player().map_or(0, |e| e.index)
 }
 
 /// Whether one player's icon is drawn. Called by the stub, for players only,

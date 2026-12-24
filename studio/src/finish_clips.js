@@ -21,9 +21,11 @@ import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { effectiveSettings } from './project_settings.js';
+import { nvencSessionWarning } from './nvenc_sessions.js';
+import { isClearRefusal } from './render_clear_refusals.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
-export const FINISH_CODEC_RENDER_TAB = 'render_tab';
+const FINISH_CODEC_RENDER_TAB = 'render_tab';
 
 /**
  * The codec a batch captured in `mode` is finished with.
@@ -46,6 +48,16 @@ export function finishCodecFor(mode, codecs) {
   if (!pick || pick === FINISH_CODEC_RENDER_TAB) return renderTab;
   if (pick === 'source_copy' && mode !== 'obs') return renderTab;
   return { codec: pick, customArgs: '' };
+}
+
+/**
+ * The codecs Finish Clips would render with, one per capture mode, as
+ * `finishCodecFor` resolves them; [] while finishing is off. `settings` is
+ * `readSettings()`'s shape (`{ enabled, codecs }`).
+ */
+export function finishCodecsInUse(settings = readSettings()) {
+  if (!settings.enabled) return [];
+  return ['obs', 'direct_to_video', 'frames'].map((mode) => finishCodecFor(mode, settings.codecs).codec);
 }
 
 /** The take folders a verified batch left that Render Studio can render, once each. */
@@ -98,7 +110,7 @@ export function finishProgress(jobs, folders) {
 }
 
 /** Whether the Render tab has anything staged or running that a new batch would clobber. */
-export function renderQueueBusy(jobs) {
+function renderQueueBusy(jobs) {
   return (jobs || []).some((j) => j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING);
 }
 
@@ -107,7 +119,7 @@ export function renderQueueBusy(jobs) {
  * will. `off`, `rendered_while_capturing` and `nothing` are silent (the
  * setting is off, Render While Capturing (#861) queued every take already, or
  * no take is renderable, which the verification toast already reported);
- * `cancelled` and `no_export_dir` are worth telling the user about.
+ * `cancelled`, `stopped` and `no_export_dir` are worth telling the user about.
  */
 export function finishSkipReason({ enabled, outcome, folders, exportDirs, renderedWhileCapturing }) {
   if (!enabled) return 'off';
@@ -117,6 +129,9 @@ export function finishSkipReason({ enabled, outcome, folders, exportDirs, render
   // A cancelled batch is one the user stopped; starting minutes of encoding
   // behind it is not what stopping asked for. Its takes stay for the Render tab.
   if (outcome === 'cancelled') return 'cancelled';
+  // A batch the app stopped (for lack of room, #1685) is not finished behind
+  // the player's back either: its takes wait for the Render tab.
+  if (outcome === 'stopped') return 'stopped';
   if (!folders || folders.length === 0) return 'nothing';
   // With no export folder, run_render_job refuses every render; said once
   // here rather than as a failed row per take.
@@ -134,14 +149,19 @@ export function finishSkipReason({ enabled, outcome, folders, exportDirs, render
  * moment a jobs snapshot shows the queue idle.
  *
  * deps:
- *   queue(payload) -> Promise<number>   queue_render_batch
- *   start() -> Promise<void>            start_queued_render
+ *   queue(payload) -> Promise<summary> queue_render_batch's summary
+ *                                       ({ total, clears, ... })
+ *   start(summary) -> Promise<void>     start_queued_render, told the
+ *                                       summary's `clears` so a Clear Queue
+ *                                       in between is refused in its own
+ *                                       words (#2023)
  *   onWaiting(request)                  a request is waiting on a busy Render tab
  *   onScanning(request)                 a request is looking for its takes (#954)
  *   onStarted(total)                    a request's jobs are queued and started
  *   onProgress(counts)                  an active finish's counts changed
  *   onDone(counts, jobs)                every job of the active finish ended
  *   onFailed(err)                       queueing or starting failed
+ *                                       (a Clear Queue in between included)
  *   onNothingFound()                    the scan found no takes after all
  */
 export function createFinishController(deps) {
@@ -154,15 +174,16 @@ export function createFinishController(deps) {
   async function launch(request) {
     launching = true;
     deps.onScanning?.(request);
-    let count = 0;
+    let queued = null;
     try {
-      count = await deps.queue(request.payload);
+      queued = await deps.queue(request.payload);
     } catch (err) {
       launching = false;
       deps.onFailed(err);
       pump();
       return;
     }
+    const count = queued?.total ?? 0;
     if (!count) {
       launching = false;
       deps.onNothingFound();
@@ -173,7 +194,7 @@ export function createFinishController(deps) {
     // before start's reply comes back, and its snapshots must count.
     active = { folders: request.payload.render_directories, seen: false };
     try {
-      await deps.start();
+      await deps.start(queued);
     } catch (err) {
       // The jobs stay Queued in the Render tab, where Start still works.
       active = null;
@@ -244,6 +265,23 @@ export function createFinishController(deps) {
       return !!active || launching || pending.length > 0;
     },
   };
+}
+
+/**
+ * The footer line and toast for a finish that didn't start. Clear Queue
+ * taking its takes between the queue and the Start is a warning, since
+ * nothing is wrong and the takes are kept (#2023), whichever side of the
+ * Start the clear landed on; any other error is an error. `setStatus` writes
+ * the footer line, `show` is `showToast`.
+ */
+export function showFinishFailure(err, setStatus, show = showToast) {
+  if (isClearRefusal(err)) {
+    setStatus(STRINGS.FINISH.CLEARED_STATUS);
+    show(STRINGS.FINISH.CLEARED_TOAST, 'warning', 8000);
+    return;
+  }
+  setStatus(STRINGS.FINISH.FAILED_STATUS);
+  show(STRINGS.FINISH.failedToast(err), 'error', 8000);
 }
 
 // ── Page wiring ──────────────────────────────────────────────────────────────
@@ -349,6 +387,10 @@ export function requestFinishClips(verified, captureMode) {
     showToast(STRINGS.FINISH.SKIPPED_CANCELLED, 'info', 6000);
     return;
   }
+  if (reason === 'stopped') {
+    showToast(STRINGS.FINISH.SKIPPED_STOPPED, 'info', 6000);
+    return;
+  }
   if (reason === 'no_export_dir') {
     showToast(STRINGS.FINISH.SKIPPED_NO_EXPORT_DIR, 'warning', 8000);
     return;
@@ -360,7 +402,17 @@ export function requestFinishClips(verified, captureMode) {
     showToast(STRINGS.FINISH.SKIPPED_CUSTOM_ARGS, 'warning', 8000);
     return;
   }
+  const warning = finishQueueWarning(built.payload);
+  if (warning) showToast(warning, 'warning', 6000);
   controller.request({ payload: built.payload });
+}
+
+/**
+ * The NVENC session warning for a finish batch about to be queued with
+ * `payload` (`renderPayloadFor`'s), or '': its own codec only (#1853).
+ */
+export function finishQueueWarning(payload) {
+  return nvencSessionWarning([payload.codec], payload.max_concurrent_renders);
 }
 
 /**
@@ -384,6 +436,10 @@ export function renderPayloadFor(folders, captureFps, captureMode, { settings = 
       // A frame sequence is timed by this number, so it must be the rate the
       // batch captured at, not whatever the Render tab happens to show.
       fps: fps > 0 ? fps : settings.renderFps,
+      // Said apart from `fps` so a take whose own file has no rate yet (one
+      // rendered while the batch still runs, #2010) is logged at the rate the
+      // batch records at: `fps` also stands in for the Render tab's setting.
+      ...(fps > 0 ? { capture_fps: fps } : {}),
       ffmpeg_path: settings.ffmpegPath,
       export_directories: dirs,
       max_concurrent_renders: settings.maxConcurrent,
@@ -409,9 +465,9 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
 
   controller = createFinishController({
     // The scan merges into the queue (#772); the controller wants how many
-    // takes it found.
-    queue: (payload) => queueRenderBatch(payload).then((summary) => summary?.total ?? 0),
-    start: () => startQueuedRender(),
+    // takes it found, and its Start the Clear Queue count (#2023).
+    queue: queueRenderBatch,
+    start: (queued) => startQueuedRender({ clearsSeen: queued?.clears ?? null }),
     onWaiting: () => setFooter(STRINGS.FINISH.WAITING_STATUS, null, { indeterminate: true }),
     onScanning: () => setFooter(STRINGS.FINISH.SCANNING_STATUS, null, { indeterminate: true }),
     onStarted: (total) => {
@@ -427,15 +483,14 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
       const firstOutput = (jobs || []).find((j) => j.status === JOB_STATUS.FINISHED && j.output_path)?.output_path;
       const level = c.failed > 0 ? 'error' : (c.finished > 0 ? 'success' : 'info');
       showToast(summary, level, 10000, firstOutput ? {
-        action: { label: STRINGS.FINISH.OPEN_EXPORT_FOLDER, onClick: () => revealInExplorer(firstOutput).catch(() => {}) },
+        action: { label: STRINGS.FINISH.OPEN_EXPORT_FOLDER, onClick: () => revealInExplorer(firstOutput).catch(() => {}) }, // revealInExplorer already toasts and logs the failure
       } : {});
       if (level === 'error') notify('error', STRINGS.NOTIFICATIONS.RENDERS_ERROR_TITLE, summary);
       else if (level === 'success') notify('renders_done', STRINGS.FINISH.NOTIFY_TITLE, summary);
     },
     onFailed: (err) => {
-      setFooter(STRINGS.FINISH.FAILED_STATUS, null);
+      showFinishFailure(err, (line) => setFooter(line, null));
       hideFooterBar();
-      showToast(STRINGS.FINISH.failedToast(err), 'error', 8000);
     },
     onNothingFound: () => {
       setFooter(STRINGS.FINISH.NOTHING_FOUND, null);

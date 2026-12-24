@@ -112,6 +112,9 @@ describe('takesFoundMissing (#1081)', () => {
     expect(STRINGS.CAPTURE.takesFoundMissing(1, 3, { notReached: 2, endedBy: 'game_closed' })).toBe(
       '1/3 takes found on disk — 2 not reached (the game closed).',
     );
+    // #1685: a stop for room is not called a cancel.
+    expect(STRINGS.CAPTURE.takesFoundMissing(12, 31, { notReached: 19, endedBy: 'room' })).toContain('19 not reached (the batch stopped for lack of room)');
+    expect(STRINGS.BATCH_RESULTS.notReachedBy('room')).not.toMatch(/cancel/);
     expect(STRINGS.BATCH_RESULTS.notReachedBy('cancel')).toBe('Not reached: the batch was cancelled first');
     expect(STRINGS.BATCH_RESULTS.notReachedBy('stopped')).toBe('Not reached: the batch stopped first');
   });
@@ -168,9 +171,9 @@ describe('AUDITOR.doneStatus', () => {
   });
 });
 
-describe('networkProtocolValue (#239)', () => {
-  it('says a protocol-47 demo plays with a warning', () => {
-    expect(STRINGS.ANALYZER.networkProtocolValue(47)).toBe('47 (older build): plays with an outdated-protocol warning');
+describe('networkProtocolValue (#239, #1549)', () => {
+  it('says DoD Studio plays a protocol-47 demo from a converted copy', () => {
+    expect(STRINGS.ANALYZER.networkProtocolValue(47)).toBe('47 (older protocol): DoD Studio converts a copy when it plays it');
   });
 
   it('is the bare number for any other protocol', () => {

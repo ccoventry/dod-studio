@@ -6,6 +6,8 @@
 //! fixed by the type or read from it. The walk stops at the first header that
 //! cannot be a frame, or whose body runs past the end.
 
+use dod::le::u32_at;
+
 /// The demo header in front of the first frame.
 pub(crate) const DEMO_HEADER_SIZE: usize = 544;
 /// Where the header keeps the directory's offset.
@@ -49,9 +51,12 @@ pub(crate) struct Run {
 /// How much clean recording a resume point must produce to be believed. Long
 /// enough that a false alignment will not hold together, short enough that two
 /// holes close to each other still leave a usable segment between them.
+/// Times [`BYTES_PER_FRAME_LOW`], it is the least unread recording a repair
+/// can bring back, which `studio/src/covered_demos.js` mirrors (#1963).
 pub(crate) const MIN_RUN_FRAMES: usize = 5000;
 /// The bytes a frame a plausible run averages. Wide on purpose: a resume
 /// point is confirmed by parsing its run, and the shape only saves parses.
+/// Mirrored with [`MIN_RUN_FRAMES`].
 const BYTES_PER_FRAME_LOW: f64 = 30.0;
 const BYTES_PER_FRAME_HIGH: f64 = 400.0;
 
@@ -72,15 +77,27 @@ impl Run {
     }
 }
 
-fn read_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let b = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-}
+/// The earliest time a real frame carries. An HLTV proxy stamps the first
+/// frames of its demo, in the signon and at the start of playback, a little
+/// below zero: 4 to 6 frames, down to -0.0213 s, in 29 of the PRE install's
+/// 492 demos (`*_hltv`, `scrim_*`; measured 2026-12-16), and a 30th, saved by
+/// a #1134 test build, stamps every frame -0.000001 s. A walk that took only
+/// 0 and up stopped at the first frame of such a demo, which then read as
+/// damaged at 0:00 and never repaired (#2058). A second below zero is far
+/// below any of them. Floats bunch up near zero, so this time check passes
+/// about half of random 32-bit time fields (from 0 s it passed about a
+/// quarter): damage is turned away by the type and length checks, the parse
+/// checks, and the resume search, which never resumes before the time the
+/// recording had reached ahead of the hole (`bridge::next_resume`). The four
+/// multi-hole Monday demos of #15 repair byte for byte as they did from 0 s.
+const EARLIEST_FRAME_SECS: f32 = -1.0;
+/// The latest: more than a day of recording.
+const LATEST_FRAME_SECS: f32 = 100_000.0;
 
 /// A frame's time from its header at `at`, when it is a plausible one.
 pub(crate) fn frame_time(bytes: &[u8], at: usize) -> Option<f32> {
-    let time = f32::from_bits(read_u32(bytes, at + 1)?);
-    (time.is_finite() && (0.0..=100_000.0).contains(&time)).then_some(time)
+    let time = f32::from_bits(u32_at(bytes, at + 1)?);
+    (time.is_finite() && (EARLIEST_FRAME_SECS..=LATEST_FRAME_SECS).contains(&time)).then_some(time)
 }
 
 /// The type byte at `at` when it is a frame type.
@@ -101,7 +118,7 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     let next = match t {
         2 | NEXT_SECTION | LAST_IN_SEGMENT => body,
         0 | 1 => {
-            let length = read_u32(bytes, body + NETMSG_INFO_SIZE)? as i32;
+            let length = u32_at(bytes, body + NETMSG_INFO_SIZE)? as i32;
             if body + NETWORK_HEADER_ALIGNMENT > end || length < 0 || length as usize > MAX_PAYLOAD
             {
                 return None;
@@ -114,8 +131,8 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
         7 => body + 8,
         // Checked: a damaged length near `u32::MAX` overflows a 32-bit
         // `usize` (the wasm build).
-        8 => (body + 24).checked_add(read_u32(bytes, body + 4)? as usize)?,
-        9 => (body + 4).checked_add(read_u32(bytes, body)? as usize)?,
+        8 => (body + 24).checked_add(u32_at(bytes, body + 4)? as usize)?,
+        9 => (body + 4).checked_add(u32_at(bytes, body)? as usize)?,
         _ => return None,
     };
     (next <= end).then_some(next)
@@ -176,7 +193,7 @@ pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize
 /// the file, else at the end of the file (an unfinalised demo, or a directory
 /// lost with the end of the file).
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
-    match read_u32(bytes, DIRECTORY_OFFSET_POS) {
+    match u32_at(bytes, DIRECTORY_OFFSET_POS) {
         Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => dir as usize,
         _ => bytes.len(),
     }
@@ -207,6 +224,22 @@ pub(crate) fn entry0_end(bytes: &[u8], end: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Studio keeps a damaged demo in a project while a repair may bring more
+    /// of it back, so its limit has to be the one the repair resumes at.
+    #[test]
+    fn the_frontend_mirrors_the_least_a_repair_resumes_in() {
+        let js = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../studio/src/covered_demos.js"),
+        )
+        .unwrap();
+        let line =
+            format!("export const REPAIRABLE_BYTES = {MIN_RUN_FRAMES} * {BYTES_PER_FRAME_LOW};");
+        assert!(
+            js.contains(&line),
+            "studio/src/covered_demos.js must say `{line}`"
+        );
+    }
 
     /// A frame of type 4 (client data, 32 bytes) at `time`.
     fn client_data(time: f32) -> Vec<u8> {
@@ -249,5 +282,19 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
         let bytes = client_data(-3.0);
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+        let bytes = client_data(200_000.0);
+        assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+    }
+
+    /// An HLTV demo's first frames are stamped a little below zero (#2058).
+    #[test]
+    fn a_frame_stamped_a_little_below_zero_is_read() {
+        let mut bytes = client_data(-0.0213);
+        bytes.extend(client_data(-0.000_001));
+        bytes.extend(client_data(0.0));
+        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
+        assert_eq!(run.frames, 3);
+        assert_eq!(run.cut, bytes.len());
+        assert_eq!(run.backwards, 0);
     }
 }

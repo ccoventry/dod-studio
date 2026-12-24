@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   suggestions, typedName, acceptSuggestion, tierNote, droppedFromDemo,
-  OWNED_BY_STUDIO, GAME_QUITS_OVER, SCHEDULED_BANNED, MID_DEMO_HAZARDS, NOOP_IN_INIT, FAST_FORWARD_CVARS,
+  OWNED_BY_STUDIO, GAME_QUITS_OVER, FREEZES_THE_GAME, SCHEDULED_BANNED, MID_DEMO_HAZARDS, NOOP_IN_INIT, FAST_FORWARD_CVARS,
   DEMO_FILTER_NAME_CONTAINS, DEMO_FILTER_NAME_STARTS_WITH, DEMO_FILTER_LINE_STARTS_WITH,
   DEMO_FILTER_LINE_CONTAINS, DEMO_FILTER_WORD_STARTS_WITH,
 } from './command_suggest.js';
@@ -35,11 +35,18 @@ describe('suggestions (#215)', () => {
   it('lists the new name for a name typed the pre-#555 way', () => {
     expect(suggestions('dodstudio_spec_lo')[0].name).toBe('ds_spec_lock');
     expect(suggestions('DodStudio_hide_scoreboard')[0].name).toBe('ds_hud_hide_scoreboard');
-    expect(suggestions('dodstudio_pov_live').map((s) => s.name)).toEqual(['ds_view_use_cl_bob']);
+    expect(suggestions('dodstudio_pov_live').map((s) => s.name)).toEqual(['ds_view_follow_cl_bob']);
     expect(suggestions('dodstudio_seek_')[0].name).toBe('ds_demo_seek_by');
     expect(suggestions('dodstudio_hd').map((s) => s.name)).toEqual(['ds_hd_enabled', 'ds_hd_style']);
     expect(acceptSuggestion('dodstudio_spec_lock 1', 'ds_spec_lock')).toBe('ds_spec_lock 1');
     expect(suggestions('dodstudio_').every((s) => s.name.startsWith('ds_'))).toBe(true);
+    // A ds_ name renamed since #555 (#1819): its old spelling lists the new one.
+    expect(suggestions('ds_hud_hide_hints').map((s) => s.name)).toEqual(['ds_hud_hide_mg_hint']);
+    expect(suggestions('ds_hud_hide_hi').map((s) => s.name)).toContain('ds_hud_hide_mg_hint');
+    expect(acceptSuggestion('ds_hud_hide_hints 1', 'ds_hud_hide_mg_hint')).toBe('ds_hud_hide_mg_hint 1');
+    // #1847: the old bob name, whole or begun, lists only its new name.
+    expect(suggestions('ds_view_use').map((s) => s.name)).toEqual(['ds_view_follow_cl_bob']);
+    expect(acceptSuggestion('ds_view_use_cl_bob 1', 'ds_view_follow_cl_bob')).toBe('ds_view_follow_cl_bob 1');
   });
 
   it('stops at the limit', () => {
@@ -49,6 +56,11 @@ describe('suggestions (#215)', () => {
   it('says what Studio does with a name, per list', () => {
     expect(tierNote('host_framerate', { scheduled: false }).level).toBe('refused');
     expect(tierNote('cl_lw', { scheduled: true }).level).toBe('refused');
+    for (const scheduled of [false, true]) {
+      const note = tierNote('ds_debug_hang_test', { scheduled });
+      expect(note.level).toBe('refused');
+      expect(note.text).toContain('stops the game on purpose');
+    }
     expect(tierNote('r_decals', { scheduled: true }).level).toBe('refused');
     expect(tierNote('r_decals', { scheduled: false }).level).toBe('warned');
     expect(tierNote('mirv_movie_filename', { scheduled: false }).level).toBe('noop');
@@ -119,7 +131,7 @@ describe('droppedFromDemo (#679)', () => {
   });
 
   it('never fires for a name another tier already covers', () => {
-    for (const name of [...OWNED_BY_STUDIO, ...GAME_QUITS_OVER, ...SCHEDULED_BANNED, ...MID_DEMO_HAZARDS, ...NOOP_IN_INIT,
+    for (const name of [...OWNED_BY_STUDIO, ...GAME_QUITS_OVER, ...FREEZES_THE_GAME, ...SCHEDULED_BANNED, ...MID_DEMO_HAZARDS, ...NOOP_IN_INIT,
       ...FAST_FORWARD_CVARS]) {
       expect(droppedFromDemo(name)).toBeNull();
     }
@@ -148,7 +160,7 @@ describe('kept in step with the code', () => {
   const cfgScan = fs.readFileSync(path.join(repo, 'native', 'src', 'game_config', 'cfg_scan.rs'), 'utf8');
 
   it("matches native::game_config::cfg_scan's tiers", () => {
-    expect([...OWNED_BY_STUDIO, ...GAME_QUITS_OVER].sort()).toEqual(rustList(cfgScan, 'BANNED_COMMANDS'));
+    expect([...OWNED_BY_STUDIO, ...GAME_QUITS_OVER, ...FREEZES_THE_GAME].sort()).toEqual(rustList(cfgScan, 'BANNED_COMMANDS'));
     expect([...SCHEDULED_BANNED].sort()).toEqual(rustList(cfgScan, 'SCHEDULED_BANNED_COMMANDS'));
     expect([...MID_DEMO_HAZARDS].sort()).toEqual(rustList(cfgScan, 'MID_DEMO_HAZARDS'));
     expect([...DEMO_FILTER_NAME_CONTAINS].sort()).toEqual(rustList(cfgScan, 'DEMO_FILTER_NAME_CONTAINS'));

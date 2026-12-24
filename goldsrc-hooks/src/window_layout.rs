@@ -48,7 +48,7 @@
 //!   -- every time, not just the first, because the VCR bar comes
 //!   back centred whenever it is closed and reopened, by `viewdemo <demo>` or
 //!   a bare `viewdemo` (tested live). While it stays open its place is
-//!   recorded, and written to `%APPDATA%\dod-studio\goldsrc_hooks_windows.txt`
+//!   recorded, and written to `goldsrc_hooks_windows.txt` in the data folder (`data_folder`)
 //!   a few seconds after it stops changing. A saved spot partly off screen after a resolution change
 //!   is pulled back on.
 //!
@@ -56,12 +56,13 @@
 //! everything else goes through the vgui2 interfaces. Each DLL is named by PE
 //! timestamp and image size, and anything else is refused.
 //! `tools/verify_window_layout.py` checks every slot and address against both
-//! movie installs. Both settings default to 1: a window you can resize, that
-//! opens where you left it, is a win for everyone.
+//! movie installs. Both settings default to 1: they change only DoD Studio's
+//! own window, nothing about what a demo looks or sounds like (#1740).
 
-// The addresses are only used by the 32-bit build; a host build compiles them
-// for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code uses the addresses")
+)]
 
 use std::collections::BTreeMap;
 
@@ -103,7 +104,7 @@ pub struct GameUiBuild {
     pub is_sizeable: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -118,9 +119,16 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         set_sizeable: 0x5_5970,
         is_sizeable: 0x5_4520,
     },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        set_sizeable: 0x4_c6c0,
+        is_sizeable: 0x4_c6f0,
+    },
 ];
 
-pub const VGUI2_BUILDS: [DllBuild; 2] = [
+pub const VGUI2_BUILDS: [DllBuild; 3] = [
     DllBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cd68,
@@ -131,9 +139,14 @@ pub const VGUI2_BUILDS: [DllBuild; 2] = [
         time_date_stamp: 0x6704_91ca,
         size_of_image: 0x2_e000,
     },
+    DllBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b20d,
+        size_of_image: 0x3_d000,
+    },
 ];
 
-pub const HW_BUILDS: [DllBuild; 2] = [
+pub const HW_BUILDS: [DllBuild; 3] = [
     DllBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f3d_8dcc,
@@ -143,6 +156,11 @@ pub const HW_BUILDS: [DllBuild; 2] = [
         name: "25th Anniversary",
         time_date_stamp: 0x6704_93da,
         size_of_image: 0x14a_a000,
+    },
+    DllBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b268,
+        size_of_image: 0x125_8000,
     },
 ];
 
@@ -365,8 +383,7 @@ fn layout_path() -> Option<std::path::PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let appdata = std::env::var_os("APPDATA")?;
-    let dir = std::path::PathBuf::from(appdata).join("dod-studio");
+    let dir = crate::data_folder::data_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("goldsrc_hooks_windows.txt"))
 }
@@ -479,7 +496,7 @@ mod hook {
             .iter()
             .find(|(_, stamp, size)| identity == Some((*stamp, *size)))
             .map(|(name, _, _)| *name)
-            .ok_or_else(|| format!("{dll} is a build this was not checked against"))
+            .ok_or_else(|| crate::pe::unknown_build(dll, identity))
     }
 
     fn interface(module: usize, name: &CStr) -> Option<*mut c_void> {

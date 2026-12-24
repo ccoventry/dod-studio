@@ -33,7 +33,7 @@ pub mod client;
 pub mod drop_rate;
 pub mod encoder;
 #[cfg(test)]
-mod fake_obs;
+pub(crate) mod fake_obs;
 pub mod log_tail;
 pub mod marker_gate;
 pub mod pipe_tail;

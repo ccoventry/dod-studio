@@ -31,7 +31,7 @@ import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
-export const KILL_GAP_TOLERANCE = 0.5;
+const KILL_GAP_TOLERANCE = 0.5;
 /** Seconds a candidate's time offset may differ from the piece's. */
 const OFFSET_TOLERANCE = 1.0;
 
@@ -212,7 +212,8 @@ export function applyCarriedWork(original, carried) {
   return uids;
 }
 
-function workText(s) {
+/** Everything the user set on a highlight, as text for the activity log. */
+export function workText(s) {
   const last = Math.max((s.kills || []).length - 1, 0);
   return STRINGS.MAIN.splitWorkText({
     curation: s.curation,

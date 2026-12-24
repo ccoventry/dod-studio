@@ -20,16 +20,17 @@ const pickedHlExe = () => document.querySelector('#hl-path-input')?.value?.trim(
  * Asks to switch to the install the project at `path` was made with, when
  * another is picked and this PC has that one. `settings` is the session's
  * createProjectSettings; `markDirty()` marks the project unsaved when Keep
- * changes its install. Resolves 'switched', 'kept' or null (nothing asked,
+ * changes its install; `stillOpen()` says whether that project is the one
+ * open: an answer given after another opened changes nothing. Resolves 'switched', 'kept' or null (nothing asked,
  * or the switch was called off at the running-game prompt).
  */
-export async function offerProjectInstall({ path, settings, markDirty }) {
+export async function offerProjectInstall({ path, settings, markDirty, stillOpen = () => true }) {
   const madeWith = settings.block()?.install?.madeWith;
   if (!madeWith) return null;
   const current = pickedHlExe();
   const installs = await findInstalls(current);
   const install = installToOffer(madeWith, current, installs);
-  if (!install) return null;
+  if (!install || !stillOpen()) return null;
   const S = STRINGS.PROJECT_SETTINGS;
   const currentRow = installFor(installs, current);
   const currentName = currentRow ? installText(currentRow) : (fileNameOf(folderOf(current)) || S.NO_INSTALL);
@@ -40,6 +41,7 @@ export async function offerProjectInstall({ path, settings, markDirty }) {
     cancelLabel: S.KEEP,
     focusConfirm: true,
   });
+  if (!stillOpen()) return null;
   if (yes) {
     const switched = await switchInstall(install.hl_exe);
     logFrontendEvent(projectInstallOfferLine(path, wanted, switched ? 'switched' : 'switch called off'));

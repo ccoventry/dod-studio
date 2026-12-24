@@ -15,6 +15,17 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use crate::engine::CvarSPartial;
 
+/// Every pointer [`Cvar::set`] was given, so a test can see that each cvar
+/// `install` registered ended up in a setting that reads it (#1771).
+#[cfg(test)]
+static STORED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// The pointers [`Cvar::set`] has stored so far.
+#[cfg(test)]
+pub(crate) fn stored_pointers() -> Vec<usize> {
+    STORED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// One registered engine cvar, or none yet.
 pub struct Cvar {
     ptr: AtomicPtr<CvarSPartial>,
@@ -29,6 +40,11 @@ impl Cvar {
 
     /// Called by `commands/install.rs` once the cvar is registered.
     pub fn set(&self, cvar: *mut CvarSPartial) {
+        #[cfg(test)]
+        STORED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(cvar as usize);
         self.ptr.store(cvar, Ordering::Release);
     }
 

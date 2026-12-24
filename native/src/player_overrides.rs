@@ -337,21 +337,17 @@ pub fn table_path() -> PathBuf {
     crate::shared::paths::get_appdata_dir().join(TABLE_FILE)
 }
 
-/// Writes the hook's file when its text changed. The hook rereads it when
-/// its modified time moves, so an unchanged table isn't written again.
-pub fn write_table_at(path: &Path, table: &PlayerTable) -> Result<bool, String> {
+/// The text to write to the hook's file at `path`, or `None` when the file
+/// already holds it. The hook rereads the file when its modified time moves,
+/// so an unchanged table isn't written again. Reads `path`; writes nothing:
+/// Studio writes the text through its temp-file-and-rename helper, so the
+/// hook never reads a half-written table (#2169).
+pub fn changed_table_text(path: &Path, table: &PlayerTable) -> Option<String> {
     let text = table_text(table);
-    if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
-        return Ok(false);
+    match std::fs::read_to_string(path) {
+        Ok(old) if old == text => None,
+        _ => Some(text),
     }
-    std::fs::write(path, text).map_err(|e| {
-        crate::messages::player_overrides::could_not_write_players_table(path.display(), e)
-    })?;
-    Ok(true)
-}
-
-pub fn write_table(table: &PlayerTable) -> Result<bool, String> {
-    write_table_at(&table_path(), table)
 }
 
 /// The files in `dir` whose name `keep` accepts, sorted case-insensitively.
@@ -431,9 +427,7 @@ const SPR_ALPHTEST: i32 = 3;
 const MAX_SIDE: u32 = 1024;
 
 fn read_i32(bytes: &[u8], at: usize) -> Result<i32, String> {
-    bytes
-        .get(at..at.saturating_add(4))
-        .map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    dod::le::i32_at(bytes, at)
         .ok_or_else(|| crate::messages::player_overrides::SPRITE_ENDS_EARLY.to_string())
 }
 
@@ -454,9 +448,8 @@ pub fn decode_sprite(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     if read_i32(bytes, 28)? < 1 {
         return Err(crate::messages::player_overrides::SPRITE_NO_FRAMES.into());
     }
-    let count = bytes
-        .get(40..42)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+    let count = dod::le::u16_at(bytes, 40)
+        .map(usize::from)
         .ok_or(crate::messages::player_overrides::SPRITE_ENDS_EARLY)?;
     if count == 0 || count > 256 {
         return Err(crate::messages::player_overrides::sprite_palette_colours(
@@ -752,9 +745,11 @@ mod tests {
     fn written_only_when_the_text_changes() {
         let dir = crate::test_support::Scratch::new("players_table");
         let path = dir.join(TABLE_FILE);
-        assert!(write_table_at(&path, &fixture_table()).unwrap());
-        assert!(!write_table_at(&path, &fixture_table()).unwrap());
-        assert!(write_table_at(&path, &PlayerTable::default()).unwrap());
+        let text = changed_table_text(&path, &fixture_table()).unwrap();
+        assert_eq!(text, table_text(&fixture_table()));
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(changed_table_text(&path, &fixture_table()), None);
+        assert!(changed_table_text(&path, &PlayerTable::default()).is_some());
     }
 
     #[test]

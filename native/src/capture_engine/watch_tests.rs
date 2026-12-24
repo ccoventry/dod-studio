@@ -77,16 +77,37 @@ fn never_shortens_below_the_floor() {
 fn a_batch_end_names_the_pipe_whenever_its_marker_arrived() {
     // Marker and exit-trigger folder both there by the same check.
     assert_eq!(
-        completion_source(true, false, false, true),
+        completion_source(
+            CompleteMarkers {
+                pipe: true,
+                obs: false
+            },
+            &Folders {
+                trigger: true,
+                ..Folders::default()
+            }
+        ),
         "BATCH_COMPLETE from the game events pipe"
     );
     assert_eq!(
-        completion_source(false, true, false, false),
+        completion_source(
+            CompleteMarkers {
+                pipe: false,
+                obs: true
+            },
+            &Folders::default()
+        ),
         "BATCH_COMPLETE marker"
     );
     // No pipe (an old hook DLL, or GOLDSRC_HOOKS_EVENTS=0): the folder.
     assert_eq!(
-        completion_source(false, false, false, true),
+        completion_source(
+            CompleteMarkers::default(),
+            &Folders {
+                trigger: true,
+                ..Folders::default()
+            }
+        ),
         "done marker: false, exit trigger: true"
     );
 }

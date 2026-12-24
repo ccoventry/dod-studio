@@ -299,7 +299,7 @@ struct AuditProgressEvent {
 }
 
 /// Where the audit remembers each demo's key between scans.
-fn key_cache_file() -> PathBuf {
+pub(crate) fn key_cache_file() -> PathBuf {
     native::shared::paths::get_appdata_dir().join("audit_keys.json")
 }
 
@@ -683,6 +683,10 @@ pub fn delete_audit_files_impl(
 ) -> DeleteOutcome {
     let mut outcome = DeleteOutcome::default();
     let started = Instant::now();
+    native::log_markdown(&crate::messages::audit_delete::start_log(
+        copies.len(),
+        permanent,
+    ));
     let last_emit = AtomicU32::new(u32::MAX);
     let emit = |step: &str, done: usize, total: usize| {
         let now_ms = started.elapsed().as_millis().min(u32::MAX as u128 - 1) as u32;
@@ -742,6 +746,9 @@ pub fn delete_audit_files_impl(
         }
     }
     let _ = cache.save(&cache_file);
+    for line in crate::messages::audit_delete::end_logs(&outcome, started.elapsed().as_secs_f64()) {
+        native::log_markdown(&line);
+    }
     outcome
 }
 

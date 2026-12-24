@@ -10,6 +10,35 @@ use std::path::Path;
 pub const POV_OWN_SPRAY_RETIRED: &str =
     "[settings] POV fallback spray: \"Their own spray\" is gone, so it is now \"No spray\" (#1322)";
 
+/// Studio gave the hints notice once, and a list held `ds_hud_hide_hints`
+/// (#1819).
+pub const HINTS_FOLLOW_AH_LISTS_RENAMED: &str = "[settings] Told the user once: the ds_hud_hide_hints in your lists is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
+
+/// Studio gave the hints notice once; no list held the old name (#1819).
+pub const HINTS_FOLLOW_AH: &str = "[settings] Told the user once: ds_hud_hide_hints is now ds_hud_hide_mg_hint (MG prompt only), and ds_hud_hints_follow_ah 1 with _ah 0 hides a demo's hints (#1819)";
+
+/// The settings file at `path` exists but couldn't be loaded (`why`), so
+/// Studio starts with a fresh install's settings (#1820). `copy` is where the
+/// next save copies the file first, when it does; else that save replaces it.
+pub fn file_unreadable_reset(path: &Path, why: impl Display, copy: Option<&Path>) -> String {
+    let keep = match copy {
+        Some(copy) => format!(
+            "it is copied to {} before Studio next saves the settings",
+            copy.display()
+        ),
+        None => "copy it somewhere now to keep it: Studio's next save of the settings replaces it"
+            .to_string(),
+    };
+    format!(
+        "⚠️ **Settings** — {} couldn't be read ({why}), so Studio started with a new install's settings; {keep}.",
+        path.display()
+    )
+}
+
+/// `file_unreadable_reset`'s reason for a file that opened but isn't a
+/// settings object.
+pub const NOT_A_SETTINGS_OBJECT: &str = "it isn't a JSON settings object";
+
 pub fn players_table_not_written(err: impl Display) -> String {
     format!("⚠️ **Players** — {err}. The game keeps the table it last read.")
 }
@@ -26,6 +55,58 @@ pub fn windows_drive_keep_free(bytes: u64) -> String {
     format!(
         "[settings] Keep free on the Windows drive: {} (captures and renders skip the Windows drive once it would drop to this)",
         native::hlcr::take_cleanup::format_gb(bytes)
+    )
+}
+
+/// Saved values this build can't read (a newer version's, or a damaged
+/// file's), at these JSON pointers: they load as the default and are
+/// written back until changed (#1580).
+pub fn values_kept_unread(paths: &[&str]) -> String {
+    format!(
+        "[settings] {} saved value(s) can't be read by this version (a newer version's, or a damaged file) and show the default; they stay in the file until changed: {}",
+        paths.len(),
+        paths.join(", ")
+    )
+}
+
+/// The copy made before this save replaced a file from an older build or
+/// an unreadable one (#1580, `settings_backup.rs`).
+pub fn backed_up(copy: &Path) -> String {
+    format!(
+        "[settings] Copied the settings file to {} before saving over it",
+        copy.display()
+    )
+}
+
+/// `err` is `file_replace`'s text, which names the path.
+pub fn backup_failed(err: impl Display) -> String {
+    format!("⚠️ **Settings** — couldn't write a copy of the settings: {err}")
+}
+
+/// This version's copy, set aside before a save after another version
+/// saved the file without a field the copy has (#1580).
+pub fn copy_set_aside(aside: &Path) -> String {
+    format!(
+        "[settings] Another version saved the settings without some of this version's: kept this version's last copy as {}",
+        aside.display()
+    )
+}
+
+pub fn copy_not_written(copy: &Path, err: impl Display) -> String {
+    format!("couldn't write {}: {err}", copy.display())
+}
+
+pub fn copy_removed(copy: &Path) -> String {
+    format!(
+        "[settings] Removed the old settings copy {}",
+        copy.display()
+    )
+}
+
+pub fn copy_not_removed(copy: &Path, err: impl Display) -> String {
+    format!(
+        "⚠️ **Settings** — couldn't remove the old settings copy {}: {err}",
+        copy.display()
     )
 }
 

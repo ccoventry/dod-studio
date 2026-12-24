@@ -17,7 +17,9 @@
 import { SHELL_STRINGS } from './strings/shell.js';
 import { SHARED_STRINGS } from './strings/shared.js';
 import { WORKSPACE_STRINGS } from './strings/workspace.js';
+import { MISSING_DEMOS_STRINGS } from './strings/missing_demos.js';
 import { HIGHLIGHTS_STRINGS } from './strings/highlights.js';
+import { COVERED_DEMOS_STRINGS } from './strings/covered_demos.js';
 import { CAPTURE_CONFIG_STRINGS } from './strings/capture_config.js';
 import { CAPTURE_STRINGS } from './strings/capture.js';
 import { RENDER_STRINGS } from './strings/render.js';
@@ -28,6 +30,10 @@ import { BLENDER_STRINGS } from './strings/blender.js';
 import { HD_STRINGS } from './strings/hd.js';
 import { OVERVIEWS_STRINGS } from './strings/overviews.js';
 import { SETUP_STRINGS } from './strings/setup.js';
+import { REPORT_STRINGS } from './strings/report.js';
+import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
+import { WATCH_IN_GAME_STRINGS } from './strings/watch_in_game.js';
+import { QUEUE_ATTENTION_STRINGS } from './strings/queue_attention.js';
 
 // One area per file under strings/, so a feature PR edits its own area's file and
 // not one 4,000-line file every PR conflicts in (#604). Key names are unique
@@ -36,7 +42,9 @@ export const STRINGS = {
   ...SHELL_STRINGS,
   ...SHARED_STRINGS,
   ...WORKSPACE_STRINGS,
+  ...MISSING_DEMOS_STRINGS,
   ...HIGHLIGHTS_STRINGS,
+  ...COVERED_DEMOS_STRINGS,
   ...CAPTURE_CONFIG_STRINGS,
   ...CAPTURE_STRINGS,
   ...RENDER_STRINGS,
@@ -47,4 +55,8 @@ export const STRINGS = {
   ...HD_STRINGS,
   ...OVERVIEWS_STRINGS,
   ...SETUP_STRINGS,
+  ...REPORT_STRINGS,
+  ...FIND_BY_PLAYER_STRINGS,
+  ...WATCH_IN_GAME_STRINGS,
+  ...QUEUE_ATTENTION_STRINGS,
 };

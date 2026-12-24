@@ -19,10 +19,43 @@ pub(crate) fn avi_video_frames(path: &Path) -> Option<usize> {
     avi_frame_count(path)
 }
 
+/// What a clip's frames are. Saved renders and settings spell it `"single"`
+/// and `"hud_only"`; a spelling this build does not know reads as `single`,
+/// as the text comparisons it replaces did. It is saved back as `"single"`,
+/// so the row's `take_key` (a hash of the spelling) then changes, and
+/// segment folders a half-done render left for it are no longer found.
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipType {
+    /// A take's HUD-only stream: colour frames plus an alpha half.
+    HudOnly,
+    /// An ordinary take, with its game frames and sound.
+    #[serde(other)]
+    Single,
+}
+
+impl ClipType {
+    /// The spelling on disk and in logs.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HudOnly => "hud_only",
+            Self::Single => "single",
+        }
+    }
+}
+
+impl std::fmt::Display for ClipType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct ClipData {
     pub take_folder: String,
-    pub clip_type: String, // "single" or "hud_only"
+    pub clip_type: ClipType,
     pub img_folder: String,
     /// The wav to mux in, relative to `take_folder`. `None` for an OBS take:
     /// its audio is already muxed into `video_file`, so there is nothing to
@@ -69,6 +102,14 @@ pub struct ClipData {
     /// no loaded project knows, which keeps the `<demo>_<take>` name.
     #[serde(default)]
     pub clip_name: Option<String>,
+    /// Why the take is not the whole clip, from the OBS state beside it
+    /// (`obs::take_state::PartialTake`, #2110): a late start, a failed stop,
+    /// a recording Studio never saw stop, or a state file that can't be read.
+    /// The Render tab marks the row, and take cleanup never deletes the take
+    /// by itself. Read by the scan; `None` for a whole take and every other
+    /// mode's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<crate::obs::take_state::PartialTake>,
 }
 
 /// Whether a clip is eligible for "Skip (keep original)" — no FFmpeg pass at
@@ -80,7 +121,7 @@ pub struct ClipData {
 /// apart about which clips qualify — the same reason `is_renderable_take` is
 /// shared between the capture and render sides.
 pub fn clip_is_skip_eligible(clip: &ClipData) -> bool {
-    clip.clip_type != "hud_only" && clip.wav_file.is_none() && clip.video_file.is_some()
+    clip.clip_type != ClipType::HudOnly && clip.wav_file.is_none() && clip.video_file.is_some()
 }
 
 /// The file `mirv_movie_ffmpeg` is told to write, per stream. Also what the
@@ -274,6 +315,39 @@ pub fn take_wav(folder: &Path) -> Option<PathBuf> {
         .map(|name| folder.join(name))
 }
 
+/// Whether nothing under `block_folder` is a picture: no video file in any
+/// container [`stream_video_path`] knows and no `.bmp` frame, at any depth
+/// (#2082). HLAE writes a direct-to-video take's `sound.wav` itself, so a
+/// take whose FFmpeg never started (HLAE's `ffmpeg.ini` names a path that
+/// isn't there) still holds that sound and passes the loose "captured"
+/// check. Looks everywhere rather than only where Render Studio does, so a
+/// picture in a layout the scanner doesn't know still counts as one. `false`
+/// for a folder that can't be read or holds nothing: that take is missing,
+/// not one without a picture.
+pub fn holds_no_picture(block_folder: &Path) -> bool {
+    let is_picture = |path: &Path| {
+        path.extension().is_some_and(|ext| {
+            let ext = ext.to_string_lossy().to_lowercase();
+            ext == "bmp" || VIDEO_EXTENSIONS.contains(&ext.as_str())
+        })
+    };
+    use crate::sys::folder_walk::{Kind, Step, Walker};
+    let mut files = 0usize;
+    let mut found = false;
+    Walker::new().max_depth(4).walk(block_folder, &mut |entry| {
+        if entry.kind != Kind::File {
+            return Step::Enter;
+        }
+        files += 1;
+        if is_picture(&entry.path) {
+            found = true;
+            return Step::Stop;
+        }
+        Step::Enter
+    });
+    files > 0 && !found
+}
+
 /// The two admissible shapes, checked against one specific folder.
 ///
 /// 1. **Audio beside a stream folder.** How HLAE writes a take, whether that
@@ -339,7 +413,12 @@ pub fn scan_folder_background(
                 !is_bmp_stream_folder(e)
                     && !(e.depth() > 0
                         && e.file_type().is_dir()
-                        && crate::sys::folder_walk::is_system_folder(e.file_name()))
+                        && (crate::sys::folder_walk::is_system_folder(e.file_name())
+                            // A Test Capture's 1 s take is a look check,
+                            // not a clip to render (#2113).
+                            || crate::hlcr::test_capture::is_test_capture_folder(
+                                e.file_name(),
+                            )))
             })
             .filter_map(|e| e.ok())
         {
@@ -384,6 +463,8 @@ pub fn scan_folder_background(
             } else {
                 wav_files.first().cloned()
             };
+            // An OBS take Studio saw start late or fail to stop (#2110).
+            let partial = crate::obs::take_state::partial_take(&take_folder);
 
             let take_name = take_folder
                 .file_name()
@@ -481,7 +562,7 @@ pub fn scan_folder_background(
                     let clip_all = ClipData {
                         clip_name: None,
                         take_folder: take_folder.to_string_lossy().into_owned(),
-                        clip_type: "single".to_string(),
+                        clip_type: ClipType::Single,
                         img_folder: on_disk_name(all_folder),
                         wav_file: wav_to_use.clone(),
                         base_name: base_name.clone(),
@@ -491,6 +572,7 @@ pub fn scan_folder_background(
                         date: date.clone(),
                         video_file: stream_video(all_folder),
                         alpha_folder: None,
+                        partial,
                     };
                     accumulated_clips.push(clip_all);
 
@@ -498,7 +580,7 @@ pub fn scan_folder_background(
                         let clip_hud = ClipData {
                             clip_name: None,
                             take_folder: take_folder.to_string_lossy().into_owned(),
-                            clip_type: "hud_only".to_string(),
+                            clip_type: ClipType::HudOnly,
                             // Both halves of the pair are named from what is actually on
                             // disk, so the renderer never has to reconstruct either one
                             // from a literal. The lookup keys above are lowercased for
@@ -514,6 +596,7 @@ pub fn scan_folder_background(
                             date: date.clone(),
                             video_file: stream_video(hud_color_folder),
                             alpha_folder: Some(on_disk_name(hud_alpha_folder)),
+                            partial,
                         };
                         accumulated_clips.push(clip_hud);
                     }
@@ -558,7 +641,7 @@ pub fn scan_folder_background(
                 let clip = ClipData {
                     clip_name: None,
                     take_folder: take_folder.to_string_lossy().into_owned(),
-                    clip_type: "single".to_string(),
+                    clip_type: ClipType::Single,
                     img_folder: folder_name,
                     wav_file: wav_to_use.clone(),
                     base_name: base_name.clone(),
@@ -568,6 +651,7 @@ pub fn scan_folder_background(
                     date,
                     video_file: stream_video(&img_folder),
                     alpha_folder: None,
+                    partial,
                 };
                 accumulated_clips.push(clip);
             }
