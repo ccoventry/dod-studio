@@ -15,7 +15,7 @@ Nothing sends to it yet: Studio's Send button is a later step of #2147.
 | One sender | 5 reports and 10 MB in 10 minutes | `src/caps.mjs` |
 | Everyone together | 100 reports and 30 MB a day (UTC) | `src/caps.mjs` |
 
-Every post counts by the size it declares, also one that is refused or breaks off part way, so a retry may have to wait.
+A post counts by the size it declares once its headers pass, also when its body is then refused or breaks off part way, so a retry may have to wait. One refused for its headers (too large, no length) does not count.
 
 The daily cap is what protects Sentry's free quota (5,000 errors and 1 GB of attachments a month) from junk: the relay's address is in a public app, so anyone can post to it. Someone who fills the cap also stops real reports until midnight UTC; Save report still works then. A sender is an IPv4 address or an IPv6 /64, and one alone can fill the day in about 20 minutes: stopping that would mean remembering addresses for longer.
 
