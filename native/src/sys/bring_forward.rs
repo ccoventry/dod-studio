@@ -534,7 +534,13 @@ mod tests {
             }
         });
         assert_eq!(outcome, Outcome::NoWindow);
-        assert!(looks >= 9, "the watch ended after {looks} looks");
+        // Without the reset the grace started at look 1 has run out by look 7
+        // (six sleeps, 1.5 s or more, since sleeps never run short), so the
+        // watch ends at look 7 exactly. With it, the grace starts again at
+        // look 7, so the watch can't end before look 8 however slow the
+        // runner; asking for more would fail a correct watch whose thread
+        // stalls 0.75 s in one sleep.
+        assert!(looks >= 8, "the watch ended after {looks} looks");
     }
 
     #[test]
