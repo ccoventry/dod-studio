@@ -42,6 +42,15 @@ pub fn cut_off_demo_plays_to_cut(demo: impl Display, cut_at: impl Display) -> St
     )
 }
 
+/// A demo whose end is zeros (a copy that stopped at full size, #2059) plays
+/// from a copy without them.
+pub fn zeros_left_out(demo: impl Display, copy: impl Display) -> String {
+    format!(
+        "✂️ **Demo copy** — the rest of `{demo}` is empty (zeros), as a copy that stopped before its end leaves it, and the game would read that for minutes. \
+         The game plays a copy without it, `{copy}`. The original is unchanged."
+    )
+}
+
 /// Why a damaged demo over the limit can't play: the trim needs a whole demo.
 pub fn damaged_over(peak: u32, repairable: bool) -> String {
     let way_out = if repairable {

@@ -71,7 +71,10 @@ pub enum ClipVerdict {
 /// The verdict on one clip from its summary and its take's plan.
 /// `video_fps` is the rate HLAE wrote it at (`None` for OBS and AGR, whose
 /// frames the hook does not count), used only when the summary has no demo
-/// times to measure the recording by.
+/// times to measure the recording by. A stop no later than its start is no
+/// measure either: the clock didn't run while the clip recorded, as a patched
+/// demo's `playdemo` leaves it (#2227), so the frames measure it, or with no
+/// video rate there is no verdict rather than a 0 s recording.
 pub fn judge(
     clip: &ClipSummary,
     plan: Option<&TakePlan>,
@@ -89,7 +92,7 @@ pub fn judge(
     let plan = plan?;
     let (recorded_secs, planned_secs, kills_outside) = match (clip.start, clip.stop) {
         // The demo's clock: the plan's own seconds, sped-up stretches and all.
-        (Some(start), Some(stop)) => {
+        (Some(start), Some(stop)) if stop > start => {
             let span = stop - start;
             let outside = plan
                 .kill_offsets_secs
@@ -315,6 +318,37 @@ mod tests {
         ));
         // OBS / AGR: the hook's frames aren't the video's, so no verdict.
         assert_eq!(judge(&c, Some(&p), None), None);
+    }
+
+    /// #2227: a patched demo's clip read 0.00 at both ends, and every take
+    /// was called 0.00 s of its plan. The frames measure it instead.
+    #[test]
+    fn a_clock_that_did_not_run_is_measured_by_the_frames() {
+        let p = plan(20.0, &[5.0]);
+        let c = whole(0.0, 0.0, 1200);
+        assert_eq!(judge(&c, Some(&p), Some(60.0)), None);
+        let c = whole(0.0, 0.0, 600);
+        assert!(matches!(
+            judge(&c, Some(&p), Some(60.0)),
+            Some(ClipVerdict::Short(ShortClip {
+                recorded_secs: 10.0,
+                planned_secs: 20.0,
+                kills_outside: 0
+            }))
+        ));
+        // OBS / AGR: nothing to measure it by, so no verdict, not 0 s.
+        assert_eq!(judge(&c, Some(&p), None), None);
+        // A stop before its start (a stale or stepped-back clock) is no
+        // span either: the frames measure it, not a negative time.
+        let c = whole(5.0, 4.0, 600);
+        assert!(matches!(
+            judge(&c, Some(&p), Some(60.0)),
+            Some(ClipVerdict::Short(ShortClip {
+                recorded_secs: 10.0,
+                planned_secs: 20.0,
+                ..
+            }))
+        ));
     }
 
     #[test]

@@ -303,7 +303,13 @@ impl Played {
         let mut analysis = analysis::Analysis::default();
         analysis.demo_info.peak_packet_entities = Some(count);
         let info = analysis::cache::FileInfo::of(&self.demo).unwrap();
-        analysis::cache::store(&self.folders.analyzer, &self.demo, &info, &analysis).unwrap();
+        analysis::cache::store(
+            &self.folders.analyzer,
+            &self.demo,
+            &analysis::cache::DemoRead::now(&self.demo, &info).unwrap(),
+            &analysis,
+        )
+        .unwrap();
     }
 
     /// Cuts the demo off halfway: damaged, its first half readable.
@@ -466,6 +472,29 @@ fn a_damaged_demo_within_the_limit_plays_and_is_read_every_time() {
     assert_eq!(p.prepare(FIXTURE_COUNT), (Ok(Playable::Original), true));
     assert!(p.keeps_nothing());
     assert_eq!(p.prepare(FIXTURE_COUNT), (Ok(Playable::Original), true));
+}
+
+/// A copy that stopped at full size (#2059): the game would read its zeros for
+/// minutes, so it gets a copy without them, which a second play finds there.
+#[test]
+fn a_demo_that_ends_in_zeros_plays_from_a_copy_without_them() {
+    let p = Played::new("zero_tail");
+    let mut bytes = std::fs::read(&p.demo).unwrap();
+    let half = bytes.len() / 2;
+    bytes[half..].fill(0);
+    std::fs::write(&p.demo, &bytes).unwrap();
+    let (played, _, originals) = p.prepare_listing(FIXTURE_COUNT);
+    let Ok(Playable::Copy { path, made: true }) = played else {
+        panic!("{played:?}");
+    };
+    let copy = std::fs::read(&path).unwrap();
+    assert!(copy.len() <= half && bytes.starts_with(&copy));
+    std::fs::remove_file(&p.demo).unwrap();
+    assert_eq!(originals.check_settled(), Ok(()), "only the copy plays");
+    std::fs::write(&p.demo, &bytes).unwrap();
+    let again = p.prepare(FIXTURE_COUNT).0;
+    assert_eq!(again, Ok(Playable::Copy { path, made: false }));
+    assert!(p.prepare(11).0.is_err(), "over the limit: still refused");
 }
 
 #[test]

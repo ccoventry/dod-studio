@@ -215,15 +215,26 @@ fn run_analyzer_cached_in<F>(
 where
     F: FnMut(usize, usize),
 {
+    sweep_old_schemas_once(root);
     if let Some((file_info, analysis)) = analysis::cache::load(root, demo_path)
         && !cached_before_cut_off_was_noted(&analysis, demo_path)
+        && !cached_cut_off_while_copying(&analysis, demo_path)
     {
         return Ok((file_info, analysis, true));
     }
     let before_read = patch::entity_counts::FileId::of(demo_path);
+    // Taken before the read, so a file finished meanwhile isn't cached with
+    // the analysis of its first part (#1971).
+    let read_stamp = analysis::cache::read_stamp(demo_path);
     let (file_info, analysis) = run_analyzer_decoding(demo_path, sounds, progress_cb)?;
     counts.keep_analysed(demo_path, before_read.as_ref(), &analysis.demo_info);
-    store_in_analyzer_cache(root, demo_path, &file_info, &analysis);
+    if let Some(before) = read_stamp {
+        let read = analysis::cache::DemoRead {
+            before,
+            file_info: &file_info,
+        };
+        store_in_analyzer_cache(root, demo_path, &read, &analysis);
+    }
     Ok((file_info, analysis, false))
 }
 
@@ -244,6 +255,38 @@ fn cached_before_cut_off_was_noted(analysis: &Analysis, path: &std::path::Path) 
         None => matches!(hl_demo_auditor::repair::lost_directory_in(path), Ok(true)),
         Some(damage) => damage.frame_index == 0,
     }
+}
+
+/// Whether a cached `analysis` of the demo at `path` says the file was cut
+/// off although the file now has its directory: the inverse of
+/// [`cached_before_cut_off_was_noted`]. Before #1971 a demo finished copying
+/// while it was read could be cached with its first part's analysis under the
+/// finished file's stamp; its first part had no directory yet. Such an entry
+/// is read again. A file that is still cut off keeps its entry, so this
+/// costs a few hundred bytes only for entries already marked cut off.
+fn cached_cut_off_while_copying(analysis: &Analysis, path: &std::path::Path) -> bool {
+    analysis
+        .demo_info
+        .damage
+        .as_ref()
+        .is_some_and(|d| d.is_cut_off())
+        && matches!(hl_demo_auditor::repair::lost_directory_in(path), Ok(false))
+}
+
+/// Starts [`sweep_stale_analyzer_caches`] on a thread, once per run for each
+/// cache `root`. Every cached read passes here, hits too, so a run whose
+/// demos are all cached still clears the folders an older schema left.
+fn sweep_old_schemas_once(root: &std::path::Path) {
+    static SWEPT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let mut swept = lock_or_recover(&SWEPT);
+    if swept.iter().any(|r| r == root) {
+        return;
+    }
+    swept.push(root.to_path_buf());
+    let sweep_root = root.to_path_buf();
+    std::thread::spawn(move || {
+        sweep_stale_analyzer_caches(&sweep_root, analysis::cache::SCHEMA_VERSION)
+    });
 }
 
 /// Deletes the `v<N>` folders under the analyzer cache that an older schema
@@ -303,24 +346,15 @@ fn sweep_stale_analyzer_caches_older_than(
     removed
 }
 
-/// Saves an analysis to the cache, and once per run clears out the folders
-/// older schemas left: nothing reads them again, and they had grown to
-/// hundreds of MB.
+/// Saves an analysis to the cache. `read`: `analysis::cache::store`'s.
 fn store_in_analyzer_cache(
     root: &std::path::Path,
     demo_path: &std::path::Path,
-    file_info: &FileInfo,
+    read: &analysis::cache::DemoRead,
     analysis: &Analysis,
 ) {
-    static SWEPT: std::sync::Once = std::sync::Once::new();
-    let sweep_root = root.to_path_buf();
-    SWEPT.call_once(|| {
-        std::thread::spawn(move || {
-            sweep_stale_analyzer_caches(&sweep_root, analysis::cache::SCHEMA_VERSION)
-        });
-    });
     // Best-effort: a cache write failure must never fail the caller.
-    let _ = analysis::cache::store(root, demo_path, file_info, analysis);
+    let _ = analysis::cache::store(root, demo_path, read, analysis);
 }
 
 /// Moves a renamed demo's analyzer cache entry from `old_cache` (the entry's
@@ -355,18 +389,6 @@ pub fn move_analyzer_cache_entry(old_cache: &std::path::Path, new_demo: &std::pa
     {
         let _ = fs::remove_file(old_cache);
     }
-}
-
-/// Writes `analysis` (already computed by a folder scan, e.g.
-/// `scan_demo_for_highlights_with_analysis`) straight into the analyzer
-/// cache, so a later `run_analyzer_cached` call for the same demo hits the
-/// ~10-15ms cache path instead of re-parsing. Best-effort and silent on any
-/// failure — cache warming must never affect the caller's own result.
-pub fn warm_analyzer_cache(demo_path: &std::path::Path, analysis: &Analysis) {
-    let Ok(file_info) = FileInfo::of(demo_path) else {
-        return;
-    };
-    store_in_analyzer_cache(&analyzer_cache_root(), demo_path, &file_info, analysis);
 }
 
 static SESSION_HEADER_WRITTEN: std::sync::atomic::AtomicBool =
@@ -908,6 +930,36 @@ mod analyzer_cache_tests {
         assert_eq!(analysed_count(&dir, &demo, || ()), None, "from the cache");
     }
 
+    /// #1971: a demo still being copied when it is analysed, and finished
+    /// while it is parsed, is not cached with the half's damage under the
+    /// whole file's stamp; the next open reads the whole file.
+    #[test]
+    fn an_analysis_of_a_file_that_changed_while_it_was_read_is_not_cached() {
+        let dir = Scratch::new("analysis_changed_while_read");
+        let whole = test_support::ci_fixture();
+        let demo = dir.join("copying.dem");
+        fs::write(&demo, &whole[..whole.len() / 2]).unwrap();
+        let finish = || fs::write(&demo, &whole).unwrap();
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let ran = std::cell::Cell::new(false);
+        let root = dir.join("cache");
+        let (_, half, from_cache) =
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| {
+                if !ran.replace(true) {
+                    finish();
+                }
+            })
+            .unwrap();
+        assert!(!from_cache);
+        assert!(half.demo_info.damage.is_some(), "the half was read");
+        assert!(analysis::cache::load(&root, &demo).is_none());
+        let (_, read_again, from_cache) =
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
+                .unwrap();
+        assert!(!from_cache);
+        assert!(read_again.demo_info.damage.is_none());
+    }
+
     #[test]
     fn a_damaged_or_half_written_demos_analysis_keeps_no_count() {
         let dir = Scratch::new("analysis_damaged_count");
@@ -945,7 +997,8 @@ mod analyzer_cache_tests {
         let (file_info, mut stale, _) = run();
         assert!(stale.demo_info.damage.is_some());
         stale.demo_info.damage = None;
-        store_in_analyzer_cache(&root, &demo, &file_info, &stale);
+        let read = analysis::cache::DemoRead::now(&demo, &file_info).unwrap();
+        store_in_analyzer_cache(&root, &demo, &read, &stale);
         let (_, fresh, from_cache) = run();
         assert!(!from_cache);
         assert!(fresh.demo_info.damage.is_some_and(|d| d.is_cut_off()));
@@ -969,6 +1022,7 @@ mod analyzer_cache_tests {
                 .unwrap()
         };
         let (file_info, first, _) = run();
+        let read = analysis::cache::DemoRead::now(&demo, &file_info).unwrap();
         let cut_off = first.demo_info.damage.expect("cut off");
         let read_nothing = analysis::DemoDamage {
             read_up_to_secs: 0.0,
@@ -978,13 +1032,83 @@ mod analyzer_cache_tests {
         for damage in [None, Some(read_nothing)] {
             let mut stale = Analysis::default();
             stale.demo_info.damage = damage.clone();
-            store_in_analyzer_cache(&root, &demo, &file_info, &stale);
+            store_in_analyzer_cache(&root, &demo, &read, &stale);
             let (_, fresh, from_cache) = run();
             assert!(!from_cache, "{damage:?}");
             assert_eq!(fresh.demo_info.damage.as_ref(), Some(&cut_off));
             assert!(!fresh.state.players.is_empty());
             assert!(run().2, "the new entry is kept: {damage:?}");
         }
+    }
+
+    /// The inverse, for entries cached before #1971: a demo cached cut off as
+    /// its first part read, under the finished file's stamp, is read again
+    /// now that the file has its directory. One still cut off stays cached.
+    #[test]
+    fn a_demo_cached_cut_off_while_it_was_copied_is_analysed_again() {
+        let dir = Scratch::new("analysis_cached_while_copying");
+        let whole = test_support::ci_fixture();
+        let edge = analysis::repair::find_first_hole(&whole[..whole.len() / 2])
+            .unwrap()
+            .byte_offset as usize;
+        let demo = dir.join("copied.dem");
+        fs::write(&demo, &whole[..edge]).unwrap();
+        let root = dir.join("cache");
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let run = || {
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
+                .unwrap()
+        };
+        let (_, first_part, _) = run();
+        assert!(
+            first_part
+                .demo_info
+                .damage
+                .as_ref()
+                .is_some_and(|d| d.is_cut_off())
+        );
+        let (_, _, from_cache) = run();
+        assert!(from_cache, "a file still cut off keeps its entry");
+        fs::write(&demo, &whole).unwrap();
+        let file_info = FileInfo::of(&demo).unwrap();
+        // As a build before #1971 saved it: the first part's analysis under
+        // the finished file's stamp.
+        let read = analysis::cache::DemoRead::now(&demo, &file_info).unwrap();
+        store_in_analyzer_cache(&root, &demo, &read, &first_part);
+        assert!(analysis::cache::load(&root, &demo).is_some());
+        let (_, read_again, from_cache) = run();
+        assert!(!from_cache);
+        assert!(read_again.demo_info.damage.is_none());
+        let (_, _, from_cache) = run();
+        assert!(from_cache);
+    }
+
+    /// A run whose demos are all cached still clears the folder an older
+    /// schema left: the sweep starts on a hit too.
+    #[test]
+    fn a_cache_hit_also_starts_the_old_schema_sweep() {
+        let dir = Scratch::new("analysis_hit_sweeps");
+        let demo = dir.join("a.dem");
+        fs::write(&demo, test_support::ci_fixture()).unwrap();
+        let root = dir.join("cache");
+        let file_info = FileInfo::of(&demo).unwrap();
+        let read = analysis::cache::DemoRead::now(&demo, &file_info).unwrap();
+        analysis::cache::store(&root, &demo, &read, &Analysis::default()).unwrap();
+        let old = root.join("v1");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("x.json"), b"{}").unwrap();
+        let idle = std::time::SystemTime::now() - STALE_CACHE_AGE - STALE_CACHE_AGE;
+        filetime::set_file_mtime(&old, filetime::FileTime::from_system_time(idle)).unwrap();
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let (_, _, from_cache) =
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
+                .unwrap();
+        assert!(from_cache);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while old.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!old.exists(), "the old schema's folder was swept");
     }
 
     #[test]

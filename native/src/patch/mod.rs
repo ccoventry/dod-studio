@@ -77,6 +77,7 @@ pub mod trimmed_copies;
 pub mod viewdemo_clock;
 pub mod viewdemo_refresh;
 pub mod watch_batch;
+mod zero_tail_copies;
 
 // ── Re-export wall ────────────────────────────────────────────────────────────
 // All items below were previously at the top level of patch.rs.

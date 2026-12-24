@@ -1,0 +1,12 @@
+Frontend e2e shard ${{ matrix.shard }}|completed|skipped
+Frontend e2e tests|completed|success
+Rust tests (rest)|completed|success
+Rust tests (studio)|in_progress|null
+Rust tests (native)|completed|success
+Web analyzer and Python|completed|success
+Hooks 32-bit|completed|success
+Clippy|completed|success
+Frontend lint|completed|success
+Source checks|completed|success
+Changed areas|completed|success
+Dependency audit|completed|success
