@@ -26,7 +26,7 @@ export const REPAIR_STRINGS = {
     progressChecking: (map, pct) => `Checking ${map}… ${pct}%`,
     // Several maps are written and checked side by side (#876).
     progressMaps: (done, parts, pct) => `Writing and checking ${parts} maps: ${done} done… ${pct}%`,
-    // split_status.js: each map's row while it's split (#876).
+    // split_job_rows.js: each map's row while it's split (#876).
     COL_STATUS: 'Status',
     COL_PROGRESS: 'Progress',
     COL_SIZE: 'Size',

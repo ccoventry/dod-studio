@@ -8,7 +8,7 @@
 import { STRINGS } from './strings.js';
 
 /** The stages a map's row ends at; nothing moves it on from one. */
-export const FINAL_STAGES = new Set(['finished', 'failed', 'cancelled']);
+const FINAL_STAGES = new Set(['finished', 'failed', 'cancelled']);
 
 const pctOf = (f) => Math.max(0, Math.min(100, Math.round((Number(f) || 0) * 100)));
 
