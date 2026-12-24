@@ -186,8 +186,8 @@ pub fn copy_is_the_kept_copy(copy: &Path) -> String {
     format!("Not deleted: {} is the copy being kept", shown(copy))
 }
 
-/// One of the two is on a network drive that can't say whether they are two
-/// files or one reached by two paths.
+/// One of the two is on a drive that can't say whether they are two files or
+/// one reached by two paths.
 pub fn copy_not_told_apart(copy: &Path, keep: &Path) -> String {
     format!(
         "Not deleted: {} may be the same file as the copy being kept, {}, reached by another path",

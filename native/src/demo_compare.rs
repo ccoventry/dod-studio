@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use crate::sys::file_identity::{identity_of, is_network_path};
+use crate::sys::file_identity::{FileIdentity, identity_of, is_network_path};
 use crate::sys::file_in_use::{is_in_use, retry_while_in_use};
 
 /// A path as Explorer shows it, without the audit's `\\?\` prefix: the
@@ -88,19 +88,29 @@ pub fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
             File::open(keep).map_err(unreadable)?,
         )
     };
-    match (identity_of(&a), identity_of(&b)) {
-        (Some(a), Some(b)) if a == b => {
-            return Err(Refusal::Other(copy_is_the_kept_copy(copy)));
-        }
-        (Some(_), Some(_)) => {}
-        _ if on_network => return Err(Refusal::Other(copy_not_told_apart(copy, keep))),
-        _ => {}
-    }
+    check_two_files(copy, keep, (identity_of(&a), identity_of(&b)))?;
     let (len_a, len_b) = (
         a.metadata().map_err(unreadable)?.len(),
         b.metadata().map_err(unreadable)?.len(),
     );
     compare_readers(copy, keep, (&mut a, len_a), (&mut b, len_b))
+}
+
+/// Refuses `copy` unless the identities of the two open files say that it is
+/// another file than `keep`. Without both it is refused too, on a local drive
+/// as well: on a file system that numbers no files (NTFS, FAT and exFAT number
+/// theirs) nothing says that two paths are two files.
+fn check_two_files(
+    copy: &Path,
+    keep: &Path,
+    identities: (Option<FileIdentity>, Option<FileIdentity>),
+) -> Result<(), Refusal> {
+    use crate::messages::consolidate::{copy_is_the_kept_copy, copy_not_told_apart};
+    match identities {
+        (Some(a), Some(b)) if a != b => Ok(()),
+        (Some(_), Some(_)) => Err(Refusal::Other(copy_is_the_kept_copy(copy))),
+        _ => Err(Refusal::Other(copy_not_told_apart(copy, keep))),
+    }
 }
 
 /// Opens `copy` and `keep` where one may be on a network drive, or `None`
@@ -218,6 +228,22 @@ pub(crate) mod tests {
             panic!("the kept file under another path must be refused");
         };
         assert!(err.contains("is the copy being kept"), "{err}");
+    }
+
+    #[test]
+    fn a_file_without_an_identity_is_not_told_from_the_kept_one() {
+        let s = Scratch::new("compare_no_identity");
+        let keep = file(&s, "keep.dem", b"abc");
+        let copy = file(&s, "copy.dem", b"abc");
+        let id = |p: &Path| identity_of(&File::open(p).unwrap());
+        let check = |a, b| check_two_files(&copy, &keep, (a, b));
+        assert_eq!(check(id(&copy), id(&keep)), Ok(()));
+        for (a, b) in [(None, id(&keep)), (id(&copy), None), (None, None)] {
+            let Err(Refusal::Other(err)) = check(a, b) else {
+                panic!("nothing says they are two files");
+            };
+            assert!(err.contains("may be the same file"), "{err}");
+        }
     }
 
     /// The open that tells a network path's file from the kept one without
