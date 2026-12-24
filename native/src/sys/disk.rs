@@ -7,9 +7,11 @@ pub fn calculate_raw_sequence_bytes(w: i32, h: i32, fps: i32, duration_secs: f32
 /// 2026-10-28 on three real Ut Video captures (two clips, 2560x1440 at
 /// 300 fps): 1.18 and 1.66 bytes a pixel, so this is ~20% over the larger.
 /// FFV1 is smaller than Ut Video on the same frames and x264 lossless is
-/// about the size of FFV1 (`CaptureCodec`'s transcode figures; #1681: x264
-/// is larger than FFV1, and than Ut Video, on noisy frames), under the same
-/// bound: 1.22 to 1.3 bytes a pixel measured.
+/// about the size of FFV1: 705 and 681 MB (1.34 and 1.29 bytes a pixel) on
+/// the 600-frame 1280x720 capture in `docs/direct_to_video_capture.md`, and
+/// larger than both on noisy test frames (#1681). Real captures stay under
+/// this bound; synthetic noise goes past it with every codec (2.1 to 2.6
+/// bytes a pixel), so the bound is for real footage only.
 pub const LOSSLESS_VIDEO_BYTES_PER_PIXEL: u64 = 2;
 
 /// What a lossless direct-to-video take of `duration_secs` is expected to
