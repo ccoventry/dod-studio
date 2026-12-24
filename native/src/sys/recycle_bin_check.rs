@@ -1,7 +1,8 @@
 //! Whether Windows puts a deleted file in the Recycle Bin or deletes it for
 //! good (#872). It keeps no bin for a network drive, a USB stick or a memory
 //! card, and none where the user turned it off or the file is larger than the
-//! whole bin. Asked not to show a question, it then deletes without a word.
+//! whole bin, and it empties the oldest out of a bin that is full. Asked not
+//! to show a question, it then deletes without a word.
 //!
 //! What can't be told counts as no bin: the file is left where it is.
 
@@ -10,33 +11,61 @@ use std::path::{Path, PathBuf};
 
 use super::file_identity::is_network_path;
 
-/// Tells for each file whether its drive's bin would take it. Asks about each
-/// folder once, so it is made for one job and dropped after.
+/// What becomes of a file deleted to the Recycle Bin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinAnswer {
+    /// It can be put back.
+    Kept,
+    /// Its drive has no bin: Windows deletes it for good.
+    NoBin,
+    /// The drive's bin can't hold it with the files counted before it:
+    /// Windows deletes it, or the oldest of them, for good.
+    BinTooSmall,
+}
+
+/// The bin of one drive.
+struct Bin {
+    /// The drive's volume: its folders share the bin.
+    volume: String,
+    max_bytes: u64,
+}
+
+/// Tells for each file whether its drive's bin would keep it, together with
+/// the ones it said yes to before. Asks about each folder once, so it is made
+/// for one job and dropped after.
 #[derive(Default)]
 pub struct BinCheck {
-    /// The largest file each folder's bin takes; `None` for no bin.
-    folders: HashMap<PathBuf, Option<u64>>,
+    /// Each folder's bin; `None` for none.
+    folders: HashMap<PathBuf, Option<Bin>>,
+    /// The bytes said yes to, by volume.
+    counted: HashMap<String, u64>,
 }
 
 impl BinCheck {
-    /// Whether deleting `file` (`size` bytes) to the Recycle Bin can be undone.
-    pub fn takes(&mut self, file: &Path, size: u64) -> bool {
+    /// What becomes of `file` (`size` bytes) in the Recycle Bin once the ones
+    /// before it are there. One that is kept is counted as in it.
+    pub fn count_in(&mut self, file: &Path, size: u64) -> BinAnswer {
         // Not asked about: a share that is offline waits on the network.
         if is_network_path(file) {
-            return false;
+            return BinAnswer::NoBin;
         }
         let Some(folder) = file.parent() else {
-            return false;
+            return BinAnswer::NoBin;
         };
-        let largest = match self.folders.get(folder) {
-            Some(known) => *known,
-            None => {
-                let largest = largest_file(folder);
-                self.folders.insert(folder.to_path_buf(), largest);
-                largest
-            }
+        let bin = self
+            .folders
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| bin_of(folder));
+        let Some(bin) = bin else {
+            return BinAnswer::NoBin;
         };
-        largest.is_some_and(|largest| size <= largest)
+        let counted = self.counted.entry(bin.volume.clone()).or_default();
+        let total = counted.saturating_add(size);
+        if total > bin.max_bytes {
+            return BinAnswer::BinTooSmall;
+        }
+        *counted = total;
+        BinAnswer::Kept
     }
 }
 
@@ -55,7 +84,8 @@ struct BinFacts {
 
 #[cfg(any(windows, test))]
 impl BinFacts {
-    fn largest_file(self) -> Option<u64> {
+    /// How much the bin holds, `None` for no bin.
+    fn max_bytes(self) -> Option<u64> {
         if !self.fixed_drive || self.turned_off {
             return None;
         }
@@ -66,16 +96,21 @@ impl BinFacts {
     }
 }
 
-/// The largest file the bin of `folder`'s drive takes, `None` for no bin.
+/// The bin of `folder`'s drive, `None` for no bin.
 #[cfg(windows)]
-fn largest_file(folder: &Path) -> Option<u64> {
-    win::facts(folder)?.largest_file()
+fn bin_of(folder: &Path) -> Option<Bin> {
+    let (volume, facts) = win::facts(folder)?;
+    let max_bytes = facts.max_bytes()?;
+    Some(Bin { volume, max_bytes })
 }
 
 /// The desktop's own trash, which has none of these limits.
 #[cfg(not(windows))]
-fn largest_file(_: &Path) -> Option<u64> {
-    Some(u64::MAX)
+fn bin_of(_: &Path) -> Option<Bin> {
+    Some(Bin {
+        volume: String::new(),
+        max_bytes: u64::MAX,
+    })
 }
 
 #[cfg(windows)]
@@ -98,9 +133,9 @@ mod win {
     const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer";
     const POLICIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
 
-    /// The facts for the drive `folder` is on. `None` when Windows doesn't
+    /// The volume `folder` is on and its bin's facts. `None` when Windows doesn't
     /// tell which volume that is: its bin's settings can't be read then.
-    pub fn facts(folder: &Path) -> Option<BinFacts> {
+    pub fn facts(folder: &Path) -> Option<(String, BinFacts)> {
         // Not every volume call takes a path that starts with `\\?\`.
         let folder = hl_demo_auditor::shown_path(folder);
         let folder = Path::new(&folder);
@@ -112,12 +147,14 @@ mod win {
         }
         // SAFETY: the call above left `root` NUL-terminated.
         let fixed_drive = unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_FIXED;
-        let settings = bin_settings(folder)?;
-        Some(BinFacts {
+        let volume = crate::sys::disk::volume_key(folder)?;
+        let settings = bin_settings(&volume)?;
+        let facts = BinFacts {
             fixed_drive,
             turned_off: settings.turned_off || off_by_policy(),
             max_size_mb: settings.max_size_mb,
-        })
+        };
+        Some((volume, facts))
     }
 
     struct Settings {
@@ -125,10 +162,9 @@ mod win {
         max_size_mb: Option<u32>,
     }
 
-    /// The Recycle Bin's own Properties for the volume, which has none until
+    /// The Recycle Bin's own Properties for `volume`, which has none until
     /// something was deleted there.
-    fn bin_settings(folder: &Path) -> Option<Settings> {
-        let volume = crate::sys::disk::volume_key(folder)?;
+    fn bin_settings(volume: &str) -> Option<Settings> {
         let guid = &volume[volume.find('{')?..=volume.find('}')?];
         let key = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(format!(r"{EXPLORER}\BitBucket\Volume\{guid}"));
@@ -156,37 +192,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_fixed_drive_with_its_bin_on_takes_files_up_to_its_size() {
+    fn only_a_fixed_drive_with_its_bin_on_keeps_files_up_to_its_size() {
         let on = BinFacts {
             fixed_drive: true,
             turned_off: false,
             max_size_mb: Some(1),
         };
-        assert_eq!(on.largest_file(), Some(1024 * 1024));
+        assert_eq!(on.max_bytes(), Some(1024 * 1024));
         let unset = BinFacts {
             max_size_mb: None,
             ..on
         };
-        assert_eq!(unset.largest_file(), Some(u64::MAX));
+        assert_eq!(unset.max_bytes(), Some(u64::MAX));
         let stick = BinFacts {
             fixed_drive: false,
             ..on
         };
-        assert_eq!(stick.largest_file(), None);
+        assert_eq!(stick.max_bytes(), None);
         let off = BinFacts {
             turned_off: true,
             ..on
         };
-        assert_eq!(off.largest_file(), None);
+        assert_eq!(off.max_bytes(), None);
     }
 
+    /// Two folders of one drive share its bin; another drive has its own.
     #[test]
-    fn a_file_larger_than_the_bin_is_not_taken() {
-        let folder = PathBuf::from("demos");
+    fn files_are_kept_until_their_drives_bin_is_full() {
         let mut check = BinCheck::default();
-        check.folders.insert(folder.clone(), Some(10));
-        assert!(check.takes(&folder.join("a.dem"), 10));
-        assert!(!check.takes(&folder.join("a.dem"), 11));
+        for (folder, volume) in [("one", "c"), ("two", "c"), ("three", "d")] {
+            let bin = Bin {
+                volume: volume.into(),
+                max_bytes: 10,
+            };
+            check.folders.insert(folder.into(), Some(bin));
+        }
+        let mut count = |file: &str, size| check.count_in(Path::new(file), size);
+        assert_eq!(count("one/larger.dem", 11), BinAnswer::BinTooSmall);
+        assert_eq!(count("one/a.dem", 6), BinAnswer::Kept);
+        assert_eq!(count("two/b.dem", 6), BinAnswer::BinTooSmall);
+        // One left out takes no room.
+        assert_eq!(count("two/c.dem", 4), BinAnswer::Kept);
+        assert_eq!(count("three/d.dem", 6), BinAnswer::Kept);
     }
 
     #[cfg(windows)]
@@ -194,7 +241,11 @@ mod tests {
     fn a_network_drive_has_no_bin() {
         let mut check = BinCheck::default();
         for share in [r"\\?\UNC\nas\demos\a.dem", r"\\nas\demos\a.dem"] {
-            assert!(!check.takes(Path::new(share), 1), "{share}");
+            assert_eq!(
+                check.count_in(Path::new(share), 1),
+                BinAnswer::NoBin,
+                "{share}"
+            );
         }
     }
 

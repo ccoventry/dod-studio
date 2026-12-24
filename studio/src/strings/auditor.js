@@ -145,6 +145,7 @@ export const AUDITOR_STRINGS = {
       if (p.copies_of_staying) text += ` ${p.copies_of_staying} cop${p.copies_of_staying === 1 ? 'y' : 'ies'} not recycled, because the demo kept stays where it is.`;
       if (p.converted_copies) text += ` ${p.converted_copies} cop${p.converted_copies === 1 ? 'y' : 'ies'} not recycled, because ${p.converted_copies === 1 ? 'it was' : 'they were'} converted from protocol 47 and the original is kept beside ${p.converted_copies === 1 ? 'it' : 'them'}.`;
       if (p.copies_without_bin) text += ` ${p.copies_without_bin} cop${p.copies_without_bin === 1 ? 'y' : 'ies'} not recycled, because ${p.copies_without_bin === 1 ? 'its' : 'their'} drive has no Recycle Bin and Windows would delete ${p.copies_without_bin === 1 ? 'it' : 'them'} for good.`;
+      if (p.copies_over_bin) text += ` ${p.copies_over_bin} cop${p.copies_over_bin === 1 ? 'y' : 'ies'} not recycled, because the Recycle Bin on ${p.copies_over_bin === 1 ? 'its' : 'their'} drive is too small for ${p.copies_over_bin === 1 ? 'it' : 'them'} as well, and Windows would delete some copies for good.`;
       if (different) text += ` ${different} marked “Not an exact copy” left where ${different === 1 ? 'it is' : 'they are'}.`;
       return text;
     },

@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::messages::consolidate as msg;
 use crate::patch::protocol47_files::{kept, lock, record, swap};
 use crate::sys::recycle_bin::{Recycled, recycle_until};
-use crate::sys::recycle_bin_check::BinCheck;
+use crate::sys::recycle_bin_check::{BinAnswer, BinCheck};
 use crate::sys::windows_drive::resolve_links;
 
 mod log;
@@ -149,6 +149,9 @@ pub struct Plan {
     /// drive, a USB stick, one with it turned off): Windows would delete them
     /// for good.
     pub copies_without_bin: usize,
+    /// Copies not recycled because their drive's Recycle Bin can't hold them
+    /// with the ones that are: Windows would delete some for good.
+    pub copies_over_bin: usize,
     /// Kept originals that move with their converted demos.
     pub kept_originals: usize,
     pub renamed: usize,
@@ -259,8 +262,9 @@ pub struct Disk<'a> {
     /// Where a path really is, links and mapped drives followed: the audit's
     /// paths come that way, the destination as it was picked.
     pub real: &'a dyn Fn(&Path) -> PathBuf,
-    /// Whether a file of this size can be put back from the Recycle Bin.
-    pub bin_takes: &'a dyn Fn(&Path, u64) -> bool,
+    /// What becomes of a file of this size in the Recycle Bin, with the ones
+    /// asked about before.
+    pub bin: &'a dyn Fn(&Path, u64) -> BinAnswer,
     /// The destination drive's free space.
     pub free_bytes: u64,
 }
@@ -405,7 +409,7 @@ pub fn plan(req: &Request, disk: &Disk<'_>) -> Result<Plan, String> {
             &mut out,
         );
     }
-    plan_recycle(req, &listed, disk.bin_takes, &mut out);
+    plan_recycle(req, &listed, disk.bin, &mut out);
     out.enough_space = out.copy_bytes <= disk.free_bytes;
     Ok(out)
 }
@@ -456,7 +460,7 @@ fn plan_move(
 fn plan_recycle(
     req: &Request,
     listed: &Listed<'_>,
-    bin_takes: &dyn Fn(&Path, u64) -> bool,
+    bin: &dyn Fn(&Path, u64) -> BinAnswer,
     out: &mut Plan,
 ) {
     for copy in &listed.copies {
@@ -472,13 +476,15 @@ fn plan_recycle(
             out.converted_copies += 1;
         } else if listed.staying.contains(&comparable(&copy.keep)) {
             out.copies_of_staying += 1;
-        } else if !bin_takes(Path::new(&copy.path), copy.size) {
-            out.copies_without_bin += 1;
         } else {
-            out.recycle.push(PlannedRecycle {
-                path: copy.path.clone(),
-                keep: copy.keep.clone(),
-            });
+            match bin(Path::new(&copy.path), copy.size) {
+                BinAnswer::NoBin => out.copies_without_bin += 1,
+                BinAnswer::BinTooSmall => out.copies_over_bin += 1,
+                BinAnswer::Kept => out.recycle.push(PlannedRecycle {
+                    path: copy.path.clone(),
+                    keep: copy.keep.clone(),
+                }),
+            }
         }
     }
 }
@@ -520,7 +526,7 @@ pub fn plan_on_disk(req: &Request, convert_records: &Path) -> Result<Plan, Strin
             },
             about: &|p| teller.about(p),
             real: &resolve_links,
-            bin_takes: &|p, size| bins.borrow_mut().takes(p, size),
+            bin: &|p, size| bins.borrow_mut().count_in(p, size),
             // An unreadable drive never blocks the move.
             free_bytes: crate::sys::disk::get_available_bytes(&dest).unwrap_or(u64::MAX),
         },

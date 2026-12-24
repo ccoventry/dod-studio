@@ -109,6 +109,11 @@ describe('audit_consolidate (#872)', () => {
     });
   });
 
+  it('counts the copies that do not fit in the Recycle Bin', () => {
+    expect(planView(plan({ copies_over_bin: 2 })).text)
+      .toContain('2 copies not recycled, because the Recycle Bin on their drive is too small for them as well, and Windows would delete some copies for good.');
+  });
+
   it('says how far a cancelled run got, and that an Undo put nothing back', () => {
     const outcome = (over) => ({ moved: [{}], failed: [], recycled: [], recycle_failed: [], cancelled: true, ...over });
     expect(STRINGS.AUDITOR.consolidatedStatus(outcome(), 0)).toContain('and no copies were recycled.');

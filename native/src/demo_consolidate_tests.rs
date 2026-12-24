@@ -20,7 +20,7 @@ fn plan_about(
             taken,
             about,
             real: &|p| p.to_path_buf(),
-            bin_takes: &|_, _| true,
+            bin: &|_, _| BinAnswer::Kept,
             free_bytes,
         },
     )
@@ -1219,7 +1219,7 @@ fn a_destination_reached_by_another_path_knows_its_own_demos() {
             taken: &nothing_exists,
             about: &|_| About::Ordinary,
             real: &mapped,
-            bin_takes: &|_, _| true,
+            bin: &|_, _| BinAnswer::Kept,
             free_bytes: u64::MAX,
         },
     )
@@ -1267,14 +1267,18 @@ fn a_linked_destination_moves_nothing_that_is_in_it() {
 }
 
 #[test]
-fn a_copy_on_a_drive_without_a_recycle_bin_stays() {
+fn a_copy_the_recycle_bin_would_not_keep_stays() {
     let copy = |path: &str| AuditedDemo {
         keep: r"C:\m.dem".into(),
         ..demo(path, 7)
     };
     let req = request(
         vec![demo(r"C:\m.dem", 7)],
-        vec![copy(r"D:\m.dem"), copy(r"\\?\UNC\nas\demos\m.dem")],
+        vec![
+            copy(r"D:\m.dem"),
+            copy(r"\\?\UNC\nas\demos\m.dem"),
+            copy(r"E:\m.dem"),
+        ],
     );
     let plan = super::plan(
         &req,
@@ -1282,13 +1286,20 @@ fn a_copy_on_a_drive_without_a_recycle_bin_stays() {
             taken: &nothing_exists,
             about: &|_| About::Ordinary,
             real: &|p| p.to_path_buf(),
-            bin_takes: &|p, size| size == 7 && !text(p).contains("UNC"),
+            bin: &|p, size| match text(p) {
+                p if p.contains("UNC") => BinAnswer::NoBin,
+                p if p.starts_with("E:") => BinAnswer::BinTooSmall,
+                _ => {
+                    assert_eq!(size, 7);
+                    BinAnswer::Kept
+                }
+            },
             free_bytes: u64::MAX,
         },
     )
     .unwrap();
     assert_eq!(recycled(&plan), [r"D:\m.dem"]);
-    assert_eq!(plan.copies_without_bin, 1);
+    assert_eq!((plan.copies_without_bin, plan.copies_over_bin), (1, 1));
 }
 
 #[test]
