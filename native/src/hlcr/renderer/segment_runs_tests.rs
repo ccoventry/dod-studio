@@ -32,6 +32,7 @@ fn job_with(runners: &SegmentRunners) -> RenderJob {
         video_file: None,
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     };
     RenderJob::new(
         "7".to_string(),

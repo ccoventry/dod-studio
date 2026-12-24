@@ -38,6 +38,7 @@ fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
         video_file: video.map(str::to_string),
         alpha_folder: hud.then(|| "hudalpha".to_string()),
         partial: None,
+        is_silent: false,
     }
 }
 
@@ -282,6 +283,29 @@ async fn claiming_in_another_export_folder_throws_the_old_segments_away() {
         !second.join(SEGMENTS_DIR).exists(),
         "its empty root goes too"
     );
+}
+
+/// #2300: a take with no sound has no wav to cut into segments, so it
+/// renders in one piece with its silent track, picture and HUD alike, where
+/// the same take with its wav would be segmented.
+#[test]
+fn a_take_with_no_sound_renders_in_one_piece() {
+    let root = Scratch::new("segmented_silent_one_piece");
+    let take = bare_take(root.path());
+    let config = || config_for(&[root.path()], RenderCodec::ProRes422, "ffmpeg");
+    for hud in [false, true] {
+        let with_wav = job_for(clip_for(&take, None, hud), config());
+        assert!(prepare(&with_wav, FPS).is_some(), "hud {hud}: with its wav");
+        let silent = ClipData {
+            wav_file: None,
+            is_silent: true,
+            ..clip_for(&take, None, hud)
+        };
+        assert!(
+            prepare(&job_for(silent, config()), FPS).is_none(),
+            "hud {hud}: with no sound"
+        );
+    }
 }
 
 #[test]

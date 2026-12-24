@@ -97,6 +97,9 @@ struct RoomBlock {
     /// at another capture drive before the clip starts (#1489); `None`: its
     /// drive is fixed.
     link: Option<PathBuf>,
+    /// What the batch planned it to hold, which a take with no sound is
+    /// held to when it settles (#2300).
+    plan: Option<native::hlcr::take_plan::TakePlan>,
 }
 
 /// Which block a record marker naming `tick` belongs to: the first from
@@ -468,6 +471,7 @@ fn room_blocks(blocks: &[CaptureBlock]) -> Vec<RoomBlock> {
             take_key: b.take_key.clone(),
             source_streak_indices: b.source_streak_indices.clone(),
             link: b.route_link.clone(),
+            plan: b.plan.clone(),
         })
         .collect()
 }
@@ -726,7 +730,11 @@ impl CaptureRoom {
             // rendered (and so never deleted) from here, nor learned from.
             // Take verification after the batch calls it out.
             let short = settled.and_then(|_| {
-                native::hlcr::take_length::short_take(&block.folder, room.capture_fps)
+                native::hlcr::take_length::short_take(
+                    &block.folder,
+                    room.capture_fps,
+                    block.plan.as_ref(),
+                )
             });
             let (started_late, salvaged) = room.lock().heard(&block.folder);
             let held = crate::capture_room_partial::held_back(

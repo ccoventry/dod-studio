@@ -195,10 +195,29 @@ pub(super) fn threads_per_process(available: Option<usize>, max_concurrent: usiz
     }
 }
 
+/// The silent track a take with no sound renders with (#2300): FFmpeg's
+/// `anullsrc` as an input, at the format of HLAE's own `sound.wav`, 22,050 Hz
+/// stereo (`docs/hlae_protocols.md`), so the clip's sound track reads like
+/// every other take's. It never ends by itself; the render's `-shortest`
+/// ends it with the picture.
+pub(super) const SILENT_TRACK: [&str; 4] = ["-f", "lavfi", "-i", "anullsrc=r=22050:cl=stereo"];
+
+/// The input that gives a render its sound: the take's wav, or
+/// [`SILENT_TRACK`] for a take with no sound. `None` for an OBS take, whose
+/// sound is in its video.
+fn sound_input(clip: &ClipData) -> Option<Vec<&str>> {
+    match clip.wav_file.as_deref() {
+        Some(wav) => Some(vec!["-i", wav]),
+        None if clip.is_silent => Some(SILENT_TRACK.to_vec()),
+        None => None,
+    }
+}
+
 /// The input arguments for a take's shape: a BMP sequence or a video per
 /// stream folder, one picture or the HUD's colour and alpha pair, with its
-/// wav or (an OBS take) the audio already in the video. Paths are relative:
-/// FFmpeg runs in the take folder.
+/// wav, a silent track (a take with no sound, #2300) or (an OBS take) the
+/// audio already in the video. Paths are relative: FFmpeg runs in the take
+/// folder.
 ///
 /// `-framerate` is given only for a BMP sequence. It tells FFmpeg how to
 /// interpret an untimed image sequence; a video carries its own timing, and
@@ -206,15 +225,16 @@ pub(super) fn threads_per_process(available: Option<usize>, max_concurrent: usiz
 /// take cannot suffer the FPS mismatch that BMP takes can — there is no
 /// second number to disagree with.
 ///
-/// The wav `expect`s hold because `check_inputs` refuses a HUD take
-/// without one, and the scanner never admits a BMP take without one
-/// (`take_shape_is_renderable`).
+/// The sound `expect`s hold because `check_inputs` refuses a HUD take
+/// without a wav unless it has no sound at all, and the scanner admits a
+/// BMP take only on the same terms (`take_shape_is_renderable`).
 pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
     // The alpha half of a HUD pair, as the scanner recorded it. Older autosaves
     // predate the field, so fall back to the literal the renderer used to
     // hardcode — that is exactly what those takes were scanned as.
     let alpha_folder = clip.alpha_folder.as_deref().unwrap_or("hudalpha");
     let is_hud = clip.clip_type == ClipType::HudOnly;
+    let sound = sound_input(clip);
     let mut args: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
 
@@ -222,21 +242,14 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
         if is_hud {
             #[expect(
                 clippy::expect_used,
-                reason = "the clip was checked for a wav file earlier in this build"
+                reason = "the clip was checked for a wav file or no sound earlier in this build"
             )]
-            let wav = clip
-                .wav_file
-                .as_deref()
-                .expect("validated by check_inputs: HUD clips require a wav");
+            let sound = sound.expect("validated by check_inputs: HUD clips require a wav or none");
             let hud_color_input = format!("{}/{}", clip.img_folder, video);
             let hud_alpha_input = format!("{}/{}", alpha_folder, video);
+            push(&["-i", &hud_color_input, "-i", &hud_alpha_input]);
+            push(&sound);
             push(&[
-                "-i",
-                &hud_color_input,
-                "-i",
-                &hud_alpha_input,
-                "-i",
-                wav,
                 "-filter_complex",
                 HUD_ALPHA_MERGE_TO_HUD,
                 "-map",
@@ -244,9 +257,10 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
                 "-map",
                 "2:a",
             ]);
-        } else if let Some(wav) = clip.wav_file.as_deref() {
+        } else if let Some(sound) = sound {
             let video_input = format!("{}/{}", clip.img_folder, video);
-            push(&["-i", &video_input, "-i", wav]);
+            push(&["-i", &video_input]);
+            push(&sound);
         } else {
             // An OBS take: the video already carries its own audio stream, so
             // there is nothing to mux against. A single input with no `-map`
@@ -258,12 +272,9 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
     } else if is_hud {
         #[expect(
             clippy::expect_used,
-            reason = "the clip was checked for a wav file earlier in this build"
+            reason = "the clip was checked for a wav file or no sound earlier in this build"
         )]
-        let wav = clip
-            .wav_file
-            .as_deref()
-            .expect("validated by check_inputs: HUD clips require a wav");
+        let sound = sound.expect("validated by check_inputs: HUD clips require a wav or none");
         let hud_color_input = format!("{}/%05d.bmp", clip.img_folder);
         let hud_alpha_input = format!("{}/%05d.bmp", alpha_folder);
         push(&[
@@ -285,8 +296,9 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             fps,
             "-i",
             &hud_alpha_input,
-            "-i",
-            wav,
+        ]);
+        push(&sound);
+        push(&[
             "-filter_complex",
             HUD_ALPHA_MERGE_TO_HUD,
             "-map",
@@ -297,12 +309,10 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
     } else {
         #[expect(
             clippy::expect_used,
-            reason = "the clip was checked for a wav file earlier in this build"
+            reason = "the scanner admits a BMP take only with a wav or no sound at all"
         )]
-        let wav = clip
-            .wav_file
-            .as_deref()
-            .expect("admitted by take_shape_is_renderable: BMP takes require a wav");
+        let sound =
+            sound.expect("admitted by take_shape_is_renderable: BMP takes have a wav or no sound");
         let img_input = format!("{}/%05d.bmp", clip.img_folder);
         push(&[
             // Skip probe/analyze on known BMP sequences.
@@ -314,9 +324,8 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             fps,
             "-i",
             &img_input,
-            "-i",
-            wav,
         ]);
+        push(&sound);
     }
     args
 }
@@ -425,6 +434,7 @@ mod tests {
             video_file: video.map(str::to_string),
             alpha_folder: alpha.map(str::to_string),
             partial: None,
+            is_silent: false,
         }
     }
 
@@ -741,6 +751,143 @@ mod tests {
         ];
         for (clip, expected) in cases {
             assert_eq!(input_args(&clip, "30").join(" "), expected, "{clip:?}");
+        }
+    }
+
+    /// A take with no sound (#2300) gets FFmpeg's silent source where its
+    /// wav would go, in every shape: the HUD's `-map 2:a` then maps it.
+    #[test]
+    fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
+        let silent = |clip: ClipData| ClipData {
+            is_silent: true,
+            ..clip
+        };
+        let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
+        let track = "-f lavfi -i anullsrc=r=22050:cl=stereo";
+        let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
+        let cases = [
+            (
+                silent(clip(ClipType::Single, "all", None, None, None)),
+                format!("{bmp_in} all/%05d.bmp {track}"),
+            ),
+            (
+                silent(clip(
+                    ClipType::HudOnly,
+                    "hudColor",
+                    None,
+                    None,
+                    Some("hudAlpha"),
+                )),
+                format!("{bmp_in} hudColor/%05d.bmp {bmp_in} hudAlpha/%05d.bmp {track} {merge}"),
+            ),
+            (
+                silent(clip(ClipType::Single, "all", None, Some("video.avi"), None)),
+                format!("-i all/video.avi {track}"),
+            ),
+            (
+                silent(clip(
+                    ClipType::HudOnly,
+                    "hudcolor",
+                    None,
+                    Some("video.avi"),
+                    Some("hudalpha"),
+                )),
+                format!("-i hudcolor/video.avi -i hudalpha/video.avi {track} {merge}"),
+            ),
+        ];
+        for (clip, expected) in cases {
+            assert_eq!(input_args(&clip, "30").join(" "), expected, "{clip:?}");
+        }
+    }
+
+    /// #2300 in a real FFmpeg: a frame sequence and a HUD pair with no sound
+    /// render with a 22,050 Hz stereo track that ends with the picture, to
+    /// H.264 (AAC) and ProRes (PCM). Skipped (passes) where no FFmpeg runs.
+    #[test]
+    fn a_take_with_no_sound_renders_with_a_silent_track_in_a_real_ffmpeg() {
+        let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+            return;
+        };
+        let take = crate::test_support::Scratch::new("silent_track_render");
+        let run = |args: &[String]| {
+            std::process::Command::new(&ffmpeg)
+                .current_dir(take.path())
+                .args(args)
+                .output()
+                .expect("FFmpeg runs")
+        };
+        let make = |output: &str, codec: &str| {
+            let folder = Path::new(output).parent().unwrap();
+            std::fs::create_dir_all(take.join(folder)).unwrap();
+            let mut args: Vec<String> =
+                "-y -loglevel error -f lavfi -i testsrc2=size=64x48:rate=30 -frames:v 45"
+                    .split(' ')
+                    .map(String::from)
+                    .collect();
+            args.extend(codec.split_whitespace().map(String::from));
+            args.push(output.to_string());
+            assert!(run(&args).status.success(), "makes {output}");
+        };
+        // HLAE numbers a sequence from 00000.
+        make("all/%05d.bmp", "-start_number 0");
+        make("hudcolor/video.avi", "-c:v utvideo -pix_fmt gbrp");
+        make("hudalpha/video.avi", "-c:v utvideo -pix_fmt gbrp");
+        let silent = |clip: ClipData| ClipData {
+            is_silent: true,
+            ..clip
+        };
+        let single = silent(clip(ClipType::Single, "all", None, None, None));
+        let hud = silent(clip(
+            ClipType::HudOnly,
+            "hudcolor",
+            None,
+            Some("video.avi"),
+            Some("hudalpha"),
+        ));
+        for (clip, codec, name) in [
+            (&single, RenderCodec::H264Software, "single.mp4"),
+            (&single, RenderCodec::ProRes, "single.mov"),
+            (&hud, RenderCodec::ProRes4444, "hud.mov"),
+        ] {
+            let is_hud = clip.clip_type == ClipType::HudOnly;
+            let config = config(codec, "");
+            let encode = encode_settings(is_hud, &config).unwrap();
+            let out_file = take.join(name);
+            let args = FfmpegArgs {
+                clip,
+                fps: 30,
+                encode: &encode,
+                threads: 2,
+                out_file: &out_file,
+                clip_tag: None,
+            }
+            .to_args();
+            let out = run(&args);
+            assert!(
+                out.status.success(),
+                "{name}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            // The sound track's format and length, from FFmpeg's own report.
+            let probe = run(&[
+                "-hide_banner".to_string(),
+                "-i".to_string(),
+                name.to_string(),
+            ]);
+            let report = String::from_utf8_lossy(&probe.stderr);
+            let audio = report
+                .lines()
+                .find(|l| l.contains("Audio:"))
+                .unwrap_or_else(|| panic!("{name} has a sound track: {report}"));
+            assert!(
+                audio.contains("22050 Hz") && audio.contains("stereo"),
+                "{audio}"
+            );
+            assert!(
+                report.contains("Duration: 00:00:01.5"),
+                "{name} ends with its 1.5 s picture: {report}"
+            );
         }
     }
 

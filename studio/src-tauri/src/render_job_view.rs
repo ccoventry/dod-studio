@@ -70,6 +70,9 @@ pub struct RenderJobView {
     /// Why the take is a partial OBS take (#2110), which the row says; take
     /// cleanup leaves such a take alone. `None` for a whole take.
     pub partial: Option<native::obs::take_state::PartialTake>,
+    /// The take has no sound (#2300): the row says so, and the render adds a
+    /// silent track.
+    pub is_silent: bool,
 }
 
 impl RenderJobRuntime {
@@ -130,6 +133,7 @@ impl RenderJobRuntime {
             },
             current_attempt: self.current_attempt,
             partial: self.clip.partial,
+            is_silent: self.clip.is_silent,
         }
     }
 }

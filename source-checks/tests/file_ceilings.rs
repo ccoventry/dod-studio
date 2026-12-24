@@ -46,7 +46,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // one more condition, that a Test Capture keeps its take. Raised to 2292
     // by #2113's round-5 review: that rule is its own small fn,
     // renders_while_capturing, so its three conditions have a test.
-    ("studio/src-tauri/src/capture_manager.rs", 2292),
+    // Raised to 2293 by #2300: the short-take check passes each block's plan,
+    // which a take with no sound is held to (the logic is in take_length.rs).
+    ("studio/src-tauri/src/capture_manager.rs", 2293),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022

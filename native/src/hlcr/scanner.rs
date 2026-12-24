@@ -60,7 +60,8 @@ pub struct ClipData {
     /// The wav to mux in, relative to `take_folder`. `None` for an OBS take:
     /// its audio is already muxed into `video_file`, so there is nothing to
     /// mux — `run_render_job` branches on this rather than trusting a wav is
-    /// always there.
+    /// always there. `None` too for a take with no sound ([`Self::is_silent`]),
+    /// which gets a silent track instead.
     pub wav_file: Option<String>,
     pub base_name: String,
     pub frame_count: usize,
@@ -110,6 +111,15 @@ pub struct ClipData {
     /// mode's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partial: Option<crate::obs::take_state::PartialTake>,
+    /// The take has no sound at all (#2300): HLAE wrote it with
+    /// `mirv_movie_export_sound` off, so there is no wav beside its streams
+    /// and its pictures carry none. The render adds a silent track, so the
+    /// clip still has one; Skip is never offered (the copy would have no
+    /// sound track), and the Render tab marks the row. `false` for every
+    /// other take, `wav_file: None` included (an OBS take's sound is in its
+    /// video), and in autosaves written before this existed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_silent: bool,
 }
 
 /// Whether a clip is eligible for "Skip (keep original)" — no FFmpeg pass at
@@ -121,7 +131,10 @@ pub struct ClipData {
 /// apart about which clips qualify — the same reason `is_renderable_take` is
 /// shared between the capture and render sides.
 pub fn clip_is_skip_eligible(clip: &ClipData) -> bool {
-    clip.clip_type != ClipType::HudOnly && clip.wav_file.is_none() && clip.video_file.is_some()
+    clip.clip_type != ClipType::HudOnly
+        && clip.wav_file.is_none()
+        && !clip.is_silent
+        && clip.video_file.is_some()
 }
 
 /// The file `mirv_movie_ffmpeg` is told to write, per stream. Also what the
@@ -348,28 +361,38 @@ pub fn holds_no_picture(block_folder: &Path) -> bool {
     files > 0 && !found
 }
 
-/// The two admissible shapes, checked against one specific folder.
+/// The three admissible shapes, checked against one specific folder.
 ///
 /// 1. **Audio beside a stream folder.** How HLAE writes a take, whether that
 ///    stream folder holds a BMP sequence or a `mirv_movie_ffmpeg` video: the
-///    audio is always a separate `sound.wav` that the render pass muxes in.
+///    audio is a separate `sound.wav` that the render pass muxes in.
 /// 2. **A stream folder holding a video that already contains its audio.** How
 ///    an OBS take arrives, because OBS records A/V together and there is no
 ///    wav to find.
+/// 3. **An HLAE take with its sound turned off** (#2300): one of HLAE's
+///    numbered `take*` folders holding a stream HLAE wrote, and no wav,
+///    because `mirv_movie_export_sound` was 0. It renders with a silent
+///    track ([`ClipData::is_silent`]).
 ///
 /// The second case tests for the audio *stream*, not merely for a video file.
 /// A muted OBS source produces a video that is valid in every respect and
 /// silent, and admitting it would mean the render pass emits a clip with no
 /// sound and no error — exactly the plausible-looking-but-wrong output this
 /// pipeline keeps being bitten by. The check is cheap because the answer is in
-/// the container header.
+/// the container header. The third case is told from it by what is on disk,
+/// not by where: OBS takes sit under `take0000/all/` too, but OBS writes MP4,
+/// MKV or MOV and never an AVI or a frame sequence ([`is_hlae_stream`]).
 fn take_shape_is_renderable(folder: &Path) -> bool {
-    shape_is_renderable(&collect_image_folders(folder), &collect_wav_files(folder))
+    shape_is_renderable(
+        folder,
+        &collect_image_folders(folder),
+        &collect_wav_files(folder),
+    )
 }
 
 /// `take_shape_is_renderable` for a folder whose streams and wavs the caller
 /// already listed, so the folder isn't read again.
-fn shape_is_renderable(streams: &[PathBuf], wav_files: &[String]) -> bool {
+fn shape_is_renderable(folder: &Path, streams: &[PathBuf], wav_files: &[String]) -> bool {
     if streams.is_empty() {
         return false;
     }
@@ -378,8 +401,49 @@ fn shape_is_renderable(streams: &[PathBuf], wav_files: &[String]) -> bool {
     }
     streams
         .iter()
-        .filter_map(|s| stream_video_path(s))
-        .any(|v| video_has_audio(&v))
+        .any(|s| sound_without_wav(folder, s).is_some())
+}
+
+/// Where a stream's sound comes from in a take with no wav.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SoundWithoutWav {
+    /// The video carries it: an OBS take.
+    InVideo,
+    /// There is none: an HLAE take recorded with its sound off (#2300).
+    Silent,
+}
+
+/// The sound of `stream` in `take_folder`, a take with no wav: in its video,
+/// none at all (an HLAE take), or `None` when the stream is not admitted.
+/// A silent video that HLAE didn't write (a muted OBS source), and a stream
+/// in a folder that isn't one of HLAE's numbered takes (a stray folder of
+/// pictures), are not admitted.
+fn sound_without_wav(take_folder: &Path, stream: &Path) -> Option<SoundWithoutWav> {
+    if stream_video_path(stream).is_some_and(|v| video_has_audio(&v)) {
+        return Some(SoundWithoutWav::InVideo);
+    }
+    (is_hlae_take_folder(take_folder) && is_hlae_stream(stream)).then_some(SoundWithoutWav::Silent)
+}
+
+/// Whether `folder` is one of the numbered folders HLAE's `mirv_movie`
+/// writes each recording into (`take0000`, `take0001`, ...): `take` and
+/// digits, any case. Every HLAE take sits in one, so a folder of pictures
+/// elsewhere is never taken for a take with its sound off (#2300).
+fn is_hlae_take_folder(folder: &Path) -> bool {
+    folder.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy().to_lowercase();
+        name.strip_prefix("take")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Whether HLAE wrote this stream folder: a frame sequence (its
+/// `00000.bmp`), or `mirv_movie_ffmpeg`'s [`VIDEO_FILE`]. OBS writes MP4,
+/// MKV or MOV, never an AVI (#2300).
+fn is_hlae_stream(stream: &Path) -> bool {
+    stream.join("00000.bmp").exists()
+        || stream_video_path(stream)
+            .is_some_and(|v| v.extension().is_some_and(|e| e.eq_ignore_ascii_case("avi")))
 }
 
 /// A BMP stream folder: its first frame is there. Never a take itself, and
@@ -440,7 +504,7 @@ pub fn scan_folder_background(
             // two can never silently disagree about what counts as a take —
             // admits both the wav-beside-a-stream shape and an OBS take
             // (a stream folder whose video already carries its own audio).
-            if !shape_is_renderable(&image_folders, &wav_files) {
+            if !shape_is_renderable(&take_folder, &image_folders, &wav_files) {
                 continue;
             }
 
@@ -456,7 +520,7 @@ pub fn scan_folder_background(
 
             // Prioritize sound.wav if it exists. `None` means an OBS take —
             // its audio is already muxed into the video, so there is no wav
-            // to pick among.
+            // to pick among — or an HLAE take with no sound (#2300).
             let sound_wav_exists = wav_files.iter().any(|f| f.to_lowercase() == "sound.wav");
             let wav_to_use = if sound_wav_exists {
                 Some("sound.wav".to_string())
@@ -478,7 +542,9 @@ pub fn scan_folder_background(
                 .to_string_lossy()
                 .into_owned();
 
-            let base_name = match &wav_to_use {
+            // Without a wav, the name says where the sound comes from: an
+            // OBS take's video, or none at all (#2300).
+            let base_name_for = |sound: Option<SoundWithoutWav>| match &wav_to_use {
                 Some(wav) => {
                     let wav_stem = Path::new(wav)
                         .file_stem()
@@ -490,6 +556,9 @@ pub fn scan_folder_background(
                     } else {
                         wav_stem
                     }
+                }
+                None if sound == Some(SoundWithoutWav::Silent) => {
+                    format!("{}-{}-silent", demo_name, take_name)
                 }
                 None => format!("{}-{}-obs", demo_name, take_name),
             };
@@ -548,17 +617,23 @@ pub fn scan_folder_background(
                 // stream in this take has audio, which is enough to admit the
                 // take but not enough to admit `all` specifically — the same
                 // reasoning the "process remaining folders" loop below applies
-                // per stream. And a HUD/alpha composite always needs a real
-                // wav regardless: the alpha stream is a mask, never a mix, so
-                // `run_render_job` rejects `hud_only` with `wav_file: None`
-                // outright — bundling one without a wav would only queue a
-                // job that is guaranteed to fail at render time.
-                let all_has_audio = wav_to_use.is_some()
-                    || stream_video_path(all_folder)
-                        .map(|v| video_has_audio(&v))
-                        .unwrap_or(false);
+                // per stream. And a HUD/alpha composite needs a real wav, or
+                // no sound at all: the alpha stream is a mask, never a mix,
+                // so an OBS take's sound in its `all` video can't cover it,
+                // and `run_render_job` rejects such a `hud_only` outright.
+                // An HLAE take with its sound off renders both with a silent
+                // track (#2300), when HLAE wrote all three streams.
+                let all_sound = match wav_to_use {
+                    Some(_) => None,
+                    None => sound_without_wav(&take_folder, all_folder),
+                };
+                let all_is_silent = all_sound == Some(SoundWithoutWav::Silent);
+                let hud_is_silent = all_is_silent
+                    && is_hlae_stream(hud_color_folder)
+                    && is_hlae_stream(hud_alpha_folder);
 
-                if all_has_audio {
+                if wav_to_use.is_some() || all_sound.is_some() {
+                    let base_name = base_name_for(all_sound);
                     let clip_all = ClipData {
                         clip_name: None,
                         take_folder: take_folder.to_string_lossy().into_owned(),
@@ -573,10 +648,11 @@ pub fn scan_folder_background(
                         video_file: stream_video(all_folder),
                         alpha_folder: None,
                         partial,
+                        is_silent: all_is_silent,
                     };
                     accumulated_clips.push(clip_all);
 
-                    if wav_to_use.is_some() {
+                    if wav_to_use.is_some() || hud_is_silent {
                         let clip_hud = ClipData {
                             clip_name: None,
                             take_folder: take_folder.to_string_lossy().into_owned(),
@@ -597,6 +673,7 @@ pub fn scan_folder_background(
                             video_file: stream_video(hud_color_folder),
                             alpha_folder: Some(on_disk_name(hud_alpha_folder)),
                             partial,
+                            is_silent: hud_is_silent,
                         };
                         accumulated_clips.push(clip_hud);
                     }
@@ -616,20 +693,19 @@ pub fn scan_folder_background(
             // Process remaining folders
             for img_folder in image_folders {
                 // `take_shape_is_renderable` above only asked whether *some*
-                // stream in this take has audio — enough to admit the take,
+                // stream in this take is admitted — enough to admit the take,
                 // not enough to admit every stream in it. With no take-level
-                // wav, a stream whose own video is silent must still be
-                // skipped individually, or it would render with no audio and
-                // no error: exactly what `video_has_audio` exists to prevent
-                // for a lone OBS take.
-                if wav_to_use.is_none() {
-                    let has_own_audio = stream_video_path(&img_folder)
-                        .map(|v| video_has_audio(&v))
-                        .unwrap_or(false);
-                    if !has_own_audio {
-                        continue;
-                    }
-                }
+                // wav, a silent video HLAE didn't write must still be skipped
+                // individually, or it would render with no audio and no
+                // error: exactly what `video_has_audio` exists to prevent for
+                // a lone OBS take.
+                let sound = match wav_to_use {
+                    Some(_) => None,
+                    None => match sound_without_wav(&take_folder, &img_folder) {
+                        Some(sound) => Some(sound),
+                        None => continue,
+                    },
+                };
                 let frame_count = stream_frame_count(&img_folder);
                 let (width, height) = stream_dimensions(&img_folder);
                 let folder_name = img_folder
@@ -644,7 +720,7 @@ pub fn scan_folder_background(
                     clip_type: ClipType::Single,
                     img_folder: folder_name,
                     wav_file: wav_to_use.clone(),
-                    base_name: base_name.clone(),
+                    base_name: base_name_for(sound),
                     frame_count,
                     width,
                     height,
@@ -652,6 +728,7 @@ pub fn scan_folder_background(
                     video_file: stream_video(&img_folder),
                     alpha_folder: None,
                     partial,
+                    is_silent: sound == Some(SoundWithoutWav::Silent),
                 };
                 accumulated_clips.push(clip);
             }

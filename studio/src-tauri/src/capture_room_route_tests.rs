@@ -23,6 +23,7 @@ fn block(folder: &str, volume: &str) -> RoomBlock {
         take_key: String::new(),
         source_streak_indices: vec![],
         link: Some(PathBuf::from("game/_take_x")),
+        plan: None,
     }
 }
 

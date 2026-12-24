@@ -407,6 +407,12 @@ pub async fn run_render_job(
         return;
     }
     log_render_fps(&job, fps_used, job.fps_from_take);
+    if job.clip.is_silent {
+        crate::log_markdown(&crate::messages::render::rendering_with_silent_track(
+            &job.job_id,
+            job.take_folder.display(),
+        ));
+    }
     // A deleted take's segments go whatever this render is (#1451), the
     // setting off included: turning it off to save space gets the space back.
     segmented::remove_orphans(&job).await;
@@ -686,7 +692,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     let ffmpeg_path = PathBuf::from(&job.config.ffmpeg_path);
     let is_global = job.config.ffmpeg_path == "ffmpeg";
     // `None` is an OBS take: its audio is already muxed into `video_file`,
-    // so there is nothing to join against a wav.
+    // so there is nothing to join against a wav; or a take with no sound,
+    // which renders with a silent track (#2300).
     let wav_file: Option<PathBuf> = clip.wav_file.as_ref().map(|w| job.take_folder.join(w));
 
     // Skip mode never spawns FFmpeg, so a misconfigured FFmpeg path must not
@@ -707,11 +714,13 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
         return Err(crate::messages::render::audio_file_not_found(wav.display()));
     }
     // The alpha stream carries no sound of its own, so a HUD/alpha composite
-    // always needs a separate wav — an OBS take's muxed-in audio can't cover it.
-    if job.is_hud && wav_file.is_none() {
+    // needs a separate wav — an OBS take's muxed-in audio can't cover it —
+    // unless the take has no sound at all and renders with a silent track
+    // (#2300).
+    if job.is_hud && wav_file.is_none() && !clip.is_silent {
         return Err(crate::messages::render::hud_needs_separate_audio());
     }
-    if clip.video_file.is_none() && wav_file.is_none() {
+    if clip.video_file.is_none() && wav_file.is_none() && !clip.is_silent {
         return Err(crate::messages::render::no_audio_source());
     }
     // Gated on the same predicate the Tauri layer uses to decide whether to
@@ -723,6 +732,8 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
             crate::messages::render::skip_not_for_hud()
         } else if clip.wav_file.is_some() {
             crate::messages::render::skip_not_with_separate_audio()
+        } else if clip.is_silent {
+            crate::messages::render::skip_not_without_sound()
         } else {
             crate::messages::render::skip_needs_video()
         });
@@ -928,8 +939,9 @@ impl OutputNaming {
 }
 
 /// The wav's part of a file name: `_<stem>`, nothing for the usual
-/// `sound.wav`. An OBS take has no wav to derive a suffix from — base_name
-/// already carries the distinguishing "-obs" suffix the scanner gave it.
+/// `sound.wav`. An OBS take, or one with no sound, has no wav to derive a
+/// suffix from — base_name already carries the distinguishing "-obs" or
+/// "-silent" suffix the scanner gave it.
 fn wav_part(wav_file: Option<&str>) -> String {
     match wav_file {
         Some(wav) => {

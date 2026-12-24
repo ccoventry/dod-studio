@@ -21,6 +21,7 @@ fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: ClipType) 
         alpha_folder: None,
         clip_name: None,
         partial: None,
+        is_silent: false,
     }
 }
 
@@ -474,6 +475,7 @@ async fn prores_choices_render_with_their_profile() {
             video_file: Some("video.avi".to_string()),
             alpha_folder: None,
             partial: None,
+            is_silent: false,
         };
         let config = RenderConfig {
             ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
@@ -592,6 +594,7 @@ async fn skip_copies_the_source_video_into_the_export_pool() {
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -647,6 +650,7 @@ async fn a_render_with_no_export_folder_is_refused() {
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     };
     let mut config = source_copy_config(&root);
     config.export_directories.clear();
@@ -703,6 +707,7 @@ async fn a_clip_name_names_the_file_and_never_overwrites() {
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     };
 
     for _ in 0..2 {
@@ -827,6 +832,7 @@ async fn skip_is_refused_for_a_hud_clip() {
         video_file: Some("video.mp4".to_string()),
         alpha_folder: Some("hudalpha".to_string()),
         partial: None,
+        is_silent: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -872,6 +878,7 @@ async fn a_clip_with_no_audio_source_at_all_is_refused() {
         video_file: None,
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -919,6 +926,7 @@ async fn skip_is_refused_when_the_source_video_is_missing() {
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -969,6 +977,7 @@ async fn skip_is_refused_when_the_clip_still_has_a_separate_wav() {
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -1066,6 +1075,7 @@ fn take_clip(take_folder: &Path) -> ClipData {
         video_file: None,
         alpha_folder: None,
         partial: None,
+        is_silent: false,
     }
 }
 
@@ -1733,4 +1743,134 @@ fn uncompressed_rgb_reservation_covers_the_real_file() {
         real > 66 * 50 * 3 * 60,
         "the file ({real}) is bigger than its raw frames, or this test proves nothing"
     );
+}
+
+/// A job for `clip` rendering to ProRes (or Skip) into `export_dir`.
+fn job_for(clip: ClipData, export_dir: &Path, codec: RenderCodec) -> RenderJob {
+    let config = RenderConfig {
+        target_codec: codec,
+        ..source_copy_config(export_dir)
+    };
+    let (tx, _rx) = mpsc::channel();
+    RenderJob::new(
+        "0".to_string(),
+        clip,
+        config,
+        tx,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+/// #2300: a take with no sound has nothing to mux, and is let through to
+/// render with a silent track, a HUD pair too; a take that isn't marked so
+/// is still refused for want of a sound.
+#[test]
+fn a_take_with_no_sound_passes_the_input_checks_and_others_without_sound_do_not() {
+    let root = scratch("silent_inputs");
+    let take_folder = root.join("take0000");
+    std::fs::create_dir_all(take_folder.join("all")).unwrap();
+    let export_dir = root.join("export");
+    let silent = |clip_type| ClipData {
+        clip_type,
+        is_silent: true,
+        ..take_clip(&take_folder)
+    };
+    for clip_type in [ClipType::Single, ClipType::HudOnly] {
+        let job = job_for(silent(clip_type), &export_dir, RenderCodec::ProRes);
+        assert_eq!(check_inputs(&job), Ok(()), "{clip_type:?}");
+    }
+    let unmarked = job_for(take_clip(&take_folder), &export_dir, RenderCodec::ProRes);
+    assert_eq!(
+        check_inputs(&unmarked),
+        Err(crate::messages::render::no_audio_source())
+    );
+    let hud = ClipData {
+        clip_type: ClipType::HudOnly,
+        video_file: Some("video.avi".to_string()),
+        ..take_clip(&take_folder)
+    };
+    assert_eq!(
+        check_inputs(&job_for(hud, &export_dir, RenderCodec::ProRes)),
+        Err(crate::messages::render::hud_needs_separate_audio())
+    );
+}
+
+/// Skip would copy a video with no sound track: refused for a take with no
+/// sound, with a reason that says so (#2300).
+#[test]
+fn skip_is_refused_for_a_take_with_no_sound() {
+    let root = scratch("silent_skip");
+    let take_folder = root.join("take0000");
+    std::fs::create_dir_all(take_folder.join("all")).unwrap();
+    let clip = ClipData {
+        video_file: Some("video.avi".to_string()),
+        is_silent: true,
+        ..take_clip(&take_folder)
+    };
+    assert!(!super::super::scanner::clip_is_skip_eligible(&clip));
+    let job = job_for(clip, &root.join("export"), RenderCodec::SourceCopy);
+    assert_eq!(
+        check_inputs(&job),
+        Err(crate::messages::render::skip_not_without_sound())
+    );
+}
+
+/// #2300 end to end: an HLAE frame sequence with no `sound.wav` is found by
+/// the scan and renders to a clip with a sound track, instead of being left
+/// out. Skipped (passes) where no FFmpeg runs.
+#[tokio::test]
+async fn a_take_with_no_sound_is_scanned_and_renders_with_a_sound_track() {
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let root = scratch("silent_end_to_end");
+    let take_folder = root.join("dodstudio_chain_01_b0").join("take0000");
+    let stream = take_folder.join("all");
+    std::fs::create_dir_all(&stream).unwrap();
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc2=size=64x48:rate=300", "-frames:v", "150"])
+        .args(["-start_number", "0"])
+        .arg(stream.join("%05d.bmp"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let export_dir = root.join("export");
+    std::fs::create_dir_all(&export_dir).unwrap();
+
+    let (tx, clips) = mpsc::channel();
+    let (status_tx, _status) = mpsc::channel();
+    super::super::scanner::scan_folder_background(vec![root.to_path_buf()], tx, status_tx);
+    let clips: Vec<ClipData> = clips.try_iter().collect();
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert!(clips[0].is_silent);
+
+    let config = RenderConfig {
+        ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
+        target_codec: RenderCodec::H264Software,
+        ..source_copy_config(&export_dir)
+    };
+    let updates = run(clips[0].clone(), config, false).await;
+    assert_eq!(last_finished(&updates), Some((true, None)), "{updates:?}");
+    let out = updates
+        .iter()
+        .find_map(|u| match u {
+            RenderUpdate::OutputPath(_, p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let probe = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-i"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&probe.stderr);
+    assert!(
+        report
+            .lines()
+            .any(|l| l.contains("Audio:") && l.contains("22050 Hz")),
+        "{report}"
+    );
+    assert!(report.contains("Duration: 00:00:00.5"), "{report}");
 }

@@ -134,6 +134,7 @@ fn with_resumable_renders_off_the_first_wave_needs_the_clips_alone() {
         alpha_folder: None,
         clip_name: None,
         partial: None,
+        is_silent: false,
     };
     let queued: Vec<JobTake> = [100, 300]
         .into_iter()

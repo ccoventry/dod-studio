@@ -1237,3 +1237,18 @@ test.describe('partial OBS take (#2110)', () => {
     await expect(page.locator('tr[data-job-id="1"] .rj-partial')).toHaveCount(0);
   });
 });
+
+test.describe('take with no sound (#2300)', () => {
+  test("a take with no sound says so beside its name, and one with sound says nothing", async ({ page }) => {
+    await gotoHarness(page);
+    await emitSnapshot(page, [
+      job({ id: '0', name: 'with sound' }),
+      job({ id: '1', name: 'no sound', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000', is_silent: true }),
+    ]);
+    await expect(page.locator('tr[data-job-id="0"] .rj-name')).toHaveText('with sound');
+    await expect(page.locator('tr[data-job-id="0"] .rj-no-sound')).toHaveCount(0);
+    const mark = page.locator('tr[data-job-id="1"] .rj-no-sound');
+    await expect(mark).toHaveText('No sound');
+    await expect(mark).toHaveAttribute('title', /sound export \(mirv_movie_export_sound\) was off.*silent sound track/);
+  });
+});
