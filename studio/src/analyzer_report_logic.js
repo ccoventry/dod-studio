@@ -70,7 +70,8 @@ export function playerClientId(player) {
  * (`tally_lives` in analysis/src/mortality.rs), so Studio's report and
  * dod-studio-cli agree (#2251): a second spawn before a death keeps the first,
  * a death with no spawn starts no life, and a death stamped before its spawn
- * is left out.
+ * is left out. The analyzer's list alternates Alive and Dead today, so these
+ * rules keep the two implementations in step rather than changing any report.
  */
 export function mortalityLifespans(mortality) {
   if (!mortality || mortality.length === 0) return [];
