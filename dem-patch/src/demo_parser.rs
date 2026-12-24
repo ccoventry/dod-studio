@@ -169,7 +169,7 @@ pub fn parse_demo_tolerant(
         } else {
             file_start.len()
         };
-    let (directory, damage) = match directory_headers(file_start, offset) {
+    let (directory, damage) = match directory_headers(file_start, header_len, offset) {
         Some(entries) => walk.entries(entries, bound),
         None => walk.fallback(frames_start, bound),
     };
@@ -205,12 +205,17 @@ pub const EMPTY_DIRECTORY_REASON: &str =
 pub const MAX_DIRECTORY_ENTRIES: u32 = 1024;
 
 /// A finalised demo's directory entries, frames not yet read, or `None` when
-/// the directory is not in the file or does not parse. Each entry's frame
-/// offset is checked against the file, as `parse_directory_entry` does. An
+/// the directory is not in the file or does not parse. Each entry's frames
+/// must start inside the file, as `parse_directory_entry` checks, and after its
+/// header: a copy that stopped inside the directory leaves offsets of 0. An
 /// entry count of 0 is no directory either: a copy that stopped after Windows
 /// gave the file its full size holds zeros where its directory should be, and
 /// reading that as an empty one left nothing to analyse (#2059).
-fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntry>> {
+fn directory_headers(
+    file_start: &[u8],
+    header_len: usize,
+    offset: i32,
+) -> Option<Vec<DirectoryEntry>> {
     if offset <= 0 || offset as usize > file_start.len() {
         return None;
     }
@@ -245,7 +250,8 @@ fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntr
         )
             .parse(i)
             .ok()?;
-        if frame_offset < 0 || frame_offset as usize > file_start.len() {
+        let frames_at = usize::try_from(frame_offset).ok()?;
+        if !(header_len..=file_start.len()).contains(&frames_at) {
             return None;
         }
         i = rest;

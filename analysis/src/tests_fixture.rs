@@ -401,6 +401,18 @@ pub(crate) mod damaged {
         }
     }
 
+    /// A copy that stopped inside the directory keeps its entry count, and its
+    /// entries' offsets are zeros. Read as entries they pointed at the demo's
+    /// own header, and the damage was there (#2059).
+    #[test]
+    fn a_copy_cut_off_inside_its_directory_reads_as_the_same_cut() {
+        let bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        for into in [1, 4 + 40, 4 + 92, 4 + 92 + 40] {
+            assert_reads_as_the_same_cut(&bytes, directory + into);
+        }
+    }
+
     /// A recording that never finished has no directory for the zeros to hold,
     /// and they are told by their number instead (#2059).
     #[test]
