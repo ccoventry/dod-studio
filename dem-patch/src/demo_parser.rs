@@ -194,9 +194,10 @@ pub fn parse_demo_tolerant(
 pub const EMPTY_DIRECTORY_REASON: &str =
     "the demo's directory is empty (zeros), as a copy that stopped before its end leaves it";
 
-/// More directory entries than this is not a directory: the hook's
-/// `demo_file::read_directory` takes 1 to this many, as the game does.
-const MAX_DIRECTORY_ENTRIES: u32 = 1024;
+/// More directory entries than this is not a directory: `playdemo` calls a
+/// demo with a count outside 1 to this many corrupt
+/// (`docs/goldsrc_hw_dll_survey.md` §13.1).
+pub const MAX_DIRECTORY_ENTRIES: u32 = 1024;
 
 /// A finalised demo's directory entries, frames not yet read, or `None` when
 /// the directory is not in the file or does not parse. Each entry's frame
