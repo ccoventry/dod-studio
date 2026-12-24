@@ -21,8 +21,9 @@ use super::frame_walk::{
 pub(crate) const END_SLACK_BYTES: usize = 64;
 /// Guard against a pathological file turning the search into an endless one.
 const MAX_HOLES: usize = 64;
-/// A segment trimmed back further than this many frames is given up on.
-const MAX_TRIM_FRAMES: usize = 4096;
+/// The most frames that read a trim may leave out with the damaged ones
+/// after them ([`trim_to_parse`]).
+const MAX_TRIM_LOSS_FRAMES: usize = 2048;
 /// Frames at each side of a hole whose times are checked against the
 /// recording around them ([`drop_misplaced_edge_frames`]).
 const EDGE_FRAMES: usize = 8;
@@ -116,15 +117,15 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         // Whether this stretch is kept up to where its frames stop.
         let mut kept_whole = starts.is_empty();
         if !starts.is_empty() {
-            match trim_to_parse(
-                bytes,
-                e0,
-                Segment {
-                    start: pos,
-                    stop: cut,
-                },
-                &starts,
-            ) {
+            let stretch = Segment {
+                start: pos,
+                stop: cut,
+            };
+            let trimmed = trim_to_parse(bytes, e0, stretch, &starts, hooks.is_cancelled);
+            if (hooks.is_cancelled)() {
+                return Err(BridgeError::Cancelled);
+            }
+            match trimmed {
                 Some(seg) => {
                     kept_whole = seg.stop == cut;
                     segments.push(seg);
@@ -137,7 +138,7 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
                     }
                 }
                 None if segments.is_empty() => return Err(BridgeError::NothingParses),
-                // A stretch between two holes that never parses is dropped.
+                // A stretch after a hole that never parses is dropped.
                 None => {}
             }
         }
@@ -230,29 +231,55 @@ fn next_resume(
     None
 }
 
-/// Trims frames off the end of `seg` until it parses, doubling how many each
-/// time. The frames right before a hole keep their headers while their
-/// messages are damaged, so a segment can walk perfectly and still not parse.
-fn trim_to_parse(bytes: &[u8], e0: usize, seg: Segment, starts: &[usize]) -> Option<Segment> {
-    let mut trimmed = 0usize;
-    loop {
-        if trimmed >= starts.len() || trimmed > MAX_TRIM_FRAMES {
+/// Trims frames off the end of `seg` until it parses. The frames right before
+/// a hole keep their headers while their messages are damaged, so a segment
+/// can walk perfectly and still not parse. Each trim doubles the last, however
+/// far that goes: a damaged frame early in a long stretch costs what follows
+/// it, not the good part before it. A trim found by doubling can be nearly
+/// twice what is needed, so one past [`MAX_TRIM_LOSS_FRAMES`] is narrowed to
+/// within that many frames of the shortest that parses. `None` when not even
+/// the segment's first frame parses (its first past the signon, for the
+/// segment that holds that), or once `is_cancelled`.
+fn trim_to_parse(
+    bytes: &[u8],
+    e0: usize,
+    seg: Segment,
+    starts: &[usize],
+    is_cancelled: &dyn Fn() -> bool,
+) -> Option<Segment> {
+    // `seg` without its last `trimmed` frames.
+    let less = |trimmed: usize| Segment {
+        start: seg.start,
+        stop: match trimmed {
+            0 => seg.stop,
+            _ => starts[starts.len() - trimmed],
+        },
+    };
+    let reads = |trimmed: usize| parses(&probe_demo(bytes, e0, less(trimmed)));
+    let first_kept = seg.start.max(e0);
+    let most = starts.iter().filter(|start| **start > first_kept).count();
+
+    let mut too_little = 0;
+    let mut enough = 0;
+    while !reads(enough) {
+        if enough == most || is_cancelled() {
             return None;
         }
-        let stop = if trimmed == 0 {
-            seg.stop
-        } else {
-            starts[starts.len() - trimmed]
-        };
-        let candidate = Segment {
-            start: seg.start,
-            stop,
-        };
-        if parses(&probe_demo(bytes, e0, candidate)) {
-            return Some(candidate);
-        }
-        trimmed = if trimmed == 0 { 1 } else { trimmed * 2 };
+        too_little = enough;
+        enough = (enough * 2).clamp(1, most);
     }
+    while enough - too_little > MAX_TRIM_LOSS_FRAMES {
+        if is_cancelled() {
+            return None;
+        }
+        let middle = too_little + (enough - too_little) / 2;
+        if reads(middle) {
+            enough = middle;
+        } else {
+            too_little = middle;
+        }
+    }
+    Some(less(enough))
 }
 
 /// A demo of one segment for a parse check: entry 0 then the segment. The

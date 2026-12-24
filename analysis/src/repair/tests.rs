@@ -257,24 +257,45 @@ fn a_demo_damaged_to_its_end_is_repaired_up_to_the_break() {
 }
 
 /// A hole, a resume point after it that reads, and then damage inside a
-/// frame too far from the end for the trim to reach: the stretch after the
-/// hole never parses whole, so it is left out and the repair is the recording
-/// up to the hole. It says so, rather than reporting a repair that lost
-/// nothing.
+/// frame far from the end: the stretch after the hole reads up to that frame,
+/// a third of the recording before the end. That part is kept, less at most
+/// the frames a trim may lose, and the repair says it ends early.
 #[test]
-fn a_stretch_after_the_last_hole_that_never_parses_is_reported_as_lost() {
+fn a_last_stretch_damaged_far_from_its_end_keeps_the_part_before_the_damage() {
     let original = crate::tests_fixture::fixture();
-    // Two thirds of the fixture: past the frames a resume point is checked
-    // on, and more than `MAX_TRIM_FRAMES` frames before the end.
     let mut bytes = message_damaged_fixture_at(2, 3);
     let at = original.len() / 4;
     bytes[at..at + 100_000].fill(0xEE);
     let outcome = repair(&bytes).expect("repairs");
-    let RepairOutcome::Repaired { report, .. } = outcome else {
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
         panic!("not repaired: {outcome:?}");
     };
-    assert!(report.percent_kept() < 30.0, "{report:?}");
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert!(report.percent_kept() > 62.0, "{report:?}");
+    assert!(report.percent_kept() < 70.0, "{report:?}");
     assert!(report.ends_at_last_hole, "{report:?}");
+    assert_eq!(report.checks.parse_error, None);
+    assert_eq!(find_first_hole(&bytes), None);
+}
+
+/// The same damage before the first hole: the recording up to it is kept, and
+/// the recording after the hole follows. The whole demo was refused as one
+/// that never reads.
+#[test]
+fn a_first_stretch_damaged_far_from_its_end_keeps_the_part_before_the_damage() {
+    let original = crate::tests_fixture::fixture();
+    let mut bytes = message_damaged_fixture_at(1, 4);
+    let at = original.len() * 2 / 3;
+    bytes[at..at + 100_000].fill(0xEE);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert!(report.percent_kept() > 54.0, "{report:?}");
+    assert!(!report.ends_at_last_hole, "{report:?}");
+    assert_eq!(report.checks.parse_error, None);
+    assert_eq!(find_first_hole(&bytes), None);
 }
 
 /// As above with the damaged frame near the end: the stretch after the hole is
