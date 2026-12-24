@@ -359,6 +359,12 @@ pub struct AppSettings {
     /// file of its own too, which wins over this field (`pc_id.rs`, #1530).
     #[serde(default)]
     pub pc_id: String,
+    /// This PC started with no settings file, so what older projects start
+    /// from (`project_settings_snapshot.rs`) waits for the first of them to
+    /// open: at the first starts Configuration holds a new install's
+    /// defaults. The frontend doesn't carry it; `save_settings` does.
+    #[serde(default)]
+    pub snapshot_waits_for_project: bool,
     /// The one-time look at the pinned folders ran (#533): older builds
     /// pinned every folder + Add Folder scanned, and Studio lists them once
     /// so the user can unpin the ones they never chose.
@@ -671,6 +677,7 @@ impl Default for AppSettings {
             audit_look_in_zips: false,
             setup_dismissed: false,
             pc_id: String::new(),
+            snapshot_waits_for_project: false,
             pinned_folders_reviewed: false,
             scan_include_subfolders: default_scan_include_subfolders(),
             players: native::player_overrides::PlayerTable::default(),
@@ -715,7 +722,7 @@ impl AppSettings {
         let path = settings_path();
         use crate::settings_load::{Loaded, fresh_after_unreadable, read_file};
         let mut settings = match read_file(&path) {
-            Loaded::Missing => return Self::default(),
+            Loaded::Missing => return crate::settings_load::fresh_install(),
             Loaded::Unreadable(line) => {
                 native::log_markdown(&line);
                 return fresh_after_unreadable();

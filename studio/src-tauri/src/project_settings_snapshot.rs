@@ -1,7 +1,9 @@
 // project_settings_snapshot.rs
 // The one snapshot of Configuration that every project made before #1085
 // starts from (build plan decision 6): taken the first time a build with
-// project settings runs, then never changed, so an older project opened later
+// project settings runs (on a PC with no settings file yet, when the first
+// older project opens: until then Configuration holds a new install's
+// defaults), then never changed, so an older project opened later
 // gets the same settings however Configuration has changed since, and the
 // order projects are opened in doesn't matter.
 //
@@ -34,12 +36,30 @@ const FILE_NAME: &str = "project_settings_snapshot.json";
 /// user can still look at it.
 const DAMAGED_NAME: &str = "project_settings_snapshot.damaged.json";
 
-/// What `keep_project_settings_snapshot` answers: the snapshot in effect, and
-/// whether this call is the one that took it.
+/// The snapshot in effect, and whether this call is the one that took it.
 #[derive(Debug, Serialize)]
 pub struct KeptSnapshot {
     pub snapshot: Value,
     pub taken: bool,
+}
+
+/// What the settings say about taking a snapshot of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Configuration {
+    /// The player's own.
+    Theirs,
+    /// A new PC's: `AppSettings::snapshot_waits_for_project`.
+    NewPc,
+    /// Standing in for a settings.json that couldn't be read (#1820).
+    Reset,
+}
+
+/// When `keep_project_settings_snapshot` is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotMoment {
+    StudioStart,
+    OlderProjectOpening,
 }
 
 /// A snapshot as the frontend writes it: an object with a `settings` object.
@@ -135,19 +155,31 @@ pub fn keep_snapshot_in(dir: &Path, candidate: Value) -> Result<KeptSnapshot, St
     }
 }
 
-/// [`keep_snapshot_in`], but with nothing taken when settings.json couldn't
-/// be read at this start (`settings_reset`, #1820): Configuration then holds
-/// a new install's settings, and a snapshot of those would be every older
-/// project's for good. The next start with a readable file takes it.
-fn keep_unless_reset(
+/// [`keep_snapshot_in`], but with none taken while Configuration holds a new
+/// install's settings, which would then be every older project's for good:
+/// - when settings.json couldn't be read at this start (#1820). The next
+///   start with a readable file takes it;
+/// - at the start of a new PC, `Ok(None)`: it is taken when the first older
+///   project opens, from Configuration as it is by then.
+///
+/// One taken before is answered either way.
+fn keep_when_theirs(
     dir: &Path,
     candidate: Value,
-    settings_reset: bool,
-) -> Result<KeptSnapshot, String> {
-    if settings_reset && !matches!(read_snapshot(&dir.join(FILE_NAME)), Ok(Some(_))) {
-        return Err(crate::messages::settings::SNAPSHOT_NOT_FROM_RESET.to_string());
+    configuration: Configuration,
+    moment: SnapshotMoment,
+) -> Result<Option<KeptSnapshot>, String> {
+    let waits = configuration == Configuration::NewPc && moment == SnapshotMoment::StudioStart;
+    if (waits || configuration == Configuration::Reset)
+        && !matches!(read_snapshot(&dir.join(FILE_NAME)), Ok(Some(_)))
+    {
+        return if waits {
+            Ok(None)
+        } else {
+            Err(crate::messages::settings::SNAPSHOT_NOT_FROM_RESET.to_string())
+        };
     }
-    keep_snapshot_in(dir, candidate)
+    keep_snapshot_in(dir, candidate).map(Some)
 }
 
 /// The app's settings folder, where settings.json is.
@@ -158,19 +190,31 @@ fn settings_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// The frontend's one call, at every start: keeps `snapshot` if none was
-/// taken before, and answers with the one in effect. Logs the take, once.
+/// The frontend's call at every start, and again as an older project opens
+/// when the start answered `null` (a new PC, which has none yet): keeps
+/// `snapshot` if none was taken before, and answers with the one in effect.
+/// Logs the take, once.
 #[tauri::command(async)]
 pub async fn keep_project_settings_snapshot(
     state: tauri::State<'_, SettingsManager>,
     snapshot: Value,
-) -> Result<KeptSnapshot, String> {
-    let settings_reset = lock_or_recover(&state.inner).kept.was_reset();
+    moment: SnapshotMoment,
+) -> Result<Option<KeptSnapshot>, String> {
+    let configuration = {
+        let settings = lock_or_recover(&state.inner);
+        if settings.kept.was_reset() {
+            Configuration::Reset
+        } else if settings.snapshot_waits_for_project {
+            Configuration::NewPc
+        } else {
+            Configuration::Theirs
+        }
+    };
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         let dir = settings_dir();
-        let kept = keep_unless_reset(&dir, snapshot, settings_reset)?;
-        if kept.taken {
+        let kept = keep_when_theirs(&dir, snapshot, configuration, moment)?;
+        if let Some(kept) = kept.as_ref().filter(|k| k.taken) {
             let taken_at = kept.snapshot["takenAt"].as_str().unwrap_or_default();
             native::log_markdown(&crate::messages::settings::snapshot_taken(
                 &dir.join(FILE_NAME),
@@ -255,15 +299,40 @@ mod tests {
     #[test]
     fn a_reset_configuration_is_never_the_snapshot() {
         let dir = Scratch::new("snapshot_reset");
-        assert!(keep_unless_reset(&dir, snapshot(1280), true).is_err());
+        let keep = |width, configuration| {
+            keep_when_theirs(
+                &dir,
+                snapshot(width),
+                configuration,
+                SnapshotMoment::StudioStart,
+            )
+        };
+        assert!(keep(1280, Configuration::Reset).is_err());
         assert!(!dir.path().join(FILE_NAME).exists());
-        assert!(
-            keep_unless_reset(&dir, snapshot(2560), false)
-                .expect("keep")
-                .taken
-        );
-        let later = keep_unless_reset(&dir, snapshot(1280), true).expect("the kept one");
-        assert_eq!(later.snapshot["settings"]["picture"]["width"], 2560);
+        let taken = keep(2560, Configuration::Theirs).expect("keep");
+        assert!(taken.expect("one is taken").taken);
+        let later = keep(1280, Configuration::Reset).expect("the kept one");
+        let later = later.expect("one was taken").snapshot;
+        assert_eq!(later["settings"]["picture"]["width"], 2560);
+    }
+
+    /// A new PC's defaults are never frozen: its starts take nothing, however
+    /// many there are, and the first older project to open takes Configuration
+    /// as it is then, which every later one gets.
+    #[test]
+    fn a_new_pc_takes_the_snapshot_when_an_older_project_opens() {
+        let dir = Scratch::new("snapshot_new_pc");
+        let keep = |width, moment| {
+            keep_when_theirs(&dir, snapshot(width), Configuration::NewPc, moment).expect("keep")
+        };
+        assert!(keep(1280, SnapshotMoment::StudioStart).is_none());
+        assert!(keep(1280, SnapshotMoment::StudioStart).is_none());
+        assert!(!dir.path().join(FILE_NAME).exists());
+        let first = keep(1920, SnapshotMoment::OlderProjectOpening).expect("taken");
+        assert!(first.taken);
+        let later = keep(2560, SnapshotMoment::StudioStart).expect("the kept one");
+        assert!(!later.taken);
+        assert_eq!(later.snapshot["settings"]["picture"]["width"], 1920);
     }
 
     /// Something that isn't a snapshot is refused, and nothing is written.

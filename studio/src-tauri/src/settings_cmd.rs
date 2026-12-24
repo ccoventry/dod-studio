@@ -102,6 +102,7 @@ pub async fn save_settings(
         settings.settings_migrations = guard.settings_migrations.max(settings.settings_migrations);
         settings.pov_own_spray_notice = guard.pov_own_spray_notice;
         settings.hints_follow_ah_notice = guard.hints_follow_ah_notice;
+        settings.snapshot_waits_for_project = guard.snapshot_waits_for_project;
         // The id the frontend made for a new PC is kept apart too (#1530).
         if settings.pc_id != guard.pc_id {
             settings.pc_id =

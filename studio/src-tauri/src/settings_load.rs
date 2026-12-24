@@ -42,6 +42,14 @@ pub(crate) fn read_file(path: &Path) -> Loaded {
     ))
 }
 
+/// A new PC's settings, for a missing file.
+pub(crate) fn fresh_install() -> AppSettings {
+    AppSettings {
+        snapshot_waits_for_project: true,
+        ..AppSettings::default()
+    }
+}
+
 /// A fresh install's settings, standing in for a file that exists but
 /// couldn't be read: the toast at start-up says so.
 pub(crate) fn fresh_after_unreadable() -> AppSettings {

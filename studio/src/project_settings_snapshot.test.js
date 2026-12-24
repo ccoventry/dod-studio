@@ -129,6 +129,19 @@ describe('startSnapshot', () => {
     expect(snap.settings.picture.captureFps).toBe(60);
   });
 
+  it('waits on a new PC, and takes the form as it is when the first older project opens', async () => {
+    const f = form({ resolution_width: 1280 });
+    const keep = vi.fn(async (snapshot, moment) => (moment === 'studio_start' ? null : { snapshot, taken: true }));
+    expect(await startSnapshot(() => f, { keep })).toBe(null);
+    f.resolution_width = 2560;
+    const [first, second] = await Promise.all([snapshotInEffect(), snapshotInEffect()]);
+    expect(first.settings.picture.width).toBe(2560);
+    expect(second).toBe(first);
+    f.resolution_width = 640;
+    expect(await snapshotInEffect()).toBe(first);
+    expect(keep.mock.calls.map(([, moment]) => moment)).toEqual(['studio_start', 'older_project_opening']);
+  });
+
   it('is null, and says so in the log, when the backend fails', async () => {
     const keep = vi.fn(async () => { throw new Error('disk full'); });
     expect(await startSnapshot(() => form(), { keep })).toBe(null);

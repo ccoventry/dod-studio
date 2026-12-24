@@ -108,6 +108,28 @@ fn pc_id_roundtrip_and_default() {
     assert!(old.pc_id.is_empty());
 }
 
+/// A PC with no settings file waits with the snapshot older projects start
+/// from; one with a file, whatever its age, doesn't (#1085).
+#[test]
+fn only_a_pc_without_a_settings_file_waits_with_the_snapshot() {
+    let dir = crate::test_support::Scratch::new("settings_new_pc");
+    let path = dir.path().join("settings.json");
+    assert!(matches!(
+        crate::settings_load::read_file(&path),
+        crate::settings_load::Loaded::Missing
+    ));
+    let mut fresh = crate::settings_load::fresh_install();
+    assert!(fresh.snapshot_waits_for_project);
+    // Still at the next start: the first save wrote the defaults.
+    fresh.save_to(&path, "0.0.0-test").expect("saves");
+    let crate::settings_load::Loaded::Read(next) = crate::settings_load::read_file(&path) else {
+        panic!("the saved file reads");
+    };
+    assert!(next.snapshot_waits_for_project);
+    let old: AppSettings = crate::settings_keep::read("{}").expect("an older file reads");
+    assert!(!old.snapshot_waits_for_project);
+}
+
 /// Open Recent's list survives a save, and a file from before it has none (#935).
 #[test]
 fn recent_projects_roundtrip_and_default() {

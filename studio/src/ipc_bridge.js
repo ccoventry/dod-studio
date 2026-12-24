@@ -64,10 +64,12 @@ export async function takeOpenFiles() {
 
 /** Keeps `snapshot` as the settings snapshot older projects start from
  *  (#1085, project_settings_snapshot.js) unless one was taken before.
- *  Resolves `{ snapshot, taken }`, the snapshot in effect; rejects with the
+ *  `moment` is `studio_start` or `older_project_opening`. Resolves
+ *  `{ snapshot, taken }`, the snapshot in effect, or null at the start of a
+ *  new PC, which takes none until an older project opens; rejects with the
  *  backend's error, which the caller logs. */
-export async function keepProjectSettingsSnapshot(snapshot) {
-  return invoke("keep_project_settings_snapshot", { snapshot })
+export async function keepProjectSettingsSnapshot(snapshot, moment) {
+  return invoke("keep_project_settings_snapshot", { snapshot, moment })
     .catch((err) => {
       console.error("IPC Execution Error (keep_project_settings_snapshot):", err);
       throw err;

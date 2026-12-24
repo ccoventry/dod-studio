@@ -2,7 +2,9 @@
 // The one snapshot of Configuration every project made before #1085 starts
 // from (build plan decision 6). It is taken at the first start of a build
 // with project settings, from Configuration as it is then, and kept for good
-// (project_settings_snapshot.rs, a file of its own beside settings.json).
+// (project_settings_snapshot.rs, a file of its own beside settings.json). A
+// new PC takes it when the first older project opens instead: at its first
+// starts Configuration holds a new install's defaults, nobody's choice.
 // An older project opened later takes this snapshot, not Configuration as it
 // is that day, so setting Configuration up for another movie never reaches a
 // project that wasn't saved in this build yet, and the order older projects
@@ -84,6 +86,24 @@ export function snapshotDay(takenAt) {
 // The snapshot in effect, as a promise of a usable snapshot or null, once
 // startSnapshot has run.
 let inEffect = null;
+// Takes the snapshot from the form as it is now: set at the start of a new
+// PC, which has none yet, until an older project opens.
+let takeForProject = null;
+
+/** Offers `form` as the snapshot at `moment` (ipc_bridge.js's
+ *  keepProjectSettingsSnapshot). Resolves the one in effect, or null when
+ *  the backend takes none yet; rejects when it can't be kept or used. */
+async function offerSnapshot(form, moment, { keep, now }) {
+  const candidate = snapshotFromForm(form, { takenAt: now().toISOString() });
+  const migrations = await loadMigrations();
+  candidate.schema = migrations.CURRENT_SCHEMA;
+  candidate.appVersion = await getAppVersion();
+  const kept = await keep(candidate, moment);
+  if (!kept) return null;
+  const snapshot = usableSnapshot(kept.snapshot, migrations);
+  if (!snapshot) throw new Error('the kept snapshot has no usable settings block');
+  return snapshot;
+}
 
 /**
  * Reads the form now (`readForm()`, settings_sync.js's reader) and keeps it
@@ -91,38 +111,41 @@ let inEffect = null;
  * one in effect, which an older project then takes. main.js calls this once,
  * right after the settings are loaded into the form, before anything can open
  * a project. The form is read before any await, so a later edit can't get in.
- * A failure is logged; older projects then take Configuration as it is when
- * they open, as before.
+ * On a new PC the backend keeps none yet, and the form is read again as the
+ * first older project opens (snapshotInEffect). A failure is logged; older
+ * projects then take Configuration as it is when they open, as before.
  */
 export function startSnapshot(readForm, { keep = keepProjectSettingsSnapshot, now = () => new Date() } = {}) {
-  const form = readForm();
-  if (!form) {
-    inEffect = Promise.resolve(null);
-    return inEffect;
-  }
-  const candidate = snapshotFromForm(form, { takenAt: now().toISOString() });
-  inEffect = (async () => {
-    const migrations = await loadMigrations();
-    candidate.schema = migrations.CURRENT_SCHEMA;
-    candidate.appVersion = await getAppVersion();
-    const kept = await keep(candidate);
-    const snapshot = usableSnapshot(kept?.snapshot, migrations);
-    if (!snapshot) throw new Error('the kept snapshot has no usable settings block');
-    return snapshot;
-  })().catch((err) => {
+  takeForProject = null;
+  const failed = (err) => {
     logFrontendEvent(projectSnapshotFailedLine(err));
     return null;
-  });
+  };
+  const take = async (moment) => {
+    const form = readForm();
+    return form ? offerSnapshot(form, moment, { keep, now }) : null;
+  };
+  inEffect = take('studio_start').then((snapshot) => {
+    if (!snapshot) takeForProject = () => take('older_project_opening').catch(failed);
+    return snapshot;
+  }).catch(failed);
   return inEffect;
 }
 
-/** The snapshot an older project takes: null when none was started (no
- *  settings loaded) or it failed. Waits for one still being kept. */
-export function snapshotInEffect() {
-  return inEffect || Promise.resolve(null);
+/** The snapshot an older project that is opening takes: null when none was
+ *  started (no settings loaded) or it failed. Waits for one still being kept,
+ *  and on a new PC takes it now. */
+export async function snapshotInEffect() {
+  await inEffect;
+  if (takeForProject) {
+    inEffect = takeForProject();
+    takeForProject = null;
+  }
+  return inEffect;
 }
 
 /** Forgets the snapshot in effect, for tests. */
 export function resetSnapshotForTests() {
   inEffect = null;
+  takeForProject = null;
 }

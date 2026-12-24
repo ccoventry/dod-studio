@@ -133,7 +133,7 @@ pub const SNAPSHOT_NOT_FROM_RESET: &str =
     "the settings file couldn't be read, so Configuration holds a new install's settings";
 
 /// The snapshot was taken: once per PC, the first start of a build with
-/// project settings.
+/// project settings, or the first older project opened on a new PC.
 pub fn snapshot_taken(path: &Path, taken_at: &str, elapsed_ms: u128) -> String {
     format!(
         "📁 **Settings** — took the snapshot of Configuration that older projects start from: {} (taken {taken_at}, {elapsed_ms} ms)",
