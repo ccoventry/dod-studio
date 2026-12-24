@@ -177,8 +177,7 @@ impl RunnerBook {
 
 #[cfg(test)]
 mod tests {
-    use super::super::autosave::fixtures::{autosave_job, session};
-    use super::super::autosave::recovered_jobs;
+    use super::super::autosave::fixtures::{autosave_job, rows_of};
     use super::*;
     use native::hlcr::autosave::RenderJobStatus as AutosaveJobStatus;
     use native::hlcr::renderer::segment_runners::RunnerSlot;
@@ -209,11 +208,11 @@ mod tests {
 
     /// Three jobs with the given statuses.
     fn jobs_with(statuses: [&str; 3]) -> Vec<RenderJobRuntime> {
-        let mut jobs = recovered_jobs(&session(vec![
+        let mut jobs = rows_of(vec![
             autosave_job("a", AutosaveJobStatus::Pending, true),
             autosave_job("b", AutosaveJobStatus::Pending, true),
             autosave_job("c", AutosaveJobStatus::Pending, true),
-        ]));
+        ]);
         for (job, status) in jobs.iter_mut().zip(statuses) {
             job.status = status.to_string();
         }

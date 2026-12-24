@@ -9,8 +9,9 @@
 // a `.render_autosave.json` crash-recovery lockfile, and a wake lock held
 // for the batch's duration.
 
+use crate::project_folders::ProjectFolders;
 use crate::render_custom_args_log::{log_custom_args_once, take_codec};
-use crate::render_export_dirs::LiveExportDirs;
+use crate::render_export_dirs::{ExportSource, JobExportDirs, LiveExportDirs};
 use crate::render_live_ffmpeg::{FfmpegInUse, LiveFfmpegPath, path_for_setting};
 use crate::render_live_resumable::LiveResumable;
 use crate::render_log_stats::{self, BatchTotals, RenderStats};
@@ -32,7 +33,7 @@ use native::shared::paths::take_key;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -54,7 +55,8 @@ mod job_view;
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_path, mark_finished_in_autosave_to, recovered_config, recovered_jobs,
+    RecoverySettings, autosave_path, mark_finished_in_autosave_to, recovered_config,
+    recovered_jobs, write_autosave_to,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -140,6 +142,9 @@ struct RenderJobRuntime {
     /// (#2010); read when the row is made. A render reads the frames at this
     /// rate when there is one (#14).
     take_fps: Option<u32>,
+    /// The folders this job renders to, its project's own (#1085): one batch
+    /// can hold the clips of several projects.
+    export_dirs: JobExportDirs,
     /// This take's render history (#438), read from its `dodstudio_take.json`
     /// when the job is queued and kept current as attempts start and end.
     history: Vec<HistoryEntry>,
@@ -300,9 +305,8 @@ pub struct RenderManager {
     room_volume: Arc<RwLock<Option<String>>>,
     /// The export folders as Settings saved them last (#1430).
     export_dirs: LiveExportDirs,
-    /// `export_dirs`' change count as `last_config` took its folders: Start
-    /// takes Settings' list only when it changed after that.
-    config_dirs_count: AtomicU64,
+    /// The open project's own folders (#1085), which its jobs follow.
+    project_folders: ProjectFolders,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
     ffmpeg: LiveFfmpegPath,
@@ -330,12 +334,13 @@ struct SchedulerHandles {
     capture_held: Arc<AtomicBool>,
     room_volume: Arc<RwLock<Option<String>>>,
     export_dirs: LiveExportDirs,
+    project_folders: ProjectFolders,
     resumable: LiveResumable,
 }
 
 /// What one job's config takes from the moment it starts rather than from
-/// the batch's: the export folders (#1430) and "Resumable renders" (#1451)
-/// as Settings has them now, its share of the threads (and the live one its
+/// the batch's: its export folders as they are now (#1430), "Resumable
+/// renders" (#1451) as Settings has it now, its share of the threads (and the live one its
 /// segments recount from, #1512), the runners its segments may use (#1512),
 /// and its clip tag.
 struct PerJob {
@@ -399,7 +404,7 @@ impl RenderManager {
             capture_held: Arc::new(AtomicBool::new(false)),
             room_volume: Arc::new(RwLock::new(None)),
             export_dirs: LiveExportDirs::default(),
-            config_dirs_count: AtomicU64::new(0),
+            project_folders: ProjectFolders::default(),
             resumable: LiveResumable::default(),
             ffmpeg: LiveFfmpegPath::default(),
         }
@@ -431,10 +436,16 @@ impl RenderManager {
     }
 
     /// The export folders as Settings has them (#1430), which settings
-    /// loading and `save_settings` update: a running batch's next renders go
-    /// to them, and so does Start Render Batch on the rows already listed.
+    /// loading and `save_settings` update: every row queued from them that
+    /// has not started yet follows.
     pub(crate) fn export_dirs(&self) -> LiveExportDirs {
         self.export_dirs.clone()
+    }
+
+    /// The folders of the projects opened in this run, which the page's
+    /// `set_project_folders` keeps: a project's rows follow its own.
+    pub(crate) fn project_folders(&self) -> ProjectFolders {
+        self.project_folders.clone()
     }
 
     /// "Resumable renders" as Settings has it (#1451), which settings loading
@@ -605,19 +616,32 @@ impl RenderManager {
         let queued = lock_or_recover(&self.last_config).clone();
         match queued {
             Some(mut config) => {
-                // The folders Settings has now, when they changed after the
-                // last scan brought its own (#1430). Unchanged, the scan's
-                // stand: they may be the open project's (#1085).
-                let count = self.config_dirs_count.load(Ordering::SeqCst);
-                if let Some(live) = self.export_dirs.changed_since(count) {
-                    config.export_directories = live;
-                }
+                // For the room made before the batch only: each job renders
+                // to its own (`job_config`).
+                config.export_directories = self.queued_export_dirs(jobs);
                 Ok((config, starting))
             }
             None => Err(lock_or_recover(&self.recovery_gap)
                 .clone()
                 .unwrap_or_else(|| crate::messages::NOTHING_QUEUED_TO_RENDER.to_string())),
         }
+    }
+
+    /// Every folder a Queued row of `jobs` would render to if it started now,
+    /// each once: its project's own (#1085), or Settings', with a change
+    /// since it was queued taken (#1430).
+    fn queued_export_dirs(&self, jobs: &[RenderJobRuntime]) -> Vec<PathBuf> {
+        let mut all: Vec<PathBuf> = Vec::new();
+        for job in jobs.iter().filter(|j| j.status == "Queued") {
+            let mut own = job.export_dirs.clone();
+            own.refresh(&self.export_dirs, &self.project_folders);
+            for dir in own.dirs() {
+                if !all.contains(dir) {
+                    all.push(dir.clone());
+                }
+            }
+        }
+        all
     }
 
     /// Puts an autosaved batch back as the job list (#770), with the config
@@ -627,11 +651,9 @@ impl RenderManager {
         session: RenderSessionData,
         settings: &RecoverySettings,
     ) -> Vec<RenderJobView> {
-        let jobs = recovered_jobs(&session);
+        let jobs = recovered_jobs(&session, settings, &self.export_dirs);
         match recovered_config(&session, settings) {
             Ok(config) => {
-                self.config_dirs_count
-                    .store(self.export_dirs.count(), Ordering::SeqCst);
                 *lock_or_recover(&self.last_config) = Some(config);
                 *lock_or_recover(&self.recovery_gap) = None;
             }
@@ -661,6 +683,7 @@ impl RenderManager {
             capture_held: self.capture_held.clone(),
             room_volume: self.room_volume.clone(),
             export_dirs: self.export_dirs.clone(),
+            project_folders: self.project_folders.clone(),
             resumable: self.resumable.clone(),
         }
     }
@@ -970,10 +993,6 @@ fn spawn_scheduler(
         // What this run's renders add up to, for its end line (#1864).
         let mut totals = BatchTotals::default();
         let batch_started = std::time::Instant::now();
-        // The export pool follows Settings while the batch runs (#1430):
-        // Render While Capturing keeps one batch going for days.
-        let mut export_dirs = handles.export_dirs.follow(&config.export_directories);
-        // So does the FFmpeg (#1658): a Retry after fixing the setting runs it.
         // Each take folder's volume, looked up once (it asks Windows): the
         // start order reads it under the jobs lock every pass while a capture
         // holds (#1438).
@@ -1038,11 +1057,13 @@ fn spawn_scheduler(
             }
 
             let mut attempts_started: Vec<(String, RenderAttempt)> = Vec::new();
-            let (exports_now, exports_changed) = export_dirs.current();
-            let exports_now = exports_now.to_vec();
-            if exports_changed {
-                log_markdown(&crate::messages::render::export_dirs_changed(&exports_now));
+            // The export folders follow Settings, or the row's project, while
+            // the batch runs (#1430): Render While Capturing keeps one batch
+            // going for days.
+            for dirs in handles.move_export_dirs(&autosave_path(), &config) {
+                log_markdown(&crate::messages::render::export_dirs_changed(&dirs));
             }
+            // So does the FFmpeg (#1658): a Retry after fixing the setting runs it.
             // Once a pass, before the jobs lock: every job of it runs the same.
             ffmpeg.apply_for(&app, &mut config, handles.resumable.is_on());
             let started_any = {
@@ -1137,7 +1158,7 @@ fn spawn_scheduler(
                                 &config,
                                 job,
                                 PerJob {
-                                    export_directories: exports_now.to_vec(),
+                                    export_directories: job.export_dirs.dirs().to_vec(),
                                     thread_share: starting_share,
                                     clip_tag,
                                     resumable: handles.resumable.is_on(),
@@ -1220,6 +1241,28 @@ fn spawn_scheduler(
 }
 
 impl SchedulerHandles {
+    /// Moves the rows whose list of export folders changed since they were
+    /// queued to the folders it has now, and returns each new list once, for
+    /// the log. The recovery file at `autosave` follows, unless a Clear Queue
+    /// took it away.
+    fn move_export_dirs(&self, autosave: &Path, config: &RenderConfig) -> Vec<Vec<PathBuf>> {
+        let mut guard = lock_or_recover(&self.jobs);
+        let mut moved: Vec<Vec<PathBuf>> = Vec::new();
+        for job in guard.iter_mut() {
+            if job
+                .export_dirs
+                .refresh(&self.export_dirs, &self.project_folders)
+                && !moved.iter().any(|m| m == job.export_dirs.dirs())
+            {
+                moved.push(job.export_dirs.dirs().to_vec());
+            }
+        }
+        if !moved.is_empty() && !self.clearing.load(Ordering::SeqCst) {
+            write_autosave_to(autosave, &self.render_session, &guard, config);
+        }
+        moved
+    }
+
     /// Ends the batch when no row is Rendering or Queued: the wake lock, the
     /// recovery file and its session, `is_rendering` and the rest go in the
     /// same jobs lock as the check. A scan, a Retry or a Reset (which write the
@@ -1320,8 +1363,8 @@ async fn scan_and_merge(
         payload.max_concurrent_renders,
     ));
 
-    // Read before the walk, so folders changed while it runs reach Start.
-    let dirs_count = state.export_dirs.count();
+    // Read before the walk, so folders changed while it runs reach the rows.
+    let export_source = ExportSource::now(&state.export_dirs, &state.project_folders);
     // Open before the walk: a take whose delete ends from here on is left out
     // of this scan's merge, whatever its folder holds then (#2022).
     let scan = crate::take_leaving::scan_window();
@@ -1408,6 +1451,7 @@ async fn scan_and_merge(
         codec: config.target_codec,
         custom_codec_args: config.custom_codec_args.clone(),
         fps: config.fps,
+        export_dirs: JobExportDirs::new(&payload.export_directories, export_source),
     };
 
     let (summary, empty) = state.merge_into_list(
@@ -1432,7 +1476,6 @@ async fn scan_and_merge(
     } else {
         // What the next Start runs with; a batch already rendering keeps the
         // config it started with.
-        state.config_dirs_count.store(dirs_count, Ordering::SeqCst);
         *lock_or_recover(&state.last_config) = Some(config);
         *lock_or_recover(&state.recovery_gap) = None;
     }
@@ -1514,8 +1557,9 @@ fn first_wave_pieces(
 /// Takes no settings of its own — a queued job carries its own
 /// codec/fps snapshot (including any Skip toggle applied while it sat
 /// Queued); concurrency and the source folder come from the queue payload
-/// via `last_config`, while the FFmpeg and the export folders are Settings' as
-/// they are at Start (#1658, #1430) and are followed while the batch runs.
+/// via `last_config`, while the FFmpeg is Settings' as it is at Start (#1658)
+/// and each job's export folders are its project's, or Settings' (#1430,
+/// #1085); both are followed while the batch runs.
 ///
 /// Every Queued row renders (#70): the tick boxes scope Cancel, Retry,
 /// Remove and Delete, not Start. A row to leave out is cancelled or removed.

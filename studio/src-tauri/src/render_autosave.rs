@@ -6,6 +6,7 @@
 // `render_manager`, which owns the job list these functions read and write.
 
 use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
+use crate::render_export_dirs::{JobExportDirs, LiveExportDirs};
 use crate::render_live_ffmpeg::path_for_setting;
 use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
@@ -87,6 +88,14 @@ fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
         custom_codec_args: Some(j.custom_codec_args.clone()),
         fps: Some(j.fps),
         take_fps: j.take_fps,
+        export_directories: Some(
+            j.export_dirs
+                .dirs()
+                .iter()
+                .map(|d| d.to_string_lossy().into_owned())
+                .collect(),
+        ),
+        export_project: j.export_dirs.project().map(str::to_string),
         // A stub from an older file stays a stub, so a recovery after this
         // write still asks for a scan instead of failing at the audio check.
         clip: (!is_stub_clip(&j.clip)).then(|| j.clip.clone()),
@@ -302,8 +311,9 @@ fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary>
 }
 
 /// The batch-wide settings a recovered batch takes from Settings, the same
-/// ones the Render tab puts in a scan's payload: the autosave doesn't hold
-/// them.
+/// ones the Render tab puts in a scan's payload. The autosave doesn't hold
+/// them, but for a project's own export folders, which each job carries
+/// (`JobExportDirs::recovered`).
 pub(super) struct RecoverySettings {
     ffmpeg_path: Option<String>,
     export_directories: Vec<String>,
@@ -322,7 +332,7 @@ impl From<&crate::settings_manager::AppSettings> for RecoverySettings {
 
 /// The `RenderConfig` Start needs for a recovered batch (#770): codec and
 /// fps from the autosave (each job also carries its own), FFmpeg, export
-/// pool and concurrency from current settings. A Queued job the autosave
+/// pool (each job has its own there too) and concurrency from current settings. A Queued job the autosave
 /// stored without its scanned take can't render, so that one needs a scan.
 pub(super) fn recovered_config(
     session: &RenderSessionData,
@@ -362,8 +372,13 @@ pub(super) fn recovered_config(
 /// The autosave's jobs as rows: Completed ones Finished, Pending ones Queued.
 /// Each job recovers with its own codec/fps (#85): the snapshot records them
 /// per job, and `set_render_job_codec` updates it when a job's Skip toggle
-/// changes. A snapshot from before that falls back to the batch's.
-pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntime> {
+/// changes. A snapshot from before that falls back to the batch's. Its export
+/// folders come back the same way ([`JobExportDirs::recovered`]).
+pub(super) fn recovered_jobs(
+    session: &RenderSessionData,
+    recovery: &RecoverySettings,
+    live: &LiveExportDirs,
+) -> Vec<RenderJobRuntime> {
     session
         .jobs
         .iter()
@@ -424,6 +439,12 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                     native::hlcr::take_meta::recorded_fps(std::path::Path::new(&rj.take_folder)),
                     rj.take_fps,
                 ),
+                export_dirs: JobExportDirs::recovered(
+                    rj.export_directories.as_deref(),
+                    rj.export_project.as_deref(),
+                    &recovery.export_directories,
+                    live,
+                ),
                 history: history_for(&rj.take_folder),
                 current_attempt: None,
                 attempt_clock: None,
@@ -465,6 +486,8 @@ pub(super) mod fixtures {
             custom_codec_args: Some(String::new()),
             fps: Some(60),
             take_fps: None,
+            export_directories: None,
+            export_project: None,
             clip: with_clip.then(|| clip(&take_folder)),
             take_folder,
         }
@@ -478,6 +501,11 @@ pub(super) mod fixtures {
             target_custom_codec_args: String::new(),
             jobs,
         }
+    }
+
+    /// `jobs` recovered from a file into rows.
+    pub fn rows_of(jobs: Vec<AutosaveJob>) -> Vec<RenderJobRuntime> {
+        recovered_jobs(&session(jobs), &settings(), &LiveExportDirs::default())
     }
 
     pub fn settings() -> RecoverySettings {
@@ -533,7 +561,7 @@ mod tests {
 
         let loaded: RenderSessionData = serde_json::from_str(&saved).unwrap();
         assert_eq!(serde_json::to_string(&loaded).unwrap(), saved);
-        let rows = recovered_jobs(&loaded);
+        let rows = recovered_jobs(&loaded, &settings(), &LiveExportDirs::default());
         let kinds: Vec<_> = rows
             .iter()
             .map(|j| (j.clip.clip_type, j.status.as_str()))

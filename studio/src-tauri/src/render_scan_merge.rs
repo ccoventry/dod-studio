@@ -13,6 +13,7 @@ use super::{
     HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream, history_for,
     last_finished_output,
 };
+use crate::render_export_dirs::JobExportDirs;
 use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
@@ -112,6 +113,8 @@ pub(super) struct NewJobSettings {
     pub codec: RenderCodec,
     pub custom_codec_args: String,
     pub fps: u32,
+    /// The export folders in effect, the open project's own (#1085).
+    pub export_dirs: JobExportDirs,
 }
 
 /// What a scan changed, for the toast and the log, and the counts Render
@@ -293,6 +296,7 @@ pub(super) fn merge_scan(
             custom_codec_args: settings.custom_codec_args.clone(),
             fps: settings.fps,
             take_fps: take.take_fps,
+            export_dirs: settings.export_dirs.clone(),
             history: take.history,
             current_attempt: None,
             attempt_clock: None,
@@ -382,6 +386,7 @@ impl RenderManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render_export_dirs::ExportSource;
     use native::hlcr::scanner::ClipType;
 
     fn clip(take_folder: &str, img_folder: &str) -> ClipData {
@@ -402,6 +407,10 @@ mod tests {
         }
     }
 
+    fn export_dirs() -> JobExportDirs {
+        JobExportDirs::new(&[], ExportSource::Settings { seen: 0 })
+    }
+
     fn row(id: &str, take_folder: &str, status: &str) -> RenderJobRuntime {
         RenderJobRuntime {
             id: id.to_string(),
@@ -417,6 +426,7 @@ mod tests {
             custom_codec_args: String::new(),
             fps: 300,
             take_fps: None,
+            export_dirs: export_dirs(),
             history: Vec::new(),
             current_attempt: None,
             attempt_clock: None,
@@ -440,6 +450,7 @@ mod tests {
             codec: RenderCodec::H264Software,
             custom_codec_args: String::new(),
             fps: 60,
+            export_dirs: export_dirs(),
         }
     }
 

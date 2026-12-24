@@ -208,7 +208,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(CaptureManager::new())
-        .manage(project_folders::ProjectFolders::default())
+        .manage(render_manager.project_folders())
         .manage(render_manager)
         .manage(take_preview_manager::TakePreviewManager::default())
         .manage(take_checks_manager::TakeChecksManager::default())
