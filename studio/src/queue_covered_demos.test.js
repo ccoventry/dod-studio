@@ -14,6 +14,7 @@ import { createReviewLibrary, libraryEntry } from './review_library.js';
 import { heldByCopies } from './same_highlight.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
 import { demoOf } from './test_fixtures/recording_copies.js';
+import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
 
 const cut = (name, ks, extra = {}) => demoOf(name, ks, { playback_frames: 900, ...extra });
 
@@ -78,6 +79,20 @@ describe('a scan adding demos (settleAdded)', () => {
     expect([...t.checked].sort()).toEqual([full.path, other.path]);
     expect(t.onMoved).toHaveBeenCalledWith([full.streaks[0]]);
     expect(t.toasts[0]).toMatch(/full\.dem replaced short\.dem.*Your work moved over/);
+  });
+
+  it('does not replace a demo in the project while its split runs, and the log says why (#2137)', async () => {
+    const [short, full] = [cut('short', [1]), demoOf('full', [1, 2])];
+    const t = setup([short, full]);
+    const endSplit = beginDemoJob(short.path, DEMO_JOB.SPLIT);
+    try {
+      const { replaced } = await t.copies.settleAdded([full]);
+      expect(replaced).toEqual([]);
+      expect(t.names()).toEqual(['short.dem', 'full.dem']);
+      expect(t.logs[0]).toBe('[copies] staying while a Split or Repair of them runs, whatever copy holds their highlights: C:\\demos\\short.dem');
+    } finally {
+      endSplit();
+    }
   });
 
   it('names the folders when both files have the same name', async () => {
@@ -434,6 +449,17 @@ describe('opening a project (offerOnOpen)', () => {
     expect(t.toasts).toEqual(["Nothing was removed: a batch or a review is using these demos. You'll be asked again when the project is next opened."]);
     expect(t.logs.at(-1)).toMatch(/no copy removed: a batch or a review/);
     expect(t.logs.join('\n')).not.toContain('no longer covered');
+  });
+
+  it('a yes after a repair of the copy started keeps it in the project (#2137)', async () => {
+    let endRepair = () => {};
+    try {
+      const t = await answerYesAfter((u) => { endRepair = beginDemoJob(u.demos[1].path, DEMO_JOB.REPAIR); });
+      expect(t.toasts).toEqual(['Nothing was removed: the demos or their files changed while the question was open.']);
+      expect(t.logs.join('\n')).toContain('staying while a Split or Repair of them runs');
+    } finally {
+      endRepair();
+    }
   });
 
   it('does not list a damaged demo Repair can bring more of back', async () => {

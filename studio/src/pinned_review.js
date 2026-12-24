@@ -8,6 +8,8 @@
 
 import { STRINGS } from './strings.js';
 import { logFrontendEvent } from './ipc_bridge.js';
+import { isAnyDialogOpen } from './themed_confirm.js';
+import { TURN_POLL_MS, waitMs } from './themed_confirm_turn.js';
 
 let reviewed = false;
 
@@ -89,13 +91,27 @@ function showList(pinned) {
 }
 
 /**
- * Runs once per launch, after the Setup window had its chance to open.
+ * Runs once per launch, after the Setup window had its chance to open. Like
+ * the other start-up prompts it waits its turn: with another dialog on screen
+ * (an interrupted render batch's), the list opens once that one closes, not
+ * on top of it.
  * @param {object} app  getPinned() the pinned list, unpin(folders) takes
  *   folders off it (and saves), isSetupOpen(), persist() saves the settings.
+ *   `dialogOpen` and `wait` are for tests.
  */
-export async function offerPinnedReview({ getPinned, unpin, isSetupOpen = () => false, persist }) {
-  const pinned = [...(getPinned() || [])];
-  const action = pinnedReviewAction({ reviewed, pinned, setupOpen: isSetupOpen() });
+export async function offerPinnedReview({
+  getPinned, unpin, isSetupOpen = () => false, persist, dialogOpen = () => isAnyDialogOpen(), wait = waitMs,
+}) {
+  const look = () => {
+    const pinned = [...(getPinned() || [])];
+    return { pinned, action: pinnedReviewAction({ reviewed, pinned, setupOpen: isSetupOpen() }) };
+  };
+  let { pinned, action } = look();
+  while (action === 'offer' && dialogOpen()) {
+    await wait(TURN_POLL_MS);
+    // Looked at again: the user may have pinned a folder, or opened Setup.
+    ({ pinned, action } = look());
+  }
   if (action === 'skip') return;
   if (action === 'mark') {
     reviewed = true;

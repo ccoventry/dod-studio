@@ -5,9 +5,12 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// What master_pane.js is handed to draw the groups, and the last menu opened.
+let queueGroups;
+let menuOpened;
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
-vi.mock('./master_pane.js', () => ({ setDemoGroupBadge: () => {}, setQueueGroups: () => {}, removeQueuedDemo: () => {} }));
-vi.mock('./context_menu.js', () => ({ createContextMenu: () => ({ open() {} }) }));
+vi.mock('./master_pane.js', () => ({ setDemoGroupBadge: () => {}, setQueueGroups: (wiring) => { queueGroups = wiring; }, removeQueuedDemo: vi.fn() }));
+vi.mock('./context_menu.js', () => ({ createContextMenu: () => ({ open(options) { menuOpened = options; } }) }));
 vi.mock('./take_index.js', () => ({ isDemoTracked: () => false }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ setDetailGroupParts: () => {} }));
@@ -16,6 +19,10 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 const { createDemoGroups } = await import('./demo_groups.js');
 const { DECISION } = await import('./demo_groups_logic.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
+
+const { showToast } = await import('./toast.js');
+const { removeQueuedDemo } = await import('./master_pane.js');
+const { DEMO_JOB, beginDemoJob } = await import('./queue_demo_jobs.js');
 
 const demo = (n) => ({ path: `C:/demos/p${n}.dem`, name: `p${n}.dem`, file_key: `100${n}-abc${n}` });
 const demos = [demo(1), demo(2)];
@@ -102,5 +109,23 @@ describe('answering the group question in the panel', () => {
     demos.pop();
     expect(groups.offers()).toEqual([]);
     demos.push(demo(2));
+  });
+});
+
+describe('removing a group', () => {
+  it('keeps every part while one is being split, and the toast says the group was not removed (#2137)', () => {
+    const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    const row = { classList: { add() {}, remove() {} } };
+    queueGroups.openMenu(queueGroups.viewOf(demos[0]), { at: {}, row });
+    const remove = menuOpened.items.at(-1).onSelect;
+    const end = beginDemoJob(demos[1].path, DEMO_JOB.SPLIT);
+    remove();
+    expect(removeQueuedDemo).not.toHaveBeenCalled();
+    expect(showToast.mock.lastCall[0]).toBe('The group was not removed. "p2.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    end();
+    remove();
+    expect(removeQueuedDemo).toHaveBeenCalledTimes(2);
   });
 });
