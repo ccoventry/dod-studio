@@ -1119,16 +1119,22 @@ pub fn batch_failed_see_log(reason: impl Display) -> String {
     format!("{reason} — see [HLAE] lines above in this log for timing.")
 }
 
-pub fn mklink_unusable_path(junction: impl Display, target: impl Display) -> String {
-    format!("Can't link {junction} to {target}: the path has characters mklink can't take")
+pub fn folder_link_unusable_path(junction: impl Display, target: impl Display) -> String {
+    format!("Can't link {junction} to {target}: the path is empty or not valid Unicode")
 }
 
-pub fn mklink_failed(junction: impl Display, target: impl Display, stderr: impl Display) -> String {
-    format!("Could not link {junction} to {target} (mklink): {stderr}")
+pub fn folder_link_failed(
+    junction: impl Display,
+    target: impl Display,
+    err: impl Display,
+) -> String {
+    format!("Could not link {junction} to {target}: {err}")
 }
 
-pub fn mklink_not_run(junction: impl Display, err: impl Display) -> String {
-    format!("Could not run mklink to link {junction}: {err}")
+/// A folder link's target is on a network share, which a junction can't
+/// point at (#1915).
+pub fn junction_to_network_path(target: impl Display) -> String {
+    format!("{target} is a network path; a folder link needs a local drive")
 }
 
 pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String {
@@ -1137,16 +1143,16 @@ pub fn capture_dir_create_failed(dir: impl Display, err: impl Display) -> String
 
 pub fn capture_dir_unusable_path(junction: impl Display, dir: impl Display) -> String {
     format!(
-        "Can't link {junction} to capture directory {dir}: the path has characters mklink can't take"
+        "Can't link {junction} to capture directory {dir}: the path is empty or not valid Unicode"
     )
 }
 
 pub fn capture_dir_link_failed(
     junction: impl Display,
     dir: impl Display,
-    stderr: impl Display,
+    err: impl Display,
 ) -> String {
-    format!("Could not link {junction} to capture directory {dir} (mklink): {stderr}")
+    format!("Could not link {junction} to capture directory {dir}: {err}")
 }
 
 pub fn invalid_demo_path(path: impl Display) -> String {
