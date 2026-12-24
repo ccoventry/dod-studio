@@ -165,6 +165,13 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     expect(menu.close).not.toHaveBeenCalled();
   });
 
+  it("Alt + Space keeps its default, so Windows opens the window's own menu", () => {
+    const { win } = menuPage({ activeElement: { tagName: 'BUTTON', closest: () => null } });
+    const event = key('keydown', { key: ' ', altKey: true });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it("Space on a menu's own button or item keeps its default, so it presses that", () => {
     for (const where of ['button', 'item']) {
       const { win } = menuPage({ activeElement: menuThing(where) });

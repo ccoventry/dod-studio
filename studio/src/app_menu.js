@@ -155,9 +155,10 @@ function isInMenu(el) {
 }
 
 /** Whether `e` is Space with the focus, `active`, outside the menus and not in
- *  a text field: the open menu keeps it from pressing a control behind it. */
+ *  a text field: the open menu keeps it from pressing a control behind it.
+ *  Alt + Space stays Windows' own window menu. */
 function isSpaceOutsideMenu(e, active) {
-  return e.key === ' ' && !isInMenu(active) && !isTextEntry(active);
+  return e.key === ' ' && !e.altKey && !isInMenu(active) && !isTextEntry(active);
 }
 
 /** Whether `el` is a menu's own button, File or Help. */
