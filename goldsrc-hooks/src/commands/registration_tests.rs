@@ -163,7 +163,7 @@ macro_rules! own_process_test {
 
 /// The argument hints of `ui/Commands.txt`'s commands (words, subcommands or
 /// a player), as opposed to a cvar's single value.
-const COMMAND_HINTS: [&str; 14] = [
+const COMMAND_HINTS: [&str; 15] = [
     "<name>...",
     "<player>",
     "<seconds: 1-120>",
@@ -176,6 +176,7 @@ const COMMAND_HINTS: [&str; 14] = [
     "form",
     "list|add|del|clear <model|hud.txt name>...",
     "load \"<file>\"|clear",
+    "next demo|back demo",
     "start \"<file>\"|away|hold|go|recording|stop",
     "yes|maybe|no|replay|next|back|stop",
 ];

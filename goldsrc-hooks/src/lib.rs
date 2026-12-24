@@ -254,6 +254,8 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
+//!   crashes the game in `client.dll` (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
 //!   Anniversary engine draw the world through `platform/gl_shaders` during
 //!   demo playback, which its `sv_allow_shaders` gate otherwise forbids.
@@ -337,6 +339,8 @@ mod commands;
 mod connect_guard;
 mod console_tokens;
 mod crash;
+mod crash_dump;
+mod crash_test;
 mod crosshair;
 mod crosshair_gap;
 mod crosshair_outline;
@@ -410,6 +414,7 @@ mod map_text;
 mod map_weather;
 mod map_wind;
 mod mg_reload_hint;
+mod minidump;
 mod missing_shots;
 mod msglog;
 mod nameplates;
@@ -454,6 +459,7 @@ mod review_keys;
 mod review_load;
 mod review_lock;
 mod review_progress;
+mod review_queue_file;
 mod review_speed;
 mod run_in_background;
 mod scan;
@@ -463,6 +469,7 @@ mod screen_effects;
 mod server_query;
 mod setting;
 mod settings_tab;
+mod spec_mode_guard;
 mod spec_xray;
 mod spectator_bars;
 mod spectator_buttons;
@@ -491,6 +498,7 @@ mod studio_pipe;
 mod teammate_info;
 mod tempent_fix;
 mod texture_hires;
+mod threads;
 mod voice;
 mod voice_menus;
 mod weapon_list;
