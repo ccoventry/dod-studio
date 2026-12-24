@@ -3086,3 +3086,108 @@ fn a_route_link_that_fails_is_logged() {
         crate::activity_log_dir().display()
     );
 }
+
+/// A config whose game folder and one capture folder are in `root`.
+#[cfg(windows)]
+fn route_config(root: &std::path::Path) -> PatcherConfig {
+    std::fs::create_dir_all(root.join("game")).unwrap();
+    PatcherConfig {
+        game_path: root.join("game").join("hl.exe").display().to_string(),
+        capture_directories: vec![root.join("caps")],
+        session_id: "session_1".into(),
+        ..PatcherConfig::default()
+    }
+}
+
+/// #2350: a real `_route_0` folder with a file in it (here a take the game
+/// wrote when no link was there) stops the build with an error naming it,
+/// and the folder and its file are left as they were.
+#[cfg(windows)]
+#[test]
+fn a_real_route_folder_with_a_file_stops_the_build_and_keeps_the_file() {
+    let root = Scratch::new("route_real_folder");
+    let config = route_config(&root);
+    let route = root.join("game").join("_route_0");
+    std::fs::create_dir_all(&route).unwrap();
+    let take = route.join("take.avi");
+    std::fs::write(&take, b"take").unwrap();
+
+    let err = make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap_err();
+
+    assert!(
+        err.to_string().contains(&route.display().to_string()),
+        "the error names the folder: {err}"
+    );
+    assert_eq!(std::fs::read(&take).unwrap(), b"take");
+    assert!(!crate::sys::junction::is_junction(&route));
+}
+
+/// #2350: an empty real `_route_0` folder stops the build too, and is not
+/// removed: it is still not Studio's link.
+#[cfg(windows)]
+#[test]
+fn an_empty_real_route_folder_stops_the_build_and_stays() {
+    let root = Scratch::new("route_empty_folder");
+    let config = route_config(&root);
+    let route = root.join("game").join("_route_0");
+    std::fs::create_dir_all(&route).unwrap();
+
+    assert!(make_route_junctions(&config, &std::collections::HashSet::from([0])).is_err());
+    assert!(route.is_dir());
+}
+
+/// A `_route_0` junction an earlier batch left is replaced by one to this
+/// batch's session folder, and the old target's takes stay.
+#[cfg(windows)]
+#[test]
+fn a_stale_route_junction_is_replaced() {
+    let root = Scratch::new("route_stale_link");
+    let config = route_config(&root);
+    let old_session = root.join("caps").join("old_session");
+    std::fs::create_dir_all(&old_session).unwrap();
+    std::fs::write(old_session.join("old_take.avi"), b"x").unwrap();
+    let route = root.join("game").join("_route_0");
+    crate::sys::junction::create(&route, &old_session).unwrap();
+
+    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
+
+    let new_session = root.join("caps").join("session_1");
+    std::fs::write(new_session.join("take.avi"), b"x").unwrap();
+    assert!(
+        route.join("take.avi").is_file(),
+        "the link points at the new session"
+    );
+    assert!(old_session.join("old_take.avi").is_file());
+    crate::sys::junction::remove(&route).unwrap();
+}
+
+/// #2350: the workspace's guard leaves a real `_route_N` folder, with takes
+/// in it or empty, alone when the batch ends, and still unlinks a junction.
+#[cfg(windows)]
+#[test]
+fn the_workspace_guard_leaves_a_real_route_folder_alone() {
+    let root = Scratch::new("route_guard_real_folder");
+    let game = root.join("game");
+    let real = game.join("_route_0");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("take.avi"), b"take").unwrap();
+    let target = root.join("caps");
+    std::fs::create_dir_all(&target).unwrap();
+    let link = game.join("_route_1");
+    crate::sys::junction::create(&link, &target).unwrap();
+    let empty = game.join("_route_2");
+    std::fs::create_dir_all(&empty).unwrap();
+
+    drop(WorkspaceGuard {
+        session_junction: game.join("session_junction"),
+        exit_trigger: game.join("exit_trigger"),
+        pool_junctions: vec![],
+        route_junctions: vec![real.clone(), link.clone(), empty.clone()],
+        scratch: crate::shared::paths::ScratchClear::default(),
+    });
+
+    assert_eq!(std::fs::read(real.join("take.avi")).unwrap(), b"take");
+    assert!(empty.is_dir(), "an empty real folder is not removed either");
+    assert!(!link.exists(), "the junction is unlinked");
+    assert!(target.is_dir(), "what the junction pointed at stays");
+}

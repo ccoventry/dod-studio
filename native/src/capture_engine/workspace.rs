@@ -188,8 +188,8 @@ impl Workspace {
         // every drive it routes blocks to. It has no way to clean them up —
         // it returns long before the capture ends — so they are listed here
         // by the same indices and unlinked with everything else. Indices this
-        // batch never routed to simply are not there, which `remove_dir`
-        // reports as NotFound and the guard ignores.
+        // batch never routed to simply are not there, and the guard skips
+        // them; a real folder of that name is left alone (#2350).
         let route_junctions: Vec<PathBuf> = (0..config.capture_directories.len())
             .map(|idx| hl_exe_parent.join(format!("_route_{}", idx)))
             .collect();

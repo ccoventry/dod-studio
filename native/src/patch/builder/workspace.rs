@@ -30,22 +30,12 @@ impl Drop for WorkspaceGuard {
                 e,
             ));
         }
-        // Unlink every dod_pool_N and _route_N junction. `remove_dir` unlinks a
-        // junction without touching what it points at, and NotFound is expected
-        // for any index this batch did not route to.
         for junction in self
             .pool_junctions
             .iter()
             .chain(self.route_junctions.iter())
         {
-            if let Err(e) = std::fs::remove_dir(junction)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
-                    junction.display(),
-                    e,
-                ));
-            }
+            unlink_batch_link(junction);
         }
         // Signal dirs (DOD_STUDIO_EXIT_TRIGGER) are directories, not files.
         // Use remove_dir_all; silently ignore NotFound, log anything else.
@@ -64,41 +54,105 @@ impl Drop for WorkspaceGuard {
     }
 }
 
+/// Unlinks one of a batch's `dod_pool_N` or `_route_N` links when the batch
+/// ends; what it points at stays. Nothing there is expected (an index the
+/// batch did not route to). Anything that is not a junction (a real folder or
+/// a file) is left and logged: the game makes a real folder of that name when
+/// it records through a link that is missing, so takes may be in it, and
+/// Studio never removes a user's folder (#2350).
+fn unlink_batch_link(path: &std::path::Path) {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) if crate::sys::junction::is_junction(path) => {
+            if let Err(e) = crate::sys::junction::remove(path) {
+                crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
+                    path.display(),
+                    e,
+                ));
+            }
+        }
+        Ok(_) => crate::log_markdown(&crate::messages::batch_links::cleanup_left_real_folder(
+            path.display(),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
+            path.display(),
+            e,
+        )),
+    }
+}
+
 /// Makes the `_route_<N>` junction beside `hl.exe` for every drive in
 /// `drives` that is a configured capture directory, pointing at its session
 /// folder (`<capture_dir>/<session_id>`, made if missing), so a block's
 /// `mirv_movie_filename _route_<N>/...` lands on that drive. A junction left
-/// from an earlier batch is replaced. Errors only when a capture directory's
-/// path can't be made absolute; a junction that fails to link is logged
-/// (#1915), since its drive's takes won't arrive.
+/// from an earlier batch is replaced.
+///
+/// Errors, before any link is made, when a `_route_<N>` name is taken by a
+/// real folder (empty or not) or a file ([`clear_route_link`]), and when a
+/// capture directory's path can't be made absolute. A junction that fails to
+/// link is only logged (#1915), since its drive's takes won't arrive.
 pub(super) fn make_route_junctions(
     config: &PatcherConfig,
     drives: &std::collections::HashSet<usize>,
 ) -> std::io::Result<()> {
     let game_path_buf = std::path::PathBuf::from(&config.game_path);
     let hl_exe_parent = game_path_buf.parent().unwrap_or(std::path::Path::new(""));
-    for &drive_idx in drives {
-        if let Some(out_dir) = config.capture_directories.get(drive_idx) {
-            let absolute_drive = std::path::absolute(out_dir)?;
-            let session_dir = if !config.session_id.is_empty() {
-                absolute_drive.join(&config.session_id)
-            } else {
-                absolute_drive
-            };
+    let routes: Vec<(std::path::PathBuf, &std::path::PathBuf)> = drives
+        .iter()
+        .filter_map(|&drive_idx| {
+            let out_dir = config.capture_directories.get(drive_idx)?;
+            Some((hl_exe_parent.join(format!("_route_{drive_idx}")), out_dir))
+        })
+        .collect();
+    // Every name is cleared first, so a folder in the way stops the batch
+    // with no link of this batch made yet.
+    for (junction_path, _) in &routes {
+        clear_route_link(junction_path)?;
+    }
+    for (junction_path, out_dir) in routes {
+        let absolute_drive = std::path::absolute(out_dir)?;
+        let session_dir = if !config.session_id.is_empty() {
+            absolute_drive.join(&config.session_id)
+        } else {
+            absolute_drive
+        };
 
-            if !session_dir.exists() {
-                let _ = std::fs::create_dir_all(&session_dir);
-            }
+        if !session_dir.exists() {
+            let _ = std::fs::create_dir_all(&session_dir);
+        }
 
-            let junction_path = hl_exe_parent.join(format!("_route_{}", drive_idx));
-            let _ = std::fs::remove_dir(&junction_path);
-
-            if let Err(e) = link_junction(&junction_path, &session_dir) {
-                crate::log_markdown(&e.line(&junction_path, &session_dir));
-            }
+        if let Err(e) = link_junction(&junction_path, &session_dir) {
+            crate::log_markdown(&e.line(&junction_path, &session_dir));
         }
     }
     Ok(())
+}
+
+/// Clears the name `path` for a `_route_<N>` link: a junction left from an
+/// earlier batch is unlinked (what it points at stays), and nothing there is
+/// fine. A real folder, empty or not, or a file is refused with an error
+/// naming it and is never removed: the game makes such a folder when it
+/// records through a missing link, so it may hold takes, and with it in the
+/// way every take of the batch would land there and be reported failed
+/// (#2350).
+fn clear_route_link(path: &std::path::Path) -> std::io::Result<()> {
+    let not_cleared = |e: std::io::Error| {
+        std::io::Error::new(
+            e.kind(),
+            crate::messages::batch_links::route_link_not_cleared(path.display(), &e),
+        )
+    };
+    match std::fs::symlink_metadata(path) {
+        Ok(_) if crate::sys::junction::is_junction(path) => {
+            crate::sys::junction::remove(path).map_err(not_cleared)
+        }
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            crate::messages::batch_links::route_folder_in_the_way(path.display()),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(not_cleared(e)),
+    }
 }
 
 /// Whether this batch routes each clip live (#1489): each block is written
