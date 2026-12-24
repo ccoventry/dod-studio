@@ -27,6 +27,25 @@
 //! fine, so it gets its own line and its own event, `DEMO_ENTITY_LIMIT`, with
 //! no offer to repair it.
 //!
+//! ## A demo forced to play as HLTV is not damaged either
+//!
+//! Under `dem_forcehltv 1` the demo player's server (`Core.dll`) builds what
+//! the client gets from the world it loaded, as HLTV: demo-only frames and
+//! the recorded view are dropped, the client data goes out empty and a
+//! `svc_director` joins the sign-on (`docs/goldsrc_forcehltv_pov.md`). A POV
+//! demo played that way can stop with `CL_ParseServerMessage: Illegible
+//! server message - svc_bad` partway, although it plays to the end as it was
+//! recorded (#2297). That stream is not the file's bytes: `viewdemo` read the
+//! whole file at load, and a file damaged on disk stops that load at the
+//! damage and then ends there like a healthy demo, never through
+//! `Host_Error` (below, #1394), so the parser's end comes from the HLTV
+//! stream. The `viewdemo` catch still reports the file's own damage. So a
+//! message-parser end while the demo playing was loaded with
+//! `dem_forcehltv 1` (`forcehltv_now::loaded_forced`) gets its own line and
+//! its own event, `DEMO_FORCED_HLTV`, with no offer to repair it: Repair
+//! cuts holes out of the file's frames, and a file whose frames read to the
+//! end has none (`analysis::repair::repair_demo` returns `NotDamaged`).
+//!
 //! ## `viewdemo`
 //!
 //! `DemoPlayer`'s loader (`Core.dll`) reads the whole file at load, prints
@@ -62,8 +81,8 @@
 //! reads: is a demo playing, which one, where its clock is. It stores that
 //! for [`poll`], which on the next frame prints the console line (after the
 //! engine's own), logs it and sends one `DEMO_DAMAGED` (or
-//! `DEMO_ENTITY_LIMIT`) event to Studio over the events pipe. Nothing runs
-//! per frame but one atomic load.
+//! `DEMO_ENTITY_LIMIT`, `DEMO_FORCED_HLTV`) event to Studio over the events
+//! pipe. Nothing runs per frame but one atomic load.
 //!
 //! `GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off for a session.
 //!
@@ -197,6 +216,20 @@ enum Cause {
     DamagedAtLoad,
     /// One of [`LIMITS`].
     EntityLimit,
+    /// One of [`REASONS`] from the message parser while the demo playing was
+    /// loaded with `dem_forcehltv 1`: not damage (see the module doc).
+    ForcedHltv,
+}
+
+impl Cause {
+    /// Whether the file itself is damaged, so the window, the screen and
+    /// Studio are told and Repair is offered.
+    fn is_damage(self) -> bool {
+        match self {
+            Cause::Damaged | Cause::DamagedAtLoad => true,
+            Cause::EntityLimit | Cause::ForcedHltv => false,
+        }
+    }
 }
 
 /// The console line's text, until #1373 settles the wording. `{at}` is the
@@ -215,6 +248,11 @@ const ENTITY_NOTICE: &str = "This demo stopped playing at {at}: it shows more \
 /// Added to [`ENTITY_NOTICE`] on the pre-Anniversary build, whose limit is
 /// the lower one (#207).
 const ENTITY_HINT_PRE: &str = " It plays on the 25th Anniversary engine, which holds more.";
+
+/// The console line for [`Cause::ForcedHltv`]. `{at}` is the demo time.
+const FORCED_HLTV_NOTICE: &str = "This demo stopped playing at {at}: forced HLTV \
+                                  (dem_forcehltv 1) doesn't work on it past there. The file \
+                                  is not damaged; with dem_forcehltv 0 it plays as it was recorded.";
 
 /// `{at}` when the demo's clock could not be read.
 const UNKNOWN_TIME: &str = "an unknown time";
@@ -394,6 +432,24 @@ fn classify(which: Which, fmt: &str) -> Option<(Cause, &'static str)> {
         .or_else(|| find(&LIMITS).map(|key| (Cause::EntityLimit, key)))
 }
 
+/// A [`classify`]d end read again for how the demo playing was loaded:
+/// `loaded_forced` is `forcehltv_now::loaded_forced()`. A message-parser
+/// damage reason under `dem_forcehltv 1` is [`Cause::ForcedHltv`], with the
+/// same key; anything else stays as it was. The frame reader's reasons are
+/// `playdemo`'s, which `dem_forcehltv` never touches.
+fn under_forced_hltv(
+    which: Which,
+    classified: (Cause, &'static str),
+    loaded_forced: Option<bool>,
+) -> (Cause, &'static str) {
+    match classified {
+        (Cause::Damaged, key) if which == Which::Error && loaded_forced == Some(true) => {
+            (Cause::ForcedHltv, key)
+        }
+        other => other,
+    }
+}
+
 /// `fmt` with its first `%s` replaced by `arg`, without the trailing
 /// newline: what the engine prints. Only the reasons' formats are expanded,
 /// and they take at most one string.
@@ -448,7 +504,8 @@ unsafe extern "C" fn on_host_end(which: u32, fmt: *const c_char, args: *const us
         return;
     };
     let playing = crate::engine::playing_demo();
-    let classified = classify(which, &fmt);
+    let classified = classify(which, &fmt)
+        .map(|c| under_forced_hltv(which, c, crate::forcehltv_now::loaded_forced()));
     if !playing && classified.is_none() {
         return;
     }
@@ -514,8 +571,9 @@ pub fn viewdemo_started(name: &str) {
     viewdemo::started(name.to_string(), path);
 }
 
-/// Says a demo is damaged (or hit the entity limit) everywhere it is said:
-/// the console, the hook log, the events pipe and [`tell`]'s.
+/// Says a demo is damaged (or hit the entity limit, or stopped under forced
+/// HLTV) everywhere it is said: the console, the hook log, the events pipe,
+/// and [`tell`]'s for damage only.
 fn report(damage: Damage) {
     NOTICED.fetch_add(1, Ordering::Relaxed);
     let at_text = damage
@@ -527,15 +585,20 @@ fn report(damage: Damage) {
     crate::commands::console_print(&format!("{}\n", notice(damage.cause, pre, &at_text)));
     unsafe {
         crate::debug::report(&format!(
-            "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}) (#1373)",
+            "demo_damage: {} stopped at {at_text} ({}): \"{}\" ({}){} (#1373)",
             path.as_deref().unwrap_or("a demo"),
             damage.clock,
             damage.message,
             damage.reason,
+            if damage.cause == Cause::ForcedHltv {
+                " under dem_forcehltv 1, not damage (#2297)"
+            } else {
+                ""
+            },
         ))
     };
     crate::events::send(&event_label(&damage, path.as_deref()));
-    if damage.cause == Cause::EntityLimit {
+    if !damage.cause.is_damage() {
         return;
     }
     if let Some(demo) = &damage.demo {
@@ -555,18 +618,20 @@ fn notice(cause: Cause, pre: bool, at_text: &str) -> String {
             let hint = if pre { ENTITY_HINT_PRE } else { "" };
             format!("{}{hint}", ENTITY_NOTICE.replace("{at}", at_text))
         }
+        Cause::ForcedHltv => FORCED_HLTV_NOTICE.replace("{at}", at_text),
     }
 }
 
 /// `DEMO_DAMAGED<tab>seconds<tab>reason<tab>path` (`DEMO_ENTITY_LIMIT` for
-/// the entity limit), for Studio. Tabs, as `BATCH_PROBLEM` uses, since the
-/// path can hold spaces. The path is last and left out, with its tab, when
+/// the entity limit, `DEMO_FORCED_HLTV` under forced HLTV), for Studio.
+/// Tabs, as `BATCH_PROBLEM` uses, since the path can hold spaces. The path is last and left out, with its tab, when
 /// the demo's name is not known: the pipe trims a line's end, so a trailing
 /// empty field would not arrive anyway. Seconds are empty when unknown.
 fn event_label(damage: &Damage, path: Option<&str>) -> String {
     let name = match damage.cause {
         Cause::Damaged | Cause::DamagedAtLoad => "DEMO_DAMAGED",
         Cause::EntityLimit => "DEMO_ENTITY_LIMIT",
+        Cause::ForcedHltv => "DEMO_FORCED_HLTV",
     };
     let at = damage.at.map(|t| format!("{t:.2}")).unwrap_or_default();
     let mut label = format!("{name}\t{at}\t{}", damage.reason);
@@ -726,6 +791,68 @@ mod tests {
     }
 
     #[test]
+    fn a_parser_end_under_forced_hltv_is_its_own_cause_not_damage() {
+        let illegible = "CL_ParseServerMessage: Illegible server message - %s\n";
+        let forced =
+            |which, fmt, loaded| classify(which, fmt).map(|c| under_forced_hltv(which, c, loaded));
+        assert_eq!(
+            forced(Which::Error, illegible, Some(true)),
+            Some((Cause::ForcedHltv, "illegible_message"))
+        );
+        assert_eq!(
+            forced(
+                Which::Error,
+                "CL_ParseServerMessage: Bad server message",
+                Some(true)
+            ),
+            Some((Cause::ForcedHltv, "bad_server_message"))
+        );
+        // Loaded as recorded, or not known (a playdemo, a launch-line
+        // viewdemo): damage, as before.
+        for loaded in [Some(false), None] {
+            assert_eq!(
+                forced(Which::Error, illegible, loaded),
+                Some((Cause::Damaged, "illegible_message")),
+                "{loaded:?}"
+            );
+        }
+        // The frame reader's ends and the entity limit keep their cause.
+        assert_eq!(
+            forced(Which::EndGame, "Bad demo length.\n", Some(true)),
+            Some((Cause::Damaged, "bad_length"))
+        );
+        assert_eq!(
+            forced(
+                Which::EndGame,
+                "CL_ParsePacketEntities: newindex == MAX_PACKET_ENTITIES",
+                Some(true)
+            ),
+            Some((Cause::EntityLimit, "entity_limit"))
+        );
+        assert_eq!(forced(Which::EndGame, "End of demo.\n", Some(true)), None);
+    }
+
+    #[test]
+    fn only_damage_is_told_to_the_window_the_screen_and_studio() {
+        assert!(Cause::Damaged.is_damage());
+        assert!(Cause::DamagedAtLoad.is_damage());
+        assert!(!Cause::EntityLimit.is_damage());
+        assert!(!Cause::ForcedHltv.is_damage());
+    }
+
+    #[test]
+    fn the_forced_hltv_notice_says_it_is_not_damaged_and_offers_no_repair() {
+        for pre in [true, false] {
+            let line = notice(Cause::ForcedHltv, pre, "5:35.53");
+            assert!(line.contains("5:35.53"), "{line}");
+            assert!(line.contains("not damaged"), "{line}");
+            assert!(line.contains("dem_forcehltv 1") && line.contains("dem_forcehltv 0"));
+            assert!(!line.to_lowercase().contains("repair"), "{line}");
+            assert!(!line.contains('\n'));
+        }
+    }
+
+    #[test]
     fn the_demo_path_resolves_dots_without_the_disk_and_keeps_a_share() {
         let opened = std::path::Path::new(r"\\server\share\Half-Life\dod\../demos/match1.dem");
         assert_eq!(
@@ -787,6 +914,15 @@ mod tests {
         assert_eq!(
             wire(&limit, Some(r"C:\x y\a.dem")),
             "[dod-studio] DEMO_ENTITY_LIMIT\t369.12\tentity_limit\tC:\\x y\\a.dem"
+        );
+        let forced = Damage {
+            cause: Cause::ForcedHltv,
+            reason: "illegible_message",
+            ..limit
+        };
+        assert_eq!(
+            wire(&forced, Some(r"C:\x y\a.dem")),
+            "[dod-studio] DEMO_FORCED_HLTV\t369.12\tillegible_message\tC:\\x y\\a.dem"
         );
     }
 

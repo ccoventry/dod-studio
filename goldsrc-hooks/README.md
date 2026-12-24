@@ -629,8 +629,10 @@ On by default; `GOLDSRC_HOOKS_DEMO_CONSOLE_KEYS=0` turns it off.
 
 `src/demo_damage.rs` notices a `playdemo` (or `timedemo`) that stops on a
 damaged frame, or at the engine's entity limit (256 on the pre-Anniversary
-build), and says so in the console, the hook log and a `DEMO_DAMAGED` /
-`DEMO_ENTITY_LIMIT` event to Studio (#1373): one entry detour on each of
+build), or a demo loaded with `dem_forcehltv 1` that stops in the message
+parser (not damage: the HLTV stream, not the file, #2297), and says so in
+the console, the hook log and a `DEMO_DAMAGED` / `DEMO_ENTITY_LIMIT` /
+`DEMO_FORCED_HLTV` event to Studio (#1373): one entry detour on each of
 `Host_EndGame` and `Host_Error`, both builds
 (`tools/verify_demo_damage_offsets.py`). Under `viewdemo`, which reaches
 neither, `src/demo_damage/viewdemo.rs` holds what the demo player loaded

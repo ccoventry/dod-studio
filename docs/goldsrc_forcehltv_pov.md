@@ -234,6 +234,14 @@ Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST. Both were recorded with `ds_
   `IsSpectateOnly()`. Under forcehltv that is true, so the hook counts it as
   HLTV and lets `+map` through; it does not matter, because forcehltv drops
   the type-3 frames that carry the recorder's presses.
+- A POV demo played as HLTV can stop partway with `CL_ParseServerMessage:
+  Illegible server message - svc_bad` and drop to the menu, although it plays
+  to the end as POV and scans as not damaged (`solifotw-greetz1` on
+  `dod_solitude2`, 5:35.53, PRE, twice; #2297). The cause in the HLTV stream
+  is not known. The file is not damaged, and Repair has nothing to cut out of
+  a file whose frames read to the end, so the hook's damaged-demo notice
+  says it stopped under forced HLTV and offers no Repair
+  (`goldsrc-hooks/src/demo_damage.rs`).
 
 ## Follow-ups
 
