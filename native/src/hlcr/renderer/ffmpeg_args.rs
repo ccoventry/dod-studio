@@ -216,25 +216,30 @@ pub(super) fn silent_track_bytes(frame_count: usize, fps: u32) -> u64 {
 
 /// How long a take with no sound's silent track may run: its picture's
 /// length plus a second, which `-shortest` then trims to the picture.
-/// The picture's rate is the one a frame sequence is read at, or a video's
-/// own from its AVI header (HLAE writes a video take as an AVI). `None`
-/// where either is unknown: a frame count of 0 (an autosave-recovered stub)
-/// or an unreadable header, and `-shortest` alone ends the track.
+/// The length is the larger of the row's frame count and the frames on disk
+/// now: a scan can stage a take that is still being written, and a Queued
+/// row keeps its count across later scans, so the row's count alone could
+/// cut the render short. The picture's rate is the one a frame sequence is
+/// read at, or a video's own from its AVI header (HLAE writes a video take
+/// as an AVI). `None` where either is unknown: no frames counted (an
+/// autosave-recovered stub whose take is gone) or an unreadable header, and
+/// `-shortest` alone ends the track.
 fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
-    if clip.frame_count == 0 {
+    let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
+    let frames = clip
+        .frame_count
+        .max(crate::hlcr::scanner::stream_frame_count(&stream));
+    if frames == 0 {
         return None;
     }
     let rate = match clip.video_file.as_deref() {
         None => f64::from(fps),
         Some(video) => {
-            let path = Path::new(&clip.take_folder)
-                .join(&clip.img_folder)
-                .join(video);
-            let (rate, scale) = crate::hlcr::scanner::avi_frame_rate(&path)?;
+            let (rate, scale) = crate::hlcr::scanner::avi_frame_rate(&stream.join(video))?;
             f64::from(rate) / f64::from(scale)
         }
     };
-    (rate > 0.0).then(|| clip.frame_count as f64 / rate + 1.0)
+    (rate > 0.0).then(|| frames as f64 / rate + 1.0)
 }
 
 /// The input that gives a render its sound: the take's wav, or
@@ -805,14 +810,20 @@ mod tests {
     /// wav would go, in every shape: the HUD's `-map 2:a` then maps it. The
     /// source is bounded to the picture's length and a second: 10 frames at
     /// the 30 fps a sequence is read at, or at a video's own 60 fps from its
-    /// AVI header. Unbounded where that length is unknown: a frame count of
-    /// 0, or a video whose header can't be read.
+    /// AVI header. A row whose count is stale (scanned while its take was
+    /// still being written) is bounded by the frames on disk: 10 says the
+    /// row, 45 the folder. Unbounded where that length is unknown: a frame
+    /// count of 0, or a video whose header can't be read.
     #[test]
     fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
         let take = crate::test_support::Scratch::new("silent_track_args");
         for stream in ["all", "hudcolor"] {
             std::fs::create_dir_all(take.join(stream)).unwrap();
             std::fs::write(take.join(stream).join("video.avi"), avi_at_60_fps()).unwrap();
+        }
+        std::fs::create_dir_all(take.join("seq")).unwrap();
+        for frame in 0..45 {
+            std::fs::write(take.join("seq").join(format!("{frame:05}.bmp")), b"").unwrap();
         }
         let no_sound = |clip: ClipData| ClipData {
             has_no_sound: true,
@@ -831,6 +842,11 @@ mod tests {
             (
                 no_sound(clip(ClipType::Single, "all", None, None, None)),
                 format!("{bmp_in} all/%05d.bmp {seq_track}"),
+            ),
+            // The row says 10 frames; the folder holds 45 now.
+            (
+                in_take(clip(ClipType::Single, "seq", None, None, None)),
+                format!("{bmp_in} seq/%05d.bmp -t 2.500 {track}"),
             ),
             (
                 no_sound(clip(
@@ -899,7 +915,8 @@ mod tests {
 
     /// #2300 in a real FFmpeg: a frame sequence and a HUD pair with no sound
     /// render with a 22,050 Hz stereo track that ends with the picture, to
-    /// H.264 (AAC) and ProRes (PCM). Skipped (passes) where no FFmpeg runs.
+    /// H.264 (AAC) and ProRes (PCM), all 45 frames on disk even where the
+    /// row's count is stale. Skipped (passes) where no FFmpeg runs.
     #[test]
     fn a_take_with_no_sound_renders_with_a_silent_track_in_a_real_ffmpeg() {
         let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
@@ -930,11 +947,12 @@ mod tests {
         make("all/%05d.bmp", "-start_number 0");
         make("hudcolor/video.avi", "-c:v utvideo -pix_fmt gbrp");
         make("hudalpha/video.avi", "-c:v utvideo -pix_fmt gbrp");
-        // The take's real frame count, so the silent track's bound (its
-        // picture's length and a second) is the one a render gets.
+        // A stale count: the row was scanned at 10 frames, while the take was
+        // still being written. The silent track's bound (the picture's length
+        // and a second) comes from the 45 frames on disk.
         let no_sound = |clip: ClipData| ClipData {
             has_no_sound: true,
-            frame_count: 45,
+            frame_count: 10,
             take_folder: take.path().to_string_lossy().into_owned(),
             ..clip
         };

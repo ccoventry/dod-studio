@@ -238,8 +238,10 @@ fn stream_dimensions(folder: &Path) -> (u32, u32) {
     read_bmp_dimensions(folder).unwrap_or((0, 0))
 }
 
-/// Frames in a stream folder, whichever shape it was captured in.
-fn stream_frame_count(folder: &Path) -> usize {
+/// Frames in a stream folder, whichever shape it was captured in. The
+/// renderer counts a take with no sound's picture again with it when the
+/// render starts (#2300).
+pub(crate) fn stream_frame_count(folder: &Path) -> usize {
     if let Some(video) = stream_video_path(folder) {
         // Only AVI carries the count somewhere this cheap to reach. An
         // OBS-written MP4 or MKV keeps it behind a container walk that is not
