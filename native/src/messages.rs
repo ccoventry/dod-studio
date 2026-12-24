@@ -24,6 +24,7 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod game_cfgs_line;
 pub mod game_folder;
 pub mod game_remote;
 pub mod game_requests;
@@ -1545,16 +1546,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 
 // ── game_config/cfg_warn.rs: activity log (#237) ───────────────────
 
-pub fn decal_flush_game_cfgs_set_values(found: impl Display) -> String {
-    format!(
-        "⚠️ **The game's own configs set values this pipeline depends on**: {found}. Nothing here \
-         changes them — they are yours. But `r_decals` decides how many decals the engine keeps, \
-         and the sweep is sized to it; `mirv_fov` decides what counts as on screen. Stating them \
-         in the app's Init Commands instead puts them where the pipeline can see them. The FOV \
-         above has been used for this capture; `r_decals` has not, because the pipeline's own pin \
-         runs after the config and would override it anyway."
-    )
-}
+// The game-configs line and its clauses live in `messages/game_cfgs_line.rs`.
 
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \
