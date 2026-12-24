@@ -791,6 +791,95 @@ fn a_default_name_two_takes_share_finishes_neither() {
     }
 }
 
+/// #2316 review: as above with an `old.wav` in `take0000` too. Studio
+/// renders `take0000` with its `sound.wav`, so the render of `take0000_old`
+/// still finishes `take0000_old` only.
+#[test]
+fn a_render_of_a_take_named_like_another_plus_a_wav_of_the_other_never_finishes_it() {
+    let capture = Scratch::new("take_cleanup_name_starts_another_wav");
+    let folder = capture.join("movies");
+    let take = folder.join("take0000");
+    let old = folder.join("take0000_old");
+    recorded_take(&take);
+    std::fs::write(take.join("old.wav"), vec![0u8; 100]).unwrap();
+    recorded_take(&old);
+    let out = rendered(&capture, "movies_take0000_old_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![old.clone()]);
+    assert_eq!(kept_after_finish(&old, is_file), None);
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316 review: once `A/A` is deleted or moved, nothing on disk tells
+/// `A/take0000`'s render from `A/A/take0000`'s, so a render saved before
+/// take names with the name both shared finishes `A/take0000` again. This
+/// pins that, as `docs/features.md` says ("while that folder is there").
+#[test]
+fn a_default_name_two_takes_shared_counts_again_once_the_other_folder_is_gone() {
+    let capture = Scratch::new("take_cleanup_namesake_folder_gone");
+    let folder = capture.join("A");
+    let near = folder.join("take0000");
+    recorded_take(&near);
+    recorded_take(&folder.join("A").join("take0000"));
+    let out = rendered(&capture, "A_take0000_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+    assert!(found(&capture).is_empty(), "while A/A is there");
+
+    std::fs::remove_dir_all(folder.join("A")).unwrap();
+    assert_eq!(found(&capture), vec![near.clone()]);
+    assert_eq!(kept_after_finish(&near, is_file), None);
+}
+
+/// #2316 review: a folder in the record named like it but holding no take
+/// of the take's name (`movies/movies`, no `take0000` in it) shares no
+/// default name with the take, so the take's render still finishes it.
+#[test]
+fn a_plain_folder_named_like_the_record_leaves_the_takes_render_its_own() {
+    let capture = Scratch::new("take_cleanup_plain_namesake_folder");
+    let folder = capture.join("movies");
+    let take = folder.join("take0000");
+    recorded_take(&take);
+    std::fs::create_dir_all(folder.join("movies")).unwrap();
+    let out = rendered(&capture, "movies_take0000_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![take.clone()]);
+    assert_eq!(kept_after_finish(&take, is_file), None);
+}
+
+/// #2316 review: a take folder named exactly like its record folder is
+/// never its own namesake. A record in `all` with the take `all/all`,
+/// which holds its stream folder `all`: the take's render, saved before
+/// take names as `all_all_all_...`, finishes it.
+#[test]
+fn a_take_named_like_its_record_folder_is_finished_by_its_own_render() {
+    let capture = Scratch::new("take_cleanup_take_named_like_record");
+    let folder = capture.join("all");
+    let take = folder.join("all");
+    recorded_take(&take);
+    let out = rendered(&capture, "all_all_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![take.clone()]);
+    assert_eq!(kept_after_finish(&take, is_file), None);
+}
+
 /// A partial OBS take (#2110) rendered by hand is finished by its history,
 /// and still never goes by itself: not after its clip finished, not to make
 /// room. A whole take beside it does.

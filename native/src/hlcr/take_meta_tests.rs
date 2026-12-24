@@ -486,10 +486,6 @@ fn a_default_name_names_a_take_only_with_its_stream_or_its_wav_next() {
         named("D:/o/movies_take0000_hud_ab12_2.mov"),
         take("take0000")
     );
-    assert_eq!(
-        named("D:/o/movies_take0000_voice_over_all_ab12.mp4"),
-        take("take0000")
-    );
     // A take beside it whose name starts with this one's, or a wav not in
     // the take.
     assert_eq!(
@@ -523,6 +519,52 @@ fn a_default_name_names_a_take_only_with_its_stream_or_its_wav_next() {
         ),
         take("take0000")
     );
+}
+
+/// #2316 review: a default name names a take with only the wav Studio
+/// renders it with (`scanner::chosen_wav`): `sound.wav` when the take has
+/// one, else its first wav by name, never another wav in it, so a take
+/// holding an `old.wav` never reads the render of a `take0000_old` beside it.
+#[test]
+fn a_default_name_names_a_take_only_with_the_wav_it_is_rendered_with() {
+    let take = |t: &str| VideoNames::Take(t.to_string());
+    let with_sound = || vec!["old.wav".to_string(), "sound.wav".to_string()];
+    let named = |path: &str| video_names(path, "movies", "take0000", with_sound);
+    assert_eq!(named("D:/o/movies_take0000_all_ab12.mp4"), take("take0000"));
+    assert_eq!(
+        named("D:/o/movies_take0000_old_all_ab12.mp4"),
+        VideoNames::Unsure
+    );
+    let without_sound = || vec!["Voice_Over.WAV".to_string(), "zz.wav".to_string()];
+    let named = |path: &str| video_names(path, "movies", "take0000", without_sound);
+    assert_eq!(
+        named("D:/o/movies_take0000_voice_over_all_ab12.mp4"),
+        take("take0000")
+    );
+    assert_eq!(
+        named("D:/o/movies_take0000_zz_hud_ab12.mov"),
+        VideoNames::Unsure
+    );
+}
+
+/// #2316 review: `parent_twice` for a take right in its record counts only
+/// a folder named like the record that holds a folder of the take's name,
+/// and never the take's own folder.
+#[test]
+fn only_a_namesake_folder_holding_the_take_name_counts_twice() {
+    let root = Scratch::new("take_meta_parent_twice");
+    let record = root.join("movies");
+    let parts = |take: &str| vec![take.to_string()];
+    std::fs::create_dir_all(record.join("take0000")).expect("take");
+    std::fs::create_dir_all(record.join("movies")).expect("plain folder");
+    assert!(!parent_twice(&record, &parts("take0000"), "movies"));
+    std::fs::create_dir_all(record.join("movies").join("take0000")).expect("namesake take");
+    assert!(parent_twice(&record, &parts("take0000"), "movies"));
+
+    // A take named like its record, holding a stream folder of that name.
+    let all = root.join("all");
+    std::fs::create_dir_all(all.join("all").join("all")).expect("take and stream");
+    assert!(!parent_twice(&all, &parts("all"), "all"));
 }
 
 /// #2316: a take two folders below the record, in a folder of its own

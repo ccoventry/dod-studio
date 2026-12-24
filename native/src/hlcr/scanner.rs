@@ -152,6 +152,17 @@ pub(super) fn collect_wav_files(take_folder: &Path) -> Vec<String> {
     wav_files
 }
 
+/// The wav a take is rendered with: `sound.wav` when the take has one, else
+/// the first of `wav_files` (`collect_wav_files`' order). Also what a
+/// render's default name is read by (`take_meta`), so the two can't drift.
+pub(super) fn chosen_wav(wav_files: &[String]) -> Option<String> {
+    if wav_files.iter().any(|f| f.to_lowercase() == "sound.wav") {
+        Some("sound.wav".to_string())
+    } else {
+        wav_files.first().cloned()
+    }
+}
+
 /// Immediate subdirectories of a take folder that hold one capture stream —
 /// either an HLAE frame sequence, identified by its `00000.bmp` first frame, or
 /// a single video written by `mirv_movie_ffmpeg`.
@@ -457,12 +468,7 @@ pub fn scan_folder_background(
             // Prioritize sound.wav if it exists. `None` means an OBS take —
             // its audio is already muxed into the video, so there is no wav
             // to pick among.
-            let sound_wav_exists = wav_files.iter().any(|f| f.to_lowercase() == "sound.wav");
-            let wav_to_use = if sound_wav_exists {
-                Some("sound.wav".to_string())
-            } else {
-                wav_files.first().cloned()
-            };
+            let wav_to_use = chosen_wav(&wav_files);
             // An OBS take Studio saw start late or fail to stop (#2110).
             let partial = crate::obs::take_state::partial_take(&take_folder);
 
