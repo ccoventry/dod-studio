@@ -1717,9 +1717,17 @@ pub fn decal_flush_spots_close_to_camera(nearest: f32, preferred: f32) -> String
     )
 }
 
-pub fn decal_flush_may_be_on_camera(frames: impl Display, samples: impl Display) -> String {
+pub fn decal_flush_may_be_on_camera(
+    spots: impl Display,
+    frames: impl Display,
+    samples: impl Display,
+) -> String {
+    let (spots, fall) = (
+        plural(&spots, "spot", "spots"),
+        plural(&spots, "falls", "fall"),
+    );
     format!(
-        "⚠️ **Flush decals may be on camera** — the chosen spots fall inside the camera cone \
+        "⚠️ **Flush decals may be on camera** — the chosen {spots} {fall} inside the camera cone \
          on {frames} of {samples} sampled in-clip frames. Review the takes."
     )
 }

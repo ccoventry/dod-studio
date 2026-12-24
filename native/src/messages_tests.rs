@@ -229,6 +229,16 @@ fn decal_flush_log_lines_match_their_original_inline_text() {
              drawn on cleared the line-of-sight test, so none should be in shot; this is the \
              margin narrowing, not a decal on screen."
     );
+    assert_eq!(
+        decal_flush_may_be_on_camera(1, 2, 40),
+        "⚠️ **Flush decals may be on camera** — the chosen spot falls inside the camera cone \
+             on 2 of 40 sampled in-clip frames. Review the takes."
+    );
+    assert_eq!(
+        decal_flush_may_be_on_camera(6, 2, 40),
+        "⚠️ **Flush decals may be on camera** — the chosen spots fall inside the camera cone \
+             on 2 of 40 sampled in-clip frames. Review the takes."
+    );
 }
 
 #[test]

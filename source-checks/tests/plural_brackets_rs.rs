@@ -4,8 +4,8 @@
 //! of every tracked `.rs` file of `native`, `studio/src-tauri`,
 //! `hl-demo-auditor` and `analysis` and fails with `file:line` for each word
 //! followed by `(s)`, `(es)` or `(ies)`. The JavaScript side has
-//! `plural_brackets_js.rs`; `goldsrc-hooks` (its console and log lines) is
-//! not read yet.
+//! `plural_brackets_js.rs` (added by #2322); `goldsrc-hooks` (its console
+//! and log lines) is not read yet.
 //!
 //! Comments are not read: a comment may say "the demo(s) that stay" about
 //! the code. Test files are read too, since a test that expects "take(s)"
