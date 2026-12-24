@@ -1,0 +1,320 @@
+use super::*;
+use crate::test_support::Scratch;
+
+/// The real layout: `<capture>/<session>/chain_JJ_bN/take0000/`. Returns the
+/// block folder (where the file goes) and the nested take folder HLAE makes
+/// -- and the guard, which the caller must hold: dropping it here would
+/// delete the tree before the test had looked at it.
+fn block_with_take(name: &str, session: &str, block: &str) -> (Scratch, PathBuf, PathBuf) {
+    let root = Scratch::new(format_args!("take_meta_{name}"));
+    let block_folder = root.join(session).join(block);
+    let take = block_folder.join("take0000");
+    std::fs::create_dir_all(&take).expect("take dirs");
+    (root, block_folder, take)
+}
+
+#[test]
+fn a_take_is_found_from_either_folder_render_studio_hands_out() {
+    let (_root, block, take) =
+        block_with_take("finds", "session_20260827_120000", "dodstudio_chain_01_b0");
+    write(&block, &SessionMeta::new("session_20260827_120000", 120)).expect("write");
+
+    // The scanner admits a take at the block folder or at the nested
+    // `take0000` inside it, depending on how it was found, so both resolve.
+    assert_eq!(read_for_take(&block).map(|m| m.capture_fps), Some(120));
+    assert_eq!(read_for_take(&take).map(|m| m.capture_fps), Some(120));
+}
+
+#[test]
+fn two_batches_at_different_rates_do_not_contaminate_each_other() {
+    // The question this design has to answer: capture some highlights at
+    // 120, then more at 300. Each batch gets its own session folder and each
+    // take carries its own file, so neither can speak for the other.
+    let root = Scratch::new("take_meta_two_batches");
+    let slow = root
+        .join("session_20260827_120000")
+        .join("dodstudio_chain_01_b0");
+    let fast = root
+        .join("session_20260827_130000")
+        .join("dodstudio_chain_01_b0");
+    std::fs::create_dir_all(&slow).expect("dirs");
+    std::fs::create_dir_all(&fast).expect("dirs");
+    write(&slow, &SessionMeta::new("session_20260827_120000", 120)).expect("write");
+    write(&fast, &SessionMeta::new("session_20260827_130000", 300)).expect("write");
+
+    assert_eq!(read_for_take(&slow).map(|m| m.capture_fps), Some(120));
+    assert_eq!(read_for_take(&fast).map(|m| m.capture_fps), Some(300));
+    assert_eq!(fps_mismatch_warning(&slow, 120), None);
+    assert!(fps_mismatch_warning(&fast, 120).is_some());
+}
+
+#[test]
+fn a_take_moved_into_another_session_keeps_its_own_settings() {
+    // The reason the file is per take rather than per session. Somebody
+    // consolidating takes by hand would otherwise silently relabel them with
+    // whatever folder they were dropped into — the exact bug this feature
+    // exists to catch, one level up.
+    let root = Scratch::new("take_meta_moved");
+    let origin = root.join("session_A").join("dodstudio_chain_01_b0");
+    let elsewhere = root.join("session_B");
+    std::fs::create_dir_all(&origin).expect("dirs");
+    std::fs::create_dir_all(&elsewhere).expect("dirs");
+    write(&origin, &SessionMeta::new("session_A", 120)).expect("write");
+    // A neighbour in the destination that says something different.
+    let neighbour = elsewhere.join("dodstudio_chain_02_b0");
+    std::fs::create_dir_all(&neighbour).expect("dirs");
+    write(&neighbour, &SessionMeta::new("session_B", 300)).expect("write");
+
+    let moved = elsewhere.join("dodstudio_chain_01_b0");
+    std::fs::rename(&origin, &moved).expect("move the take");
+
+    assert_eq!(
+        read_for_take(&moved).map(|m| m.capture_fps),
+        Some(120),
+        "the take was relabelled by the folder it was moved into"
+    );
+}
+
+#[test]
+fn a_take_with_no_metadata_is_not_a_problem() {
+    // Every take captured before this existed, and any folder assembled by
+    // hand. Silence is the correct answer, not a warning.
+    let (_root, _block, take) = block_with_take("absent", "session_x", "dodstudio_chain_01_b0");
+    assert_eq!(read_for_take(&take), None);
+    assert_eq!(fps_mismatch_warning(&take, 300), None);
+}
+
+#[test]
+fn an_unreadable_or_future_format_is_ignored_rather_than_guessed() {
+    let (_root, block, take) = block_with_take("garbage", "session_x", "dodstudio_chain_01_b0");
+    std::fs::write(block.join(TAKE_FILE), b"{not json").expect("write");
+    assert_eq!(read_for_take(&take), None);
+
+    let ahead = format!(
+        r#"{{"format":{},"session_id":"s","capture_fps":120}}"#,
+        FORMAT + 1
+    );
+    std::fs::write(block.join(TAKE_FILE), ahead).expect("write");
+    assert_eq!(read_for_take(&take), None, "a newer format was read anyway");
+    // Nor is it overwritten by a render's history.
+    let attempt = attempt_at(1, "all");
+    assert!(record_render_start(&take, &attempt).is_err());
+    assert!(
+        std::fs::read_to_string(block.join(TAKE_FILE))
+            .unwrap()
+            .contains(&format!("\"format\":{}", FORMAT + 1))
+    );
+}
+
+fn attempt_at(started_unix_ms: u64, stream: &str) -> RenderAttempt {
+    RenderAttempt {
+        started_unix_ms,
+        stream: stream.to_string(),
+        codec: "prores".to_string(),
+        custom_codec_args: String::new(),
+        fps: 300,
+        outcome: RenderOutcome::Started,
+        output_path: String::new(),
+        output_size_bytes: None,
+        error: None,
+    }
+}
+
+/// #438: an attempt reads as started until it ends, both streams of
+/// a take keep their own entries, and capture settings survive.
+#[test]
+fn render_history_records_each_attempt_and_its_outcome() {
+    let (_root, block, take) = block_with_take("history", "session_x", "dodstudio_chain_01_b0");
+    write(&block, &SessionMeta::new("session_x", 120)).expect("write");
+
+    record_render_start(&take, &attempt_at(10, "all")).expect("start all");
+    record_render_start(&take, &attempt_at(10, "hudcolor")).expect("start hud");
+    assert_eq!(read_history(&take)[0].outcome, RenderOutcome::Started);
+
+    record_render_end(
+        &take,
+        10,
+        "all",
+        RenderOutcome::Finished,
+        "D:/out/a.mov",
+        Some(42),
+        None,
+    )
+    .expect("end all");
+    record_render_end(
+        &take,
+        10,
+        "hudcolor",
+        RenderOutcome::Failed,
+        "",
+        None,
+        Some("ffmpeg exited 1".to_string()),
+    )
+    .expect("end hud");
+
+    let history = read_history(&take);
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].outcome, RenderOutcome::Finished);
+    assert_eq!(history[0].output_size_bytes, Some(42));
+    assert_eq!(history[1].outcome, RenderOutcome::Failed);
+    assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
+    let meta = read_for_take(&take).expect("meta");
+    assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
+}
+
+/// A started attempt is written as `started`, and one an older build
+/// wrote as `interrupted` reads as the same thing.
+#[test]
+fn started_outcome_reads_the_old_interrupted_name() {
+    assert_eq!(
+        serde_json::to_string(&RenderOutcome::Started).unwrap(),
+        "\"started\""
+    );
+    let old: RenderOutcome = serde_json::from_str("\"interrupted\"").unwrap();
+    assert_eq!(old, RenderOutcome::Started);
+}
+
+/// A take captured before the file existed gets one, in its block folder,
+/// and an older format-1 file keeps its capture rate.
+#[test]
+fn history_creates_the_file_and_reads_format_one() {
+    let (_root, block, take) = block_with_take("history_new", "session_x", "dodstudio_chain_01_b0");
+    record_render_start(&take, &attempt_at(5, "all")).expect("start");
+    assert!(block.join(TAKE_FILE).is_file());
+    assert!(!take.join(TAKE_FILE).exists());
+    assert_eq!(read_history(&take).len(), 1);
+    assert_eq!(
+        fps_mismatch_warning(&take, 300),
+        None,
+        "an unknown rate scolded"
+    );
+
+    let (_root2, block2, take2) =
+        block_with_take("format_one", "session_y", "dodstudio_chain_01_b0");
+    std::fs::write(
+        block2.join(TAKE_FILE),
+        r#"{"format":1,"session_id":"session_y","capture_fps":120}"#,
+    )
+    .expect("write");
+    assert!(read_history(&take2).is_empty());
+    assert!(fps_mismatch_warning(&take2, 300).is_some());
+}
+
+#[test]
+fn a_movie_take_file_is_unchanged_and_an_agr_take_says_what_it_is() {
+    // The two new fields are left out entirely for a movie take, so a file
+    // written today is byte-identical to one written before AGR mode.
+    let movie = serde_json::to_value(SessionMeta::new("s", 120)).unwrap();
+    assert_eq!(
+        movie,
+        serde_json::json!({"format": FORMAT, "session_id": "s", "capture_fps": 120})
+    );
+
+    let (_root, block, take) = block_with_take("agr", "session_x", "dodstudio_chain_01_b0");
+    write(&block, &SessionMeta::agr("s", 300, 60)).expect("write");
+    let read = read_for_take(&take).expect("an AGR take reads back");
+    assert_eq!(read.capture_mode.as_deref(), Some("agr"));
+    assert_eq!(read.agr_fps, Some(60));
+}
+
+#[test]
+fn a_render_uses_the_takes_own_rate_and_the_setting_only_without_one() {
+    let (_root, block, take) = block_with_take("render_fps", "session_x", "dodstudio_chain_01_b0");
+    assert_eq!(render_fps(&take, 300), (300, false), "no file: the setting");
+    write(&block, &SessionMeta::new("s", 0)).expect("write");
+    assert_eq!(
+        render_fps(&take, 300),
+        (300, false),
+        "an unknown rate: the setting"
+    );
+    write(&block, &SessionMeta::new("s", 120)).expect("write");
+    assert_eq!(render_fps(&take, 300), (120, true));
+    assert_eq!(render_fps(&block, 60), (120, true));
+    assert_eq!(recorded_fps(&take), Some(120));
+}
+
+#[test]
+fn a_matching_rate_says_nothing() {
+    let (_root, block, take) = block_with_take("match", "session_x", "dodstudio_chain_01_b0");
+    write(&block, &SessionMeta::new("s", 120)).expect("write");
+    assert_eq!(fps_mismatch_warning(&take, 120), None);
+}
+
+#[test]
+fn the_warning_states_the_direction_and_the_factor() {
+    let (_root, block, take) = block_with_take("mismatch", "session_x", "dodstudio_chain_01_b0");
+    write(&block, &SessionMeta::new("s", 120)).expect("write");
+
+    // The bug as it actually happened: captured at 120, rendered at 300.
+    let fast = fps_mismatch_warning(&take, 300).expect("a mismatch must be reported");
+    assert!(fast.contains("2.50x fast"), "{}", fast);
+    assert!(fast.contains("Set the render FPS to 120"), "{}", fast);
+
+    // And the other direction, which is just as wrong and reads differently.
+    let slow = fps_mismatch_warning(&take, 60).expect("a mismatch must be reported");
+    assert!(slow.contains("2.00x slow"), "{}", slow);
+}
+
+#[test]
+fn a_nonsense_recorded_rate_is_not_used_to_scold_the_user() {
+    // A zero would divide by zero and a negative is meaningless; either way
+    // there is nothing trustworthy to compare against.
+    let (_root, block, take) = block_with_take("zero", "session_x", "dodstudio_chain_01_b0");
+    write(&block, &SessionMeta::new("s", 0)).expect("write");
+    assert_eq!(fps_mismatch_warning(&take, 300), None);
+}
+
+#[test]
+fn the_walk_stops_before_it_reaches_a_capture_drive() {
+    // A file this far up describes a batch, or a drive, not this take.
+    let root = Scratch::new("take_meta_too_far");
+    let deep = root.join("a").join("b").join("c").join("take0000");
+    std::fs::create_dir_all(&deep).expect("dirs");
+    write(&root, &SessionMeta::new("s", 120)).expect("write");
+    assert_eq!(read_for_take(&deep), None);
+}
+
+#[test]
+fn our_own_file_is_recognisable_so_it_cannot_pass_as_captured_output() {
+    // `take_folder_has_content` decides a take landed by asking whether its
+    // folder is non-empty. Without this, an empty block plus our file would
+    // report a capture that never happened.
+    assert!(is_metadata(std::ffi::OsStr::new(TAKE_FILE)));
+    assert!(is_metadata(std::ffi::OsStr::new("DODSTUDIO_TAKE.JSON")));
+    assert!(is_metadata(std::ffi::OsStr::new(
+        crate::obs::take_state::FILE
+    )));
+    assert!(!is_metadata(std::ffi::OsStr::new("00000.bmp")));
+    assert!(!is_metadata(std::ffi::OsStr::new("sound.wav")));
+}
+
+#[test]
+fn a_takes_capture_settings_survive_a_render_writing_its_history() {
+    let (_root, block, take) = block_with_take("settings", "session_x", "dodstudio_chain_01_b0");
+    let settings = super::super::take_settings::CaptureSettings {
+        width: 1920,
+        lines: vec!["mirv_fov 90".into()],
+        hash: "v1-0123456789abcdef".into(),
+        ..Default::default()
+    };
+    let meta = SessionMeta {
+        settings: Some(settings.clone()),
+        ..SessionMeta::new("session_x", 120)
+    };
+    write(&block, &meta).expect("write");
+    record_render_start(&take, &attempt_at(10, "all")).expect("start");
+    let read = read_for_take(&take).expect("meta");
+    assert_eq!(read.settings, Some(settings));
+    assert_eq!(read.format, FORMAT);
+}
+
+#[test]
+fn a_take_file_without_settings_reads_as_not_recorded() {
+    let (_root, block, take) = block_with_take("no_settings", "session_x", "dodstudio_chain_01_b0");
+    std::fs::write(
+        block.join(TAKE_FILE),
+        r#"{"format":2,"session_id":"s","capture_fps":120}"#,
+    )
+    .unwrap();
+    assert_eq!(read_for_take(&take).expect("meta").settings, None);
+}
