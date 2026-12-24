@@ -221,7 +221,7 @@ fn a_failed_wait_gives_its_error_code() {
 #[cfg(windows)]
 fn serve<F: Fn(Vec<PathBuf>) + Send + 'static>(pipe: String, on_files: F) {
     match claim_or_forward(&pipe, &[]) {
-        Launch::Serving(server) => server.serve(on_files),
+        Launch::Serving(server) => server.serve(|| false, on_files),
         _ => panic!("the test's pipe was already taken"),
     }
 }
@@ -249,9 +249,12 @@ fn copies_started_together_end_up_in_one() {
                     Launch::Serving(server) => {
                         // Its own file is opened from its command line.
                         let _ = tx.send(vec![file]);
-                        server.serve(move |files| {
-                            let _ = tx.send(files);
-                        });
+                        server.serve(
+                            || false,
+                            move |files| {
+                                let _ = tx.send(files);
+                            },
+                        );
                         "serving"
                     }
                     Launch::Forwarded => "forwarded",
@@ -371,9 +374,12 @@ fn a_copy_that_found_the_pipe_taken_serves_it_once_free() {
         panic!("a bare launch beside a running copy took the pipe");
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    server.serve(move |files| {
-        let _ = tx.send(files);
-    });
+    server.serve(
+        || false,
+        move |files| {
+            let _ = tx.send(files);
+        },
+    );
     drop(old_copy);
     let file = [PathBuf::from(r"D:\later.dem")];
     let mut sent = false;
@@ -800,7 +806,7 @@ fn a_closing_copy_takes_nothing_and_the_sender_opens_its_files() {
         panic!("the test's pipe was already taken");
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    server.serve_unless_closing(
+    server.serve(
         || true,
         move |files| {
             let _ = tx.send(files);

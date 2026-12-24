@@ -444,18 +444,10 @@ impl PipeServer {
 
     /// Serves the pipe on a thread of its own, calling `on_files` with each
     /// request's files, and logs the handed-over files once per burst from
-    /// another thread ([`log_bursts`]).
-    pub fn serve<F>(self, on_files: F)
-    where
-        F: Fn(Vec<PathBuf>) + Send + 'static,
-    {
-        self.serve_unless_closing(|| false, on_files);
-    }
-
-    /// [`Self::serve`], taking no files while `closing` says this copy is on
-    /// its way out: a sender that waits for an answer then opens its files
-    /// itself (#2080).
-    fn serve_unless_closing<C, F>(self, closing: C, on_files: F)
+    /// another thread ([`log_bursts`]). Takes no files while `closing` says
+    /// this copy is on its way out: a sender that waits for an answer then
+    /// opens its files itself (#2080).
+    pub fn serve<C, F>(self, closing: C, on_files: F)
     where
         C: Fn() -> bool + Send + 'static,
         F: Fn(Vec<PathBuf>) + Send + 'static,
@@ -494,7 +486,7 @@ impl PipeServer {
         let slot = Arc::clone(&app);
         let closing_app = Arc::clone(&app);
         let closing = move || studio_is_closing(&closing_app);
-        self.serve_unless_closing(closing, move |files| {
+        self.serve(closing, move |files| {
             pending.push(&files);
             let Some(handle) = slot.get() else {
                 return;
