@@ -164,10 +164,12 @@ pub fn volumes_not_adopted(err: impl Display) -> String {
 }
 
 /// A copy kept because it isn't byte for byte the copy its group keeps:
-/// the audit's key reads only the first 64 KiB.
+/// the audit's key reads only the first 64 KiB. This and the four below say
+/// "Left where it is", since the Duplicates delete and Consolidate, which
+/// deletes nothing, both show them.
 pub fn copy_differs_from_kept(copy: &Path, keep: &Path, offset: u64) -> String {
     format!(
-        "Not deleted: {} is not an exact copy of {} (they differ from byte {}), so it may be a different demo",
+        "Left where it is: {} is not an exact copy of {} (they differ from byte {}), so it may be a different demo",
         shown(copy),
         shown(keep),
         offset
@@ -176,21 +178,21 @@ pub fn copy_differs_from_kept(copy: &Path, keep: &Path, offset: u64) -> String {
 
 pub fn kept_copy_missing(copy: &Path, keep: &Path) -> String {
     format!(
-        "Not deleted: {} could not be checked against the copy being kept, {}, which is no longer there",
+        "Left where it is: {} could not be checked against the copy being kept, {}, which is no longer there",
         shown(copy),
         shown(keep)
     )
 }
 
 pub fn copy_is_the_kept_copy(copy: &Path) -> String {
-    format!("Not deleted: {} is the copy being kept", shown(copy))
+    format!("Left where it is: {} is the copy being kept", shown(copy))
 }
 
 /// One of the two is on a drive that can't say whether they are two files or
 /// one reached by two paths.
 pub fn copy_not_told_apart(copy: &Path, keep: &Path) -> String {
     format!(
-        "Not deleted: {} may be the same file as the copy being kept, {}, reached by another path",
+        "Left where it is: {} may be the same file as the copy being kept, {}, reached by another path",
         shown(copy),
         shown(keep)
     )
@@ -198,7 +200,7 @@ pub fn copy_not_told_apart(copy: &Path, keep: &Path) -> String {
 
 pub fn copy_compare_failed(copy: &Path, keep: &Path, err: impl Display) -> String {
     format!(
-        "Not deleted: {} could not be compared with {}: {}",
+        "Left where it is: {} could not be compared with {}: {}",
         shown(copy),
         shown(keep),
         err

@@ -203,7 +203,7 @@ pub(crate) mod tests {
     fn messages_show_paths_without_the_verbatim_prefix() {
         assert_eq!(
             crate::messages::consolidate::copy_is_the_kept_copy(Path::new(r"\\?\C:\d\a.dem")),
-            r"Not deleted: C:\d\a.dem is the copy being kept"
+            r"Left where it is: C:\d\a.dem is the copy being kept"
         );
         assert_eq!(shown(Path::new(r"\\?\UNC\nas\d\a.dem")), r"\\nas\d\a.dem");
     }

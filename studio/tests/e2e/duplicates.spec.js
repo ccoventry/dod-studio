@@ -466,7 +466,7 @@ test('a copy the delete finds different is marked, unticked and counted out', as
   await page.evaluate(() => {
     window.__mockInvokeHandlers.delete_audit_files = ({ copies }) => ({
       deleted: [copies[0].path],
-      failed: [{ path: copies[1].path, error: 'Not deleted: E:\\old\\a.dem is not an exact copy of D:\\a.dem', not_a_copy: true }],
+      failed: [{ path: copies[1].path, error: 'Left where it is: E:\\old\\a.dem is not an exact copy of D:\\a.dem', not_a_copy: true }],
     });
   });
   await page.click('#delete-selected-audits-btn');
@@ -509,7 +509,7 @@ test('Consolidate never sends a copy marked different, and marks one it finds', 
       recycled: [],
       recycle_failed: [{
         path: '\\\\?\\F:\\downloads\\match.dem',
-        error: 'Not deleted: F:\\downloads\\match.dem is not an exact copy of C:\\Half-Life\\dod\\match.dem (they differ from byte 9), so it may be a different demo',
+        error: 'Left where it is: F:\\downloads\\match.dem is not an exact copy of C:\\Half-Life\\dod\\match.dem (they differ from byte 9), so it may be a different demo',
         not_a_copy: true,
       }],
       cancelled: false,
