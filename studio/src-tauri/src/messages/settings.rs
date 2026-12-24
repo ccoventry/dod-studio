@@ -1,6 +1,6 @@
 // messages/settings.rs
 // Activity-log lines of settings that fall back or move a file
-// (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`,
+// (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`, `pc_id.rs`,
 // `project_settings_snapshot.rs`) (#237).
 
 use std::fmt::Display;
@@ -112,6 +112,15 @@ pub fn copy_not_removed(copy: &Path, err: impl Display) -> String {
 
 pub fn project_switched(from: impl Display, to: impl Display) -> String {
     format!("📁 **Project** — switched {from} to {to}")
+}
+
+/// This PC's id couldn't be read from, or written to, the file it is kept in
+/// beside settings.json (`pc_id.rs`, #1530).
+pub fn pc_id_not_kept(path: &Path, err: impl Display) -> String {
+    format!(
+        "⚠️ **Settings** — this PC's id could not be kept in {}: {err}",
+        path.display()
+    )
 }
 
 // ── The settings snapshot older projects start from (project_settings_snapshot.rs, #1085) ──

@@ -355,7 +355,8 @@ pub struct AppSettings {
     pub setup_dismissed: bool,
     /// This PC's id (#1085): a project keeps its folders under it, so a
     /// project opened on another PC uses that PC's. Made by the frontend
-    /// (project_settings.js) the first time a file has none.
+    /// (project_settings.js) the first time a PC has none, and kept in a
+    /// file of its own too, which wins over this field (`pc_id.rs`, #1530).
     #[serde(default)]
     pub pc_id: String,
     /// The one-time look at the pinned folders ran (#533): older builds
@@ -783,7 +784,9 @@ pub struct SettingsManager {
 
 impl SettingsManager {
     pub fn new() -> Self {
-        let settings = AppSettings::load_or_default();
+        let mut settings = AppSettings::load_or_default();
+        settings.pc_id =
+            crate::pc_id::keep_in(&native::shared::paths::get_appdata_dir(), &settings.pc_id);
         apply_game_folder(&settings);
         apply_windows_drive_keep_free(&settings);
         // At start too, so the hook's copy follows a settings.json edited or

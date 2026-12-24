@@ -70,7 +70,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.
-    ("studio/src-tauri/src/settings_manager.rs", 860),
+    // Raised to 872 by #1085: the flag that a new PC's settings snapshot
+    // waits, one more field, and the kept PC id read at start (`pc_id.rs`).
+    ("studio/src-tauri/src/settings_manager.rs", 872),
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit).
     ("studio/src-tauri/src/capture_room_manager.rs", 1245),
