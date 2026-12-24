@@ -170,10 +170,11 @@ pub struct RenderAttempt {
     /// file (`take0001`), when the file is not the take's own (#2316): HLAE
     /// numbers takes it records into the same folder `take0000`, `take0001`,
     /// ..., and they all share the one file above them. Set by
-    /// `record_render_start`; empty in the take's own file and in attempts
-    /// written before it existed.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub take: String,
+    /// `record_render_start`; absent in the take's own file, in attempts
+    /// written before it existed, and once a build before it rewrites the
+    /// file (it drops what it doesn't know).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take: Option<String>,
 }
 
 /// Writes a take's capture settings into its block folder.
@@ -310,14 +311,35 @@ fn history_file(take_folder: &Path) -> Option<(HistoryTarget, SessionMeta)> {
 /// this take's attempts, when its file is shared with takes beside it
 /// (#2316, `TakeInRecord`).
 pub fn read_history(take_folder: &Path) -> Vec<RenderAttempt> {
+    read_take_history(take_folder).own
+}
+
+/// A take's render history, and the attempts beside it no take can be
+/// told to own (#2316).
+#[derive(Debug, Default, PartialEq)]
+pub struct TakeHistory {
+    /// This take's attempts, oldest first: what `read_history` reads.
+    pub own: Vec<RenderAttempt>,
+    /// Attempts in a file above the take, saved without a take's name, that
+    /// no take owns: one beside other takes whose video names no take (or
+    /// that has no video, as a failed, cancelled or cut-off attempt never
+    /// does), or one whose video names several. Any of them may be this
+    /// take's, so automatic take cleanup keeps the take while one is newer
+    /// than its last finished render; the history shown leaves them out.
+    pub unclaimed: Vec<RenderAttempt>,
+}
+
+/// `read_history`, with the attempts beside it no take owns.
+pub fn read_take_history(take_folder: &Path) -> TakeHistory {
     let Some((dir, meta)) = read_located(take_folder) else {
-        return Vec::new();
+        return TakeHistory::default();
     };
     let take = TakeInRecord::of(take_folder, &dir);
-    meta.renders
-        .into_iter()
-        .filter(|attempt| take.owns(attempt))
-        .collect()
+    let (own, others): (Vec<_>, Vec<_>) = meta.renders.into_iter().partition(|a| take.owns(a));
+    TakeHistory {
+        own,
+        unclaimed: others.into_iter().filter(|a| take.unclaimed(a)).collect(),
+    }
 }
 
 /// Where one take stands in a record above it (#2316). Takes HLAE recorded
@@ -325,100 +347,176 @@ pub fn read_history(take_folder: &Path) -> Vec<RenderAttempt> {
 /// started by hand makes them) share the file in that folder, so its history
 /// holds all of theirs, and one take's finished render must not read as
 /// another's.
-struct TakeInRecord {
-    /// The take folder's path below the record's folder, `/`-separated
-    /// (`take0001`); `None` when the record is the take's own.
-    below: Option<String>,
-    /// Whether the record's folder holds another take beside this one.
-    shared: bool,
+enum TakeInRecord {
+    /// The record is the take's own: every attempt in it is the take's.
+    Own,
+    /// The record sits above the take.
+    Below {
+        /// The take folder's path below the record's folder, `/`-separated
+        /// (`take0001`).
+        path: String,
+        /// The take folder's name: `path`'s last part.
+        name: String,
+        /// The name of the folder holding the take, which Studio's default
+        /// video name starts with (`renderer::OutputNaming`).
+        parent: String,
+        /// Whether a folder on the way down from the record holds another
+        /// take beside this one, as listed now.
+        shared: bool,
+    },
 }
 
 impl TakeInRecord {
-    /// Reads `record_dir`'s listing when the record sits above the take.
+    /// Reads the listings on the way down when the record sits above the
+    /// take.
     fn of(take_folder: &Path, record_dir: &Path) -> Self {
-        let Ok(rest) = take_folder.strip_prefix(record_dir) else {
-            return Self {
-                below: None,
-                shared: false,
-            };
+        let parts: Vec<String> = take_folder
+            .strip_prefix(record_dir)
+            .map(|rest| {
+                rest.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(name) = parts.last().cloned() else {
+            return Self::Own;
         };
-        let parts: Vec<String> = rest
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        let Some(first) = parts.first() else {
-            return Self {
-                below: None,
-                shared: false,
-            };
-        };
-        let shared = holds_another_take(record_dir, first);
-        Self {
-            below: Some(parts.join("/")),
+        let mut dir = record_dir.to_path_buf();
+        let mut shared = false;
+        for part in &parts {
+            shared |= holds_another_take(&dir, part);
+            dir.push(part);
+        }
+        Self::Below {
+            path: parts.join("/"),
+            name,
+            parent: take_folder
+                .parent()
+                .and_then(Path::file_name)
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             shared,
         }
     }
 
-    /// The name an attempt of this take is saved under: empty in its own
+    /// The name an attempt of this take is saved under: none in its own
     /// file.
-    fn tag(&self) -> &str {
-        self.below.as_deref().unwrap_or_default()
+    fn tag(&self) -> Option<&str> {
+        match self {
+            Self::Own => None,
+            Self::Below { path, .. } => Some(path),
+        }
     }
 
     /// Whether `attempt` is this take's. An attempt saved with a take's name
-    /// is that take's. One saved without (written before #2316) is the
-    /// take's when the folder holds no other take, as before; beside other
-    /// takes it can't be told apart, except by its video's name, which
-    /// carries the take folder's (`<folder>_take0001_all_<hash>`): one
-    /// without such a name is no take's, so a take never rendered reads as
-    /// never rendered rather than as another's render.
+    /// is that take's. One saved without (written before #2316, or by an
+    /// older build rewriting the file) goes by its video's name, which
+    /// Studio's default name makes `<folder>_take0001_all_<hash>`: one that
+    /// names a take (`takes_named`) is that take's and never another's,
+    /// whatever the folder holds today, since the take it names may have
+    /// been deleted or moved; one that names none, or has no video, is the
+    /// take's only when it is the only take there; one that names several
+    /// is no take's. So a take never rendered never reads as rendered by
+    /// another's render.
     fn owns(&self, attempt: &RenderAttempt) -> bool {
-        let Some(below) = &self.below else {
+        let Self::Below {
+            path,
+            name,
+            parent,
+            shared,
+        } = self
+        else {
             return true;
         };
-        if !attempt.take.is_empty() {
-            return same_take_path(&attempt.take, below);
+        if let Some(take) = &attempt.take {
+            return super::take_record::same_folder(Path::new(take), Path::new(path));
         }
-        if !self.shared {
-            return true;
+        match takes_named(&attempt.output_path, parent, name).as_slice() {
+            [] => !shared,
+            [one] => one.eq_ignore_ascii_case(name),
+            _ => false,
         }
-        let name = below.rsplit('/').next().unwrap_or(below);
-        output_names_take(&attempt.output_path, name)
+    }
+
+    /// Whether `attempt`, not this take's, is no take's either
+    /// (`TakeHistory::unclaimed`).
+    fn unclaimed(&self, attempt: &RenderAttempt) -> bool {
+        let Self::Below {
+            name,
+            parent,
+            shared,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        attempt.take.is_none()
+            && match takes_named(&attempt.output_path, parent, name).len() {
+                0 => *shared,
+                1 => false,
+                _ => true,
+            }
     }
 }
 
-/// Whether two `TakeInRecord::below` paths name the same take: any case,
-/// either slash, as Windows reads them.
-fn same_take_path(a: &str, b: &str) -> bool {
-    let normal = |s: &str| s.replace('\\', "/").to_ascii_lowercase();
-    normal(a) == normal(b)
-}
-
-/// Whether `dir` holds a `take*` folder (the rule `take_record::block_folder_of`
-/// uses) other than `own`, the entry the take itself sits in.
+/// Whether `dir` holds a take folder (`take_record::is_take_number_folder`)
+/// other than `own`, the entry the take itself sits in.
 fn holds_another_take(dir: &Path, own: &str) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
     entries.flatten().any(|entry| {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        name.starts_with("take")
+        let name = entry.file_name();
+        super::take_record::is_take_number_folder(&name)
             && !name.eq_ignore_ascii_case(own)
             && entry.file_type().is_ok_and(|t| t.is_dir())
     })
 }
 
-/// Whether a video's file name holds `take_name` as one of its words
-/// (split at anything but a letter or digit), as Render Studio's default
-/// name does.
-fn output_names_take(output_path: &str, take_name: &str) -> bool {
+/// The takes a video's file name names, lowercased, once each: its words
+/// (split at anything but a letter or digit) that are `take` and digits, or
+/// `own`, the take's own folder name. Studio's default name starts with
+/// `parent`, the folder holding the take, which can itself be named like a
+/// take (`take0000/take0001` gives `take0000_take0001_all_<hash>`): that
+/// start is left out, and when the name doesn't start with it, `parent`'s
+/// words are.
+fn takes_named(output_path: &str, parent: &str, own: &str) -> Vec<String> {
     let file_name = output_path
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(output_path);
-    file_name
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| word.eq_ignore_ascii_case(take_name))
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    let prefix = format!("{parent}_");
+    let starts_with_parent = !parent.is_empty()
+        && file_name
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(&prefix));
+    let (rest, left_out) = if starts_with_parent {
+        (&file_name[prefix.len()..], Vec::new())
+    } else {
+        (file_name, words(parent))
+    };
+    let mut takes: Vec<String> = words(rest)
+        .into_iter()
+        .filter(|w| is_take_word(w, own) && !left_out.contains(w))
+        .collect();
+    takes.sort();
+    takes.dedup();
+    takes
+}
+
+/// Whether one word of a video's name names a take: `take` and digits, as
+/// HLAE numbers them, or the take's own folder name.
+fn is_take_word(word: &str, own: &str) -> bool {
+    word.eq_ignore_ascii_case(own)
+        || word
+            .strip_prefix("take")
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Applies `change` to a take's history and saves it. Best-effort, like
@@ -458,7 +556,7 @@ fn update_history(
 pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::io::Result<()> {
     update_history(take_folder, |renders, take| {
         renders.push(RenderAttempt {
-            take: take.tag().to_string(),
+            take: take.tag().map(str::to_string),
             ..attempt.clone()
         });
     })

@@ -12,7 +12,7 @@ fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> 
         output_path: output.to_string(),
         output_size_bytes: None,
         error: None,
-        take: String::new(),
+        take: None,
     }
 }
 
@@ -376,6 +376,154 @@ fn of_takes_side_by_side_only_the_rendered_one_is_finished() {
         .map(|t| t.take_folder)
         .collect();
     assert_eq!(found, vec![takes[1].clone()]);
+}
+
+/// Two takes HLAE recorded side by side in `movies` (#2316), each with a
+/// frame and a sound; the file they share goes in `movies`.
+fn two_takes_side_by_side(capture: &Scratch) -> (PathBuf, Vec<PathBuf>) {
+    let folder = capture.join("movies");
+    let takes: Vec<PathBuf> = (0..2).map(|i| folder.join(format!("take000{i}"))).collect();
+    for take in &takes {
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    }
+    (folder, takes)
+}
+
+/// Saves `renders` as the shared file's history, as a build before #2316
+/// wrote it.
+fn save_history(folder: &Path, renders: Vec<RenderAttempt>) {
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = renders;
+    take_meta::write(folder, &meta).unwrap();
+}
+
+fn found(capture: &Scratch) -> Vec<PathBuf> {
+    finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect()
+}
+
+fn is_file(path: &str) -> bool {
+    Path::new(path).is_file()
+}
+
+/// #2316: a render saved before take names, named for take0001, finishes
+/// take0001. Cleanup deletes take0001 without the shared file, which then
+/// sits beside take0000 alone, and the next pass must not count that
+/// render as take0000's: take0000 was never rendered.
+#[test]
+fn a_render_named_for_a_take_never_finishes_the_take_left_beside_it() {
+    let capture = Scratch::new("take_cleanup_unnamed_two_passes");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
+
+    std::fs::remove_dir_all(&takes[1]).unwrap();
+    assert!(folder.join(take_meta::TAKE_FILE).is_file());
+
+    assert!(found(&capture).is_empty(), "take0000 was never rendered");
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316: the same when the user moves the rendered take out of the folder.
+#[test]
+fn a_render_named_for_a_moved_take_never_finishes_the_one_left() {
+    let capture = Scratch::new("take_cleanup_unnamed_moved");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+    let elsewhere = capture.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(&takes[1], elsewhere.join("take0001")).unwrap();
+
+    assert!(found(&capture).is_empty());
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316: a build before take names reads the file and drops every name
+/// when it rewrites it; each render still goes by its video's name, so
+/// take0000 never reads as finished, before or after take0001 goes.
+#[test]
+fn an_older_build_dropping_the_names_finishes_no_other_take() {
+    let capture = Scratch::new("take_cleanup_names_dropped");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    take_meta::record_render_start(&takes[1], &attempt("all", 100, RenderOutcome::Started, ""))
+        .unwrap();
+    take_meta::record_render_end(
+        &takes[1],
+        100,
+        "all",
+        RenderOutcome::Finished,
+        &out,
+        None,
+        None,
+    )
+    .unwrap();
+    let file = folder.join(take_meta::TAKE_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for render in json["renders"].as_array_mut().unwrap() {
+        assert!(render.as_object_mut().unwrap().remove("take").is_some());
+    }
+    std::fs::write(&file, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
+    std::fs::remove_dir_all(&takes[1]).unwrap();
+    assert!(found(&capture).is_empty());
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316: beside other takes, a failed Retry saved without a take's name
+/// has no video to say whose it was. It may be take0001's, newer than its
+/// finished render, so take0001 is not counted finished; one older than
+/// that render holds nothing back.
+#[test]
+fn an_attempt_no_take_owns_keeps_a_take_while_it_is_the_newest() {
+    let capture = Scratch::new("take_cleanup_unclaimed");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![
+            attempt("all", 100, RenderOutcome::Finished, &out),
+            attempt("all", 200, RenderOutcome::Failed, ""),
+        ],
+    );
+    assert_eq!(
+        kept_after_finish(&takes[1], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+    assert!(found(&capture).is_empty());
+
+    save_history(
+        &folder,
+        vec![
+            attempt("all", 50, RenderOutcome::Cancelled, ""),
+            attempt("all", 100, RenderOutcome::Finished, &out),
+        ],
+    );
+    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
 }
 
 /// A partial OBS take (#2110) rendered by hand is finished by its history,

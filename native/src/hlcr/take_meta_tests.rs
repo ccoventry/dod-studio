@@ -117,7 +117,7 @@ fn attempt_at(started_unix_ms: u64, stream: &str) -> RenderAttempt {
         output_path: String::new(),
         output_size_bytes: None,
         error: None,
-        take: String::new(),
+        take: None,
     }
 }
 
@@ -208,7 +208,7 @@ fn takes_side_by_side_each_read_only_their_own_renders() {
     let own = read_history(&takes[1]);
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].outcome, RenderOutcome::Finished);
-    assert_eq!(own[0].take, "take0001");
+    assert_eq!(own[0].take.as_deref(), Some("take0001"));
     assert!(folder.join(TAKE_FILE).is_file(), "the file is still shared");
 }
 
@@ -278,6 +278,115 @@ fn an_unnamed_attempt_beside_other_takes_goes_by_its_videos_name() {
     assert!(read_history(&takes[2]).is_empty());
 }
 
+/// Saved before #2316 for take0001, which then left the folder (deleted
+/// by cleanup or the user, or moved): its render is still never another
+/// take's, though the folder now holds no take that could be confused.
+#[test]
+fn an_unnamed_render_stays_its_takes_once_that_take_is_gone() {
+    let (_root, folder, takes) = takes_side_by_side("unnamed_gone");
+    let mut meta = SessionMeta::new(String::new(), 0);
+    meta.renders = vec![RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        output_path: "D:/out/movies_take0001_all_ab12.mp4".to_string(),
+        ..attempt_at(10, "all")
+    }];
+    write(&folder, &meta).expect("write");
+    std::fs::remove_dir_all(&takes[1]).expect("take0001 goes");
+    std::fs::remove_dir_all(&takes[2]).expect("take0002 goes");
+
+    assert!(
+        read_history(&takes[0]).is_empty(),
+        "take0000 never rendered"
+    );
+    let history = read_take_history(&takes[0]);
+    assert!(history.unclaimed.is_empty(), "named for take0001");
+}
+
+/// A build before #2316 rewriting the file drops every take's name; each
+/// render then goes by its video's name, and stays its take's after the
+/// takes beside it go.
+#[test]
+fn renders_whose_names_an_older_build_dropped_keep_their_takes() {
+    let (_root, folder, takes) = takes_side_by_side("names_dropped");
+    record_render_start(&takes[1], &attempt_at(10, "all")).expect("start");
+    finish(&takes[1], 10, "D:/out/movies_take0001_all_ab12.mp4");
+    let mut meta = read_for_take(&folder).expect("meta");
+    for render in &mut meta.renders {
+        render.take = None;
+    }
+    let json = serde_json::to_string(&meta).expect("json");
+    assert!(!json.contains("\"take\""), "an older build's file: {json}");
+    write(&folder, &meta).expect("rewrite");
+
+    assert_eq!(read_history(&takes[1]).len(), 1);
+    assert!(read_history(&takes[0]).is_empty());
+    std::fs::remove_dir_all(&takes[1]).expect("take0001 goes");
+    std::fs::remove_dir_all(&takes[2]).expect("take0002 goes");
+    assert!(read_history(&takes[0]).is_empty());
+}
+
+/// A recording made by hand into a folder itself named like a take:
+/// HLAE makes `take0000/take0000` and `take0000/take0001`, and take0001's
+/// video is `take0000_take0001_...`. Only take0001 reads it.
+#[test]
+fn a_record_folder_named_like_a_take_names_no_take() {
+    let root = Scratch::new("take_meta_side_folder_like_a_take");
+    let folder = root.join("take0000");
+    let takes: Vec<PathBuf> = (0..2).map(|i| folder.join(format!("take000{i}"))).collect();
+    for take in &takes {
+        std::fs::create_dir_all(take).expect("take dirs");
+    }
+    let mut meta = SessionMeta::new(String::new(), 0);
+    meta.renders = vec![RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        output_path: "D:/out/take0000_take0001_all_ab12.mp4".to_string(),
+        ..attempt_at(10, "all")
+    }];
+    write(&folder, &meta).expect("write");
+
+    assert!(
+        read_history(&takes[0]).is_empty(),
+        "take0000 never rendered"
+    );
+    assert_eq!(read_history(&takes[1]).len(), 1);
+}
+
+/// Windows hands one folder out with either slash and any case: an
+/// attempt started under one spelling of its take ends under another, and
+/// the take beside it, started in the same millisecond, is untouched.
+#[test]
+fn an_attempt_ends_whatever_case_or_slash_its_take_was_saved_with() {
+    let root = Scratch::new("take_meta_side_spelling");
+    let folder = root.join("movies");
+    let takes: Vec<PathBuf> = (0..2)
+        .map(|i| folder.join("sub").join(format!("take000{i}")))
+        .collect();
+    for take in &takes {
+        std::fs::create_dir_all(take).expect("take dirs");
+    }
+    let mut meta = SessionMeta::new(String::new(), 0);
+    meta.renders = vec![
+        RenderAttempt {
+            take: Some("SUB\\Take0001".to_string()),
+            ..attempt_at(10, "all")
+        },
+        RenderAttempt {
+            take: Some("sub/take0000".to_string()),
+            ..attempt_at(10, "all")
+        },
+    ];
+    write(&folder, &meta).expect("write");
+
+    finish(&takes[1], 10, "D:/out/sub_take0001_all_ab12.mp4");
+
+    let own = read_history(&takes[1]);
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].outcome, RenderOutcome::Finished);
+    let beside = read_history(&takes[0]);
+    assert_eq!(beside.len(), 1);
+    assert_eq!(beside[0].outcome, RenderOutcome::Started);
+}
+
 /// The folder holding the file reads all of it: a batch's check for a
 /// take rendered while it ran (#861) asks the block folder.
 #[test]
@@ -288,23 +397,36 @@ fn the_folder_holding_the_file_reads_every_attempt() {
     assert_eq!(read_history(&folder).len(), 2);
 }
 
-/// A video name holds the take's name only as a whole word.
+/// A video name names a take only by a whole word, `take` and digits or
+/// the take's own name, and the folder holding the take, which Studio's
+/// default name starts with, never counts.
 #[test]
 fn a_video_names_a_take_only_by_the_whole_word() {
-    assert!(output_names_take(
-        "D:/o/movies_take0001_all_ab.mp4",
-        "take0001"
-    ));
-    assert!(output_names_take(
-        "D:/o/MOVIES-TAKE0001-sound.mov",
-        "take0001"
-    ));
-    assert!(!output_names_take(
-        "D:/o/movies_take00010_all_ab.mp4",
-        "take0001"
-    ));
-    assert!(!output_names_take("D:/take0001/clip.mp4", "take0001"));
-    assert!(!output_names_take("", "take0001"));
+    let named = |path: &str| takes_named(path, "movies", "take0001");
+    assert_eq!(named("D:/o/movies_take0001_all_ab.mp4"), ["take0001"]);
+    assert_eq!(named("D:/o/MOVIES-TAKE0001-sound.mov"), ["take0001"]);
+    assert_eq!(named("D:/o/movies_take00010_all_ab.mp4"), ["take00010"]);
+    assert_eq!(
+        named("D:/o/movies_takeover_all_ab.mp4"),
+        Vec::<String>::new()
+    );
+    assert!(named("D:/take0001/clip.mp4").is_empty());
+    assert!(named("").is_empty());
+    assert_eq!(
+        named("D:/o/movies_take0001_take0002_all.mp4"),
+        ["take0001", "take0002"]
+    );
+    // The folder holding the take, named like one.
+    let in_take0000 = |path: &str| takes_named(path, "take0000", "take0001");
+    assert_eq!(
+        in_take0000("D:/o/take0000_take0001_all_ab.mp4"),
+        ["take0001"]
+    );
+    assert_eq!(
+        takes_named("D:/o/TAKE0000_take0000_all_ab.mp4", "take0000", "take0000"),
+        ["take0000"]
+    );
+    assert!(in_take0000("D:/o/clip take0000.mp4").is_empty());
 }
 
 /// A started attempt is written as `started`, and one an older build
