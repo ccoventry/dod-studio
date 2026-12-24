@@ -18,8 +18,10 @@
 //! With `ds_ui_viewdemo_in_panel 1` the bar is parked off screen and the
 //! Playback tab shows the progress instead, so this does nothing then.
 
-// Only the 32-bit build has the bar; a host check still compiles this.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the demo bar is 32-bit only")
+)]
 
 use crate::names::console_name;
 use crate::setting::Setting;

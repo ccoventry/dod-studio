@@ -34,15 +34,19 @@ documented in its own `//!` header.
 | `capture_area_probe` | Which capture-area messages (`ClientAreas`, `PlayersIn`, `CurMarker`) does a demo carry, and about whom? (#1132) |
 | `capture_area_timing_probe` | How often does `ClientAreas` repeat while the recorder stands in an area, and do `PlayersIn` drops line up with deaths well enough to tag kills? (#1132) |
 | `weapon_switch_probe` | Where does a player rapidly cycle weapons, on the demo's own clock? |
+| `weapon_timeline_probe` | One player's held weapon, body and gait sequences (named), change by change, on the demo's clock (#1746). |
 | `map_text_probe` | Which channel carries a map's on-screen text, and what does it say? |
 | `round_restart_probe` | When does a demo start a new round (`RoundState`), and what led to it: a win, a clan match going live, a wait for players? |
 | `voice_menu_probe` | When does a POV demo show a voice menu (`ShowMenu`) or open the command menu, on the viewdemo clock? |
 | `hint_probe` | Where does a POV demo open DoD's auto-help hint panel (a flagged `HudText`, #286), on the viewdemo clock? `--all` lists every `HudText` |
+| `duration_survey` | Over many demos: how long each plays (directory, frame times) against the server clock it starts and ends on, and where that clock steps back (a map change or reconnect) |
 | `weapon_list_probe` | Which recorded weapon keys open the weapon-selection list in playback, and was it open on the recorder's screen (#1032)? |
 | `svc_sound_probe` | Which carrier does a given sound arrive on, and does it name an entity? |
 | `position_field_probe` | Which movement fields do entity/client deltas carry, and how often? (#448) |
 | `kill_position_probe` | Does the entity replay agree with a naive one, and what does it cost? (#448) |
+| `travel_probe` | Per player: distance walked, time followed and average speed over demos, and the analysis time with `RUNS` repeats (#448; `docs/position_data_in_demos.md`) |
 | `position_data_survey` | Over many demos: field tables, origin refresh rate and step size, kill coverage POV vs HLTV, parse cost (#448; `docs/position_data_in_demos.md`) |
+| `player_path` | Where is one player, frame by frame, over a highlight's frame range? CSV for a frag-movie editor to judge whether a jump cut stays in the same part of the map |
 
 `weapon_switch_probe` exists because `goldsrc-hooks`' log cannot answer "where
 in the demo was that?". Its clock counts from when the *client* loaded and
@@ -118,7 +122,13 @@ is `analysis::repair`, run by `hl-demo-auditor --repair` and Studio (#15);
 | `sprint_viewmodel_probe` | What DoD does to the first-person viewmodel while a player sprints. |
 | `crosshair_pov_probe` | What the recording player was doing, as far as the crosshair rule cares (#310). |
 | `crouch_eye_probe` | Camera and origin heights through a crouch: the POV recorder's per frame, every player's `usehull` and gait per snapshot (#1144). |
+| `prone_crawl_probe` | Every frame's recorded view and every player's replicated origin, angles, hull and sequences, for laying a crawling player's own view beside the body pitch an HLTV camera is built from (#1892). |
+| `screen_shake_probe` | Every `ScreenShake` in a POV demo and the recorded eye offset and roll around it: how much of a grenade's shake is in the recorded view (#910). |
+| `shake_step_probe` | The recorded body, eye height, duck and shakes per frame over a stretch of the viewdemo clock; `--survey` counts stair steps and duck changes inside shakes, `--model` checks the client's stair smoothing worked out on every recorded frame against the recorded eye, `--hook` plays it as the hook does at given frame rates and counts its misses; builds `goldsrc-hooks/src/stair_smoothing.rs` in, so it checks the hook's own code (#1745). |
 | `forcehltv_pov_probe` | What a POV demo loses under `dem_forcehltv 1`, and when it holds another player (`FH_TRACK`) (#1452). |
+| `pstatus_probe` | How many `PStatus` messages name the recorder and how many everyone else, per POV demo: the recorder's own are there, only the spawn before `record` is missing (#1566). |
+| `pstatus_status_probe` | What `PStatus`'s status byte carries (always 0, a spawn, in 480 demos) and when grenade and rocket kills land after their killer's death and respawn: the bounds `kill.rs` puts a projectile kill in the life before with (#1591). |
+| `projectile_throw_probe` | Can a grenade or rocket kill be linked to its projectile entity (its `owner` and first appearance, the throw), and does the life it was thrown in ever differ from `kill.rs`'s bounds? (`docs/goldsrc_projectile_kills.md`, #1620) |
 | `entity_edit_probe` | Rewrite what a player does: swerve another player or the recorder, or give a player data for seconds before he first appears (`docs/goldsrc_demo_editing.md`, #1469). |
 | `sandbag_probe` | A demo's model precache, spawn baselines and the entities around a window of the viewdemo clock, with model names, origins and render fields; `SB_VIEW=1` prints the recorder's view every 0.5 s. Showed a map's `env_model`s are never networked (the forcehltv sandbag case). |
 | `hltv_sound_probe` | Are weapon-fire events present in an HLTV demo's raw stream? |

@@ -15,11 +15,14 @@
 //! (scanning, or starting the review), and the game's thread never waits on
 //! a pipe. The buttons are greyed while nothing serves the pipe (DoD Studio
 //! isn't running), looked up at most once a second while the tab shows
-//! ([`studio_running`]).
+//! ([`studio_running`]), and while a demo loads ([`IdleFacts`], #1400).
+//! The `ask` subcommand ([`ask_command`]) and a wait for the demo to load
+//! ([`poll_waiting_ask`]) live here too.
 
-// The pipe is 32-bit only in practice; a host build compiles the rest for
-// the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the pipe is 32-bit only in practice")
+)]
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
@@ -81,7 +84,8 @@ fn not_found(name: &str) -> String {
     format!("can't find {name} in the game's folders, so DoD Studio isn't asked")
 }
 
-/// What the last request is doing, for the Review tab.
+/// What the last request is doing, or how the last review ended on its own
+/// (#1994), for the Review tab.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Status {
     /// Nothing asked, or the review it asked for has started.
@@ -95,6 +99,9 @@ pub(crate) enum Status {
     /// The game never asked: an ask waiting for its demo gave up, for this
     /// reason. Studio wasn't part of it, so the tab doesn't blame it.
     NotAsked(String),
+    /// The last review ended on its own; the tab's line says why until the
+    /// next ask or review (#1994: its demo took too long to load).
+    ReviewEnded(&'static str),
 }
 
 /// What `send` and `wait_for_demo` answer while a request is on its way.
@@ -254,7 +261,7 @@ pub(crate) enum WaitStep {
 
 /// How long an ask waits for its demo to load: as long as the review waits
 /// for one it loads itself.
-const WAIT_FOR_DEMO: Duration = Duration::from_secs(180);
+const WAIT_FOR_DEMO: Duration = crate::review_load::LOAD_TIMEOUT;
 
 /// The ask waiting for the demo to finish loading: 0 for none, 1 for
 /// [`Start::First`], 2 for [`Start::At`] the time in [`WAITING_AT_BITS`]. An
@@ -317,6 +324,12 @@ pub(crate) fn waiting() -> Option<(Start, Duration)> {
     Some((start, Duration::from_millis(now.saturating_sub(since))))
 }
 
+/// A review ended on its own: the idle Review tab says `why` (one line)
+/// until the next ask or review (#1994).
+pub(crate) fn review_ended(why: &'static str) {
+    set_status(Status::ReviewEnded(why));
+}
+
 /// Ends the wait: `why` it gave up, or none when it asks now or a review
 /// started meanwhile.
 pub(crate) fn stop_waiting(why: Option<String>) {
@@ -355,8 +368,182 @@ fn ask(line: &str) -> Status {
     Status::Failed("DoD Studio stopped answering".to_string())
 }
 
+/// The Review tab's text with no review running.
+pub(crate) const IDLE_HEADING: &str = "No review running.";
+
+/// The Review tab's two buttons that start a review of the demo playing
+/// (#1142), in `ui/Review.res`.
+pub(crate) const START_BUTTONS: [&str; 2] = ["FromStartButton", "FromHereButton"];
+
+/// What decides whether a review can start from the game, and what the idle
+/// tab says.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct IdleFacts {
+    /// DoD Studio serves its game pipe.
+    pub studio: bool,
+    /// The demo player: `Playing` only with a demo read and its name known;
+    /// while one is `Loading` the buttons wait for it, and say so (#1400).
+    pub demo: DemoNow,
+    pub ask: Status,
+}
+
+/// The idle tab's line while the buttons wait for a demo to load (#1400).
+pub(crate) const DEMO_LOADING: &str =
+    "Demo is loading... From the start and From here work once it plays.";
+
+impl IdleFacts {
+    /// As they stand now. Only for the tab: it looks up the pipe at most once
+    /// a second.
+    pub(crate) fn now() -> IdleFacts {
+        IdleFacts {
+            studio: studio_running(),
+            demo: match demo_now() {
+                DemoNow::Playing if loaded_demo().is_none() => DemoNow::Absent,
+                now => now,
+            },
+            ask: status(),
+        }
+    }
+
+    /// Whether From the start and From here may be pressed: not while a
+    /// request or a wait for the demo is on its way.
+    pub(crate) fn can_ask(&self) -> bool {
+        self.studio
+            && self.demo == DemoNow::Playing
+            && !matches!(self.ask, Status::Asking(_) | Status::Sent(_))
+    }
+
+    /// The tab's second line with no review running.
+    pub(crate) fn detail(&self) -> String {
+        match &self.ask {
+            Status::Asking(text) => return text.clone(),
+            Status::Sent(_) => return "DoD Studio sent the review: it starts in a moment.".into(),
+            Status::Failed(why) if self.studio => {
+                return format!("DoD Studio couldn't start it: {why}");
+            }
+            // The game gave up before asking: Studio never had the request.
+            Status::NotAsked(why) if self.studio => {
+                return format!("Not sent to DoD Studio: {why}");
+            }
+            // Studio heard it too, so it reads the same with Studio closed.
+            // A demo loading by hand since says so instead (#2021's review).
+            Status::ReviewEnded(why) if self.demo != DemoNow::Loading => {
+                return (*why).to_string();
+            }
+            Status::Failed(_) | Status::NotAsked(_) | Status::ReviewEnded(_) | Status::Idle => {}
+        }
+        // One line that fits the default window's 520-pixel label (about 85
+        // characters); the buttons' tooltips say the rest.
+        if !self.studio {
+            "Start DoD Studio to review the demo playing from here.".to_string()
+        } else if self.demo == DemoNow::Loading {
+            DEMO_LOADING.to_string()
+        } else if self.demo == DemoNow::Absent {
+            "Play a demo to review it from here, or use Review highlights in DoD Studio."
+                .to_string()
+        } else {
+            "Review the demo playing: From the start, or From here (the next highlight from now on)."
+                .to_string()
+        }
+    }
+}
+
+/// The loaded demo's name and the demo player's clock now, while a demo is
+/// in the player and read.
+fn loaded_demo() -> Option<(String, f64)> {
+    let clock = crate::demo_seek::clock().filter(|c| c.active && !c.loading)?;
+    crate::demo_reload::current_demo().map(|name| (name, clock.now))
+}
+
+/// The demo player as an ask sees it.
+fn demo_now() -> DemoNow {
+    match crate::demo_seek::clock() {
+        Some(c) if c.loading => DemoNow::Loading,
+        Some(c) if c.active => DemoNow::Playing,
+        _ => DemoNow::Absent,
+    }
+}
+
+/// `ds_demo_review ask start` / `ask here`: asks DoD Studio to review the demo playing, or
+/// once the demo loading now plays.
+pub(crate) fn ask_command(what: &str) {
+    if crate::review::running() {
+        crate::review::say("a review is running already");
+        return;
+    }
+    // From here is the clock as asked, even while the demo still loads: it
+    // plays meanwhile, so the clock when it is read has moved on.
+    let now = crate::demo_seek::clock()
+        .filter(|c| c.active)
+        .map(|c| c.now);
+    let start = match (what, now) {
+        ("start", _) => Start::First,
+        ("here", Some(now)) => Start::At(now),
+        ("here", None) => Start::First,
+        _ => {
+            crate::review::say(&format!(
+                "usage: {} ask start | ask here",
+                crate::review::NAME
+            ));
+            return;
+        }
+    };
+    if demo_now() == DemoNow::Loading {
+        match wait_for_demo(start) {
+            Ok(()) => {
+                crate::review::say("the demo is still loading: DoD Studio is asked once it plays")
+            }
+            Err(why) => crate::review::say(&why),
+        }
+        return;
+    }
+    // An ask still waiting would go out a second time on the next frame.
+    if waiting().is_some() {
+        stop_waiting(None);
+    }
+    send_ask(start);
+}
+
+/// An ask waiting for its demo to load, every frame: sent once the demo
+/// plays, dropped when a review starts meanwhile or the demo goes.
+pub(crate) fn poll_waiting_ask() {
+    let Some((start, waited)) = waiting() else {
+        return;
+    };
+    if crate::review::running() {
+        stop_waiting(None);
+        crate::review::trace("ask: a review started while the demo loaded; not asking");
+        return;
+    }
+    match wait_step(demo_now(), waited) {
+        WaitStep::Wait => {}
+        WaitStep::Ask => {
+            stop_waiting(None);
+            send_ask(start);
+        }
+        WaitStep::GiveUp(why) => {
+            crate::review::say(&format!("not asking DoD Studio: {why}"));
+            stop_waiting(Some(why));
+        }
+    }
+}
+
+/// Sends the ask for the demo playing now.
+fn send_ask(start: Start) {
+    let Some((name, _)) = loaded_demo() else {
+        crate::review::say("no demo is playing: play one with viewdemo first");
+        return;
+    };
+    match ask_target(crate::demo_locate::playing_found(&name), &name)
+        .and_then(|demo| send(demo.clone(), start).map(|()| demo))
+    {
+        Ok(demo) => crate::review::say(&format!("asked DoD Studio to review {}", demo.display())),
+        Err(why) => crate::review::say(&why),
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -463,10 +650,12 @@ mod tests {
         ));
     }
 
-    /// The tests below share the module's statics.
+    /// The tests below share the module's statics, and so does a review
+    /// test that ends a review (#2021's review): each holds this while it
+    /// sets and reads them.
     static STATICS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn statics() -> std::sync::MutexGuard<'static, ()> {
+    pub(crate) fn statics() -> std::sync::MutexGuard<'static, ()> {
         STATICS.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -511,5 +700,136 @@ mod tests {
         assert_eq!(waiting(), None);
         assert_eq!(status(), Status::Asking("Scanning the demo...".into()));
         set_status(Status::Idle);
+    }
+
+    #[test]
+    fn the_start_buttons_need_studio_a_demo_and_no_request_on_its_way() {
+        let facts = |studio, demo: bool, ask| IdleFacts {
+            studio,
+            demo: if demo {
+                DemoNow::Playing
+            } else {
+                DemoNow::Absent
+            },
+            ask,
+        };
+        assert!(facts(true, true, Status::Idle).can_ask());
+        assert!(facts(true, true, Status::Failed("x".into())).can_ask());
+        assert!(facts(true, true, Status::NotAsked("x".into())).can_ask());
+        assert!(!facts(false, true, Status::Idle).can_ask());
+        assert!(!facts(true, false, Status::Idle).can_ask());
+        assert!(!facts(true, true, Status::Asking("Scanning".into())).can_ask());
+        assert!(!facts(true, true, Status::Sent(std::time::Instant::now())).can_ask());
+    }
+
+    #[test]
+    fn the_idle_tab_says_why_it_cant_start_or_how_the_request_goes() {
+        let facts = |studio, demo: bool, ask| IdleFacts {
+            studio,
+            demo: if demo {
+                DemoNow::Playing
+            } else {
+                DemoNow::Absent
+            },
+            ask,
+        };
+        assert!(
+            facts(false, true, Status::Idle)
+                .detail()
+                .starts_with("Start DoD Studio")
+        );
+        assert!(
+            facts(true, false, Status::Idle)
+                .detail()
+                .starts_with("Play a demo")
+        );
+        assert!(
+            facts(true, true, Status::Idle)
+                .detail()
+                .contains("From here")
+        );
+        assert_eq!(
+            facts(true, true, Status::Asking("Scanning the demo...".into())).detail(),
+            "Scanning the demo..."
+        );
+        assert_eq!(
+            facts(true, true, Status::Failed("no highlights".into())).detail(),
+            "DoD Studio couldn't start it: no highlights"
+        );
+        // A review the game ended on a slow load says why, Studio or not
+        // (#1994), and leaves the buttons as they are.
+        let ended = "Review stopped: the demo took over 3 minutes to load.";
+        assert_eq!(
+            facts(false, false, Status::ReviewEnded(ended)).detail(),
+            ended
+        );
+        assert_eq!(
+            facts(true, true, Status::ReviewEnded(ended)).detail(),
+            ended
+        );
+        assert!(facts(true, true, Status::ReviewEnded(ended)).can_ask());
+        // A demo loaded by hand since says it is loading (#2021's review).
+        let loading = IdleFacts {
+            studio: true,
+            demo: DemoNow::Loading,
+            ask: Status::ReviewEnded(ended),
+        };
+        assert_eq!(loading.detail(), DEMO_LOADING);
+        // A wait that gave up in the game doesn't blame Studio.
+        let gave_up = "the demo did not finish loading in three minutes";
+        let line = facts(true, true, Status::NotAsked(gave_up.into())).detail();
+        assert_eq!(line, format!("Not sent to DoD Studio: {gave_up}"));
+        assert!(line.len() <= 88, "{line}");
+        // A failure from before Studio closed gives way to why nothing works.
+        assert!(
+            facts(false, true, Status::Failed("x".into()))
+                .detail()
+                .starts_with("Start DoD Studio")
+        );
+        // Each fits the default window's line; a longer one was cut off.
+        for studio in [false, true] {
+            for demo in [DemoNow::Playing, DemoNow::Loading, DemoNow::Absent] {
+                let line = IdleFacts {
+                    studio,
+                    demo,
+                    ask: Status::Idle,
+                }
+                .detail();
+                assert!(line.len() <= 88, "{line}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_start_buttons_wait_for_a_loading_demo_and_say_so() {
+        let loading = IdleFacts {
+            studio: true,
+            demo: DemoNow::Loading,
+            ask: Status::Idle,
+        };
+        assert!(!loading.can_ask());
+        assert_eq!(loading.detail(), DEMO_LOADING);
+        // Studio not running is the reason that matters first.
+        let no_studio = IdleFacts {
+            studio: false,
+            ..loading
+        };
+        assert!(no_studio.detail().starts_with("Start DoD Studio"));
+    }
+
+    #[test]
+    fn the_start_buttons_are_in_the_review_tab_and_ask_studio() {
+        let res = include_str!("../ui/Review.res");
+        let review = crate::review::NAME;
+        for (name, what) in START_BUTTONS.iter().zip(["start", "here"]) {
+            let at = res
+                .find(&format!("\"fieldName\"\t\t\"{name}\""))
+                .expect(name);
+            let block = &res[at..at + res[at..].find('}').unwrap()];
+            assert!(
+                block.contains(&format!("\"engine {review} ask {what}\"")),
+                "{name}"
+            );
+        }
     }
 }

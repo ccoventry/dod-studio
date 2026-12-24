@@ -759,10 +759,10 @@ function initExplorerResize() {
     measure: () => sidebar.getBoundingClientRect().width,
     limits: () => ({ min: EXPLORER_DEFAULT_WIDTH, max: window.innerWidth - MIN_MAIN_COLUMN_WIDTH }),
     apply: (px) => { sidebar.style.width = `${px}px`; },
-    commit: (px) => { setAnalyzerExplorerWidth(px).catch(() => {}); },
+    commit: (px) => { setAnalyzerExplorerWidth(px).catch(() => {}); }, // best-effort: a width that is not saved falls back to the default
     reset: () => {
       sidebar.style.width = `${EXPLORER_DEFAULT_WIDTH}px`;
-      setAnalyzerExplorerWidth(EXPLORER_DEFAULT_WIDTH).catch(() => {});
+      setAnalyzerExplorerWidth(EXPLORER_DEFAULT_WIDTH).catch(() => {}); // best-effort: a width that is not saved falls back to the default
     },
   });
 }

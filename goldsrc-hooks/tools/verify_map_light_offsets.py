@@ -36,7 +36,7 @@ than where they are:
 Offsets are read out of `world.rs` rather than restated.
 
 Usage:
-    python goldsrc-hooks/tools/verify_map_light_offsets.py [hw.dll ...]
+    python goldsrc-hooks/tools/verify_map_light_offsets.py [hw.dll ...] [--build-7561 <folder>]
     python goldsrc-hooks/tools/verify_map_light_offsets.py --anniversary
 
 No path checks both movie installs; `--anniversary` only the 25th Anniversary
@@ -49,6 +49,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from survey_hw_dll import Image  # noqa: E402
+import build_7561  # noqa: E402
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
 PRE = STEAM / "Half-Life - PRE-Anniversary for Movies" / "hw.dll"
@@ -81,8 +82,8 @@ def layout():
          int(re.search(r"surface_size: (0x[0-9a-fA-F_]+)", b).group(1).replace("_", ""), 16))
         for b in re.split(r"\n    Build \{", table)[1:]
     ]
-    if len(out["builds"]) != 2:
-        sys.exit(f"expected 2 builds in {WORLD}, found {len(out['builds'])}")
+    if len(out["builds"]) != 3:
+        sys.exit(f"expected 3 builds in {WORLD}, found {len(out['builds'])}")
     out["max_luxels"] = int(re.search(r"const MAX_LUXELS: usize = (0x[0-9a-fA-F]+);",
                                       LUXELS.read_text(encoding="utf-8")).group(1), 16)
     sounds = MAP_SOUNDS.read_text(encoding="utf-8")
@@ -252,8 +253,13 @@ def check(path, lay):
 
 
 def main():
+    extra = build_7561.take()
     args = sys.argv[1:]
     paths = [POST] if args == ["--anniversary"] else [Path(a) for a in args] or [PRE, POST]
+    if extra:
+        paths = paths + [build_7561.dll(extra, "hw.dll")]
+    else:
+        build_7561.skipped()
     lay = layout()
     ok = True
     for path in paths:

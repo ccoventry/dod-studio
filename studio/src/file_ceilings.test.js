@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
 // A line ceiling per hot frontend file (#1179), beside main_js_budget.test.js
 // and the Rust twin source-checks/tests/file_ceilings.rs. A prompt to look, not a
@@ -7,21 +9,82 @@ import { readFileSync } from 'node:fs';
 // has one job (docs/coding_standards.md, section 1). Move the code that
 // belongs to another area into its own module, or raise the number with the
 // reason in the PR. Each is the size on the day it was set plus about 3%.
+// Ceilings come down as well as up (#2172): one more than about 5% above its
+// file's size fails, so a PR that moves code out lowers the number to the new
+// size plus 3%. Every file over PROMPT_LINES has one, in subfolders too
+// (`strings/`), keyed by its path under src/.
+// About 600 lines for JavaScript, as section 1 of the coding standards says
+// (Rust's prompt is 1,000; the owner chose 600 here on #1936).
+const PROMPT_LINES = 600;
+const SRC = path.dirname(fileURLToPath(import.meta.url));
+const MAX_ROOM_PERCENT = 5;
 const CEILINGS = {
-  'capture_pane.js': 1400,
-  'hd_pane.js': 1350,
-  'render_pane.js': 1200,
+  'capture_pane.js': 1428, // +3: Start Capture Batch leaves out a demo damaged before its map starts: the import of no_map_demos.js's leaveOutDemosWithNoMap, a line more in buildCapturePayload's doc comment for its picked demos, and the leave-out's comment and refusal less the picked list now built once, its logic in no_map_demos.js (#2228); +2: the batch's end and its take check reported to batch_serial, so the close prompt's cancel waits for the marks (#1981's review); +4: Start Capture Batch waits while a Watch in Game or Test Capture starts, its import and check (#2113's review); +1: the progress-only comment names Test Capture beside the OBS capture test (#2113); +2: skipped_demos_line's import and its one startSkippedDemosLine wiring line, its logic in skipped_demos_line.js (#2025); +9: configCheckRequest, the config checks' request shared with the setting values view (#478); +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
+  'hd_pane.js': 1315, // lowered from 1350 to its size (1277) plus 3% (#2172)
+  'render_pane.js': 1203, // +2: Tidy Take Folders' import and its one startTakeTidy wiring line, its logic in take_tidy.js (#1527); +1: the import of render_clear_refusals' toastRenderFailure for the Clear Queue refusal warnings (#1881)
   'overviews_pane.js': 1150,
-  'analyzer_report.js': 1150,
-  'analyzer_browser.js': 900,
-  'detail_pane.js': 750,
+  'analyzer_report.js': 1160, // +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
+  'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
+  'detail_pane.js': 797, // +3: the Try column's import, heading and cell, Watch in Game and Test Capture (#2113), the cell and its wiring in watch_in_game_cell.js; +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
+  // Every frontend call into the backend goes through it, one thin wrapper per
+  // command (#2172: its size, 2313, plus 3%). Raised from 2382 to 2434 by #872:
+  // Consolidate's five commands (41 lines), over the 2363 it had grown to since.
+  'ipc_bridge.js': 2434,
+  // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
+  'strings/capture_config.js': 1014,
+  'overview_draw.js': 908,
+  'master_pane.js': 892,
+  'project_session.js': 686,
 };
+
+/** A file's line count as these ceilings measure it (a trailing newline counts one more). */
+function lineCount(file) {
+  return readFileSync(path.join(SRC, file), 'utf8').split('\n').length;
+}
+
+/** Every non-test `.js` file under src/, as its path from there with `/`
+ *  separators; test fixtures are data, not code. */
+function sourceFiles(dir = SRC) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (e.name === 'test_fixtures') return [];
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) return sourceFiles(p);
+    return e.name.endsWith('.js') && !e.name.endsWith('.test.js') ? [path.relative(SRC, p).split(path.sep).join('/')] : [];
+  });
+}
+
+/** True when `ceiling` sits more than MAX_ROOM_PERCENT above `lines`. */
+function hasTooMuchRoom(ceiling, lines) {
+  return ceiling * 100 > lines * (100 + MAX_ROOM_PERCENT);
+}
 
 describe('hot frontend files', () => {
   for (const [file, ceiling] of Object.entries(CEILINGS)) {
     it(`${file} stays under ${ceiling} lines`, () => {
-      const lines = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8').split('\n').length;
-      expect(lines).toBeLessThanOrEqual(ceiling);
+      expect(lineCount(file)).toBeLessThanOrEqual(ceiling);
+    });
+
+    it(`${file}'s ceiling of ${ceiling} leaves at most ${MAX_ROOM_PERCENT}% unused room`, () => {
+      const lines = lineCount(file);
+      expect(hasTooMuchRoom(ceiling, lines), `${lines} lines: lower the ceiling to ${Math.round(lines * 1.03)}`).toBe(false);
     });
   }
+
+  it(`every file over ${PROMPT_LINES} lines has a ceiling`, () => {
+    const missing = sourceFiles()
+      .filter((f) => !(f in CEILINGS))
+      .filter((f) => lineCount(f) > PROMPT_LINES);
+    expect(missing).toEqual([]);
+  });
+
+  it('measures the files in subfolders too', () => {
+    expect(sourceFiles()).toContain('strings/capture_config.js');
+    expect(sourceFiles()).toContain('ipc_bridge.js');
+    expect(sourceFiles().some((f) => f.includes('test_fixtures') || f.endsWith('.test.js'))).toBe(false);
+  });
+
+  it('measures room against the file\'s size', () => {
+    expect(hasTooMuchRoom(1050, 1000)).toBe(false);
+    expect(hasTooMuchRoom(1051, 1000)).toBe(true);
+  });
 });

@@ -122,6 +122,7 @@
 mod drawn_fov;
 mod fill;
 
+pub(crate) use drawn_fov::{drawn_zoomed, hud_fov_address};
 pub use fill::with_black_fill;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -132,6 +133,10 @@ use crate::scan;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("hud_show_scope");
+
+/// Off by default: the game draws no scope in playback, and Studio changes
+/// nothing about a demo's look unless asked (#1770).
+pub const DEFAULT: &str = "0";
 
 /// From the `g_iUser1` load to the `xor bl, bl` the demo gate skips. The
 /// bytes this module writes are wildcards, so a rescan finds the site in
@@ -476,15 +481,6 @@ fn origin_site() -> Result<usize, String> {
     Ok(found)
 }
 
-fn playing_demo() -> bool {
-    let Some(engfuncs) = engine::engfuncs() else {
-        return false;
-    };
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's own demo API table, for the session.
-    !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-}
-
 /// Applies or removes the patches, returning whether a byte was written.
 /// Decides from the bytes, so it is cheap to call every frame.
 pub fn set_on(on: bool) -> Result<bool, String> {
@@ -495,7 +491,7 @@ pub fn set_on(on: bool) -> Result<bool, String> {
         &[JE, JMP],
         "the scope's demo gate",
     )?;
-    let in_demo = on && playing_demo();
+    let in_demo = on && engine::playing_demo();
     let view = put_byte(
         at + VIEW_JNE_REL_AT,
         if in_demo {
@@ -558,7 +554,7 @@ pub fn poll() {
     let Some(wanted) = CVAR.try_on() else {
         return;
     };
-    fill::poll(wanted && playing_demo());
+    fill::poll(wanted && engine::playing_demo());
     let was = ON.load(Ordering::Relaxed);
     match set_on(wanted) {
         Ok(wrote) => {
@@ -605,6 +601,12 @@ pub fn status_line() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No scope in playback, as stock, unless asked for (#1770).
+    #[test]
+    fn the_scope_is_off_by_default() {
+        assert_eq!(DEFAULT, "0");
+    }
 
     fn tokens() -> Vec<&'static str> {
         PATTERN.split_whitespace().collect()

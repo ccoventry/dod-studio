@@ -27,6 +27,7 @@
 // `deleteTakeRefused`) and the demo preview (`previewFailed`). Check the JS
 // caller before wrapping.
 
+pub mod audit_delete;
 pub mod batch;
 pub mod blender;
 pub mod capture;
@@ -34,20 +35,31 @@ pub mod catch_up;
 pub mod clip_relink;
 pub mod combine;
 pub mod game_process;
+pub mod game_setup;
 pub mod hd;
+pub mod hook_batch;
+pub mod movie_copy;
+pub mod obs_test;
 pub mod open_with;
 pub mod overview;
 pub mod preview;
 pub mod preview_start;
+pub mod project_convert;
+pub mod protocol47_convert;
 pub mod render;
 pub mod repair;
+pub mod report;
 pub mod review;
 pub mod scan;
+pub mod setting_values;
 pub mod settings;
+pub mod split;
 pub mod take_cleanup;
 pub mod take_delete;
+pub mod take_tidy;
 pub mod update;
 pub mod vegas;
+pub mod watch_in_game;
 
 use std::fmt::Display;
 use std::path::Path;
@@ -91,6 +103,21 @@ pub fn studio_start_failed(err: impl Display) -> String {
     format!("❌ **Studio** — could not start: {err}")
 }
 
+/// The activity-log line `panic_log` writes as Studio ends on a panic: the
+/// `PANIC:` word matches the hook DLL's own line in the game's log, and
+/// Studio finds the line again by its mark after a restart.
+pub fn studio_panicked(message: &str, location: &str, thread: &str) -> String {
+    let mark = native::messages::problem_report::STUDIO_PANIC_MARK;
+    format!("{mark}{message} at {location} (thread {thread})")
+}
+
+/// `studio_panicked`'s message when the panic carried no text.
+pub const PANIC_NO_MESSAGE: &str = "(no message)";
+/// `studio_panicked`'s location when the panic carried none.
+pub const PANIC_NO_LOCATION: &str = "an unknown location";
+/// `studio_panicked`'s thread for a thread with no name.
+pub const PANIC_UNNAMED_THREAD: &str = "unnamed";
+
 // ── project_session_cmd.rs ───────────────────────────────────────────────
 
 /// `default_projects_dir` when Windows reports no Documents folder.
@@ -110,10 +137,20 @@ pub fn failed_to_read_file(path: &str, err: impl Display) -> String {
     format!("Failed to read {}: {}", path, err)
 }
 
+/// The folder a command was asked to work in is not a folder.
+pub fn not_a_folder(folder: impl Display) -> String {
+    format!("{folder} is not a folder")
+}
+
 pub const HLAE_EXECUTABLE_NOT_FOUND: &str = "HLAE executable not found at the specified path.";
 pub const HL_EXECUTABLE_NOT_FOUND: &str = "Half-Life executable not found at the specified path.";
 pub const STEAM_NOT_FOUND: &str =
     "Couldn't find Steam to start it. Start Steam yourself, then try again.";
+
+/// [`STEAM_NOT_FOUND`] with the reason Windows gave for failing to start it.
+pub fn steam_would_not_start(err: impl Display) -> String {
+    format!("{STEAM_NOT_FOUND} ({err})")
+}
 
 pub fn demo_file_not_found(demo_path: &str) -> String {
     format!("Demo file not found: {}", demo_path)
@@ -200,7 +237,6 @@ pub const HLAE_NOT_FOUND_AT_CONFIGURED_PATH: &str =
 pub const HL_NOT_FOUND_AT_CONFIGURED_PATH: &str =
     "Half-Life executable not found at the configured path.";
 pub const NO_HIGHLIGHTS_TO_PREVIEW: &str = "This demo has no highlights to preview.";
-pub const FAILED_TO_BUILD_PREVIEW_JOBS: &str = "Failed to build any preview patch jobs.";
 pub const CONFIGURE_OBS_PATH_BEFORE_LAUNCHING: &str =
     "Configure the OBS executable path before launching.";
 pub const OBS_NOT_FOUND_AT_CONFIGURED_PATH: &str =
@@ -253,14 +289,6 @@ pub fn failed_to_create_dod_directory(err: impl Display) -> String {
         native::shared::paths::game_folder(),
         err
     )
-}
-
-pub fn failed_to_patch_preview_demo(source_demo: &str, err: impl Display) -> String {
-    format!("Failed to patch preview demo for {}: {}", source_demo, err)
-}
-
-pub fn failed_to_write_preview_sidecar(err: impl Display) -> String {
-    format!("Failed to write preview sidecar: {}", err)
 }
 
 pub fn failed_to_launch_hlae_for_preview(err: impl Display) -> String {
@@ -345,16 +373,10 @@ pub fn dropped_when_patched(
     ))
 }
 
-pub fn game_directory_not_found(game_dir: &str) -> String {
-    format!("Game directory not found: {}", game_dir)
-}
-
-/// Same text independently authored twice (`resolve_preview_env` and
-/// `resolve_dod_dir_for_sweep`) — both derive `dod_dir` from `hl.exe`'s
-/// parent and fail identically when that parent can't be resolved.
+/// `resolve_preview_env` derives `dod_dir` from `hl.exe`'s parent and
+/// fails this way when that parent can't be resolved.
 pub const COULD_NOT_RESOLVE_DOD_DIRECTORY: &str =
     "Could not resolve the game folder next to hl.exe";
-pub const FAILED_TO_BUILD_PREVIEW_PATCH_JOB: &str = "Failed to build the preview patch job";
 
 pub fn failed_to_send_to_running_game(e: impl std::fmt::Display) -> String {
     format!("Could not send the preview to the running game: {e}")
@@ -381,6 +403,10 @@ pub const REVIEW_GAME_NOT_FROM_STUDIO: &str = "Day of Defeat is open, but DoD St
 pub const REVIEW_GAME_LAUNCH_SETTINGS_DIFFER: &str = "Day of Defeat is open with other launch settings than DoD Studio's (another install or resolution). Close the game and press Review highlights again.";
 pub const GAME_DID_NOT_CLOSE: &str = "Day of Defeat didn't close within 10 seconds, so nothing was started. Close it yourself, then try again.";
 pub const REVIEW_GAME_DID_NOT_START: &str = "Day of Defeat didn't open within two minutes. Start it with Launch Game, then press Review highlights again.";
+/// The game Review started closed, or showed an error box, before it took the
+/// review (#1598); a box's own message, when there was one, has been shown
+/// already.
+pub const REVIEW_GAME_CLOSED_AT_START: &str = "The review didn't start: Day of Defeat closed, or showed an error box, as it opened. If it did show one, the message about it says what went wrong. Then press Review highlights again.";
 // ── review_library.rs (#848) ────────────────────────────────────────────────
 pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> String {
     format!(
@@ -391,13 +417,6 @@ pub fn review_library_unreadable(path: &std::path::Path, e: impl Display) -> Str
 pub fn review_library_unwritable(path: &std::path::Path, e: impl Display) -> String {
     format!("Could not save your Review marks ({}): {e}", path.display())
 }
-pub const COULD_NOT_RESOLVE_PREVIEW_FILE_STEM: &str =
-    "Could not resolve the preview demo's file stem";
-
-pub fn failed_to_read_dod_directory(err: impl Display) -> String {
-    format!("Failed to read dod directory: {}", err)
-}
-
 /// The batch status line from the moment the batch starts until a step
 /// with a count says more (#952): checking the demos are unchanged, reading
 /// any again, copying them beside the game.
@@ -436,6 +455,24 @@ pub fn preparing_status(done: u32, total: usize, running: &[(&str, Option<u8>)])
 pub const RENDER_SCAN_ALREADY_RUNNING: &str =
     "A scan for takes is already running — wait for it to finish.";
 pub const RENDER_BATCH_ALREADY_IN_PROGRESS: &str = "Render batch already in progress";
+/// A scan's takes, a Render While Capturing clip, or a Retry or Reset refused
+/// while Clear Queue stops the batch, rather than added and cleared with the
+/// rest (#1881). The frontend tells this refusal apart by its first words
+/// (`render_clear_refusals.js`; `messages_tests.rs` reads both sides).
+pub const RENDER_QUEUE_CLEARING: &str = "Clear Queue is stopping the render batch, so nothing new joins the list until it has stopped. Scan for Takes once the list is empty to render what was left out.";
+/// A Start Render Batch whose list Clear Queue emptied while it got ready:
+/// no batch started, which is what the click asked for (#1885 review). The
+/// frontend shows it as a warning by its first words, as above.
+pub const RENDER_START_EMPTIED_BY_CLEAR: &str = "Clear Queue emptied the list before the batch started. Scan for Takes to queue the takes again.";
+
+/// Render While Capturing's clip waited `secs` for another Start Render
+/// Batch to get going and gave up (#1881): its row stays Queued, and that
+/// batch renders it if it starts.
+pub fn handoff_wait_timed_out(secs: u64) -> String {
+    format!(
+        "Another Start Render Batch was still getting ready after {secs} seconds. This clip stays queued and renders when that batch starts; if no batch is running later, click Start Render Batch."
+    )
+}
 pub const NOTHING_QUEUED_TO_RENDER: &str = "Nothing queued to render — scan for takes first.";
 pub const SKIP_ONLY_FOR_OBS_TAKE: &str = "Skip (keep original) is only available for a captured OBS take (its own audio, not a HUD/alpha clip).";
 
@@ -508,8 +545,10 @@ pub fn take_is_queued_or_rendering(take_folder: &str) -> String {
     format!("{take_folder} is queued or rendering, so it was not deleted")
 }
 
-pub const CAPTURE_CANCELLED_WHILE_MAKING_ROOM: &str =
-    "Capture cancelled while making room. Nothing was captured.";
+/// A Cancel seen between the steps before the game starts (after making
+/// room, between protocol-48 copies), which can't tell which step it came in.
+pub const CAPTURE_CANCELLED_BEFORE_THE_GAME: &str =
+    "Capture cancelled before the game started. Nothing was captured.";
 
 // ── trimmed_demos.rs (#207) ──────────────────────────────────────────────
 
@@ -522,8 +561,9 @@ pub fn trimming_demo(demo: &str, step: native::patch::trimmed_copies::Progress) 
     use native::patch::trimmed_copies::Progress;
     let percent = |f: f32| (f.clamp(0.0, 1.0) * 100.0).round() as u32;
     match step {
-        Progress::Counting(f) => format!(
-            "Checking whether {demo} has more entities than the game takes ({}%)",
+        Progress::Counting(f) => format!("Checking {demo} for too many entities ({}%)", percent(f)),
+        Progress::CountingReadable(f) => format!(
+            "{demo} is damaged: checking the part that can be read ({}%)",
             percent(f)
         ),
         Progress::Reading(f) => format!(
@@ -538,25 +578,43 @@ pub fn trimming_demo(demo: &str, step: native::patch::trimmed_copies::Progress) 
     }
 }
 
+/// What was going to play a demo that can't be trimmed: the way to leave
+/// it out differs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrimmedFor {
+    /// A capture batch or a Launch Preview: untick its highlights.
+    Capture,
+    /// Review highlights: leave its row out of the review.
+    Review,
+}
+
 /// Why a demo over the engine's entity limit can't be played: no trimmed copy
 /// could be made safely. Only a pre-Anniversary engine is told to switch
 /// installs: the 25th Anniversary engine takes the most entities of any, so
-/// there the demo can't play at all, unless the copy only lacked room (whose
-/// reason already says to free some).
+/// there the demo can't play at all, unless the copy only lacked room or the
+/// demo a repair (whose reason already says what to do).
 pub fn demo_cannot_be_trimmed(
     demo: &str,
     engine: &native::patch::trimmed_copies::Engine,
     why: &native::patch::entity_trim::TrimError,
+    trimmed_for: TrimmedFor,
 ) -> String {
     use native::patch::entity_trim::TrimError;
+    let leave_out = match trimmed_for {
+        TrimmedFor::Capture => "untick its highlights",
+        TrimmedFor::Review => "review without it (tick the other demos in the Master Demo Queue)",
+    };
     let advice = match why {
-        _ if engine.limit < native::sys::packet_limit::ANNIVERSARY_PACKET_ENTITIES => {
-            " Play it with the 25th Anniversary install instead (Configuration → Paths), or untick its highlights."
-        }
-        TrimError::NoRoom { .. } => "",
-        _ => {
-            " No install takes more entities than this one, so this demo can't be played: untick its highlights."
-        }
+        _ if engine.limit < native::sys::packet_limit::ANNIVERSARY_PACKET_ENTITIES => format!(
+            " Play it with the 25th Anniversary install instead (Configuration → Paths), or {leave_out}."
+        ),
+        TrimError::NoRoom { .. }
+        | TrimError::DamagedOver {
+            repairable: true, ..
+        } => String::new(),
+        _ => format!(
+            " No install takes more entities than this one, so this demo can't be played: {leave_out}."
+        ),
     };
     format!(
         "{demo} has more entities in one snapshot than the {} engine takes ({}), and no trimmed copy could be made: {why}.{advice}",
@@ -577,11 +635,23 @@ pub fn demo_file_missing(demo: &std::path::Path) -> String {
 
 /// A demo that is there but could not be read to learn whether the engine
 /// can play it: nothing is said about its entities, which are unknown.
-pub fn demo_could_not_be_read(demo: &str, why: &str) -> String {
+pub fn demo_could_not_be_read(demo: &str, why: impl Display) -> String {
     format!(
         "{demo} could not be read, so it can't be checked against the game's entity limit before it plays: {why}. \
          If it's still being copied or synced, wait and try again."
     )
+}
+
+/// A demo that isn't the file that was checked any more, or that another
+/// program has open. Waiting never helps when that program only holds it open,
+/// so closing it is named too.
+pub fn demo_not_settled(demo: &str, why: native::patch::settled_demo::NotSettled) -> String {
+    use native::patch::settled_demo::NotSettled;
+    let line = demo_could_not_be_read(demo, why);
+    match why {
+        NotSettled::Changed => line,
+        NotSettled::BeingWritten => format!("{line} If not, close the program that has it open."),
+    }
 }
 
 /// What a Launch Preview says when it plays a trimmed copy.
@@ -591,6 +661,34 @@ pub fn preview_plays_trimmed_copy(engine: &native::patch::trimmed_copies::Engine
         engine.name()
     )
 }
+
+// ── protocol48_demos.rs (#1549) ──────────────────────────────────────────
+
+/// The status line while Studio makes a protocol-47 demo's converted copy.
+pub fn converting_demo(demo: &str, step: native::patch::protocol48_copies::Step) -> String {
+    use native::patch::protocol48_copies::Step;
+    match step {
+        Step::Reading(f) => format!(
+            "Converting {demo}, an older protocol-47 demo: reading it ({}%)",
+            (f.clamp(0.0, 1.0) * 100.0).round() as u32
+        ),
+        Step::Writing => {
+            format!("Converting {demo}, an older protocol-47 demo: writing the copy")
+        }
+    }
+}
+
+/// Why a protocol-47 demo can't play: no converted copy could be made, and
+/// the game's viewdemo refuses the original.
+pub fn demo_cannot_be_converted(demo: &str, why: impl std::fmt::Display) -> String {
+    format!(
+        "{demo} is an older protocol-47 demo, which the game's viewdemo can't play, \
+         and no converted copy could be made: {why}."
+    )
+}
+
+/// What a Launch Preview says when it plays a converted copy.
+pub const PREVIEW_PLAYS_CONVERTED_COPY: &str = "This is an older protocol-47 demo, which the game's viewdemo can't play, so the preview plays a converted copy. The original is unchanged.";
 
 // ── audit_manager.rs ─────────────────────────────────────────────────────
 
@@ -667,6 +765,28 @@ pub fn map_download_failed(err: impl Display) -> String {
     format!("Map download failed: {}", err)
 }
 
+pub fn map_download_started(map: &str, folder: impl Display) -> String {
+    format!("- Maps: downloading {map} into {folder}")
+}
+
+pub fn map_download_ended(map: &str, bytes: u64, ms: u128) -> String {
+    format!("- Maps: {map} in place ({bytes} bytes) in {ms} ms")
+}
+
+pub fn map_download_stopped(map: &str, err: impl Display, ms: u128) -> String {
+    format!("- Maps: {map} not downloaded after {ms} ms: {err}")
+}
+
+// ── map_builds_manager.rs ────────────────────────────────────────────────
+
+pub fn no_game_folder_beside(game_path: &str) -> String {
+    format!("No game folder beside `{game_path}`: set the game's hl.exe in Configuration")
+}
+
+pub fn map_build_add_failed(err: impl Display) -> String {
+    format!("Could not add the map build: {err}")
+}
+
 // ── updater_manager.rs ───────────────────────────────────────────────────
 
 pub fn unknown_update_channel(channel: &str) -> String {
@@ -696,17 +816,13 @@ pub fn failed_to_serialize_settings(err: impl Display) -> String {
     format!("Failed to serialize settings: {}", err)
 }
 
-pub fn failed_to_write_settings_file(path: &std::path::Path, err: impl Display) -> String {
-    format!("Failed to write settings file {}: {}", path.display(), err)
-}
-
 // ── native / analysis errors, named at the command boundary (#650) ──────────
 //
 // A `native` or `analysis` function returns its error as plain text, so a
 // command that passed it through showed the toast a bare cause ("Permission
 // denied") with no hint of what failed. Each function here puts the action
 // first and leaves the lower crate's text as the cause, so the crates keep
-// their wording for `preview_cli`, `dod-studio-cli` and the web analyzer.
+// their wording for `dod-studio-cli` and the web analyzer.
 
 /// A stop the user asked for comes back as native's cancelled error, which
 /// the frontend matches exactly (`'cancelled'`), so it is never given a prefix.
@@ -716,10 +832,6 @@ fn failed_to(action: &str, err: impl Display) -> String {
         return cause;
     }
     format!("Failed to {action}: {cause}")
-}
-
-pub fn failed_to_forget_crash_map(err: impl Display) -> String {
-    failed_to("forget the crashed map", err)
 }
 
 pub fn failed_to_set_blender_exe(err: impl Display) -> String {
@@ -746,6 +858,16 @@ pub fn failed_to_discard_render_autosave(err: impl Display) -> String {
 
 pub fn menu_size_check_stopped(err: impl Display) -> String {
     format!("menu size check stopped: {err}")
+}
+
+/// The activity log's line for a menu size switch in `game_dir`: what it
+/// did, or why not.
+pub fn menu_size_logged(on: bool, game_dir: impl Display, outcome: &Result<(), String>) -> String {
+    let what = if on { "on" } else { "off" };
+    match outcome {
+        Ok(()) => format!("[menu size] turned {what} for {game_dir}"),
+        Err(e) => format!("[menu size] turning {what} failed for {game_dir}: {e}"),
+    }
 }
 
 pub fn menu_size_change_stopped(err: impl Display) -> String {

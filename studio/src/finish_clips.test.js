@@ -6,7 +6,29 @@ import {
   finishProgress,
   finishSkipReason,
   createFinishController,
+  finishCodecsInUse,
+  finishQueueWarning,
+  renderPayloadFor,
+  showFinishFailure,
 } from './finish_clips.js';
+import { STRINGS } from './strings.js';
+
+describe('finishCodecsInUse', () => {
+  it('lists each mode\'s finish codec only while finishing is on (#1853)', () => {
+    const c = codecs({ video: 'hevc_nvenc', renderCodec: 'h264_nvenc' });
+    expect(finishCodecsInUse({ enabled: true, codecs: c })).toEqual(['source_copy', 'hevc_nvenc', 'h264_nvenc']);
+    expect(finishCodecsInUse({ enabled: false, codecs: c })).toEqual([]);
+  });
+});
+
+describe('finishQueueWarning', () => {
+  it('warns when a finish batch queues on NVENC above three renders at once', () => {
+    expect(finishQueueWarning({ codec: 'hevc_nvenc', max_concurrent_renders: 6 }))
+      .toBe(STRINGS.RENDER.nvencWarning(6));
+    expect(finishQueueWarning({ codec: 'prores_422', max_concurrent_renders: 6 })).toBe('');
+    expect(finishQueueWarning({ codec: 'h264_nvenc', max_concurrent_renders: 3 })).toBe('');
+  });
+});
 
 const codecs = (overrides = {}) => ({
   obs: 'source_copy',
@@ -119,6 +141,10 @@ describe('finishSkipReason', () => {
     expect(finishSkipReason({ ...ok, outcome: 'cancelled' })).toBe('cancelled');
   });
 
+  it('leaves a batch the app stopped alone too (#1685)', () => {
+    expect(finishSkipReason({ ...ok, outcome: 'stopped' })).toBe('stopped');
+  });
+
   it('needs at least one renderable take and an export folder', () => {
     expect(finishSkipReason({ ...ok, folders: [] })).toBe('nothing');
     expect(finishSkipReason({ ...ok, exportDirs: [] })).toBe('no_export_dir');
@@ -132,11 +158,11 @@ describe('finishSkipReason', () => {
 
 // ── The controller ───────────────────────────────────────────────────────────
 
-function harness({ queueResult = 2 } = {}) {
+function harness({ queueResult = 2, clears = 0 } = {}) {
   const calls = [];
   const deps = {
-    queue: vi.fn(async (payload) => { calls.push(['queue', payload]); return queueResult; }),
-    start: vi.fn(async () => { calls.push(['start']); }),
+    queue: vi.fn(async (payload) => { calls.push(['queue', payload]); return { total: queueResult, clears }; }),
+    start: vi.fn(async (queued) => { calls.push(['start', queued]); }),
     onWaiting: vi.fn(),
     onScanning: vi.fn(),
     onStarted: vi.fn(),
@@ -236,6 +262,15 @@ describe('createFinishController', () => {
     expect(deps.onDone).toHaveBeenCalledTimes(1);
   });
 
+  // #2023: the Start names the queue's Clear Queue count, so a clear in
+  // between is refused as one.
+  it('starts with the summary of its own queue', async () => {
+    const { deps, controller } = harness({ queueResult: 2, clears: 5 });
+    controller.request(request(['D:\\a']));
+    await flush();
+    expect(deps.start).toHaveBeenCalledWith({ total: 2, clears: 5 });
+  });
+
   it('reports a failed queue and moves on', async () => {
     const { deps, controller } = harness();
     deps.queue.mockRejectedValueOnce('boom');
@@ -283,5 +318,50 @@ describe('createFinishController', () => {
 
     controller.onJobsSnapshot([job('0', 'D:\\a', 'Queued')]);
     expect(controller.ownsJobs(done)).toBe(false);
+  });
+});
+
+describe('renderPayloadFor', () => {
+  const settings = { renderFps: 300, codecs: codecs(), ffmpegPath: null, maxConcurrent: 1 };
+  const opts = { settings, exportDirs: ['E:/out'] };
+
+  it('names the rate the batch captured at, apart from the fps a frame take is read at (#2010)', () => {
+    const { payload } = renderPayloadFor(['T:/take'], 120, 'direct_to_video', opts);
+    expect(payload.fps).toBe(120);
+    expect(payload.capture_fps).toBe(120);
+  });
+
+  it('names no capture rate when the batch has none', () => {
+    const { payload } = renderPayloadFor(['T:/take'], undefined, 'direct_to_video', opts);
+    expect(payload.fps).toBe(300);
+    expect(payload).not.toHaveProperty('capture_fps');
+  });
+});
+
+// #2023: a Clear Queue between the finish's queue and its Start.
+describe('showFinishFailure', () => {
+  const emptied = 'Clear Queue emptied the list before the batch started. Scan for Takes to queue the takes again.';
+
+  it('is a warning saying the takes are kept when Clear Queue took them', () => {
+    const show = vi.fn();
+    const setStatus = vi.fn();
+    showFinishFailure(emptied, setStatus, show);
+    expect(show).toHaveBeenCalledWith(STRINGS.FINISH.CLEARED_TOAST, 'warning', 8000);
+    expect(setStatus).toHaveBeenCalledWith(STRINGS.FINISH.CLEARED_STATUS);
+  });
+
+  it('is a warning for the batch stopping too', () => {
+    const show = vi.fn();
+    showFinishFailure(new Error('Clear Queue is stopping the render batch.'), () => {}, show);
+    expect(show.mock.calls[0][1]).toBe('warning');
+  });
+
+  it('stays an error for anything else', () => {
+    const show = vi.fn();
+    const setStatus = vi.fn();
+    const nothing = 'Nothing queued to render — scan for takes first.';
+    showFinishFailure(nothing, setStatus, show);
+    expect(show).toHaveBeenCalledWith(STRINGS.FINISH.failedToast(nothing), 'error', 8000);
+    expect(setStatus).toHaveBeenCalledWith(STRINGS.FINISH.FAILED_STATUS);
   });
 });

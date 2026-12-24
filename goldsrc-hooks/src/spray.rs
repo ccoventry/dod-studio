@@ -19,21 +19,21 @@
 //!   second player's spray is `{00100` in every demo, whoever is in that
 //!   slot.
 //! - **`gfCustomBuild` is 1 for exactly that upload** (pre-Anniversary
-//!   `hw+0x1ff5718`, 25th Anniversary `hw+0x104b77d8`, read out of the one
+//!   `hw+0x2f5718` (absolute 0x1ff5718), 25th Anniversary `hw+0x4b77d8`
+//!   (absolute 0x104b77d8), read out of the one
 //!   `mov [flag], 1` in `Draw_CacheLoadFromCustom` by signature), which is
 //!   how [`is_custom_upload`] tells a spray from a wad decal; the name shape
 //!   is the fallback when the signature isn't found.
 //!
-//! The RVAs and the reading behind them are in `local/r-and-d/428/notes.md`
-//! (a working file, not in the tree); the summary is in
-//! `docs/dodstudio_commands.md`.
+//! The RVAs and the reading behind them are in `docs/goldsrc_sprays.md`;
+//! the summary is in `docs/dodstudio_commands.md`.
 //!
 //! ## Who gets which spray
 //!
 //! Studio's Configuration > Players: a table of players and the spray each
 //! gets (a PNG in `<game>\logos\`, or "From the demo"), and a fallback for
 //! everyone else per demo type (one PNG or none),
-//! mirrored to `%APPDATA%\dod-studio\goldsrc_hooks_players.txt`
+//! mirrored to `goldsrc_hooks_players.txt` in Studio's data folder
 //! (`player_table.rs`). It applies only while a demo plays and
 //! `ds_player_overrides` is 1. Every spray from a PNG, and every "no
 //! spray", is a spray `spray_hltv.rs` builds and shoots in place of the

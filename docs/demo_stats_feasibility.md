@@ -4,7 +4,7 @@
 Capture/Render Studio track — it
 lives entirely on `dev`/`main` (commits `a86973a`, `8e6c3a5`, `c3b9c88`, `669d9f9`, all
 merged; hashes corrected 2026-08-24, the originally-recorded ones were unreachable),
-not on the capture/render feature branches. Tracked by issue #192, which is still open. If you're resuming work on capture/render quick-wins, this doc doesn't affect
+not on the capture/render feature branches. Tracked by issue #192, which is closed (the flag-capture work shipped). If you're resuming work on capture/render quick-wins, this doc doesn't affect
 you; if you're resuming the stats/league work, start here instead of re-deriving context.
 
 ## What this is
@@ -59,7 +59,8 @@ every capture with its cappers and the flag's owner just before it (`taken_from_
 is the artifact's "enemy-owned flag" rule, which it called a break; it was renamed once
 breaks got the league's meaning, below), and every timed capture attempt with its outcome
 (cancelled = a cap block for the defenders). All of it clears when the match goes live.
-`dod-studio-cli stats <demos>` prints it as JSON.
+`dod-studio-cli stats <demos>` prints it as JSON, each player with `walked_m` and
+`followed_secs` (distance walked and time followed, #448).
 
 Measured by `analysis/examples/objective_probe` over the local library (484 of 488
 demos parsed; 52 classed HLTV by `SvcHltv`): HLTV 2,103 captures, 22.3% multi-capper,

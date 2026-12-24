@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame } from './batch_catch_up.js';
+import { capturedTakes, applyCaughtUpBatch, createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from './batch_catch_up.js';
 import { streakUid } from './take_index.js';
-import { captureOf } from './take_record.js';
+import { captureOf, capturesToSave } from './take_record.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { STRINGS } from './strings.js';
+import { CURRENT_SCHEMA } from './project_migrations.js';
 
 const streak = (player, first, last, extra = {}) => ({
   player_index: player,
@@ -73,7 +74,7 @@ describe('applyCaughtUpBatch', () => {
     const d = demos();
     const takeIndex = {};
     const result = applyCaughtUpBatch(batch(d), d, takeIndex);
-    expect(result).toEqual({ captured: 1, total: 2, marked: 2, markedRendered: 0, changed: true });
+    expect(result).toEqual({ captured: 1, total: 2, marked: 2, markedRendered: 0, noVideo: 0, obsSalvaged: 0, changed: true });
     expect(d[0].streaks.map((s) => s.status)).toEqual([HIGHLIGHT_STATUS.CAPTURED, HIGHLIGHT_STATUS.CAPTURED, undefined]);
     expect(d[1].streaks[0].status).toBeUndefined();
     expect(Object.keys(takeIndex)).toEqual(['session_x/chain_01_b0']);
@@ -105,6 +106,27 @@ describe('applyCaughtUpBatch', () => {
     expect(d[0].streaks[1].status).toBe(HIGHLIGHT_STATUS.CAPTURED);
     expect(d[0].streaks[1].statusByHand).toBeUndefined();
   });
+
+  it('counts a cleared hand-set status as a change even when its take is already known (#2041)', () => {
+    const d = demos();
+    const takeIndex = {};
+    applyCaughtUpBatch(batch(d), d, takeIndex);
+    d[0].streaks[0].statusByHand = true;
+    const result = applyCaughtUpBatch(batch(d), d, takeIndex);
+    expect(result.marked).toBe(0);
+    expect(result.changed).toBe(true);
+    expect(d[0].streaks[0].statusByHand).toBeUndefined();
+  });
+
+  it('counts capture facts that reach a known take of a captured highlight as a change, once (#2041)', () => {
+    const d = demos();
+    const takeIndex = { 'session_x/chain_01_b0': [uid('a.dem', d[0].streaks[0]), uid('a.dem', d[0].streaks[1])] };
+    d[0].streaks[0].status = HIGHLIGHT_STATUS.CAPTURED;
+    d[0].streaks[1].status = HIGHLIGHT_STATUS.CAPTURED;
+    expect(applyCaughtUpBatch(batch(d), d, takeIndex).changed).toBe(true);
+    expect(captureOf(takeIndex, 'session_x/chain_01_b0')).toBeTruthy();
+    expect(applyCaughtUpBatch(batch(d), d, takeIndex).changed).toBe(false);
+  });
 });
 
 const fakeResume = () => ({ offer: vi.fn(async () => {}) });
@@ -135,6 +157,28 @@ describe('createBatchCatchUp', () => {
     expect(io.listen).toHaveBeenCalledWith('batch_catch_up', expect.any(Function));
   });
 
+  it("says why for a take whose FFmpeg never started, as an error, and leaves its highlight unmarked (#2082)", async () => {
+    const d = demos();
+    const caught = batch(d);
+    caught.blocks[1] = { ...caught.blocks[1], no_video: true };
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [caught], waiting_for_game: false })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(d[1].streaks[0].status).not.toBe(HIGHLIGHT_STATUS.CAPTURED);
+    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.*1 recorded no video: HLAE's FFmpeg never started.*ffmpeg\.ini/), 'error');
+  });
+
+  it("says why for an OBS take salvaged after OBS's stop failed, as an error, and leaves its highlight unmarked (#2066)", async () => {
+    const d = demos();
+    const caught = batch(d);
+    caught.blocks[1] = { ...caught.blocks[1], obs_salvaged: true };
+    const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [caught], waiting_for_game: false })) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(d[1].streaks[0].status).not.toBe(HIGHLIGHT_STATUS.CAPTURED);
+    expect(io.toast).toHaveBeenCalledWith(expect.stringMatching(/1 of 2 clips.*1 not marked Captured: OBS's stop failed at the clip's end/), 'error');
+  });
+
   it('unticks the captured highlights in the open queue and leaves the missing one ticked', async () => {
     const d = demos();
     d.forEach((demo) => demo.streaks.forEach((s) => { s.selected = true; }));
@@ -153,10 +197,10 @@ describe('createBatchCatchUp', () => {
     await c.applyBatches([batch(saved, { project_path: 'C:/projects/match.json' })]);
 
     const [[backup, backedUp], [path, written]] = io.writeProject.mock.calls;
-    expect(backup).toMatch(/^C:\/projects\/match\.before-v2-.*\.dodstudio$/);
+    expect(backup).toMatch(new RegExp(`^C:/projects/match\\.before-v${CURRENT_SCHEMA}-.*\\.dodstudio$`));
     expect(backedUp).toBe(file);
     expect(path).toBe('C:/projects/match.json');
-    expect(JSON.parse(written)).toMatchObject({ schema: 2, saveNeeds: 1, settings: { a: 1 }, profile: 'FOTW' });
+    expect(JSON.parse(written)).toMatchObject({ schema: CURRENT_SCHEMA, saveNeeds: 1, settings: { a: 1 }, profile: 'FOTW' });
     expect(io.toast).toHaveBeenCalledWith(expect.stringContaining(`Backup: ${backup}`), 'info');
   });
 
@@ -198,6 +242,18 @@ describe('createBatchCatchUp', () => {
     expect(Object.keys(data.takeIndex)).toEqual(['session_x/chain_01_b0']);
     expect(onStatusChange).not.toHaveBeenCalled();
     expect(io.toast).toHaveBeenCalledWith(expect.stringContaining('match.json'), 'info');
+  });
+
+  it('leaves a project file that already holds the batch alone, and says so (#2041)', async () => {
+    const saved = demos();
+    const takeIndex = {};
+    applyCaughtUpBatch(batch(saved), saved, takeIndex);
+    const file = JSON.stringify({ version: '0.12.0', demos: saved, takeIndex, takeCaptures: capturesToSave(takeIndex) });
+    const io = fakeIo({ readProject: vi.fn(async () => file) });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.applyBatches([batch(saved, { project_path: 'C:/projects/match.json' })]);
+    expect(io.writeProject).not.toHaveBeenCalled();
+    expect(io.toast).toHaveBeenCalledWith(expect.stringContaining('Nothing was marked: none of its highlights are in the project match.json'), 'info');
   });
 
   it('marks the open queue when the batch came from the open project', async () => {
@@ -293,6 +349,43 @@ describe('createBatchCatchUp', () => {
     const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
     await c.start();
     expect(isBatchStillRunningInGame()).toBe(false);
+  });
+
+  it('is pending from the first question to the backend until the clips are marked (#1963)', async () => {
+    const seen = [];
+    const resume = { ...fakeResume(), offer: vi.fn(async () => { seen.push(isCatchUpPending()); }) };
+    const d = demos();
+    const io = fakeIo({ catchUp: vi.fn(async () => { seen.push(isCatchUpPending()); return { batches: [batch(d)], waiting_for_game: false }; }) });
+    const c = createBatchCatchUp({ resume, getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    const done = c.start();
+    expect(isCatchUpPending()).toBe(true);
+    await done;
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(Boolean)).toBe(true);
+    expect(isCatchUpPending()).toBe(false);
+  });
+
+  it('is pending while the old batch\'s game still runs, until its clips are marked', async () => {
+    let onEvent;
+    const d = demos();
+    const io = fakeIo({
+      listen: vi.fn(async (_name, handler) => { onEvent = handler; }),
+      catchUp: vi.fn(async () => ({ batches: [], waiting_for_game: true })),
+    });
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io });
+    await c.start();
+    expect(isCatchUpPending()).toBe(true);
+    const marked = onEvent({ payload: [batch(d)] });
+    expect(isCatchUpPending()).toBe(true);
+    await marked;
+    expect(isCatchUpPending()).toBe(false);
+  });
+
+  it('is not pending after a check that failed', async () => {
+    const c = createBatchCatchUp({ resume: fakeResume(), getDemos: () => [], getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(),
+      io: fakeIo({ catchUp: vi.fn(async () => { throw new Error('no'); }) }) });
+    await c.start();
+    expect(isCatchUpPending()).toBe(false);
   });
 
   it('does not hold Start when it could not listen for the end of the wait', async () => {

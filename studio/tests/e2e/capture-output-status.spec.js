@@ -1,6 +1,6 @@
 // Each Capture Output row shows whether its folder is usable (#25), on the
 // real app shell with the diagnose command mocked.
-import { test, expect } from './fixtures.js';
+import { test, expect, waitForBoot } from './fixtures.js';
 
 test('each Capture Output row shows its own status and rechecks on a change', async ({ page }) => {
   await page.addInitScript(() => {
@@ -15,6 +15,7 @@ test('each Capture Output row shows its own status and rechecks on a change', as
     };
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   const chips = () => page.locator('#target-drive-list .output-row-status');
   await expect(chips()).toHaveText(['Found', 'Drive not found', 'Will be created']);
   // Adding a folder checks it too.
@@ -36,6 +37,7 @@ test('a bad path gets its own red row and a line saying what is wrong', async ({
     };
   });
   await page.goto('/index.html');
+  await waitForBoot(page);
   const rows = page.locator('#target-drive-list .list-editor-row');
   await expect(rows.nth(1)).toHaveClass(/output-row-invalid/);
   await expect(rows.nth(1).locator('.output-row-detail')).toContainText('drive letter');

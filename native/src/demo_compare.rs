@@ -9,7 +9,7 @@ use std::path::Path;
 /// A path as Explorer shows it, without the audit's `\\?\` prefix: the
 /// messages here use it, and so does Studio's delete error. The other two
 /// are for Studio's compare with a kept copy inside a zip (#929).
-pub use crate::messages::{copy_compare_failed, kept_copy_missing, shown};
+pub use crate::messages::consolidate::{copy_compare_failed, kept_copy_missing, shown};
 
 /// Why [`check_same_contents`] refused a copy.
 #[derive(Debug, PartialEq)]
@@ -50,7 +50,7 @@ fn read_chunk(file: &mut dyn Read, buf: &mut [u8]) -> std::io::Result<usize> {
 /// the same. The audit's key reads only the first 64 KiB, so two different
 /// demos can share a group; this keeps a delete from trusting that.
 pub fn check_same_contents(copy: &Path, keep: &Path) -> Result<(), Refusal> {
-    use crate::messages::copy_is_the_kept_copy;
+    use crate::messages::consolidate::copy_is_the_kept_copy;
     let kept_is_there = keep.symlink_metadata().is_ok_and(|m| m.is_file());
     if !kept_is_there {
         return Err(Refusal::Other(kept_copy_missing(copy, keep)));
@@ -79,7 +79,7 @@ pub fn compare_readers(
     (a, len_a): (&mut dyn Read, u64),
     (b, len_b): (&mut dyn Read, u64),
 ) -> Result<(), Refusal> {
-    use crate::messages::copy_differs_from_kept;
+    use crate::messages::consolidate::copy_differs_from_kept;
     let unreadable = |e: std::io::Error| Refusal::Other(copy_compare_failed(copy, keep, e));
     let differs = |at: u64| Refusal::NotACopy(copy_differs_from_kept(copy, keep, at));
     if len_a != len_b {
@@ -131,7 +131,7 @@ pub(crate) mod tests {
     #[test]
     fn messages_show_paths_without_the_verbatim_prefix() {
         assert_eq!(
-            crate::messages::copy_is_the_kept_copy(Path::new(r"\\?\C:\d\a.dem")),
+            crate::messages::consolidate::copy_is_the_kept_copy(Path::new(r"\\?\C:\d\a.dem")),
             r"Not deleted: C:\d\a.dem is the copy being kept"
         );
         assert_eq!(shown(Path::new(r"\\?\UNC\nas\d\a.dem")), r"\\nas\d\a.dem");

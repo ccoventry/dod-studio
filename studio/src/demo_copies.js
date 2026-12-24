@@ -30,3 +30,19 @@ export function splitIdenticalCopies(queued, scanned) {
   });
   return { keep, copies };
 }
+
+/**
+ * The copies a scan skipped (`scan_manager::ScanCopy`), split into the
+ * protocol-47 originals an in-place convert kept (#1553) and the rest. A
+ * kept original is the same recording as its converted demo but not the
+ * same file (its protocol differs), so it is never offered in a row's place;
+ * it is only said why it wasn't added.
+ *
+ * @returns {{ kept: object[], rest: object[] }}
+ */
+export function splitKeptOriginals(copies) {
+  const kept = [];
+  const rest = [];
+  (copies || []).forEach((c) => (c.kept_original ? kept : rest).push(c));
+  return { kept, rest };
+}

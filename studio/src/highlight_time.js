@@ -40,3 +40,15 @@ export function highlightDurationSeconds(streak, tickrate) {
   }
   return (streak.end_tick - streak.start_tick) / (tickrate || 100);
 }
+
+/**
+ * Seconds on the demo player's clock at the last selected kill, or null for
+ * a highlight saved before viewdemo_times existed (it has no clock to compare
+ * with a damage point's).
+ */
+export function highlightEndSeconds(streak) {
+  const times = streak.viewdemo_times || [];
+  if (times.length === 0) return null;
+  const { end } = selectedRange(streak);
+  return times[Math.min(end, times.length - 1)];
+}

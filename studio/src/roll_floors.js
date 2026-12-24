@@ -15,6 +15,7 @@
 import { getRollFloors } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 import { refreshAfterTyping } from './input_refresh.js';
+import { escapeHtml } from './html.js';
 
 /// Supplies the Scheduled Commands, which capture_pane.js owns. Read at check
 /// time rather than captured, since the list is edited live.
@@ -33,7 +34,7 @@ export async function refreshRollFloors() {
 
   const preRoll = parseFloat(document.querySelector('#config-pre-roll')?.value) || 0;
   const postRoll = parseFloat(document.querySelector('#config-post-roll')?.value) || 0;
-  const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? true;
+  const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? false;
   const customCommands = (getCustomCommands() || [])
     .filter((c) => c?.command?.trim())
     .map((c) => ({
@@ -48,15 +49,17 @@ export async function refreshRollFloors() {
   const report = await getRollFloors(preRoll, postRoll, decalFlush, customCommands);
   if (!report || generation !== checkGeneration) return;
 
+  // Each line is tooShort's own markup; the backend's binding text goes in
+  // escaped, as everything put through innerHTML is (#2157).
   const problems = [];
   if (report.preRoll < report.preRollFloor) {
     problems.push(
-      STRINGS.ROLLS.tooShort('Pre-roll', report.preRoll, report.preRollFloor, report.preRollBinding)
+      STRINGS.ROLLS.tooShort('Pre-roll', report.preRoll, report.preRollFloor, escapeHtml(report.preRollBinding))
     );
   }
   if (report.postRoll < report.postRollFloor) {
     problems.push(
-      STRINGS.ROLLS.tooShort('Post-roll', report.postRoll, report.postRollFloor, report.postRollBinding)
+      STRINGS.ROLLS.tooShort('Post-roll', report.postRoll, report.postRollFloor, escapeHtml(report.postRollBinding))
     );
   }
 

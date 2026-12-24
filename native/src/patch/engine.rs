@@ -1,11 +1,9 @@
-// Fixed-width header slices and queues just peeked; error paths for these are tracked on #1179.
-#![allow(clippy::unwrap_used)]
-
 // patch/engine.rs
 // Binary stream manipulation against the GoldSrc .dem wire format.
 // Reads/writes to disk — native-only.
 // Strict 468-byte NetworkMessage alignment must be preserved; see ai_project_context.md.
 
+use crate::patch::le_bytes::{le_f32, le_i32, le_u32};
 use crate::patch::types::{PatchJob, PatcherConfig};
 use crate::patch::{MAX_PAYLOAD_LIMIT_BYTES, NETWORK_HEADER_ALIGNMENT, SCANNER_SECTION_BOUNDARY};
 use std::sync::{
@@ -94,39 +92,14 @@ fn write_director_event_payload(
     Ok(total_bytes as i32)
 }
 
-// Forces the spectator view into one player's eyes by injecting
-// `DRC_CMD_INEYE`, as a **standalone** network-message frame.
-//
-// Standalone is the whole point. An HLTV demo carries every player's
-// highlights and its camera is the auto-director's, so putting the view on the
-// player a clip is about used to mean clicking through spectator targets by
-// hand. The first attempt at doing it from the stream prepended this
-// svc_director inside the *existing* frame's payload instead of writing its
-// own frame, and the result would not play at all -- "illegal server message"
-// and "packet read overflow" on load, which is the documented consequence of
-// interleaving injected messages into an existing packet.
-//
-// Used by `preview_cli --player`; see `HIJACK_REASSERT_SECONDS` for why it is
-// written repeatedly rather than once.
-//
-// It is NOT about first-person demos. Those already record the only camera
-// they have, and the Highlights table filters a POV demo down to the recording
-// player (`isVisibleStreak`, `detail_pane.js`), so nothing there needs a view
-// hijack. Other players' streaks are scanned out of a POV demo only so the
-// Demo Analyzer can build a scoreboard from them.
-//
-// Anything reasoning about where the capture camera is — the decal flush's
-// visibility test most of all — reads the demo's recorded `refparams`, which
-// is correct exactly while this stays unused. Switching it on moves the camera
-// away from what those samples describe, and the flush would have to follow.
 // GoldSrc's director stream cannot aim DoD's spectator camera. DoD 1.3's
 // client handles DRC commands 1-10 only -- its jump table has exactly ten
 // entries behind a `cmp cmd-1, 9 / ja default` bounds check -- so DRC_CMD_CHASE
 // (11) and DRC_CMD_INEYE (12) fall straight through and are discarded. The
 // in-eye hijack that used to live here was removed once that was read out of
-// client.dll; see docs/goldsrc_client_dll_internals.md. The two director
-// commands this file does inject, MESSAGE (6) and STUFFTEXT (10), are inside
-// the handled range, which is why they work.
+// client.dll; see docs/goldsrc_client_dll_internals.md. The director command
+// this file does inject, STUFFTEXT (10), is inside the handled range, which
+// is why it works.
 
 // ── Stream patcher ────────────────────────────────────────────────────────────
 
@@ -238,11 +211,7 @@ impl StreamPatcher {
         read_exact(&mut reader, &mut header, "Header")?;
 
         // Extract directory offset (i32 is at offset 540..544)
-        let original_offset = i32::from_le_bytes(
-            header[crate::patch::DIRECTORY_OFFSET_POS..crate::patch::DEMO_HEADER_SIZE]
-                .try_into()
-                .unwrap(),
-        );
+        let original_offset = le_i32(&header, crate::patch::DIRECTORY_OFFSET_POS)?;
 
         // The copy says it was recorded in the running game folder, in the
         // header here and in each svc_serverinfo below, or a copy of DoD
@@ -275,14 +244,17 @@ impl StreamPatcher {
             reader.seek(SeekFrom::Start(original_offset as u64))?;
             let mut dir_count_buf = [0u8; 4];
             if reader.read_exact(&mut dir_count_buf).is_ok() {
-                let dir_count = i32::from_le_bytes(dir_count_buf);
+                let dir_count =
+                    i32::from_le_bytes(dir_count_buf).clamp(0, crate::patch::MAX_DIR_ENTRIES);
                 for _ in 0..dir_count {
                     let mut entry = [0u8; crate::patch::DIR_ENTRY_SIZE];
-                    if reader.read_exact(&mut entry).is_ok() {
-                        let offset = i32::from_le_bytes(entry[84..88].try_into().unwrap());
-                        let file_length = i32::from_le_bytes(entry[88..92].try_into().unwrap());
-                        dir_entries.push((offset, file_length));
+                    // The file ends before the count does: the rest is gone.
+                    if reader.read_exact(&mut entry).is_err() {
+                        break;
                     }
+                    let offset = le_i32(&entry, 84)?;
+                    let file_length = le_i32(&entry, 88)?;
+                    dir_entries.push((offset, file_length));
                 }
             }
             reader.seek(SeekFrom::Start(crate::patch::DEMO_HEADER_SIZE as u64))?;
@@ -354,8 +326,8 @@ impl StreamPatcher {
             frame_counter += 1;
 
             let type_byte = frame_hdr[0];
-            let time = f32::from_le_bytes(frame_hdr[1..5].try_into().unwrap());
-            let file_tick = i32::from_le_bytes(frame_hdr[5..9].try_into().unwrap());
+            let time = le_f32(&frame_hdr, 1)?;
+            let file_tick = le_i32(&frame_hdr, 5)?;
 
             if type_byte == 2 && is_first_frame {
                 playback_started = true;
@@ -366,31 +338,23 @@ impl StreamPatcher {
                     bytes_injected += b;
                 }
 
-                while let Some((target_tick, _cmd)) = scheduled_queue.front() {
-                    let actual_target = *target_tick;
-                    if playback_started && frame_counter >= actual_target {
-                        let (_, cmd) = scheduled_queue.pop_front().unwrap();
-                        let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
-                        update_injection(pos, b, 1);
-                        bytes_injected += b;
-                    } else {
-                        break;
-                    }
+                while let Some((_, cmd)) = scheduled_queue
+                    .pop_front_if(|(tick, _)| playback_started && frame_counter >= *tick)
+                {
+                    let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
+                    update_injection(pos, b, 1);
+                    bytes_injected += b;
                 }
                 is_first_frame = false;
                 continue;
             }
 
-            while let Some((target_tick, _cmd)) = scheduled_queue.front() {
-                let actual_target = *target_tick;
-                if playback_started && frame_counter >= actual_target {
-                    let (_, cmd) = scheduled_queue.pop_front().unwrap();
-                    let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
-                    update_injection(pos, b, 1);
-                    bytes_injected += b;
-                } else {
-                    break;
-                }
+            while let Some((_, cmd)) =
+                scheduled_queue.pop_front_if(|(tick, _)| playback_started && frame_counter >= *tick)
+            {
+                let b = write_console_cmd(&mut writer, time, file_tick, &cmd)?;
+                update_injection(pos, b, 1);
+                bytes_injected += b;
             }
             // Determine payload size to read/write and write frame header where appropriate
             match type_byte {
@@ -436,8 +400,7 @@ impl StreamPatcher {
                     let mut prefix = [0u8; 8];
                     read_exact(&mut reader, &mut prefix, "Sound Prefix")?;
                     writer.write_all(&prefix)?;
-                    let sample_length =
-                        u32::from_le_bytes(prefix[4..8].try_into().unwrap()) as usize;
+                    let sample_length = le_u32(&prefix, 4)? as usize;
 
                     if sample_length > MAX_PAYLOAD_LIMIT_BYTES {
                         crate::log_markdown(&crate::messages::demo_alignment_lost(
@@ -482,21 +445,18 @@ impl StreamPatcher {
                     read_exact(&mut reader, &mut scratch_buf, "NetworkMessage Info")?;
 
                     // Inject svc_director STUFFTEXT events at highlight start ticks
-                    while let Some((target_tick, _)) = director_queue.front() {
-                        if playback_started && frame_counter >= *target_tick {
-                            let (_, label) = director_queue.pop_front().unwrap();
-                            let b = write_director_event_payload(
-                                &mut writer,
-                                time,
-                                file_tick,
-                                &scratch_buf,
-                                &label,
-                            )?;
-                            update_injection(pos, b, 1);
-                            bytes_injected += b;
-                        } else {
-                            break;
-                        }
+                    while let Some((_, label)) = director_queue
+                        .pop_front_if(|(tick, _)| playback_started && frame_counter >= *tick)
+                    {
+                        let b = write_director_event_payload(
+                            &mut writer,
+                            time,
+                            file_tick,
+                            &scratch_buf,
+                            &label,
+                        )?;
+                        update_injection(pos, b, 1);
+                        bytes_injected += b;
                     }
 
                     // Write original frame header and info block
@@ -589,33 +549,37 @@ impl StreamPatcher {
         let mut dir_count_buf = [0u8; 4];
         if reader.read_exact(&mut dir_count_buf).is_ok() {
             writer.write_all(&dir_count_buf)?;
-            let dir_count = i32::from_le_bytes(dir_count_buf);
+            let dir_count =
+                i32::from_le_bytes(dir_count_buf).clamp(0, crate::patch::MAX_DIR_ENTRIES);
 
             let mut accumulated_shift = 0i32;
 
             for i in 0..dir_count {
                 let mut entry = [0u8; 92];
-                if reader.read_exact(&mut entry).is_ok() {
-                    let idx = i as usize;
-                    let inj_bytes = *injected_per_entry.get(idx).unwrap_or(&0);
-                    let inj_frames = *frames_per_entry.get(idx).unwrap_or(&0);
-
-                    let mut frame_count = i32::from_le_bytes(entry[80..84].try_into().unwrap());
-                    frame_count += inj_frames;
-                    entry[80..84].copy_from_slice(&frame_count.to_le_bytes());
-
-                    let mut offset = i32::from_le_bytes(entry[84..88].try_into().unwrap());
-                    offset += accumulated_shift;
-                    entry[84..88].copy_from_slice(&offset.to_le_bytes());
-
-                    let mut file_length = i32::from_le_bytes(entry[88..92].try_into().unwrap());
-                    file_length += inj_bytes;
-                    entry[88..92].copy_from_slice(&file_length.to_le_bytes());
-
-                    accumulated_shift += inj_bytes;
-
-                    writer.write_all(&entry)?;
+                // Past the file's end. A partial last entry is dropped, as it
+                // always was: the failed read has already taken its bytes.
+                if reader.read_exact(&mut entry).is_err() {
+                    break;
                 }
+                let idx = i as usize;
+                let inj_bytes = *injected_per_entry.get(idx).unwrap_or(&0);
+                let inj_frames = *frames_per_entry.get(idx).unwrap_or(&0);
+
+                let mut frame_count = le_i32(&entry, 80)?;
+                frame_count += inj_frames;
+                entry[80..84].copy_from_slice(&frame_count.to_le_bytes());
+
+                let mut offset = le_i32(&entry, 84)?;
+                offset += accumulated_shift;
+                entry[84..88].copy_from_slice(&offset.to_le_bytes());
+
+                let mut file_length = le_i32(&entry, 88)?;
+                file_length += inj_bytes;
+                entry[88..92].copy_from_slice(&file_length.to_le_bytes());
+
+                accumulated_shift += inj_bytes;
+
+                writer.write_all(&entry)?;
             }
         }
         let _ = std::io::copy(&mut reader, &mut writer); // Catch any trailing garbage
@@ -627,8 +591,14 @@ impl StreamPatcher {
         let mut out_file = writer.into_inner()?;
         out_file.seek(SeekFrom::Start(crate::patch::DIRECTORY_OFFSET_POS as u64))?;
 
-        // 4e: Calculate new offset.
-        let new_offset = original_offset + bytes_injected;
+        // 4e: Calculate new offset. A demo with no directory (offset 0, a
+        // recording that was never finalised) keeps 0: adding the injected
+        // bytes would point the copy's header at frame data (#2166).
+        let new_offset = if original_offset > 0 {
+            original_offset + bytes_injected
+        } else {
+            0
+        };
 
         // 4f: Write the new_offset (as Little Endian bytes).
         out_file.write_all(&new_offset.to_le_bytes())?;
@@ -658,6 +628,11 @@ mod tests;
 #[cfg(test)]
 #[path = "engine_director_event_tests.rs"]
 mod director_event_tests;
+
+/// A truncated demo is an error, and the patched fixture is byte-stable (#1810).
+#[cfg(test)]
+#[path = "engine_truncated_tests.rs"]
+mod truncated_tests;
 
 /// `viewdemo` follows the trailing directory where `playdemo` streams past it:
 /// `Core.dll`'s `DemoFile` starts at the first entry's offset and jumps to the

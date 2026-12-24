@@ -13,8 +13,10 @@
 //! A count is kept for [`FRESH_FOR`], so the fills that follow each other
 //! (opening the tab, a refill, going back up a folder) cost nothing.
 
-// Only the 32-bit build's hooks call it; a host build compiles it for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit build's hooks call it")
+)]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -244,7 +246,7 @@ pub fn count_later(listing: &str, folders: Vec<PathBuf>, up: Option<(PathBuf, Pa
     DONE.store(0, Ordering::Release);
     RUNNING.store(true, Ordering::Release);
     let listing = listing.to_string();
-    std::thread::spawn(move || {
+    let count = move || {
         let started = Instant::now();
         for folder in &todo {
             if JOB.load(Ordering::Acquire) != job {
@@ -286,7 +288,16 @@ pub fn count_later(listing: &str, folders: Vec<PathBuf>, up: Option<(PathBuf, Pa
             );
             unsafe { crate::debug::report(&line) };
         }
-    });
+    };
+    if let Err(e) = crate::threads::spawn("ds_folder_counts", count) {
+        // The next fill tries again; the folders show no counts till then.
+        RUNNING.store(false, Ordering::Release);
+        unsafe {
+            crate::debug::report(&format!(
+                "folder_counts: the counting thread did not start ({e})"
+            ))
+        };
+    }
 }
 
 /// How far the running job has got, `(done, total)`, or `None` when none runs.
@@ -305,6 +316,10 @@ pub fn take_finished() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Held by the tests that start jobs: a new job stops the one running,
+    /// so two at once would stop each other's.
+    static ONE_JOB: Mutex<()> = Mutex::new(());
 
     fn scratch(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("dodstudio_{name}_{}", std::process::id()));
@@ -392,6 +407,7 @@ mod tests {
 
     #[test]
     fn a_job_counts_in_the_background_then_says_so() {
+        let _one_job = lock_recover::lock_or_recover(&ONE_JOB);
         let root = scratch("job");
         let (rounds, empty) = (root.join("rounds"), root.join("empty"));
         assert_eq!(counts(&rounds), None, "not counted yet");
@@ -420,6 +436,24 @@ mod tests {
         assert!(!known_empty(&rounds));
         // Counted lately: a second fill starts nothing.
         count_later("test", vec![rounds, empty], None);
+        assert_eq!(progress(), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A job whose thread didn't start leaves none running (#2168): no
+    /// progress shows, and the next fill of the same folder tries again
+    /// instead of leaving a job that isn't there alone.
+    #[test]
+    fn a_job_whose_thread_did_not_start_leaves_none_running() {
+        let _one_job = lock_recover::lock_or_recover(&ONE_JOB);
+        let root = scratch("no_thread");
+        let folders = vec![root.join("rounds")];
+        let fill = || count_later("no thread", folders.clone(), None);
+        let ((), refused) = crate::threads::failing(fill);
+        assert_eq!(refused, 1);
+        assert_eq!(progress(), None);
+        let ((), refused) = crate::threads::failing(fill);
+        assert_eq!(refused, 1, "the next fill of the same folder tried again");
         assert_eq!(progress(), None);
         let _ = std::fs::remove_dir_all(&root);
     }

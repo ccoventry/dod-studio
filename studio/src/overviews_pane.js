@@ -152,12 +152,13 @@ export function initOverviewsPane() {
     const snapshot = edits;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      overviewSaveEdits(map, snapshot).catch(() => {});
-      const entry = maps.find((m) => m.name === map);
-      if (entry && !entry.has_edits) {
-        entry.has_edits = true;
-        renderMapList();
-      }
+      overviewSaveEdits(map, snapshot).then(() => {
+        const entry = maps.find((m) => m.name === map);
+        if (entry && !entry.has_edits) {
+          entry.has_edits = true;
+          renderMapList();
+        }
+      }).catch((err) => showToast(STRINGS.OVERVIEWS.saveFailed(err), 'error'));
     }, 400);
   }
 
@@ -1081,7 +1082,8 @@ export function initOverviewsPane() {
     if (!(await themedConfirm(STRINGS.OVERVIEWS.resetConfirm(scene.map), { destructive: true }))) return;
     try {
       await overviewResetEdits(scene.map);
-    } catch {
+    } catch (err) {
+      showToast(STRINGS.OVERVIEWS.resetFailed(err), 'error');
       return;
     }
     clearTimeout(saveTimer);

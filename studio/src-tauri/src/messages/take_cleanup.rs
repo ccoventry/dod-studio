@@ -11,6 +11,13 @@ pub fn take_cleanup_recycled(take_folder: impl Display, size: &str, because: &st
     format!("[take-cleanup] Moved {take_folder} to the Recycle Bin ({size}): {because}.")
 }
 
+/// How many block folders went whole and how many records were kept (#1527).
+pub fn take_cleanup_folders_tidied(folders: usize, sessions: usize, records: usize) -> String {
+    format!(
+        "[take-cleanup] Removed {folders} take folder(s) whole and {sessions} emptied session folder(s); kept {records} take record(s) in app data."
+    )
+}
+
 /// A take deleted for good.
 pub fn take_cleanup_deleted(take_folder: impl Display, size: &str, because: &str) -> String {
     format!("[take-cleanup] Deleted {take_folder} for good ({size}): {because}.")
@@ -28,17 +35,50 @@ pub fn take_cleanup_stays_unfinished(take_folder: impl Display) -> String {
     )
 }
 
+/// A partial OBS take left alone after its clip finished (#2110): only the
+/// user deletes it.
+pub fn take_cleanup_stays_partial(
+    take_folder: impl Display,
+    partial: native::obs::take_state::PartialTake,
+) -> String {
+    use native::obs::take_state::PartialTake;
+    let why = match partial {
+        PartialTake::StartedLate { ms } => {
+            format!("OBS started recording {ms} ms after the clip began")
+        }
+        PartialTake::Salvaged => "OBS's stop failed at the clip's end".to_string(),
+        PartialTake::NotStopped => "Studio never saw OBS stop this recording".to_string(),
+        PartialTake::Unreadable => "its OBS state file can't be read".to_string(),
+    };
+    format!(
+        "[take-cleanup] {take_folder} stays: a partial take ({why}), so it is only deleted by hand (Delete Take)."
+    )
+}
+
 /// A take left alone for the reason in `why` (a refused deletion or a list
 /// that wouldn't let go of it).
 pub fn take_cleanup_stays(take_folder: impl Display, why: impl Display) -> String {
     format!("[take-cleanup] {take_folder} stays: {why}")
 }
 
-/// The Render tab's pictures of a take were being made when it was due to
-/// go: stopped, so FFmpeg doesn't hold its files open (#1438).
-pub fn take_cleanup_stopped_pictures(take_folder: impl Display) -> String {
+/// The Render tab's `passes` (thumbnail, contact sheet, take checks) were
+/// reading a take when it was due to go: stopped, so FFmpeg doesn't hold its
+/// files open (#1438, #2013).
+pub fn take_cleanup_stopped_readers(take_folder: impl Display, passes: &str) -> String {
     format!(
-        "[take-cleanup] Stopped making the Render tab's pictures of {take_folder} so it can be deleted"
+        "[take-cleanup] Stopped the Render tab's {passes} of {take_folder} so it can be deleted"
+    )
+}
+
+/// Some of those passes still read the take when the wait ran out: the delete
+/// goes ahead and may fail with "file in use" (#2017 review).
+pub fn take_cleanup_readers_still_reading(
+    take_folder: impl Display,
+    passes: &str,
+    secs: u64,
+) -> String {
+    format!(
+        "[take-cleanup] The Render tab's {passes} of {take_folder} still read it after {secs} s; deleting anyway"
     )
 }
 
@@ -75,6 +115,10 @@ mod tests {
     #[test]
     fn take_cleanup_lines_match_their_original_inline_text() {
         assert_eq!(
+            take_cleanup_folders_tidied(3, 0, 2),
+            "[take-cleanup] Removed 3 take folder(s) whole and 0 emptied session folder(s); kept 2 take record(s) in app data."
+        );
+        assert_eq!(
             take_cleanup_recycled("D:/takes/a", "1.5 GB", "the render finished"),
             "[take-cleanup] Moved D:/takes/a to the Recycle Bin (1.5 GB): the render finished."
         );
@@ -85,6 +129,27 @@ mod tests {
         assert_eq!(
             take_cleanup_room_cancelled("a capture", 2, 5),
             "[take-cleanup] Making room for a capture stopped: cancelled after 2 of 5 takes."
+        );
+    }
+
+    #[test]
+    fn a_partial_take_says_why_it_stays() {
+        use native::obs::take_state::PartialTake;
+        assert_eq!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::StartedLate { ms: 605 }),
+            "[take-cleanup] D:/takes/b0 stays: a partial take (OBS started recording 605 ms after the clip began), so it is only deleted by hand (Delete Take)."
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::Salvaged)
+                .contains("(OBS's stop failed at the clip's end)")
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::NotStopped)
+                .contains("(Studio never saw OBS stop this recording)")
+        );
+        assert!(
+            take_cleanup_stays_partial("D:/takes/b0", PartialTake::Unreadable)
+                .contains("(its OBS state file can't be read)")
         );
     }
 }

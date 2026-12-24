@@ -30,9 +30,10 @@
 //! The settings are atomics: the draws read them on the engine's thread every
 //! frame, and the console writes them on the same thread.
 
-// The GL calls run only in the 32-bit DLL; a host build keeps the parsing and
-// the geometry for the unit tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the GL calls are 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
@@ -465,8 +466,6 @@ pub(crate) unsafe fn fill(rect: [i32; 4], rgb: Rgb, alpha: i32) {
 mod gl {
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-
     use super::Rgb;
 
     const GL_TEXTURE_2D: u32 = 0x0de1;
@@ -550,13 +549,7 @@ mod gl {
     static GL: OnceLock<Option<Gl>> = OnceLock::new();
 
     fn load() -> Option<Gl> {
-        let module = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr() as *const u8) };
-        if module.is_null() {
-            return None;
-        }
-        let proc = |name: &std::ffi::CStr| unsafe {
-            GetProcAddress(module, name.as_ptr() as *const u8).map(|p| p as usize)
-        };
+        let proc = |name: &std::ffi::CStr| crate::opengl::export(name).ok();
         // Safety: opengl32.dll's exports, with these (stdcall) signatures.
         unsafe {
             Some(Gl {

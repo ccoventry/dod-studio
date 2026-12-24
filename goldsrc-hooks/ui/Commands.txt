@@ -1,6 +1,8 @@
 SPECTATING (HLTV demos)
   ds_spec_match_pov 0/1
-      Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the gun lowering.
+      Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the pitch while crawling, the gun lowering.
+  ds_spec_skip_recorded_gun_resets 0/1
+      With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player they watched), so the gun never snaps to idle in the middle of a draw, shot or reload.
   ds_spec_lock 0/1
       Keep the camera on the player you are watching when they die.
   ds_spec_deathcam 0/1
@@ -9,6 +11,12 @@ SPECTATING (HLTV demos)
       Put the camera on a player (number 1-32; ds_hud_deathmsg players lists them).
   ds_spec_hide_bars 0/1
       Hide the spectator bars and everything on them.
+  ds_spec_hud_below_bar 0/1
+      While spectating, put the objectives, their timer, the kill feed and the minimap just below the spectator bar, where the game draws them over it; with ds_spec_hide_bars on, at the top as in a POV demo.
+  ds_spec_fix_chase_culling 0/1
+      HLTV demos: the chase cameras draw the players and models around them, which the game culls from the wrong spot (on some maps nearly everyone goes missing).
+  ds_spec_fix_stuck_pitch 0/1
+      HLTV demos: the first-person view looks up and down whatever demo played before. Without it, a POV demo that ended with its player dead can leave the view level until the game restarts.
   ds_spec_hide_text 0/1
       Hide the camera mode's name ('Free Look', ...) and the green 'Press DUCK for Spectator Menu' (POV deaths too).
   ds_spec_hide_hltv_messages 0/1
@@ -16,27 +24,39 @@ SPECTATING (HLTV demos)
   ds_spec_show_player_info 0-3
       What to show over each player's head while an HLTV demo plays (nothing in POV demos) (the players the game draws, so through walls too): 0 off, 1 the name, 2 a health bar, 3 both.
   ds_spec_xray_show 0-2
-      X-ray, like CS:GO's GOTV, while a demo plays: 0 off, 1 players behind walls glow in their team's colour, 2 and players in view get an outline too (HLTV demos: everyone; POV demos: the players the recording carries).
+      X-ray, like CS:GO's GOTV, while a demo plays: 0 off, 1 players behind walls, crates and doors show through them as soft shapes in their team's colour, shaded and a little see-through (not behind fences, grates or foliage), 2 and players in view get a thin outline in their team's colour too (HLTV demos: everyone; POV demos: the players the recording carries).
   ds_spec_xray_allies_color "R G B"
-      X-ray's colour for the Allies, three numbers 0-255 (default "50 145 50", green).
+      X-ray's colour for the Allies, three numbers 0-255 (default "60 190 60", green).
   ds_spec_xray_axis_color "R G B"
-      X-ray's colour for the Axis, three numbers 0-255 (default "160 40 40", red).
+      X-ray's colour for the Axis, three numbers 0-255 (default "205 50 50", red).
 
 HUD
   ds_hud_hide_scoreboard 0/1
       Stop a POV demo's recorded TAB presses showing the scoreboard.
   ds_hud_hide_crosshair 0/1
       Hide the crosshair and keep it hidden.
+  ds_hud_ignore_pov_map_keys 0/1
+      POV demos: ignore the recorder's +map and +mapzoom presses. The map never draws in POV playback, but the presses leave _cl_minimap on, which hides the crosshair and the flag row, in later demos too.
+  ds_hud_hide_weapon_list 0/1
+      With hud_fastswitch 1, keep the weapon list off screen while a demo plays, where the recorder's grenade presses can still bring it up. With hud_fastswitch 0 it shows as the player saw it.
   ds_hud_crosshair_scale <n>
       Draw the crosshair n times bigger, for movies at high resolutions (default 1, at most 8).
+  ds_hud_crosshair_pixel_perfect 0/1
+      Draw the crosshair at exactly its own pixels. With it on at scale 1, gl_spriteblend does nothing to the crosshair (no half pixels to blend); at a bigger ds_hud_crosshair_scale the art is stretched, so gl_spriteblend 1 softens it and 0 keeps its outer edge crisp (where two colours meet inside the art they still blend). Default 0: the game's own stretched draw, the one gl_spriteblend 0 makes bolder; that bold look needs this off.
+  ds_hud_crosshair_follow_dynamic 0/1
+      POV demos: the red crosshair (cl_xhair_style 0) opens while the recorder runs, as cl_dynamic_xhair 1 did when they played; cl_dynamic_xhair 0 still holds it fixed. Default 0: the resting gap, as stock playback shows it.
   ds_hud_crosshair_outline_size <px>
       Draw a border this many pixels thick around the crosshair (default 0, off; at most 8).
   ds_hud_crosshair_outline_color "R G B"
       The crosshair border's colour, three whole numbers 0-255 (default "0 0 0", black).
   ds_hud_hide_voice_menus 0/1
       Hide the numbered voice-command and hand-signal menus a POV demo's player opened.
-  ds_hud_hide_hints 0/1
-      Hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt (on by default).
+  ds_hud_hide_mg_hint 0/1
+      Hide the machine gun's 'Deploy... to Reload!' prompt.
+  ds_hud_hints_follow_ah 0/1
+      Let your own _ah decide whether a demo shows its auto-help hint box in the top-left corner: with this on, _ah 0 hides it. Off, a demo shows its hints as recorded.
+  ds_hud_chat_move_up <px>
+      Draw the in-game chat this many pixels higher (negative: lower), at most 4096 either way. Default 0: where the game puts it.
   ds_hud_hide_teammate_info 0/1
       Hide the teammate's name and health under the crosshair in POV demos.
   ds_hud_hide_map_text 0/1
@@ -65,7 +85,7 @@ HUD
       Show the sniper scope while a demo plays; in-eye it is the watched player's rifle.
 
 VIEW (POV demos: the recording player's own view)
-  ds_view_use_cl_bob 0/1
+  ds_view_follow_cl_bob 0/1
       POV demos: the view and gun bob by your cl_bob, cl_bobcycle and cl_bobup, as in live play (0: the bob the demo recorded, the recording player's own).
   ds_view_hide_headshot_red_screen 0/1
       No red screen when the player is hit in the head.
@@ -73,6 +93,10 @@ VIEW (POV demos: the recording player's own view)
       No screen shake from grenades going off nearby.
   ds_view_show_own_blood 0-4
       Show the player's own blood when they're hit, which the game skips this close to the camera: 0 the game's own, 2 most of it, 4 all (blocky up close).
+  ds_view_gun_fov 0-170
+      Draw the gun at its own field of view (10 to 170) while the world keeps the view's, in POV demos and HLTV in-eye: 90 is the gun as at fov 90, lower is bigger (0: the view's own, as the game draws it). While a sniper scope is zoomed in, the gun draws as stock. Far from the view's FOV the muzzle flash, shells and tracers sit off the gun.
+  ds_view_fix_dark_sprites 0/1
+      With gl_spriteblend 0 when the game first loads a sprite, sprites (the crosshair too) no longer draw dark and dotted until the game restarts. Reaches only sprites loaded after it is set: set it before the first demo (the Settings tab keeps it for the next start).
 
 PLAYERS
   ds_player_change_name add id <slot|SteamID|self> [in <demo>,...] to <name>
@@ -80,7 +104,7 @@ PLAYERS
   ds_player_hide_hand_signals 0/1
       Replace players' hand-signal animations.
   ds_player_fix_model_flicker 0/1
-      HLTV demos: strafing players' models no longer flicker round for a frame when the demo clock steps back (on by default).
+      HLTV demos: strafing players' models no longer flicker round for a frame when the demo clock steps back.
   ds_player_overrides 0/1
       Sprays and crosshairs in demos follow DoD Studio's Players table (Configuration > Players); 0 is the game's own. Studio sets it.
   ds_player_spray [<name>|players]
@@ -103,6 +127,14 @@ MAP
       As a map loads, multiply its baked lighting inside the boxes and add the lights dodstudio_maps\<map>_light.txt lists (lines x1 y1 z1 x2 y2 z2 scale [fade], or light x y z r g b strength radius).
   ds_map_reload_lighting
       Read the map's _light.txt again and apply it now, for trying a new scale without reloading the demo.
+  ds_map_fix_old_build 0/1
+      Demos recorded on an older build of the map: draw each wall, door and water with the piece it was spawned with, and hide what today's map no longer has.
+  ds_map_fix_dark_first_load 0/1
+      Pre-25th Anniversary: the first demo of a session no longer plays with its lighting far too dark. Acts as a map loads, so set it before the demo starts.
+  ds_map_relight_on_gamma 0/1
+      Pre-25th Anniversary: a brightness, gamma or lightgamma change relights the map at once, as the 25th Anniversary engine does, so the world matches the players. Takes effect at the next change.
+  ds_map_fix_forcehltv_models 0/1
+      A POV demo played as HLTV (dem_forcehltv 1): draw the map's own models (sandbags, banisters, a tank), which the game leaves out there. Turned off, they go at the next map load.
 
 SOUND
   ds_sound_mute_voice_commands 0/1
@@ -112,7 +144,7 @@ SOUND
   ds_sound_mute_flag_capture 0/1
       Silence the map's point-captured announcements, and also its objective-secured ones (dod_escape's).
   ds_sound_restore_gunshots 0/1
-      HLTV and POV demos: play the gunshots a demo left silent, every player's, the recorder's too (on by default).
+      HLTV and POV demos: play the gunshots a demo left silent, every player's, the recorder's too.
   ds_sound_headshot_farther 0/1
       Hear a headshot (player/helmet_hit.wav) twice as far away: it fades half as fast with distance.
   ds_sound_headshot_pov_farther 0/1
@@ -136,10 +168,14 @@ DEMO PLAYBACK
       viewdemo and playdemo open a demo on another drive by its full path: viewdemo "D:/folder/demo".
   ds_demo_show_load_progress 0/1
       The VCR bar shows how far a loading demo has got, where the time goes.
+  ds_demo_forcehltv_now 0/1
+      dem_forcehltv typed while a demo plays switches it there and then: the demo loads again as HLTV (or POV) and goes back to the same time, in first person on the recording player.
   ds_demo_reload
       Play the last demo again.
   ds_demo_review yes|maybe|no|replay|next|back|stop
       Answer the highlight DoD Studio's Review highlights is playing, or move through them (the Review tab).
+  ds_demo_review next demo|back demo
+      Go to the first highlight of the next or previous demo, as PgDn and PgUp do; the ones skipped stay unanswered.
   ds_demo_review form
       The kill range and note form over the demo, as E opens it during a review highlight.
   ds_demo_review faster|slower
@@ -179,9 +215,9 @@ DOD STUDIO WINDOW
   ds_ui_demo_list_show_counts 0/1
       Folders are counted, and folder rows on the Demos tab show their demo count. 0: nothing is counted.
   ds_ui_review_keys 0/1
-      Review highlights: while a highlight plays or at its end, answer on the game screen with Y Yes, M Maybe, N No, R Replay, B Back, Space Next, S Stop; X turns X-ray on and off; Up and Down play it faster or slower; ESC opens the Review tab. 0: the Review tab opens at each end.
+      Review highlights: while a highlight plays or at its end, answer on the game screen with Y Yes, M Maybe, N No, R Replay, B Back, Space Next, S Stop; X turns X-ray on and off; Up and Down play it faster or slower; PgDn and PgUp go to the next or previous demo; ESC opens the Review tab. 0: the Review tab opens at each end.
   ds_ui_review_info 0/1
-      Review highlights: while a highlight plays, a box on screen says which one it is, whose and how many kills, its kill range (the original in grey when changed), its whole note and the speed when it isn't 1x, with its kills listed (the next one in amber) under the demo clock now, and the answer keys.
+      Review highlights: while a highlight plays, a box on screen says which one it is and how far the review has come, whose it is, its demo file, its kill range (the original in grey when changed) and how long the range lasts, its whole note and the speed when it isn't 1x, with its kills listed (the next one in amber) under the demo clock now, and the answer keys.
 
 HD TEXTURES
   ds_hd_enabled 0/1
@@ -201,7 +237,7 @@ DEBUG
   ds_debug_hd_misses
       List the textures that had no HD version, per map.
   ds_debug_log_weapon_model 0/1
-      Log the weapon model the spectated player holds.
+      Log the weapon model the spectated player holds, every change of the sequence the first-person gun is on (whoever made it), and, with ds_spec_match_pov on, each weapon animation the demo itself replays and whether it was dropped, and the crawl pitch's lines while a prone player crawls.
   ds_debug_log_gun_lowered 0/1
       Log each time the first-person gun goes down or comes back up, with the demo's clock (POV and HLTV in-eye). POV reads client.dll's own flag, not the drawn gun, so it misses jump lowering.
   ds_debug_log_spectator_target 0/1
@@ -209,7 +245,7 @@ DEBUG
   ds_debug_log_texture_loads 0/1
       Log every HD texture load.
   ds_debug_log_view_bob 0/1
-      Log the live and recorded bob every frame (ds_view_use_cl_bob).
+      Log the live and recorded bob every frame (ds_view_follow_cl_bob).
   ds_debug_log_server_sounds 0/1
       Log every sound the server sends, and whether ds_sound_mute_victory_music or ds_sound_mute_flag_capture muted it.
   ds_debug_keep_detail_cache 0/1
@@ -219,4 +255,6 @@ DEBUG
   ds_debug_record_frame_times 0/1
       Time every frame while 1; at 0, print the average fps, 1% and 0.1% lows and the longest frame, and save the times to %APPDATA%\dod-studio\frame_times.txt (the OBS capture test reads it).
   ds_debug_hang_report_seconds <seconds>
-      When the game draws no frame for this long (20 by default), log where it is stuck and save a dump to %APPDATA%\dod-studio\logs\dumps; 0 turns it off.
+      When the game draws no frame for this long (20 by default), log where it is stuck and save a dump to %APPDATA%\dod-studio\logs\dumps; 0 turns it off. A load that is still loading textures logs a SLOW-LOAD line instead, not a hang.
+  ds_debug_hang_test <seconds: 1-120>
+      Only with the launch option -ds_hang_test, at the main menu: stop the game that many seconds on purpose, to check the hang report. Set ds_debug_hang_report_seconds at least 2 s below it first.

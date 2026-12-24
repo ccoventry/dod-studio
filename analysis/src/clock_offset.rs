@@ -88,7 +88,8 @@ fn median(values: &mut [f64]) -> f64 {
 /// Pairs the kills of two analyses of one half and returns `b`'s clock
 /// offset from `a`'s, or `None` when fewer than [`MIN_PAIRS`] kills pair.
 ///
-/// The rule, from the script that measured WSOD25 (`local/r-and-d/708`):
+/// The rule, from the measurement over WSOD25 (#708; the finding is in
+/// `docs/goldsrc_dod_quirks.md`):
 /// kills are grouped by (killer, victim, weapon). A seed offset is the median
 /// of `b - a` for the keys whose kills count the same on both sides, paired
 /// in order of occurrence (when no key does, the densest cluster of all
@@ -424,7 +425,7 @@ mod tests {
     /// `DOD_ANALYSIS_DEMOS` (a folder) or the PRE install's `dod` folder.
     /// `cargo test -p analysis -- --ignored kill_offset`.
     #[test]
-    #[ignore]
+    #[ignore = "needs the WSOD25 grp2_h1 HLTV and POV pair: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
     fn kill_offset_of_the_wsod25_grp2_h1_pair_is_1_342() {
         let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
             .map(std::path::PathBuf::from)

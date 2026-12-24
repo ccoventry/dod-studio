@@ -118,8 +118,10 @@ pub struct AppSettings {
     /// holes and all" — which `r_decals 0` cannot express, since that turns
     /// decals off entirely and changes how the capture looks.
     ///
-    /// Defaults on, including for settings files written before it existed.
-    #[serde(default = "default_decal_flush")]
+    /// A fresh install starts with it off, capturing the walls as the stock
+    /// game shows them (#1820). A settings file written before the field
+    /// existed captured with the flush on, so it keeps it on.
+    #[serde(default = "decal_flush_when_missing")]
     pub decal_flush: bool,
     /// Whether HLAE pipes frames to FFmpeg instead of writing a BMP sequence.
     #[serde(default)]
@@ -162,8 +164,6 @@ pub struct AppSettings {
     pub obs_exe_path: String,
     #[serde(default)]
     pub auto_clear_logs: bool,
-    #[serde(default)]
-    pub auto_clear_previews: bool,
     /// On by default: keeping the patched demos is Save Local Patched Copy's
     /// job, so these are only leftovers.
     #[serde(default = "default_auto_clear_temp_demos")]
@@ -221,6 +221,9 @@ pub struct AppSettings {
     /// carry this field; `save_settings` keeps the loaded value.
     #[serde(default)]
     pub pov_own_spray_notice: bool,
+    /// Migration 5's hints notice (#1819), kept on save as above.
+    #[serde(default)]
+    pub hints_follow_ah_notice: bool,
     /// `PatcherConfig::keep_game_behind`.
     #[serde(default = "default_keep_game_behind")]
     pub keep_game_behind: bool,
@@ -398,6 +401,11 @@ pub struct AppSettings {
     /// plus the highlight detection version. Empty until it has run once.
     #[serde(default)]
     pub rescan_offered_for: String,
+    /// The file as loaded, so a save keeps what this build can't read: a
+    /// newer build's fields and values (#1580, `settings_keep.rs`). Never
+    /// sent to the frontend; `save_settings` carries the loaded one over.
+    #[serde(skip)]
+    pub kept: crate::settings_keep::KeptFields,
 }
 
 fn default_true() -> bool {
@@ -458,7 +466,7 @@ fn default_scan_workers() -> i32 {
 fn default_analyzer_explorer_width() -> i32 {
     260
 }
-fn default_decal_flush() -> bool {
+fn decal_flush_when_missing() -> bool {
     true
 }
 fn default_capture_codec() -> String {
@@ -586,7 +594,8 @@ impl Default for AppSettings {
             post_roll_seconds: 1.0,
             resolution_width: default_resolution_width(),
             resolution_height: default_resolution_height(),
-            decal_flush: default_decal_flush(),
+            // Off on a fresh install (#1820): see the field.
+            decal_flush: false,
             ffmpeg_capture: false,
             ffmpeg_capture_codec: default_capture_codec(),
             capture_mode: default_capture_mode(),
@@ -596,25 +605,22 @@ impl Default for AppSettings {
             obs_recording_quality: String::new(),
             obs_exe_path: String::new(),
             auto_clear_logs: false,
-            auto_clear_previews: false,
             auto_clear_temp_demos: default_auto_clear_temp_demos(),
             record_start_lead: default_record_start_lead(),
             record_stop_trail: default_record_stop_trail(),
             initial_delay: default_initial_delay(),
             fast_forward_speed: default_fast_forward_speed(),
             target_drives: Vec::new(),
-            // Seeded on first run only. `Default` is reached when there is no
-            // settings file at all, so nobody's saved init commands are ever
-            // appended to — silently changing the FOV or the decal ring of a
-            // capture someone had already configured would be a far worse
-            // trade than a new user having to discover these two lines exist.
-            //
-            // Both are values the pipeline reads back: `r_decals` states the
-            // decal ring the flush sizes its sweep to, and `mirv_fov` states
-            // the FOV the on-screen test is derived from. 90 is the engine's
-            // own default and the right starting point; change it here and the
-            // flush follows.
-            init_commands: vec!["r_decals 256".to_string(), "mirv_fov 90".to_string()],
+            // Empty, so a fresh install plays demos as the stock game does
+            // (#1820, docs/hook_setting_rules.md "Stock look by default"). `Default` stands in
+            // only when there is no settings file Studio can read (or for a
+            // saved value that no longer parses), so a saved list, the
+            // `r_decals 256` and `mirv_fov 90` older installs started with
+            // included, is never touched. With neither line the game's
+            // configs and the engine's own values stand, and the pipeline
+            // reads them in that order (`decal_ring::ring_limit`,
+            // `capture_fov::capture_fov_resolved`).
+            init_commands: Vec::new(),
             custom_commands: Vec::new(),
             command_profiles: Vec::new(),
             command_profile_active: String::new(),
@@ -623,6 +629,7 @@ impl Default for AppSettings {
             hook_runs_batch: native::patch::types::default_hook_runs_batch(),
             settings_migrations: MIGRATIONS,
             pov_own_spray_notice: false,
+            hints_follow_ah_notice: false,
             keep_game_behind: default_keep_game_behind(),
             render_codec: default_render_codec(),
             render_custom_codec_args: String::new(),
@@ -669,6 +676,7 @@ impl Default for AppSettings {
             scan_read_bytes_per_sec: 0.0,
             pick_folders: BTreeMap::new(),
             rescan_offered_for: String::new(),
+            kept: crate::settings_keep::KeptFields::default(),
         }
     }
 }
@@ -698,32 +706,67 @@ fn pinned_review_done_in(text: &str) -> bool {
 impl AppSettings {
     pub fn load_or_default() -> Self {
         let path = settings_path();
-        if path.exists()
-            && let Ok(content) = fs::read_to_string(&path)
-            && let Ok(mut settings) = serde_json::from_str::<AppSettings>(&content)
-        {
-            let migrated = settings.settings_migrations < MIGRATIONS;
-            settings.migrate();
-            if settings.migrate_console_names() || migrated {
-                // Saved at once, so the file on disk matches what Studio
-                // shows, and a one-time change is only ever said once. A
-                // failed save runs it again next start, which is harmless.
-                let _ = settings.save();
+        use crate::settings_load::{Loaded, fresh_after_unreadable, read_file};
+        let mut settings = match read_file(&path) {
+            Loaded::Missing => return Self::default(),
+            Loaded::Unreadable(line) => {
+                native::log_markdown(&line);
+                return fresh_after_unreadable();
             }
-            return settings;
+            Loaded::Read(settings) => *settings,
+        };
+        let unread = settings.kept.unread_paths();
+        if !unread.is_empty() {
+            native::log_markdown(&crate::messages::settings::values_kept_unread(&unread));
         }
-        Self::default()
+        if settings.migrate_and_log(native::log_markdown) {
+            // Saved at once, so the file on disk matches what Studio
+            // shows, and a one-time change is only ever said once. A
+            // failed save runs it again next start, which is harmless.
+            let _ = settings.save();
+        }
+        settings
     }
 
-    pub fn save(&self) -> Result<(), String> {
-        let path = settings_path();
+    pub fn save(&mut self) -> Result<(), String> {
+        self.save_to(&settings_path(), &crate::settings_backup::this_version())
+    }
+
+    /// Writes the file at `path` as `version`, whole (temp file and rename),
+    /// with what the load kept that this build can't read (#1580), and the
+    /// copies beside it (`settings_backup.rs`). What was written becomes
+    /// what later saves keep from.
+    pub(crate) fn save_to(&mut self, path: &std::path::Path, version: &str) -> Result<(), String> {
+        use crate::messages::settings as msg;
+        use crate::settings_backup as backup;
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let json = serde_json::to_string_pretty(self)
+        let on_disk = fs::read(path).unwrap_or_default();
+        let text = std::str::from_utf8(&on_disk).unwrap_or_default();
+        let mut out = crate::settings_keep::to_value(self, text)
             .map_err(crate::messages::failed_to_serialize_settings)?;
-        fs::write(&path, json)
-            .map_err(|e| crate::messages::failed_to_write_settings_file(&path, e))?;
+        backup::stamp(&mut out, version);
+        let json = serde_json::to_string_pretty(&out)
+            .map_err(crate::messages::failed_to_serialize_settings)?;
+        // A failed copy is logged and the save goes ahead: losing the copy
+        // is better than losing the change.
+        let set_aside = backup::set_aside_if_dropped(path, &on_disk, version);
+        if let Err(e) = &set_aside {
+            native::log_markdown(&msg::backup_failed(e));
+        }
+        if let Err(e) = backup::before_save(path, &on_disk) {
+            native::log_markdown(&msg::backup_failed(e));
+        }
+        crate::file_replace::replace_file(path, &json)?;
+        // A copy that couldn't be set aside is the full one: this save
+        // leaves it as it is.
+        if set_aside.is_ok()
+            && let Err(e) = backup::after_save(path, &json, version)
+        {
+            native::log_markdown(&msg::backup_failed(e));
+        }
+        self.kept.saved(&out);
         Ok(())
     }
 }

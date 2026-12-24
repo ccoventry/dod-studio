@@ -3,7 +3,8 @@
 > **Status 2026-09-08 — working and live-proven across every weapon class.**
 > Lives in `goldsrc-hooks/src/anim_fix/`, on `dev`. Built under
 > [#204](https://github.com/ccoventry/dod-studio/issues/204) (closed).
-> Defaults **on** (0.2.0). It is one of the things `ds_spec_match_pov` turns
+> Defaulted **on** in 0.2.0, **off** since #1770 (Studio changes nothing
+> about a demo's look unless asked). It is one of the things `ds_spec_match_pov` turns
 > on (with the POV crosshair; the lost gunshots are `ds_sound_restore_gunshots`
 > since #1036): `ds_spec_match_pov 1` in
 > the console, `+ds_spec_match_pov 1` on the launch line, or from any `.cfg`
@@ -47,6 +48,20 @@ viewmodel animation in a demo:
 Zero of either. An HLTV recording carries no viewmodel animation for the players
 it is watching, so inference is not a shortcut here — it is the only route. That
 measurement is what justifies everything below.
+
+The one exception is not an animation either. A demo recorded by a spectator's
+*client* connected to an HLTV proxy (rather than by the proxy itself) holds
+that client's own `pfnWeaponAnim` calls as `Dem_WeaponAnim` frames, and the only
+call a spectator's client makes is `V_CalcRefdef`'s reset to sequence 0 at each
+weapon switch of the player it watched: 49 frames, all `0`, in the owner's
+#1746 demo, against 0 in each of the 56 proxy-recorded HLTV demos in the PRE
+install's `dod` folder (the `monday-*`, `ktps9qf-*`, `wsod25_*` and `scrim_*`
+sets, `weapon_anim_probe`, 2026-12-05). That "all `0`" rests on **one**
+spectator-client recording by one recorder: the #1746 demo is the only one
+in that pool of 494 demos, so another recorder's could hold other sequences,
+which would pass. Every proxy and spectator-client recording there carries
+`svc_hltv`, and none of the 433 POV demos does. Replayed, those frames wipe
+the fix's draws; §9 has how that is handled.
 
 ## 3. The signal: the spectated player's own body
 
@@ -156,8 +171,15 @@ refinement on top, not the point.
 - `ds_spec_match_pov <0|1>` — a **cvar**, so it also takes
   `+ds_spec_match_pov 1` on the launch line or a line in any `.cfg`,
   and shows its value in the console type-ahead.
-- `ds_debug_log_weapon_model <0|1>` — cvar. Logs every held-model change *and*
-  every body-sequence change, which is the trail to read a session back from.
+- `ds_debug_log_weapon_model <0|1>` — cvar. Logs every held-model change, every
+  body-sequence change *and* every change of the sequence the first-person gun
+  is on (`viewmodel now on sequence …`, whoever made it), which is the trail to
+  read a session back from: a change with no `playing sequence` line just
+  before it was made by the game, not the fix (how #1746 was found). In a
+  view the fix drives it also logs each weapon animation the demo replays
+  and whether it was dropped (§9): the first 100 drops and 100 passes of
+  each play of a demo, then one line saying the rest go unlogged; the drop
+  count in `ds_debug_status` keeps counting.
 - `ds_debug_status` — what each fix is *doing*, not just what it is set to. A
   cvar can answer "what is this set to" on its own; whether the fix's
   preconditions are being met in the current view is a different question, and
@@ -174,7 +196,7 @@ was consumed by draws and player switches 44 seconds in, and a single 25-line
 fire-sound cap was consumed by "ignored" lines from other players. Caps are now
 per category, and the counter is the thing to trust.
 
-## 9. Four things that were got wrong, and are worth not repeating
+## 9. Five things that were got wrong, and are worth not repeating
 
 **Seven weapons name their `v_` and `p_` models differently.** The "is the
 viewmodel the weapon this player holds" filter compares stems as substrings, and
@@ -212,6 +234,77 @@ own 0.03 s window and suppressed every shot. It is also why every `[demo N]` log
 prefix read `[demo 0.006]` no matter how far into the demo. Time is now summed
 from the deltas.
 
+**The demo resets the gun to idle after the fix has drawn it (#1746).** While
+spectating, `V_CalcRefdef` puts the first-person gun on sequence 0
+(`pfnWeaponAnim(0, …)`, client.dll +0x511f6) when the spectated player's
+weapon changes. Played back live, that reset lands the frame *before* the fix
+starts the new gun's draw and does no harm. But a spectator client's recording
+of an HLTV proxy also holds the recorder's own reset as a demo frame (§2), and
+replayed it lands one network update (0.05–0.10 s) *after* the draw: on the
+owner's demo of a player quick-switching an MP40, a Luger and picked-up Garand
+and Springfield every few seconds, every draw (12 of 12 in its first 34 s,
+PRE) was on idle within 0.1 s, so the gun just appeared in place while the log
+said every draw had played. The fix's own lines could not show it; only the
+gun's actual sequence could (`ds_debug_log_weapon_model`).
+
+The frame is replayed by a direct `call` to `hw.dll`'s `pfnWeaponAnim`, past
+every function table: one in `playdemo`'s reader and one in the demo player's
+engine wrapper that `viewdemo` uses (the only two direct calls in the
+pre-Anniversary, 25th Anniversary and 2017 7561 builds;
+`verify_demo_weapon_anim_offsets.py` checks). `anim_fix/demo_weapon_anim.rs`
+points both at `anim_fix/recorded_resets.rs`, which, while
+`ds_spec_match_pov` drives the view (no POV demo playing), drops every
+replayed reset to sequence 0, body and all (`ds_spec_skip_recorded_gun_resets`,
+`1` by default and read only here, so Match POV switches it, #1768, #2042). Every such frame seen is a stale reset: the recorder's
+camera may not even be on the player being watched, and 40 of the 49 in the
+owner's demo land on the exact frame the recorder's target changed weapon
+model, so watching anyone else they snapped the gun to idle in the middle of
+their own draw, shot or reload. The live client's own `V_CalcRefdef` puts the
+gun on idle, with the sleeves of the player on screen, when that player
+switches. Nothing is timed, so a seek or a restart needs no handling. In a
+POV demo the same frames are the recorder's real animations and pass
+unchanged; any other sequence passes too.
+
+A POV demo forced to HLTV (`dem_forcehltv 1`, #1755) reads as a spectated
+view to the engine (`IsSpectateOnly()`), but any of its frames would still be
+the recorder's real animations. So they pass while the first-person view is
+on the recorder, and the resets are dropped while it is on anyone else. The
+hook takes which kind of demo it is from the file (`lookahead::Recording`:
+every proxy and spectator-client recording surveyed carries `svc_hltv`, no
+POV demo does) and the recorder from its `svc_serverinfo` player slot + 1.
+In practice none arrive: in 120 s of `ktps8w1-m00cat_soul_lenn_h2` forced to
+HLTV on POST (60 s in first person on its recorder, 60 s on another player)
+not one weapon-animation frame reached the hook, as `DemoPlayer.dll` keeps a
+POV demo's own frames out of a forced load (`goldsrc_forcehltv_pov.md`); PRE
+could not be tried (#1783). So until the file is read, or if it can't be,
+every spectated load drops its resets, `dem_forcehltv 1` or not: a
+spectator's recording left forced gets the fix from its first reset, and the
+recorder rule covers any build where a forced POV demo's frames do arrive,
+once the file names them. A file that reads as a POV demo whose `viewdemo` ran
+with `dem_forcehltv 0`, yet plays as HLTV, is a spectator's recording whose
+`svc_hltv` the reader missed, and is treated as one. Each play of a demo logs
+one hook-log line saying what the rule decided and why ("the file is not read
+yet", "the file says a spectator ... recorded this demo", "the file says
+player N recorded this POV demo, played forced to HLTV"), and again when that
+changes; `ds_debug_status` shows the same, with what the rule sees (the
+file's answer, the load's `dem_forcehltv`, the first-person target).
+In game on the owner's demo (PRE and POST, `viewdemo`), with the switch off
+18 of the 49 resets cut an animation under 0.5 s old (12 draws of the
+recorder's target, and six of other players: grenade pin pulls, a draw,
+shots); with it on, all 49 are dropped and none does. `playdemo`'s
+reader drops them the same way.
+
+A first fix dropped only the resets inside a guarded draw's window (its own
+length, capped at 0.5 s, ended by a seek on its way). It worked on the
+recorder's own target, but left every reset on another player's gun through,
+and needed the window, the clock and the seek handling only to time the drop.
+
+The first attempt put the draw back after the fact, right after
+`V_CalcRefdef`, and could not work: `pfnWeaponAnim` only stores the sequence
+for the next render, so the gun's `curstate.sequence` read there was last
+frame's, the resets it "undid" were its own misreadings, and every put-back
+restarted the draw and replayed its sound.
+
 **The grenade body sequence is the release, not the pin pull.** The steady 0.49 s
 between the thrower's body sequence and `weapons/grenthrow.wav` (846 throws
 across three HLTV halves, 0.461–0.566 s) looked like a pin pull, and the throw
@@ -232,9 +325,10 @@ Three things are *not* missing from the fix, and are settled rather than open:
   appears in no demo's `svc_sound`, POV included — it is played client-side for
   the local player only, exactly like the animation it accompanies. The
   animation plays at the release instead, about 0.1 s late (§13).
-- **Sprint does nothing to the viewmodel.** DoD 1.3 does not lower or hide the
-  first-person weapon while sprinting; what changes is the *body*, which the
-  engine already animates. See `goldsrc_client_dll_internals.md` §8.
+- **Sprint lowers the gun, and the fix copies that (§14), but it plays no
+  viewmodel sequence.** DoD lowers the first-person weapon's *position* for a
+  sprint (`DoDGunGoOnOffScreen`, below); what the engine already animates is
+  the *body*. See `goldsrc_client_dll_internals.md` §8.
 - **The `exploding_` grenade family is a primed grenade**: one rolled out and
   caught again with USE. The held model and body token are the plain
   grenade's, but the catch is visible in the world, and the family is played
@@ -361,13 +455,64 @@ grenade's.
 | --- | --- | --- |
 | the release | the body enters `*_gren_shoot`, `*_stick_roll`, … | `pinpull`, and `throw` is booked 0.5 s on |
 | the throw | `grenthrow.wav`, and a world grenade (`w_stick`, `w_grenade`, `w_mills`) beside the thrower in the same update | `throw`; on a hand grenade `draw` right behind it |
-| the catch | that world grenade is gone again, a median 0.13 s later, while the thrower still holds the grenade model — or, when a last hand grenade had already given way to the rifle, the grenade model comes *back* within 1.5 s | `exploding_idle` |
+| the catch | that world grenade is gone again, a median 0.13 s later, while the thrower still holds the grenade model — or, when a last hand grenade had already given way to the rifle, the grenade model comes *back* within 1.5 s; in the same update, `items/weaponpickup.wav` on the thrower | `exploding_idle` |
 | the wind-up of the primed grenade | nothing | `exploding_pinpull` at the POV median: 0.7 s after the catch on the stick, 1.1 s on the hand grenade |
 | the primed throw | a new world grenade beside the thrower, no sound, and the held model changing in the same update (299 of 300) | the next weapon's `draw`, from the ordinary weapon-change path |
 | no catch, grenade still held at +0.5 s (stick) | the world grenade is still out | `draw` |
 
 A grenade that was not caught lives 1.5 s or more, to its fuse; the slowest
 catch took 1.5 s, the shortest uncaught one 1.53 s.
+
+**When the recording leaves the thrown grenade out (#1817).** A spectator
+client's recording of a proxy carries almost no thrown grenades: `rolyat5k`
+has 17 `grenthrow.wav` throws and no world grenade beside any of them. The
+fix used to read a grenade never seen by 0.2 s as caught before the next
+update, so every throw there played as primed, plain throws too. The catch's
+own sound is the sign it reads now: the server plays `items/weaponpickup.wav`
+on the thrower in the update they catch the grenade.
+`grenade_prime_probe --list` over 29 distinct proxy recordings (8,413 throws,
+15 matches) found it within 1.5 s of the throw, on the
+catch's own update, for 7,436 of the 7,442 catches seen in the world and for
+528 of the 534 throws whose grenade never appeared. The sound is no proof on
+its own: 16 of the 437 grenades left to their fuse (3.7%) had a pickup sound
+from their thrower in that time, while the grenade was still out. Every
+pickup sound in the survey is sent the same way (channel 3, attenuation
+byte 51, no volume byte, flags `0x6`), catches and other pickups alike, so
+nothing in the message tells them apart. So:
+
+- the thrown grenade leaving the world soon is a catch, as before;
+- a pickup sound while the grenade is still out is some other pickup;
+- a grenade never seen, with the thrower's pickup sound no sooner than the
+  throw's own `grenthrow.wav` (or the booked throw, when that sound is not
+  heard) and no later than 1.5 s after it, is a catch, played when the sound
+  comes, which is when they caught it. It waits until the grenade would have
+  shown: the throw's sound, or 0.1 s after the booked throw, which can run a
+  few updates ahead of the real one. A pickup during the wind-up, the last
+  throw's catch among them, is never this throw's;
+- a grenade never seen and no pickup sound is a catch in a play of a demo
+  that has shown a thrown grenade beside its thrower, as before (on the
+  proxy recordings 6 of 8,413 throws: 2 of them had their primed throw turn
+  up later, a soundless grenade of theirs, and none is known to be plain), and
+  a plain throw in a play that has not: the stick is drawn at +0.5 s as after
+  any throw. That is the spectator client's recording.
+
+On `rolyat5k` 16 of 17 are catches, each at its sound (0.05-1.29 s). Entity
+10's at 50.8 s has no sound, but it was their last grenade: the Garand came up
+at the throw and the grenade came back into their hand 0.70 s later, which reads
+as a catch on its own (the row above), so a sound can be missing from a catch.
+No plain throw with its grenade left out was found there, and no other
+spectator client's recording is known (#1746's survey of 494 demos). One POV
+demo forced to HLTV (`ktps8w1-stealth_soul_lenn_h1_forcehltv`) has 12 throws
+of 237 never seen and with no sound (a POV recording only carries the sounds
+near the recorder; 3 had their primed throw turn up later); it shows thrown
+grenades, so they read as caught. A seek, another play of a demo or a frame
+the one-second hitch cap cut short ends the throw being followed.
+
+The sounds come from `map_sounds`' redirect of `svc_sound`'s call, which
+`ds_spec_match_pov` puts in. It matches all three builds, the 2017 build 7561
+by the pre-Anniversary patterns (`verify_map_sounds_offsets.py
+--build-7561`). Should it ever fail to go in, no sound is heard and a grenade
+never seen by 0.2 s is a catch, as before.
 
 The world grenade is found by walking the entity list for a grenade model
 within 96 units of the thrower in the current update, only while a throw is
@@ -390,8 +535,18 @@ mistaken for theirs.
 rifleman priming two hand grenades. First: thrown, world grenade found the
 same frame, gone 0.067 s later, `exploding_idle`, wind-up 1.13 s after the
 catch, rifle up 2.23 s after the catch (the file says the primed throw was
-2.236 s after it). Second, his last: rifle up at the throw, the grenade back in
+2.236 s after it). Second, their last: rifle up at the throw, the grenade back in
 hand 0.70 s later (the file: caught after 0.656 s), `exploding_idle`, wind-up,
 rifle up 3.17 s after the catch (the file: 3.170 s). Frame by frame it reads
 as the POV recordings do: pin pull, a grenade back in the hand, the arm drawn
 back out of view, the rifle.
+
+## 14. Gun lowering
+
+Separate from the animations above: DoD lowers the viewmodel's *position*. `DoDGunGoOnOffScreen` (dod13-client `cl_dll/dod_common.cpp`, called once a frame from `V_CalcRefdef`) pushes the gun off the bottom of the screen for sprint keys, a jump (until landing), the prone transition, crawling, a ladder and being underwater: the counter goes up by 1 a frame to 55 and back down by 3 a frame. It is skipped while spectating, which is why `spectator_gun.rs` copies it for `ds_spec_match_pov` (#559, #560). The reconstructed dod13-client source misses an `else offscreen = 0`; ported as it stands, the gun sat 1 unit low. Sprint is `+speed`; `entity_state_t.fuser4` is stamina. A POV demo does lower the gun on a jump.
+
+`ds_debug_log_gun_lowered` (#704) logs client.dll's lowering state (`g_ihidexhair`, set by that function), not the gun as drawn: judge the look from drawn frames, never from that log.
+
+**Survey (#704, 19 POV demos from 19 players).** A POV demo's recorded viewmodel offset from the view origin *is* DoD's lowering counter, so the drawn gun can be read offline. POV timing runs on wall time (down median 0.28 s, up 0.10 s). Stepping once per playback frame tied the HLTV ramp to the capture rate (0.18 s at 300 fps, 0.46 s at 120, 0.92 s at 60), the main mismatch, so the hook steps by time at a 200 fps recorder's rate (`STEPS_PER_SECOND` in `spectator_gun.rs`: 0.275 s down, 0.09 s up at any rate). HLTV cannot see sprint let go mid-air, or sprint held while blocked; a duck-held jump shows no jump body in 11 of 21 cases; the crawl gait ends about 0.6 s late. Water and a deployed machine gun are unsurveyed.
+
+Traps: the replicated `weaponmodel` lags the client by about 1.25 s after a throw, delta field names arrive NUL-padded (`weaponmodel` followed by a NUL byte), and an entity index is the client slot plus 1.

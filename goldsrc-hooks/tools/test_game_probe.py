@@ -1,0 +1,213 @@
+"""game_probe.py's `spectate` step, with the game replaced by a fake.
+
+usage: python -m unittest test_game_probe   (from this folder; any OS: CI runs
+it on Linux, as game_probe keeps its Win32 setup behind a check, #1780)
+"""
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import game_probe
+
+
+class FakeLog:
+    """A hook log whose text grows when the fake game gets `+attack`."""
+
+    def __init__(self, lines_per_attack):
+        self.lines = []
+        self.per_attack = list(lines_per_attack)
+
+    def text(self):
+        return "\n".join(self.lines)
+
+
+class SpectateTests(unittest.TestCase):
+    def run_spectate(self, log, index, tries=3, logs_only_with_match_pov=True, on_first_frame=None):
+        """`on_first_frame`: a line the fake game logs on the frame after
+        Match POV turns on (the camera already on a player), which the probe
+        can only see once it has waited (the patched `time.sleep`)."""
+        sent = []
+
+        def send(pid, commands, timeout=30):
+            sent.extend(commands)
+            match_pov = game_probe.SPECTATE_NEEDS in sent
+            if commands == ["+attack"] and log.per_attack and (match_pov or not logs_only_with_match_pov):
+                log.lines.append(log.per_attack.pop(0))
+            return None
+
+        def sleep(_seconds):
+            nonlocal on_first_frame
+            if on_first_frame and game_probe.SPECTATE_NEEDS in sent:
+                log.lines.append(on_first_frame)
+                on_first_frame = None
+
+        with mock.patch.object(game_probe, "send_commands", send), mock.patch.object(game_probe.time, "sleep", sleep):
+            err = game_probe.spectate(1234, log, index, tries)
+        return err, sent
+
+    def test_a_camera_already_on_the_player_is_not_stepped(self):
+        # The fix logs "now spectating" a frame after the cvar lands; reading
+        # the log at once found nothing and stepped the camera off player 3.
+        log = FakeLog(["now spectating idx 4"])
+        err, sent = self.run_spectate(log, 3, tries=1, on_first_frame="now spectating idx 3")
+        self.assertIsNone(err)
+        self.assertNotIn("+attack", sent)
+
+    def test_a_camera_whose_player_was_logged_before_is_not_stepped(self):
+        # Match POV already on, camera unmoved: no new line ever comes, and
+        # the wait ends with the line already there standing.
+        log = FakeLog([])
+        log.lines.append("now spectating idx 3")
+        err, sent = self.run_spectate(log, 3, tries=1)
+        self.assertIsNone(err)
+        self.assertNotIn("+attack", sent)
+
+    def test_it_turns_match_pov_on_before_stepping(self):
+        # The animation fix logs nothing while Match POV is off, its default
+        # since #1770; without the first command this never reaches player 3.
+        log = FakeLog(["now spectating idx 2", "now spectating idx 3"])
+        err, sent = self.run_spectate(log, 3)
+        self.assertIsNone(err)
+        self.assertEqual(sent[0], "ds_spec_match_pov 1")
+
+    def test_a_player_never_reached_is_an_error_naming_the_last_seen(self):
+        log = FakeLog(["now spectating idx 2"])
+        err, _sent = self.run_spectate(log, 9, tries=2)
+        self.assertIn("never reached player 9", err)
+        self.assertIn("last seen: 2", err)
+
+
+class PlayCommandTests(unittest.TestCase):
+    def test_a_demo_path_with_spaces_stays_one_argument(self):
+        self.assertEqual(game_probe.play_command("playdemo", "../Half-Life - X/dod/a"),
+                         'playdemo "../Half-Life - X/dod/a"')
+
+
+class HookLogPathTests(unittest.TestCase):
+    """A test run that read the user's own log would report "no crash" for a run
+    that crashed, so the probe reads the folder the game was told to log to."""
+
+    def test_the_log_dir_variable_moves_the_log(self):
+        with mock.patch.dict(game_probe.os.environ, {"DOD_STUDIO_LOG_DIR": "/tests/run1"}):
+            path = game_probe.hook_log_path()
+        self.assertEqual(path.parent, game_probe.Path("/tests/run1"))
+        self.assertTrue(path.name.startswith("dodstudio_goldsrc_hooks_"))
+
+    def test_unset_or_empty_keeps_the_default_folder(self):
+        with mock.patch.dict(game_probe.os.environ):
+            game_probe.os.environ.pop("DOD_STUDIO_LOG_DIR", None)
+            game_probe.os.environ.pop("DOD_STUDIO_DATA_DIR", None)
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
+        with mock.patch.dict(game_probe.os.environ, {"DOD_STUDIO_LOG_DIR": "", "DOD_STUDIO_DATA_DIR": ""}):
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
+
+    def test_the_data_folder_variable_moves_the_log_when_no_log_dir_is_set(self):
+        # #1923: the hook logs into the data folder it was given.
+        env = {"DOD_STUDIO_LOG_DIR": "", "DOD_STUDIO_DATA_DIR": "G:/tests/live/dod-studio"}
+        with mock.patch.dict(game_probe.os.environ, env):
+            self.assertEqual(game_probe.hook_log_path().parent,
+                             game_probe.Path("G:/tests/live/dod-studio") / "logs")
+        env["DOD_STUDIO_LOG_DIR"] = "/tests/run1"
+        with mock.patch.dict(game_probe.os.environ, env):
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.Path("/tests/run1"))
+
+    def test_a_relative_data_folder_is_ignored_as_the_hook_ignores_it(self):
+        env = {"DOD_STUDIO_LOG_DIR": "", "DOD_STUDIO_DATA_DIR": "live/dod-studio"}
+        with mock.patch.dict(game_probe.os.environ, env):
+            self.assertEqual(game_probe.hook_log_path().parent, game_probe.APPDATA / "logs")
+
+
+class GameEnvTests(unittest.TestCase):
+    """#2038: a probe's game keeps the hook's files in the run's folder, not the user's."""
+
+    OUT = "G:/tests/game-probe/run1"
+
+    def test_the_game_gets_a_data_folder_under_the_probes_output_by_default(self):
+        env = game_probe.game_env(self.OUT, owner_data=False, env={"APPDATA": "C:/Roaming"})
+        self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(game_probe.Path(self.OUT) / "dod-studio"))
+
+    def test_owner_data_leaves_the_data_folder_unset(self):
+        env = game_probe.game_env(self.OUT, owner_data=True, env={"APPDATA": "C:/Roaming"})
+        self.assertNotIn("DOD_STUDIO_DATA_DIR", env)
+
+    def test_a_data_folder_the_environment_already_names_is_kept(self):
+        env = game_probe.game_env(self.OUT, owner_data=False, env={"DOD_STUDIO_DATA_DIR": "G:/tests/live/dod-studio"})
+        self.assertEqual(env["DOD_STUDIO_DATA_DIR"], "G:/tests/live/dod-studio")
+
+    def test_the_game_always_gets_steams_app_id(self):
+        for owner_data in (False, True):
+            self.assertEqual(game_probe.game_env(self.OUT, owner_data=owner_data, env={})["SteamAppId"], "30")
+
+    def test_the_hook_log_is_read_from_the_probes_data_folder(self):
+        env = game_probe.game_env(self.OUT, owner_data=False, env={})
+        self.assertEqual(game_probe.hook_log_path(env).parent,
+                         game_probe.Path(self.OUT) / "dod-studio" / "logs")
+
+    def test_a_log_dir_still_moves_the_log_out_of_the_probes_data_folder(self):
+        env = game_probe.game_env(self.OUT, owner_data=False, env={"DOD_STUDIO_LOG_DIR": "/tests/logs"})
+        self.assertEqual(game_probe.hook_log_path(env).parent, game_probe.Path("/tests/logs"))
+
+
+    def test_a_relative_data_folder_in_the_environment_is_replaced_by_the_runs(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            env = game_probe.game_env(self.OUT, owner_data=False, env={"DOD_STUDIO_DATA_DIR": "rel\\dod-studio"})
+        self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(game_probe.Path(self.OUT) / "dod-studio"))
+        self.assertIn("not a full path", out.getvalue())
+
+
+class RunLaunchTests(unittest.TestCase):
+    """#2038: run() launches the game with game_env's folder and reads the hook log from it."""
+
+    def test_the_game_is_launched_with_the_runs_data_folder_and_its_hook_log_is_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = game_probe.Path(tmp).resolve()
+            args = SimpleNamespace(out=str(root / "run1"), owner_data=False, fullscreen=False, game="dod",
+                                   width=1280, height=720, addons=False, demoedit=False, launch_args="",
+                                   demo=None, at_launch=False, install="pre", account_label="test")
+            paths = (root, root / "hl.exe", root / "hlae" / "HLAE.exe", root / "afx.dll", root / "hooks.dll")
+            clean = {k: v for k, v in game_probe.os.environ.items()
+                     if k not in ("DOD_STUDIO_DATA_DIR", "DOD_STUDIO_LOG_DIR")}
+            # The hook's full-path test, on this OS's paths, so a temp folder counts as one.
+            with mock.patch.dict(game_probe.os.environ, clean, clear=True), \
+                    mock.patch.object(game_probe, "PureWindowsPath", game_probe.Path), \
+                    mock.patch.object(game_probe, "preflight", return_value=paths), \
+                    mock.patch.object(game_probe, "check_account"), \
+                    mock.patch.object(game_probe, "pids_named", return_value=set()), \
+                    mock.patch.object(game_probe, "find_new_hl", return_value=None), \
+                    mock.patch.object(game_probe.time, "sleep"), \
+                    mock.patch.object(game_probe.subprocess, "Popen") as popen, \
+                    mock.patch.object(game_probe, "Tail", wraps=game_probe.Tail) as tail:
+                report, _ = game_probe.run(args)
+            self.assertIn("wrote no hook log at", report["no_hook_log"])
+            data = root / "run1" / "dod-studio"
+            env = popen.call_args.kwargs["env"]
+            self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(data))
+            self.assertEqual(env["SteamAppId"], "30")
+            self.assertIn(data / "logs", [call.args[0].parent for call in tail.call_args_list])
+
+
+class MissingHookLogTests(unittest.TestCase):
+    def test_a_game_that_wrote_no_hook_log_is_named_with_what_to_pass(self):
+        path = game_probe.Path("hooks.log")
+        self.assertIn("--owner-data", game_probe.missing_hook_log(path, "", owner_data=False))
+        self.assertNotIn("--owner-data", game_probe.missing_hook_log(path, "", owner_data=True))
+        self.assertIsNone(game_probe.missing_hook_log(path, "hello", owner_data=False))
+
+
+class PreflightTests(unittest.TestCase):
+    def test_off_windows_it_refuses_before_any_win32_call(self):
+        with mock.patch.object(game_probe, "WINDOWS", False), \
+                mock.patch.object(game_probe, "check_account") as account:
+            with self.assertRaises(game_probe.Refused) as caught:
+                game_probe.preflight(mock.Mock())
+        self.assertIn("only runs on Windows", str(caught.exception))
+        account.assert_not_called()
+
+
+if __name__ == "__main__":
+    sys.exit(unittest.main())

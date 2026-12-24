@@ -19,7 +19,7 @@ It has no per-build address; what only the binaries can prove is:
      the slider, and names ending in "Button"), and its labels are not.
 
 Usage:
-    python goldsrc-hooks/tools/verify_review_lock.py [game-folder ...]
+    python goldsrc-hooks/tools/verify_review_lock.py [game-folder ...] [--build-7561 <folder>]
 
 Defaults to both movie installs. Needs `pip install pefile capstone`.
 """
@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 import verify_window_layout as vwl  # noqa: E402  (shares the PE helpers)
 
 SRC = Path(__file__).resolve().parent.parent / "src"
@@ -63,7 +64,7 @@ def verify(game, panel_src, lock_src):
         print(("OK   " if passed else "FAIL ") + message)
 
     print(f"\n==== {game} ====")
-    ui = vwl.Image(game / "valve" / "cl_dlls" / "GameUI.dll")
+    ui = vwl.Image(build_7561.dll(game, "GameUI.dll"))
     is_enabled = vwl.rust_usize(panel_src, "PANEL_SLOT_IS_ENABLED")
     set_enabled = vwl.rust_usize(panel_src, "PANEL_SLOT_SET_ENABLED")
     panel = ui.vftable("Panel@vgui2")
@@ -97,7 +98,12 @@ def verify(game, panel_src, lock_src):
         check(ui.img.find(value.encode() + b"\0") > 0, f"GameUI.dll names a panel {value!r} ({name})")
 
     # 4.
-    res = (game / "valve" / "resource" / "DemoPlayerDialog.res").read_text(encoding="latin-1")
+    res_file = game / "valve" / "resource" / "DemoPlayerDialog.res"
+    if not res_file.is_file():
+        # A folder of DLLs alone (the 2017 build, build_7561.py) has no layouts.
+        print(f"SKIP no {res_file.relative_to(game)} here: the VCR bar's controls are not checked")
+        return ok
+    res = res_file.read_text(encoding="latin-1")
     fields = re.findall(r'"fieldName"\s+"([^"]+)"', res, re.I)
     commands = dict(re.findall(r'"fieldName"\s+"([^"]+)"(?:(?!"fieldName").)*?"command"\s+"([^"]+)"', res, re.I | re.S))
     check(len(fields) >= 14, f"the stock VCR bar layout lists {len(fields)} controls")
@@ -109,7 +115,12 @@ def verify(game, panel_src, lock_src):
 
 
 def main():
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or DEFAULT_GAMES
+    if extra:
+        games = games + [extra]
+    else:
+        build_7561.skipped()
     panel_src = PANEL_RS.read_text(encoding="utf-8")
     lock_src = LOCK_RS.read_text(encoding="utf-8")
     results = [verify(g, panel_src, lock_src) for g in games]

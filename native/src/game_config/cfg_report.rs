@@ -23,7 +23,7 @@ pub struct CfgWarningRow {
 #[serde(rename_all = "camelCase")]
 pub struct ValueSourceRow {
     pub value: String,
-    /// `config` | `exec` | `initial` | `app` | `before` | `after`
+    /// `config` | `exec` | `studioSettings` | `initial` | `app` | `before` | `after`
     pub kind: String,
     pub file: Option<String>,
     pub line: Option<usize>,
@@ -54,6 +54,7 @@ impl From<&crate::game_config::cfg_scan::StatedValue> for ValueSourceRow {
                 Some(*line),
                 None,
             ),
+            ValueSource::StudioSettings { line } => ("studioSettings", None, Some(*line), None),
             ValueSource::Initial => ("initial", None, None, None),
             ValueSource::App => ("app", None, None, None),
             ValueSource::ScheduledBefore { offset_seconds } => {
@@ -170,10 +171,12 @@ pub struct NoopCommandRow {
     pub source: String,
 }
 
-/// A hook console name from before #555 (`dodstudio_*`), in a config or a
-/// command list (`cfg_scan::renamed_commands`, `CfgScan::renamed`). The game
-/// no longer knows it, so the line does nothing; never blocking, and the app
-/// never rewrites the config.
+/// A renamed hook console name (#555's `dodstudio_*`, or a `ds_` one since),
+/// in a config or a command list (`cfg_scan::renamed_commands`,
+/// `CfgScan::renamed`). The game no longer knows a `dodstudio_` name, so its
+/// line does nothing; a `ds_` one still works as a deprecated name, unless
+/// its meaning changed (#1877). Never blocking, and the app never rewrites
+/// the config.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenamedCommandRow {
@@ -249,7 +252,7 @@ pub struct CfgReport {
     pub too_long_scheduled: Vec<String>,
     /// The `r_decals` ring size this capture will silently use, when nothing
     /// — no config file, no Initial Command — states one (see
-    /// `ring_limit_from_init` / `ring_limit_from_game_config`). `None`
+    /// `ring_limit_stated_by_init` / `ring_limit_from_game_config`). `None`
     /// whenever Flush Decals Between Clips is off (nothing pins a value at
     /// all) or either of those does state it — their value applies, not the
     /// default. Informational, not a warning: there is nothing wrong with
@@ -396,14 +399,20 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         filter_applies: filter.applies,
         missing_exec: values.missing_exec,
         fatal_cvars: fatal_rows(&scan),
-        renamed: renamed_everywhere(&scan, init_commands, &command_texts),
+        renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
     }
 }
 
+/// The `hl.exe` a configured game path names, without the spaces or quotes a
+/// pasted path can carry.
+pub(crate) fn hl_exe(game_path: &str) -> &Path {
+    Path::new(game_path.trim().trim_matches('"'))
+}
+
 /// The mod folder (`dod/`) beside the game's `hl.exe`, when it exists.
-fn game_mod_dir(game_path: &str) -> Option<PathBuf> {
-    let dir = crate::shared::paths::mod_dir_for_exe(&PathBuf::from(game_path))?;
+pub(crate) fn game_mod_dir(game_path: &str) -> Option<PathBuf> {
+    let dir = crate::shared::paths::mod_dir_for_exe(hl_exe(game_path))?;
     dir.is_dir().then_some(dir)
 }
 
@@ -460,6 +469,11 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
     if let Some(v) = request.decal_flush {
         cfg.decal_flush = v;
     }
+    // A patched batch's demo filter drops an Initial `exec`, so whether its
+    // config counts depends on the batch kind (#1975), as in a real capture.
+    cfg.hook_runs_batch = request
+        .hook_runs_batch
+        .unwrap_or_else(crate::patch::types::default_hook_runs_batch);
     cfg
 }
 
@@ -473,7 +487,7 @@ fn pipeline_config(request: &CfgReportRequest) -> crate::patch::PatcherConfig {
 /// default" — see [`is_decal_flush_noop`].
 fn decal_default_ring(cfg: &crate::patch::PatcherConfig) -> Option<u32> {
     (cfg.decal_flush
-        && crate::game_config::ring_limit_from_init(&cfg.init_commands).is_none()
+        && crate::game_config::ring_limit_stated_by_init(cfg).is_none()
         && crate::game_config::ring_limit_from_game_config(cfg).is_none())
     .then(|| crate::game_config::ring_limit(cfg))
     .filter(|&ring| ring > 0)
@@ -519,14 +533,13 @@ fn unseen_settings(
     // — see `ring_limit`'s doc comment for why it used to be different):
     // a config's own value is read and used directly, with no pin needed
     // to make it "seen" the way `named` otherwise requires.
-    let delivered: Vec<String> = cfg
-        .init_commands
-        .iter()
-        .filter(|c| !filter.drops(c))
-        .cloned()
-        .collect();
-    let capture_fov_stated = crate::game_config::capture_fov_from_init(&delivered).is_some();
-    let r_decals_stated_in_init = crate::game_config::ring_limit_from_init(&delivered).is_some();
+    //
+    // What Initial Commands state is read as the pipeline reads it: only the
+    // lines the batch delivers, and a config they `exec` only in a Seek
+    // Between Clips batch (`cfg.hook_runs_batch`, from the same request as
+    // `filter`; #1975).
+    let capture_fov_stated = crate::game_config::capture_fov_stated_by_init(cfg).is_some();
+    let r_decals_stated_in_init = crate::game_config::ring_limit_stated_by_init(cfg).is_some();
     scan.effective_settings()
         .into_iter()
         .filter(|s| !named.contains(&s.cvar.to_lowercase()))
@@ -642,12 +655,124 @@ struct ValueRuleInputs<'a> {
     filter: DemoFilter,
 }
 
+/// The commands that really set something, as the value rules and the
+/// setting values view weigh them.
+struct Applied<'a> {
+    /// Initial Commands the demo filter lets through, the app's own included.
+    applied_init: Vec<String>,
+    /// How many of `applied_init` the user typed.
+    user_count: usize,
+    /// Scheduled Commands in firing order ([`value_rule_schedule`]).
+    scheduled: Vec<crate::game_config::cfg_scan::ScheduledCommand<'a>>,
+    /// The files Initial `exec`s run, followed read-only.
+    execs: Vec<crate::game_config::cfg_scan::InitialExec>,
+}
+
+fn applied<'a>(input: &ValueRuleInputs<'a>) -> Applied<'a> {
+    let scheduled = value_rule_schedule(input.scheduled_commands, input.flagged, input.filter);
+    // Initial Commands the demo filter drops set nothing either. The
+    // pipeline's own additions all get through (pinned by a builder test),
+    // so dropping from the whole list keeps the user's count right.
+    // Each line is split into its commands as the console splits it, as the
+    // pipeline's own reading does (`init_stated`, #1975), so `exec x.cfg;
+    // r_decals 64` states the file's values and then 64.
+    let passes = |c: &&String| !input.filter.drops(c);
+    let split = |lines: &[String]| -> Vec<String> {
+        lines
+            .iter()
+            .filter(passes)
+            .flat_map(|line| crate::game_config::cfg_scan::commands_in(line))
+            .collect()
+    };
+    let applied_init = split(input.effective_commands);
+    let user_count = split(input.init_commands).len();
+    let execs = applied_init
+        .iter()
+        .filter_map(|c| crate::game_config::cfg_scan::follow_initial_exec(input.game_dir, c))
+        .collect();
+    Applied {
+        user_count,
+        applied_init,
+        scheduled,
+        execs,
+    }
+}
+
+/// What the files and Studio's lists say about each cvar, for the setting
+/// values view (#478): every value stated before a highlight, pooled per cvar
+/// in firing order (`cfg_scan::stated_values`), and each Scheduled `After`
+/// value in firing order. The same commands the value rules weigh.
+pub(crate) struct StatedForView {
+    pub pool: Vec<(String, Vec<crate::game_config::cfg_scan::StatedValue>)>,
+    pub afters: Vec<(String, crate::game_config::cfg_scan::StatedValue)>,
+}
+
+/// [`StatedForView`] for `request`; `None` when the game folder can't be
+/// found.
+pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForView> {
+    use crate::game_config::cfg_scan::{StatedValue, ValueSource, assigned_cvar, stated_values};
+    let dir = game_mod_dir(&request.game_path)?;
+    let scan = crate::game_config::cfg_scan::scan(&dir);
+    let cfg = pipeline_config(request);
+    let effective_commands = crate::game_config::final_init_commands(&cfg);
+    let command_texts: Vec<String> = request
+        .scheduled_commands
+        .iter()
+        .map(|c| c.command.clone())
+        .collect();
+    let flagged = flagged_cvars(
+        &hazard_rows(&command_texts),
+        &banned_scheduled_rows(&command_texts),
+    );
+    let input = ValueRuleInputs {
+        game_dir: &dir,
+        scan: &scan,
+        effective_commands: &effective_commands,
+        init_commands: &request.init_commands,
+        scheduled_commands: &request.scheduled_commands,
+        flagged: &flagged,
+        filter: DemoFilter::for_batch(request.hook_runs_batch),
+    };
+    let applied = applied(&input);
+    let pool = stated_values(
+        &scan,
+        &crate::game_config::values_view::studio_settings(&dir),
+        &applied.applied_init,
+        applied.user_count,
+        &applied.scheduled,
+        &applied.execs,
+    );
+    let afters = applied
+        .scheduled
+        .iter()
+        .filter(|s| s.after)
+        .filter_map(|s| {
+            let (cvar, value) = assigned_cvar(s.command)?;
+            // A renamed `ds_` name sets its new name, as in the pool.
+            let cvar = crate::game_config::console_prefix::passed_on_to(&cvar)
+                .map_or(cvar, str::to_string);
+            Some((
+                cvar,
+                StatedValue {
+                    value,
+                    source: ValueSource::ScheduledAfter {
+                        offset_seconds: s.offset_seconds,
+                    },
+                },
+            ))
+        })
+        .collect();
+    Some(StatedForView { pool, afters })
+}
+
 /// The two value rules' rows (#216), and the Initial `exec`s found missing on
 /// the way.
 struct ValueRules {
     conflicts: Vec<ValueConflictRow>,
     asymmetric: Vec<AsymmetricAfterRow>,
     missing_exec: Vec<String>,
+    /// Renamed names in the files Initial Commands exec.
+    exec_renamed: Vec<crate::game_config::cfg_scan::RenamedConsoleName>,
 }
 
 /// The two value rules (#216) over the configs, Initial Commands and
@@ -656,21 +781,12 @@ struct ValueRules {
 /// through runs its file: it is followed (read-only), so its settings join
 /// the value rules where the `exec` stands.
 fn value_rules(input: ValueRuleInputs) -> ValueRules {
-    let scheduled = value_rule_schedule(input.scheduled_commands, input.flagged, input.filter);
-    // Initial Commands the demo filter drops set nothing either. The
-    // pipeline's own additions all get through (pinned by a builder test),
-    // so dropping from the whole list keeps the user's count right.
-    let passes = |c: &&String| !input.filter.drops(c);
-    let applied_init: Vec<String> = input
-        .effective_commands
-        .iter()
-        .filter(passes)
-        .cloned()
-        .collect();
-    let execs: Vec<crate::game_config::cfg_scan::InitialExec> = applied_init
-        .iter()
-        .filter_map(|c| crate::game_config::cfg_scan::follow_initial_exec(input.game_dir, c))
-        .collect();
+    let Applied {
+        applied_init,
+        user_count,
+        scheduled,
+        execs,
+    } = applied(&input);
     let missing_exec: Vec<String> = execs
         .iter()
         .filter(|e| e.file.is_none())
@@ -679,7 +795,7 @@ fn value_rules(input: ValueRuleInputs) -> ValueRules {
     let values = crate::game_config::cfg_scan::value_warnings_with_execs(
         input.scan,
         &applied_init,
-        input.init_commands.iter().filter(passes).count(),
+        user_count,
         &scheduled,
         &execs,
     );
@@ -695,6 +811,7 @@ fn value_rules(input: ValueRuleInputs) -> ValueRules {
             .map(AsymmetricAfterRow::from)
             .collect(),
         missing_exec,
+        exec_renamed: execs.into_iter().flat_map(|e| e.renamed).collect(),
     }
 }
 
@@ -737,16 +854,20 @@ fn fatal_rows(scan: &crate::game_config::cfg_scan::CfgScan) -> Vec<CfgFatalRow> 
         .collect()
 }
 
-/// Hook console names from before #555 in the configs, Initial Commands and
+/// Renamed hook console names in the configs (the start-up ones, then the
+/// ones Initial Commands exec, each line once), Initial Commands and
 /// Scheduled Commands. Configs first, as the engine runs them first.
 fn renamed_everywhere(
     scan: &crate::game_config::cfg_scan::CfgScan,
+    exec_renamed: &[crate::game_config::cfg_scan::RenamedConsoleName],
     init_commands: &[String],
     command_texts: &[String],
 ) -> Vec<RenamedCommandRow> {
+    let from_execs = exec_renamed.iter().filter(|r| !scan.renamed.contains(r));
     let mut rows: Vec<RenamedCommandRow> = scan
         .renamed
         .iter()
+        .chain(from_execs)
         .map(|r| RenamedCommandRow {
             old: r.old.clone(),
             new: r.new.clone(),

@@ -20,16 +20,19 @@ mod markers;
 mod obs_capture;
 mod preflight;
 mod processes;
+mod stop;
 mod watch;
 mod workspace;
 
-pub use markers::ClipSummary;
+pub use game::batch_game_pid;
+pub use markers::{BatchProblem, ClipSummary};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
     mpsc::{Receiver, Sender},
 };
+pub use stop::{StopCause, StopReason};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CaptureJob {
@@ -46,6 +49,9 @@ pub enum EngineEvent {
     /// Posted when the cancellation token is raised mid-batch.
     /// Signals the GUI to reset the running flag and show a cancelled message.
     Cancelled,
+    /// The batch was stopped for a reason of its own, not by the user's
+    /// Cancel (#1685): kept apart so the log and toasts say what happened.
+    StoppedFor(StopReason),
     /// A demo in the batch has started playing, read from its `DEMO_START`
     /// console marker: (job_idx, total_jobs, clip_count), 1-based job_idx.
     /// Read from the engine console log, which `-condebug` produces on every
@@ -78,6 +84,10 @@ pub enum EngineEvent {
     /// OBS mode: OBS started recording a clip after the clip's first frame
     /// (#1109), so its take is missing the opening and isn't captured.
     ObsStartedLate(crate::obs::LateStart),
+    /// OBS mode: OBS's stop failed at a clip's end and its take, at this
+    /// folder, was salvaged (#2066): cut off where OBS's recording ended, so
+    /// it isn't captured. Sent before the clip's `ClipRecorded`.
+    ObsSalvaged(std::path::PathBuf),
     /// hl.exe went away by itself mid-batch: closed (quit, ALT+F4, End
     /// Process) or crashed. Sent just before the `Error` that ends the batch,
     /// so the clip it cut short says the game closed.
@@ -86,6 +96,13 @@ pub enum EngineEvent {
     /// and stop markers came and how many frames it wrote, for judging its
     /// take (#1401, `clip_verdict`).
     ClipReported(ClipSummary),
+    /// Before the game starts: demos of the batch that won't play on the
+    /// build of their map they were recorded on, and builds that couldn't be
+    /// put in place (#1547), one plain line each, for a warning toast.
+    MapBuildWarnings(Vec<String>),
+    /// The hook's batch skipped a demo, and why (#2025): its clips have no
+    /// takes. Also sent, with no demo, when the batch file could not be read.
+    BatchProblem(BatchProblem),
 }
 
 /// The hook batch command that asks for `hold` (true) or `go` (false), #861.
@@ -115,12 +132,14 @@ struct Batch {
     hl_path: Arc<PathBuf>,
     tx: Sender<EngineEvent>,
     cancel_token: Arc<AtomicBool>,
+    stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
     obs_take_folders: Vec<PathBuf>,
     runtime_batch: Option<crate::patch::runtime_batch::RuntimeBatch>,
     batch_start: Arc<crate::game_handoff::BatchStart>,
     hold: Arc<AtomicBool>,
+    map_demos: Vec<PathBuf>,
 }
 
 // One-call seam where every argument is independent; a params struct would exist only to satisfy the lint.
@@ -130,6 +149,8 @@ pub fn spawn_capture_engine(
     hl_path: Arc<PathBuf>,
     tx: Sender<EngineEvent>,
     cancel_token: Arc<AtomicBool>,
+    // Why the cancel flag was raised, when it wasn't the user (#1685).
+    stop_cause: Arc<StopCause>,
     config: crate::patch::PatcherConfig,
     // Final per-drive headroom `build_batch_queue` already computed for every
     // drive this batch touches (see `native/src/patch/builder.rs`) — the
@@ -156,18 +177,24 @@ pub fn spawn_capture_engine(
     // next clip boundary, false lets it go on. Sent over the game's pipe when
     // it changes; a patched batch can't hold, so it is ignored there.
     hold: Arc<AtomicBool>,
+    // The demos the batch plays, in order: the builds of their maps that
+    // Studio's library holds are put in place before the game starts and
+    // removed once it has closed (#1547, `maps::build_plan`).
+    map_demos: Vec<PathBuf>,
 ) {
     let batch = Batch {
         jobs,
         hl_path,
         tx,
         cancel_token,
+        stop_cause,
         config,
         drive_headroom,
         obs_take_folders,
         runtime_batch,
         batch_start,
         hold,
+        map_demos,
     };
     let tx = batch.tx.clone();
     start_engine_thread(
@@ -252,9 +279,23 @@ fn run_batch(batch: Batch) {
         return;
     };
     leftovers.add_readers(&feed.tail_cancel);
+    let start = if runs_in_open_game(&batch) {
+        GameStart::OpenGame
+    } else {
+        GameStart::Fresh(crate::maps::build_plan::GameState::now())
+    };
+    let map_builds = place_map_builds(&batch.map_demos, hl_exe_parent, start);
+    if !map_builds.warnings.is_empty() {
+        let _ = tx.send(EngineEvent::MapBuildWarnings(map_builds.warnings));
+    }
+    let map_builds = map_builds.placement;
     let Some(game) = launch::start_game(&batch, &workspace.export_dir, &dod_dir) else {
+        map_builds.release_after_game(std::time::Duration::ZERO);
         return;
     };
+    // The game is starting or running from here, which keeps the builds in
+    // place; the mark that kept them while the launch ran is no longer needed.
+    map_builds.game_seen();
     leftovers.launched();
 
     let drop_poller = feed.drop_poller.take();
@@ -262,6 +303,7 @@ fn run_batch(batch: Batch) {
         watch::WatchInputs {
             tx,
             cancel_token: &batch.cancel_token,
+            stop_cause: &batch.stop_cause,
             hold: &batch.hold,
             batch_start: &batch.batch_start,
             obs_mode: feed.obs_mode,
@@ -294,9 +336,52 @@ fn run_batch(batch: Batch) {
     let cancelled = || batch.cancel_token.load(Ordering::Relaxed);
     send_batch_end(
         tx,
-        batch_end(watch.failure_reason.take(), cancelled),
+        batch_end(watch.failure_reason.take(), cancelled, watch.stop_reason()),
         &files,
     );
+    // The game may still be closing, or kept open after the batch: the
+    // builds stay until no game runs (`build_placement`).
+    map_builds.release_after_game(std::time::Duration::ZERO);
+}
+
+/// Whether the batch runs in the game that is open already (#725).
+fn runs_in_open_game(batch: &Batch) -> bool {
+    batch
+        .runtime_batch
+        .as_ref()
+        .is_some_and(|b| b.reuse_game.is_some())
+}
+
+/// How a batch's game starts, for its map builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GameStart {
+    /// Studio starts a game, with other games running or not.
+    Fresh(crate::maps::build_plan::GameState),
+    /// The batch runs in the game that is open already (#725).
+    OpenGame,
+}
+
+/// Puts the library builds the batch's `demos` need in place for its game
+/// (#1547), with the warnings for the user. Nothing for a batch run in the
+/// open game or with a game running: that game keeps the build of each map
+/// it has loaded, and a second build of one is a fatal error in it; the
+/// warnings then name the demos it won't play on their build.
+fn place_map_builds(
+    demos: &[PathBuf],
+    game_root: &std::path::Path,
+    start: GameStart,
+) -> crate::maps::build_plan::LaunchOutcome {
+    match start {
+        GameStart::OpenGame => crate::maps::build_plan::LaunchOutcome {
+            placement: crate::maps::build_placement::Placement::none(
+                &crate::shared::paths::addon_dir(game_root),
+            ),
+            warnings: crate::maps::build_plan::open_game_warnings(demos, game_root),
+        },
+        GameStart::Fresh(games) => {
+            crate::maps::build_plan::place_for_launch_when(demos, game_root, games)
+        }
+    }
 }
 
 /// Where a batch's markers come from: the readers' channel and stop flag,
@@ -342,7 +427,11 @@ fn start_marker_feed(
                 obs_session = Some(session);
                 drop_poller = poller;
             }
-            Err(problem) => {
+            Err(obs_capture::StartFailed::Cancelled) => {
+                let _ = tx.send(EngineEvent::Cancelled);
+                return None;
+            }
+            Err(obs_capture::StartFailed::Problem(problem)) => {
                 abort(tx, &problem);
                 return None;
             }
@@ -378,23 +467,35 @@ fn stop_markers(
     drop_poller: Option<crate::obs::DropPoller>,
 ) {
     let late = markers::late_markers(&feed.marker_rx, markers::LATE_MARKERS);
-    for event in late.iter().filter_map(markers::marker_event) {
-        let _ = tx.send(event);
-    }
+    let mut session = watch.obs_session.take();
+    send_late_markers(tx, session.as_mut(), &late);
     if watch.game_closed {
         let _ = tx.send(EngineEvent::GameClosed);
     }
-    if let Some(session) = watch.obs_session.take() {
-        obs_capture::finish(
-            session,
-            &late,
-            &feed.marker_rx,
-            &feed.tail_cancel,
-            drop_poller,
-            tx,
-        );
+    if let Some(session) = session {
+        obs_capture::finish(session, &feed.marker_rx, &feed.tail_cancel, drop_poller, tx);
     }
     feed.tail_cancel.store(true, Ordering::Relaxed);
+}
+
+/// Sends each late marker's event, in order. In OBS mode the session is fed
+/// each marker first, so a clip whose `STOP_RECORD` came late and whose
+/// stop failed reports its salvage before its `ClipRecorded`: Render While
+/// Capturing never starts settling a take it doesn't yet know is cut off
+/// (#2066).
+fn send_late_markers(
+    tx: &Sender<EngineEvent>,
+    mut session: Option<&mut crate::obs::ObsSession>,
+    late: &[crate::obs::Marker],
+) {
+    for marker in late {
+        if let Some(session) = session.as_deref_mut() {
+            obs_capture::feed_marker(session, marker, tx);
+        }
+        if let Some(event) = markers::marker_event(marker) {
+            let _ = tx.send(event);
+        }
+    }
 }
 
 /// Removes what the launched batch left and sends its last event: a failure
@@ -409,6 +510,10 @@ fn send_batch_end(tx: &Sender<EngineEvent>, end: BatchEnd, files: &workspace::Ba
             files.remove_with_demo_copies();
             let _ = tx.send(EngineEvent::Cancelled);
         }
+        BatchEnd::Stopped(reason) => {
+            files.remove_with_demo_copies();
+            let _ = tx.send(EngineEvent::StoppedFor(reason));
+        }
         BatchEnd::Finished => {
             files.remove();
             let _ = tx.send(EngineEvent::Finished("Batch Queue".into()));
@@ -422,15 +527,25 @@ fn send_batch_end(tx: &Sender<EngineEvent>, end: BatchEnd, files: &workspace::Ba
 enum BatchEnd {
     Failed(String),
     Cancelled,
+    /// Stopped by the app for `reason`, not by the user (#1685).
+    Stopped(StopReason),
     Finished,
 }
 
-/// A failure counts unless the user cancelled: a cancel ends the game,
-/// which can look like a failure from out here.
-fn batch_end(failure_reason: Option<String>, cancelled: impl Fn() -> bool) -> BatchEnd {
-    match failure_reason.filter(|_| !cancelled()) {
+/// A failure counts unless the batch was stopped: a stop ends the game, which
+/// can look like a failure from out here. A stop with a reason of its own
+/// (`stop`) is that, not the user's Cancel.
+fn batch_end(
+    failure_reason: Option<String>,
+    stopped: impl Fn() -> bool,
+    stop: Option<StopReason>,
+) -> BatchEnd {
+    match failure_reason.filter(|_| !stopped()) {
         Some(reason) => BatchEnd::Failed(reason),
-        None if cancelled() => BatchEnd::Cancelled,
+        None if stopped() => match stop {
+            Some(reason) => BatchEnd::Stopped(reason),
+            None => BatchEnd::Cancelled,
+        },
         None => BatchEnd::Finished,
     }
 }
@@ -441,6 +556,58 @@ mod batch_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An install root whose `dod\maps\dod_x.bsp` is build 1 and whose map
+    /// builds hold build 2, and a demo of `dod_x` recorded on build 2.
+    fn install_with_old_demo(tag: &str) -> (crate::test_support::Scratch, PathBuf, PathBuf) {
+        use crate::maps::build_library::{add_build, library_dir, test_map_bytes};
+        let root = crate::test_support::Scratch::new(format_args!("engine_map_builds_{tag}"));
+        let maps = crate::shared::paths::mod_dir(&root).join("maps");
+        std::fs::create_dir_all(&maps).unwrap();
+        std::fs::write(maps.join("dod_x.bsp"), test_map_bytes(1)).unwrap();
+        let source = root.join("old.bsp");
+        std::fs::write(&source, test_map_bytes(2)).unwrap();
+        let added = add_build(&library_dir(&root), "dod_x", &source, &mut |_, _| {}).unwrap();
+        let mut header = vec![0u8; crate::patch::DEMO_HEADER_SIZE];
+        header[..8].copy_from_slice(b"HLDEMO\0\0");
+        header[16..21].copy_from_slice(b"dod_x");
+        header[536..540].copy_from_slice(&added.checksum.to_le_bytes());
+        let demo = root.join("old.dem");
+        std::fs::write(&demo, &header).unwrap();
+        let slot = crate::maps::build_placement::slot_path(
+            &crate::shared::paths::addon_dir(&root),
+            "dod_x",
+        );
+        (root, demo, slot)
+    }
+
+    #[test]
+    fn a_fresh_batch_game_gets_the_old_build_its_demo_needs() {
+        let (root, demo, slot) = install_with_old_demo("fresh");
+        let maps = place_map_builds(
+            &[demo],
+            &root,
+            GameStart::Fresh(crate::maps::build_plan::GameState::NoneRunning),
+        );
+        assert!(maps.warnings.is_empty(), "{:?}", maps.warnings);
+        assert!(slot.is_file());
+        assert_eq!(maps.placement.release(), 1);
+    }
+
+    #[test]
+    fn a_batch_in_the_open_game_places_nothing_and_says_which_demo_plays_wrong() {
+        let (root, demo, slot) = install_with_old_demo("open");
+        let maps = place_map_builds(&[demo], &root, GameStart::OpenGame);
+        assert!(maps.placement.is_empty());
+        assert!(!slot.exists());
+        assert_eq!(
+            maps.warnings,
+            vec![crate::messages::map_builds::open_game_warning(
+                "dod_x",
+                &["old.dem".to_string()]
+            )]
+        );
+    }
 
     #[test]
     fn hold_and_go_use_the_hooks_batch_command() {
@@ -499,14 +666,60 @@ mod tests {
     #[test]
     fn a_cancel_outranks_a_failure_and_a_clean_end_finishes() {
         assert_eq!(
-            batch_end(Some("hl.exe ended".into()), || false),
+            batch_end(Some("hl.exe ended".into()), || false, None),
             BatchEnd::Failed("hl.exe ended".into())
         );
         assert_eq!(
-            batch_end(Some("hl.exe ended".into()), || true),
+            batch_end(Some("hl.exe ended".into()), || true, None),
             BatchEnd::Cancelled
         );
-        assert_eq!(batch_end(None, || true), BatchEnd::Cancelled);
-        assert_eq!(batch_end(None, || false), BatchEnd::Finished);
+        assert_eq!(batch_end(None, || true, None), BatchEnd::Cancelled);
+        assert_eq!(batch_end(None, || false, None), BatchEnd::Finished);
+    }
+
+    #[test]
+    fn a_stop_for_room_ends_the_batch_as_that_not_as_a_cancel() {
+        let reason = StopReason::Room {
+            clip: 13,
+            why: "clip 13 needs 1.0 GB more on G:".into(),
+        };
+        assert_eq!(
+            batch_end(None, || true, Some(reason.clone())),
+            BatchEnd::Stopped(reason.clone())
+        );
+        // The cancel flag must be up: a reason left from a batch that
+        // finished does not turn its clean end into a stop.
+        assert_eq!(batch_end(None, || false, Some(reason)), BatchEnd::Finished);
+    }
+
+    /// Review of #2109: a clip whose `STOP_RECORD` came late, after the
+    /// batch's loop ended, and whose stop failed reports its salvage before
+    /// its `ClipRecorded`, as a clip mid-batch does; the late markers' events
+    /// still go out in order without a session.
+    #[test]
+    fn a_late_stop_marker_reports_its_salvage_before_the_clip_recorded() {
+        let root = crate::test_support::Scratch::new("engine_late_salvage");
+        let block = root.join("chain_01_b0");
+        let dest = block.join("take0000").join("all");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("2026-12-17 05-00-00.mp4"), b"x").unwrap();
+        let mut session =
+            crate::obs::ObsSession::recording_for_test(&dest, std::time::Instant::now());
+        let stop =
+            crate::obs::log_tail::parse_marker("[dod-studio] STOP_RECORD - Tick 900").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        send_late_markers(&tx, Some(&mut session), std::slice::from_ref(&stop));
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(
+            events,
+            [
+                format!("ObsSalvaged({block:?})"),
+                "ClipRecorded(Some(900))".to_string()
+            ]
+        );
+
+        send_late_markers(&tx, None, std::slice::from_ref(&stop));
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(events, ["ClipRecorded(Some(900))"]);
     }
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // The game's `review_event`s as review_mode.js turns them into toasts and
 // row changes.
@@ -7,12 +7,15 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(()
 vi.mock('./ipc_bridge.js', () => ({
   startHighlightReview: vi.fn(),
   stopHighlightReview: vi.fn(() => Promise.resolve()),
+  checkRunningGame: vi.fn(() => Promise.resolve({ state: "none" })),
+  logFrontendEvent: vi.fn(),
 }));
 vi.mock('./running_game_guard.js', () => ({ closeGameWithOtherSettings: vi.fn() }));
+vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(() => Promise.resolve(true)) }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const { listen } = await import('@tauri-apps/api/event');
-const { stopHighlightReview } = await import('./ipc_bridge.js');
+const { stopHighlightReview, logFrontendEvent } = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 const { initReviewMode } = await import('./review_mode.js');
@@ -30,6 +33,7 @@ function wire({ demos = [], onChanged = vi.fn() } = {}) {
     getCheckedPaths: () => [],
     getShownPaths: () => [],
     onChanged,
+    getGamePath: () => '',
   });
   const call = listen.mock.calls.find(([name]) => name === 'review_event');
   return call[1];
@@ -54,6 +58,18 @@ describe('review_event toasts', () => {
     expect(stopHighlightReview).toHaveBeenCalledTimes(1);
   });
 
+  it('a Stop that could not be sent says so in an error toast (#1807)', async () => {
+    const onEvent = wire();
+    onEvent({ payload: { kind: 'refused', command: 'viewdemo' } });
+    const { action } = showToast.mock.calls[0][3];
+    showToast.mockClear();
+    stopHighlightReview.mockRejectedValueOnce(new Error('pipe closed'));
+    action.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(showToast).toHaveBeenCalledWith(STRINGS.REVIEW.stopFailed(new Error('pipe closed')), 'error');
+  });
+
   it("puts the game form's kill range and note on the row, quietly (#1139)", () => {
     const streak = { player_index: 2, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep' };
     const onChanged = vi.fn();
@@ -71,6 +87,36 @@ describe('review_event toasts', () => {
   });
 });
 
+describe('review_event for a highlight no longer in the queue (#2252)', () => {
+  beforeEach(() => {
+    listen.mockClear();
+    logFrontendEvent.mockClear();
+  });
+
+  it('an answer for a highlight no longer in the queue writes one line to the activity log', () => {
+    const onChanged = vi.fn();
+    const onEvent = wire({ onChanged });
+    const answer = { kind: 'answer', demo: 'gone.dem', key: 'gone.dem#2#10#30', verdict: 'yes', from: 1, to: 3 };
+    onEvent({ payload: answer });
+    expect(logFrontendEvent.mock.calls).toEqual([[STRINGS.REVIEW.answerNotInQueueLog(answer)]]);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('a kill range and note for a highlight no longer in the queue writes one line to the activity log', () => {
+    const onEvent = wire();
+    const edit = { kind: 'edit', demo: 'gone.dem', key: 'gone.dem#2#10#30', from: 2, to: 3, note: 'flick' };
+    onEvent({ payload: edit });
+    expect(logFrontendEvent.mock.calls).toEqual([[STRINGS.REVIEW.editNotInQueueLog(edit)]]);
+  });
+
+  it('an answer that lands on its row writes nothing to the activity log', () => {
+    const streak = { player_index: 2, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], start_index: 0, end_index: 2 };
+    const onEvent = wire({ demos: [{ path: 'a.dem', streaks: [streak] }] });
+    onEvent({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict: 'yes', from: 1, to: 3 } });
+    expect(logFrontendEvent).not.toHaveBeenCalled();
+  });
+});
+
 describe('startReview with a demo whose file is missing (#1376)', () => {
   const streak = (player) => ({ player_index: player, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] });
   const demos = () => ['a.dem', 'b.dem'].map((name) => ({ path: `C:/demos/${name}`, name, streaks: [streak(1)] }));
@@ -84,7 +130,7 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     const button = { addEventListener: vi.fn(), disabled: false };
     globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
     const { startReview } = initReviewMode({
-      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), settleMissingDemos: settle(list),
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => '', settleMissingDemos: settle(list),
     });
     const result = await startReview(list.map((d) => d.path), { covers: 'all' });
     return { result, sent: startHighlightReview.mock.calls[0]?.[0], list };
@@ -114,5 +160,149 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     const { sent, result } = await review((list) => async () => ({ ok: true, touched: true, dropped: new Set(list) }));
     expect(sent).toBeUndefined();
     expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+  });
+});
+
+describe('startReview and Steam (#1598)', () => {
+  const streak = { player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] };
+
+  // The other describes start reviews with Steam ready and no game running.
+  afterEach(async () => {
+    (await import('./steam_guard.js')).ensureSteamReady.mockResolvedValue(true);
+    (await import('./ipc_bridge.js')).checkRunningGame.mockResolvedValue({ state: 'none' });
+  });
+
+  async function review({ running, steamReady, fromGame = false }) {
+    const ipc = await import('./ipc_bridge.js');
+    const { ensureSteamReady } = await import('./steam_guard.js');
+    ipc.startHighlightReview.mockReset();
+    ipc.startHighlightReview.mockResolvedValue({ count: 1, launched: !running });
+    ipc.checkRunningGame.mockResolvedValue({ state: running ? "match" : "none" });
+    ensureSteamReady.mockReset();
+    ensureSteamReady.mockResolvedValue(steamReady);
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = [{ path: 'C:/demos/a.dem', name: 'a.dem', streaks: [streak] }];
+    const button = { addEventListener: vi.fn(), disabled: false };
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
+    const { startReview } = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => '',
+    });
+    const result = await startReview(['C:/demos/a.dem'], { covers: 'all', fromGame });
+    return { result, sent: ipc.startHighlightReview.mock.calls.length > 0, asked: ensureSteamReady.mock.calls.length, button };
+  }
+
+  it('checks Steam before it has to start the game, and starts nothing without it', async () => {
+    const { result, sent, asked, button } = await review({ running: false, steamReady: false });
+    expect(asked).toBe(1);
+    expect(sent).toBe(false);
+    expect(result).toBe(STRINGS.REVIEW.NOT_STARTED);
+    expect(button.disabled).toBe(false);
+  });
+
+  it('starts the game once Steam is ready', async () => {
+    const { result, sent, asked } = await review({ running: false, steamReady: true });
+    expect(asked).toBe(1);
+    expect(sent).toBe(true);
+    expect(result).toBeNull();
+  });
+
+  it('sends to a running game without asking about Steam', async () => {
+    const { sent, asked } = await review({ running: true, steamReady: false });
+    expect(asked).toBe(0);
+    expect(sent).toBe(true);
+  });
+
+  it("doesn't ask about Steam when the game itself asked for the review", async () => {
+    const { sent, asked } = await review({ running: false, steamReady: false, fromGame: true });
+    expect(asked).toBe(0);
+    expect(sent).toBe(true);
+  });
+});
+
+describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
+  const streak = () => ({ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] });
+  const demos = () => ['a.dem', 'b.dem'].map((name) => ({ path: `C:/demos/${name}`, name, streaks: [streak()] }));
+
+  async function review(leaveOutMissingWads) {
+    const { startHighlightReview } = await import('./ipc_bridge.js');
+    startHighlightReview.mockReset();
+    startHighlightReview.mockResolvedValue({ count: 1, launched: true });
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = demos();
+    const button = { addEventListener: vi.fn(), disabled: false };
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? button : null) };
+    const { startReview } = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => 'C:/g/hl.exe', leaveOutMissingWads,
+    });
+    const result = await startReview(list.map((d) => d.path), { covers: 'all' });
+    return { result, sent: startHighlightReview.mock.calls[0]?.[0] };
+  }
+
+  it('asks about every reviewed demo and reviews the rest without it', async () => {
+    const leaveOut = vi.fn(async () => new Set(['C:/demos/a.dem']));
+    const { sent, result } = await review(leaveOut);
+    expect(leaveOut).toHaveBeenCalledWith(['C:/demos/a.dem', 'C:/demos/b.dem'], 'C:/g/hl.exe');
+    expect(result).toBeNull();
+    expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
+  });
+
+  it('sends nothing when every demo is left out', async () => {
+    const { sent, result } = await review(async () => new Set(['C:/demos/a.dem', 'C:/demos/b.dem']));
+    expect(sent).toBeUndefined();
+    expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+  });
+});
+
+describe('isReviewing (#1963)', () => {
+  async function start(settleMissingDemos) {
+    listen.mockClear();
+    const bridge = await import('./ipc_bridge.js');
+    bridge.startHighlightReview.mockReset();
+    let sent;
+    bridge.startHighlightReview.mockImplementation(() => new Promise((resolve) => { sent = () => resolve({ count: 1, launched: true }); }));
+    (await import('./running_game_guard.js')).closeGameWithOtherSettings.mockResolvedValue(true);
+    const list = [{ path: 'a.dem', streaks: [{ player_index: 1, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], viewdemo_times: [1, 2, 3] }] }];
+    globalThis.document = { querySelector: (s) => (s === '#review-highlights-btn' ? { addEventListener: vi.fn(), disabled: false } : null) };
+    const mode = initReviewMode({
+      getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => '',
+      leaveOutMissingWads: async () => new Set(), settleMissingDemos,
+    });
+    expect(mode.isReviewing()).toBe(false);
+    const done = mode.startReview(['a.dem'], { covers: 'all' });
+    return { mode, done, sent: () => sent?.(), isSent: () => !!sent, onEvent: listen.mock.calls.find(([name]) => name === 'review_event')[1] };
+  }
+
+  it('is true from the click, through the game\'s start, until the review ends', async () => {
+    const t = await start(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    expect(t.mode.isReviewing()).toBe(true);
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    expect(t.mode.isReviewing()).toBe(true);
+    t.sent();
+    await t.done;
+    expect(t.mode.isReviewing()).toBe(true);
+    t.onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    expect(t.mode.isReviewing()).toBe(false);
+  });
+
+  it('a review the game ended on a slow load says which demo and what helps (#1994)', async () => {
+    const t = await start(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    t.sent();
+    await t.done;
+    showToast.mockClear();
+    t.onEvent({ payload: { kind: 'ended', reason: 'load_timeout', demo: 'G:/My Drive/demos/carp.dem' } });
+    expect(showToast).toHaveBeenCalledTimes(1);
+    const [message, type] = showToast.mock.calls[0];
+    expect(message).toBe(STRINGS.REVIEW.loadTimeoutToast('carp.dem', 0));
+    expect(message).toContain('carp.dem did not load in three minutes');
+    expect(message).toContain('copy it to a local disk');
+    expect(type).toBe('warning');
+    expect(t.mode.isReviewing()).toBe(false);
+  });
+
+  it('is false again when the review was never sent', async () => {
+    const t = await start(async () => ({ ok: false, touched: false, dropped: new Set() }));
+    await t.done;
+    expect(t.mode.isReviewing()).toBe(false);
   });
 });

@@ -211,7 +211,7 @@ pub fn plan(
 ) -> Result<Plan, String> {
     let dest_text = plain(req.destination.trim());
     if dest_text.trim().is_empty() {
-        return Err(crate::messages::CONSOLIDATE_NO_DESTINATION.to_string());
+        return Err(crate::messages::consolidate::CONSOLIDATE_NO_DESTINATION.to_string());
     }
     // `F:\Demos\` → `F:\Demos`, but a drive root keeps its separator:
     // `F:` alone names the drive's current folder.
@@ -299,10 +299,12 @@ pub fn plan(
 pub fn plan_on_disk(req: &Request) -> Result<Plan, String> {
     let dest = PathBuf::from(plain(req.destination.trim()));
     if dest.as_os_str().is_empty() {
-        return Err(crate::messages::CONSOLIDATE_NO_DESTINATION.to_string());
+        return Err(crate::messages::consolidate::CONSOLIDATE_NO_DESTINATION.to_string());
     }
     if dest.exists() && !dest.is_dir() {
-        return Err(crate::messages::consolidate_destination_bad(&dest));
+        return Err(crate::messages::consolidate::consolidate_destination_bad(
+            &dest,
+        ));
     }
     // An unreadable drive never blocks the move (the pre-Option answer).
     let free = crate::sys::disk::get_available_bytes(&dest).unwrap_or(u64::MAX);
@@ -402,7 +404,7 @@ fn copy_file(
         let copied = dst.metadata().map_err(fail)?.len();
         if copied != meta.len() {
             return Err(MoveError::Failed(
-                crate::messages::consolidate_copy_mismatch(to),
+                crate::messages::consolidate::consolidate_copy_mismatch(to),
             ));
         }
         Ok(())
@@ -424,12 +426,12 @@ fn move_one(
 ) -> Result<(), MoveError> {
     if !from.is_file() {
         return Err(MoveError::Failed(
-            crate::messages::CONSOLIDATE_SOURCE_GONE.to_string(),
+            crate::messages::consolidate::CONSOLIDATE_SOURCE_GONE.to_string(),
         ));
     }
     if to.symlink_metadata().is_ok() {
         return Err(MoveError::Failed(
-            crate::messages::CONSOLIDATE_TARGET_EXISTS.to_string(),
+            crate::messages::consolidate::CONSOLIDATE_TARGET_EXISTS.to_string(),
         ));
     }
     if let Some(parent) = to.parent() {
@@ -510,7 +512,7 @@ pub fn run(
 ) -> Result<Outcome, String> {
     let plan = plan_on_disk(req)?;
     if !plan.enough_space {
-        return Err(crate::messages::consolidate_not_enough_space(
+        return Err(crate::messages::consolidate::consolidate_not_enough_space(
             plan.copy_bytes,
             plan.free_bytes,
             Path::new(&plan.destination),
@@ -580,7 +582,10 @@ fn run_plan(
             }
             Err(MoveError::Failed(error)) => outcome.failed.push(Failure {
                 path: m.from.clone(),
-                error: crate::messages::consolidate_not_moved(Path::new(&m.from), &error),
+                error: crate::messages::consolidate::consolidate_not_moved(
+                    Path::new(&m.from),
+                    &error,
+                ),
                 not_a_copy: false,
             }),
         }
@@ -681,7 +686,10 @@ fn recycle_copies(
         match error {
             None => outcome.recycled.push(path),
             Some(error) => outcome.recycle_failed.push(Failure {
-                error: crate::messages::consolidate_not_recycled(Path::new(&path), &error),
+                error: crate::messages::consolidate::consolidate_not_recycled(
+                    Path::new(&path),
+                    &error,
+                ),
                 path,
                 not_a_copy: false,
             }),
@@ -788,7 +796,10 @@ pub fn undo_last(
                 not_reached.push(pair);
             }
             Err(MoveError::Failed(error)) => outcome.failed.push(Failure {
-                error: crate::messages::consolidate_not_put_back(Path::new(&pair.to), &error),
+                error: crate::messages::consolidate::consolidate_not_put_back(
+                    Path::new(&pair.to),
+                    &error,
+                ),
                 path: pair.to,
                 not_a_copy: false,
             }),

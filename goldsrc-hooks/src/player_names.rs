@@ -54,9 +54,6 @@
 //! Which rename wins for a player: one with `in` over one without, then the
 //! one added last.
 
-// Only the 32-bit build installs the detour; a host build still runs the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 use std::sync::{Mutex, RwLock};
@@ -459,9 +456,7 @@ fn rewrite_text_msg(payload: &[u8], renames: &[(&[u8], &[u8])]) -> Option<Vec<u8
 
 /// FNV-1a: the real name a slot was resolved against.
 fn name_hash(name: &[u8]) -> u32 {
-    name.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
-    })
+    analysis::fnv1a::fnv1a32(&[name])
 }
 
 // ── State ────────────────────────────────────────────────────────────────────
@@ -581,10 +576,7 @@ fn is_hltv() -> bool {
 
 /// The demo playing, as [`demo_key`] has it; `None` while none plays.
 fn playing_demo() -> Option<String> {
-    let engfuncs = engine::engfuncs()?;
-    let api = engfuncs.p_demo_api;
-    // Safety: the engine's demo API, valid for the session.
-    if api.is_null() || unsafe { ((*api).is_playingback)() } == 0 {
+    if !engine::playing_demo() {
         return None;
     }
     crate::demo_reload::current_demo().map(|name| demo_key(&name))

@@ -9,14 +9,38 @@
 // beside it (#828, review_hltv_picker.js).
 
 import { listen } from '@tauri-apps/api/event';
-import { startHighlightReview, stopHighlightReview } from './ipc_bridge.js';
-import { buildReviewQueue, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
+import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunningGame } from './ipc_bridge.js';
+import { ensureSteamReady } from './steam_guard.js';
+import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
+import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
+import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
+import { leaveOutOfReview } from './missing_wads.js';
+import { fileNameOf } from './path_display.js';
+
+// The game's REVIEW_END reason when a demo did not load in three minutes and
+// it stopped that load (#1994; native::review_queue::LOAD_TIMEOUT_REASON).
+const LOAD_TIMEOUT_REASON = 'load_timeout';
 
 // What settleMissingDemos answers when nothing asks about missing demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
+
+/** The review toasts' Stop button: ends the review in the game, and says so
+ *  when the stop could not be sent (the review then keeps running). */
+function stopFromToast() {
+  stopHighlightReview().catch((err) => showToast(STRINGS.REVIEW.stopFailed(err), 'error'));
+}
+
+// Whether a game (hl.exe, as the backend decides whether to launch) is
+// running, so the review goes to it and no launch needs Steam. A failed
+// check (null) counts as no game: the Steam check that follows is harmless
+// when Steam is ready.
+async function gameRunning() {
+  const check = await checkRunningGame();
+  return Boolean(check && check.state !== 'none');
+}
 
 /**
  * Wires the Master Demo Queue's Review highlights button.
@@ -34,14 +58,25 @@ const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Se
  *  - settleMissingDemos(demos): review_missing_demos.js's, which asks what to
  *    do about each of a review's demos whose file is gone (Locate, Use found
  *    copy, Remove, Skip, or cancel the review)
- * Returns `{ startReview }`, which review_from_game.js starts the game's own
- * requests with (#1142).
+ *  - sameHighlights: queue_same_highlights.js's lookups (#1584): reviewSkips()
+ *    (a repeat -> its kept highlight's key, left out when that is in the
+ *    review too) and markOf(streak) (a mark shown from another copy counts
+ *    for the Review box)
+ *  - getGamePath(): the hl.exe path as set in Configuration now.
+ *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
+ *    whose map is missing a WAD file (#1592), said and logged there
+ * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
+ * game's own requests with the first (#1142); the second says whether the
+ * game may still send answers for highlights in the queue, or a review that
+ * was clicked is on its way to it (#1963).
  */
-export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING }) {
+export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false };
   let answers = 0;
   let running = false;
+  // Reviews being started: their highlights are picked, but the game doesn't have them yet.
+  let starting = 0;
 
   // The HLTV box lists the queue's recorders, checked each time it opens so
   // it follows the queue, and rebuilt only when that list changed so the
@@ -85,22 +120,28 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
         answers += 1;
         onChanged();
       } else {
-        console.warn('[review] answer for a highlight no longer in the queue:', e);
+        // The user gave this answer and it went nowhere: say so in the log
+        // (#2252).
+        logFrontendEvent(STRINGS.REVIEW.answerNotInQueueLog(e));
       }
     } else if (e.kind === 'edit') {
       // The game's kill range and note form (#1139): the row's Kill Range
       // and Notes, its mark untouched; onChanged saves it to the review
       // library too.
       if (applyReviewEdit(getDemos(), e)) onChanged();
-      else console.warn('[review] kill range and note for a highlight no longer in the queue:', e);
+      else logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
     } else if (e.kind === 'ended' && running) {
       running = false;
-      showToast(STRINGS.REVIEW.endedToast(e.reason, answers), 'info', 8000);
+      if (e.reason === LOAD_TIMEOUT_REASON) {
+        showToast(STRINGS.REVIEW.loadTimeoutToast(fileNameOf(e.demo || ''), answers), 'warning', 15000);
+      } else {
+        showToast(STRINGS.REVIEW.endedToast(e.reason, answers), 'info', 8000);
+      }
     } else if (e.kind === 'refused') {
       // Launch Preview or a seek sent during a review (#880): the game
       // refused it, so say why and offer the way out.
       showToast(STRINGS.REVIEW.refusedToast(e.command), 'warning', 8000, {
-        action: { label: STRINGS.REVIEW.STOP, onClick: () => stopHighlightReview().catch(() => {}) },
+        action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
       });
     }
   }).catch((err) => console.error('[review] could not listen for answers:', err));
@@ -115,15 +156,30 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
    * (that game is the one asking). Resolves to null once the review is sent,
    * or to why it wasn't, which has been shown too.
    */
-  async function startReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
+  async function startReview(paths, options) {
+    starting += 1;
+    try {
+      return await sendReview(paths, options);
+    } finally {
+      starting -= 1;
+    }
+  }
+
+  async function sendReview(paths, { covers, tickedAny = false, startFrom = null, fromGame = false } = {}) {
     fillHltvSelect();
     const picked = hltvPick?.players() || [];
     const hltvPlayers = hltvPlayersFor(hltvSelect?.value, getRecorders?.() || [], { demos: getDemos(), recorderOf, picked });
     const order = document.querySelector('#review-order-select')?.value;
-    let { highlights, skipped, notChosen } = buildReviewQueue(getDemos(), paths, covers, hltvPlayers, order);
+    // The repeats of a highlight another copy holds are left out (#1584).
+    const build = (demos, demoPaths) => dropRepeats(
+      buildReviewQueue(demos, demoPaths, covers, hltvPlayers, { order, markOf: sameHighlights.markOf }),
+      sameHighlights.reviewSkips(),
+    );
+    let { highlights, skipped, notChosen, repeats } = build(getDemos(), paths);
     if (highlights.length === 0) {
       let why = STRINGS.REVIEW.NOTHING_TO_REVIEW;
       if (skipped > 0) why = STRINGS.REVIEW.ONLY_OLD_HIGHLIGHTS;
+      else if (repeats > 0) why = STRINGS.SAME_HIGHLIGHT.onlyRepeats(repeats);
       else if (notChosen > 0) why = STRINGS.REVIEW.hltvNoneChosen(hltvSelect?.value, notChosen, picked.length);
       else if (paths.length > 0) why = STRINGS.REVIEW.nothingCovered(covers, tickedAny);
       showToast(why, 'info');
@@ -138,27 +194,52 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       const asked = getDemos().filter((d) => paths.includes(d.path));
       const settled = await settleMissingDemos(getDemos().filter((d) => reviewed.has(d.path)));
       if (!settled.ok) return STRINGS.REVIEW.NOT_STARTED;
+      let keptPaths = paths;
       if (settled.touched) {
         const now = getDemos();
-        const keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
-        ({ highlights, skipped, notChosen } = buildReviewQueue(now, keptPaths, covers, hltvPlayers, order));
+        keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
+        ({ highlights, skipped, notChosen, repeats } = build(now, keptPaths));
         if (highlights.length === 0) {
           showToast(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP, 'info');
           return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
         }
       }
+      // A demo whose map is missing a WAD file stops the game as it loads
+      // (#1592): left out, with a line saying which, before the game is sent
+      // anything.
+      const noWads = await leaveOutMissingWads([...new Set(highlights.map((h) => h.demo))], getGamePath());
+      if (noWads.size > 0) {
+        keptPaths = keptPaths.filter((p) => !noWads.has(p));
+        ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
+        if (highlights.length === 0) return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
+      }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).
       if (!fromGame && !(await closeGameWithOtherSettings())) return STRINGS.REVIEW.NOT_STARTED;
+      // Starting the game needs Steam, as for a batch or a preview (#1598);
+      // a review sent to a running game doesn't.
+      if (!fromGame && !(await gameRunning()) && !(await ensureSteamReady())) {
+        return STRINGS.REVIEW.NOT_STARTED;
+      }
       const gap = fastForwardGap(
         document.querySelector('#review-fast-forward-cb')?.checked === true,
         document.querySelector('#review-fast-forward-gap')?.value,
       );
-      const started = await startHighlightReview(highlights, gap, startFrom);
+      // A demo over the engine's entity limit plays a trimmed copy (#207),
+      // and a protocol-47 one a converted copy (#1549), made first: the
+      // queue's status line shows the steps, and the button keeps its label (#1962).
+      const stopCopyStatus = await watchReviewCopies();
+      let started;
+      try {
+        started = await startHighlightReview(highlights, gap, startFrom);
+      } finally {
+        stopCopyStatus();
+      }
       running = true;
       answers = 0;
+      if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {
-        action: { label: STRINGS.REVIEW.STOP, onClick: () => stopHighlightReview().catch(() => {}) },
+        action: { label: STRINGS.REVIEW.STOP, onClick: stopFromToast },
       });
       return null;
     } catch (err) {
@@ -177,5 +258,5 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     });
   });
 
-  return { startReview };
+  return { startReview, isReviewing: () => running || starting > 0 };
 }

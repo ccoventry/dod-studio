@@ -5,56 +5,202 @@
 // as job rows and a Start config (#770, #1178). A child module of
 // `render_manager`, which owns the job list these functions read and write.
 
-use super::{RenderJobRuntime, history_for, resolve_ffmpeg};
+use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
+use crate::render_live_ffmpeg::path_for_setting;
 use lock_recover::lock_or_recover;
 use native::hlcr::autosave::{
     RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus, RenderSessionData,
 };
 use native::hlcr::config::{RenderCodec, RenderConfig};
-use native::hlcr::scanner::ClipData;
+use native::hlcr::scanner::{ClipData, ClipType};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::log_markdown;
 use serde::Serialize;
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// The app's recovery file in the app data folder. A test build panics here:
+/// tests pass their own scratch path to the `_to` functions, and one that
+/// reached the real file would delete a user's unfinished batch (#1881 review).
 pub(super) fn autosave_path() -> PathBuf {
+    #[cfg(test)]
+    panic!("tests pass their own recovery file path, never the app data folder's");
+    #[cfg(not(test))]
     native::shared::paths::get_appdata_dir().join(".render_autosave.json")
 }
 
-pub(super) fn write_autosave(
+/// Writes the recovery file for `jobs` to `path`: `autosave_path()` in the
+/// app, a scratch file in a test, so a test never touches the app data folder.
+pub(super) fn write_autosave_to(
+    path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     jobs: &[RenderJobRuntime],
     config: &RenderConfig,
 ) {
-    let session = RenderSessionData {
+    let head = RenderSessionData {
         source_folder: config.source_folder.clone(),
         fps: config.fps,
         target_codec: config.target_codec.to_str_id().to_string(),
         target_custom_codec_args: config.custom_codec_args.clone(),
+        jobs: Vec::new(),
+    };
+    store_session(path, render_session, session_of_rows(head, jobs));
+}
+
+/// `head` (the batch's own settings) with the rows as its jobs, but for the
+/// ones the user cancelled: a recovery offers what was left to render, and
+/// an Error row again, never a row the user asked not to render (#1916).
+fn session_of_rows(head: RenderSessionData, jobs: &[RenderJobRuntime]) -> RenderSessionData {
+    RenderSessionData {
         jobs: jobs
             .iter()
-            .map(|j| AutosaveJob {
-                take_folder: j.clip.take_folder.clone(),
-                output_path: j.output_path.clone(),
-                // A take staged as Finished from its history (#70) comes
-                // back as Finished after a recovery too.
-                status: if j.status == "Finished" {
-                    AutosaveJobStatus::Completed
-                } else {
-                    AutosaveJobStatus::Pending
-                },
-                name: j.clip.base_name.clone(),
-                codec: Some(j.codec.to_str_id().to_string()),
-                custom_codec_args: Some(j.custom_codec_args.clone()),
-                fps: Some(j.fps),
-                clip: Some(j.clip.clone()),
-            })
+            .filter(|j| !is_cancelled(j))
+            .map(autosave_job_of)
             .collect(),
-    };
-    save_autosave(&session);
+        ..head
+    }
+}
+
+/// A row the user cancelled: Cancelled, or Rendering with its stop asked
+/// for (`cancel_row`) and not landed yet. Only a cancel sets a row's flag,
+/// and a requeue gives the row a fresh one, so a running row with its flag
+/// set is always on its way to Cancelled (or Finished, had it just ended).
+/// Read under the jobs lock the flag is set under.
+fn is_cancelled(j: &RenderJobRuntime) -> bool {
+    j.status == "Cancelled" || (j.status == "Rendering" && j.cancel_flag.load(Ordering::Relaxed))
+}
+
+fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
+    AutosaveJob {
+        take_folder: j.clip.take_folder.clone(),
+        output_path: j.output_path.clone(),
+        // A take staged as Finished from its history (#70) comes back as
+        // Finished after a recovery too.
+        status: if j.status == "Finished" {
+            AutosaveJobStatus::Completed
+        } else {
+            AutosaveJobStatus::Pending
+        },
+        name: j.clip.base_name.clone(),
+        codec: Some(j.codec.to_str_id().to_string()),
+        custom_codec_args: Some(j.custom_codec_args.clone()),
+        fps: Some(j.fps),
+        take_fps: j.take_fps,
+        // A stub from an older file stays a stub, so a recovery after this
+        // write still asks for a scan instead of failing at the audio check.
+        clip: (!is_stub_clip(&j.clip)).then(|| j.clip.clone()),
+    }
+}
+
+/// The blank clip `recovered_jobs` makes for an entry saved without one.
+fn is_stub_clip(clip: &ClipData) -> bool {
+    clip.img_folder.is_empty() && clip.video_file.is_none() && clip.frame_count == 0
+}
+
+fn store_session(
+    path: &Path,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    session: RenderSessionData,
+) {
+    save_autosave_to(path, &session);
     *lock_or_recover(render_session) = Some(session);
+}
+
+/// Brings the file in line with `jobs` while no batch runs: rewritten when a
+/// Queued row is left to render, removed (with the session) when none is, as
+/// the end of a batch does. The batch's own settings come from the session
+/// the file was written from, else from `fallback`. Without either there is
+/// nothing to describe the batch with and the file is left alone.
+pub(super) fn sync_idle_autosave_to(
+    path: &Path,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    jobs: &[RenderJobRuntime],
+    fallback: Option<&RenderConfig>,
+) {
+    if !jobs.iter().any(|j| j.status == "Queued") {
+        let _ = std::fs::remove_file(path);
+        *lock_or_recover(render_session) = None;
+        return;
+    }
+    let head = match lock_or_recover(render_session).as_ref() {
+        Some(s) => RenderSessionData {
+            jobs: Vec::new(),
+            ..s.clone()
+        },
+        None => match fallback {
+            Some(c) => RenderSessionData {
+                source_folder: c.source_folder.clone(),
+                fps: c.fps,
+                target_codec: c.target_codec.to_str_id().to_string(),
+                target_custom_codec_args: c.custom_codec_args.clone(),
+                jobs: Vec::new(),
+            },
+            None => return,
+        },
+    };
+    store_session(path, render_session, session_of_rows(head, jobs));
+}
+
+/// A render of the row `id` finished: marks its entry Completed and writes
+/// the file, but only while the row still reads Finished. A Retry that
+/// landed between the job's own status and this update put it back to
+/// Queued, and a Completed entry would recover it as done. The row check, the
+/// mark and the write share one jobs lock, the order `requeue_rows` takes.
+/// A row with no entry gets a Completed one: a Cancel that reached its render
+/// as FFmpeg ended took the entry out (#1916), and a recovery still lists the
+/// finished take.
+pub(super) fn mark_finished_in_autosave_to(
+    path: &Path,
+    jobs: &Arc<Mutex<Vec<RenderJobRuntime>>>,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    id: &str,
+) {
+    let guard = lock_or_recover(jobs);
+    let Some(job) = guard.iter().find(|j| j.id == id && j.status == "Finished") else {
+        return;
+    };
+    if let Some(session) = lock_or_recover(render_session).as_mut() {
+        if let Some(rj) = autosave_entry(session, &job.clip) {
+            rj.status = AutosaveJobStatus::Completed;
+            rj.output_path = job.output_path.clone();
+        } else {
+            session.jobs.push(autosave_job_of(job));
+        }
+        save_autosave_to(path, session);
+    }
+}
+
+/// While a batch runs, takes the entries of the rows the user cancelled
+/// (`is_cancelled`) out of the recovery file, so Studio closing or crashing
+/// before the batch ends does not offer them back (#1916); the batch's end
+/// removes the file as before. Only a Pending entry goes: a cancelled row's
+/// entry is Pending, and a Completed stub of the same folder (matched on
+/// the folder alone) is left. The caller holds the jobs lock, as every
+/// writer of the file does. Nothing is written with no session kept (a
+/// Clear Queue dropped it, #1904) or no entry taken out.
+pub(super) fn drop_cancelled_from_autosave_to(
+    path: &Path,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    jobs: &[RenderJobRuntime],
+) {
+    let mut guard = lock_or_recover(render_session);
+    let Some(session) = guard.as_mut() else {
+        return;
+    };
+    let before = session.jobs.len();
+    for job in jobs.iter().filter(|j| is_cancelled(j)) {
+        if let Some(i) = session
+            .jobs
+            .iter()
+            .position(|rj| rj.status == AutosaveJobStatus::Pending && is_entry_for(rj, &job.clip))
+        {
+            session.jobs.remove(i);
+        }
+    }
+    if session.jobs.len() < before {
+        save_autosave_to(path, session);
+    }
 }
 
 /// The autosave's entry for the row rendering `clip`, found by take folder
@@ -65,19 +211,61 @@ pub(super) fn autosave_entry<'a>(
     session: &'a mut RenderSessionData,
     clip: &ClipData,
 ) -> Option<&'a mut AutosaveJob> {
-    let stream = attempt_stream(clip);
-    session.jobs.iter_mut().find(|rj| {
-        rj.take_folder == clip.take_folder
-            && rj.clip.as_ref().is_none_or(|c| attempt_stream(c) == stream)
-    })
+    session.jobs.iter_mut().find(|rj| is_entry_for(rj, clip))
 }
 
-/// Writes `session` to `.render_autosave.json`.
-pub(super) fn save_autosave(session: &RenderSessionData) {
-    if let Ok(json) = serde_json::to_string_pretty(session)
-        && let Err(e) = std::fs::write(autosave_path(), json)
-    {
+/// Whether the autosave entry `rj` is the one of the row rendering `clip`
+/// (`autosave_entry`).
+fn is_entry_for(rj: &AutosaveJob, clip: &ClipData) -> bool {
+    let stream = attempt_stream(clip);
+    rj.take_folder == clip.take_folder
+        && rj.clip.as_ref().is_none_or(|c| attempt_stream(c) == stream)
+}
+
+/// Writes `session` to the recovery file at `path` (`autosave_path()` in the
+/// app, a scratch file in a test).
+pub(super) fn save_autosave_to(path: &Path, session: &RenderSessionData) {
+    let Ok(json) = serde_json::to_string_pretty(session) else {
+        return;
+    };
+    // Through a temp file and a rename: the file is rewritten at every Start,
+    // Retry and finish now, and a crash mid-write must not leave a cut-off
+    // file that the recovery check reads as no file at all (#1690).
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    if let Err(e) = std::fs::write(&temp, json).and_then(|_| std::fs::rename(&temp, path)) {
+        let _ = std::fs::remove_file(&temp);
         log_markdown(&crate::messages::render::autosave_write_failed(e));
+    }
+}
+
+impl RenderManager {
+    /// Reads the recovery file and installs its batch. The file stays: the
+    /// batch is still unfinished, so closing Studio before Start offers it
+    /// again, and the end of the batch removes it (#1690).
+    pub(super) fn recover_from(
+        &self,
+        path: &Path,
+        settings: &RecoverySettings,
+    ) -> Result<Vec<RenderJobView>, String> {
+        let json = std::fs::read_to_string(path)
+            .map_err(|e| crate::messages::render::autosave_read_failed(path.display(), e))?;
+        let session: RenderSessionData = serde_json::from_str(&json)
+            .map_err(|e| crate::messages::render::autosave_parse_failed(path.display(), e))?;
+        Ok(self.install_recovered(session, settings))
+    }
+
+    /// What a start's recovery check offers from the file at `path`: nothing
+    /// while this process still holds a batch (an F5 reload, #771), when
+    /// there is no readable file, or when it has nothing left to render.
+    pub(super) fn recovery_offer_in(&self, path: &Path) -> Option<RenderAutosaveSummary> {
+        if self.holds_batch() {
+            return None;
+        }
+        let json = std::fs::read_to_string(path).ok()?;
+        let session: RenderSessionData = serde_json::from_str(&json).ok()?;
+        recovery_summary(session)
     }
 }
 
@@ -92,7 +280,7 @@ pub struct RenderAutosaveSummary {
 /// a scan writes the autosave too, so a scan after a batch ended (or one
 /// whose takes were all rendered before) leaves a file with nothing left to
 /// render, and the prompt said "didn't finish cleanly" over "Pending: 0".
-pub(super) fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary> {
+fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary> {
     let pending_count = session
         .jobs
         .iter()
@@ -151,9 +339,7 @@ pub(super) fn recovered_config(
         )));
     }
     Ok(RenderConfig {
-        ffmpeg_path: resolve_ffmpeg(settings.ffmpeg_path.as_ref())
-            .to_string_lossy()
-            .into_owned(),
+        ffmpeg_path: path_for_setting(&settings.ffmpeg_path),
         source_folder: session.source_folder.clone(),
         export_directories: settings
             .export_directories
@@ -169,6 +355,7 @@ pub(super) fn recovered_config(
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     })
 }
 
@@ -201,7 +388,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 clip: rj.clip.clone().unwrap_or_else(|| ClipData {
                     clip_name: None,
                     take_folder: rj.take_folder.clone(),
-                    clip_type: "single".to_string(),
+                    clip_type: ClipType::Single,
                     img_folder: String::new(),
                     // The autosave snapshot stores take_folder/name/status only, so
                     // this reconstruction cannot know which kind of take it was —
@@ -221,6 +408,7 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                     date: String::new(),
                     video_file: None,
                     alpha_folder: None,
+                    partial: None,
                 }),
                 status,
                 speed: String::new(),
@@ -232,11 +420,14 @@ pub(super) fn recovered_jobs(session: &RenderSessionData) -> Vec<RenderJobRuntim
                 codec: RenderCodec::from_str_id(&settings.codec),
                 custom_codec_args: settings.custom_codec_args,
                 fps: settings.fps,
-                take_fps: native::hlcr::take_meta::recorded_fps(std::path::Path::new(
-                    &rj.take_folder,
-                )),
+                take_fps: take_rate(
+                    native::hlcr::take_meta::recorded_fps(std::path::Path::new(&rj.take_folder)),
+                    rj.take_fps,
+                ),
                 history: history_for(&rj.take_folder),
                 current_attempt: None,
+                attempt_clock: None,
+                resumed: false,
             }
         })
         .collect()
@@ -250,7 +441,7 @@ pub(super) mod fixtures {
         ClipData {
             clip_name: None,
             take_folder: take_folder.to_string(),
-            clip_type: "single".to_string(),
+            clip_type: ClipType::Single,
             img_folder: "all".to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "take".to_string(),
@@ -260,6 +451,7 @@ pub(super) mod fixtures {
             date: String::new(),
             video_file: None,
             alpha_folder: None,
+            partial: None,
         }
     }
 
@@ -272,6 +464,7 @@ pub(super) mod fixtures {
             codec: Some("h264".to_string()),
             custom_codec_args: Some(String::new()),
             fps: Some(60),
+            take_fps: None,
             clip: with_clip.then(|| clip(&take_folder)),
             take_folder,
         }
@@ -314,5 +507,44 @@ mod tests {
         ]))
         .expect("a pending job is worth recovering");
         assert_eq!((summary.pending_count, summary.completed_count), (1, 1));
+    }
+
+    /// An autosave with HUD rows, as the old text-typed build wrote it: it
+    /// loads into the same rows (clip types, pending and finished) and saves
+    /// back the same JSON, so a batch recovered after an update is the one
+    /// that was saved (#1811).
+    #[test]
+    fn an_autosave_with_hud_rows_loads_and_saves_back_unchanged() {
+        let mut hud = autosave_job("hud", AutosaveJobStatus::Pending, true);
+        if let Some(clip) = hud.clip.as_mut() {
+            clip.clip_type = ClipType::HudOnly;
+            clip.img_folder = "hudcolor".to_string();
+            clip.alpha_folder = Some("hudalpha".to_string());
+        }
+        let session = session(vec![
+            autosave_job("plain", AutosaveJobStatus::Pending, true),
+            hud,
+            autosave_job("done", AutosaveJobStatus::Completed, true),
+        ]);
+        let saved = serde_json::to_string(&session).unwrap();
+        // The spelling the old build wrote, taken from the text itself.
+        assert!(saved.contains(r#""clip_type":"hud_only""#));
+        assert!(saved.contains(r#""clip_type":"single""#));
+
+        let loaded: RenderSessionData = serde_json::from_str(&saved).unwrap();
+        assert_eq!(serde_json::to_string(&loaded).unwrap(), saved);
+        let rows = recovered_jobs(&loaded);
+        let kinds: Vec<_> = rows
+            .iter()
+            .map(|j| (j.clip.clip_type, j.status.as_str()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (ClipType::Single, "Queued"),
+                (ClipType::HudOnly, "Queued"),
+                (ClipType::Single, "Finished"),
+            ]
+        );
     }
 }

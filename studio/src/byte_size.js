@@ -18,6 +18,14 @@ export function gbOrMbText(bytes) {
   return gb >= 1 ? `${gb.toFixed(2)} GB` : `${(bytes / BYTES_PER_MB).toFixed(1)} MB`;
 }
 
+/** A byte count as "14.2 MB" from a megabyte up, "312 KB" below it: a
+ *  demo's or a log file's size (the Repair tab, Report a problem). */
+export function mbOrKbText(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= BYTES_PER_MB) return `${(n / BYTES_PER_MB).toFixed(1)} MB`;
+  return `${Math.ceil(n / BYTES_PER_KB)} KB`;
+}
+
 /** A size as the number of gigabytes to two places, "12.34", for strings that
  *  add the "GB" themselves: the Capture tab's space warnings (#1181). */
 export function gigabytes(bytes) {

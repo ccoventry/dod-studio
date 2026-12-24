@@ -28,6 +28,11 @@ pub const FRAME_HEADER_SIZE: usize = 9;
 pub const NETMSG_INFO_SIZE: usize = 464;
 pub const NETWORK_HEADER_ALIGNMENT: usize = 468;
 pub const DIR_ENTRY_SIZE: usize = 92;
+/// The most directory entries the patcher reads: a real demo has two or three,
+/// so a count past this is garbage, and reading it entry by entry would spin
+/// the batch's preparation for minutes (#2148). `demo_split`'s quick walk
+/// refuses the same.
+pub const MAX_DIR_ENTRIES: i32 = 1024;
 pub const SCANNER_SECTION_BOUNDARY: u8 = 5;
 
 // Frame Type Payload Sizes
@@ -48,20 +53,30 @@ pub mod types;
 /// A Seek Between Clips batch in the game that is already open (#725).
 pub mod batch_reuse;
 pub mod builder;
+pub mod copy_cache;
+/// Which demo a copy the game plays was made from.
+pub mod copy_origin;
+pub mod damaged_playable;
 pub mod engine;
+pub mod entity_counts;
 pub mod entity_trim;
 pub mod game_dir;
 pub mod highlevel;
 pub mod launch_settings;
+pub mod le_bytes;
 pub mod map_text;
 pub mod protocol47;
+pub mod protocol47_files;
+pub mod protocol48_copies;
 pub mod runtime_batch;
 pub mod scanner;
+pub mod settled_demo;
 pub mod sound_mute;
 pub mod source_copies;
 pub mod trimmed_copies;
 pub mod viewdemo_clock;
 pub mod viewdemo_refresh;
+pub mod watch_batch;
 
 // ── Re-export wall ────────────────────────────────────────────────────────────
 // All items below were previously at the top level of patch.rs.
@@ -84,9 +99,8 @@ pub use map_text::{MapText, TextSelection, TextStats, hide_map_text, map_text};
 pub use engine::{PatchStage, StreamPatcher};
 
 pub use builder::{
-    WorkspaceGuard, build_batch_queue, build_director_message, build_director_stufftext,
-    build_preview_patch_jobs, estimate_batch_capture_blocks, estimate_batch_capture_bytes,
-    playdemo_safe_stem, spawn_patch_batch,
+    TakeLinksGuard, WorkspaceGuard, build_batch_queue, build_watch_queue,
+    estimate_batch_capture_blocks, playdemo_safe_stem, spawn_patch_batch,
 };
 
 pub use scanner::{

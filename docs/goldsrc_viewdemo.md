@@ -10,9 +10,8 @@ Written for the question behind #405: can the capture batch move from
 
 > **Status 2026-10:** the jump is built as `ds_demo_seek_to` / `_by` /
 > `ds_demo_seek_skip_between` (`goldsrc-hooks/src/demo_seek.rs`), and #405
-> (batch under `viewdemo`) is still open. Long forward jumps drop joins and team
-> picks (#596); a fix that steps them 5 s per frame is the open PR #601, not yet
-> on `dev`.
+> (batch under `viewdemo`) is closed. Long forward jumps dropped joins and team
+> picks (#596); PR #601 fixed that by stepping them 5 s per frame.
 
 `goldsrc-hooks/tools/verify_demo_seek_offsets.py` re-checks every binary fact
 below that code depends on.
@@ -30,6 +29,18 @@ singleton (its factory returns one static object), and `hw.dll` fetches it once
 (`hw.dll+0x32698` pre-Anniversary). The vftable is the HL SDK `IDemoPlayer.h`
 order, 47 slots, in both builds, although the two DLLs are different compiles
 (138 KB and 48 KB). The field offsets used here are the same in both.
+
+## Three clocks
+
+A moment in a demo has three times, and only one of them is visible in the game:
+
+| Clock | What it is | Where it shows |
+| --- | --- | --- |
+| **The demo bar** (`m:ss:cc`, e.g. `15:13:67`; `cc` is hundredths) | Server time: the last `SvcTime` the player has read. The analyzer's `GameTime.viewdemo_offset`, and the clock `ds_demo_seek_to` jumps on. | The `viewdemo` bar; the only clock a person can see. |
+| File time | A frame header's `time`, from the recording's start. The two differ by the world time at the first frame: `monday-wsod25_r07_m1_h1_hltv` starts at world time 30.03, so bar = file + ~30 s. | Parsers and the `dem` crate. |
+| The hook log's `[demo N]` | Client time since launch, about file + 3 s, varying per run. | `goldsrc-hooks`' log. |
+
+Every time written for a person, in a PR body, a results file, a findings row or a test step, is the demo bar's `m:ss:cc`, never raw seconds (992.38 is written 16:32:38): nobody can see seconds anywhere in the game. A pasteable console line writes the same moment as `ds_demo_seek_to` reads it, `m:ss.cc`, `h:mm:ss` or seconds (`16:32.38` or `992.38`; the bar's own form is read as `h:mm:ss`, so `16:32:38` means 16 hours, or refused once the hundredths reach 60, as `15:13:67` is). `tools/agent-kit/demo_find.py` prints a kill's time on both clocks. Raw seconds in a report that names no clock are file time until shown otherwise.
 
 ## 1. `ConsoleCommand` (type 3) frames: kept, and run like `playdemo` runs them
 
@@ -70,7 +81,7 @@ Caveats:
 - **A POV demo played with `dem_forcehltv 1` never runs `CHud::Think`**
   (measured, PRE, `tr2.dem`, #1462): the recorder's `ResetHUD`, `YouDied` and
   `SetFOV` messages still set the HUD's FOV, and nothing resets it, so from the
-  recorder's spawn to his death it sits at 0 and DoD's `StudioDrawModel` skips
+  recorder's spawn to their death it sits at 0 and DoD's `StudioDrawModel` skips
   the in-eye viewmodel (it does under 90, the scoped-in rule).
   `goldsrc-hooks/src/hltv_fov.rs` puts `Think`'s spectator FOV back each frame.
 
@@ -92,8 +103,8 @@ the bytes injected before it, grows each entry's length by what it injected,
 and moves the header's directory offset by the total. A frame walk of nine
 demos -- four preview demos with injected director events, two decal-flush
 outputs and three others -- found every entry's offset and length equal to the
-real segment boundaries. Studio's Launch Preview already opens
-patched demos with `+viewdemo`.
+real segment boundaries. Studio's Launch Preview sends `viewdemo` the
+original demo over the hook DLL's pipe (#434).
 
 ## 3. The camera: still DoD's client
 
@@ -283,7 +294,7 @@ mostly harmless (the zoom, for one, is in every frame's client payload). In
 an HLTV demo each player's zoom comes only from the `HLTV` user message,
 sent once per change and kept by `client.dll` in a 64-slot table nothing
 else resets (`goldsrc-hooks/src/hltv_fov.rs`): after Review's Replay a sniper
-scoped in at the landing showed unzoomed, because he had unscoped by the old
+scoped in at the landing showed unzoomed, because they had unscoped by the old
 position. Teams, scores and names had the same staleness.
 
 So in an HLTV demo `ds_demo_seek_to`/`_by` take a backward jump as: clear the
@@ -371,11 +382,12 @@ it) and opens `folder/demo.dem` under it, before the original `Open` and
 its assert. `tools/verify_demo_other_drives.py` checks the slots and the
 assert on both installs. Studio uses it (#779): a Seek Between Clips
 batch, Review highlights and Launch Preview play a demo on another drive
-by its full path (the hook's `review::viewdemo_line`, Studio's
+by its full path (the hook's `review_load::viewdemo_line`, Studio's
 `native::preview_in_place`), with `ds_demo_other_drives 1` sent first.
 Studio knows a DLL can by the marker `demo_other_drives::FULL_PATH_MARKER`
 in the DLL file; for an older DLL a batch copies such a demo into `dod\`
-(`native::patch::source_copies`) and a preview is patched.
+(`native::patch::source_copies`) and a preview is refused, saying why
+(#2269).
 
 **Without it**, a demo on `D:\` needs a path under `dod\`, so Studio copies it
 there or patches a copy (above). Studio used to offer + Link Folder to Game, a

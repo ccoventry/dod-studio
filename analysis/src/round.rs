@@ -2,17 +2,26 @@ use crate::time::GameTime;
 use crate::{AnalyzerEvent, AnalyzerState};
 use dod::{RoundState, Team, UserMessage};
 
+/// One round of a match.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Round {
+    /// A round that has started and not ended.
     Active {
+        /// Kills by the Allies so far.
         allies_kills: u32,
+        /// Kills by the Axis so far.
         axis_kills: u32,
+        /// When the round started.
         start_time: GameTime,
     },
 
+    /// A round that ended.
     Completed {
+        /// When the round started.
         start_time: GameTime,
+        /// When the round ended.
         end_time: GameTime,
+        /// The winning team and its kills, or none when no team won.
         winner_stats: Option<(Team, u32)>,
     },
 }

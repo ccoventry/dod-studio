@@ -64,6 +64,9 @@ export const HIGHLIGHTS_STRINGS = {
     LAUNCHING: 'Launching…',
     VIEW_TELEMETRY_BUTTON: 'View Match Telemetry',
     SELECT_ALL_CB_TITLE: 'Select/deselect all visible highlights',
+    ROW_CHECK_TITLE: 'Tick this highlight. Shift-click another box to tick or untick every highlight between the two.',
+    rowCheckLabel: (rowNum) => `Select highlight ${rowNum}`,
+    rangeCheckLog: (count, ticked) => `[highlights] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${count} highlights in a row`,
     LAUNCH_STANDALONE_BUTTON: 'Launch Game',
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
@@ -132,9 +135,7 @@ export const HIGHLIGHTS_STRINGS = {
     mergedBadgeTitle: (mergedCount) => `Merged with ${mergedCount - 1} other highlight(s) into one take — they were recorded together and share this take folder.`,
     HLAE_PATH_REQUIRED: 'Set the HLAE and Half-Life executable paths in Configuration → Paths before previewing.',
     PREVIEW_LAUNCHING_TOAST: 'Preview launching in HLAE...',
-    copiedViewCommand: (cmd) => `Copied "${cmd}" to clipboard.`,
     sentToRunningGame: (cmd) => `Sent "${cmd}" to the running game.`,
-    COPY_VIEW_COMMAND_FAILED: 'Failed to copy the view command to clipboard.',
     LAUNCHING_HLAE_TOAST: 'Launching HLAE...',
   },
   // ── camera_data.js: demos with no camera data (#920) ───────────────────
@@ -155,6 +156,7 @@ export const HIGHLIGHTS_STRINGS = {
   // ── Review highlights (#623) ─────────────────────────────────────────────
   REVIEW: {
     BUTTON: 'Review highlights',
+    CHECKING_DEMOS: 'Checking the review\'s demos…',
     TITLE: 'Play every highlight of the ticked demos in the game, one after another. With none ticked, every demo the list shows (after its search and filters) is reviewed. Answer each in the game with Y (Yes), M (Maybe) or N (No); R replays it, B goes back, Space goes on without answering, S stops the review, ESC opens the DoD Studio window\'s Review tab for the kill range and note. Yes marks the row Keep, Maybe marks it Maybe (look again later), No marks it Skip.',
     // #661: which Review marks a review plays.
     COVERS_TITLE: 'Which highlights the review plays, by their Review mark, always from the first. All plays every highlight, answered or not; Unmarked picks up where an earlier review left off; Keep, Maybe or Skip go back over those; Ticked plays only the highlights ticked for capture, a last look before a batch.',
@@ -208,6 +210,8 @@ export const HIGHLIGHTS_STRINGS = {
     LIBRARY_ASK_FOOTER: 'Only highlights with no mark, note or Kill Range in this project get them; the project\'s own stay as they are.',
     LIBRARY_BRING_IN: 'Bring them in',
     LIBRARY_NOT_NOW: 'Not now',
+    libraryGoneLog: (demos) =>
+      `[review library] saved marks not brought in: ${demos} demo${demos === 1 ? '' : 's'} left the queue while asked`,
     libraryDemoLine: (highlights) => `${highlights} highlight${highlights === 1 ? '' : 's'}`,
     libraryBroughtInToast: (demos, highlights) =>
       `Brought in your saved Review marks: ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'}.`,
@@ -219,6 +223,7 @@ export const HIGHLIGHTS_STRINGS = {
     NOTHING_TO_REVIEW: 'The Master Demo Queue shows no demos to review: add some, or clear its search and filters.',
     ONLY_OLD_HIGHLIGHTS: 'These highlights were found before DoD Studio kept their demo-player times. Rescan the demos, then review them.',
     STOP: 'Stop',
+    stopFailed: (err) => `Could not stop the review: ${err}`,
     NOT_STARTED: 'The review was not started.',
     // Review reached a demo whose file is missing (review_missing_demos.js).
     MISSING_TITLE: 'Demo not found',
@@ -248,6 +253,12 @@ export const HIGHLIGHTS_STRINGS = {
       if (reason === 'closed') return `The game closed: ${answered}.`;
       return `Review ended (${reason}): ${answered}.`;
     },
+    // #1994: the game stopped a demo's load after three minutes and ended the
+    // review; #1993 is why a cloud drive is the usual cause.
+    loadTimeoutToast: (name, answers) =>
+      `Review stopped: ${name || 'a demo'} did not load in three minutes, so the game stopped loading it. `
+      + 'A demo on a cloud drive (Google Drive, OneDrive) loads very slowly in the game: copy it to a local disk and review again. '
+      + `${answers} answer${answers === 1 ? '' : 's'} saved.`,
     // #880: the game refused something DoD Studio sent while a review runs.
     refusedToast: (command) => {
       const name = String(command || '').toLowerCase();
@@ -256,6 +267,12 @@ export const HIGHLIGHTS_STRINGS = {
       else if (name.startsWith('ds_demo_seek') || name === 'dem_jump') what = 'jump to that time';
       return `A review is running in the game, so it didn't ${what}. End the review first (Stop), then try again.`;
     },
+    // #2252: the game sent an answer, or a kill range and note, for a
+    // highlight the queue no longer has; `key` is the highlight's uid.
+    answerNotInQueueLog: ({ verdict, key }) =>
+      `[review] answer ${verdict} for ${key} not saved: that highlight is no longer in the queue`,
+    editNotInQueueLog: ({ key }) =>
+      `[review] kill range and note for ${key} not saved: that highlight is no longer in the queue`,
   },
   CLIP_NAME: {
     TEMPLATE_LABEL: 'Clip Name Template:',
@@ -307,7 +324,7 @@ export const HIGHLIGHTS_STRINGS = {
   PLAYERS: {
     USE_IN_GAME_LABEL: 'Use in the game',
     USE_IN_GAME_TITLE: 'On: sprays and crosshairs in your demos follow this table (ds_player_overrides 1, sent when Studio starts the game, a review or a batch, and right away to a game already running). Off: the game\'s own.',
-    HELP: "Pick the spray and the crosshair each player shows in your demos: sprays are PNGs from the game's logos folder, crosshairs a 64x64 tile of a sprite in its sprites folder. Players are matched by SteamID, or by name when there is none.",
+    HELP: "Pick the spray and the crosshair each player shows in your demos: sprays are PNGs from the game's logos folder, crosshairs a 64x64 tile of a sprite in its sprites folder. Players are matched by SteamID, or by name when there is none. In an HLTV demo a crosshair hides when the player's own would (sprinting, reloading, a knife or sniper rifle, after they die) only with Match POV on (ds_spec_match_pov 1, in Clean clips); without it the crosshair stays up.",
     PLAYER_PLACEHOLDER: 'A player from the queue, a SteamID or a name',
     ADD_BUTTON: 'Add Player',
     REFRESH_BUTTON: 'Refresh',
@@ -403,5 +420,44 @@ export const HIGHLIGHTS_STRINGS = {
     DONE_BUTTON: 'Done',
     DONE_TITLE: 'Unpins the unticked folders and keeps the ticked ones. This list doesn\'t come up again.',
     answeredLog: (kept, unpinned) => `[pinned folders] the one-time look: kept ${kept}, unpinned ${unpinned}`,
+  },
+  // ── The same highlight in two copies of one recording (#1584) ─────────────
+  SAME_HIGHLIGHT: {
+    // The other copy's name goes on a line of its own under each of these.
+    badge: (number) => `Same as highlight ${number} in`,
+    badgeTitle: (number, demoName, folder, piece) => (piece
+      ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`
+      : `Another copy of this recording, ${demoName} (${folder}), has this highlight too, with as many kills or more. Review and Select All use that copy's highlight ${number} and leave this one out. Tick this row to capture it from here anyway.`),
+    CHECKBOX_TITLE: 'Another copy of this recording in the queue has this highlight, so Select All and Review leave it out. Ticking it captures it from this demo anyway.',
+    // A kept row with no mark of its own whose other copy says Skip (#1590).
+    OTHER_COPY_SKIP_CHECKBOX_TITLE: 'Another copy of this recording says Skip for this highlight, so Select All leaves it out. Ticking it captures it anyway.',
+    // Both copies have a mark or a note and they differ: neither is left
+    // out, and each row says what the other copy has (#1963).
+    otherCopyMarked: (mark) => `⚠ Marked ${mark} in the other copy`,
+    OTHER_COPY_NOT_MARKED: '⚠ Not marked in the other copy',
+    OTHER_COPY_OTHER_NOTE: '⚠ Different note in the other copy',
+    OTHER_COPY_HAS_NOTE: '⚠ Has a note in the other copy',
+    OTHER_COPY_NO_NOTE: '⚠ No note in the other copy',
+    conflictTitle: (demoName, folder, mark, notes) =>
+      `The other copy of this recording, ${demoName} (${folder}), has this highlight too, ${mark ? `marked ${mark}` : 'not marked'}${notes ? `, with the note "${notes}"` : ', with no note'}. Until the two agree, both stay in Review and Select All. Give them the same mark and note, or press Use on both.`,
+    USE_ON_BOTH: 'Use on both',
+    USE_ON_BOTH_TITLE: "Use this answer on both: puts this row's Review mark on the other copy too (or, when this row has only a note, the other copy's mark on this one) and keeps both notes (joined when they differ), so the two agree and only the kept copy is reviewed and ticked. Undo is on the message that follows.",
+    usedOnBothToast: (other) => `Used this answer on the other copy too (${other}).`,
+    usedOnBothUndoneLog: (from, to) => `[same highlight] undid using ${from}'s answer on its other copy in ${to}`,
+    // Undo refused (#1590): the rows were reloaded, or changed after the click.
+    // The toast names both demos because toast.js logs it: one line says what and where.
+    undoGone: (from, to) => `Nothing was undone for ${from} and ${to}: the queue changed since (a rescan, a reload or a demo removed), so those highlights are not the ones shown now. Set them by hand if needed.`,
+    undoChanged: (from, to) => `Nothing was undone for ${from} and ${to}: one of the two highlights was changed after Use on both, and Undo would overwrite that. Set them by hand if needed.`,
+    usedOnBothLog: (from, to) => `[same highlight] used ${from}'s answer on its other copy in ${to}`,
+    // Only the copy left out was answered: shown on the kept one, never copied onto it.
+    answeredOn: (mark) => (mark ? `Marked ${mark} in` : 'Has a note in'),
+    answeredOnTitle: (demoName, folder, notes) =>
+      `The other copy of this highlight, in ${demoName} (${folder}), was answered there${notes ? `, with the note "${notes}"` : ''}. That copy is left out of Review, and Review's box counts this row as answered the same. Answering this row the same settles it; a different answer flags both rows until they agree.`,
+    onlyRepeats: (count) =>
+      `Nothing to review: the ${count === 1 ? 'one highlight left is' : `${count} highlights left are`} also in another copy of the same recording in this review (a Split Maps piece or a copy), and only that copy's are played. Set the Review box to take that copy's in, or tick a highlight here to review it anyway.`,
+    foundLog: ({ highlights, demos, pieces, conflicts, ms }) =>
+      `[same highlight] ${highlights} highlight${highlights === 1 ? '' : 's'} in ${demos} demo${demos === 1 ? '' : 's'} also in another copy of the recording (${pieces} in a Split Maps piece), left out of Review and Select All; ${conflicts} highlight${conflicts === 1 ? '' : 's'} with a different mark or note on two copies, both kept (${ms} ms)`,
+    reviewLeftOutLog: (count) =>
+      `[same highlight] review: ${count} highlight${count === 1 ? '' : 's'} left out, another copy in the same review has ${count === 1 ? 'it' : 'them'}`,
   },
 };

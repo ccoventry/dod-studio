@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use analysis::fnv1a::fnv1a32;
+use dod::le::{i32_at, u32_at};
 use serde::Serialize;
 
 /// World textures the build never makes (`hdcommon.SKIP`, the hook's
@@ -44,19 +46,6 @@ const MAP_DIRS: [&str; 2] = ["dod", "dod_downloads"];
 /// The folders a wad can be in, in the order the build looks
 /// (`goldsrc.map_textures`).
 const WAD_DIRS: [&str; 2] = ["dod", "valve"];
-
-/// FNV-1a, 32-bit, over `parts` in order: `hdcommon.fnv1a32`, the hook's
-/// `fnv1a32`.
-pub fn fnv1a32(parts: &[&[u8]]) -> u32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for part in parts {
-        for &b in *part {
-            hash ^= u32::from(b);
-            hash = hash.wrapping_mul(0x0100_0193);
-        }
-    }
-    hash
-}
 
 /// A texture name as it starts its file name: `hdcommon.file_stem_name`.
 /// Lowercased, with the characters Windows refuses in a file name, and
@@ -99,15 +88,6 @@ fn name_at(buf: &[u8], at: usize) -> Option<String> {
     let raw = buf.get(at..at + 16)?;
     let end = raw.iter().position(|&b| b == 0).unwrap_or(16);
     Some(raw[..end].iter().map(|&b| char::from(b)).collect())
-}
-
-fn u32_at(buf: &[u8], at: usize) -> Option<u32> {
-    buf.get(at..at + 4)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
-fn i32_at(buf: &[u8], at: usize) -> Option<i32> {
-    u32_at(buf, at).map(|v| v as i32)
 }
 
 /// `goldsrc.read_miptex`: the texture at `at`, with mip 0 at +40 and the
@@ -417,7 +397,7 @@ pub fn read_map_keys(bsp: &Path, wads: &mut WadCache) -> Result<MapKeys, String>
     file.read_exact(&mut header)
         .map_err(|e| crate::messages::labeled(bsp.display(), e))?;
     let [entities, textures] =
-        scan_lumps(&header).ok_or_else(|| format!("{}: not a BSP", bsp.display()))?;
+        scan_lumps(&header).ok_or_else(|| crate::messages::hd::not_a_bsp(bsp.display()))?;
     let read_lump = |file: &mut std::fs::File, (offset, length): (usize, usize)| {
         let mut bytes = vec![0u8; length];
         file.seek(SeekFrom::Start(offset as u64))
@@ -526,7 +506,7 @@ pub fn world_coverage_with(
         progress(done, maps.len());
         let keys = match bsp_path(game, map) {
             Some(path) => cache.keys(game, &path, || read_map_keys(&path, &mut wads)),
-            None => Err(format!("{map}.bsp: not found")),
+            None => Err(crate::messages::hd::bsp_not_found(map)),
         };
         let keys = match keys {
             Ok(keys) => keys,
@@ -817,7 +797,7 @@ mod tests {
     /// avalanche 116, chemille 90). `cargo test -p native -- --ignored
     /// real_maps --nocapture`; `DOD_HD_GAME` points at another install.
     #[test]
-    #[ignore]
+    #[ignore = "needs a real install with HD maps: DOD_HD_GAME or the PRE install"]
     fn real_maps_match_the_scripts_and_the_built_files() {
         let game = std::env::var_os("DOD_HD_GAME")
             .map(PathBuf::from)

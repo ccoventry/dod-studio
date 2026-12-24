@@ -4,8 +4,10 @@ How `ds_map_clear_decals` works, and why the pipeline's existing decal
 hygiene had to be so much more elaborate. Answers the R&D question in #290.
 
 > **Status 2026-10:** shipped in PR #297 (`goldsrc-hooks/src/decals.rs`).
-> Pre-Anniversary only on `dev`; Anniversary support is the open PR #398. The
-> capture pipeline does not call it yet (§6), and #290 is still open.
+> Both engine builds since PR #398. #290 is closed. The Seek Between Clips
+> batch calls it (`native/src/patch/runtime_batch.rs`, `CLEAR_DECALS`) when
+> Flush Decals is on, so §6 is the state when the command first shipped; a
+> patched batch still uses the injected flush.
 
 Everything here is from offline analysis of the pre-Anniversary `hw.dll`
 (`pefile` + `capstone`, the house method in

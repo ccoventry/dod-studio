@@ -1,6 +1,6 @@
 //! Builds the Overviews page's scene for some maps and writes each as JSON,
 //! with how long it took and how much is reachable -- for checking the port
-//! against `local/overview-rnd` and for drawing the scene outside the app.
+//! against the R&D prototype's output and for drawing the scene outside the app.
 //!
 //! cargo run -p native --release --example overview_probe -- <install> <out dir> <map>...
 #![allow(

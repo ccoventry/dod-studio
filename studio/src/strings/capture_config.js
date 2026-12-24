@@ -3,6 +3,9 @@
 
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
 
+// Demos Review's left-out line names before "and N more".
+const REVIEW_LEFT_OUT_NAMED = 3;
+
 export const CAPTURE_CONFIG_STRINGS = {
   // ── Half-Life Preview Detector modal ─────────────────────────────────────
   PROCESS_DETECTOR_MODAL: {
@@ -14,7 +17,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     TITLE_BATCH: 'Day of Defeat Is Already Running',
     BODY_BATCH: 'The Half-Life engine is already running (hl.exe / hlae.exe), and this batch can\'t run in it (the activity log says why). Day of Defeat allows only one instance. Close the running game first, or force a relaunch to close it now.',
     FORCE_RELAUNCH_BUTTON: 'Force Relaunch',
-    COPY_VIEW_COMMAND_BUTTON: 'Copy View Command',
     CANCEL_BUTTON: 'Cancel',
   },
   // ── Export Configuration & Batch Capture Pipeline ────────────────────────
@@ -210,8 +212,8 @@ export const CAPTURE_CONFIG_STRINGS = {
         `AfxHookGoldSrc.dll isn't beside the HLAE Executable above (expected ${dll}). Capture needs that file — either the path isn't HLAE, or the DLL is missing or quarantined by antivirus.`,
     HLAE_FFMPEG_BAD_OVERRIDE: (why) =>
         `The FFmpeg Override Path above isn't FFmpeg: ${why}. Pick ffmpeg.exe — HLAE can't record with anything else.`,
-    HLAE_FFMPEG_STALE: (target) =>
-        `HLAE's ffmpeg.ini points at ${target}, which isn't there. Direct-to-video capture will produce no video until that path is fixed or the ini is deleted.`,
+    HLAE_FFMPEG_STALE: (ini, target) =>
+        `HLAE reads ${ini} before anything else, and it points at ${target}, which isn't there. Direct-to-video capture will produce no video until that path is fixed or the ini is deleted.`,
     HLAE_FFMPEG_MISSING:
         "HLAE has no FFmpeg of its own, so direct-to-video capture would run and produce no video. This is separate from Render Studio's FFmpeg.",
     HLAE_FFMPEG_LINKED_OK: (ini) => `Wrote ${ini}. HLAE can now find FFmpeg.`,
@@ -249,7 +251,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       'Play the original demos and jump straight to each clip, instead of patching a copy of every demo and fast-forwarding through it. Demos on other drives play where they are, with nothing copied (an older hook DLL copies them into the game folder for the batch and removes them afterwards). Needs the DoD Studio hook DLL; a batch that cannot run this way is patched as before. Turn off to patch every batch.',
     KEEP_GAME_BEHIND_LABEL: 'Keep the Game Behind Your Windows While Capturing',
     KEEP_GAME_BEHIND_TITLE:
-      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Only a capture batch does this: reviewing highlights and Launch Preview leave the window alone. Needs the DoD Studio hook DLL.',
+      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
     PRE_ROLL_LABEL: 'Pre-roll (s):',
     PRE_ROLL_HINT: 'Time between the game reaching the clip and capture starting.',
     POST_ROLL_LABEL: 'Post-roll (s):',
@@ -313,7 +315,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     ADD_DIRECTORY_BUTTON: 'Add Directory',
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
-    AUTO_CLEAR_PREVIEWS_LABEL: 'Auto-clear Previews',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
     // .dem files in Explorer (#528, file_types_settings.js).
     DEM_OPEN_WITH_LABEL: 'Show DoD Studio in Open With for .dem Files',
@@ -330,7 +331,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     scanWorkersHint: (totalGb) => totalGb
       ? `≈1.2 GB per worker; this PC has ${totalGb} GB`
       : '≈1.2 GB per worker',
-    CLEAR_PREVIEWS_BUTTON: 'Clear Previews...',
     NOTIFY_PATCHING_LABEL: 'Patching Started/Complete',
     NOTIFY_PATCHING_TITLE: 'One notification when patching begins, one when your demos are ready and capture is about to start. Not per-demo — decal clearing makes patching take real time now, but a toast per demo patched would be noise.',
     NOTIFY_DEMO_LOADING_LABEL: 'Demo Loading',
@@ -372,11 +372,17 @@ export const CAPTURE_CONFIG_STRINGS = {
     profileDuplicatedToast: (name) => `Made "${name}", your own copy. Save Changes now saves into it.`,
     builtinProfileNotice: (names) => `Built-in profiles now stay up to date and can't be changed. You had changed your copy, so it's kept as ${names.map((n) => `"${n}"`).join(' and ')}.`,
     PROFILE_NOTICE_OK: 'OK',
+    // #1819, once after the update.
+    HINTS_FOLLOW_AH_NOTICE:
+      "ds_hud_hide_hints is now ds_hud_hide_mg_hint and hides only the machine gun's reload prompt. Demos show their auto-help hints as recorded: to hide them, set ds_hud_hints_follow_ah 1 and _ah 0 (the game saves _ah, so live hints go off too).",
     INIT_COMMANDS_LABEL: 'Initial Commands (run once at demo load):',
     INIT_COMMANDS_INFO_TITLE:
       "If you already exec a movie config from your config.cfg or autoexec, you don't need to add anything here. If you exec one manually instead, add exec and its name here (it runs with Seek Between Clips on), or use Import Config below to pull its lines in as Initial Commands. Only a capture batch runs these: Launch Preview and Launch Game don't.",
     ADD_INIT_COMMAND_BUTTON: '+ Add Initial Command',
     IMPORT_CFG_BUTTON: 'Import Config...',
+    SETTING_VALUES_BUTTON: 'Show Setting Values...',
+    SETTING_VALUES_BUTTON_TITLE:
+      'Lists every setting, its value, its default and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
     importedCfgToast: (n) => `Imported ${n} command(s) from the config.`,
     IMPORTED_CFG_EMPTY_TOAST: 'That config had no commands to import.',
     // Both lists on this tab are custom commands; only one is scheduled, so
@@ -408,11 +414,17 @@ export const CAPTURE_CONFIG_STRINGS = {
   MAPS: {
     BANNER_TITLE: 'Maps needed',
     MISSING_LABEL: 'missing',
-    WRONG_BUILD_LABEL: 'different build',
+    WRONG_BUILD_LABEL: 'different version',
     UNREADABLE_LABEL: 'unreadable',
     DOWNLOAD_BUTTON: 'Download',
     DOWNLOAD_ALL_BUTTON: 'Download all',
     DISMISS_BUTTON: 'Dismiss',
+    COLUMN_MAP: 'Map',
+    COLUMN_PROBLEM: 'Problem',
+    COLUMN_DEMOS: 'Demos',
+    COLUMN_ACTION: 'Action',
+    ROW_DISMISS: '×',
+    ROW_DISMISS_TITLE: 'Hide this map until the project is opened again. The demo stays as it is.',
     DOWNLOADING: 'Downloading…',
     // "Downloading dod_anzio (1 of 3): 2.1 of 6 MB"; no count for one map.
     downloadingLine: (map, index, count, bytes) =>
@@ -420,12 +432,105 @@ export const CAPTURE_CONFIG_STRINGS = {
     checkingLine: (map) => `Checking ${map}…`,
     NO_GAME_PATH: 'Set the hl.exe path in Configuration to check demo maps.',
     demoCount: (n) => (n === 1 ? '1 demo' : `${n} demos`),
+    // The demo files a row is about: the first few by name (#2065).
+    demoNames: (names) => (names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`),
     missingSummary: (maps, demos) =>
       `${maps === 1 ? '1 map' : `${maps} maps`} needed by ${demos === 1 ? '1 demo' : `${demos} demos`}`,
     installedToast: (map) => `Installed ${map}`,
     alreadyCorrectToast: (map) => `${map} was already the right build`,
     replacedNote: (path) => `Previous map kept at ${path}`,
     downloadFailedToast: (map, err) => `Could not install ${map}: ${err}`,
+    // The Cancel beside the download's bar (#1616).
+    CANCEL_BUTTON: 'Cancel',
+    CANCELLING_LINE: 'Cancelling…',
+    // Names the maps and the WADs of the rows the Cancel skipped.
+    cancelledToast: (names) => `Download cancelled: ${names.join(', ')} not in place`,
+  },
+  // A map's WAD files (#1592): a map that takes a texture from a WAD the game
+  // can't find stops the game with a Fatal Error as it loads. DoD Studio
+  // puts the WAD in dod_addon, from the map mirror or another install.
+  MAP_WADS: {
+    // The banner row's label: "needs anjou2.wad", "needs a.wad, b.wad".
+    label: (wads) => `needs ${wads.join(', ')}`,
+    GET_BUTTON: 'Get WADs',
+    GET_BUTTON_TITLE:
+      'DoD Studio puts the WAD files in dod_addon: from the map mirror when it has them, else copied from another Half-Life install on this PC. Nothing in dod is changed.',
+    // The progress line: "Getting anjou2.wad (1 of 2): 3.2 of 14 MB".
+    gettingLine: (wad, index, count, bytes) =>
+      `Getting ${wad}${count > 1 ? ` (${index} of ${count})` : ''}${bytes ? `: ${bytes}` : '…'}`,
+    gotToast: (wad, source) =>
+      `${wad} is in dod_addon (${source === 'mirror' ? 'from the map mirror' : source === 'copy' ? 'copied from another install' : 'it was there already'})`,
+    failedToast: (wad, err) => `Could not get ${wad}: ${err}`,
+    // The Cancel beside the bar (#1616); a mirror that sends nothing for a
+    // while gives up by itself.
+    CANCEL_BUTTON: 'Cancel',
+    CANCELLING_LINE: 'Cancelling…',
+    cancelledToast: (wads) => `Get WADs cancelled: ${wads.join(', ')} not in dod_addon`,
+    // The ask before Launch Preview or a capture batch.
+    title: (count) => (count === 1 ? 'A map is missing a WAD file' : `${count} maps are missing WAD files`),
+    MESSAGE:
+      "The game stops with a Fatal Error (\"couldn't open … .wad\") when it loads a map whose WAD file it can't find. Get the WADs first, or go ahead anyway.",
+    detail: (wads, demos) => `Needs ${wads.join(', ')}: ${demos.join(', ')}`,
+    GET_AND_START: 'Get WADs and go on',
+    START_ANYWAY: 'Go on anyway',
+    CANCEL: 'Cancel',
+    // Some WADs could not be got: nothing is started.
+    stillMissing: (wads) => `Still missing ${wads.join(', ')}: nothing was started.`,
+    // The ask's answer, for the activity log (#1594 review).
+    askAnsweredLog: (maps, wads, answer) => `[map wads] asked before starting: ${maps.join(', ')} need ${wads.join(', ')}; answer: ${answer === 'get' ? 'get them and go on' : answer === 'anyway' ? 'go on anyway' : 'cancel'}`,
+    // Review leaves out a demo whose map lacks a WAD (said and logged).
+    reviewLeftOut: (demo, map, wads) =>
+      `Left out of the review: ${demo}. Its map ${map} needs ${wads.join(', ')}, which the game can't find.`,
+    // Names the first few demos and the maps, so the player can tell which
+    // were dropped (#1617).
+    reviewLeftOutMany: ({ count, wads, maps, demos }) => {
+      const shown = demos.slice(0, REVIEW_LEFT_OUT_NAMED);
+      const rest = demos.length - shown.length;
+      const names = rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(', ');
+      return `Left ${count} demos out of the review (${names}): their maps (${maps.join(', ')}) need ${wads.join(', ')}, which the game can't find.`;
+    },
+    // The game's own Fatal Error box, when it still happens.
+    errorBoxToast: (wad) => `The game stopped: it couldn't find ${wad}, a WAD file the map needs.`,
+    getOne: (wad) => `Get ${wad}`,
+  },
+  // Studio's map builds (#1547): old builds of a map kept in dod_addon and put
+  // in place for the demos recorded on them. Shown on the Maps needed banner.
+  MAP_BUILDS: {
+    ADD_BUTTON: 'Add a build…',
+    ADD_BUTTON_TITLE:
+      'Pick a .bsp of this map. DoD Studio keeps a copy with its map builds and plays each demo on the build it was recorded on. Your installed map stays as it is.',
+    useCopyButton: (file) => `Use ${file}`,
+    useCopyTitle: (path) =>
+      `${path} is the build these demos were recorded on. DoD Studio copies it to its map builds; the file stays where it is.`,
+    PICK_TITLE: 'Pick a build of the map (.bsp)',
+    MAP_FILES_FILTER_NAME: 'Map files',
+    ADDING: 'Adding…',
+    addingLine: (map) => `Adding a build of ${map}`,
+    addedToast: (map, build) => `Added build ${build} of ${map}: Studio plays these demos on it when it starts the game for them`,
+    otherBuildToast: (map, build, wanted) =>
+      `That file is build ${build} of ${map}, not ${wanted}, the one these demos were recorded on. It is kept for demos recorded on ${build}.`,
+    addFailedToast: (map, err) => `Could not add the build of ${map}: ${err}`,
+    libraryNote: (map, build, count) =>
+      `${map}: ${count === 1 ? '1 demo plays' : `${count} demos play`} on build ${build} from DoD Studio's map builds when DoD Studio starts the game for ${count === 1 ? 'it' : 'them'}`,
+    NOTE_HELP:
+      "The installed map is another version. DoD Studio puts the right one in dod_addon\\maps before it starts the game and takes it out once the game closes. A game that is already open keeps the version it has, and a game plays one version of a map: a batch mixing versions of one map keeps the installed one when any demo wants it.",
+    // A file of the user's own in dod_addon\maps is what the game plays.
+    addonFileLabel: 'a file in dod_addon\\maps is in the way',
+    addonFileTitle: (path) =>
+      `The game plays ${path}, a file DoD Studio didn't put there, so DoD Studio can't use its map builds for this map. Move it away to use them.`,
+    // The confirm before a batch mixing versions of one map.
+    mixedTitle: (count) => (count === 1 ? '1 demo won\'t play on its map version' : `${count} demos won't play on their map version`),
+    mixedMessage: (count) =>
+      `A game plays one version of each map, and ${count === 1 ? 'this demo was' : 'these demos were'} recorded on another version than the rest of the batch uses, so some walls, doors or water may look wrong. Capture ${count === 1 ? 'it' : 'them'} in a batch of ${count === 1 ? 'its' : 'their'} own to play ${count === 1 ? 'it' : 'them'} right.`,
+    // One map's line in that confirm: its demos, and the version they play
+    // on instead (`playing`: an old version DoD Studio puts in place for the
+    // others, or null for the installed one).
+    leftOutDetail: (demos, playing) =>
+      `${demos.join(', ')}: ${demos.length === 1 ? 'plays' : 'play'} on ${playing ? `the old version (build ${playing}) DoD Studio puts in place for the others` : 'the installed version'}`,
+    OPEN_GAME_TITLE: "Some demos won't play on their map version in the open game",
+    OPEN_GAME_MESSAGE:
+      'This batch runs in the game that is already open, which keeps the map versions it has loaded. Close the game first to play every demo on the version it was recorded on.',
+    START_ANYWAY: 'Start anyway',
   },
   // The game's own config files setting cvars this app reads. Advisory only —
   // nothing in this app writes to a config file.
@@ -443,6 +548,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     sourceConfig: (file, line) => `${file}, line ${line}`,
     sourceExec: (file, line) => `${file}, line ${line}, run by Initial Commands`,
     SOURCE_INITIAL: 'Initial Commands',
+    // The in-game DoD Studio window's saved settings (dodstudio_ui/settings.cfg, #478).
+    sourceStudioSettings: (line) => `DoD Studio's in-game settings, line ${line}`,
     sourceApp: (setting) => `DoD Studio, from ${setting}`,
     sourceBefore: (secs) => `Scheduled, ${secs} s before`,
     sourceAfter: (secs) => `Scheduled, ${secs} s after`,
@@ -496,8 +603,9 @@ export const CAPTURE_CONFIG_STRINGS = {
       "mirv_movie_fps is already pinned every capture from Output Format's own Capture FPS setting, so a scheduled one just fights it. fps_max, fps_override and gl_vsync are set by the fast-forward between clips and put back to your Initial Commands (or config) value at every clip's pre-roll, so a scheduled one lasts only until the next clip. Not dangerous, just short-lived — set them in Initial Commands instead.",
     hazardRow: (command) => `${command} — runs during playback`,
     DECAL_DEFAULT_TITLE: 'No r_decals value is set anywhere:',
-    DECAL_DEFAULT_ADVICE:
-      "The engine will use its default, 256, for the decal ring. That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.",
+    // `ring` is what the flush sets (`decal_default_ring`); 4096 is the game's own default (docs/goldsrc_dod_quirks.md).
+    decalDefaultAdvice: (ring) =>
+      `Flush Decals Between Clips sets the decal ring to ${ring} for each demo, so its sweep stays short (the game's own default is 4096). That's a safe value on most maps — state r_decals in Initial Commands if you want a different one.`,
     decalDefaultRow: (ring) => `r_decals — defaulting to ${ring}`,
     DECAL_NOOP_TITLE: 'Flush Decals Between Clips has nothing to clear:',
     DECAL_NOOP_ADVICE:
@@ -524,10 +632,13 @@ export const CAPTURE_CONFIG_STRINGS = {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${command} — ${reason}` : `${command} — ${reason} (${source})`;
     },
-    // #555: the hook's console names went from dodstudio_ to ds_.
+    // #555: the hook's console names went from dodstudio_ to ds_; #1819
+    // renamed ds_hud_hide_hints and #1847 ds_view_use_cl_bob. The ds_ ones
+    // still work but are deprecated (#1877), except the MEANING_CHANGED rows
+    // of goldsrc-hooks/src/old_names.rs, which this text names (a test checks).
     RENAMED_TITLE: 'These DoD Studio commands have new names:',
     RENAMED_ADVICE:
-      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_. The old names do nothing in the game any more, so change these lines to the new name. DoD Studio never changes your config files.",
+      "DoD Studio's in-game commands now start with ds_ instead of dodstudio_, and a few were renamed since. The dodstudio_ names do nothing in the game any more. The ds_ names renamed since still work for now but are deprecated: they set the new name and say so in the console. The exception is ds_hud_hide_hints, which sets nothing, because its new name only hides the MG reload prompt. Change these lines to the new name. DoD Studio never changes your config files.",
     renamedRow: (oldName, newName, source) => {
       const isPlainSource = source === 'Initial Commands' || source === 'Scheduled Commands';
       return isPlainSource ? `${oldName} → ${newName}` : `${oldName} → ${newName} (${source})`;
@@ -566,6 +677,12 @@ export const CAPTURE_CONFIG_STRINGS = {
   KILLFEED_LAYOUT: {
     LINE_TITLE: "The hook DLL said so while the batch ran: clips captured while this shows have the game's own kill-feed layout, not the even one. The activity log has the hook's own words.",
   },
+  // ── skipped_demos_line.js: demos the game's batch skipped (#2025) ──────
+  SKIPPED_DEMOS: {
+    line: (demo, why) => (demo ? `The game skipped ${demo}: ${why}` : `The game's batch: ${why}`),
+    LINE_TITLE: "The hook DLL said so while the batch ran: the clips it had not recorded yet have no takes. The activity log has the hook's own words.",
+    MORE: 'More demos were skipped: each is listed under the status line on the Capture page.',
+  },
   // ── crash_map_warnings.js: maps a session crashed on (#207) ────────────
   CRASH_MAPS: {
     title: (count) => `${count} demo${count === 1 ? ' is' : 's are'} on a map the game crashed on`,
@@ -577,13 +694,31 @@ export const CAPTURE_CONFIG_STRINGS = {
   // ── packet_entity_limit.js: demos over the engine's limit (#207) ───────
   ENTITY_LIMIT: {
     BADGE: 'trimmed copy',
-    badgeTitle: (peak, limit) => `Up to ${peak} entities in one snapshot. This install's game closes at more than ${limit}, so captures and previews play a trimmed copy: fog, invisible collision hulls and a few far decorations are left out of every snapshot. The original file is unchanged.`,
+    badgeTitle: (peak, limit) => `Up to ${peak} entities in one snapshot. This install's game closes at more than ${limit}, so captures, previews and reviews play a trimmed copy: fog, invisible collision hulls and a few far decorations are left out of every snapshot. The original file is unchanged.`,
     ANNIVERSARY_HINT: 'The 25th Anniversary engine allows 1024 and plays the original: set its hl.exe in Configuration → Paths for these.',
+  },
+  // ── engine_build_warning.js: an engine build the hook DLL wasn't checked against ──
+  ENGINE_BUILD: {
+    // One per native::sys::engine_build::HookFeature, by its serde name.
+    FEATURES: {
+      studio_window: 'the in-game DoD Studio window',
+      load_demo_folders: 'folders in Load Demo',
+      engine_buttons: 'buttons in game windows that run commands',
+      window_resizing: "resizing the game's windows",
+      other_drive_demos: 'playing a demo from another drive',
+      map_lighting: 'the map lighting fixes',
+      demo_seek: 'jumping to each clip (Seek Between Clips)',
+    },
+    which: (exeBuild, differing) => (exeBuild
+      ? `build ${exeBuild.number} from ${exeBuild.date}`
+      : `its ${differing.join(', ')} ${differing.length === 1 ? 'differs' : 'differ'} from the supported builds`),
+    unsupported: (which, features) => `This Half-Life install is a build DoD Studio wasn't checked against (${which}). The game still starts, but these won't work: ${features.join(', ')}. To get a supported build: in Steam, Half-Life → Properties → Betas → steam_legacy, copy that install to a movie folder, then switch the beta back.`,
   },
   // ── command_suggest.js: the Commands tab's type-ahead (#215) ────────────
   COMMAND_SUGGEST: {
     OWNED_BY_STUDIO: "DoD Studio sets this itself, so it's refused here.",
     GAME_QUITS_OVER: "DoD quits the game if this isn't 1, so it's refused here.",
+    FREEZES_THE_GAME: "This stops the game on purpose to test the hang report, so it's refused here.",
     SCHEDULED_BANNED: "Initial Commands only: it's refused as a Scheduled Command.",
     droppedFromDemo: (pattern) => `Does nothing while Seek Between Clips is off: the game drops any command from a demo with '${pattern}' in it.`,
     NOOP_IN_INIT: 'Does nothing here: DoD Studio sets it before anything reads it.',
@@ -622,6 +757,9 @@ export const CAPTURE_CONFIG_STRINGS = {
     RUNNING_HOOK: 'Hook DLL in the game',
     STUDIO_HOOK: 'Hook DLL DoD Studio is set to',
     hookLine: ({ hook_dll, hook_build }) => `${hook_dll} (${hook_build ? `build ${hook_build}` : 'no build id'})`,
+    // The hook's data folder rows (#1923): where each side keeps the hook's files.
+    RUNNING_DATA: "The game's hook files",
+    STUDIO_DATA: "DoD Studio's hook files",
     // Beside Start Capture Batch when the user kept the running game.
     BATCH_NOT_STARTED_STATUS: 'Status: Not started — Day of Defeat is running with other launch settings.',
     /** "DoD is running from X at 1920×1080; DoD Studio is set to Y at
@@ -636,6 +774,8 @@ export const CAPTURE_CONFIG_STRINGS = {
       const hookDll = differs.includes('hook_dll');
       const hookBuild = differs.includes('hook_build');
       const unreadable = differs.includes('hook_unreadable');
+      // Started by another DoD Studio, which keeps the hook's files elsewhere (#1923).
+      const dataFolder = differs.includes('data_folder');
       const size = (s) => `${s.width}×${s.height}`;
       const folderName = (s) => `the "${s.game_folder}" game folder`;
       const hookFrom = (s) => `the hook DLL from "${s.hook_label}"`;
@@ -646,6 +786,7 @@ export const CAPTURE_CONFIG_STRINGS = {
         resolution && `at ${size(running)}`,
         hookDll && `with ${hookFrom(running)}`,
         hookBuild && `with ${build(running)}`,
+        dataFolder && "with its hook files in another DoD Studio's folder",
       ].filter(Boolean).join(' ');
       const unread = 'DoD Studio could not read which hook DLL the running Day of Defeat has, so it can\'t tell whether it is the one DoD Studio is set to.';
       if (!now) return `${unread} Close it and start again?`;
@@ -655,6 +796,9 @@ export const CAPTURE_CONFIG_STRINGS = {
         resolution && (install || folder ? `at ${size(wanted)}` : size(wanted)),
         hookDll && (install || folder || resolution ? `with ${hookFrom(wanted)}` : hookFrom(wanted)),
         hookBuild && (install || folder || resolution ? `with ${build(wanted)}` : build(wanted)),
+        dataFolder && (install || folder || resolution || hookDll || hookBuild
+          ? 'with its hook files in its own folder'
+          : 'keep them in its own folder'),
       ].filter(Boolean).join(' ');
       const also = unreadable ? ` ${unread}` : '';
       return `Day of Defeat is running ${now}; DoD Studio is set to ${set}.${also} The game only takes these when it starts. Close it and start again?`;
@@ -749,5 +893,88 @@ export const CAPTURE_CONFIG_STRINGS = {
     batchEnded: (status) => `The test clip's batch ended without a clip: ${status}`,
     failed: (err) => `The test stopped: ${err}`,
     STOPPED: 'Test stopped.',
+  },
+  // The setting values view (#478, setting_values.js). Read-only: it never
+  // changes a config file or a setting in the game.
+  SETTING_VALUES: {
+    TITLE: 'Setting Values',
+    LIVE: 'Live from the game',
+    FILES: 'From your config files (game not running)',
+    FILES_GAME_RUNNING: 'From your config files',
+    // Why a running game didn't give the values (values_view.rs's NotLive).
+    NOT_LIVE: {
+      otherInstall: 'The game that is open is another install, so these are this install\'s config files.',
+      noPath: 'A game is open, but no hl.exe is set in Configuration, so it isn\'t asked.',
+      unknownInstall:
+        'A game is open, but Windows didn\'t say which install it is (is it running as administrator?), so it isn\'t asked.',
+      notListening:
+        'The game that is open was not started by DoD Studio (or by an older version), so it can\'t be asked. Launch it from DoD Studio to see its live values.',
+      busy: 'The game is busy (loading a map?) and didn\'t answer. Refresh to ask again.',
+      failed: (err) => `Asking the game failed: ${err}`,
+    },
+    LIVE_NOTE:
+      'Every setting the game has, defaults included. "Set by" is what set the value the game has now. "In a capture batch" is what the batch\'s commands have changed it to when a highlight records, empty when they don\'t change it.',
+    FILES_NOTE:
+      'Only settings your config files and DoD Studio\'s lists set (commands such as echo, say or connect are left out, but only the game can tell every command from a setting): a setting nobody sets keeps its default, and binds or the console can change any of them in the game.',
+    NO_GAME_FOLDER: 'No game folder next to the hl.exe in Configuration, so no config files were read.',
+    ONLY_CHANGED_LABEL: 'Only settings changed from their default',
+    ONLY_CHANGED_TITLE:
+      'A setting whose default isn\'t known, or whose value is hidden, stays listed when your configs or DoD Studio\'s lists set it. What the game\'s own files change is listed too (see "Blue" below).',
+    // The game versions, by values_view.rs's `defaultsOf`.
+    BUILD: { preAnniversary: 'pre-Anniversary', anniversary: '25th Anniversary' },
+    defaultsOf: (build) => `The defaults are those of the version of the game this install has: ${build}.`,
+    DEFAULTS_UNKNOWN:
+      'DoD Studio doesn\'t know the defaults of the version of the game this install has, so most defaults aren\'t shown.',
+    STUDIO_DEFAULTS_UNKNOWN:
+      'The hook DLL in use isn\'t this DoD Studio\'s own, or can\'t be read, so the defaults of its ds_ settings aren\'t shown.',
+    LEGEND_NOT_DEFAULT: 'Blue: changed from the default.',
+    LEGEND_NOT_DEFAULT_TITLE:
+      'By you, or by the game\'s own files: hw\\geforce.cfg changes a few on an NVIDIA card, and the 25th Anniversary version\'s controller.cfg the joystick settings.',
+    LEGEND_CHANGED: 'Orange: changed while the game is open.',
+    LEGEND_OTHER_BUILD: '* The default is different in the other version of the game.',
+    DEFAULT_NOT_KNOWN: 'Not known',
+    // Set in a config, in a version of the game that doesn't have it.
+    DEFAULT_OTHER_VERSION: 'Not in this version of the game',
+    // Under Set by, from files: the reverb settings.
+    SET_BY_GAME: 'The game replaces it with its own value for each room',
+    // A password's or protected setting's, which isn't compared.
+    DEFAULT_HIDDEN: 'Not shown',
+    DEFAULT_EMPTY: '(empty)',
+    defaultInBuild: (build, value) => `${build}: ${value}`,
+    SEARCH_PLACEHOLDER: 'Filter by name',
+    REFRESH_BUTTON: 'Refresh',
+    CLOSE_BUTTON: 'Close',
+    LOADING: 'Asking the game, or reading your config files...',
+    COLUMN_SETTING: 'Setting',
+    COLUMN_VALUE: 'Value',
+    COLUMN_VALUE_LIVE: 'Value now',
+    COLUMN_DEFAULT: 'Default',
+    COLUMN_SET_BY: 'Set by',
+    COLUMN_ALSO: 'Also stated',
+    COLUMN_BATCH: 'In a capture batch',
+    // For a hidden value, whose cell can only say what sets it.
+    batchSetsHidden: (where) => `Set by ${where}`,
+    alsoStated: (stated) => `Also stated: ${stated}`,
+    // Set by, for a value no config or list set: at its default, not at it,
+    // and (NOT_STATED) when the default isn't known.
+    AT_DEFAULT: 'The default',
+    NOT_AT_DEFAULT:
+      'Not your configs: one of the game\'s own files (geforce.cfg, controller.cfg), the game itself, a launch option, a bind, the console, or a file this list doesn\'t read',
+    NOT_STATED: 'The default, or changed in the game',
+    PROTECTED_VALUE: '(hidden: a password or protected setting)',
+    CHANGED_IN_GAME:
+      'Changed in the game: by a bind, the console, DoD Studio during a batch, or a file this list doesn\'t read',
+    // Set by, live, for a setting only Initial or Scheduled Commands state
+    // and haven't set.
+    ONLY_A_BATCH:
+      'Not set by your configs (the default, or changed in the game)',
+    // Set by, live, for a hidden value your configs or lists do set.
+    HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
+    startSets: (stated) => `A newly started game sets ${stated}`,
+    startSetsHidden: (where) => `A newly started game sets it: ${where}`,
+    shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
+    notSettings: (names) =>
+      `Also in your configs or lists, but with no value to show here, because they are commands and not settings (like HLAE's mirv_fov), or the game doesn't know the name: ${names.join(', ')}`,
+    failed: (err) => `Couldn't list the setting values: ${err}`,
   },
 };

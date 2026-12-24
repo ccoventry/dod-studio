@@ -25,21 +25,30 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub mod migrations;
+#[cfg(test)]
+mod shape_tests;
 
 /// Bump whenever `AnalyzerState`/`Player`/related computed fields change, so
 /// caches written by an older schema are treated as a miss instead of
 /// silently deserializing with new fields missing/defaulted. When the new
 /// fields can be worked out from an old entry, add a step to
 /// [`migrations::MIGRATIONS`] too, and old entries are upgraded instead.
-pub const SCHEMA_VERSION: u32 = 16;
+/// `cache/shape_tests.rs` fails on a change to the cached field paths until
+/// this is bumped and `cache/cached_shape.txt` is written again (#2160). A
+/// change to what a cached field holds (#1091, #1541, #1555, #1591) needs
+/// the bump too, and no test catches it.
+pub const SCHEMA_VERSION: u32 = 21;
 
 /// The demo file an analysis came from.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct FileInfo {
     /// The file's last modification time (the name is historical).
     pub created_at: SystemTime,
+    /// The demo's file name.
     pub name: String,
+    /// The demo's full path.
     pub path: String,
+    /// The demo's size in bytes.
     pub size_bytes: u64,
 }
 
@@ -55,6 +64,9 @@ impl Default for FileInfo {
 }
 
 impl FileInfo {
+    /// Reads the size, name and modification time of the demo at `demo_path`.
+    ///
+    /// Returns the error text when the file's metadata cannot be read.
     pub fn of(demo_path: &Path) -> Result<Self, String> {
         let metadata =
             std::fs::metadata(demo_path).map_err(|e| format!("Could not read metadata: {}", e))?;
@@ -95,19 +107,27 @@ fn version_dir(root: &Path, version: u32) -> PathBuf {
 
 /// The file name of `demo_path`'s entry, the same in every `v<N>` folder.
 fn entry_name(demo_path: &Path) -> Option<String> {
-    let canonical = std::fs::canonicalize(demo_path).ok()?;
+    Some(name_of_canonical(&std::fs::canonicalize(demo_path).ok()?))
+}
+
+/// The entry file name of a demo whose canonical path is `canonical`.
+fn name_of_canonical(canonical: &Path) -> String {
     // The same hash `hl_demo_auditor` named every entry with before this
     // module existed (`native` tests that the names stay).
     let hash = crate::fnv1a::fnv1a_hash(canonical.to_string_lossy().as_bytes());
-    Some(format!("{hash:016x}.json"))
+    format!("{hash:016x}.json")
 }
 
 /// One entry: the demo file's stamp when it was analysed, and the analysis.
 #[derive(serde::Deserialize)]
 pub struct Entry {
+    /// Size of the demo file when it was analysed.
     pub size_bytes: u64,
+    /// Modification time of the demo file when it was analysed, in Unix seconds.
     pub modified_unix_secs: u64,
+    /// The demo file the analysis came from.
     pub file_info: FileInfo,
+    /// The analysis itself.
     pub analysis: Analysis,
 }
 
@@ -189,6 +209,37 @@ pub fn has_older_entry(root: &Path, demo_path: &Path) -> bool {
     upgradable_versions().any(|v| starts_with_stamp(&version_dir(root, v).join(&name), stamp))
 }
 
+/// Whether `demo_path`'s older entry is one a step can't upgrade, so the
+/// rescan estimate prices it as a full parse, not a quick upgrade (#1539,
+/// #1619). It takes the entry the upgrade itself takes
+/// ([`newest_older_entry`]) and runs the steps on it in memory without writing
+/// anything ([`upgrade_entry_bytes`]), because the v19 and v20 steps decide
+/// from fields deep in the entry (a v19 entry's kills and mortality), so no
+/// peek at its start is enough. Entries average about 240 KB (852,653 bytes
+/// the largest of 1,350 v19 entries, measured 2026-12 on one machine's
+/// cache); the estimate reads them on several threads ([`estimate_workers`]).
+fn older_entry_needs_parse(root: &Path, demo_path: &Path) -> bool {
+    let (Some(stamp), Some(name)) = (stamp(demo_path), entry_name(demo_path)) else {
+        return false;
+    };
+    newest_older_entry(root, &name, stamp)
+        .is_some_and(|(version, bytes)| upgrade_entry_bytes(version, &bytes).is_err())
+}
+
+/// The entry an upgrade of the file named `name` starts from: the newest
+/// older folder a step upgrades from that holds a readable entry for the file
+/// as it is now (`stamp`), with its schema. The one place that choice is made,
+/// so the estimate and the real upgrade can't disagree: an unreadable entry is
+/// skipped for the next older folder in both, and an entry that then fails to
+/// upgrade does not fall back to an older one.
+fn newest_older_entry(root: &Path, name: &str, stamp: (u64, u64)) -> Option<(u32, Vec<u8>)> {
+    let prefix = stamp_prefix(stamp);
+    upgradable_versions().find_map(|v| {
+        let bytes = std::fs::read(version_dir(root, v).join(name)).ok()?;
+        bytes.starts_with(prefix.as_bytes()).then_some((v, bytes))
+    })
+}
+
 /// Upgrades `demo_path`'s entry from the newest older folder that has one for
 /// the file as it is now, saves it in the current folder (best-effort, like
 /// [`store`]) and returns it. The older entry stays where it is.
@@ -204,13 +255,8 @@ fn upgrade_named(
     name: &str,
     stamp: (u64, u64),
 ) -> Result<(FileInfo, Analysis), NotUpgraded> {
-    let prefix = stamp_prefix(stamp);
-    let (version, bytes) = upgradable_versions()
-        .find_map(|v| {
-            let bytes = std::fs::read(version_dir(root, v).join(name)).ok()?;
-            bytes.starts_with(prefix.as_bytes()).then_some((v, bytes))
-        })
-        .ok_or(NotUpgraded::NoOlderEntry)?;
+    let (version, bytes) =
+        newest_older_entry(root, name, stamp).ok_or(NotUpgraded::NoOlderEntry)?;
     let entry = upgrade_entry_bytes(version, &bytes).map_err(NotUpgraded::NeedsReparse)?;
     if (entry.size_bytes, entry.modified_unix_secs) != stamp {
         return Err(NotUpgraded::NoOlderEntry);
@@ -222,6 +268,133 @@ fn upgrade_named(
         &entry.analysis,
     );
     Ok((entry.file_info, entry.analysis))
+}
+
+/// Gives `new_demo` the current entry of `old_demo`, the same recording at a
+/// new path: a demo moved or renamed outside Studio and pointed at its new
+/// file, or an identical copy put in a row's place (#1973). Entries are kept
+/// by path, so without it the new path is a miss until the demo is parsed
+/// again, and the match grouping, which reads the cache alone, places it
+/// nowhere. The caller has checked that `new_demo` is the file the entry was
+/// made from (its file key); the entry's size is checked again here.
+///
+/// The entry is written for `new_demo` with its own stamp and file info. The
+/// old entry and its players file are removed once `old_demo` is gone, and
+/// kept while a file is still there. Returns whether `new_demo` has an entry
+/// for the file as it is now, which it may have had already. Best-effort,
+/// like [`store`].
+pub fn follow_moved_demo(root: &Path, old_demo: &Path, new_demo: &Path) -> bool {
+    if is_fresh(root, new_demo) {
+        return true;
+    }
+    let (Some(stamp), Some(to)) = (stamp(new_demo), entry_path(root, new_demo)) else {
+        return false;
+    };
+    let Some((from, entry)) =
+        name_even_if_gone(old_demo).and_then(|name| entry_of_size(root, &name, stamp.0))
+    else {
+        return false;
+    };
+    let Ok(info) = FileInfo::of(new_demo) else {
+        return false;
+    };
+    if write_entry(&to, stamp, &info, &entry.analysis).is_none() {
+        return false;
+    }
+    if from != to && !old_demo.exists() {
+        // Best-effort cleanup of the cache's own files: a leftover is only
+        // dead weight, never read for another file.
+        let _ = std::fs::remove_file(players_path_of(&from));
+        let _ = std::fs::remove_file(&from);
+    }
+    true
+}
+
+/// The entry named `name` for a file of `size_bytes`, and the file it is in:
+/// the current folder's, or else the newest older folder's that a step
+/// upgrades from, upgraded in memory as [`upgrade`] would (an entry that then
+/// fails to upgrade does not fall back to an older one). A demo that was gone
+/// when Studio last changed the schema was never loaded, so its entry was
+/// never upgraded (#1973). Only the size is matched: a copy's modified time
+/// may differ.
+fn entry_of_size(root: &Path, name: &str, size_bytes: u64) -> Option<(PathBuf, Entry)> {
+    let current = version_dir(root, SCHEMA_VERSION).join(name);
+    if let Some(entry) = std::fs::read(&current)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Entry>(&bytes).ok())
+    {
+        return (entry.size_bytes == size_bytes).then_some((current, entry));
+    }
+    let prefix = format!("{{\"size_bytes\":{size_bytes},");
+    let (version, path, bytes) = upgradable_versions().find_map(|v| {
+        let path = version_dir(root, v).join(name);
+        let bytes = std::fs::read(&path).ok()?;
+        bytes
+            .starts_with(prefix.as_bytes())
+            .then_some((v, path, bytes))
+    })?;
+    let entry = upgrade_entry_bytes(version, &bytes).ok()?;
+    Some((path, entry))
+}
+
+/// The entry name `demo_path` has, or had while its file was there: a file
+/// that is gone can't be canonicalized, so its nearest folder that is left is,
+/// and the rest of its path goes on that. With no folder left (the whole
+/// drive or share is gone, or its letter changed), the name is worked out
+/// from the path alone ([`verbatim_of_gone`]).
+fn name_even_if_gone(demo_path: &Path) -> Option<String> {
+    if demo_path.exists() {
+        return entry_name(demo_path);
+    }
+    let mut rest = Vec::new();
+    let mut at = demo_path;
+    let canonical = loop {
+        // A drive's or share's root has no file name: nothing above it is left.
+        let Some(part) = at.file_name() else {
+            break verbatim_of_gone(demo_path)?;
+        };
+        rest.push(part);
+        at = at.parent()?;
+        if let Ok(folder) = std::fs::canonicalize(at) {
+            break rest.iter().rev().fold(folder, |path, part| path.join(part));
+        }
+    };
+    Some(name_of_canonical(&canonical))
+}
+
+/// What Windows' canonicalize gave `path` while its drive or share was there:
+/// the verbatim form, `\\?\C:\...` for a drive and `\\?\UNC\server\share\...`
+/// for a share, so a demo whose drive letter changed or whose drive is
+/// unplugged keeps the entry name it had (#1973). `None` for a path with no
+/// drive or share, which never comes here off Windows: there the root is
+/// always left to canonicalize.
+fn verbatim_of_gone(path: &Path) -> Option<PathBuf> {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return None;
+    };
+    let mut out =
+        match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => PathBuf::from(format!(
+                r"\\?\{}:\",
+                char::from(letter.to_ascii_uppercase())
+            )),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => PathBuf::from(
+                format!(r"\\?\UNC\{}\{}\", server.to_str()?, share.to_str()?),
+            ),
+            _ => return None,
+        };
+    for part in parts {
+        match part {
+            Component::Normal(name) => out.push(name),
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    Some(out)
 }
 
 /// `bytes`, an entry schema `from` wrote, upgraded to the current schema in
@@ -283,6 +456,7 @@ impl WorkPlan {
         Self::from_parts(fresh, sizes)
     }
 
+    /// Builds a plan from per-demo flags saying whether each is cached (`fresh`) and per-demo file `sizes`, both in the order of the demos.
     pub fn from_parts(fresh: Vec<bool>, sizes: Vec<u64>) -> Self {
         let order = work_order(&fresh, &sizes);
         Self {
@@ -311,28 +485,45 @@ impl WorkPlan {
 }
 
 /// What reading `demo_path` through the cache will take, from the stat and
-/// the first few hundred bytes of each candidate entry; the demo itself is
-/// never opened. `None` when the demo can't be read at all.
+/// the candidate entries (an older one read whole, since only its content
+/// shows whether its upgrade re-parses, #1619); the demo itself is never
+/// opened. `None` when the demo can't be read at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheState {
     /// A current entry for the file as it is now ([`is_fresh`]).
     Current,
-    /// An older entry a step upgrades ([`has_older_entry`]). The upgrade can
-    /// still ask for a re-parse, which only the whole entry shows.
+    /// An older entry a step upgrades ([`has_older_entry`]) without asking for
+    /// a re-parse: the estimate runs the steps on the whole entry, writing
+    /// nothing (`older_entry_needs_parse`), so one that would re-parse is
+    /// `NeedsParse`.
     Upgradable,
     /// Neither, or the demo changed since: a full parse of this many bytes.
     NeedsParse(u64),
 }
 
+/// How the cache stands for `demo_path` under `root`.
+///
+/// Returns `None` when the demo file cannot be read.
 pub fn cache_state(root: &Path, demo_path: &Path) -> Option<CacheState> {
     let size = std::fs::metadata(demo_path).ok()?.len();
     Some(if is_fresh(root, demo_path) {
         CacheState::Current
-    } else if has_older_entry(root, demo_path) {
+    } else if has_older_entry(root, demo_path) && !older_entry_needs_parse(root, demo_path) {
         CacheState::Upgradable
     } else {
         CacheState::NeedsParse(size)
     })
+}
+
+/// Whether a scan will parse `demo_path` in full: no current entry, and no
+/// older one that upgrades (#1619). What the scan counts as a full read, so
+/// the read rate Studio learns from it is bytes parsed over time spent
+/// parsing, upgrades that ended in a re-parse included.
+pub fn is_full_read(root: &Path, demo_path: &Path) -> bool {
+    matches!(
+        cache_state(root, demo_path),
+        Some(CacheState::NeedsParse(_))
+    )
 }
 
 /// What a rescan of a list of demos has to do (#937): how many the cache has,
@@ -340,28 +531,144 @@ pub fn cache_state(root: &Path, demo_path: &Path) -> Option<CacheState> {
 /// demo that can't be read is in none of them: the scan skips it at once.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RescanEstimate {
+    /// Demos with a current entry.
     pub cached: u32,
+    /// Demos whose older entry a migration step upgrades.
     pub upgradable: u32,
+    /// Demos that need a full parse.
     pub to_parse: u32,
+    /// Total size in bytes of the demos that need a full parse.
     pub bytes_to_parse: u64,
 }
 
 impl RescanEstimate {
-    pub fn new<P: AsRef<Path>>(root: &Path, demos: &[P]) -> Self {
-        let mut estimate = Self::default();
-        for demo in demos {
-            match cache_state(root, demo.as_ref()) {
-                Some(CacheState::Current) => estimate.cached += 1,
-                Some(CacheState::Upgradable) => estimate.upgradable += 1,
-                Some(CacheState::NeedsParse(bytes)) => {
-                    estimate.to_parse += 1;
-                    estimate.bytes_to_parse += bytes;
+    /// What a rescan of `demos` has to do, read against the cache at `root`
+    /// (see [`Self::new_while`] for how it reads).
+    pub fn new<P: AsRef<Path> + Sync>(root: &Path, demos: &[P]) -> Self {
+        Self::new_while(root, demos, || true).unwrap_or_default()
+    }
+
+    /// As [`Self::new`], asking `keep_going` before each demo and giving up
+    /// with `None` once it says no: the estimate reads older entries whole
+    /// now (#1619), so one nobody waits for any more should stop.
+    ///
+    /// Reads on [`estimate_workers`] threads at once (#1714): an older entry
+    /// is ~240 KB of JSON, and one at a time each waits on the disk and then
+    /// the parse in turn (seconds for a few hundred on a cold disk). So
+    /// `keep_going` is called from several threads in no set order, and up to
+    /// `workers - 1` more times after its first no; the result is `None`
+    /// either way.
+    pub fn new_while<P: AsRef<Path> + Sync>(
+        root: &Path,
+        demos: &[P],
+        keep_going: impl Fn() -> bool + Sync,
+    ) -> Option<Self> {
+        Self::new_while_on(root, demos, keep_going, estimate_workers(demos.len()))
+    }
+
+    /// As [`Self::new_while`], on exactly `workers` threads (at least one):
+    /// for tests and for timing one worker count against another.
+    pub fn new_while_on<P: AsRef<Path> + Sync>(
+        root: &Path,
+        demos: &[P],
+        keep_going: impl Fn() -> bool + Sync,
+        workers: usize,
+    ) -> Option<Self> {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let next = AtomicUsize::new(0);
+        let stopped = AtomicBool::new(false);
+        // A test's replaced steps are per thread: the workers take them on.
+        #[cfg(test)]
+        let steps = migrations::this_threads_steps();
+        // A worker that panics stops the others (in a debug or test build;
+        // a release build aborts at once).
+        struct StopOnPanic<'a>(&'a AtomicBool);
+        impl Drop for StopOnPanic<'_> {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    self.0.store(true, Ordering::Relaxed);
                 }
-                None => {}
             }
         }
-        estimate
+        let work = || {
+            #[cfg(test)]
+            let _steps = migrations::use_steps(steps);
+            let _stop_on_panic = StopOnPanic(&stopped);
+            let mut part = Self::default();
+            while !stopped.load(Ordering::Relaxed) {
+                let Some(demo) = demos.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                    break;
+                };
+                if !keep_going() {
+                    stopped.store(true, Ordering::Relaxed);
+                    break;
+                }
+                part.count(cache_state(root, demo.as_ref()));
+            }
+            part
+        };
+        let parts: Vec<Self> = std::thread::scope(|scope| {
+            // A thread the OS refuses is one fewer worker, never a panic.
+            let threads: Vec<_> = (1..workers.max(1))
+                .filter_map(|_| std::thread::Builder::new().spawn_scoped(scope, work).ok())
+                .collect();
+            // This thread is one of the workers.
+            let mut parts = vec![work()];
+            for thread in threads {
+                parts.push(
+                    thread
+                        .join()
+                        .unwrap_or_else(|p| std::panic::resume_unwind(p)),
+                );
+            }
+            parts
+        });
+        if stopped.into_inner() {
+            return None;
+        }
+        Some(parts.into_iter().fold(Self::default(), |a, b| Self {
+            cached: a.cached + b.cached,
+            upgradable: a.upgradable + b.upgradable,
+            to_parse: a.to_parse + b.to_parse,
+            bytes_to_parse: a.bytes_to_parse + b.bytes_to_parse,
+        }))
     }
+
+    fn count(&mut self, state: Option<CacheState>) {
+        match state {
+            Some(CacheState::Current) => self.cached += 1,
+            Some(CacheState::Upgradable) => self.upgradable += 1,
+            Some(CacheState::NeedsParse(bytes)) => {
+                self.to_parse += 1;
+                self.bytes_to_parse += bytes;
+            }
+            None => {}
+        }
+    }
+}
+
+/// The most threads one rescan estimate reads on (#1714). Measured
+/// 2026-12-04 with `native/examples/estimate_timing.rs` on a 16-thread PC,
+/// 609 demos whose cache had only older entries, on a SATA SSD copied
+/// unbuffered (cold): 1 thread 7.1 s, 2 3.5 s, 4 1.8 s, 8 1.1 s, 16 0.7 s.
+/// Past 8 the gain is a few hundred ms.
+pub const MAX_ESTIMATE_WORKERS: usize = 8;
+
+/// How many threads the rescan estimate reads on on this PC (#1714).
+pub fn estimate_workers(demos: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    estimate_workers_for(cores, demos)
+}
+
+/// One per core but one, so a core stays free for the app (and a capture
+/// running beside it), at most [`MAX_ESTIMATE_WORKERS`], never more than
+/// there are demos, and at least one.
+fn estimate_workers_for(cores: usize, demos: usize) -> usize {
+    cores
+        .saturating_sub(1)
+        .min(MAX_ESTIMATE_WORKERS)
+        .min(demos)
+        .max(1)
 }
 
 /// Saves `analysis` as `demo_path`'s entry, and returns where. Best-effort:
@@ -433,6 +740,7 @@ pub struct DemoPlayer {
 pub struct DemoPlayers {
     /// "POV" or "HLTV".
     pub demo_type: String,
+    /// The players seen in the demo.
     pub players: Vec<DemoPlayer>,
 }
 
@@ -528,6 +836,18 @@ pub fn cached_demo_paths(root: &Path) -> Vec<String> {
     paths.sort();
     paths.dedup();
     paths
+}
+
+/// The file info of `demo_path`'s entry, if it has one for the file as it is
+/// now, from the entry's first bytes. A copy Studio plays in place of a demo
+/// keeps the original's file info (`native::patch::copy_cache`'s
+/// `seed_analysis`), so this names the demo a copy was made from. Only the
+/// current folder counts, as for [`is_fresh`].
+pub fn fresh_file_info(root: &Path, demo_path: &Path) -> Option<FileInfo> {
+    let (stamp, entry) = (stamp(demo_path)?, entry_path(root, demo_path)?);
+    starts_with_stamp(&entry, stamp)
+        .then(|| head_file_info(&entry))
+        .flatten()
 }
 
 /// How much of an entry [`head_file_info`] reads: the stamp and the file
@@ -664,6 +984,184 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A demo at `name` in `dir` with an entry under `root`.
+    fn cached_demo(dir: &Path, root: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let demo = dir.join(name);
+        std::fs::write(&demo, bytes).unwrap();
+        store(
+            root,
+            &demo,
+            &FileInfo::of(&demo).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
+        demo
+    }
+
+    #[test]
+    fn a_moved_demos_entry_follows_it_to_its_new_path() {
+        let dir = scratch("follow_moved");
+        let root = dir.join("cache");
+        let old = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let old_entry = entry_path(&root, &old).unwrap();
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        let new = dir.join("moved").join("renamed.dem");
+        std::fs::rename(&old, &new).unwrap();
+        assert!(!is_fresh(&root, &new));
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        let (info, _) = load(&root, &new).unwrap();
+        assert_eq!(info.name, "renamed.dem");
+        assert_eq!(info.path, new.to_string_lossy());
+        assert!(load_players(&root, &new).is_some());
+        // The old file is gone, so its entry and players file go too.
+        assert!(!old_entry.exists());
+        assert!(!old_entry.with_extension("players.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_followed_to_a_copy_stays_for_the_file_still_there() {
+        let dir = scratch("follow_copy");
+        let root = dir.join("cache");
+        let original = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let copy = dir.join("x copy.dem");
+        std::fs::copy(&original, &copy).unwrap();
+
+        assert!(follow_moved_demo(&root, &original, &copy));
+        assert!(is_fresh(&root, &copy));
+        assert!(is_fresh(&root, &original));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_is_not_given_to_a_file_of_another_size() {
+        let dir = scratch("follow_other");
+        let root = dir.join("cache");
+        let old = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let other = dir.join("y.dem");
+        std::fs::write(&other, b"another demo, longer").unwrap();
+        std::fs::remove_file(&old).unwrap();
+
+        assert!(!follow_moved_demo(&root, &old, &other));
+        assert!(!is_fresh(&root, &other));
+        // Kept: it was not used.
+        let kept = version_dir(&root, SCHEMA_VERSION).join(name_even_if_gone(&old).unwrap());
+        assert!(kept.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_gone_from_disk_keeps_the_entry_name_it_had() {
+        let dir = scratch("gone_name");
+        let demo = dir.join("x.dem");
+        std::fs::write(&demo, b"not really a demo").unwrap();
+        let name = entry_name(&demo).unwrap();
+        std::fs::remove_file(&demo).unwrap();
+        assert_eq!(name_even_if_gone(&demo).as_deref(), Some(name.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_whose_folder_was_renamed_keeps_the_entry_name_it_had() {
+        let dir = scratch("gone_folder_name");
+        std::fs::create_dir_all(dir.join("before").join("inner")).unwrap();
+        let demo = dir.join("before").join("inner").join("x.dem");
+        std::fs::write(&demo, b"not really a demo").unwrap();
+        let name = entry_name(&demo).unwrap();
+        std::fs::rename(dir.join("before"), dir.join("after")).unwrap();
+        assert!(!demo.exists());
+        assert_eq!(name_even_if_gone(&demo).as_deref(), Some(name.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_moved_demos_entry_follows_it_when_its_folder_was_renamed() {
+        let dir = scratch("follow_renamed_folder");
+        let root = dir.join("cache");
+        std::fs::create_dir_all(dir.join("before")).unwrap();
+        let old = cached_demo(&dir.join("before"), &root, "x.dem", b"not really a demo");
+        let old_entry = entry_path(&root, &old).unwrap();
+        std::fs::rename(dir.join("before"), dir.join("after")).unwrap();
+        let new = dir.join("after").join("x.dem");
+        assert!(!is_fresh(&root, &new));
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        assert!(is_fresh(&root, &new));
+        assert!(!old_entry.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_schema_entry_follows_a_moved_demo() {
+        let _steps = migrations::use_steps(migrations::V7_UPGRADES);
+        let dir = scratch("follow_older");
+        let root = dir.join("cache");
+        let old = dir.join("x.dem");
+        std::fs::write(&old, b"not really a demo").unwrap();
+        write_old(&root, 7, &old, stamp(&old).unwrap(), &empty_v7());
+        let old_entry = version_dir(&root, 7).join(entry_name(&old).unwrap());
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        let new = dir.join("moved").join("x.dem");
+        std::fs::rename(&old, &new).unwrap();
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        assert!(is_fresh(&root, &new));
+        let (info, _) = load(&root, &new).unwrap();
+        assert_eq!(info.path, new.to_string_lossy());
+        // The old file is gone, so its older entry goes too.
+        assert!(!old_entry.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drive letter no drive has on this PC, for a demo whose drive is gone.
+    #[cfg(windows)]
+    fn free_drive_letter() -> Option<char> {
+        (b'D'..=b'Z')
+            .rev()
+            .map(char::from)
+            .find(|letter| !Path::new(&format!(r"{letter}:\")).exists())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_on_a_drive_that_is_gone_keeps_the_entry_name_it_had() {
+        let Some(letter) = free_drive_letter() else {
+            return;
+        };
+        let canonical = format!(r"\\?\{letter}:\demos\x.dem");
+        let expected = name_of_canonical(Path::new(&canonical));
+        let demo = PathBuf::from(format!(r"{letter}:\demos\x.dem"));
+        assert_eq!(name_even_if_gone(&demo), Some(expected.clone()));
+        // A lower-case letter names the same drive.
+        let lower = PathBuf::from(format!(r"{}:\demos\x.dem", letter.to_ascii_lowercase()));
+        assert_eq!(name_even_if_gone(&lower), Some(expected));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_whose_drive_is_gone_follows_to_its_new_drive() {
+        let Some(letter) = free_drive_letter() else {
+            return;
+        };
+        let dir = scratch("follow_gone_drive");
+        let root = dir.join("cache");
+        // The entry as it was written while the demo was on the gone drive.
+        let new = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let old = PathBuf::from(format!(r"{letter}:\demos\x.dem"));
+        let from = version_dir(&root, SCHEMA_VERSION).join(name_even_if_gone(&old).unwrap());
+        let written = entry_path(&root, &new).unwrap();
+        std::fs::rename(&written, &from).unwrap();
+        std::fs::rename(players_path_of(&written), players_path_of(&from)).unwrap();
+        assert!(!is_fresh(&root, &new));
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        assert!(is_fresh(&root, &new));
+        assert!(load_players(&root, &new).is_some());
+        assert!(!from.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Writes `analysis` (JSON) as `demo`'s entry in schema `version`'s
     /// folder, stamped `stamp`.
     fn write_old(root: &Path, version: u32, demo: &Path, stamp: (u64, u64), analysis: &str) {
@@ -787,6 +1285,462 @@ mod tests {
         assert_eq!(plan.fresh, [false, true]);
         assert_eq!(plan.sizes, [21, 11]);
         assert_eq!(plan.order, [1, 0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The CI fixture's analysis as JSON, `change`d: a whole entry every
+    /// step can run on and the current schema can load, which the estimate
+    /// needs now that it reads entries whole (#1619).
+    fn fixture_entry(change: impl FnOnce(&mut serde_json::Value)) -> String {
+        let mut value = serde_json::to_value(crate::tests_fixture::analysis()).unwrap();
+        change(&mut value);
+        value.to_string()
+    }
+
+    /// Writes `analysis` as `version`'s entry for a demo named `name` holding
+    /// `bytes`, and prices it.
+    fn price_old_entry(
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        version: u32,
+        analysis: &str,
+    ) -> CacheState {
+        let demo = dir.join(format!("{name}.dem"));
+        std::fs::write(&demo, bytes).unwrap();
+        write_old(
+            &dir.join("cache"),
+            version,
+            &demo,
+            stamp(&demo).unwrap(),
+            analysis,
+        );
+        cache_state(&dir.join("cache"), &demo).unwrap()
+    }
+
+    #[test]
+    fn a_v16_hltv_entry_is_priced_as_a_parse_and_a_pov_one_as_an_upgrade() {
+        // #1539: v16 to v17 re-parses a demo whose header has no map checksum.
+        let dir = scratch("v16_estimate");
+        let checksum = |n: u64| fixture_entry(|v| v["demo_info"]["map_checksum"] = n.into());
+        assert_eq!(
+            price_old_entry(&dir, "pov", b"a pov demo", 16, &checksum(7)),
+            CacheState::Upgradable
+        );
+        assert_eq!(
+            price_old_entry(&dir, "hltv", b"an hltv demo", 16, &checksum(0)),
+            CacheState::NeedsParse(12)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_v17_entry_with_no_playback_time_is_priced_as_a_parse() {
+        // #1541: v17 to v18 re-parses a demo whose directory gave no length.
+        let dir = scratch("v17_estimate");
+        let timed = |t: f64| fixture_entry(|v| v["demo_info"]["playback_time"] = t.into());
+        assert_eq!(
+            price_old_entry(&dir, "timed", b"a timed demo", 17, &fixture_entry(|_| {})),
+            CacheState::Upgradable
+        );
+        assert_eq!(
+            price_old_entry(&dir, "untimed", b"an untimed demo", 17, &timed(0.0)),
+            CacheState::NeedsParse(15)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_v18_entry_with_a_doubled_playback_time_is_priced_as_a_parse() {
+        // #1555 (recovered_m3_h2_v10.dem): 2680.7 s over a 1345 s span.
+        // #1619: the estimate used to call every v18 entry a quick upgrade.
+        let dir = scratch("v18_estimate");
+        let span = |time: f64, secs: u64| {
+            fixture_entry(|v| {
+                v["demo_info"]["playback_time"] = time.into();
+                v["state"]["current_time"]["real_offset"] =
+                    serde_json::json!({"secs": secs, "nanos": 0});
+            })
+        };
+        assert_eq!(
+            price_old_entry(&dir, "doubled", b"doubled", 18, &span(2680.7, 1345)),
+            CacheState::NeedsParse(7)
+        );
+        assert_eq!(
+            price_old_entry(&dir, "honest", b"honest!", 18, &span(1350.0, 1345)),
+            CacheState::Upgradable
+        );
+        // The untouched fixture is no re-parse either.
+        assert_eq!(
+            price_old_entry(&dir, "plain", b"plain", 18, &fixture_entry(|_| {})),
+            CacheState::Upgradable
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_v19_entry_with_a_projectile_kill_at_a_respawn_is_priced_as_a_parse() {
+        // #1591 / #1619: the kills and mortality that decide it sit deep in
+        // the entry, past the head the estimate peeks at first.
+        let dir = scratch("v19_estimate");
+        let at_respawn = fixture_entry(|v| {
+            let time = |s: u64| {
+                serde_json::json!({"real_offset": {"secs": s, "nanos": 0},
+                    "viewdemo_offset": {"secs": s, "nanos": 0}, "frame_index": 0})
+            };
+            let player = &mut v["state"]["players"][0];
+            player["mortality"] = serde_json::json!([
+                [time(100), "Alive"],
+                [time(137), "Dead"],
+                [time(139), "Alive"],
+            ]);
+            player["kill_streaks"] = serde_json::json!([
+                {"kills": [[time(139), "StickGrenade", "victim"]]}
+            ]);
+        });
+        assert_eq!(
+            price_old_entry(&dir, "respawn", b"at respawn", 19, &at_respawn),
+            CacheState::NeedsParse(10)
+        );
+        assert_eq!(
+            price_old_entry(&dir, "fixture", b"a fixture", 19, &fixture_entry(|_| {})),
+            CacheState::Upgradable
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stale_older_entry_does_not_decide_when_a_newer_one_upgrades() {
+        // The upgrade takes the newest older folder's entry, so the estimate
+        // must too: the v17 one here would re-parse, the v19 one does not.
+        let dir = scratch("newest_estimate");
+        let root = dir.join("cache");
+        let demo = dir.join("both.dem");
+        std::fs::write(&demo, b"both").unwrap();
+        let untimed = fixture_entry(|v| v["demo_info"]["playback_time"] = 0.0.into());
+        write_old(&root, 17, &demo, stamp(&demo).unwrap(), &untimed);
+        write_old(
+            &root,
+            19,
+            &demo,
+            stamp(&demo).unwrap(),
+            &fixture_entry(|_| {}),
+        );
+        assert_eq!(cache_state(&root, &demo), Some(CacheState::Upgradable));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_newest_entry_that_reparses_is_a_parse_though_an_older_one_would_upgrade() {
+        // The mirror of the test above: the upgrade stops at the newest entry
+        // (v18, a doubled time) and re-parses, never falling back to the v17 one that would upgrade.
+        let dir = scratch("newest_reparses");
+        let root = dir.join("cache");
+        let demo = dir.join("both.dem");
+        std::fs::write(&demo, b"both").unwrap();
+        let stamp = stamp(&demo).unwrap();
+        write_old(&root, 17, &demo, stamp, &fixture_entry(|_| {}));
+        write_old(
+            &root,
+            18,
+            &demo,
+            stamp,
+            &fixture_entry(|v| v["demo_info"]["playback_time"] = 9000.0.into()),
+        );
+        assert_eq!(cache_state(&root, &demo), Some(CacheState::NeedsParse(4)));
+        assert!(is_full_read(&root, &demo));
+        assert!(matches!(
+            upgrade(&root, &demo),
+            Err(NotUpgraded::NeedsReparse(_))
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreadable_newest_entry_is_skipped_by_the_estimate_as_by_the_upgrade() {
+        // A directory where the v19 entry should be can't be read: both fall
+        // through to the v18 entry that upgrades.
+        let dir = scratch("unreadable_newest");
+        let root = dir.join("cache");
+        let demo = dir.join("d.dem");
+        std::fs::write(&demo, b"demo").unwrap();
+        let stamp = stamp(&demo).unwrap();
+        write_old(&root, 18, &demo, stamp, &fixture_entry(|_| {}));
+        std::fs::create_dir_all(version_dir(&root, 19).join(entry_name(&demo).unwrap())).unwrap();
+        assert_eq!(cache_state(&root, &demo), Some(CacheState::Upgradable));
+        assert!(upgrade(&root, &demo).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every file under `dir` with its bytes, in path order.
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(at) = todo.pop() {
+            for entry in std::fs::read_dir(at).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    todo.push(path);
+                } else {
+                    files.push((path.clone(), std::fs::read(&path).unwrap()));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn the_estimate_writes_nothing_into_the_cache() {
+        let dir = scratch("estimate_writes_nothing");
+        let root = dir.join("cache");
+        for (version, name) in [(16, "a"), (17, "b"), (18, "c"), (19, "d")] {
+            let demo = dir.join(format!("{name}.dem"));
+            std::fs::write(&demo, name).unwrap();
+            write_old(
+                &root,
+                version,
+                &demo,
+                stamp(&demo).unwrap(),
+                &fixture_entry(|_| {}),
+            );
+        }
+        let before = snapshot(&root);
+        let demos: Vec<_> = ["a", "b", "c", "d"]
+            .iter()
+            .map(|n| dir.join(format!("{n}.dem")))
+            .collect();
+        let estimate = RescanEstimate::new(&root, &demos);
+        assert_eq!(estimate.upgradable, 4);
+        assert_eq!(snapshot(&root), before);
+        assert!(!root.join(format!("v{SCHEMA_VERSION}")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_older_entry_is_a_parse_and_the_upgrade_agrees() {
+        let dir = scratch("damaged_entries");
+        let root = dir.join("cache");
+        let good = fixture_entry(|_| {});
+        let nested = "[".repeat(100_000);
+        let cases: [(&str, String); 5] = [
+            ("empty", String::new()),
+            ("null", "null".into()),
+            ("array", "[]".into()),
+            ("nested", nested),
+            ("truncated", good[..good.len() / 2].to_string()),
+        ];
+        for version in [16, 17, 18, 19] {
+            for (name, analysis) in &cases {
+                let demo = dir.join(format!("{name}{version}.dem"));
+                std::fs::write(&demo, b"x").unwrap();
+                write_old(&root, version, &demo, stamp(&demo).unwrap(), analysis);
+                assert_eq!(
+                    cache_state(&root, &demo),
+                    Some(CacheState::NeedsParse(1)),
+                    "{name} v{version}"
+                );
+                assert!(upgrade(&root, &demo).is_err(), "{name} v{version}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_estimate_stops_before_the_last_demo() {
+        let dir = scratch("cancelled_estimate");
+        let root = dir.join("cache");
+        let demos: Vec<_> = (0..5).map(|i| dir.join(format!("{i}.dem"))).collect();
+        for demo in &demos {
+            std::fs::write(demo, b"demo").unwrap();
+        }
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = AtomicUsize::new(0);
+        let keep_going = || asked.fetch_add(1, Ordering::SeqCst) < 2;
+        let cancelled = RescanEstimate::new_while_on(&root, &demos, keep_going, 1);
+        assert_eq!(cancelled, None);
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            3,
+            "asked before each demo, stopped at the third"
+        );
+        let all = RescanEstimate::new_while(&root, &demos, || true).unwrap();
+        assert_eq!(all.to_parse, 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_estimate_on_several_threads_matches_one_thread() {
+        // #1714: the threads split the demos; the totals must not change.
+        let dir = scratch("estimate_threads");
+        let root = dir.join("cache");
+        let mut demos = Vec::new();
+        for i in 0..24 {
+            let demo = dir.join(format!("{i}.dem"));
+            std::fs::write(&demo, vec![b'x'; i + 1]).unwrap();
+            match i % 3 {
+                // An older entry that upgrades.
+                0 => write_old(
+                    &root,
+                    19,
+                    &demo,
+                    stamp(&demo).unwrap(),
+                    &fixture_entry(|_| {}),
+                ),
+                // An older entry too damaged to upgrade: a parse.
+                1 => write_old(&root, 19, &demo, stamp(&demo).unwrap(), "{"),
+                // No entry: a parse.
+                _ => {}
+            }
+            demos.push(demo);
+        }
+        demos.push(dir.join("missing.dem"));
+        let one = RescanEstimate::new_while_on(&root, &demos, || true, 1).unwrap();
+        assert_eq!(one.upgradable, 8);
+        assert_eq!(one.to_parse, 16);
+        for workers in [2, 4, 8, 40] {
+            assert_eq!(
+                RescanEstimate::new_while_on(&root, &demos, || true, workers),
+                Some(one),
+                "{workers} workers"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_estimate_leaves_a_core_free_and_reads_on_at_most_eight_threads() {
+        assert_eq!(estimate_workers_for(1, 1000), 1);
+        assert_eq!(estimate_workers_for(2, 1000), 1);
+        assert_eq!(estimate_workers_for(4, 1000), 3);
+        assert_eq!(estimate_workers_for(16, 1000), MAX_ESTIMATE_WORKERS);
+        assert_eq!(estimate_workers_for(16, 2), 2);
+        assert_eq!(estimate_workers_for(16, 0), 1);
+        assert!((1..=MAX_ESTIMATE_WORKERS).contains(&estimate_workers(1000)));
+    }
+
+    /// `n` demos with no entry, for the thread tests.
+    fn plain_demos(dir: &Path, n: usize) -> Vec<PathBuf> {
+        (0..n)
+            .map(|i| {
+                let demo = dir.join(format!("{i}.dem"));
+                std::fs::write(&demo, b"demo").unwrap();
+                demo
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_estimate_really_reads_on_several_threads() {
+        // #1714: without this, an estimate that quietly ran on one thread
+        // would pass every other test.
+        let dir = scratch("estimate_thread_ids");
+        let demos = plain_demos(&dir, 40);
+        let seen = std::sync::Mutex::new(std::collections::HashSet::new());
+        let all_started = std::sync::Condvar::new();
+        let keep_going = || {
+            let mut ids = seen.lock().unwrap();
+            ids.insert(std::thread::current().id());
+            all_started.notify_all();
+            // Each worker holds its demo until four workers have one, so a
+            // busy machine can't let one worker read every demo before the
+            // others are scheduled (#1951). When fewer than four start, the
+            // workers that did start fail at their first timeout, not after
+            // one 10 s wait per demo. The lock is let go first, so the others
+            // fail with this message too, not on a poisoned lock.
+            let (ids, timeout) = all_started
+                .wait_timeout_while(ids, std::time::Duration::from_secs(10), |ids| ids.len() < 4)
+                .unwrap();
+            let started = ids.len();
+            drop(ids);
+            assert!(!timeout.timed_out(), "only {started} of 4 workers started");
+            true
+        };
+        RescanEstimate::new_while_on(&dir.join("cache"), &demos, keep_going, 4).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_estimate_stops_every_thread() {
+        // One no, on whichever thread asks first, stops them all: the others
+        // finish the demo in hand and read no more, though `keep_going`
+        // would say yes to them.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = scratch("estimate_stops_all");
+        let demos = plain_demos(&dir, 200);
+        let asked = AtomicUsize::new(0);
+        let cancelled = RescanEstimate::new_while_on(
+            &dir.join("cache"),
+            &demos,
+            || {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                asked.fetch_add(1, Ordering::SeqCst) != 0
+            },
+            4,
+        );
+        assert_eq!(cancelled, None);
+        assert!(asked.load(Ordering::SeqCst) <= 8, "{asked:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_estimate_thread_uses_the_steps_a_test_set() {
+        // The steps are per thread in a test: with only the calling thread's
+        // V7_UPGRADES, the workers' v7 entries would price as parses.
+        let _steps = migrations::use_steps(migrations::V7_UPGRADES);
+        let dir = scratch("estimate_thread_steps");
+        let root = dir.join("cache");
+        let demos = plain_demos(&dir, 8);
+        for demo in &demos {
+            write_old(&root, 7, demo, stamp(demo).unwrap(), &empty_v7());
+        }
+        // Slow enough that every worker takes some of the demos.
+        let keep_going = || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            true
+        };
+        let estimate = RescanEstimate::new_while_on(&root, &demos, keep_going, 4).unwrap();
+        assert_eq!(estimate.upgradable, 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_whose_older_entry_reparses_counts_as_a_full_read() {
+        // #1619: the scan's learned read rate must count the demos it
+        // actually parsed, upgrades that ended in a re-parse included.
+        let dir = scratch("full_read");
+        let root = dir.join("cache");
+        let [upgrades, reparses, none, fresh] =
+            ["up", "re", "none", "fresh"].map(|n| dir.join(format!("{n}.dem")));
+        for demo in [&upgrades, &reparses, &none, &fresh] {
+            std::fs::write(demo, b"demo").unwrap();
+        }
+        write_old(
+            &root,
+            19,
+            &upgrades,
+            stamp(&upgrades).unwrap(),
+            &fixture_entry(|_| {}),
+        );
+        write_old(
+            &root,
+            18,
+            &reparses,
+            stamp(&reparses).unwrap(),
+            &fixture_entry(|v| v["demo_info"]["playback_time"] = 9000.0.into()),
+        );
+        store(
+            &root,
+            &fresh,
+            &FileInfo::of(&fresh).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
+        assert!(!is_full_read(&root, &upgrades));
+        assert!(is_full_read(&root, &reparses));
+        assert!(is_full_read(&root, &none));
+        assert!(!is_full_read(&root, &fresh));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -39,6 +39,10 @@ pub mod game_handoff;
 /// (#207).
 pub mod crash_maps;
 
+/// Help > Report a problem: the files, versions and zip a report holds
+/// (#934).
+pub mod problem_report;
+
 /// Caching many demos ahead of time (#569).
 pub mod demo_cache;
 
@@ -101,10 +105,14 @@ pub mod crosshair_import;
 /// Configuration › Paths: the Anniversary menus at the pre-Anniversary size,
 /// through a scheme copy in the addon folder (#985).
 pub mod menu_scale;
+/// Where a project's demos went when they are not at their saved path (#21).
+pub mod moved_demos;
 /// Who is in a demo, from a small index beside the analyzer cache (#437).
 pub mod player_index;
 /// Configuration > Players and the file the hook DLL reads it from (#428).
 pub mod player_overrides;
+/// Find by Player: every demo a player is in, read fast (#2061).
+pub mod player_search;
 /// The review mode's queue and answers (#623).
 pub mod review_queue;
 
@@ -144,12 +152,12 @@ where
     let mut file = fs::OpenOptions::new()
         .read(true)
         .open(demo_path)
-        .map_err(|e| format!("Could not open {}: {}", demo_path.display(), e))?;
+        .map_err(|e| messages::demo_files::analysis_could_not_open(demo_path.display(), e))?;
 
     let mut bytes: Vec<u8> = vec![];
 
     file.read_to_end(&mut bytes)
-        .map_err(|e| format!("Could not read {}: {}", demo_path.display(), e))?;
+        .map_err(|e| messages::demo_files::analysis_could_not_read(demo_path.display(), e))?;
 
     let analysis = Analysis::try_from_bytes_decoding(bytes.as_slice(), sounds, progress_cb)?;
     let file_info = FileInfo::of(demo_path)?;
@@ -194,12 +202,36 @@ pub fn run_analyzer_cached_decoding<F>(
 where
     F: FnMut(usize, usize),
 {
-    let root = analyzer_cache_root();
-    if let Some((file_info, analysis)) = analysis::cache::load(&root, demo_path) {
+    run_analyzer_cached_in(
+        &analyzer_cache_root(),
+        &patch::entity_counts::EntityCounts::studio(),
+        demo_path,
+        sounds,
+        progress_cb,
+    )
+}
+
+/// [`run_analyzer_cached_decoding`] with its cache at `root`. A miss reads the
+/// whole demo, so its entity count is kept in `counts` too, and a review of
+/// the demo needn't read it again (#1962). A hit keeps none: an entry's stamp
+/// is too loose to vouch for one (`patch::entity_counts`).
+fn run_analyzer_cached_in<F>(
+    root: &std::path::Path,
+    counts: &patch::entity_counts::EntityCounts,
+    demo_path: &PathBuf,
+    sounds: analysis::Sounds,
+    progress_cb: F,
+) -> Result<(FileInfo, Analysis, bool), String>
+where
+    F: FnMut(usize, usize),
+{
+    if let Some((file_info, analysis)) = analysis::cache::load(root, demo_path) {
         return Ok((file_info, analysis, true));
     }
+    let before_read = patch::entity_counts::FileId::of(demo_path);
     let (file_info, analysis) = run_analyzer_decoding(demo_path, sounds, progress_cb)?;
-    store_in_analyzer_cache(&root, demo_path, &file_info, &analysis);
+    counts.keep_analysed(demo_path, before_read.as_ref(), &analysis.demo_info);
+    store_in_analyzer_cache(root, demo_path, &file_info, &analysis);
     Ok((file_info, analysis, false))
 }
 
@@ -353,20 +385,44 @@ pub fn activity_log_dir() -> std::path::PathBuf {
 /// from a genuine capture that failed. It also means `cargo test` silently
 /// mutates a user file outside the repo. See issue #64.
 ///
-/// Two ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
-/// an integration test, a packaging check, someone reproducing a bug without
-/// stamping on their real record — and a `cfg(test)` build redirects itself.
-/// The env var is checked first so a test binary compiled *without* `cfg(test)`
-/// (an integration test, or another crate's tests linking this one as an
-/// ordinary dependency) can still be pointed somewhere safe.
+/// Three ways in. `DOD_STUDIO_LOG_DIR` redirects it for anyone who needs it —
+/// a packaging check, someone reproducing a bug without stamping on their
+/// real record — a `cfg(test)` build redirects itself, and so does a build with
+/// the `test-log-redirect` feature, which `native`'s own and
+/// `studio/src-tauri`'s `[dev-dependencies]` switch on. That covers
+/// integration tests, doctests, examples, `--release` test runs and other
+/// crates' tests that link this one without `cfg(test)` (#1867, #1883). A
+/// normal build, `cargo run`, `npm run tauri dev` and `tauri build` never get
+/// the feature. The env var is checked first so any of them can be pointed
+/// somewhere more specific. Only a crate that links `native` without the
+/// dev-dependency is not covered. An exe that a test or `--all-targets` build
+/// left in `target/debug` carries the feature until a plain build replaces it;
+/// it says so in the first line of its log ([`redirect_notice`]).
 fn redirected_log_dir() -> Option<std::path::PathBuf> {
     if let Some(dir) = std::env::var_os("DOD_STUDIO_LOG_DIR") {
         return Some(std::path::PathBuf::from(dir));
     }
-    if cfg!(test) {
+    if redirects_by_build() {
         return Some(std::env::temp_dir().join("dod_studio_test_logs"));
     }
     None
+}
+
+/// The line a redirected log starts with, when the build (not the env var)
+/// did the redirecting, so a redirected exe says where its log went.
+fn redirect_notice() -> Option<String> {
+    if std::env::var_os("DOD_STUDIO_LOG_DIR").is_some() || !redirects_by_build() {
+        return None;
+    }
+    Some(messages::activity_log_redirected_by_build(
+        activity_log_dir().display(),
+    ))
+}
+
+/// Whether this build redirects the log by itself: a unit-test build, or one
+/// with the `test-log-redirect` feature.
+const fn redirects_by_build() -> bool {
+    cfg!(any(test, feature = "test-log-redirect"))
 }
 
 /// Path `log_markdown` is currently writing to — one file per calendar day
@@ -376,8 +432,7 @@ fn redirected_log_dir() -> Option<std::path::PathBuf> {
 /// Exposed so the frontend can offer a "View Logs" affordance without
 /// duplicating the path logic.
 pub fn activity_log_path() -> std::path::PathBuf {
-    use chrono::Local;
-    activity_log_dir().join(format!("activity_{}.md", Local::now().format("%Y%m%d")))
+    activity_log_dir().join(format!("activity_{}.md", activity_log_day()))
 }
 
 /// Deletes `activity_*.md` files beyond `MAX_RETAINED_ACTIVITY_LOG_DAYS` —
@@ -405,17 +460,102 @@ fn prune_old_activity_logs(dir: &std::path::Path) {
     }
 }
 
+/// The local date (`yyyymmdd`) of the activity log file a line written now
+/// goes to. Private: state that must restart with each day's file (#1886)
+/// takes the day from [`log_markdown_on_day`], since a day read here and a
+/// line logged after it can fall either side of midnight (#2000).
+fn activity_log_day() -> String {
+    log_day(chrono::Local::now())
+}
+
+/// The activity log day file a line written at `at` goes to.
+fn log_day(at: chrono::DateTime<chrono::Local>) -> String {
+    at.format("%Y%m%d").to_string()
+}
+
+/// Held while a line is written, so two threads' lines never interleave and
+/// the session header and midnight pointers are written once.
+static LOG_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Appends `msg` to today's activity log as one timestamped line.
 pub fn log_markdown(msg: &str) {
+    log_markdown_on_day(|_| Some(msg));
+}
+
+/// [`log_markdown`] for a line that depends on the day file it goes to:
+/// `line` gets that file's day (`yyyymmdd`, as in its name) and returns the
+/// line, or `None` to write nothing. The day is read once, under the log's
+/// lock, so once-per-day state and the file it is about agree across
+/// midnight (#2000). `line` must not log.
+pub fn log_markdown_on_day<S: std::fmt::Display>(line: impl FnOnce(&str) -> Option<S>) {
+    log_line_at(chrono::Local::now, line);
+}
+
+/// [`log_markdown_on_day`] with the clock passed in, for tests.
+fn log_line_at<S: std::fmt::Display>(
+    now: impl FnOnce() -> chrono::DateTime<chrono::Local>,
+    line: impl FnOnce(&str) -> Option<S>,
+) {
+    let _guard = lock_or_recover(&LOG_MUTEX);
+    write_log_line(now, line);
+}
+
+/// [`log_markdown`] for a panic hook, which can run on a thread that is
+/// already inside `log_markdown` holding its lock: waiting there would hang
+/// the process instead of letting it end. When the lock is free (the usual
+/// case) the line goes through the normal path; when it is held, by this
+/// thread or another, the line is appended on its own, with no session
+/// header or midnight pointer, since a line that may interleave is better
+/// than none.
+pub fn log_markdown_from_panic(msg: &str) {
+    match LOG_MUTEX.try_lock() {
+        Ok(_guard) => write_log_line(chrono::Local::now, |_| Some(msg)),
+        // A thread that panicked while writing earlier left it poisoned; the
+        // log itself is still fine to append to.
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+            let _guard = poisoned.into_inner();
+            write_log_line(chrono::Local::now, |_| Some(msg));
+        }
+        Err(std::sync::TryLockError::WouldBlock) => append_bare_line(msg),
+    }
+}
+
+/// `msg` as one activity-log line, `* [HH:MM:SS] msg`, with its newline.
+fn timestamped_line(msg: &str) -> String {
+    format!("* [{}] {}\n", chrono::Local::now().format("%H:%M:%S"), msg)
+}
+
+/// One timestamped line appended to today's file, nothing else.
+fn append_bare_line(msg: &str) {
+    use std::io::Write;
+    // Best effort throughout: this runs as the process ends, with nowhere
+    // left to report a folder or a write that failed.
+    let _ = std::fs::create_dir_all(activity_log_dir());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(activity_log_path())
+    {
+        let _ = f.write_all(timestamped_line(msg).as_bytes());
+        let _ = f.sync_all();
+    }
+}
+
+/// The body of [`log_line_at`]; the caller holds [`LOG_MUTEX`].
+fn write_log_line<S: std::fmt::Display>(
+    now: impl FnOnce() -> chrono::DateTime<chrono::Local>,
+    line: impl FnOnce(&str) -> Option<S>,
+) {
     {
         use chrono::Local;
         use std::io::Write;
 
-        static LOG_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = lock_or_recover(&LOG_MUTEX);
-
         let dir = activity_log_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let today = Local::now().format("%Y%m%d").to_string();
+        let today = log_day(now());
+        let Some(msg) = line(&today) else {
+            return;
+        };
         let log_path_md = dir.join(format!("activity_{}.md", today));
         let is_first_write =
             !SESSION_HEADER_WRITTEN.swap(true, std::sync::atomic::Ordering::SeqCst);
@@ -476,9 +616,11 @@ pub fn log_markdown(msg: &str) {
                     "\n\n========== New Session: {} ====================\n",
                     time_str
                 );
+                if let Some(notice) = redirect_notice() {
+                    let _ = writeln!(f, "* {}", notice);
+                }
             }
-            let time_str = Local::now().format("%H:%M:%S").to_string();
-            let _ = writeln!(f, "* [{}] {}", time_str, msg);
+            let _ = f.write_all(timestamped_line(&msg.to_string()).as_bytes());
             let _ = f.sync_all();
         }
     }
@@ -499,7 +641,7 @@ mod activity_log_tests {
     /// enough others to make the interleaving likely. Any test that reads or
     /// writes through `redirected_log_dir()` must hold this for its full
     /// touch-env-through-assert span, not just the `set_var` call.
-    static ENV_VAR_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) static ENV_VAR_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// The invariant: a test run must not write outside the repo and its
     /// scratch. This is the one that matters — everything else here just
@@ -516,6 +658,37 @@ mod activity_log_tests {
             !activity_log_path().starts_with(&real),
             "the log file landed inside the user's own log directory"
         );
+    }
+
+    #[test]
+    fn a_cfg_test_build_redirects_without_the_env_var() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        assert!(redirects_by_build());
+        let previous = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") };
+        let got = redirected_log_dir();
+        if let Some(p) = previous {
+            unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) };
+        }
+        let got = got.expect("a test build redirects the activity log");
+        assert!(got.ends_with("dod_studio_test_logs"));
+    }
+
+    #[test]
+    fn a_redirected_build_says_where_its_log_went() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let previous = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") };
+        let notice = redirect_notice();
+        unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", "somewhere") };
+        let with_env = redirect_notice();
+        match previous {
+            Some(p) => unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) },
+            None => unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") },
+        }
+        let notice = notice.expect("a test build says its log was redirected");
+        assert!(notice.contains("dod_studio_test_logs"));
+        assert_eq!(with_env, None, "the env var is the user's own choice");
     }
 
     #[test]
@@ -546,6 +719,95 @@ mod activity_log_tests {
         assert!(path.exists(), "nothing was written to {}", path.display());
         let body = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(body.contains("activity log redirect probe"));
+    }
+
+    /// #2000: a line decided on its day file (a Custom render's definition
+    /// line, once per file) is written once in each day's file across
+    /// midnight, since the day it is decided for is the file it goes to.
+    #[test]
+    fn a_once_per_day_line_at_midnight_is_written_once_in_each_days_file() {
+        use chrono::TimeZone;
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let at = |day, h, m, s| {
+            chrono::Local
+                .with_ymd_and_hms(2000, 1, day, h, m, s)
+                .earliest()
+                .expect("a local time on 1-2 January 2000")
+        };
+        let probe = "midnight probe";
+        let mut seen = std::collections::HashSet::new();
+        let days = with_scratch_log_dir("midnight_log", |dir| {
+            for clock in [at(1, 23, 59, 59), at(2, 0, 0, 0), at(2, 0, 0, 1)] {
+                log_line_at(
+                    || clock,
+                    |day: &str| seen.insert(day.to_string()).then_some(probe),
+                );
+            }
+            ["20000101", "20000102"].map(|day| {
+                let path = dir.join(format!("activity_{day}.md"));
+                std::fs::read_to_string(&path).unwrap_or_default()
+            })
+        });
+        for (day, body) in ["20000101", "20000102"].iter().zip(days) {
+            assert_eq!(body.matches(probe).count(), 1, "{day}: {body}");
+        }
+    }
+
+    /// A line decided as `None` writes nothing: no day file is made.
+    #[test]
+    fn a_line_decided_as_none_writes_no_file() {
+        use chrono::TimeZone;
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let clock = chrono::Local
+            .with_ymd_and_hms(2000, 1, 3, 12, 0, 0)
+            .earliest()
+            .expect("a local time on 3 January 2000");
+        let written = with_scratch_log_dir("none_log", |dir| {
+            log_line_at(|| clock, |_: &str| None::<&str>);
+            dir.join(format!("activity_{}.md", log_day(clock))).exists()
+        });
+        assert!(!written, "a None line made a day file");
+    }
+
+    /// Runs `body` with the activity log in its own scratch folder, then puts
+    /// `DOD_STUDIO_LOG_DIR`, the last line's day and the session header flag
+    /// back, so the year-2000 files stay out of the kept test log folder and
+    /// today's test log gets no "continued from" pointer to them. Hold
+    /// `ENV_VAR_TEST_MUTEX`.
+    fn with_scratch_log_dir<T>(tag: &str, body: impl FnOnce(&std::path::Path) -> T) -> T {
+        let scratch = crate::test_support::Scratch::new(tag);
+        let previous_dir = std::env::var_os("DOD_STUDIO_LOG_DIR");
+        let previous_day = lock_or_recover(&LAST_LOG_DATE).clone();
+        let header_written = SESSION_HEADER_WRITTEN.load(std::sync::atomic::Ordering::SeqCst);
+        unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", scratch.path()) };
+        let out = body(scratch.path());
+        match previous_dir {
+            Some(p) => unsafe { std::env::set_var("DOD_STUDIO_LOG_DIR", p) },
+            None => unsafe { std::env::remove_var("DOD_STUDIO_LOG_DIR") },
+        }
+        *lock_or_recover(&LAST_LOG_DATE) = previous_day;
+        SESSION_HEADER_WRITTEN.store(header_written, std::sync::atomic::Ordering::SeqCst);
+        out
+    }
+
+    /// A panic hook that runs while its own thread holds the log's lock (a
+    /// panic inside `log_markdown`) must still write, not wait forever.
+    #[test]
+    fn a_panic_line_is_written_while_the_log_lock_is_held() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        let held = lock_or_recover(&LOG_MUTEX);
+        log_markdown_from_panic("panic probe while the lock is held");
+        drop(held);
+        let body = std::fs::read_to_string(activity_log_path()).unwrap_or_default();
+        assert!(body.contains("panic probe while the lock is held"));
+    }
+
+    #[test]
+    fn a_panic_line_is_written_when_the_log_lock_is_free() {
+        let _guard = lock_or_recover(&ENV_VAR_TEST_MUTEX);
+        log_markdown_from_panic("panic probe with the lock free");
+        let body = std::fs::read_to_string(activity_log_path()).unwrap_or_default();
+        assert!(body.contains("panic probe with the lock free"));
     }
 
     /// No logger backend is registered, so a `log::` macro in the desktop
@@ -601,6 +863,68 @@ mod activity_log_tests {
 mod analyzer_cache_tests {
     use super::*;
     use crate::test_support::Scratch;
+
+    /// Analyses `demo` with its cache and counts under `dir`, running `during`
+    /// while it is parsed, and returns the count kept for it as it is then.
+    fn analysed_count(dir: &std::path::Path, demo: &PathBuf, during: impl Fn()) -> Option<u32> {
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let ran = std::cell::Cell::new(false);
+        run_analyzer_cached_in(
+            &dir.join("cache"),
+            &counts,
+            demo,
+            analysis::Sounds::Skip,
+            |_, _| {
+                if !ran.replace(true) {
+                    during();
+                }
+            },
+        )
+        .unwrap();
+        counts.find(&patch::entity_counts::FileId::of(demo)?)
+    }
+
+    /// #1962: so a demo just scanned isn't read again by its first review.
+    #[test]
+    fn an_analysis_that_reads_the_demo_keeps_its_entity_count_and_a_cached_one_does_not() {
+        let dir = Scratch::new("analysis_keeps_count");
+        let demo = dir.join("a.dem");
+        fs::write(&demo, test_support::ci_fixture()).unwrap();
+        assert_eq!(analysed_count(&dir, &demo, || ()), Some(94));
+        fs::remove_dir_all(dir.join("counts")).unwrap();
+        assert_eq!(analysed_count(&dir, &demo, || ()), None, "from the cache");
+    }
+
+    #[test]
+    fn a_damaged_or_half_written_demos_analysis_keeps_no_count() {
+        let dir = Scratch::new("analysis_damaged_count");
+        let whole = test_support::ci_fixture();
+        let half = whole.len() / 2;
+        let damaged = dir.join("damaged.dem");
+        fs::write(&damaged, &whole[..half]).unwrap();
+        assert_eq!(analysed_count(&dir, &damaged, || ()), None);
+        let half_written = dir.join("half_written.dem");
+        let mut bytes = whole.to_vec();
+        bytes[half..].fill(0);
+        fs::write(&half_written, bytes).unwrap();
+        assert_eq!(analysed_count(&dir, &half_written, || ()), None);
+        assert!(!dir.join("counts").exists());
+    }
+
+    #[test]
+    fn a_demo_that_changes_while_it_is_analysed_keeps_no_count() {
+        let dir = Scratch::new("analysis_changed_count");
+        let demo = dir.join("a.dem");
+        fs::write(&demo, test_support::ci_fixture()).unwrap();
+        let later =
+            fs::metadata(&demo).unwrap().modified().unwrap() + std::time::Duration::from_secs(5);
+        let change = || {
+            let file = fs::File::options().write(true).open(&demo).unwrap();
+            file.set_modified(later).unwrap();
+        };
+        assert_eq!(analysed_count(&dir, &demo, change), None);
+        assert!(!dir.join("counts").exists(), "under neither file's name");
+    }
 
     /// Old schema folders idle for the grace period go; the current one, a
     /// newer one, a recently used one, one that can be upgraded, and anything

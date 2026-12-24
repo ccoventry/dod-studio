@@ -142,7 +142,8 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     const streak = dispatch?.streaks?.[i];
     if (!streak) return;
     const demoPath = dispatch?.demoPaths?.[i];
-    uids.push(streakUid(demoPath, streak));
+    const uid = streakUid(demoPath, streak);
+    uids.push(uid);
     // Merged blocks (2+ source highlights recorded into one take) get a
     // visible affordance in Highlight Details (detail_pane.js) so it's
     // obvious why the rows flipped together. Non-enumerable, same as
@@ -158,7 +159,11 @@ export function markBlockCaptured(block, dispatch, takeIndex, captureFps) {
     // claim (#105).
     if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;
     if (streak.statusByHand) markCleared = true;
-    if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) advanced += 1;
+    if (setVerifiedStatus(streak, HIGHLIGHT_STATUS.CAPTURED)) {
+      advanced += 1;
+      // Which highlights this batch marked, for its end toast, counted once each (#1667).
+      if (dispatch) (dispatch.markedUids ||= new Set()).add(uid);
+    }
   });
   // Recorded even when the take isn't renderable yet — a future render
   // still needs to resolve this take_key back to these highlights once
@@ -194,13 +199,17 @@ export function renameDemoInTakeIndex(takeIndex, oldPath, newPath) {
 /**
  * Points each recorded uid in `renames` (old uid -> new uid) at its new one:
  * a split demo's highlights live on in its pieces under new uids (#217), and
- * their captured takes must still resolve to them.
+ * their captured takes must still resolve to them. Returns whether any was
+ * recorded.
  */
 export function renameUidsInTakeIndex(takeIndex, renames) {
-  if (!takeIndex || !renames || renames.size === 0) return;
+  if (!takeIndex || !renames || renames.size === 0) return false;
+  let renamed = false;
   Object.keys(takeIndex).forEach((key) => {
+    renamed ||= takeIndex[key].some((uid) => renames.has(uid));
     takeIndex[key] = Array.from(new Set(takeIndex[key].map((uid) => renames.get(uid) ?? uid)));
   });
+  return renamed;
 }
 
 /**

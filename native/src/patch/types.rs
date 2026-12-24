@@ -22,23 +22,26 @@ pub const MAX_PAYLOAD_SIZE: usize = MAX_PAYLOAD_LIMIT_BYTES;
 ///   reads it with `extractplanes=r`. Any chroma-subsampled codec would destroy
 ///   that silently — garbage HUD edges, no error anywhere.
 ///
-/// Sizes measured on 3s of real footage at 1280x720/120fps, against the ~995 MB
-/// BMP sequence being replaced. **These are transcode figures with every core
-/// free, not capture-time.** HLAE pipes frames live, so an encoder that cannot
-/// keep up slows the capture instead of failing, and the size ranking is
-/// probably close to the inverse of the real-time-viability ranking.
+/// Sizes measured 2026-12-03 on 600 frames of a real 1280x720 BMP capture
+/// (1,582 MB raw) with FFmpeg 9.1 and each entry's exact `args` (#1662).
+/// **These are transcode figures with every core free, not capture-time.**
+/// HLAE pipes frames live, so an encoder that cannot keep up slows the capture
+/// instead of failing, and the size ranking is probably close to the inverse
+/// of the real-time-viability ranking.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 pub enum CaptureCodec {
     /// Built for real-time capture: fast, multithreaded, simple prediction.
-    /// 486 MB (0.49x). The default, and the only one proven in a real capture.
+    /// 806 MB (0.51x), ~950 fps. The default, and the only one proven in a
+    /// real capture.
     #[default]
     UtVideo,
-    /// Smaller (420 MB, 0.42x) but a range coder with context modelling — far
+    /// Smaller (705 MB, 0.45x) but a range coder with context modelling —
     /// heavier per frame, and competing with `hl.exe` for cores during capture.
     Ffv1,
-    /// Smallest lossless option at 267 MB (0.27x), and the heaviest to encode.
+    /// About the size of FFV1 (681 MB, 0.43x here; larger than FFV1 on noisy
+    /// frames), and the slowest to encode (~65 fps).
     X264Lossless,
-    /// No compression — the same ~995 MB as the BMP sequence, and ~829 MB/s of
+    /// No compression — the same size as the BMP sequence, and ~829 MB/s of
     /// disk write at 300fps/720p, past a SATA SSD's ceiling. Kept as the
     /// zero-CPU option for a machine that is CPU-bound rather than disk-bound.
     RawVideo,
@@ -48,15 +51,22 @@ impl CaptureCodec {
     /// The `-c:v ...` fragment placed at the head of the `mirv_movie_ffmpeg`
     /// options string.
     ///
-    /// `-pix_fmt gbrp` is explicit on every entry rather than left to FFmpeg's
-    /// negotiation. HLAE feeds `bgr24`, and the automatic choice happens to land
-    /// on `gbrp` for utvideo today — but "happens to" is what silently destroys
-    /// the HUD alpha the day it stops being true.
+    /// The pixel format is explicit on every entry rather than left to FFmpeg's
+    /// negotiation: an automatic choice that happens to be RGB today is what
+    /// silently destroys the HUD alpha the day it stops being true. Each one is
+    /// an 8-bit RGB format that encoder accepts, because FFmpeg replaces a
+    /// format the encoder refuses with its own pick and only warns (#1662:
+    /// `gbrp` with FFV1 became `bgr0`, and with `libx264` became `yuv444p`,
+    /// which is not lossless). HLAE pipes `bgr24` or `bgra`; every entry was
+    /// checked bit-exact against both, on FFmpeg 7.1, 8.1 and 9.1.
+    ///
+    /// x264 is `libx264rgb`: plain `libx264` only takes YUV, so it can never be
+    /// lossless from RGB input.
     pub fn args(self) -> &'static str {
         match self {
             Self::UtVideo => "-c:v utvideo -pix_fmt gbrp",
-            Self::Ffv1 => "-c:v ffv1 -level 3 -pix_fmt gbrp",
-            Self::X264Lossless => "-c:v libx264 -qp 0 -pix_fmt gbrp",
+            Self::Ffv1 => "-c:v ffv1 -level 3 -pix_fmt bgr0",
+            Self::X264Lossless => "-c:v libx264rgb -qp 0 -pix_fmt bgr24",
             Self::RawVideo => "-c:v rawvideo -pix_fmt bgr24",
         }
     }
@@ -178,7 +188,9 @@ pub struct CaptureStreak {
 impl CaptureStreak {
     /// Rebuilds `timeline_string`, `duration_string`, `kill_count`, `start_tick`,
     /// and `end_tick` from `kills[start_index..=end_index]`. Must be called after
-    /// any mutation of `start_index` or `end_index`.
+    /// any mutation of `start_index` or `end_index`. Studio's
+    /// `updateStreakVisuals` (`studio/src/streak_visuals.js`) does the same:
+    /// both are tested on `test-fixtures/streak_visuals.json` (#2173).
     pub fn update_visuals(&mut self) {
         if self.kills.is_empty() {
             return;
@@ -197,7 +209,9 @@ impl CaptureStreak {
 
         let mut parts: Vec<String> = Vec::with_capacity(slice.len());
         for (i, (_, abs_time, weapon)) in slice.iter().enumerate() {
-            let weapon_clean = weapon.trim_start_matches("Weapon::").to_string();
+            // A kill with no weapon name reads "Unknown", never a blank
+            // between two commas (#2173), cleaned as the in-game tab does (#2203).
+            let weapon_clean = analysis::weapon_label(weapon).to_string();
             if i == 0 {
                 parts.push(weapon_clean);
             } else {
@@ -257,6 +271,23 @@ pub struct CaptureBlock {
     /// `None` when the highlight's kills have no `viewdemo` times to plan from.
     #[serde(default)]
     pub plan: Option<crate::hlcr::take_plan::TakePlan>,
+    /// What this recording is expected to need on its capture drive: the
+    /// figure `build_batch_queue` routed it to the drive by. Render While
+    /// Capturing checks each clip's room against this same figure, so a
+    /// running batch never holds for room the plan didn't count on (#1497).
+    /// Only the batch being built carries it: it is not saved with the take,
+    /// so a block read back from disk has `None`, which is "not planned",
+    /// never "needs nothing" (#1613).
+    #[serde(skip)]
+    pub planned_bytes: Option<u64>,
+    /// The folder link beside `hl.exe` this block's take is written through
+    /// when the batch routes each clip through its own (#1489,
+    /// `builder::live_routes`). It starts at the planned drive; Studio points
+    /// it at another capture drive only when the clip can never fit there or
+    /// the batch holds for its room, and `take_folder` follows. `None` when
+    /// the block writes through its drive's `_route_<N>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_link: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -620,7 +651,6 @@ pub struct PatcherConfig {
     /// resolved file actually exists, so its absence never breaks a capture.
     pub goldsrc_hooks_dll_path: Option<String>,
     pub auto_clear_logs: bool,
-    pub auto_clear_previews: bool,
     pub auto_clear_temp_demos: bool,
     /// Clear accumulated wall decals ahead of every recorded clip, so the
     /// second and later takes cut from one demo don't start dirty. Runs as a
@@ -731,6 +761,7 @@ impl PatcherConfig {
             height: self.resolution_height,
             afx_hook_dll,
             goldsrc_hooks_dll: self.goldsrc_hooks_dll(),
+            hook_data_dir: crate::shared::paths::get_appdata_dir(),
         }
     }
 
@@ -746,6 +777,7 @@ impl PatcherConfig {
             height,
             afx_hook_dll: dll_path,
             goldsrc_hooks_dll,
+            hook_data_dir,
         } = self.launch_settings();
 
         // The demo bar's layout with the loading progress controls goes into
@@ -926,6 +958,13 @@ impl PatcherConfig {
         }
         cmd.args(["-programPath", &program_path_str, "-cmdLine", &cmd_line_str]);
         cmd.env("SteamAppId", "30");
+        // The hook's files (window layout, Demos tab state, players table,
+        // analyzer cache, frame times, its log) go in this Studio's own data
+        // folder rather than whatever `%APPDATA%` names, so a test Studio's
+        // game leaves the user's alone (#1923). HLAE hands its environment
+        // on to hl.exe, as it does `SteamAppId`, and the running-game check
+        // reads it back from hl.exe's environment (`hook_data_dir_in`).
+        cmd.env(crate::shared::paths::HOOK_DATA_DIR_ENV, hook_data_dir);
 
         if let Some(parent) = std::path::Path::new(hlae_exe).parent() {
             cmd.current_dir(parent);
@@ -978,7 +1017,6 @@ impl Default for PatcherConfig {
             ffmpeg_override_path: None,
             goldsrc_hooks_dll_path: None,
             auto_clear_logs: false,
-            auto_clear_previews: false,
             auto_clear_temp_demos: false,
             decal_flush: default_decal_flush(),
             decal_ring_limit: default_decal_ring_limit(),
@@ -1019,3 +1057,7 @@ mod capture_codec_tests;
 #[cfg(test)]
 #[path = "types_launch_args_tests.rs"]
 mod launch_args_tests;
+
+#[cfg(test)]
+#[path = "types_visuals_tests.rs"]
+mod visuals_tests;

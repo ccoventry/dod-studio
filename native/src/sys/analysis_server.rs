@@ -23,13 +23,17 @@
 //! it, as it ignores any line it doesn't know.
 //!
 //! The pipe takes local clients only, and a request only ever reads a `.dem`
-//! file and writes its cache entry.
+//! file and writes its cache entry (or, for `convert`, a copy in Studio's
+//! own folder).
 //!
 //! A line starting `review ` is the in-game Review tab asking Studio to
 //! review the demo it has loaded instead (#1142); `game_review_requests`
 //! answers it on the same connection. A line starting `damaged ` is the
 //! game saying a demo it plays is damaged (#1373); `game_damage_notices`
-//! answers it.
+//! answers it. A line starting `convert ` is the game asking for a
+//! protocol-48 copy of a protocol-47 demo its `viewdemo` can't play (#1549);
+//! `game_convert_requests` answers it, and writes the copy into Studio's own
+//! folder.
 //!
 //! ## Names
 //!
@@ -181,6 +185,12 @@ fn handle_client(pipe: std::fs::File) {
         unsafe { FlushFileBuffers(std::os::windows::io::AsRawHandle::as_raw_handle(&writer)) };
         return;
     }
+    if super::game_convert_requests::is_convert_request(&line) {
+        super::game_convert_requests::serve(&line, &mut writer);
+        // Safety: the pipe's own handle, as below.
+        unsafe { FlushFileBuffers(std::os::windows::io::AsRawHandle::as_raw_handle(&writer)) };
+        return;
+    }
     let reply =
         |writer: &mut std::fs::File, text: &str| writer.write_all(format!("{text}\n").as_bytes());
     let path = match parse_request(&line) {
@@ -214,19 +224,19 @@ pub fn parse_request(line: &str) -> Result<PathBuf, String> {
     let path = line
         .trim_end_matches(['\r', '\n'])
         .strip_prefix("analyze ")
-        .ok_or("not an analyze request")?;
+        .ok_or_else(crate::messages::game_requests::not_an_analyze_request)?;
     let path = Path::new(path);
     if !path.is_absolute() {
-        return Err("the path is not absolute".to_string());
+        return Err(crate::messages::game_requests::path_not_absolute());
     }
     let is_demo = path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("dem"));
     if !is_demo {
-        return Err("not a .dem file".to_string());
+        return Err(crate::messages::game_requests::not_a_demo_file());
     }
     if !path.is_file() {
-        return Err("no such demo".to_string());
+        return Err(crate::messages::game_requests::no_such_demo());
     }
     Ok(path.to_path_buf())
 }

@@ -18,23 +18,42 @@
 // their own get them. With no project file open they come in at once (they
 // are the user's own marks for this queue); with one open the user is
 // asked first. A loaded project's demos are only noted (noteLoaded()): the
-// project already holds what it wants.
+// project already holds what it wants. A rescan replaces each demo with a
+// new object at the same path (#1663): that is the same demo, whose work the
+// rescan carries itself (rescan_carry.js), so it is noted, not looked up.
+// While Rescan Recent Sessions opens projects in the background, nothing is
+// looked up at all: a question would open over a session the user isn't
+// looking at, and could outlive it.
 
-import { reviewLibraryGet, reviewLibraryUpdate } from './ipc_bridge.js';
+import { reviewLibraryGet, reviewLibraryUpdate, logFrontendEvent } from './ipc_bridge.js';
 import { matchRescanHighlights } from './rescan_carry.js';
 import { applyCarriedWork, hasWork } from './split_carry.js';
 import { isRangeModified } from './take_index.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
-import { themedConfirm } from './themed_confirm.js';
+import { confirmInTurn } from './themed_confirm_turn.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 /** How long after the last change the library is written. */
-export const SAVE_DELAY_MS = 400;
+const SAVE_DELAY_MS = 400;
 
 /** The demo's contents key, the same on every highlight a scan made. */
 export function demoKey(demo) {
   return (demo?.streaks || []).find((s) => s.source_key)?.source_key || null;
+}
+
+/** What tells two scans of one path apart: the highlights' contents key,
+ *  and the demo's own file key, which a demo with no highlights still has. */
+function contentKeys(demo) {
+  return { key: demoKey(demo), fileKey: demo?.file_key || null };
+}
+
+/** Whether two scans at one path read the same file: compared by whichever
+ *  key both have, and the same when neither pair can tell (an older scan). */
+function sameContents(a, b) {
+  if (a.key && b.key) return a.key === b.key;
+  if (a.fileKey && b.fileKey) return a.fileKey === b.fileKey;
+  return true;
 }
 
 /** A highlight's id within its demo: player slot and first/last kill tick
@@ -48,7 +67,7 @@ export function highlightId(streak) {
 
 /** True when the highlight has work the library keeps: a mark, a note or a
  *  narrowed Kill Range. Status, ticks and clip names stay in the project. */
-export function hasLibraryWork(streak) {
+function hasLibraryWork(streak) {
   return !!streak.curation || !!(streak.notes && streak.notes.trim()) || isRangeModified(streak);
 }
 
@@ -101,6 +120,8 @@ export function createReviewLibrary({
   bridge = { get: reviewLibraryGet, update: reviewLibraryUpdate },
   ask = askToBringIn,
   saveDelayMs = SAVE_DELAY_MS,
+  isQuiet = () => false,
+  log = logFrontendEvent,
 }) {
   const seenDemos = new WeakSet();
   const signatures = new WeakMap();
@@ -112,6 +133,23 @@ export function createReviewLibrary({
   // The writes under way, one after another: a batch that started later must
   // not land before, and then under, an older one.
   let writing = Promise.resolve();
+  // The lookups under way: `read` settles once the library was read and any
+  // question about it is on screen, `done` once that is answered too.
+  const lookups = new Set();
+  // The highlights that got saved marks here, each with its work as it was then.
+  const broughtIn = new WeakMap();
+  // Each queued demo's contents keys by path, as of the last sync or load:
+  // tells a rescanned demo (same path, same contents) from one just added.
+  let queuedKeys = new Map();
+
+  function rememberQueue() {
+    queuedKeys = new Map(getDemos().map((d) => [d.path, contentKeys(d)]));
+  }
+
+  /** A demo object not seen before that stands in for one already queued. */
+  function isRescanOf(demo) {
+    return queuedKeys.has(demo.path) && sameContents(queuedKeys.get(demo.path), contentKeys(demo));
+  }
 
   function note(demo) {
     seenDemos.add(demo);
@@ -121,6 +159,7 @@ export function createReviewLibrary({
   /** A loaded project's demos: noted as they are, nothing saved or offered. */
   function noteLoaded() {
     getDemos().forEach(note);
+    rememberQueue();
   }
 
   function queueChange(key, name, id, streak) {
@@ -160,7 +199,7 @@ export function createReviewLibrary({
     for (const demo of getDemos()) {
       if (!seenDemos.has(demo)) {
         note(demo);
-        arrived.push(demo);
+        if (!isRescanOf(demo) && !isQuiet()) arrived.push(demo);
         continue;
       }
       const key = demoKey(demo);
@@ -176,14 +215,44 @@ export function createReviewLibrary({
         queueChange(key, fileNameOf(demo.path), highlightId(streak), streak);
       }
     }
+    rememberQueue();
     if (pending.size > 0) {
       if (timer) clearTimeout(timer);
       timer = setTimeout(flush, saveDelayMs);
     }
-    return arrived.length > 0 ? bringIn(arrived) : Promise.resolve(null);
+    return arrived.length > 0 ? lookUp(arrived) : Promise.resolve(null);
   }
 
-  async function bringIn(demos) {
+  function lookUp(demos) {
+    const lookup = {};
+    lookup.read = new Promise((resolve) => {
+      lookup.done = bringIn(demos, resolve).finally(() => {
+        lookups.delete(lookup);
+        resolve();
+      });
+    });
+    lookups.add(lookup);
+    return lookup.done;
+  }
+
+  /**
+   * Waits for the demos just added to have their saved marks, so nothing is
+   * decided about them before (#1963). Resolves null once they do, or, when
+   * the user is being asked first, `{ answered }`: a promise of the answer.
+   */
+  async function lookedUp() {
+    await Promise.all([...lookups].map((l) => l.read));
+    const asking = [...lookups].map((l) => l.done);
+    return asking.length > 0 ? { answered: Promise.all(asking) } : null;
+  }
+
+  /** Whether a highlight's mark, note and Kill Range are just as the library
+   *  brought them in: nobody has changed them since. */
+  function isBroughtIn(streak) {
+    return broughtIn.has(streak) && broughtIn.get(streak) === workSignature(streak);
+  }
+
+  async function bringIn(demos, onAsking) {
     const keyed = demos.filter(demoKey);
     if (keyed.length === 0) return null;
     let saved;
@@ -200,29 +269,44 @@ export function createReviewLibrary({
       .filter((p) => p.carried.length > 0);
     if (plans.length === 0) return null;
     const highlights = plans.reduce((n, p) => n + p.carried.length, 0);
-    if (hasProjectFile() && !(await ask(plans, highlights))) return { brought: 0, plans };
+    if (hasProjectFile()) {
+      const answer = ask(plans, highlights, () => {
+        const inQueue = new Set(getDemos());
+        return plans.some((p) => inQueue.has(p.demo));
+      });
+      onAsking();
+      if (!(await answer)) return { brought: 0, plans };
+    }
+    // Demos that left the queue while the question was open (another session
+    // opened) are left out: their marks would go nowhere.
+    const stillQueued = new Set(getDemos());
+    const kept = plans.filter((p) => stillQueued.has(p.demo));
+    if (kept.length < plans.length) log(STRINGS.REVIEW.libraryGoneLog(plans.length - kept.length));
     const changed = [];
-    plans.forEach(({ previous, carried }) => {
+    kept.forEach(({ previous, carried }) => {
       // Skips any highlight given work while the question was open.
       const still = carried.filter((c) => !hasWork(c.to));
       applyCarriedWork(previous, still);
       still.forEach((c) => {
         signatures.set(c.to, workSignature(c.to));
+        broughtIn.set(c.to, workSignature(c.to));
         changed.push(c.to);
       });
     });
     if (changed.length === 0) return { brought: 0, plans };
-    showToast(STRINGS.REVIEW.libraryBroughtInToast(plans.length, changed.length), 'success', 8000);
+    showToast(STRINGS.REVIEW.libraryBroughtInToast(kept.length, changed.length), 'success', 8000);
     onBroughtIn(changed);
     return { brought: changed.length, plans };
   }
 
-  return { sync, noteLoaded, flush };
+  return { sync, noteLoaded, flush, lookedUp, isBroughtIn };
 }
 
-/** Asks before bringing saved marks into an open project. */
-function askToBringIn(plans, highlights) {
-  return themedConfirm(STRINGS.REVIEW.libraryAskMessage(plans.length, highlights), {
+/** Asks before bringing saved marks into an open project, in turn: the same
+ *  scan can ask about identical copies, and a question that was lost would
+ *  hold up every later look for copies (lookedUp). */
+function askToBringIn(plans, highlights, stillWanted) {
+  return confirmInTurn(STRINGS.REVIEW.libraryAskMessage(plans.length, highlights), {
     title: STRINGS.REVIEW.LIBRARY_TITLE,
     confirmLabel: STRINGS.REVIEW.LIBRARY_BRING_IN,
     cancelLabel: STRINGS.REVIEW.LIBRARY_NOT_NOW,
@@ -233,5 +317,5 @@ function askToBringIn(plans, highlights) {
     })),
     footer: STRINGS.REVIEW.LIBRARY_ASK_FOOTER,
     focusConfirm: true,
-  });
+  }, { stillWanted });
 }

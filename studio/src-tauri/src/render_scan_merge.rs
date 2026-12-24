@@ -3,17 +3,27 @@
 // Scan for Takes merges into the queue (#772) instead of replacing it, so it
 // works while a batch is queued or rendering. A child module of
 // render_manager (declared there with `#[path]`): it works on the job rows
-// that module keeps private. Pure: everything that touches the disk (the
-// folder walk, each take's history, whether a folder is gone) is done before
-// the merge, off the jobs lock, and handed in.
+// that module keeps private. The merge is pure: everything that touches the
+// disk (the folder walk, each take's history, whether a folder is gone) is
+// done before it, off the jobs lock, and handed in; `merge_into_list` applies
+// it to the list.
 
-use super::{HistoryEntry, RenderJobRuntime, attempt_stream};
-use native::hlcr::config::RenderCodec;
+use super::autosave::write_autosave_to;
+use super::{
+    HistoryEntry, RenderJobRuntime, RenderManager, attempt_stream, history_for,
+    last_finished_output,
+};
+use crate::take_leaving::ScanWindow;
+use lock_recover::lock_or_recover;
+use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
+use native::log_markdown;
+use native::shared::paths::take_key;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One take stream the scan found, with what the disk says about it.
 pub(super) struct ScannedTake {
@@ -26,6 +36,77 @@ pub(super) struct ScannedTake {
     pub take_fps: Option<u32>,
 }
 
+/// The rate a take was captured at: its own file's, else the batch's when the
+/// caller knows it (#2010). A take rendered while its batch still runs has no
+/// file yet, and its log line would leave the footage and speed ratio out.
+pub(super) fn take_rate(recorded: Option<u32>, batch: Option<u32>) -> Option<u32> {
+    recorded.or(batch.filter(|&fps| fps > 0))
+}
+
+/// What the walk found, read off the jobs lock: each take's history and
+/// surviving output, and which listed folders (`known_folders`, the rows'
+/// take folders when the scan started) are gone. The merge then only moves
+/// rows around under the lock.
+pub(super) fn read_scanned(
+    clips: Vec<ClipData>,
+    known_folders: Vec<String>,
+    clip_names: &HashMap<String, String>,
+    batch_capture_fps: Option<u32>,
+) -> (Vec<ScannedTake>, HashSet<String>) {
+    let scanned: Vec<ScannedTake> = clips
+        .into_iter()
+        .map(|mut clip| {
+            clip.clip_name = take_key(Path::new(&clip.take_folder))
+                .and_then(|key| clip_names.get(&key).cloned());
+            let history = history_for(&clip.take_folder);
+            // A stream rendered before, with the file still there, comes in
+            // as Finished (#70): Start renders what has no render yet, and
+            // Retry queues it again.
+            let finished_output = last_finished_output(&history, &attempt_stream(&clip));
+            let take_fps = take_rate(
+                native::hlcr::take_meta::recorded_fps(Path::new(&clip.take_folder)),
+                batch_capture_fps,
+            );
+            ScannedTake {
+                clip,
+                history,
+                finished_output,
+                take_fps,
+            }
+        })
+        .collect();
+    let mut gone: HashSet<String> = known_folders
+        .iter()
+        .filter(|f| !Path::new(f).is_dir())
+        .cloned()
+        .collect();
+    let scanned = still_on_disk(scanned, &known_folders, &mut gone);
+    (scanned, gone)
+}
+
+/// The takes whose folder is still there once the histories are read.
+/// Reading them takes a while, and a take the walk found can be deleted
+/// outside the app meanwhile; its row would point at a folder that is gone
+/// (#2022). A listed take dropped here goes into `gone` too, so the merge
+/// drops its row: one answer per folder, whichever check saw it go first. A
+/// take deleted by the app is left out by the scan's [`ScanWindow`] instead,
+/// whatever is on disk.
+fn still_on_disk(
+    scanned: Vec<ScannedTake>,
+    known_folders: &[String],
+    gone: &mut HashSet<String>,
+) -> Vec<ScannedTake> {
+    let (kept, dropped): (Vec<ScannedTake>, Vec<ScannedTake>) = scanned
+        .into_iter()
+        .partition(|take| Path::new(&take.clip.take_folder).is_dir());
+    for take in dropped {
+        if known_folders.contains(&take.clip.take_folder) {
+            gone.insert(take.clip.take_folder);
+        }
+    }
+    kept
+}
+
 /// What a new row is queued with: the panel's settings at scan time.
 pub(super) struct NewJobSettings {
     pub codec: RenderCodec,
@@ -33,7 +114,8 @@ pub(super) struct NewJobSettings {
     pub fps: u32,
 }
 
-/// What a scan changed, for the toast and the log.
+/// What a scan changed, for the toast and the log, and the counts Render
+/// While Capturing's Start compares against (#2011, #2024).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanMergeSummary {
     /// Take streams the scan found.
@@ -49,6 +131,24 @@ pub struct ScanMergeSummary {
     pub gone: usize,
     /// How many of `gone` were Queued: a render that will no longer happen.
     pub gone_queued: usize,
+    /// Take folders found but left out because take cleanup or Delete Take is
+    /// deleting them now, or a delete of them ended since the walk started
+    /// (#2022); a HUD pair counts once.
+    pub leaving: usize,
+    /// The Clear Queues honoured when these rows went in, so Render While
+    /// Capturing's Start can tell that one since took its clip (#2011).
+    pub clears: usize,
+    /// Rows this scan found that are Queued or Rendering after it: the rows
+    /// a running batch can take.
+    pub pending: usize,
+    /// The batches ended when these rows went in, so Render While
+    /// Capturing's Start can tell that one since took its clip (#2024);
+    /// `None` when `pending` is 0, as a batch takes only those rows.
+    pub batches_ended: Option<usize>,
+    /// The cancels and Queued rows taken out (the manager's `cancels`) when
+    /// these rows went in: one since may have been the clip's row, which no
+    /// batch then took (#2024).
+    pub cancels: usize,
 }
 
 /// A row's identity across scans: its take folder and the stream of that
@@ -73,6 +173,8 @@ fn is_stub(clip: &ClipData) -> bool {
 /// - Takes the list didn't have are added at the end with fresh ids, staged
 ///   the way a scan stages them: Finished when rendered before, else Queued.
 /// - Rows whose take folder is gone are dropped, unless Rendering.
+/// - A take `leaves_out` names (being deleted now, or deleted since the walk
+///   started: its rows have left the list) gets no new row (#2022).
 ///
 /// `next_id` is the next unused job id; it is raised past every id in
 /// `existing` first, so a new row never reuses an id the Render tab has seen
@@ -81,6 +183,7 @@ pub(super) fn merge_scan(
     existing: Vec<RenderJobRuntime>,
     scanned: Vec<ScannedTake>,
     gone_folders: &HashSet<String>,
+    leaves_out: &dyn Fn(&str) -> bool,
     settings: &NewJobSettings,
     next_id: &mut usize,
 ) -> (Vec<RenderJobRuntime>, ScanMergeSummary) {
@@ -124,6 +227,9 @@ pub(super) fn merge_scan(
         let found = slot.and_then(|i| slots[i].take());
         let gone = found.is_none() && gone_folders.contains(&job.clip.take_folder);
 
+        if (job.status == "Rendering" || job.status == "Queued") && found.is_some() {
+            summary.pending += 1;
+        }
         if job.status == "Rendering" {
             summary.kept += 1;
             merged.push(job);
@@ -138,7 +244,7 @@ pub(super) fn merge_scan(
             {
                 job.clip = take.clip;
                 job.history = take.history;
-                job.take_fps = take.take_fps;
+                job.take_fps = take.take_fps.or(job.take_fps);
             }
             summary.kept += 1;
             merged.push(job);
@@ -151,7 +257,7 @@ pub(super) fn merge_scan(
             }
             job.clip = take.clip;
             job.history = take.history;
-            job.take_fps = take.take_fps;
+            job.take_fps = take.take_fps.or(job.take_fps);
             summary.refreshed += 1;
             merged.push(job);
         } else if gone {
@@ -162,11 +268,17 @@ pub(super) fn merge_scan(
         }
     }
 
+    let mut left_out: HashSet<String> = HashSet::new();
     for take in slots.into_iter().flatten() {
+        if leaves_out(&take.clip.take_folder) {
+            left_out.insert(take.clip.take_folder);
+            continue;
+        }
         let (status, progress, output_path, output_size_bytes) = match take.finished_output {
             Some((path, size)) => ("Finished", 100u32, path, size),
             None => ("Queued", 0u32, String::new(), None),
         };
+        summary.pending += usize::from(status == "Queued");
         merged.push(RenderJobRuntime {
             id: next_id.to_string(),
             clip: take.clip,
@@ -183,23 +295,100 @@ pub(super) fn merge_scan(
             take_fps: take.take_fps,
             history: take.history,
             current_attempt: None,
+            attempt_clock: None,
+            resumed: false,
         });
         *next_id += 1;
         summary.added += 1;
     }
+    summary.leaving = left_out.len();
 
     (merged, summary)
+}
+
+impl RenderManager {
+    /// Applies a scan to the list with [`merge_scan`] and rewrites the
+    /// recovery file at `autosave`, returning the summary and whether the
+    /// list is now empty. The merge and the rewrite share one jobs lock, so
+    /// the scheduler can neither start a row mid-merge nor tear the file down
+    /// between the two (see its end check). The merge works on a copy and the
+    /// list is swapped only once it returns: taking the list out instead
+    /// would leave it empty under a poisoned lock if the merge panicked, and
+    /// the next lock_or_recover would read "nothing queued" while a render
+    /// still runs. A copy of a few hundred rows per scan is cheap.
+    ///
+    /// Refused, with nothing changed, while Clear Queue stops the batch: a
+    /// row added then would be cancelled and cleared with the rest, which is
+    /// how a Render While Capturing clip was lost with no message (#1881).
+    /// Checked in the same lock that Clear Queue's mark is set under.
+    ///
+    /// `scan` is asked under the jobs lock too, from memory only: a delete
+    /// marks its take leaving before its rows go, and the scan remembers every
+    /// take that stopped leaving since it opened, so a take the walk found
+    /// before or during its delete gets no row, whatever its folder holds now
+    /// (#2022).
+    pub(super) fn merge_into_list(
+        &self,
+        autosave: &Path,
+        scanned: Vec<ScannedTake>,
+        gone_folders: &HashSet<String>,
+        scan: &ScanWindow,
+        settings: &NewJobSettings,
+        config: &RenderConfig,
+    ) -> Result<(ScanMergeSummary, bool), String> {
+        let mut guard = lock_or_recover(&self.jobs);
+        if self.clearing.load(Ordering::SeqCst) {
+            drop(guard);
+            log_markdown(&crate::messages::render::scan_refused_while_clearing(
+                scanned.len(),
+            ));
+            return Err(crate::messages::RENDER_QUEUE_CLEARING.to_string());
+        }
+        let mut next_id = self.next_job_id.load(Ordering::SeqCst);
+        let (merged, mut summary) = merge_scan(
+            guard.clone(),
+            scanned,
+            gone_folders,
+            &|folder| scan.leaves_out(folder),
+            settings,
+            &mut next_id,
+        );
+        summary.clears = self.clears.load(Ordering::SeqCst);
+        summary.batches_ended =
+            (summary.pending > 0).then(|| self.batches_ended.load(Ordering::SeqCst));
+        // A Queued row dropped because its take is gone is withdrawn, as a
+        // removed one is; counted before the read, so not against this scan.
+        self.cancels
+            .fetch_add(summary.gone_queued, Ordering::SeqCst);
+        summary.cancels = self.cancels.load(Ordering::SeqCst);
+        self.next_job_id.store(next_id, Ordering::SeqCst);
+        *guard = merged;
+        if !guard.is_empty() {
+            write_autosave_to(autosave, &self.render_session, &guard, config);
+        }
+        let empty = guard.is_empty();
+        // Logged once the lock is let go: the log write syncs the file, and
+        // the deletes that cause this line wait on the jobs lock (#2022).
+        drop(guard);
+        if summary.leaving > 0 {
+            log_markdown(&crate::messages::render::scan_left_out_leaving(
+                summary.leaving,
+            ));
+        }
+        Ok((summary, empty))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use native::hlcr::scanner::ClipType;
 
     fn clip(take_folder: &str, img_folder: &str) -> ClipData {
         ClipData {
             clip_name: None,
             take_folder: take_folder.to_string(),
-            clip_type: "single".to_string(),
+            clip_type: ClipType::Single,
             img_folder: img_folder.to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "take".to_string(),
@@ -209,6 +398,7 @@ mod tests {
             date: String::new(),
             video_file: None,
             alpha_folder: None,
+            partial: None,
         }
     }
 
@@ -229,6 +419,8 @@ mod tests {
             take_fps: None,
             history: Vec::new(),
             current_attempt: None,
+            attempt_clock: None,
+            resumed: false,
         }
     }
 
@@ -258,7 +450,33 @@ mod tests {
     ) -> (Vec<RenderJobRuntime>, ScanMergeSummary) {
         let gone: HashSet<String> = gone.iter().map(|s| s.to_string()).collect();
         let mut next_id = 0;
-        merge_scan(existing, scan, &gone, &defaults(), &mut next_id)
+        merge_scan(existing, scan, &gone, &|_| false, &defaults(), &mut next_id)
+    }
+
+    /// #2024: `pending` counts the rows a running batch can still take: a
+    /// found row already listed Queued or Rendering, and a new Queued one;
+    /// not a found Finished or Cancelled row, nor a Queued row it did not find.
+    #[test]
+    fn pending_counts_the_found_rows_a_batch_can_still_take() {
+        let existing = vec![
+            row("0", "T:/queued", "Queued"),
+            row("1", "T:/rendering", "Rendering"),
+            row("2", "T:/finished", "Finished"),
+            row("3", "T:/cancelled", "Cancelled"),
+            row("4", "T:/not-scanned", "Queued"),
+        ];
+        let scan = [
+            "T:/queued",
+            "T:/rendering",
+            "T:/finished",
+            "T:/cancelled",
+            "T:/new",
+        ]
+        .iter()
+        .map(|f| scanned(f, 300))
+        .collect();
+        let (_, summary) = merge(existing, scan, &[]);
+        assert_eq!(summary.pending, 3, "queued, rendering and the new row");
     }
 
     #[test]
@@ -316,6 +534,29 @@ mod tests {
         assert_eq!(rows[0].codec, RenderCodec::ProRes, "its own codec stays");
         assert_eq!(rows[0].take_fps, Some(120), "the take's rate is re-read");
         assert_eq!(summary.refreshed, 1);
+    }
+
+    /// #2010: a scan with no capture rate, over a row that has the batch's.
+    #[test]
+    fn a_rescan_without_a_rate_keeps_the_rows_batch_rate() {
+        let mut failed = row("1", "T:/a", "Error");
+        failed.take_fps = Some(120);
+        let (rows, _) = merge(vec![failed], vec![scanned("T:/a", 450)], &[]);
+        assert_eq!(rows[0].take_fps, Some(120));
+        let mut queued = row("2", "T:/b", "Queued");
+        queued.clip.img_folder = String::new();
+        queued.clip.frame_count = 0;
+        queued.take_fps = Some(120);
+        let (rows, _) = merge(vec![queued], vec![scanned("T:/b", 450)], &[]);
+        assert_eq!(rows[0].take_fps, Some(120));
+    }
+
+    #[test]
+    fn a_take_rate_is_its_files_else_the_batchs() {
+        assert_eq!(take_rate(None, Some(120)), Some(120));
+        assert_eq!(take_rate(Some(60), Some(120)), Some(60), "the file wins");
+        assert_eq!(take_rate(None, None), None);
+        assert_eq!(take_rate(None, Some(0)), None, "0 is no rate");
     }
 
     #[test]
@@ -395,11 +636,11 @@ mod tests {
     #[test]
     fn rows_are_matched_by_take_and_stream_not_by_position() {
         let mut hud = row("1", "T:/a", "Finished");
-        hud.clip.clip_type = "hud_only".to_string();
+        hud.clip.clip_type = ClipType::HudOnly;
         hud.clip.img_folder = "hudcolor".to_string();
         let existing = vec![row("0", "T:/a", "Cancelled"), hud];
         let mut hud_scan = scanned("T:/a", 10);
-        hud_scan.clip.clip_type = "hud_only".to_string();
+        hud_scan.clip.clip_type = ClipType::HudOnly;
         hud_scan.clip.img_folder = "hudcolor".to_string();
         let (rows, summary) = merge(existing, vec![hud_scan, scanned("T:/a", 20)], &[]);
         assert_eq!(rows.len(), 2);
@@ -436,10 +677,146 @@ mod tests {
             vec![row("3", "T:/a", "Finished")],
             vec![scanned("T:/b", 1)],
             &HashSet::new(),
+            &|_| false,
             &defaults(),
             &mut next_id,
         );
         assert_eq!(rows[1].id, "20");
         assert_eq!(next_id, 21);
+    }
+
+    /// #2022: a take being deleted (its rows already out of the list) is
+    /// found by a scan that walked it mid-delete; it gets no row back, and
+    /// the takes beside it are added as usual.
+    #[test]
+    fn a_take_being_deleted_gets_no_row() {
+        let mut next_id = 0;
+        let (rows, summary) = merge_scan(
+            Vec::new(),
+            vec![scanned("T:/going", 300), scanned("T:/kept", 300)],
+            &HashSet::new(),
+            &|folder| folder == "T:/going",
+            &defaults(),
+            &mut next_id,
+        );
+        let folders: Vec<&str> = rows.iter().map(|r| r.clip.take_folder.as_str()).collect();
+        assert_eq!(folders, ["T:/kept"]);
+        assert_eq!((summary.added, summary.leaving), (1, 1));
+    }
+
+    /// #2022: a take deleted outside the app while the scan read the others'
+    /// histories is dropped before the merge, off the jobs lock; one on disk
+    /// is kept.
+    #[test]
+    fn a_take_deleted_during_the_walk_is_dropped() {
+        let dir = crate::test_support::Scratch::new("still_on_disk_2022");
+        let kept = dir.path().join("take0000");
+        std::fs::create_dir_all(&kept).expect("make take");
+        let deleted = dir.path().join("take0001");
+        let mut gone = HashSet::new();
+        let left = still_on_disk(
+            vec![
+                scanned(&kept.to_string_lossy(), 1),
+                scanned(&deleted.to_string_lossy(), 1),
+            ],
+            &[],
+            &mut gone,
+        );
+        let folders: Vec<String> = left.into_iter().map(|t| t.clip.take_folder).collect();
+        assert_eq!(folders, [kept.to_string_lossy().into_owned()]);
+        assert!(gone.is_empty(), "not listed, so no row to drop");
+    }
+
+    /// #2022 (review 3, finding 16): the scan's read drops a take whose folder
+    /// went, keeps one on disk, and names a listed folder that went as gone.
+    #[test]
+    fn read_scanned_drops_a_take_whose_folder_went() {
+        let dir = crate::test_support::Scratch::new("read_scanned_2022");
+        let kept = dir.path().join("take0000");
+        std::fs::create_dir_all(&kept).expect("make take");
+        let kept = kept.to_string_lossy().into_owned();
+        let went = dir.path().join("take0001").to_string_lossy().into_owned();
+        let (scanned, gone) = read_scanned(
+            vec![clip(&kept, "all"), clip(&went, "all")],
+            vec![went.clone()],
+            &HashMap::new(),
+            None,
+        );
+        let folders: Vec<&str> = scanned
+            .iter()
+            .map(|t| t.clip.take_folder.as_str())
+            .collect();
+        assert_eq!(folders, [kept.as_str()]);
+        assert_eq!(gone, [went].into_iter().collect());
+    }
+
+    /// #2022 (review 3, finding 17): a listed take whose folder goes after
+    /// the gone check but before the disk filter is gone for the merge too,
+    /// so its row is dropped rather than kept for a missing folder.
+    #[test]
+    fn a_listed_take_dropped_from_the_scan_is_gone() {
+        let dir = crate::test_support::Scratch::new("dropped_gone_2022");
+        let take = dir.path().join("take0000");
+        std::fs::create_dir_all(&take).expect("make take");
+        let folder = take.to_string_lossy().into_owned();
+        let known = vec![folder.clone()];
+        let mut gone: HashSet<String> = known
+            .iter()
+            .filter(|f| !Path::new(f).is_dir())
+            .cloned()
+            .collect();
+        assert!(gone.is_empty(), "still there at the gone check");
+        std::fs::remove_dir_all(&take).expect("remove take");
+        let left = still_on_disk(vec![scanned(&folder, 300)], &known, &mut gone);
+        let mut next_id = 0;
+        let (rows, summary) = merge_scan(
+            vec![row("1", &folder, "Queued")],
+            left,
+            &gone,
+            &|_| false,
+            &defaults(),
+            &mut next_id,
+        );
+        assert!(rows.is_empty());
+        assert_eq!((summary.gone, summary.gone_queued), (1, 1));
+    }
+
+    /// #2022 (review 2, finding 10): a listed take whose folder went while
+    /// the scan ran loses its row: its scanned entry is dropped with the
+    /// folder, so the row is not refreshed and kept.
+    #[test]
+    fn a_listed_take_gone_since_the_walk_loses_its_row() {
+        let dir = crate::test_support::Scratch::new("listed_gone_2022");
+        let folder = dir.path().join("take0000").to_string_lossy().into_owned();
+        let gone: HashSet<String> = [folder.clone()].into_iter().collect();
+        let mut next_id = 0;
+        let (rows, summary) = merge_scan(
+            vec![row("1", &folder, "Finished")],
+            still_on_disk(vec![scanned(&folder, 300)], &[], &mut HashSet::new()),
+            &gone,
+            &|_| false,
+            &defaults(),
+            &mut next_id,
+        );
+        assert!(rows.is_empty());
+        assert_eq!((summary.gone, summary.refreshed), (1, 0));
+    }
+
+    /// #2022: a HUD pair is one take, counted once.
+    #[test]
+    fn a_left_out_hud_pair_counts_as_one_take() {
+        let mut next_id = 0;
+        let mut pair = scanned("T:/going", 300);
+        pair.clip.img_folder = "hud".to_string();
+        let (rows, summary) = merge_scan(
+            Vec::new(),
+            vec![scanned("T:/going", 300), pair],
+            &HashSet::new(),
+            &|_| true,
+            &defaults(),
+            &mut next_id,
+        );
+        assert!(rows.is_empty());
+        assert_eq!(summary.leaving, 1);
     }
 }

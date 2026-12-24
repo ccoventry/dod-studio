@@ -12,12 +12,13 @@ import { renderDamageBanner } from './analyzer_damage.js';
 import { repairAnalyzedDemo, repairSplitAnalyzedDemo } from './analyzer_repair.js';
 import { repairableStatus } from './repair_status.js';
 import { renderNoCameraDataBanner } from './camera_data.js';
+import { findMapBuildProblem, renderMapBuildBanner } from './analyzer_map_build.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { analyzerLoadingView, analyzerLoadingHtml } from './analyzer_loading.js';
 import { escapeHtml as esc } from './html.js';
-import { startAnalyzerReport, showReport, setActiveSubTab } from './analyzer_report.js';
+import { startAnalyzerReport, showReport, initReportTabs } from './analyzer_report.js';
 import { fileNameOf } from './path_display.js';
 import { startAnalyzerBrowser, browserFolder, revealDemo, markDemoSelected, relistFolderOf } from './analyzer_browser.js';
 // demo_folders.js redraws the quick links through the pane's interface.
@@ -35,6 +36,10 @@ function setAnalyzerFileIndicator(text) {
 // both analyses running, and only the latest may show its progress or result.
 let analyzerLoadingPath = null;
 let analyzerLoadSeq = 0;
+
+// The hl.exe path as typed now, for the map-build check (#1539); set by
+// `initAnalyzerPane`.
+let readGamePath = () => '';
 
 // ── Init / entry points ──────────────────────────────────────────────────────
 
@@ -62,6 +67,7 @@ function showAnalyzerLoading(p) {
 /** Wires the Analyzer tab. `explorer` holds the settings the Explorer
  *  sidebar reads and writes (analyzer_browser.js's `startAnalyzerBrowser`). */
 export function initAnalyzerPane(explorer = {}) {
+  readGamePath = explorer.getGamePath ?? readGamePath;
   startAnalyzerReport({ getWeaponDisplayNames, loadMapOverview });
 
   const browseBtn = document.querySelector('#analyzer-browse-btn');
@@ -86,13 +92,7 @@ export function initAnalyzerPane(explorer = {}) {
     });
   }
 
-  document.querySelectorAll('.analyzer-subtab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.analyzer-subtab-btn').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      setActiveSubTab(btn.dataset.subtab);
-    });
-  });
+  initReportTabs();
 
   startAnalyzerBrowser({ ...explorer, openDemo: loadAnalyzerDemo });
 }
@@ -117,6 +117,7 @@ async function loadAnalyzerDemo(path) {
   renderMultiMapBanner(document.querySelector('#analyzer-multimap-banner'), null);
   renderDamageBanner(document.querySelector('#analyzer-damage-banner'), null);
   renderNoCameraDataBanner(document.querySelector('#analyzer-camera-banner'), null);
+  renderMapBuildBanner(document.querySelector('#analyzer-map-build-banner'), null);
   const seq = ++analyzerLoadSeq;
   analyzerLoadingPath = path;
   try {
@@ -127,6 +128,10 @@ async function loadAnalyzerDemo(path) {
     showReport(result);
     renderRepairAndSplitBanners(path, result);
     renderNoCameraDataBanner(document.querySelector('#analyzer-camera-banner'), result);
+    // Beside the report, not before it: the check reads the installed map.
+    findMapBuildProblem(path, readGamePath()).then((row) => {
+      if (seq === analyzerLoadSeq) renderMapBuildBanner(document.querySelector('#analyzer-map-build-banner'), row);
+    });
   } catch (err) {
     if (seq !== analyzerLoadSeq) return;
     if (container) {

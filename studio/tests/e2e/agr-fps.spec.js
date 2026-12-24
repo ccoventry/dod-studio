@@ -1,7 +1,7 @@
 // AGR FPS is AGR's own rate and required in AGR mode: an empty box (saved as
 // 0) blocks Start, and never falls back to Capture FPS. Boots the real app shell with AGR mode and Capture FPS 300 and
 // checks every place the app shows or sends the AGR rate.
-import { test, expect } from '@playwright/test';
+import { test, expect, waitForBoot } from './fixtures.js';
 
 async function boot(page, settings) {
   await page.addInitScript((s) => {
@@ -15,6 +15,7 @@ async function boot(page, settings) {
     };
   }, settings);
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect(page.locator('#config-capture-mode')).toHaveValue('agr');
 }
 

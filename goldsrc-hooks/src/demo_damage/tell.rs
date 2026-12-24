@@ -13,9 +13,6 @@
 //!   a capture batch runs or `host_framerate` is set (HLAE sets it every
 //!   frame while it records; a fast-forward sets it too).
 
-// Only the 32-bit build has the window that reads the strip line.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::sync::Mutex;
 
 /// The window's line, the demo it is about (as played), and the line.
@@ -31,8 +28,11 @@ const CENTRE_DAMAGED: &str = "This demo is damaged at {at}.\nDoD Studio can repa
 
 /// One engine build's `pfnCenterPrint` wrapper, by offset in `hw.dll`
 /// (`tools/verify_center_print_offsets.py`).
-const CENTRE_PRINT_AT: [(&str, usize); 2] =
-    [("pre-Anniversary", 0xb0e0), ("25th Anniversary", 0x195480)];
+const CENTRE_PRINT_AT: [(&str, usize); 3] = [
+    ("pre-Anniversary", 0xb0e0),
+    ("25th Anniversary", 0x195480),
+    ("pre-Anniversary 2017 (7561)", 0xb010),
+];
 
 /// Remembers the window's line for `demo` (as played).
 pub(super) fn remember_for_window(demo: &str, at_text: &str) {
@@ -44,6 +44,10 @@ pub(super) fn remember_for_window(demo: &str, at_text: &str) {
 
 /// The window's line, while the demo it is about is still the current one.
 /// `try_lock`: the window asks every frame.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit window reads it")
+)]
 pub fn strip_line() -> Option<String> {
     let current = crate::demo_reload::current_demo()?;
     let strip = STRIP.try_lock().ok()?;
@@ -54,8 +58,8 @@ pub fn strip_line() -> Option<String> {
 }
 
 /// Whether something is being captured: a capture batch runs, or
-/// `host_framerate` is set.
-fn capturing() -> bool {
+/// `host_framerate` is set. Also asked by `old_protocol` (#1549).
+pub(crate) fn capturing() -> bool {
     if crate::batch::running() {
         return true;
     }
@@ -80,8 +84,8 @@ pub(super) fn on_screen(at_text: &str) {
 }
 
 /// `text` through the engine's `pfnCenterPrint`, when the slot points at
-/// the wrapper a known build has.
-fn center_print(text: &str) -> Result<&'static str, String> {
+/// the wrapper a known build has. Also used by `old_protocol` (#1549).
+pub(crate) fn center_print(text: &str) -> Result<&'static str, String> {
     let engfuncs = crate::engine::engfuncs().ok_or("no engine function table yet")?;
     let base = crate::engine::engine_module_base().ok_or("hw.dll is not loaded")?;
     let at = (engfuncs.pfn_center_print as usize).wrapping_sub(base);

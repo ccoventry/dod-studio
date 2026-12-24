@@ -461,7 +461,7 @@ fn a_failed_move_names_the_demo() {
     let error = &outcome.failed[0].error;
     assert!(error.contains(&gone.display().to_string()), "{error}");
     assert!(
-        error.contains(crate::messages::CONSOLIDATE_SOURCE_GONE),
+        error.contains(crate::messages::consolidate::CONSOLIDATE_SOURCE_GONE),
         "{error}"
     );
 }

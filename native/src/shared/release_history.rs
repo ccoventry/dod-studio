@@ -56,8 +56,8 @@ struct GithubRelease {
 /// GitHub's `/releases` reply, drafts left out (only the repo's owner sees
 /// them, and they aren't out).
 pub fn parse_github_releases(json: &str) -> Result<Vec<Release>, String> {
-    let list: Vec<GithubRelease> = serde_json::from_str(json)
-        .map_err(|e| format!("GitHub's release list could not be read: {e}"))?;
+    let list: Vec<GithubRelease> =
+        serde_json::from_str(json).map_err(crate::messages::release_history::list_unreadable)?;
     Ok(list
         .into_iter()
         .filter(|r| !r.draft)
@@ -89,7 +89,7 @@ pub fn write_cache(dir: &Path, releases: &[Release]) -> Result<(), String> {
     let text = serde_json::to_string(releases).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&path, text))
-        .map_err(|e| format!("Could not save {}: {e}", path.display()))
+        .map_err(|e| crate::messages::release_history::could_not_save(path.display(), e))
 }
 
 /// Reads `url`'s release list and caches it in `dir`; when the read fails,

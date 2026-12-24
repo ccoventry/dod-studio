@@ -114,6 +114,9 @@ fn from_analyzer_cache(root: &Path, demo: &Path) -> Option<Vec<String>> {
     signon_maps_in_entry(&entry)
 }
 
+/// The demos under `folder` (its subfolders when `recursive`), less the
+/// originals an in-place convert kept beside their converted demos (#1553):
+/// each recording is listed once, under its converted name.
 fn demos_in(folder: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     let walker = crate::sys::folder_walk::Walker::new().skip_system_folders();
     let walker = if recursive {
@@ -121,7 +124,8 @@ fn demos_in(folder: &Path, recursive: bool, out: &mut Vec<PathBuf>) {
     } else {
         walker.max_depth(1)
     };
-    out.extend(walker.demos(folder));
+    let demos = walker.demos(folder);
+    out.extend(crate::patch::protocol47_files::kept::without_kept_originals(demos).0);
 }
 
 /// Every demo under `folder` with more than one map. `progress(done, total,
@@ -196,6 +200,24 @@ pub fn find_multi_map_demos(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The original an in-place convert kept (#1553) is left out: the
+    /// recording is listed once, under its converted name.
+    #[test]
+    fn a_kept_original_is_left_out() {
+        let dir = crate::test_support::Scratch::new("demo_maps_kept");
+        let p48 = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        ))
+        .unwrap();
+        let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+        std::fs::write(dir.join("match.dem"), &p48).unwrap();
+        std::fs::write(dir.join("match_p47.dem"), &p47).unwrap();
+        let mut found = Vec::new();
+        demos_in(dir.path(), false, &mut found);
+        assert_eq!(found, vec![dir.join("match.dem")]);
+    }
 
     #[test]
     fn a_piece_already_written_next_to_the_demo_is_found() {

@@ -1,0 +1,273 @@
+/* base.css: the reset, the theme colours, and the panels, controls and text
+   helpers every page is built from. Shared: styles.css (Studio) and the web
+   analyzer (web-analyzer/www/styles.css) both import it (#238), so nothing
+   that belongs to only one of them goes here. */
+
+/* ── Absolute CSS reset — overrides Vite/browser defaults ─────────────────── */
+/* Must appear before any other rules so specificity is established early.    */
+
+/* Remove Vite's injected link styling that shows blue underlined anchors. */
+a, a:visited, a:hover, a:active {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Prevent browsers from applying their UA button styles which Vite doesn't
+   fully suppress in dev-mode (Chromium applies a system font and border). */
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+/* Checkboxes/radios need their native control box + checkmark — the reset
+   above strips it entirely with nothing to replace it, leaving an invisible
+   (but still clickable) hit area. Re-enable native rendering and theme it. */
+input[type="checkbox"], input[type="radio"] {
+  appearance: auto;
+  -webkit-appearance: auto;
+  accent-color: var(--primary-accent);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+/* Vite's index.css resets line-height to 1 which collapses egui-style rows. */
+html {
+  line-height: 1.4;
+}
+
+/* ── Layout / Box model reset ─────────────────────────────────────────────── */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+  background-color: var(--bg-dark);
+
+  --bg-dark: #121212;
+  --bg-panel: #1e1e1e;
+  --bg-card: #252525;
+  --bg-input: #181818;
+  --border-color: #383838;
+  --border-accent: #555555;
+  --primary-accent: #2b5c8f;
+  --primary-hover: #3772b0;
+  --text-muted: #888888;
+  --text: #d0d0d0;
+
+  /* Colour tokens: every colour the UI paints, by role (#49). A theme sets these. */
+  /* Text */
+  --text-strong: #ffffff;
+  --text-emphasis: #eeeeee;
+  --text-bright: #e0e0e0;
+  --text-soft: #dddddd;
+  --text-secondary: #cccccc;
+  --text-subtle: #aaaaaa;
+  --text-quiet: #999999;
+  --text-faint: #666666;
+  --text-dim: #555555;
+  --text-on-light: #111111;
+  /* Surfaces */
+  --surface-black: #000000;
+  --surface-sunken: #141414;
+  --surface-well: #161616;
+  --surface-inset: #1a1a1a;
+  --surface-subrow: #1b1b1b;
+  --surface-row: #1c1c1c;
+  --surface-control: #222222;
+  --surface-raised: #2a2a2a;
+  --surface-menu: #2b2c30;
+  --surface-hover: #383838;
+  --surface-active: #444444;
+  /* Borders */
+  --border-faint: #282828;
+  --border-soft: #333333;
+  --border-mid: #444444;
+  /* Accent and info blues */
+  --accent-line: #4a82bd;
+  --info: #4a86c5;
+  --link: #4a90e2;
+  --accent-alt: #4a90d9;
+  --info-bright: #2196f3;
+  --info-light: #64b5f6;
+  --focus: #64a0ff;
+  --info-border: #2f4a68;
+  --purple: #ce93d8;
+  --cyan: #26c6da;
+  --sky: #7ec8e3;
+  /* Success greens */
+  --ok: #4caf50;
+  --ok-setup: #4caf7a;
+  --ok-light: #66bb6a;
+  --ok-lighter: #81c784;
+  --ok-update: #5fb85f;
+  --ok-bright: #8ade75;
+  --ok-steady: #7fc77f;
+  --ok-pattern: #3ea86b;
+  --ok-pattern-dim: #2f6b47;
+  --ok-border: #2e5a42;
+  --ok-vivid: #22c55e;
+  --ok-keep: #8fd18f;
+  /* Errors */
+  --danger: #f44336;
+  --danger-light: #ef5350;
+  --danger-bright: #ef4444;
+  --danger-hot: #ff5555;
+  --danger-soft: #e07a5f;
+  --danger-coral: #ff6b6b;
+  --danger-rose: #e57373;
+  --danger-chat: #dc3232;
+  --danger-pale: #ff9999;
+  /* Warnings */
+  --warn: #ffb74d;
+  --warn-gold: #fbbf24;
+  --warn-amber: #d9a441;
+  --warn-orange: #ffa726;
+  --warn-deep: #ff9800;
+  --warn-sand: #e0b050;
+  --warn-ochre: #e0a040;
+  --warn-border: #6b5226;
+  --warn-salmon: #ff8a5c;
+  --warn-yellow: #ffdd00;
+  --warn-lime: #d5e34f;
+  --warn-note: #f0c060;
+  --warn-note-bg: #2a2410;
+  --warn-note-border: #b58900;
+  --warn-note-text: #e8dcb0;
+  --warn-cancelled: #ffeb3b;
+  --warn-mark: #ffd54f;
+  --system-tag: #c89650;
+  /* Translucent overlays */
+  --shade-30: rgba(0, 0, 0, 0.3);
+  --shade-40: rgba(0, 0, 0, 0.4);
+  --shade-50: rgba(0, 0, 0, 0.5);
+  --shade-60: rgba(0, 0, 0, 0.6);
+  --scrim: rgba(0, 0, 0, 0.8);
+  --wash-03: rgba(255, 255, 255, 0.03);
+  --wash-04: rgba(255, 255, 255, 0.04);
+  --wash-05: rgba(255, 255, 255, 0.05);
+  --wash-06: rgba(255, 255, 255, 0.06);
+  --wash-08: rgba(255, 255, 255, 0.08);
+  --wash-12: rgba(255, 255, 255, 0.12);
+  --wash-15: rgba(255, 255, 255, 0.15);
+  --text-on-dark-55: rgba(255, 255, 255, 0.55);
+  --wash-70: rgba(255, 255, 255, 0.7);
+  --accent-wash-35: rgba(43, 92, 143, 0.35);
+  --accent-wash-30: rgba(43, 92, 143, 0.3);
+  --ok-update-wash-12: rgba(95, 184, 95, 0.12);
+  --ok-update-wash-25: rgba(95, 184, 95, 0.25);
+  --warn-gold-wash-12: rgba(251, 191, 36, 0.12);
+  --warn-gold-wash-15: rgba(251, 191, 36, 0.15);
+  --warn-gold-line: rgba(251, 191, 36, 0.4);
+  --info-light-wash: rgba(100, 181, 246, 0.12);
+  --purple-wash: rgba(206, 147, 216, 0.12);
+  --focus-line: rgba(100, 160, 255, 0.5);
+  --focus-wash: rgba(100, 160, 255, 0.08);
+  --keep-wash: rgba(90, 200, 120, 0.1);
+}
+
+/* egui Panel Styling */
+.egui-panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 10px;
+}
+
+.panel-header {
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 6px;
+}
+
+.panel-header h2, .panel-header h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.flex-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  /* Let the two sides drop to their own row when they don't both fit,
+   * rather than fighting over one row and squeezing/overlapping — a
+   * squeeze-to-fit approach here previously collapsed the Highlight
+   * Details title to zero width instead of actually wrapping. */
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+input[type="text"], input[type="number"], input[type="search"], select {
+  background: var(--bg-input);
+  color: var(--text-strong);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 4px 8px;
+  font-size: 12px;
+  outline: none;
+}
+
+input[type="text"]:focus, input[type="number"]:focus, input[type="search"]:focus, select:focus {
+  border-color: var(--primary-accent);
+}
+
+/* Custom dropdown chevron — the global `appearance: none` reset (top of this
+   file) strips the native arrow with nothing to replace it, so every
+   <select> otherwise looks indistinguishable from a plain text field. */
+select,
+input.search-select-input {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23aaaaaa' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 10px 6px;
+  padding-right: 26px;
+  cursor: pointer;
+}
+
+button {
+  background: var(--surface-raised);
+  color: var(--text-soft);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-accent);
+  color: var(--text-strong);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.table-wrapper {
+  overflow-x: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+}
+
+.table-empty {
+  text-align: center;
+  color: var(--text-muted);
+  padding: 16px !important;
+}
+
+.text-muted {
+  color: var(--text-muted);
+}

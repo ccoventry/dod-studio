@@ -170,8 +170,6 @@ pub fn status_line() -> Option<String> {
 mod gl {
     use std::sync::OnceLock;
 
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
-
     const GL_FOG: u32 = 0x0b60;
     const GL_FOG_MODE: u32 = 0x0b65;
     const GL_FOG_START: u32 = 0x0b63;
@@ -237,15 +235,7 @@ mod gl {
     static GL: OnceLock<Gl> = OnceLock::new();
 
     fn load() -> Result<Gl, String> {
-        let module = unsafe { GetModuleHandleA(c"opengl32.dll".as_ptr() as *const u8) };
-        if module.is_null() {
-            return Err("opengl32.dll is not loaded".to_string());
-        }
-        let proc = |name: &std::ffi::CStr| -> Result<usize, String> {
-            unsafe { GetProcAddress(module, name.as_ptr() as *const u8) }
-                .map(|p| p as usize)
-                .ok_or_else(|| format!("opengl32.dll has no {}", name.to_string_lossy()))
-        };
+        let proc = crate::opengl::export;
         // Safety: the exported functions' own signatures (stdcall).
         unsafe {
             Ok(Gl {
@@ -262,12 +252,7 @@ mod gl {
     }
 
     pub(super) fn get() -> Result<&'static Gl, String> {
-        if let Some(gl) = GL.get() {
-            return Ok(gl);
-        }
-        let loaded = load()?;
-        let _ = GL.set(loaded);
-        GL.get().ok_or_else(|| "GL functions not kept".to_string())
+        crate::opengl::kept(&GL, load)
     }
 }
 

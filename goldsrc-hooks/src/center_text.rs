@@ -17,7 +17,7 @@
 //!
 //! Before this the only switch was `ds_hud_hide_element vgui2print 1`
 //! (retired in #342), which also took the machine gun's "Deploy to reload"
-//! prompt; that is `ds_hud_hide_hints`' now (`mg_reload_hint.rs`).
+//! prompt; that is `ds_hud_hide_mg_hint`'s now (`mg_reload_hint.rs`).
 //!
 //! ## What it doesn't reach
 //!

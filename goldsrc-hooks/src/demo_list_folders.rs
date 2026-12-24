@@ -22,9 +22,13 @@
 //!   fill is the only code that passes it -- gets this module's listing of the
 //!   current folder instead: `../`, each subfolder as `name/`, then the demos.
 //!   Every row is a full path from `dod/`, so a demo row is already what
-//!   `viewdemo` needs; one with a space is wrapped in quotes, which the
-//!   demo bar passes through unchanged. Every other call goes straight to the
-//!   file system.
+//!   `viewdemo` needs; one with a space or a `:` is wrapped in quotes, which
+//!   the demo bar passes through unchanged. A demo whose path has a `;` is
+//!   left out of the game's window (its own folders and Studio's analysed
+//!   demos alike): the movie builds' bar cuts the line there even inside
+//!   quotes, and the 2017 build's bar would run the rest as a second
+//!   command, so that build refuses the row. The Demos tab still lists and
+//!   loads it (#2148). Every other call goes straight to the file system.
 //! - **The window's `OnCommand`** (slot 87). `load` on a row ending in `/`
 //!   makes that folder current and runs the fill again, which re-reads the
 //!   list; any other row, and any other command, goes to the window's own
@@ -45,7 +49,7 @@
 //! `viewdemo` takes with the hook DLL (`demo_other_drives`, #776). The
 //! folders visited are kept for the Demos tab's Back and Forward, the
 //! folder shown is remembered between sessions
-//! (`%APPDATA%\dod-studio\goldsrc_hooks_demos.txt`), and the tab's Go to
+//! (`goldsrc_hooks_demos.txt` in the data folder, `data_folder`), and the tab's Go to
 //! dropdown offers the game folder, Studio's analysed demos (every demo in
 //! its analyzer cache as one list, the `studio:/` place), each drive,
 //! Studio's demo folders (read out of its settings.json) and the folders
@@ -56,11 +60,17 @@
 //! [`GAMEUI_BUILDS`] and [`FILESYSTEM_BUILDS`] name each DLL build by PE
 //! timestamp and image size; anything else is refused.
 //! `tools/verify_demo_list_folders.py` checks every address and slot here
-//! against both movie installs.
+//! against both movie installs, and the 2017 build's DLLs when given them.
+//!
+//! The 2017 GameUI's demo bar formats `viewdemo %s` with a plain `sprintf`
+//! into a 0x110-byte buffer: no cut at `;`, no bound. A row too long for it
+//! would run past the buffer, and one with a `;` would run a second command,
+//! so on that build such a row is not loaded ([`GameUiBuild::bar_line`]).
 
-// The addresses are only used by the 32-bit build; a host build compiles
-// them for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code uses the addresses")
+)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -339,8 +349,7 @@ fn state_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    let appdata = std::env::var_os("APPDATA")?;
-    let dir = PathBuf::from(appdata).join("dod-studio");
+    let dir = crate::data_folder::data_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("goldsrc_hooks_demos.txt"))
 }
@@ -446,7 +455,9 @@ pub fn drives_rows(drives: &[char], up_row: bool) -> Vec<String> {
 
 /// Studio's analysed demos as rows: the up row when `up_row`, then each
 /// demo that is still on disk, as a quoted full path the way the drive
-/// listings spell theirs, sorted by name.
+/// listings spell theirs, sorted by name. The game's window (`up_row`)
+/// leaves out a demo whose path has a `;`, as [`rows`] does: its demo bar
+/// can't load one (#2148).
 pub fn studio_rows(
     paths: impl IntoIterator<Item = String>,
     on_disk: impl Fn(&str) -> bool,
@@ -455,6 +466,7 @@ pub fn studio_rows(
     let mut demos: Vec<String> = paths
         .into_iter()
         .map(|path| path.trim().replace('\\', "/"))
+        .filter(|path| !(up_row && path.contains(';')))
         .filter(|path| is_drive_path(path) && on_disk(path))
         .map(|path| format!("\"{path}\""))
         .collect();
@@ -589,12 +601,10 @@ fn short_folder(folder: &str) -> String {
 /// (`demo_folder_history`, what its + Add Folder button grows, #533), as listing paths,
 /// each once, those still on disk.
 pub fn studio_folders() -> Vec<String> {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
+    let Some(dir) = crate::data_folder::data_dir() else {
         return Vec::new();
     };
-    let path = PathBuf::from(appdata)
-        .join("dod-studio")
-        .join("settings.json");
+    let path = dir.join("settings.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
@@ -670,9 +680,13 @@ pub struct GameUiBuild {
     pub wildcard: usize,
     /// The window's `ListPanel *`.
     pub list_field: usize,
+    /// The demo bar's buffer for `viewdemo %s\n` where it formats the name
+    /// into it unchecked (the 2017 build's `sprintf`), 0 where it cuts the
+    /// name at `;` and bounds the line itself.
+    pub bar_line: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -681,6 +695,7 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         fill: 0x2_0910,
         wildcard: 0xa_ef14,
         list_field: 0x110,
+        bar_line: 0,
     },
     GameUiBuild {
         name: "25th Anniversary",
@@ -690,6 +705,17 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         fill: 0x2_7210,
         wildcard: 0x9_af10,
         list_field: 0x118,
+        bar_line: 0,
+    },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        file_dialog_vftable: 0x9_325c,
+        fill: 0x2_07c0,
+        wildcard: 0xa_df10,
+        list_field: 0x110,
+        bar_line: 0x110,
     },
 ];
 
@@ -700,7 +726,7 @@ pub struct FileSystemBuild {
     pub size_of_image: u32,
 }
 
-pub const FILESYSTEM_BUILDS: [FileSystemBuild; 2] = [
+pub const FILESYSTEM_BUILDS: [FileSystemBuild; 3] = [
     FileSystemBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_ceff,
@@ -711,7 +737,50 @@ pub const FILESYSTEM_BUILDS: [FileSystemBuild; 2] = [
         time_date_stamp: 0x6704_9a0a,
         size_of_image: 0x1_0000,
     },
+    FileSystemBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b404,
+        size_of_image: 0x1_f000,
+    },
 ];
+
+/// What the demo bar adds to a row: `viewdemo `, the newline and the NUL.
+const BAR_LINE_EXTRA: usize = "viewdemo \n".len() + 1;
+
+/// Whether a demo bar whose [`GameUiBuild::bar_line`] is `bar_line` runs
+/// `viewdemo <row>` as one whole command: always where it bounds and cuts the
+/// line itself (0); on the 2017 build only a row that fits its buffer and
+/// has no `;` or newline to split it.
+fn bar_takes(bar_line: usize, row: &str) -> bool {
+    bar_line == 0 || (row.len() + BAR_LINE_EXTRA <= bar_line && !row.contains([';', '\n']))
+}
+
+/// Whether `load` on `name` must be refused: it would reach the demo bar
+/// ([`bar_takes`]) and the bar can't take it. A folder row goes to the
+/// bar too while the folders are off, since only the hook opens one.
+fn refuse_load(bar_line: usize, name: &str, folders_on: bool) -> bool {
+    let opened_here = folders_on && name.ends_with('/');
+    !opened_here && !bar_takes(bar_line, name)
+}
+
+/// Whether `ui` fits the GameUI image (`image`, loaded at `base`): its
+/// wildcard reads "*.dem" and the Load Demo window's OnCommand slot holds
+/// code inside the image.
+fn table_fits(image: &[u8], base: usize, ui: &GameUiBuild) -> Result<(), String> {
+    if image.get(ui.wildcard..ui.wildcard + 6) != Some(&b"*.dem\0"[..]) {
+        return Err(format!(
+            "{} GameUI: +{:#x} is not the \"*.dem\" wildcard",
+            ui.name, ui.wildcard
+        ));
+    }
+    if !crate::pe::slot_points_inside(image, base, ui.file_dialog_vftable + SLOT_ON_COMMAND * 4) {
+        return Err(format!(
+            "{} GameUI: the Load Demo window's OnCommand slot doesn't hold code inside GameUI.dll",
+            ui.name
+        ));
+    }
+    Ok(())
+}
 
 /// `CDemoPlayerFileDialog`'s `OnCommand(const char *)`.
 const SLOT_ON_COMMAND: usize = 87;
@@ -804,6 +873,17 @@ fn rows(
             out.push(format!("{folder}{name}/"));
         } else if name.to_ascii_lowercase().ends_with(".dem") {
             let path = format!("{folder}{name}");
+            // The game's window (the one with the up row) hands a demo row to
+            // its demo bar. The movie builds' bar cuts `viewdemo <row>` at
+            // the first `;`, quoted or not, and so opens a file that is not
+            // there; the 2017 build's bar doesn't cut, so the rest would run
+            // as a second command, and `refuse_load` refuses the row. Either
+            // way it can't load from there: such a demo is left out of that
+            // window and loads from the Demos tab, which runs its own quoted
+            // line (#2148).
+            if up_row && path.contains(';') {
+                continue;
+            }
             // The demo bar runs `viewdemo <row>` unquoted, and the console
             // splits an unquoted `D:/...` at the `:`.
             demos.push(if path.contains(' ') || path.contains(':') {
@@ -852,6 +932,8 @@ mod hook {
     static FILL: AtomicUsize = AtomicUsize::new(0);
     static WILDCARD: AtomicUsize = AtomicUsize::new(0);
     static LIST_FIELD: AtomicUsize = AtomicUsize::new(0);
+    /// The build's [`GameUiBuild::bar_line`].
+    static BAR_LINE: AtomicUsize = AtomicUsize::new(0);
     static FIND_FIRST: AtomicUsize = AtomicUsize::new(0);
     static FIND_NEXT: AtomicUsize = AtomicUsize::new(0);
     static FIND_IS_DIRECTORY: AtomicUsize = AtomicUsize::new(0);
@@ -1234,6 +1316,22 @@ mod hook {
 
     /// The selected row's `demoname`, as the window's own `load` reads it.
     unsafe fn selected_row(dialog: *mut c_void) -> Option<String> {
+        unsafe { selected_key(dialog, ROW_KEY) }
+    }
+
+    /// What `load` hands the demo bar for the selected row: its full path
+    /// when the list shows a short name ([`restore_selected_path`]), else
+    /// its `demoname`.
+    unsafe fn selected_load_name(dialog: *mut c_void) -> Option<String> {
+        unsafe {
+            selected_key(dialog, PATH_KEY)
+                .filter(|path| !path.is_empty())
+                .or_else(|| selected_row(dialog))
+        }
+    }
+
+    /// The selected row's string under `key`.
+    unsafe fn selected_key(dialog: *mut c_void, key: &CStr) -> Option<String> {
         unsafe {
             let list = *((dialog as *const u8).add(LIST_FIELD.load(Ordering::Relaxed))
                 as *const *mut c_void);
@@ -1252,14 +1350,30 @@ mod hook {
                 return None;
             }
             let get_string: GetStringFn = cast(slot(row, KEYVALUES_SLOT_GET_STRING));
-            let text = get_string(row, ROW_KEY.as_ptr(), c"".as_ptr());
+            let text = get_string(row, key.as_ptr(), c"".as_ptr());
             (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
         }
     }
 
     unsafe extern "thiscall" fn on_command(dialog: *mut c_void, command: *const c_char) {
         unsafe {
-            if !command.is_null() && CStr::from_ptr(command).to_bytes() == b"load" {
+            let load = !command.is_null() && CStr::from_ptr(command).to_bytes() == b"load";
+            // Before the row's name becomes its path, so a refused row
+            // keeps the name it shows.
+            let bar_line = BAR_LINE.load(Ordering::Relaxed);
+            if load
+                && bar_line != 0
+                && let Some(name) = selected_load_name(dialog)
+                && super::refuse_load(bar_line, &name, enabled())
+            {
+                let line = format!(
+                    "demo_list_folders: {name} not loaded -- this game's demo bar can't take a name that long or with a `;` (its {bar_line}-byte viewdemo line is unchecked); rename the file or move it to a shorter path"
+                );
+                crate::debug::report(&line);
+                crate::commands::console_print(&format!("{line}\n"));
+                return;
+            }
+            if load {
                 restore_selected_path(dialog);
             }
             if enabled()
@@ -1296,21 +1410,26 @@ mod hook {
     }
 
     fn install(gameui: usize, filesystem: usize) -> Result<String, String> {
-        let ui = identity(gameui).and_then(|(stamp, size)| {
+        let ui_identity = identity(gameui);
+        let ui = ui_identity.and_then(|(stamp, size)| {
             GAMEUI_BUILDS
                 .iter()
                 .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         });
         let Some(ui) = ui else {
-            return Err("GameUI.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build("GameUI.dll", ui_identity));
         };
-        let fs_build = identity(filesystem).and_then(|(stamp, size)| {
+        let fs_identity = identity(filesystem);
+        let fs_build = fs_identity.and_then(|(stamp, size)| {
             FILESYSTEM_BUILDS
                 .iter()
                 .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
         });
         let Some(fs_build) = fs_build else {
-            return Err("FileSystem_Stdio.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build(
+                "FileSystem_Stdio.dll",
+                fs_identity,
+            ));
         };
         let create =
             unsafe { GetProcAddress(filesystem as _, c"CreateInterface".as_ptr() as *const u8) }
@@ -1322,9 +1441,17 @@ mod hook {
             return Err("FileSystem_Stdio.dll did not hand out VFileSystem009".into());
         }
 
+        // Two cheap checks that the table fits the image before anything is
+        // written; the 2017 build's entry was checked only offline.
+        // Safety: GameUI.dll stays mapped for the session.
+        let image = unsafe { crate::pe::mapped_image(gameui as *mut u8) }
+            .ok_or("GameUI.dll has no readable PE header")?;
+        super::table_fits(image, gameui, ui)?;
+
         FILL.store(gameui + ui.fill, Ordering::Relaxed);
         WILDCARD.store(gameui + ui.wildcard, Ordering::Relaxed);
         LIST_FIELD.store(ui.list_field, Ordering::Relaxed);
+        BAR_LINE.store(ui.bar_line, Ordering::Relaxed);
         // Safety: slots of vftables checked by tools/verify_demo_list_folders.py
         // on exactly these builds.
         unsafe {

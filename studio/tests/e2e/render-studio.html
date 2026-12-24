@@ -20,7 +20,7 @@
 <body>
   <div id="render-status-row">
     <button id="scan-render-btn">Scan for Takes</button>
-    <button id="vegas-script-install-btn">Add Nameplate Script to VEGAS</button>
+    <button id="vegas-script-install-btn">Add Scripts to VEGAS</button>
     <button id="start-render-btn" disabled>Start Render Batch</button>
     <button id="cancel-render-btn" disabled>Cancel (0)</button>
     <button id="cancel-queued-render-btn" disabled>Cancel Queued (0)</button>
@@ -49,10 +49,11 @@
     <select id="render-codec-select">
       <option value="prores_422">ProRes 422 (2/3 the size of HQ)</option>
       <option value="prores">ProRes 422 HQ</option>
-      <option value="prores_lt">ProRes 422 LT (half the size of HQ)</option>
+      <option value="prores_lt">ProRes 422 LT (about 2/5 the size of HQ)</option>
       <option value="dnxhr">DNxHR HQ</option>
       <option value="h264">H.264 (Software, MP4)</option>
       <option value="h264_nvenc">H.264 (NVENC GPU, MP4)</option>
+      <option value="hevc_nvenc">HEVC (NVENC GPU, MP4)</option>
       <option value="custom">Custom (paste FFmpeg args)</option>
     </select>
     <p id="render-codec-hint" hidden></p>

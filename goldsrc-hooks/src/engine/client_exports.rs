@@ -31,11 +31,18 @@ const SLOT_HUD_REDRAW: usize = 3;
 /// (`pfnCalcRefdef` in Xash3D's `cldll_func_src_t`).
 const SLOT_CALC_REFDEF: usize = 19;
 const SLOT_HUD_ADD_ENTITY: usize = 20;
+/// `HUD_DrawNormalTriangles` (`docs/goldsrc_client_dll_internals.md`): the
+/// engine's call through it (PRE `hw+0xba90`, POST `hw+0x196d80`, both
+/// reading `cldll_func_t` + 0x58) comes right after the solid entities.
+const SLOT_DRAW_NORMAL_TRIANGLES: usize = 22;
 /// Checked 2026-10-11: `F` stores `HUD_DrawTransparentTriangles`
 /// (`+0x4c830`) at its table's slot 23.
 const SLOT_DRAW_TRANSPARENT_TRIANGLES: usize = 23;
 /// `F` stores `HUD_Shutdown` (`+0x2a570`) at slot 26.
 const SLOT_HUD_SHUTDOWN: usize = 26;
+/// `F` writes `HUD_ProcessPlayerState` (`+0x30dc0`) here;
+/// `tools/verify_forcehltv_camera.py` checks it.
+const SLOT_HUD_PROCESS_PLAYER_STATE: usize = 28;
 const SLOT_HUD_FRAME: usize = 33;
 const SLOT_HUD_KEY_EVENT: usize = 34;
 /// Re-checked 2026-09-29 against both installs' `client.dll` (byte-identical):
@@ -47,8 +54,10 @@ const _: () = assert!(
     SLOT_INITIALIZE < CLDLL_FUNC_SLOTS
         && SLOT_CALC_REFDEF < CLDLL_FUNC_SLOTS
         && SLOT_HUD_ADD_ENTITY < CLDLL_FUNC_SLOTS
+        && SLOT_DRAW_NORMAL_TRIANGLES < CLDLL_FUNC_SLOTS
         && SLOT_DRAW_TRANSPARENT_TRIANGLES < CLDLL_FUNC_SLOTS
         && SLOT_HUD_SHUTDOWN < CLDLL_FUNC_SLOTS
+        && SLOT_HUD_PROCESS_PLAYER_STATE < CLDLL_FUNC_SLOTS
         && SLOT_HUD_FRAME < CLDLL_FUNC_SLOTS
         && SLOT_HUD_REDRAW < CLDLL_FUNC_SLOTS
         && SLOT_HUD_KEY_EVENT < CLDLL_FUNC_SLOTS
@@ -69,16 +78,19 @@ type CalcRefdefFn = unsafe extern "C" fn(*mut RefParamsPartial);
 type GetStudioModelInterfaceFn =
     unsafe extern "C" fn(i32, *mut *mut c_void, *mut EngineStudioApiPartial) -> i32;
 /// `int (*pHudAddEntity)(int type, cl_entity_t *ent, const char *modelname)`.
-/// `ent` is passed through opaquely -- nothing here reads its fields, only
-/// `modelname`, so there's no need to model `cl_entity_t`'s own layout.
+/// `ent` is passed as an opaque pointer; the modules that read it cast it to
+/// `ClEntityS`.
 type HudAddEntityFn = unsafe extern "C" fn(i32, *mut c_void, *const c_char) -> i32;
+/// `void HUD_DrawNormalTriangles(void)` and
 /// `void HUD_DrawTransparentTriangles(void)`.
-type DrawTransparentTrianglesFn = unsafe extern "C" fn();
+type DrawTrianglesFn = unsafe extern "C" fn();
 /// `void HUD_Shutdown(void)`.
 type HudShutdownFn = unsafe extern "C" fn();
 /// `void (*pfnDirectorMessage)(int iSize, void *pbuf)`: one `svc_director`
 /// message, with the opcode and length byte already stripped.
 type HudDirectorMessageFn = unsafe extern "C" fn(i32, *mut c_void);
+/// `HUD_ProcessPlayerState(entity_state_t *dst, const entity_state_t *src)`.
+type HudProcessPlayerStateFn = unsafe extern "C" fn(*mut c_void, *const c_void);
 /// The secured single-callback export: fills the caller-provided buffer with
 /// `CLDLL_FUNC_SLOTS` function pointers. `__cdecl`, one pointer argument --
 /// confirmed from `hw.dll`'s call site (`push edx; call eax; add esp, 4`).
@@ -87,6 +99,8 @@ type ClientApiFn = unsafe extern "C" fn(*mut *mut c_void);
 pub(super) static REAL_F: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_INITIALIZE: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_ADD_ENTITY: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+pub(super) static REAL_DRAW_NORMAL_TRIANGLES: AtomicPtr<c_void> =
+    AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_DRAW_TRANSPARENT_TRIANGLES: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_SHUTDOWN: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -95,6 +109,8 @@ pub(super) static REAL_HUD_FRAME: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::n
 pub(super) static REAL_HUD_REDRAW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_KEY_EVENT: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_HUD_DIRECTOR_MESSAGE: AtomicPtr<c_void> =
+    AtomicPtr::new(std::ptr::null_mut());
+pub(super) static REAL_HUD_PROCESS_PLAYER_STATE: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
 pub(super) static REAL_GET_STUDIO_MODEL_INTERFACE: AtomicPtr<c_void> =
     AtomicPtr::new(std::ptr::null_mut());
@@ -215,9 +231,10 @@ pub(super) unsafe extern "C" fn tramp_get_studio_model_interface(
 }
 
 /// Puts back the HUD's FOV a POV demo played as HLTV left behind
-/// (`hltv_fov`), sets the in-eye camera's crouch height for the frame
-/// (`spectator_eye`), runs `client.dll`'s own `V_CalcRefdef`, then puts a chase camera's
-/// position where the engine culls an HLTV demo's entities from
+/// (`hltv_fov`), clears the stance or killer an earlier demo left in an HLTV
+/// view (`spectator_stuck_pitch`), sets the in-eye camera's crouch height and a
+/// crawling player's held pitch for the frame (`spectator_eye`), runs
+/// `client.dll`'s own `V_CalcRefdef`, then puts a chase camera's position where the engine culls an HLTV demo's entities from
 /// (`spectator_chase_pvs`), lets the spectated view
 /// replace the camera for a dead player (`spectator_deathcam`, before the
 /// position is recorded, so the recorded view is the drawn one), adjust the
@@ -235,10 +252,15 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     if main_view {
         // Before the viewmodel is drawn, which reads the HUD's FOV.
         crate::hltv_fov::settle_hud_fov();
+        // Before the view is worked out, which reads it.
+        crate::spectator_stuck_pitch::before_calc_refdef();
     }
-    // Before: `V_GetInEyePos` reads the height inside `V_CalcRefdef`.
+    // Before: `V_GetInEyePos` reads the height and the pitch inside
+    // `V_CalcRefdef`; the pitch is put back right after, before the body
+    // it was lent from is drawn.
     unsafe { crate::spectator_eye::before_calc_refdef(pparams) };
     unsafe { real(pparams) };
+    crate::spectator_eye::after_calc_refdef();
     if main_view {
         // Safety: non-null (`is_main_view`), the engine's for this call.
         crate::pov_crosshair_gap::note_view(unsafe { &*pparams });
@@ -254,6 +276,20 @@ pub(super) unsafe extern "C" fn tramp_calc_refdef(pparams: *mut RefParamsPartial
     crate::pov_live_bob::after_calc_refdef(pparams);
 }
 
+/// Draws the players x-ray held back from the solid entities (#1603), then
+/// runs `client.dll`'s own `HUD_DrawNormalTriangles`.
+pub(super) unsafe extern "C" fn tramp_draw_normal_triangles() {
+    // Safety: the engine's thread, right after its solid entities.
+    unsafe { crate::spec_xray::before_normal_triangles() };
+    let real = REAL_DRAW_NORMAL_TRIANGLES.load(Ordering::Acquire);
+    if real.is_null() {
+        return;
+    }
+    let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
+    // Safety: the client's own export, called on the engine's thread.
+    unsafe { real() };
+}
+
 /// Runs `client.dll`'s own `HUD_DrawTransparentTriangles` (where the sniper
 /// scope is drawn), after `demo_scope` has read the frame's render view, and
 /// with its black fill around the scope (#799).
@@ -264,7 +300,7 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
     }
     crate::demo_scope::before_transparent_triangles();
     crate::pov_live_bob::before_view_model();
-    let real: DrawTransparentTrianglesFn = unsafe { std::mem::transmute(real) };
+    let real: DrawTrianglesFn = unsafe { std::mem::transmute(real) };
     // Safety: the client's own export, called on the engine's thread.
     crate::demo_scope::with_black_fill(|| unsafe { real() });
 }
@@ -272,6 +308,8 @@ pub(super) unsafe extern "C" fn tramp_draw_transparent_triangles() {
 /// Runs `client.dll`'s own `HUD_Redraw`, then draws the players' name
 /// plates (#1130) and the review's panel over the HUD (#660).
 pub(super) unsafe extern "C" fn tramp_hud_redraw(time: f32, intermission: i32) -> i32 {
+    // This screen update's gamma check has run: the map has met its first.
+    crate::lightmap_gamma::screen_drawn();
     let real = REAL_HUD_REDRAW.load(Ordering::Acquire);
     let result = if real.is_null() {
         1
@@ -311,12 +349,25 @@ pub(super) unsafe extern "C" fn tramp_hud_key_event(
 
 /// Called once per entity the engine is about to add to the render list.
 /// Returning 0 suppresses that one entity; see `hide_asset.rs`'s module doc
-/// for the evidence behind that contract and why it isn't patched.
+/// for the evidence behind that contract and why it isn't patched. A brush
+/// entity's model may be swapped first (`map_old_build`).
 pub(super) unsafe extern "C" fn tramp_hud_add_entity(
     entity_type: i32,
     ent: *mut c_void,
-    modelname: *const c_char,
+    mut modelname: *const c_char,
 ) -> i32 {
+    // Type 0 is ET_NORMAL, which every brush entity is: a `*N` piece is
+    // swapped for the one it was spawned with when the demo is on an older
+    // build of the map, or hidden when today's map has none (#1540).
+    // Safety: a non-null name is the engine's NUL-terminated `model_t.name`.
+    if entity_type == 0 && !modelname.is_null() && unsafe { *modelname } == b'*' as c_char {
+        // Safety: the engine's own `cl_entity_t` for this call.
+        match unsafe { crate::map_old_build::before_add_entity(ent as *mut ClEntityS) } {
+            crate::map_old_build::Redirect::Keep => {}
+            crate::map_old_build::Redirect::Draw(name) => modelname = name,
+            crate::map_old_build::Redirect::Hide => return 0,
+        }
+    }
     if !modelname.is_null() {
         let name = unsafe { std::ffi::CStr::from_ptr(modelname) }.to_string_lossy();
         // Type 2 is ET_TEMPENTITY: the engine's tempent callback adds every
@@ -344,7 +395,7 @@ pub(super) unsafe extern "C" fn tramp_hud_add_entity(
         // answer counts: it drops the player an HLTV camera watches in-eye.
         unsafe { crate::nameplates::note_added(ent as *const ClEntityS) };
     }
-    // Safety: as above; lets a player x-ray glows for past the engine's PVS
+    // Safety: as above; lets a player x-ray shows through walls past the engine's PVS
     // check, which runs next.
     unsafe { crate::spec_xray::after_add_entity(drawn != 0, ent as *const ClEntityS) };
     drawn
@@ -396,6 +447,29 @@ pub(super) unsafe extern "C" fn tramp_hud_director_message(size: i32, buf: *mut 
     unsafe { real(size, buf) }
 }
 
+/// Runs `client.dll`'s own `HUD_ProcessPlayerState`, keeping the spectator
+/// camera of a POV demo played as HLTV from the player in the viewer's slot
+/// (`forcehltv_camera`).
+pub(super) unsafe extern "C" fn tramp_hud_process_player_state(
+    dst: *mut c_void,
+    src: *const c_void,
+) {
+    let real = REAL_HUD_PROCESS_PLAYER_STATE.load(Ordering::Acquire);
+    if real.is_null() {
+        return;
+    }
+    let real: HudProcessPlayerStateFn = unsafe { std::mem::transmute(real) };
+    let kept = crate::forcehltv_camera::before();
+    // Safety: the client's own export, called on the engine's thread with the
+    // engine's arguments.
+    unsafe { real(dst, src) };
+    if kept.is_some() && !dst.is_null() {
+        // Safety: `entity_state_t::number` is its second int.
+        let number = unsafe { *(dst as *const i32).add(1) };
+        crate::forcehltv_camera::after(kept, number);
+    }
+}
+
 /// Swaps one slot of the `cldll_func_t` table `F` just filled for our own
 /// trampoline, stashing the real pointer so the trampoline can chain to it.
 ///
@@ -430,7 +504,7 @@ unsafe fn swap_slot(
 
 /// Our stand-in for `client.dll`'s secured `F` export. Lets the real `F` fill
 /// the engine's `cldll_func_t` buffer exactly as it normally would, then
-/// replaces the ten slots we care about before the engine ever reads them.
+/// replaces the slots we care about before the engine ever reads them.
 pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
     let real = REAL_F.load(Ordering::Acquire);
     if real.is_null() {
@@ -485,6 +559,11 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_calc_refdef as *mut c_void,
             "V_CalcRefdef",
         );
+        // X-ray gives up on a missed flush from here; without it, nothing is
+        // held back.
+        if !REAL_CALC_REFDEF.load(Ordering::Acquire).is_null() {
+            crate::spec_xray::mark_view_hooked();
+        }
         swap_slot(
             table,
             SLOT_HUD_ADD_ENTITY,
@@ -492,6 +571,17 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_hud_add_entity as *mut c_void,
             "HUD_AddEntity",
         );
+        swap_slot(
+            table,
+            SLOT_DRAW_NORMAL_TRIANGLES,
+            &REAL_DRAW_NORMAL_TRIANGLES,
+            tramp_draw_normal_triangles as *mut c_void,
+            "HUD_DrawNormalTriangles",
+        );
+        // A null slot (left alone above) keeps x-ray drawing players in place.
+        if !REAL_DRAW_NORMAL_TRIANGLES.load(Ordering::Acquire).is_null() {
+            crate::spec_xray::mark_flush_hooked();
+        }
         swap_slot(
             table,
             SLOT_DRAW_TRANSPARENT_TRIANGLES,
@@ -508,6 +598,17 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
         );
         swap_slot(
             table,
+            SLOT_HUD_PROCESS_PLAYER_STATE,
+            &REAL_HUD_PROCESS_PLAYER_STATE,
+            tramp_hud_process_player_state as *mut c_void,
+            "HUD_ProcessPlayerState",
+        );
+        // A null slot (left alone above) turns the fix off as well.
+        crate::forcehltv_camera::check_slot(
+            REAL_HUD_PROCESS_PLAYER_STATE.load(Ordering::Acquire) as *const u8
+        );
+        swap_slot(
+            table,
             SLOT_HUD_DIRECTOR_MESSAGE,
             &REAL_HUD_DIRECTOR_MESSAGE,
             tramp_hud_director_message as *mut c_void,
@@ -520,5 +621,31 @@ pub(super) unsafe extern "C" fn hook_f(table: *mut *mut c_void) {
             tramp_get_studio_model_interface as *mut c_void,
             "HUD_GetStudioModelInterface",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// After the client's own code, the view would be worked out from the
+    /// leftover for one frame each time the game writes one (#1958).
+    #[test]
+    fn the_stuck_pitch_fix_runs_before_the_clients_view_code() {
+        let source = include_str!("client_exports.rs");
+        let body = source
+            .split("fn tramp_calc_refdef(")
+            .nth(1)
+            .and_then(|rest| rest.split("pub(super) unsafe extern").next())
+            .expect("tramp_calc_refdef's body");
+        let before = body
+            .split("unsafe { real(pparams) };")
+            .next()
+            .expect("split gives one part at least");
+        assert!(before.len() < body.len(), "it runs the client's own code");
+        let main_view = before
+            .split("if main_view {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }").next())
+            .expect("a main-view block before the client's own code");
+        assert!(main_view.contains("crate::spectator_stuck_pitch::before_calc_refdef();"));
     }
 }

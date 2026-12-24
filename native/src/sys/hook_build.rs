@@ -12,6 +12,7 @@
 use std::path::Path;
 
 use crate::patch::launch_settings::{HookDll, LoadedHook};
+use crate::sys::modules::ModuleImage;
 
 /// What `goldsrc-hooks/src/build_id.rs` puts in front of the id, which ends
 /// at a NUL.
@@ -34,6 +35,12 @@ pub fn build_id_in(bytes: &[u8]) -> Option<String> {
     printable.then(|| String::from_utf8_lossy(id).into_owned())
 }
 
+/// Whether a hook DLL's bytes (the file or its loaded image) hold `text`
+/// whole.
+pub fn holds(dll: &[u8], text: &[u8]) -> bool {
+    !text.is_empty() && dll.windows(text.len()).any(|w| w == text)
+}
+
 /// The hook DLL at `path` on disk and its build id. The id is `None` when
 /// the file has none or can't be read: a launch with a missing file fails on
 /// its own, and comparing it against the game's still reads as different.
@@ -52,11 +59,7 @@ pub fn loaded_hook(pid: u32, hook_name: &str) -> LoadedHook {
     let Some(images) = crate::sys::modules::module_images(pid) else {
         return LoadedHook::Unreadable;
     };
-    let Some(image) = images.into_iter().find(|m| {
-        m.path
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(hook_name))
-    }) else {
+    let Some(image) = find_hook(images, hook_name) else {
         return LoadedHook::Absent;
     };
     match crate::sys::modules::read_module_image(pid, &image) {
@@ -66,6 +69,22 @@ pub fn loaded_hook(pid: u32, hook_name: &str) -> LoadedHook {
         }),
         None => LoadedHook::Unreadable,
     }
+}
+
+/// The module named `hook_name` (any case) among a game's `images`.
+fn find_hook(images: Vec<ModuleImage>, hook_name: &str) -> Option<ModuleImage> {
+    images.into_iter().find(|m| {
+        m.path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(hook_name))
+    })
+}
+
+/// The bytes of the hook DLL `hook_name` as loaded in game `pid`; `None` when
+/// it has none or they can't be read.
+pub fn loaded_hook_bytes(pid: u32, hook_name: &str) -> Option<Vec<u8>> {
+    let image = find_hook(crate::sys::modules::module_images(pid)?, hook_name)?;
+    crate::sys::modules::read_module_image(pid, &image)
 }
 
 #[cfg(test)]

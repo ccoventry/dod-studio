@@ -51,8 +51,12 @@ Pre-Anniversary only, the detour itself:
 Every constant comes out of `lightmap_gamma.rs` rather than being restated
 here, for the reason in `verify_deathmsg_offsets.py`.
 
+The 2017 build (7561) is checked as a pre-Anniversary one: it has the bug,
+and its `V_CheckGamma` has no cvar clamp, so its own entry in `CHECKS`
+starts at the first compare.
+
 Usage:
-    python goldsrc-hooks/tools/verify_lightmap_gamma_offsets.py [path-to-hw.dll]
+    python goldsrc-hooks/tools/verify_lightmap_gamma_offsets.py [path-to-hw.dll] [--build-7561 <folder>]
     python goldsrc-hooks/tools/verify_lightmap_gamma_offsets.py --anniversary [path-to-hw.dll]
 
 Defaults to the pre-Anniversary movies install; `--anniversary` is the POST-Anniversary
@@ -63,6 +67,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -95,12 +102,30 @@ def pattern_of(src, name):
     return " ".join(rust_const(src, name).replace('"', " ").replace("\\", " ").split())
 
 
+def checks_of(src):
+    """[(name, pattern, entry)] from `CHECKS`, each build's `V_CheckGamma`."""
+    body = rust_const(src, "CHECKS")
+    return [(name, " ".join(raw.replace("\\", " ").split()), int(entry))
+            for name, raw, entry in re.findall(r'name: "([^"]+)",\s*pattern: "(.*?)",\s*entry: (\d+)', body, re.S)]
+
+
 def main():
+    extra = build_7561.take()
     args = sys.argv[1:]
     anniversary = bool(args) and args[0] == "--anniversary"
     if anniversary:
         args = args[1:]
     dll = Path(args[0]) if args else ANNIVERSARY_DLL if anniversary else DEFAULT_DLL
+    code = verify(dll, anniversary)
+    if extra:
+        print(f"\n==== {build_7561.NAME} ====")
+        code = max(code, verify(build_7561.dll(extra, "hw.dll"), False))
+    else:
+        build_7561.skipped()
+    return code
+
+
+def verify(dll, anniversary):
     if not dll.is_file():
         return print(f"no hw.dll at {dll}") or 2
     src = RUST.read_text(encoding="utf-8")
@@ -178,7 +203,10 @@ def main():
     for name in CVARS:
         strings = [m.start() for m in re.finditer(re.escape(name.encode()) + b"\0", img)
                    if m.start() == 0 or img[m.start() - 1] == 0]
-        structs = [m.start() for s in strings for m in re.finditer(re.escape(struct.pack("<I", base + s)), img)]
+        # The cvar_t's name pointer, outside the code: a `push` of the name in
+        # code (the 2017 build has two for `gamma`) is not the cvar.
+        structs = [m.start() for s in strings for m in re.finditer(re.escape(struct.pack("<I", base + s)), img)
+                   if not lo <= m.start() < hi]
         check(len(structs) == 1, f"cvar `{name}` is at +{structs[0]:#x}" if len(structs) == 1
               else f"cvar `{name}`: {len(structs)} candidates {[hex(s) for s in structs]}")
         cvars[name] = structs[0] if len(structs) == 1 else None
@@ -257,8 +285,9 @@ def main():
         check(any(owner(c) != v and owner(c) not in loader for cs in vcheck_callers.values() for c in cs),
               "the screen update calls V_CheckGamma, so the first frame rebuilds the first map's lightmaps")
         print("\n== the pre-Anniversary signatures ==")
-        for name in ("BUILD_PATTERN", "CHECK_PATTERN"):
-            found = matches(pattern_of(src, name))
+        for name, pattern in [("BUILD_PATTERN", pattern_of(src, "BUILD_PATTERN"))] + [
+                (f"CHECKS ({n})", p) for n, p, _ in checks_of(src)]:
+            found = matches(pattern)
             check(not found, f"{name} matches nothing: {[hex(f) for f in found]}, so the module logs `not installed`")
         print("\nBUG ABSENT -- nothing to install on this build" if ok else "\nMISMATCH -- the explanation no longer holds")
         return 0 if ok else 1
@@ -271,7 +300,12 @@ def main():
 
     print("\n== signatures ==")
     build = matches(pattern_of(src, "BUILD_PATTERN"))
-    vcheck = matches(pattern_of(src, "CHECK_PATTERN"))
+    hits = [(name, [m + entry for m in matches(pattern)], entry) for name, pattern, entry in checks_of(src)]
+    hits = [h for h in hits if h[1]]
+    check(len(hits) == 1, f"one build's V_CheckGamma signature matches: {[h[0] for h in hits]}")
+    vcheck = hits[0][1] if len(hits) == 1 else []
+    # The 2020 function starts with the clamp's call; the 2017 one has none.
+    clamped = len(hits) == 1 and hits[0][2] == 0
     check(len(build) == 1, f"GL_BuildLightmaps signature matches once: {[hex(b) for b in build]}")
     check(len(vcheck) == 1, f"V_CheckGamma signature matches once: {[hex(v) for v in vcheck]}")
     if len(build) != 1 or len(vcheck) != 1:
@@ -312,8 +346,10 @@ def main():
     check(rets and all(not r.op_str for r in rets), f"its returns are plain `ret`s ({len(rets)})")
     calls = [i for i in vbody + tail if i.mnemonic == "call" and i.operands[0].type == x86.X86_OP_IMM]
     targets = [c.operands[0].imm - base for c in calls]
-    check(len(targets) >= 3, f"it calls the clamp (FilterLightParams), BuildGammaTable and the flush: {[hex(t) for t in targets]}")
-    build_gamma, flush = targets[1], targets[2]
+    skip = 1 if clamped else 0
+    check(len(targets) >= 2 + skip,
+          f"it calls {'the clamp (FilterLightParams), ' if clamped else ''}BuildGammaTable and the flush: {[hex(t) for t in targets]}")
+    build_gamma, flush = targets[skip], targets[skip + 1]
     flush_first = next(md.disasm(img[flush:flush + 4], base + flush))
     check(flush_first.mnemonic == "ret", f"the flush at +{flush:#x} is a lone `ret`: lightmaps are never rebuilt on a gamma change")
     screen_callers = direct.get(vcheck, [])

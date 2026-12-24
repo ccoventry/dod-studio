@@ -5,20 +5,27 @@
 //!
 //! Studio writes the queue to a file and sends `ds_demo_review start
 //! "<file>"` over the game's pipe (#413). For each highlight the review loads
-//! its demo with `viewdemo` (unless it is the one already in the player),
+//! its demo with `viewdemo` (unless it is the one already in the player:
+//! the one the review loaded, or for the first highlight the demo the player
+//! had read when the review started, by the player's own name for it,
+//! `demo_player_file`, #1400, or was still loading then, whose load it
+//! waits for rather than starting another, #1578),
 //! waits for the whole file to be read, seeks to [`LEAD`] seconds before the
 //! first kill, and plays at normal speed until [`TAIL`] seconds after the
 //! last. There it pauses and waits for an answer: on the game screen, from
 //! the answer keys (`review_keys`, #660), or with `ds_ui_review_keys 0` on
 //! the DoD Studio window's Review tab, which it opens. The keys answer while
 //! the highlight plays too, ending it early (#1141), but not for [`LOCKOUT`]
-//! after it starts. Once each seek has landed, `stopsound` ends whatever was
+//! after it starts; X-ray, the speed keys, Stop and E work through it
+//! (#1744). Once each seek has landed, `stopsound` ends whatever was
 //! still playing from before it ([`hush_once_landed`]).
 //!
 //! `yes`, `maybe` (#661) or `no` sends the answer -- with the kill range and note from the
 //! Review tab's boxes -- to Studio as a `[dod-studio] REVIEW` line on the
 //! events pipe (#434), then moves on. `replay` plays the highlight again,
-//! `next` and `back` move without answering, `stop` ends the review.
+//! `next` and `back` move without answering, `next demo` and `back demo`
+//! (PgDn, PgUp) to the first highlight of the next or previous demo (#1601),
+//! `stop` ends the review.
 //!
 //! The kill range and note can also be set without the menu: E (or `form`)
 //! opens a small form over the demo (`review_form`, #1139), whose Enter puts
@@ -26,22 +33,20 @@
 //! which sets the row's range and note and leaves its mark. The answer after
 //! it carries the same values.
 //!
+//! ## A slow load (#1994)
+//!
+//! A demo still loading after [`SLOW_LOAD`] gets a line on the box and the
+//! Review tab asking whether it is on a cloud drive (#1993: such a demo
+//! loads about 25 times slower in the game). One not read after
+//! [`crate::review_load::LOAD_TIMEOUT`] ends the review: the load is stopped
+//! ([`STOP_LOAD_LINE`]), Studio hears why, and the Review tab says to copy
+//! the demo to a local disk. A load that has stopped by itself only fails
+//! its highlight, which Next skips, as does one never seen loading (a
+//! missing file), which gets no slow-load line. `review_load` decides which.
+//!
 //! ## The queue file
 //!
-//! [`QUEUE_HEADER`] on the first line, optionally followed by tab-separated
-//! `key=value` options ([`Options`]), then one highlight per line, tab
-//! separated: the demo's full path, Studio's key for the row, the player,
-//! each kill's time on the demo player's clock (comma separated), the kill
-//! range's first and last kill (from 1), the answer already given (`yes`,
-//! `maybe`, `no` or `-`), the note, and, for an HLTV demo, the player's
-//! number (#822; `-` or missing for a POV demo), and each kill's victim and
-//! weapon ([`KILL_SEP`] between kills, [`PART_SEP`] between a kill's two;
-//! #1140; missing from an older Studio). The review starts at the
-//! first highlight: Studio's Review box decides what the queue holds, so
-//! picking up where a review left off is its Unmarked choice. A header's
-//! `from=<seconds>` starts it at the first highlight whose first kill is at
-//! or after that time instead (#1142's From here); Back still reaches the
-//! ones before.
+//! Its format, and how it is read: `review_queue_file`.
 //!
 //! ## Starting one from the game
 //!
@@ -68,34 +73,25 @@
 //!
 //! Commands and [`poll`] both run on the game's main thread.
 
-// The demo player and the window are 32-bit only; a host build compiles the
-// rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::names::console_name;
+use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
+use crate::review_load::{
+    LOAD_TIMEOUT_TAB, LoadNow, SETTLE_FRAMES, SLOW_LOAD, STOP_LOAD_LINE, load_now, load_since,
+    load_timeout_label, slow_detail, slow_status, viewdemo_line, with_fast_load,
+};
+use crate::review_queue_file::parse_queue;
 
 pub const NAME: &str = console_name!("demo_review");
-
-/// The queue file's first line.
-pub(crate) const QUEUE_HEADER: &str = "dodstudio-review 1";
 
 /// Seconds played before a highlight's first kill, and after its last.
 pub(crate) const LEAD: f64 = 4.0;
 pub(crate) const TAIL: f64 = 2.0;
-/// How long a demo may take to load before the review gives up on it.
-const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
-/// Frames after `viewdemo` before the demo player's state counts: until the
-/// command runs, the player still holds the previous demo.
-const SETTLE_FRAMES: u32 = 30;
-/// Frames after which a demo that was never seen loading counts as loaded:
-/// a small one can be read between two looks.
-const UNSEEN_LOAD_FRAMES: u32 = 300;
 /// The longest note sent to Studio, in characters.
 const NOTE_MAX: usize = 500;
 /// How long the answer keys do nothing once a highlight starts playing
@@ -143,6 +139,10 @@ pub(crate) struct Highlight {
     /// Each kill's victim and weapon, one per kill, or none from an older
     /// Studio (#1140).
     pub details: Vec<KillDetail>,
+    /// Each kill's time in the recording, which Highlight Details' Dur.
+    /// column measures with, one per kill, or none from an older Studio
+    /// (#1601).
+    pub kill_seconds: Vec<f64>,
 }
 
 /// One kill's victim and weapon, as Studio's Highlight Details lists them.
@@ -150,35 +150,6 @@ pub(crate) struct Highlight {
 pub(crate) struct KillDetail {
     pub victim: String,
     pub weapon: String,
-}
-
-/// Between two kills in the queue's details field, and between a kill's
-/// victim and weapon: control characters, which Studio keeps out of every
-/// name. Must match `native::review_queue::KILL_SEP` and `PART_SEP`.
-pub(crate) const KILL_SEP: char = '\u{1f}';
-pub(crate) const PART_SEP: char = '\u{1e}';
-
-/// The details field, or none when it is missing or doesn't hold one entry
-/// per kill.
-fn parse_details(field: Option<&str>, count: usize) -> Vec<KillDetail> {
-    let Some(field) = field.filter(|f| !f.trim().is_empty()) else {
-        return Vec::new();
-    };
-    let details: Vec<KillDetail> = field
-        .split(KILL_SEP)
-        .map(|kill| {
-            let (victim, weapon) = kill.split_once(PART_SEP).unwrap_or((kill, ""));
-            KillDetail {
-                victim: victim.trim().to_string(),
-                weapon: weapon.trim().to_string(),
-            }
-        })
-        .collect();
-    if details.len() == count {
-        details
-    } else {
-        Vec::new()
-    }
 }
 
 impl Highlight {
@@ -217,110 +188,6 @@ impl Default for Options {
             from: None,
         }
     }
-}
-
-/// The header line's `key=value` options. Unknown keys and bad values are
-/// ignored, so an older or newer Studio still gets a review.
-fn parse_options<'a>(fields: impl Iterator<Item = &'a str>) -> Options {
-    let mut options = Options::default();
-    for field in fields {
-        match field.trim().split_once('=') {
-            Some(("gap", v)) => {
-                if let Ok(gap) = v.trim().parse::<f64>()
-                    && gap.is_finite()
-                {
-                    options.gap = gap.clamp(0.0, 600.0);
-                }
-            }
-            Some(("speed", v)) => {
-                if let Ok(speed) = v.trim().parse::<f32>()
-                    && speed.is_finite()
-                {
-                    options.speed = speed.clamp(1.0, 16.0);
-                }
-            }
-            Some(("from", v)) => {
-                options.from = v
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|from| from.is_finite() && *from >= 0.0);
-            }
-            _ => {}
-        }
-    }
-    options
-}
-
-/// Reads a queue file.
-pub(crate) fn parse_queue(text: &str) -> Result<(Vec<Highlight>, Options), String> {
-    let mut lines = text.lines();
-    let mut header = lines.next().unwrap_or("").split('\t');
-    if header.next().map(str::trim) != Some(QUEUE_HEADER) {
-        return Err(format!("not a review queue (no \"{QUEUE_HEADER}\" line)"));
-    }
-    let options = parse_options(header);
-    let mut queue = Vec::new();
-    for (n, line) in lines.enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() < 7 {
-            return Err(format!(
-                "line {} has {} fields, not 8 or 9",
-                n + 2,
-                fields.len()
-            ));
-        }
-        let kills = fields[3]
-            .split(',')
-            .filter(|t| !t.trim().is_empty())
-            .map(|t| t.trim().parse::<f64>())
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| format!("line {}: kill times {:?}", n + 2, fields[3]))?;
-        if kills.is_empty() {
-            return Err(format!("line {}: no kill times", n + 2));
-        }
-        let count = kills.len();
-        let from = fields[4]
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(1)
-            .clamp(1, count);
-        let to = fields[5]
-            .trim()
-            .parse::<usize>()
-            .unwrap_or(count)
-            .clamp(from, count);
-        let verdict = match fields[6].trim() {
-            "yes" => Some(Verdict::Yes),
-            "maybe" => Some(Verdict::Maybe),
-            "no" => Some(Verdict::No),
-            _ => None,
-        };
-        queue.push(Highlight {
-            demo: fields[0].trim().to_string(),
-            key: fields[1].trim().to_string(),
-            player: fields[2].trim().to_string(),
-            kills,
-            from,
-            to,
-            verdict,
-            note: fields
-                .get(7)
-                .map_or(String::new(), |n| n.trim().to_string()),
-            spectate: fields
-                .get(8)
-                .and_then(|n| n.trim().parse::<i32>().ok())
-                .filter(|n| (1..=32).contains(n)),
-            details: parse_details(fields.get(9).copied(), count),
-        });
-    }
-    if queue.is_empty() {
-        return Err("the queue has no highlights".to_string());
-    }
-    Ok((queue, options))
 }
 
 /// A note as one line Studio can split on tabs.
@@ -366,89 +233,18 @@ fn answer_label(h: &Highlight, verdict: Verdict) -> String {
     )
 }
 
-/// The `viewdemo` line for `demo`, a full path, from the game's `dod`
-/// folder: `viewdemo` takes a path from there, `..` included. A demo on
-/// another drive goes by its full path, `D:/folder/demo.dem`, when
-/// `demo_other_drives` can open it (#776, #779).
-pub(crate) fn viewdemo_line(dod_dir: &str, demo: &str) -> Result<String, String> {
-    viewdemo_line_with(dod_dir, demo, crate::demo_other_drives::ready())
-}
-
-/// The longest `viewdemo` argument: the engine copies it into a 256-byte
-/// buffer. Studio checks the path without `.dem` against 240
-/// (`native::preview_in_place::MAX_DEMO_ARG`); this one has it.
-const MAX_DEMO_ARG: usize = 244;
-
-/// [`viewdemo_line`], with `other_drives` whether a full path with a drive
-/// letter opens now (`Err` says why not).
-fn viewdemo_line_with(
-    dod_dir: &str,
-    demo: &str,
-    other_drives: Result<(), String>,
-) -> Result<String, String> {
-    let split = |p: &str| -> Vec<String> {
-        p.split(['\\', '/'])
-            .filter(|s| !s.is_empty() && *s != ".")
-            .map(str::to_string)
-            .collect()
-    };
-    let base = split(dod_dir);
-    let target = split(demo);
-    let same = |a: &String, b: &String| a.eq_ignore_ascii_case(b);
-    if base.is_empty() || target.is_empty() {
-        return Err(format!("{demo} is not a full path"));
-    }
-    let path = if same(&base[0], &target[0]) {
-        let common = base
-            .iter()
-            .zip(&target)
-            .take_while(|(a, b)| same(a, b))
-            .count();
-        let mut parts: Vec<String> = vec!["..".to_string(); base.len() - common];
-        parts.extend(target[common..].iter().cloned());
-        parts.join("/")
-    } else {
-        let has_letter =
-            matches!(target[0].as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
-        if !has_letter || target.len() < 2 {
-            return Err(format!(
-                "{demo} is on another drive than the game, and viewdemo opens only demos it can reach from the game's folder or by a drive letter"
-            ));
-        }
-        if let Err(why) = other_drives {
-            return Err(format!(
-                "{demo} is on another drive than the game, and {why}"
-            ));
-        }
-        target.join("/")
-    };
-    if path.contains('"') {
-        return Err(format!("{demo} has a quote in its path"));
-    }
-    // `viewdemo` lower-cases the name byte by byte before opening it, which
-    // breaks every non-ASCII character (#779, measured on POST).
-    if !path.is_ascii() {
-        return Err(format!(
-            "{demo} has a character viewdemo can't open (letters, digits and punctuation without accents only)"
-        ));
-    }
-    if path.len() > MAX_DEMO_ARG {
-        return Err(format!(
-            "{demo} has too long a path for viewdemo ({} characters, {MAX_DEMO_ARG} at most)",
-            path.len()
-        ));
-    }
-    Ok(format!("viewdemo \"{path}\"\n"))
-}
-
 /// What the review is doing.
 #[derive(Debug, Clone, PartialEq)]
 enum Phase {
-    /// `viewdemo` sent; waiting for the demo to be read.
+    /// `viewdemo` sent; waiting for the demo to be read. `said_slow`: the
+    /// console and the log have heard it passed [`SLOW_LOAD`];
+    /// `pace`: how fast the load read on the last frame.
     Loading {
         since: Instant,
         frames: u32,
         seen_loading: bool,
+        said_slow: bool,
+        pace: crate::fast_load::Pace,
     },
     /// Playing the highlight; pauses at `until` on the world clock. `last` is
     /// the clock a frame ago, to log a jump, and `beat` when the log last
@@ -472,9 +268,11 @@ struct Review {
     options: Options,
     at: usize,
     phase: Phase,
-    /// The demo the review last loaded.
+    /// The demo in the player, as the review names it: the one it last
+    /// loaded, or the one it found read already when it started (#1400).
     loaded: Option<String>,
-    /// When the answer keys come on for the highlight playing ([`LOCKOUT`]).
+    /// When the answer keys come on for the highlight playing ([`LOCKOUT`]);
+    /// X-ray, the speed keys, Stop and E work before it (#1744).
     keys_from: Instant,
     /// Whether the sound left over from before the highlight's seek has been
     /// stopped ([`hush_once_landed`]).
@@ -483,6 +281,23 @@ struct Review {
     /// wins over the fast-forward over gaps until it ends; `None` plays at the
     /// review's own speeds.
     speed: Option<f32>,
+    /// Each highlight's demo and place in it (#1583), worked out at the start.
+    places: Vec<crate::review_progress::DemoPlace>,
+    /// How many highlights have no answer yet: counted at the start and
+    /// lowered as answers come, not counted over the queue every frame.
+    left: usize,
+}
+
+impl Review {
+    /// Where the review is now, for the box and the Review tab (#1583).
+    fn progress(&self) -> Option<crate::review_progress::Progress> {
+        crate::review_progress::Progress::of(&self.places, self.at, self.left)
+    }
+}
+
+/// How many highlights of `queue` have no answer.
+fn unanswered(queue: &[Highlight]) -> usize {
+    queue.iter().filter(|h| h.verdict.is_none()).count()
 }
 
 static REVIEW: Mutex<Option<Review>> = Mutex::new(None);
@@ -492,6 +307,10 @@ static GENERATION: AtomicU32 = AtomicU32::new(0);
 
 /// Which highlight the Review tab's boxes belong to. An atomic, not the
 /// review itself: the tab is asked for its boxes while an answer holds that.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Review tab calls it")
+)]
 pub(crate) fn generation() -> u32 {
     GENERATION.load(Ordering::Relaxed)
 }
@@ -500,7 +319,12 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Review>> {
     lock_or_recover(&REVIEW)
 }
 
-fn say(line: &str) {
+/// Whether a review is running.
+pub(crate) fn running() -> bool {
+    lock().is_some()
+}
+
+pub(crate) fn say(line: &str) {
     crate::commands::console_print(&format!("{NAME}: {line}\n"));
     unsafe { crate::debug::report(&format!("review: {line}")) };
 }
@@ -511,11 +335,13 @@ const JUMP_SECONDS: f64 = 2.0;
 const HEARTBEAT: Duration = Duration::from_secs(10);
 
 /// To the hook's log only, not the console.
-fn trace(line: &str) {
+pub(crate) fn trace(line: &str) {
     unsafe { crate::debug::report(&format!("review: {line}")) };
 }
 
 fn run(line: &str) -> bool {
+    #[cfg(test)]
+    tests::record_run(line);
     // The review's own `viewdemo`: not the user's, so the lock lets it run.
     crate::review_lock::let_through(line);
     std::ffi::CString::new(line).is_ok_and(|l| crate::engine::client_cmd(&l))
@@ -531,163 +357,6 @@ pub(crate) struct TabView {
     pub to: usize,
     pub kills: usize,
     pub note: String,
-}
-
-/// The Review tab's text with no review running.
-pub(crate) const IDLE_HEADING: &str = "No review running.";
-
-/// The Review tab's two buttons that start a review of the demo playing
-/// (#1142), in `ui/Review.res`.
-pub(crate) const START_BUTTONS: [&str; 2] = ["FromStartButton", "FromHereButton"];
-
-/// What decides whether a review can start from the game, and what the idle
-/// tab says.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct IdleFacts {
-    /// DoD Studio serves its game pipe.
-    pub studio: bool,
-    /// A demo is loaded and readable.
-    pub demo: bool,
-    pub ask: crate::review_ask::Status,
-}
-
-impl IdleFacts {
-    /// As they stand now. Only for the tab: it looks up the pipe at most once
-    /// a second.
-    pub(crate) fn now() -> IdleFacts {
-        IdleFacts {
-            studio: crate::review_ask::studio_running(),
-            demo: loaded_demo().is_some(),
-            ask: crate::review_ask::status(),
-        }
-    }
-
-    /// Whether From the start and From here may be pressed: not while a
-    /// request or a wait for the demo is on its way.
-    pub(crate) fn can_ask(&self) -> bool {
-        use crate::review_ask::Status;
-        self.studio && self.demo && !matches!(self.ask, Status::Asking(_) | Status::Sent(_))
-    }
-
-    /// The tab's second line with no review running.
-    pub(crate) fn detail(&self) -> String {
-        use crate::review_ask::Status;
-        match &self.ask {
-            Status::Asking(text) => return text.clone(),
-            Status::Sent(_) => return "DoD Studio sent the review: it starts in a moment.".into(),
-            Status::Failed(why) if self.studio => {
-                return format!("DoD Studio couldn't start it: {why}");
-            }
-            // The game gave up before asking: Studio never had the request.
-            Status::NotAsked(why) if self.studio => {
-                return format!("Not sent to DoD Studio: {why}");
-            }
-            Status::Failed(_) | Status::NotAsked(_) | Status::Idle => {}
-        }
-        // One line that fits the default window's 520-pixel label (about 85
-        // characters); the buttons' tooltips say the rest.
-        if !self.studio {
-            "Start DoD Studio to review the demo playing from here.".to_string()
-        } else if !self.demo {
-            "Play a demo to review it from here, or use Review highlights in DoD Studio."
-                .to_string()
-        } else {
-            "Review the demo playing: From the start, or From here (the next highlight from now on)."
-                .to_string()
-        }
-    }
-}
-
-/// The loaded demo's name and the demo player's clock now, while a demo is
-/// in the player and read.
-fn loaded_demo() -> Option<(String, f64)> {
-    let clock = crate::demo_seek::clock().filter(|c| c.active && !c.loading)?;
-    crate::demo_reload::current_demo().map(|name| (name, clock.now))
-}
-
-/// The demo player as an ask sees it.
-fn demo_now() -> crate::review_ask::DemoNow {
-    use crate::review_ask::DemoNow;
-    match crate::demo_seek::clock() {
-        Some(c) if c.loading => DemoNow::Loading,
-        Some(c) if c.active => DemoNow::Playing,
-        _ => DemoNow::Absent,
-    }
-}
-
-/// `ask start` / `ask here`: asks DoD Studio to review the demo playing, or
-/// once the demo loading now plays.
-fn ask(what: &str) {
-    use crate::review_ask::Start;
-    if lock().is_some() {
-        say("a review is running already");
-        return;
-    }
-    // From here is the clock as asked, even while the demo still loads: it
-    // plays meanwhile, so the clock when it is read has moved on.
-    let now = crate::demo_seek::clock()
-        .filter(|c| c.active)
-        .map(|c| c.now);
-    let start = match (what, now) {
-        ("start", _) => Start::First,
-        ("here", Some(now)) => Start::At(now),
-        ("here", None) => Start::First,
-        _ => {
-            say(&format!("usage: {NAME} ask start | ask here"));
-            return;
-        }
-    };
-    if demo_now() == crate::review_ask::DemoNow::Loading {
-        match crate::review_ask::wait_for_demo(start) {
-            Ok(()) => say("the demo is still loading: DoD Studio is asked once it plays"),
-            Err(why) => say(&why),
-        }
-        return;
-    }
-    // An ask still waiting would go out a second time on the next frame.
-    if crate::review_ask::waiting().is_some() {
-        crate::review_ask::stop_waiting(None);
-    }
-    send_ask(start);
-}
-
-/// An ask waiting for its demo to load, every frame: sent once the demo
-/// plays, dropped when a review starts meanwhile or the demo goes.
-fn poll_waiting_ask() {
-    use crate::review_ask::WaitStep;
-    let Some((start, waited)) = crate::review_ask::waiting() else {
-        return;
-    };
-    if lock().is_some() {
-        crate::review_ask::stop_waiting(None);
-        trace("ask: a review started while the demo loaded; not asking");
-        return;
-    }
-    match crate::review_ask::wait_step(demo_now(), waited) {
-        WaitStep::Wait => {}
-        WaitStep::Ask => {
-            crate::review_ask::stop_waiting(None);
-            send_ask(start);
-        }
-        WaitStep::GiveUp(why) => {
-            say(&format!("not asking DoD Studio: {why}"));
-            crate::review_ask::stop_waiting(Some(why));
-        }
-    }
-}
-
-/// Sends the ask for the demo playing now.
-fn send_ask(start: crate::review_ask::Start) {
-    let Some((name, _)) = loaded_demo() else {
-        say("no demo is playing: play one with viewdemo first");
-        return;
-    };
-    match crate::review_ask::ask_target(crate::demo_locate::playing_found(&name), &name)
-        .and_then(|demo| crate::review_ask::send(demo.clone(), start).map(|()| demo))
-    {
-        Ok(demo) => say(&format!("asked DoD Studio to review {}", demo.display())),
-        Err(why) => say(&why),
-    }
 }
 
 /// Where a review starts: the first highlight whose first kill is at or
@@ -708,7 +377,7 @@ pub(crate) fn tab_view() -> Option<TabView> {
     let h = review.queue.get(review.at)?;
     Some(TabView {
         generation: GENERATION.load(Ordering::Relaxed),
-        heading: heading(&review.queue, review.at),
+        heading: crate::review_progress::tab_heading(&review.progress()?),
         detail: detail(h, &review.phase),
         from: h.from,
         to: h.to,
@@ -719,13 +388,17 @@ pub(crate) fn tab_view() -> Option<TabView> {
 
 /// What the kill range and note form shows for the highlight the review is
 /// on (#1139), or `None` with no review running.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Review tab calls it")
+)]
 pub(crate) fn form_view() -> Option<crate::review_form::FormView> {
     let guard = lock();
     let review = guard.as_ref()?;
     let h = review.queue.get(review.at)?;
     Some(crate::review_form::FormView {
         key: h.key.clone(),
-        title: panel_title(&review.queue, review.at),
+        title: crate::review_form::title(h, &review.progress()?),
         from: h.from,
         to: h.to,
         kills: h.kills.len(),
@@ -756,38 +429,11 @@ fn apply_saved(saved: crate::review_form::Saved) {
     GENERATION.fetch_add(1, Ordering::Relaxed);
     crate::events::send(&edit_label(h));
     say(&format!(
-        "highlight {}: kills {}-{} and the note saved",
+        "highlight {} overall: kills {}-{} and the note saved",
         at + 1,
         h.from,
         h.to
     ));
-}
-
-/// "Demo 2 of 5 | highlight 3 of 9 | 4 left to answer".
-fn heading(queue: &[Highlight], at: usize) -> String {
-    let mut demos: Vec<&str> = Vec::new();
-    for h in queue {
-        if demos.last() != Some(&h.demo.as_str()) {
-            demos.push(&h.demo);
-        }
-    }
-    let demo_at = queue[..=at]
-        .iter()
-        .fold((0, ""), |(n, last), h| {
-            if h.demo != last {
-                (n + 1, h.demo.as_str())
-            } else {
-                (n, last)
-            }
-        })
-        .0;
-    let left = queue.iter().filter(|h| h.verdict.is_none()).count();
-    format!(
-        "Demo {demo_at} of {} | highlight {} of {} | {left} left to answer",
-        demos.len(),
-        at + 1,
-        queue.len()
-    )
 }
 
 fn detail(h: &Highlight, phase: &Phase) -> String {
@@ -805,6 +451,12 @@ fn detail(h: &Highlight, phase: &Phase) -> String {
         None => String::new(),
     };
     let what = match phase {
+        Phase::Loading {
+            since,
+            seen_loading: true,
+            pace,
+            ..
+        } if since.elapsed() >= SLOW_LOAD => slow_detail(*pace).to_string(),
         Phase::Loading { .. } => "loading the demo...".to_string(),
         Phase::Playing { .. } => "playing...".to_string(),
         Phase::Waiting => "Yes, Maybe or No?".to_string(),
@@ -827,7 +479,7 @@ fn play(review: &mut Review) {
         Ok(seek) => {
             let now = crate::demo_seek::clock().map_or(-1.0, |c| c.now);
             trace(&format!(
-                "highlight {} of {}: playing {from:.1}..{until:.1} s, clock {now:.1} after the seek ({seek}){}",
+                "highlight {} of {} overall: playing {from:.1}..{until:.1} s, clock {now:.1} after the seek ({seek}){}",
                 review.at + 1,
                 review.queue.len(),
                 crate::review_speed::describe_spans(&spans, review.options.speed)
@@ -851,7 +503,7 @@ fn play(review: &mut Review) {
 
 fn fail(review: &mut Review, why: String) {
     say(&format!(
-        "highlight {} of {}: {why} -- {NAME} next skips it",
+        "highlight {} of {} overall: {why} -- {NAME} next skips it",
         review.at + 1,
         review.queue.len()
     ));
@@ -863,16 +515,29 @@ fn open_tab() {
     run(&format!("{} review\n", crate::studio_panel::NAME));
 }
 
+/// Why a highlight can't play in a demo that ends at `end`, the demo
+/// player's last read frame: its last kill is later. A damaged demo, or one
+/// whose load stopped at a map restart, ends early.
+fn ends_too_soon(end: f64, kills: &[f64]) -> Option<String> {
+    let last = kills.last().copied().unwrap_or(0.0);
+    (end < last)
+        .then(|| format!("the demo ends at {end:.0} s, before the last kill at {last:.0} s"))
+}
+
 /// Moves to highlight `at` and starts it: loads its demo, or plays it at
 /// once when that demo is the one in the player.
 fn go_to(review: &mut Review, at: usize) {
     review.at = at;
     GENERATION.fetch_add(1, Ordering::Relaxed);
     let demo = review.queue[at].demo.clone();
-    let in_player = review.loaded.as_deref() == Some(demo.as_str())
-        && crate::demo_seek::clock().is_some_and(|c| c.active && !c.loading);
-    if in_player {
-        play(review);
+    let read = crate::demo_seek::clock().filter(|c| c.active && !c.loading);
+    if review.loaded.as_deref() == Some(demo.as_str())
+        && let Some(clock) = read
+    {
+        match ends_too_soon(clock.end, &review.queue[at].kills) {
+            Some(why) => fail(review, why),
+            None => play(review),
+        }
         return;
     }
     let dod = crate::texture_hires::game_dir();
@@ -883,6 +548,8 @@ fn go_to(review: &mut Review, at: usize) {
                 since: Instant::now(),
                 frames: 0,
                 seen_loading: false,
+                said_slow: false,
+                pace: crate::fast_load::Pace::Fast,
             };
         }
         Ok(_) => fail(
@@ -934,7 +601,7 @@ pub fn poll() {
     if let Some(saved) = crate::review_form::take_saved() {
         apply_saved(saved);
     }
-    poll_waiting_ask();
+    crate::review_ask::poll_waiting_ask();
     let mut guard = lock();
     step(&mut guard);
     let (panel, mode) = match guard.as_ref() {
@@ -954,33 +621,17 @@ pub fn poll() {
     watch_menu(mode);
 }
 
-/// "Highlight 3 of 12 | m00cat | 4 kills".
-fn panel_title(queue: &[Highlight], at: usize) -> String {
-    let h = &queue[at];
-    let mut parts = vec![format!("Highlight {} of {}", at + 1, queue.len())];
-    if !h.player.is_empty() {
-        parts.push(h.player.clone());
-    }
-    parts.push(match h.kills.len() {
-        1 => "1 kill".to_string(),
-        n => format!("{n} kills"),
-    });
-    if let Some(v) = h.verdict {
-        parts.push(format!("answered {}", v.word()));
-    }
-    parts.join(" | ")
-}
-
 /// What the answer keys do in the review as it stands at `now`, with
 /// `ds_ui_review_keys` at `keys_on`: taken from the moment a highlight loads,
-/// answering once [`LOCKOUT`] has passed since it started playing (#1141).
+/// X-ray, speed, Stop and E acting once it plays (#1744) and the rest once
+/// [`LOCKOUT`] has passed since it started playing (#1141).
 fn key_mode(review: &Review, keys_on: bool, now: Instant) -> KeyMode {
     if !keys_on {
         return KeyMode::Off;
     }
     match review.phase {
         Phase::Loading { .. } => KeyMode::Locked,
-        Phase::Playing { .. } | Phase::Waiting if now < review.keys_from => KeyMode::Locked,
+        Phase::Playing { .. } | Phase::Waiting if now < review.keys_from => KeyMode::Lockout,
         Phase::Playing { .. } | Phase::Waiting => KeyMode::Live,
         // The Review tab is open for why this one failed.
         Phase::Failed(_) => KeyMode::Off,
@@ -991,7 +642,7 @@ fn key_mode(review: &Review, keys_on: bool, now: Instant) -> KeyMode {
 /// doing nothing, should one reach the game past the form's boxes, which
 /// keep every key they're typed in.
 fn under_form(mode: KeyMode, form_shown: bool) -> KeyMode {
-    if form_shown && mode == KeyMode::Live {
+    if form_shown && matches!(mode, KeyMode::Live | KeyMode::Lockout) {
         KeyMode::Locked
     } else {
         mode
@@ -1017,11 +668,15 @@ fn panel_view(
     // The clock beside the kills' times, so the next kill's says how soon;
     // none while the demo loads.
     let panel = |clock: Option<f64>, status: &str| crate::review_keys::Panel {
-        header: crate::review_header::header(&review.queue, review.at, clock, speed),
+        header: review
+            .progress()
+            .map(|p| crate::review_header::header(h, &p, clock, speed))
+            .unwrap_or_default(),
         status: status.to_string(),
         keys,
-        live: mode == KeyMode::Live,
+        mode,
         can_go_back: review.at > 0,
+        several_demos: review.places.first().is_some_and(|p| p.demos > 1),
         kills: Vec::new(),
         xray: crate::spec_xray::XRAY.on(),
         playing: matches!(review.phase, Phase::Playing { .. }),
@@ -1034,6 +689,14 @@ fn panel_view(
         }),
         // The Review tab is open for why this one failed.
         Phase::Failed(_) => None,
+        Phase::Loading {
+            since,
+            seen_loading: true,
+            pace,
+            ..
+        } if now.saturating_duration_since(since) >= SLOW_LOAD => {
+            info.then(|| panel(None, slow_status(pace)))
+        }
         Phase::Loading { .. } => info.then(|| panel(None, "Loading the demo...")),
         Phase::Playing { .. } => info.then(|| crate::review_keys::Panel {
             kills: kill_lines(h, clock.map_or(KillClock::Unknown, KillClock::At)),
@@ -1043,15 +706,31 @@ fn panel_view(
     (shown, mode)
 }
 
-/// What an answer key asks for, if the keys still answer: the key may have
-/// come in after the Review tab's buttons moved the review on.
+/// Whether a key's `action` still acts in `review` at `now`: the key may have
+/// come in after the Review tab's buttons moved the review on, or be an
+/// answer key pressed in the lockout after the next highlight started
+/// (#1744).
+fn key_acts(
+    review: Option<&Review>,
+    keys_on: bool,
+    form_shown: bool,
+    now: Instant,
+    action: crate::review_keys::Action,
+) -> bool {
+    review.is_some_and(|r| under_form(key_mode(r, keys_on, now), form_shown).acts(action))
+}
+
+/// What an answer key asks for, if it still acts ([`key_acts`]).
 fn key_action(action: crate::review_keys::Action) {
     use crate::review_keys::Action;
-    let live = lock().as_ref().is_some_and(|r| {
-        let mode = key_mode(r, crate::review_keys::KEYS.on(), Instant::now());
-        under_form(mode, crate::review_form::is_shown()) == KeyMode::Live
-    });
-    if !live {
+    let acts = key_acts(
+        lock().as_ref(),
+        crate::review_keys::KEYS.on(),
+        crate::review_form::is_shown(),
+        Instant::now(),
+        action,
+    );
+    if !acts {
         return;
     }
     trace(&format!("key: {action:?}"));
@@ -1063,6 +742,8 @@ fn key_action(action: crate::review_keys::Action) {
         Action::Replay => replay(),
         Action::Back => back(),
         Action::Next => next(),
+        Action::NextDemo => next_demo(),
+        Action::PreviousDemo => previous_demo(),
         Action::Stop => stop(),
         Action::Xray => {
             if !crate::spec_xray::toggle() {
@@ -1089,7 +770,7 @@ fn change_speed(faster: bool, refuse: fn(&str)) {
     };
     let playing = matches!(review.phase, Phase::Playing { .. });
     match crate::review_speed::change(faster, playing, &mut review.speed) {
-        Ok(line) => trace(&format!("highlight {}: {line}", review.at + 1)),
+        Ok(line) => trace(&format!("highlight {} overall: {line}", review.at + 1)),
         Err(why) => refuse(&why),
     }
 }
@@ -1139,6 +820,110 @@ fn hush_once_landed(review: &mut Review) {
     }
 }
 
+/// The review's step for a frame while its demo loads, with the demo
+/// player's `clock` this frame: plays the highlight once the demo is read,
+/// fails it when the load stopped or never began, and stops the load and
+/// the review when it has run out of time (#1994).
+fn step_loading(
+    guard: &mut Option<Review>,
+    clock: Option<crate::demo_seek::Clock>,
+    pace: crate::fast_load::Pace,
+) {
+    let Some(review) = guard.as_mut() else { return };
+    let Phase::Loading {
+        since,
+        frames,
+        seen_loading,
+        said_slow,
+        pace: was,
+    } = review.phase
+    else {
+        return;
+    };
+    let frames = frames + 1;
+    let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
+    let since = load_since(since, was, pace, Instant::now());
+    let now = load_now(frames, seen_loading, since.elapsed(), clock.as_ref());
+    match with_fast_load(now, pace) {
+        LoadNow::Read => {}
+        LoadNow::Waiting => {
+            // A demo never seen loading (a missing file) is not slow.
+            let said_slow =
+                said_slow || (seen_loading && say_slow_load(review, since.elapsed(), pace));
+            review.phase = Phase::Loading {
+                since,
+                frames,
+                seen_loading,
+                said_slow,
+                pace,
+            };
+            return;
+        }
+        // As the in-game ask does (`review_ask::wait_step`): no
+        // three-minute wait for a load that has ended (#1578).
+        LoadNow::Stopped => {
+            fail(review, "the demo stopped loading".into());
+            return;
+        }
+        LoadNow::NeverStarted => {
+            fail(
+                review,
+                crate::review_load::never_started(clock.is_some()).into(),
+            );
+            return;
+        }
+        LoadNow::TimedOut => {
+            end_on_load_timeout(guard);
+            return;
+        }
+    }
+    let end = clock.map_or(0.0, |c| c.end);
+    if let Some(why) = ends_too_soon(end, &review.queue[review.at].kills) {
+        fail(review, why);
+        return;
+    }
+    play(review);
+}
+
+/// Says once, to the console and the log, that the review's load has passed
+/// [`SLOW_LOAD`]; the box and the Review tab say it while it lasts. Whether
+/// it said it.
+fn say_slow_load(review: &Review, waited: Duration, pace: crate::fast_load::Pace) -> bool {
+    if waited < SLOW_LOAD {
+        return false;
+    }
+    say(&crate::review_load::slow_load_line(
+        review.at,
+        review.queue.len(),
+        &review.queue[review.at].demo,
+        pace,
+    ));
+    true
+}
+
+/// Ends the review whose demo has not loaded in
+/// [`crate::review_load::LOAD_TIMEOUT`] (#1994):
+/// stops the load, which would otherwise read on, choppy, with nothing
+/// waiting for it; tells Studio ([`load_timeout_label`]); and opens the Review tab, which says why and what helps.
+/// Answers given so far are in Studio already.
+fn end_on_load_timeout(guard: &mut Option<Review>) {
+    let Some(review) = guard.take() else { return };
+    let demo = &review.queue[review.at].demo;
+    say(&crate::review_load::load_timeout_line(
+        review.at,
+        review.queue.len(),
+        demo,
+    ));
+    if !run(STOP_LOAD_LINE) {
+        trace("disconnect: the engine's command buffer is not available");
+    }
+    crate::events::send(&load_timeout_label(demo));
+    crate::spectator_follow::hold_for_review(false);
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    crate::review_ask::review_ended(LOAD_TIMEOUT_TAB);
+    open_tab();
+}
+
 /// The review's step for this frame.
 fn step(guard: &mut Option<Review>) {
     let Some(review) = guard.as_mut() else { return };
@@ -1149,39 +934,8 @@ fn step(guard: &mut Option<Review>) {
     }
     hush_once_landed(review);
     match review.phase.clone() {
-        Phase::Loading {
-            since,
-            frames,
-            seen_loading,
-        } => {
-            let frames = frames + 1;
-            let clock = crate::demo_seek::clock();
-            let seen_loading = seen_loading || clock.is_some_and(|c| c.loading);
-            if since.elapsed() > LOAD_TIMEOUT {
-                fail(review, "the demo did not load in three minutes".into());
-                return;
-            }
-            let ready = frames >= SETTLE_FRAMES
-                && (seen_loading || frames >= UNSEEN_LOAD_FRAMES)
-                && clock.is_some_and(|c| c.active && !c.loading);
-            if !ready {
-                review.phase = Phase::Loading {
-                    since,
-                    frames,
-                    seen_loading,
-                };
-                return;
-            }
-            let end = clock.map_or(0.0, |c| c.end);
-            let last = review.queue[review.at].kills.last().copied().unwrap_or(0.0);
-            if end < last {
-                fail(
-                    review,
-                    format!("the demo ends at {end:.0} s, before the last kill at {last:.0} s"),
-                );
-                return;
-            }
-            play(review);
+        Phase::Loading { .. } => {
+            step_loading(guard, crate::demo_seek::clock(), crate::fast_load::pace())
         }
         Phase::Playing {
             until,
@@ -1199,7 +953,7 @@ fn step(guard: &mut Option<Review>) {
                     match crate::demo_seek::set_time_scale(speed) {
                         Ok(()) => {
                             trace(&format!(
-                                "highlight {}: clock {:.1}, speed {speed}",
+                                "highlight {} overall: clock {:.1}, speed {speed}",
                                 review.at + 1,
                                 c.now
                             ));
@@ -1207,7 +961,7 @@ fn step(guard: &mut Option<Review>) {
                         }
                         Err(why) => {
                             trace(&format!(
-                                "highlight {}: speed {speed}: {why}",
+                                "highlight {} overall: speed {speed}: {why}",
                                 review.at + 1
                             ));
                             fast
@@ -1219,7 +973,7 @@ fn step(guard: &mut Option<Review>) {
                 // A jump the review didn't make (#663's first ESC).
                 if (c.now - last).abs() > JUMP_SECONDS {
                     trace(&format!(
-                        "highlight {}: the clock jumped from {last:.1} to {:.1} s (playing until {until:.1})",
+                        "highlight {} overall: the clock jumped from {last:.1} to {:.1} s (playing until {until:.1})",
                         review.at + 1,
                         c.now
                     ));
@@ -1227,7 +981,7 @@ fn step(guard: &mut Option<Review>) {
                 // Where a long highlight is, so a stop that never comes shows.
                 let beat = if beat.elapsed() >= HEARTBEAT {
                     trace(&format!(
-                        "highlight {}: clock {:.1}, playing until {until:.1}{}",
+                        "highlight {} overall: clock {:.1}, playing until {until:.1}{}",
                         review.at + 1,
                         c.now,
                         if c.paused { ", paused" } else { "" }
@@ -1246,7 +1000,7 @@ fn step(guard: &mut Option<Review>) {
             }
             Some(c) if c.active => {
                 trace(&format!(
-                    "highlight {}: clock {:.1} reached {until:.1} s, waiting for an answer",
+                    "highlight {} overall: clock {:.1} reached {until:.1} s, waiting for an answer",
                     review.at + 1,
                     c.now
                 ));
@@ -1281,6 +1035,16 @@ fn take_inputs(h: &mut Highlight) {
     h.note = clean_note(&note);
 }
 
+/// Puts `verdict` on the current highlight, keeping the count left to
+/// answer right: a second answer to one highlight doesn't lower it again.
+fn set_verdict(review: &mut Review, verdict: Verdict) {
+    let h = &mut review.queue[review.at];
+    if h.verdict.is_none() {
+        review.left = review.left.saturating_sub(1);
+    }
+    h.verdict = Some(verdict);
+}
+
 fn answer(verdict: Verdict) {
     let mut guard = lock();
     let Some(review) = guard.as_mut() else {
@@ -1288,12 +1052,12 @@ fn answer(verdict: Verdict) {
         return;
     };
     let at = review.at;
-    let h = &mut review.queue[at];
-    take_inputs(h);
-    h.verdict = Some(verdict);
+    take_inputs(&mut review.queue[at]);
+    set_verdict(review, verdict);
+    let h = &review.queue[at];
     let label = answer_label(h, verdict);
     say(&format!(
-        "highlight {} {}: kills {}-{}",
+        "highlight {} overall {}: kills {}-{}",
         at + 1,
         verdict.word(),
         h.from,
@@ -1362,6 +1126,51 @@ fn next() {
     advance(&mut guard);
 }
 
+/// The first highlight of the next demo (#1601), the ones between skipped
+/// unanswered.
+fn next_demo() {
+    jump_to_demo(
+        crate::review_progress::next_demo_start,
+        "this is the last demo",
+    );
+}
+
+/// The first highlight of the previous demo (#1601).
+fn previous_demo() {
+    jump_to_demo(
+        crate::review_progress::previous_demo_start,
+        "this is the first demo",
+    );
+}
+
+/// Moves to the highlight `target` picks from the demo places and the
+/// current place, saying `none` when it picks none. The highlights passed
+/// over keep no answer, so they still count as left to answer.
+fn jump_to_demo(
+    target: fn(&[crate::review_progress::DemoPlace], usize) -> Option<usize>,
+    none: &str,
+) {
+    let mut guard = lock();
+    let Some(review) = guard.as_mut() else {
+        say("no review running");
+        return;
+    };
+    let Some(to) = target(&review.places, review.at) else {
+        say(none);
+        return;
+    };
+    let skipped = crate::review_progress::passed_over(&review.queue, review.at, to);
+    let demo = review.places.get(to).map_or(String::new(), |p| {
+        format!("demo {} of {}, ", p.demo, p.demos)
+    });
+    say(&format!(
+        "to {demo}highlight {} of {} overall ({skipped} unanswered passed over)",
+        to + 1,
+        review.queue.len()
+    ));
+    go_to(review, to);
+}
+
 /// Ends the review; every answer so far is already in Studio.
 fn stop() {
     if let Some(review) = lock().take() {
@@ -1373,13 +1182,28 @@ fn stop() {
         crate::events::send("REVIEW_END\tstopped");
         crate::spectator_follow::hold_for_review(false);
         GENERATION.fetch_add(1, Ordering::Relaxed);
-        say("stopped");
+        // S works while the highlight's seek still lands (#1744). It lands
+        // (cut half way, the clock sits between frames with the keys the
+        // steps pressed still down), but `stopsound` replaces its camera
+        // line, as the review's own hush would have run after it.
+        let landing = matches!(review.phase, Phase::Playing { .. })
+            && crate::demo_seek::replace_follow_up("stopsound");
+        say(&stopped_line(landing.then_some(review.at + 1)));
     } else {
         say("no review running");
     }
 }
 
-const USAGE: &str = "start \"<queue file>\" | ask start | ask here | yes | maybe | no | replay | next | back | form | faster | slower | range <from> <to> | note <text> | stop";
+/// The console's line for a stop, with the highlight whose seek still
+/// lands, if one does.
+fn stopped_line(landing: Option<usize>) -> String {
+    match landing {
+        Some(n) => format!("stopped; the jump to highlight {n} still lands, without its camera"),
+        None => "stopped".into(),
+    }
+}
+
+const USAGE: &str = "start \"<queue file>\" | ask start | ask here | yes | maybe | no | replay | next [demo] | back [demo] | form | faster | slower | range <from> <to> | note <text> | stop";
 
 /// `form`: the kill range and note form, as E opens it (#1139), for a bind
 /// or a test that can't press keys.
@@ -1400,18 +1224,25 @@ pub unsafe extern "C" fn command() {
         "" => {
             let line = match tab_view() {
                 Some(v) => format!("{} -- {}", v.heading, v.detail),
-                None => format!("{IDLE_HEADING} {NAME} {USAGE}"),
+                None => format!("{} {NAME} {USAGE}", crate::review_ask::IDLE_HEADING),
             };
             say(&line);
         }
         "start" => start(rest_of_line(2).trim().trim_matches('"')),
-        "ask" => ask(&words.next().unwrap_or("").to_ascii_lowercase()),
+        "ask" => crate::review_ask::ask_command(&words.next().unwrap_or("").to_ascii_lowercase()),
         "yes" => answer(Verdict::Yes),
         "maybe" => answer(Verdict::Maybe),
         "no" => answer(Verdict::No),
         "replay" => replay(),
-        "next" => next(),
-        "back" => back(),
+        "next" | "back" => {
+            let demo = words.next().is_some_and(|w| w.eq_ignore_ascii_case("demo"));
+            match (what.as_str(), demo) {
+                ("next", true) => next_demo(),
+                ("next", false) => next(),
+                (_, true) => previous_demo(),
+                (_, false) => back(),
+            }
+        }
         "form" => open_form(),
         "faster" => change_speed(true, say),
         "slower" => change_speed(false, say),
@@ -1484,18 +1315,60 @@ fn start(path: &str) {
     // Held for the whole review: it only matters on an HLTV highlight, and
     // it adds to the cvar rather than changing it (see the module docs).
     crate::spectator_follow::hold_for_review(true);
+    // The demo the game has read already is played from where it is, not
+    // loaded again (#1400): From the start seeks back, From here forward.
+    // One it is still loading is waited for, then seeked in (#1578).
+    let demo = queue[at].demo.clone();
+    let held = review_in_player::demo_in_player()
+        .and_then(|in_player| review_in_player::reuse_demo(&demo, in_player));
+    trace(&match &held {
+        Ok(review_in_player::InPlayer::Read(_)) => {
+            format!("{demo} is in the player already: seeking, not loading it again")
+        }
+        Ok(review_in_player::InPlayer::Loading(_)) => format!(
+            "{demo} is loading in the player already: waiting for that load, not starting another"
+        ),
+        Err(why) => format!("loading {demo}: {why}"),
+    });
     let mut guard = lock();
+    let places = crate::review_progress::demo_places(&queue);
     let review = guard.insert(Review {
+        places,
+        left: unanswered(&queue),
         queue,
         options,
         at,
         phase: Phase::Waiting,
-        loaded: None,
+        loaded: held.is_ok().then_some(demo),
         keys_from: Instant::now(),
         hushed: false,
         speed: None,
     });
-    go_to(review, at);
+    match held {
+        Ok(review_in_player::InPlayer::Loading(_)) => wait_for_load_in_progress(review),
+        _ => go_to(review, at),
+    }
+}
+
+/// Why a seek waiting for the demo's load is dropped when a review takes
+/// that load over.
+const TOOK_OVER_LOAD: &str = "a review took over the demo's load";
+
+/// Starts the review's current highlight on the load already running in
+/// the player (#1578): the Loading phase as if the review had sent that
+/// `viewdemo`, past the frames a fresh one needs to reach the player.
+fn wait_for_load_in_progress(review: &mut Review) {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    // A seek queued with the user's `viewdemo` would fire on the review's
+    // demo when the load ends; the review's own `viewdemo` used to drop it.
+    crate::demo_seek::cancel_queued(TOOK_OVER_LOAD);
+    review.phase = Phase::Loading {
+        since: Instant::now(),
+        frames: SETTLE_FRAMES,
+        seen_loading: true,
+        said_slow: false,
+        pace: crate::fast_load::Pace::Fast,
+    };
 }
 
 #[cfg(test)]

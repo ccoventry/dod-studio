@@ -59,6 +59,35 @@ pub(super) fn note_held_model(spectated: &ClEntityS) {
     };
 }
 
+/// The viewmodel's sequence and start time as the last frame left them.
+static LAST_VIEWMODEL_SEQUENCE: AtomicI32 = AtomicI32::new(-1);
+static LAST_VIEWMODEL_ANIMTIME: AtomicI32 = AtomicI32::new(0);
+
+/// Logs every change of the viewmodel's playing sequence seen at the start of
+/// a frame, whoever made it, beside the fix's own "playing sequence" lines:
+/// a change with no such line before it was made by the game itself.
+pub(super) fn note_viewmodel_sequence(viewmodel: &ClEntityS, model: *mut ModelSPartial) {
+    if !LOG_HELD_MODELS.load(Ordering::Relaxed) {
+        return;
+    }
+    let sequence = viewmodel.curstate.sequence;
+    let animtime = viewmodel.curstate.animtime.to_bits() as i32;
+    let previous = LAST_VIEWMODEL_SEQUENCE.swap(sequence, Ordering::Relaxed);
+    let previous_time = LAST_VIEWMODEL_ANIMTIME.swap(animtime, Ordering::Relaxed);
+    if previous == sequence && previous_time == animtime {
+        return;
+    }
+    let label = super::sequence_label(model, sequence.max(0) as usize);
+    unsafe {
+        crate::debug::report(&format!(
+            "anim_fix: viewmodel now on sequence {sequence} (\"{}\"), started at {:.3}, frame {:.1}",
+            label.as_deref().unwrap_or("<unknown>"),
+            viewmodel.curstate.animtime,
+            viewmodel.curstate.frame,
+        ))
+    };
+}
+
 /// Viewmodel/held pairs that could not be matched, reported once each.
 ///
 /// The failure mode this guards against is silent and total: an unlisted

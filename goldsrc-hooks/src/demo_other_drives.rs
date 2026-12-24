@@ -31,14 +31,15 @@
 //! `AddSearchPath` runs on the thread that opens the demo, the engine's.
 //!
 //! Without the hook DLL, a demo on another drive still needs a copy in
-//! `dod\` (a batch) or a patched copy (a preview).
+//! `dod\` (a batch), and Launch Preview can't play it (#2269).
 //!
 //! `tools/verify_demo_other_drives.py` checks the slots and the `:` assert
 //! against both movie installs.
 
-// The hook is only built for the 32-bit DLL; a host build compiles the
-// path logic for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the hook is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -58,7 +59,7 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// Studio looks for these bytes in the DLL file
 /// (`native::preview_in_place::HOOK_FULL_PATH_MARKER`, #779): a DLL that has
 /// them sends a batch's, a review's and Go's demo on another drive to
-/// `viewdemo` by its full path ([`ready`], `review::viewdemo_line`), so Studio
+/// `viewdemo` by its full path ([`ready`], `review_load::viewdemo_line`), so Studio
 /// plays such a demo in place. For an older DLL it copies the demo into
 /// `dod\` for the batch. The install line prints it, which keeps it in the
 /// binary.
@@ -186,15 +187,14 @@ mod hook {
 
     fn install(filesystem: usize) -> Result<&'static str, String> {
         // Safety: a module handle the loader gave us.
-        let build = unsafe { crate::pe::image_identity(filesystem as *mut u8) }.and_then(
-            |(stamp, size)| {
-                FILESYSTEM_BUILDS
-                    .iter()
-                    .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
-            },
-        );
+        let identity = unsafe { crate::pe::image_identity(filesystem as *mut u8) };
+        let build = identity.and_then(|(stamp, size)| {
+            FILESYSTEM_BUILDS
+                .iter()
+                .find(|b| b.time_date_stamp == stamp && b.size_of_image == size)
+        });
         let Some(build) = build else {
-            return Err("FileSystem_Stdio.dll is a build this was not checked against".into());
+            return Err(crate::pe::unknown_build("FileSystem_Stdio.dll", identity));
         };
         let create =
             unsafe { GetProcAddress(filesystem as _, c"CreateInterface".as_ptr() as *const u8) }

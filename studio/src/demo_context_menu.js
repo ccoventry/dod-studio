@@ -40,11 +40,16 @@ async function copyText(text, what, demo) {
  * @param {Function} app.ensureDemoFiles  demo_file_recheck.js's ensurePresent:
  *   Open in Demo Analyzer and Open Folder look at the file first (Preview and
  *   Review look through their own paths)
+ * @param {Function} app.demoGroupActions  demo_groups.js's menuActions(demo):
+ *   `{ group, ungroup }`, each a function or null (#1646)
  */
-export function startDemoContextMenu({ startReview, ensureDemoFiles = async () => true }) {
+export function startDemoContextMenu({
+  startReview, ensureDemoFiles = async () => true, demoGroupActions = () => ({ group: null, ungroup: null }),
+}) {
   const whenPresent = (demo, run) => () => ensureDemoFiles([demo]).then((ok) => { if (ok) run(); });
   const menu = createContextMenu();
   setDemoRowMenuHandler(({ demo, row, select, at, fromKeyboard }) => {
+    const groups = demoGroupActions(demo);
     const actions = {
       // Preview and Review work on the demo open in Highlight Details, so the
       // row is selected first, exactly as a left click would.
@@ -55,12 +60,16 @@ export function startDemoContextMenu({ startReview, ensureDemoFiles = async () =
       openInAnalyzer: whenPresent(demo, () => { switchNavTab('demo-analyzer'); openAnalyzerDemo(demo.path); }),
       openFolder: whenPresent(demo, () => {
         logFrontendEvent(STRINGS.CONTEXT_MENU.openFolderLog(demo.path));
-        revealInExplorer(demo.path).catch(() => {});
+        revealInExplorer(demo.path).catch(() => {}); // revealInExplorer already toasts and logs the failure
       }),
       split: rowButton(row, '.multimap-split-btn'),
       splitBlocked: splitBlockedReason(row),
       useFound: rowButton(row, '.use-found-copy-btn'),
       locate: rowButton(row, '.locate-demo-btn'),
+      lookAgain: rowButton(row, '.look-again-row-btn'),
+      lookBlocked: row.querySelector('.look-again-row-btn')?.disabled ? STRINGS.MISSING_DEMOS.LOOK_BLOCKED : false,
+      groupHalf: groups.group,
+      ungroupHalf: groups.ungroup,
       copyName: () => copyText(demo.name || '', STRINGS.CONTEXT_MENU.WHAT_NAME, demo),
       copyPath: () => copyText(demo.path, STRINGS.CONTEXT_MENU.WHAT_PATH, demo),
       remove: rowButton(row, '.list-editor-remove-btn'),

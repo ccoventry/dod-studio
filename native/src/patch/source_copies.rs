@@ -89,7 +89,7 @@ pub fn plan<'a>(
         |demo| {
             std::fs::metadata(demo)
                 .map(|m| m.len())
-                .map_err(|e| format!("can't read {}: {e}", demo.display()))
+                .map_err(|e| crate::messages::source_copies::cant_read(demo.display(), e))
         },
     )
 }
@@ -103,11 +103,10 @@ pub fn space_check(free: Option<u64>, needed: u64) -> Result<(), String> {
         return Ok(());
     };
     let gib = |b: u64| b as f64 / (1024.0 * 1024.0 * 1024.0);
-    Err(format!(
-        "the game's drive has {:.1} GB free, and copying the demos there needs {:.1} GB plus {:.0} GB to spare",
+    Err(crate::messages::source_copies::drive_too_full(
         gib(free),
         gib(needed),
-        gib(COPY_HEADROOM_BYTES)
+        gib(COPY_HEADROOM_BYTES),
     ))
 }
 
@@ -118,10 +117,10 @@ pub fn copy_all(plan: &[SourceCopy]) -> Result<(), String> {
         if let Err(e) = std::fs::copy(&item.source, &item.copy) {
             remove_all(plan[..i].iter().map(|c| c.copy.as_path()));
             let _ = std::fs::remove_file(&item.copy);
-            return Err(format!(
-                "could not copy {} to {}: {e}",
+            return Err(crate::messages::source_copies::could_not_copy(
                 item.source.display(),
-                item.copy.display()
+                item.copy.display(),
+                e,
             ));
         }
         crate::log_markdown(&crate::messages::batch_copy_made(

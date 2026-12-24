@@ -30,7 +30,7 @@ does, for each install:
 Every constant comes out of `demo_other_drives.rs` and `demo_list_folders.rs`.
 
 Usage:
-    python goldsrc-hooks/tools/verify_demo_other_drives.py [game-folder ...]
+    python goldsrc-hooks/tools/verify_demo_other_drives.py [game-folder ...] [--build-7561 <folder>]
 
 Needs `pip install pefile capstone`.
 """
@@ -39,6 +39,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 try:
     import pefile
@@ -160,7 +163,7 @@ def verify(game, src, builds_src):
         print(("OK   " if passed else "FAIL ") + message)
 
     print(f"\n==== {game} ====")
-    fs = Image(game / "FileSystem_Stdio.dll")
+    fs = Image(build_7561.dll(game, "FileSystem_Stdio.dll"))
     ident = (fs.pe.FILE_HEADER.TimeDateStamp, fs.pe.OPTIONAL_HEADER.SizeOfImage)
     # (the struct's own definition is picked up as an empty row; `.get` skips it)
     build = next((b for b in fs_builds if (b.get("time_date_stamp"), b.get("size_of_image")) == ident), None)
@@ -205,7 +208,13 @@ def verify(game, src, builds_src):
     else:
         check(colon_at is None, "the pre-Anniversary Open never tests for ':'")
 
-    core = Image(game / "Core.dll")
+    if not build_7561.has(game, "Core.dll"):
+        # A folder of a build's DLLs without its Core.dll (build_7561.py). The
+        # module takes no Core.dll address, only this behaviour (a demo opened
+        # with a null path ID), which then goes unchecked.
+        print("SKIP no Core.dll in this folder: DemoFile::LoadDemo's null path ID is unchecked for this build")
+        return ok
+    core = Image(build_7561.dll(game, "Core.dll"))
     rb = next((at for at in (m.start() for m in re.finditer(rb"rb\0", core.img)) if core.img[at - 1] == 0), None)
     load_demo = None
     for ref in core.refs(rb) if rb is not None else []:
@@ -232,12 +241,17 @@ def verify(game, src, builds_src):
 
 
 def main():
+    extra = build_7561.take()
     games = [Path(a) for a in sys.argv[1:]] or DEFAULT_GAMES
+    if extra:
+        games = games + [extra]
+    else:
+        build_7561.skipped()
     src = RUST.read_text(encoding="utf-8")
     builds_src = BUILDS_RUST.read_text(encoding="utf-8")
     ok = True
     for game in games:
-        if not (game / "FileSystem_Stdio.dll").exists():
+        if not build_7561.dll(game, "FileSystem_Stdio.dll").exists():
             print(f"\n==== {game} ====\nSKIP no FileSystem_Stdio.dll here")
             continue
         ok &= verify(game, src, builds_src)

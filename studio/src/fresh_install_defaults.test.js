@@ -60,6 +60,11 @@ describe('fresh-install defaults', () => {
     }
   });
 
+  it('Flush Decals Between Clips off, as a fresh install starts it (#1820)', () => {
+    expect(checked('config-decal-flush')).toBe(false);
+    expect(rust).toMatch(/^\s*decal_flush: false,\r?$/m);
+  });
+
   it('the FF Speed box is gone from the Timing tab', () => {
     expect(html).not.toContain('config-fast-forward-speed');
   });

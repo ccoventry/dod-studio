@@ -275,9 +275,9 @@ fn poll_hudelements() {
 
 fn describe_spectator_eye(on: bool) -> &'static str {
     if on {
-        "on: the in-eye camera drops to the ground for a prone player and eases through a crouch"
+        "on: the in-eye camera drops to the ground for a prone player, keeps his pitch while he crawls and eases through a crouch"
     } else {
-        "off: the in-eye camera uses the game's own heights"
+        "off: the in-eye camera uses the game's own heights and pitch"
     }
 }
 
@@ -297,8 +297,10 @@ fn describe_spectator_crosshair(on: bool) -> &'static str {
 pub fn poll() {
     // The hang reporter's heartbeat: only frames the engine thread draws,
     // not the fallback timer thread's ticks.
-    if engine::hud_frame_driving() {
+    if engine::on_engine_thread() {
         crate::hang::beat();
+        crate::crash_test::poll();
+        crate::crash_dump::keep_filter();
     }
     // Cvar-backed polling: each reads a `CVAR_*` pointer that stays null
     // when its cvar did not register, and then does nothing.
@@ -371,7 +373,7 @@ pub fn poll() {
     // ds_hud_hide_teammate_info sets hudelement's bit, which the next line
     // writes.
     crate::teammate_info::poll();
-    // Follows the demo, not a cvar: a POV demo's red crosshair gap.
+    // A POV demo's red crosshair gap, with ds_hud_crosshair_follow_dynamic 1.
     crate::pov_crosshair_gap::poll();
     poll_hudelements();
     // ds_hud_overview_layout keeps its own state -- held rects, not a cvar --
@@ -411,20 +413,31 @@ pub fn poll() {
     // hidden while ds_hud_hide_voice_menus is on, and every other menu while
     // ds_hud_hide_plugin_text is (after plugin_text::poll, which it reads).
     crate::voice_menus::poll();
-    // ds_hud_hide_hints: one code patch, byte-checked each frame.
+    // With ds_hud_hints_follow_ah 1 the hint box follows _ah in demo
+    // playback: one code patch, byte-checked each frame.
     crate::hint_panel::poll();
-    // Keeps the weapon list off screen in demo playback with hud_fastswitch 1:
-    // one code byte, checked each frame.
+    // ds_hud_hide_mg_hint: one call, byte-checked each frame.
+    crate::mg_reload_hint::poll();
+    // ds_hud_chat_move_up: one call, byte-checked each frame once set.
+    crate::chat_position::poll();
+    // Keeps the weapon list off screen in demo playback with
+    // ds_hud_hide_weapon_list and hud_fastswitch 1: one code byte, checked
+    // each frame.
     crate::weapon_list::poll();
     // Follows ds_hd_enabled / ds_hd_style, then notes what each map
     // uses for ds_debug_hd_misses. Cheap unless one of them changed.
     log_level_changes();
     crate::lightmap_gamma::poll();
     crate::lightmap_rebuild::poll();
+    // ds_view_fix_dark_sprites: two code bytes, written only when it changes.
+    crate::sprite_blend::poll();
     crate::tempent_fix::poll();
     crate::hull_trace_guard::poll();
     // One atomic load unless a demo just stopped on a damaged frame.
     crate::demo_damage::poll();
+    // One atomic load unless Studio just answered for a protocol-47 demo
+    // viewdemo was given (#1549).
+    crate::old_protocol::poll();
     // Installs once GameUI.dll and FileSystem_Stdio.dll are found, then costs
     // one atomic load.
     demo_list_folders::poll();
@@ -437,8 +450,16 @@ pub fn poll() {
     // Every few frames, once GameUI, vgui2 and hw are found; a cvar read or
     // two while both of its settings are off.
     window_layout::poll();
+    // Wraps dem_forcehltv once DemoPlayer.dll has registered it, and moves a
+    // switch on a stage. Before the pipe's commands, so a viewdemo Studio
+    // sends right after a dem_forcehltv runs after the switch's reload and
+    // wins.
+    crate::forcehltv_now::poll();
     // Runs any console commands Studio has sent over the pipe.
     crate::remote::poll();
+    // Answers Studio's setting values view (#478); one atomic load unless
+    // it asked.
+    crate::cvar_list::poll();
     // One step of a long forward seek, or a landed seek's follow-up command.
     crate::demo_seek::poll();
     // Patches Core.dll's packet loop once viewdemo loads it, and logs each
@@ -450,6 +471,8 @@ pub fn poll() {
     crate::demo_reload::poll();
     // Only until connect is wrapped, normally already done at install.
     crate::connect_guard::poll();
+    // Only until the client's spec_mode is wrapped (#1965).
+    crate::spec_mode_guard::poll();
     crate::events::poll();
     // Only until +map is wrapped (#1441).
     crate::pov_map_keys::poll();
@@ -493,11 +516,15 @@ pub fn poll() {
     crate::pov_live_bob::poll();
     // A float compare unless ds_view_show_own_blood changed (#1035).
     crate::own_blood::poll();
+    // A float compare unless ds_view_gun_fov changed (#1407).
+    crate::gun_fov::poll();
     // A float compare unless ds_map_weather changed (#1129).
     crate::map_weather::poll();
     // Two float loads and a level-name hash unless ds_map_wind changed.
     crate::map_wind::poll();
     crate::map_sounds::poll();
+    // A demo-name compare: a new demo decides its brush pieces again (#1540).
+    crate::map_old_build::poll();
     // A level-name hash and a few byte compares once applied (#1312).
     crate::map_light::poll();
     crate::screen_effects::poll();
@@ -528,9 +555,7 @@ fn log_level_changes() {
     if name.is_empty() {
         return;
     }
-    let hash = name.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
+    let hash = analysis::fnv1a::fnv1a32(&[name]);
     if LAST.swap(hash, Ordering::Relaxed) != hash {
         unsafe { crate::debug::report(&format!("level: {}", String::from_utf8_lossy(name))) };
     }

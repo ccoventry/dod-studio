@@ -11,12 +11,18 @@ For each build it checks, in that build's hw.dll:
   the dword 32 slots before it is not a code pointer (the table's start)
   while slots 0 to 31 are, and slot 30 is a function too (`pfnConsolePrint`).
 
-Usage: python -I verify_center_print_offsets.py [--anniversary] [hw.dll]
+Usage: python -I verify_center_print_offsets.py [--anniversary] [hw.dll] [--build-7561 <folder>]
+
+`--build-7561` also checks the 2017 build's hw.dll (`build_7561.py`).
 """
 
 import os
 import struct
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
 
 import pefile
 
@@ -28,6 +34,7 @@ POST = r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - POST-Annivers
 BUILDS = {
     "pre-Anniversary": (0xB0E0, 0x4BA90),
     "25th Anniversary": (0x195480, 0x24CDE0),
+    build_7561.NAME: (0xB010, 0x4A920),
 }
 SLOT = 31
 
@@ -77,6 +84,7 @@ def check(path, build):
 
 
 def main():
+    extra = build_7561.take()
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     anniversary = "--anniversary" in sys.argv
     build = "25th Anniversary" if anniversary else "pre-Anniversary"
@@ -86,6 +94,11 @@ def main():
         return 2
     print(f"{build}: {path}")
     good = check(path, build)
+    if extra:
+        print(f"{build_7561.NAME}: {build_7561.dll(extra, 'hw.dll')}")
+        good &= check(str(build_7561.dll(extra, "hw.dll")), build_7561.NAME)
+    else:
+        build_7561.skipped()
     print("OK" if good else "FAILED")
     return 0 if good else 1
 
