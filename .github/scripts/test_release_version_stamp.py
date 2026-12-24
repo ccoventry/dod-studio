@@ -144,12 +144,26 @@ class StampTests(unittest.TestCase):
         ]
         for current, version, passes in cases:
             with self.subTest(current=current, version=version):
-                gh = "gh() { return 1; }\n" if current is None else (
+                gh = 'gh() { echo "release not found" >&2; return 1; }\n' if current is None else (
                     'gh() { [ "$2" = view ] || echo \'{"version":"' + current + '"}\'; }\n')
                 done, _ = self.run_step(workflow, name=name, env_over={"RELEASE_VERSION": version}, stand_ins=gh)
                 self.assertEqual(done.returncode == 0, passes, done.stdout + done.stderr)
                 if not passes:
                     self.assertIn("::error::", done.stdout)
+
+    def test_a_current_experimental_release_that_cannot_be_read_stops_the_run(self):
+        # Neither may read as "no release yet", which skips the comparison.
+        name = "Check the version is above the current experimental release"
+        cases = {
+            "Could not look up experimental-latest": 'gh() { echo "HTTP 502" >&2; return 1; }\n',
+            "has no latest.json to read": 'gh() { [ "$2" = view ]; }\n',
+        }
+        for message, gh in cases.items():
+            with self.subTest(message):
+                done, _ = self.run_step("release_experimental.yml", name=name, stand_ins=gh)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("::error::", done.stdout)
+                self.assertIn(message, done.stdout)
 
 
 if __name__ == "__main__":

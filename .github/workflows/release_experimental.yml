@@ -19,6 +19,12 @@ permissions:
   pull-requests: read # release_notes.py reads the merged PRs' bodies
   checks: read # require_ci_passed.py reads CI's check runs
 
+# One run at a time: a second run compares its version with the release only
+# once the first has published, so the lower one can't replace the higher (#2163).
+concurrency:
+  group: release-experimental
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
@@ -62,9 +68,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
-          if gh release view experimental-latest > /dev/null 2>&1; then
-            CURRENT=$(gh release download experimental-latest --pattern latest.json --output - \
-              | node -e "let s = ''; process.stdin.on('data', d => (s += d)).on('end', () => process.stdout.write(String(JSON.parse(s).version)))")
+          if FOUND=$(gh release view experimental-latest 2>&1); then
+            MANIFEST=$(gh release download experimental-latest --pattern latest.json --output -) || {
+              echo "::error::experimental-latest has no latest.json to read (a run that died while uploading?). Delete that release and its tag, then run this again."
+              exit 1
+            }
+            CURRENT=$(node -e "process.stdout.write(String(JSON.parse(require('fs').readFileSync(0, 'utf8')).version))" <<< "$MANIFEST")
             # Both are X.Y.Z-N with a numeric N, where semver's order is the
             # order of the four numbers.
             NEXT="$EXPERIMENTAL_VERSION" CURRENT="$CURRENT" node -e "
@@ -81,8 +90,11 @@ jobs:
                 process.exit(1);
               }
             "
-          else
+          elif [[ "$FOUND" == *"release not found"* ]]; then
             echo "No experimental-latest release yet: nothing to compare the version with."
+          else
+            echo "::error::Could not look up experimental-latest: ${FOUND}"
+            exit 1
           fi
 
       # The release body: the `Release note:` lines of the PRs merged since
