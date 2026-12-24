@@ -550,6 +550,11 @@ pub fn stop_taking_open_files() {
     }
 }
 
+/// Whether Studio has decided to close or restart ([`stop_taking_open_files`]).
+fn stopped_taking_files() -> bool {
+    STOPPED_TAKING.load(Ordering::SeqCst)
+}
+
 /// Whether this copy is on its way out, so files handed to it now would never
 /// open: it has decided to close ([`stop_taking_open_files`]), its main
 /// window has gone, or it is past its last window (`stop_renders_for_exit`
@@ -558,7 +563,7 @@ pub fn stop_taking_open_files() {
 #[cfg(windows)]
 fn studio_is_closing(app: &std::sync::OnceLock<tauri::AppHandle>) -> bool {
     use tauri::Manager;
-    STOPPED_TAKING.load(Ordering::SeqCst)
+    stopped_taking_files()
         || native::hlcr::renderer::is_exiting()
         || app
             .get()

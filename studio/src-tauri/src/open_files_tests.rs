@@ -948,14 +948,14 @@ fn a_copy_whose_window_does_not_answer_takes_nothing() {
 }
 
 /// Studio that has decided to close or restart, while its window is still
-/// there, takes nothing (#2080's review).
-#[cfg(windows)]
+/// there, takes nothing (#2080's review). The flag alone: calling
+/// `studio_is_closing` or `refusal` here would link Tauri's window code into
+/// the test exe, which then can't start without the app's manifest
+/// (comctl32's TaskDialogIndirect).
 #[test]
 fn a_copy_that_stopped_taking_files_is_closing() {
     stop_taking_open_files();
-    let app = std::sync::OnceLock::new();
-    assert!(studio_is_closing(&app));
-    assert_eq!(refusal(&app), Some(Refusal::Closing));
+    assert!(stopped_taking_files());
 }
 
 /// The pipe's first instance and a client that has sent a whole request and
