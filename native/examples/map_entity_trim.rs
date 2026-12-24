@@ -200,12 +200,16 @@ fn main() {
         .unwrap_or_else(|| fail("map path has no usable file name"))
         .to_string();
     let reach = demos_dir.as_deref().map(|dir| {
-        native::maps::player_origins::harvest_directory(
+        let (cloud, skipped) = native::maps::player_origins::harvest_directory(
             std::path::Path::new(dir),
             checksum,
             &map_name,
         )
-        .unwrap_or_else(|e| fail(&e))
+        .unwrap_or_else(|e| fail(&e));
+        for line in &skipped {
+            eprintln!("{line}");
+        }
+        cloud
     });
     if let Some(cloud) = &reach {
         eprintln!(
