@@ -76,6 +76,9 @@ pub(crate) struct ProjectFolders(Arc<RwLock<Named>>);
 pub(crate) struct Opened {
     /// The folders differ from the ones the project had here before.
     pub changed: bool,
+    /// The folders kept, for captures and for clips.
+    pub captures: usize,
+    pub exports: usize,
     /// Entries left out for not being a full folder path.
     pub refused: usize,
 }
@@ -120,6 +123,8 @@ impl ProjectFolders {
         project.capture = capture;
         Opened {
             changed,
+            captures: project.capture.len(),
+            exports: project.export.len(),
             refused: refused_capture + refused_export,
         }
     }
@@ -271,8 +276,8 @@ pub fn set_project_folders(
     let opened = folders.open(&project, &capture_folders, &export_folders);
     if opened.changed || opened.refused > 0 {
         native::log_markdown(&crate::messages::settings::project_folders_taken(
-            capture_folders.len(),
-            export_folders.len(),
+            opened.captures,
+            opened.exports,
             opened.refused,
         ));
     }
@@ -377,6 +382,7 @@ mod tests {
             &["..".into()],
         );
         assert_eq!(opened.refused, 3);
+        assert_eq!((opened.captures, opened.exports), (1, 0), "the kept ones");
         assert_eq!(folders.of_open(|f| &f.capture), paths(&["ok"]));
         assert!(folders.of_open(|f| &f.export).is_empty());
     }
