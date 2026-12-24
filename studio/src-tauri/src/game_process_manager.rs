@@ -234,40 +234,57 @@ pub async fn running_game_for_batch(
 ) -> Result<Option<u32>, String> {
     let launch = launch_config(&saved_settings(&app), &request.unwrap_or_default());
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        use native::patch::batch_reuse::{ReuseFacts, game_to_reuse};
-        let running = native::patch::launch_settings::check_running_game(&launch.launch_settings());
-        let pid = match &running {
-            RunningGameCheck::Match { pid } | RunningGameCheck::Mismatch { pid, .. } => Some(*pid),
-            RunningGameCheck::None => None,
-        };
-        let modules = pid.and_then(native::sys::modules::loaded_modules);
-        let pipe_answers = pid.is_some_and(|pid| {
-            matches!(
-                native::sys::game_remote::send_console_commands(pid, &[]),
-                Ok(native::sys::game_remote::Sent::Delivered)
-            )
-        });
-        let hook_dll = launch.goldsrc_hooks_dll();
-        let verdict = game_to_reuse(&ReuseFacts {
+        Ok(open_game_for_batch(
+            &launch,
+            native::patch::CaptureMode::from_str_id(&capture_mode),
             hook_runs_batch,
-            capture_mode: native::patch::CaptureMode::from_str_id(&capture_mode),
-            running: &running,
-            hook_dll: hook_dll.as_deref(),
-            modules: modules.as_deref(),
-            pipe_answers,
-            asks_this_studio: pid.is_some_and(native::sys::studio_pipe::game_asks_this_studio),
-        });
-        match &verdict {
-            Ok(pid) => log_markdown(&crate::messages::game_process::launch_batch_reuses_game(
-                *pid,
-            )),
-            Err(why) => log_markdown(
-                &crate::messages::game_process::launch_open_game_cannot_take_batch(why),
-            ),
-        }
-        Ok(verdict.ok())
+        )
+        .ok())
     }))
     .await
+}
+
+/// The open game a batch launched with `launch` would run in (#725), or why
+/// none can take it (`batch_reuse::game_to_reuse`); either is logged. Blocks:
+/// it reads the game's modules and asks its pipe. Also Watch in Game's
+/// (#2113).
+pub(crate) fn open_game_for_batch(
+    launch: &PatcherConfig,
+    capture_mode: native::patch::CaptureMode,
+    hook_runs_batch: bool,
+) -> Result<u32, String> {
+    use native::patch::batch_reuse::{ReuseFacts, game_to_reuse};
+    let running = native::patch::launch_settings::check_running_game(&launch.launch_settings());
+    let pid = match &running {
+        RunningGameCheck::Match { pid } | RunningGameCheck::Mismatch { pid, .. } => Some(*pid),
+        RunningGameCheck::None => None,
+    };
+    let modules = pid.and_then(native::sys::modules::loaded_modules);
+    let pipe_answers = pid.is_some_and(|pid| {
+        matches!(
+            native::sys::game_remote::send_console_commands(pid, &[]),
+            Ok(native::sys::game_remote::Sent::Delivered)
+        )
+    });
+    let hook_dll = launch.goldsrc_hooks_dll();
+    let verdict = game_to_reuse(&ReuseFacts {
+        hook_runs_batch,
+        capture_mode,
+        running: &running,
+        hook_dll: hook_dll.as_deref(),
+        modules: modules.as_deref(),
+        pipe_answers,
+        asks_this_studio: pid.is_some_and(native::sys::studio_pipe::game_asks_this_studio),
+    });
+    match &verdict {
+        Ok(pid) => log_markdown(&crate::messages::game_process::launch_batch_reuses_game(
+            *pid,
+        )),
+        Err(why) => {
+            log_markdown(&crate::messages::game_process::launch_open_game_cannot_take_batch(why))
+        }
+    }
+    verdict
 }
 
 /// How long a game gets to close before the restart gives up.

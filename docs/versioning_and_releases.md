@@ -5,6 +5,15 @@ channels (`stable`, `experimental`) relate to `main`/`dev`. Written up because
 this isn't obvious from the workflow files alone and is easy to forget
 between releases — refer back here instead of re-deriving it.
 
+## Two kinds of dev build
+
+"Dev" names two different things, and they behave differently, so the docs, issues and PRs use two terms:
+
+- **Local dev:** Studio run from the repo with `npm run tauri dev` or `cargo run`. No installer; resources load from the repo tree.
+- **Experimental build** (the older name was "dev channel build"): the installed, on-demand build the "Release studio (Experimental)" workflow publishes (tag `experimental-latest`, the experimental channel below).
+
+The distinction is load-bearing for anything about resource or localization loading: the weapon-name bug (PRs #176, #177, #178) only ever showed in the installed build, since local dev ran from inside the repo tree. When a report says "the dev build" and the two would behave differently, ask which one before diagnosing.
+
 ## Where a version number lives
 
 Four files carry a `version` field, but they don't all mean the same thing:
@@ -63,7 +72,7 @@ Neither release workflow runs the tests. Every commit on `dev` and `main` arrive
 
 - **On the commit itself, or on a commit with the same tree.** A stable release builds main's `dev` → `main` merge commit, and CI never runs on main, so its CI is on the merge's second parent (`dev`'s tip) or the PR head. That counts because the rulesets require an up-to-date branch: the merge commit's tree equals the PR head's, and CI's pull_request run tested exactly that tree. A commit no CI run tested (an admin push, say) fails.
 - **The latest run per commit counts**, so a re-run replaces a failure. `success`, `neutral` and `skipped` pass, as in the rulesets.
-- **It waits** (up to 45 minutes) while a run is still going, e.g. dev's push CI right after a merge.
+- **It waits** (up to 25 minutes, the workflows' `--timeout`) while a run is still going, e.g. dev's push CI right after a merge.
 
 Locally: `python .github/scripts/require_ci_passed.py --sha <commit> --branch main`.
 

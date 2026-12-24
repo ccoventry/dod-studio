@@ -6,7 +6,8 @@ use super::*;
 /// deleted). Since `AppSettings` doesn't set `#[serde(deny_unknown_fields)]`,
 /// serde must silently ignore the stale key rather than fail deserialization
 /// — otherwise every existing user's settings would revert to defaults on
-/// their next launch after upgrading.
+/// their next launch after upgrading. The same goes for
+/// `auto_clear_previews`, dropped with Launch Preview's patched copies (#2269).
 #[test]
 fn test_deserialize_ignores_legacy_allocation_strategy_field() {
     let legacy_json = r#"{
@@ -18,7 +19,8 @@ fn test_deserialize_ignores_legacy_allocation_strategy_field() {
         "capture_fps": 300,
         "pre_roll_seconds": 2.0,
         "post_roll_seconds": 0.6,
-        "allocation_strategy": "Chronological"
+        "allocation_strategy": "Chronological",
+        "auto_clear_previews": true
     }"#;
 
     let settings: AppSettings = serde_json::from_str(legacy_json)

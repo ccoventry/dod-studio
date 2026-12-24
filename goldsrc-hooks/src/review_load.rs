@@ -127,7 +127,7 @@ pub(crate) fn viewdemo_line(dod_dir: &str, demo: &str) -> Result<String, String>
 /// The longest `viewdemo` argument: the engine copies it into a 256-byte
 /// buffer. Studio checks the path without `.dem` against 240
 /// (`native::preview_in_place::MAX_DEMO_ARG`); this one has it.
-const MAX_DEMO_ARG: usize = 244;
+pub(crate) const MAX_DEMO_ARG: usize = 244;
 
 /// [`viewdemo_line`], with `other_drives` whether a full path with a drive
 /// letter opens now (`Err` says why not).

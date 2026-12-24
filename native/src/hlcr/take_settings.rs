@@ -142,7 +142,7 @@ impl CaptureSettings {
     pub fn hash_of(&self) -> String {
         format!(
             "v{HASH_VERSION}-{:016x}",
-            fnv1a64(self.hashed_text().as_bytes())
+            analysis::fnv1a::fnv1a_hash(self.hashed_text().as_bytes())
         )
     }
 
@@ -235,14 +235,6 @@ fn hook_label(config: &PatcherConfig) -> String {
         (None, Some(file)) => file,
         _ => dll.display().to_string(),
     }
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    bytes
-        .iter()
-        .fold(OFFSET, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(PRIME))
 }
 
 #[cfg(test)]

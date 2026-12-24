@@ -22,6 +22,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 50
     steps:
       - name: Checkout dev
         uses: actions/checkout@v7
@@ -35,6 +36,54 @@ jobs:
         id: commit
         shell: bash
         run: echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # X.Y.Z only, before anything is built or the old experimental-latest is
+      # deleted. The stamp appends `-<run number>`, so a blank or `v0.11.0`
+      # input passed every later check and failed only inside tauri-action,
+      # after the delete, leaving the channel with no release (#2189).
+      - name: Check the version input
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '${RELEASE_VERSION}' is not X.Y.Z (digits only, no leading 'v')"
+            exit 1
+          fi
+
+      # Studio offers only a higher version on the build's own channel (#2163),
+      # so a build below the one experimental users run would never reach them:
+      # it must be above the current experimental release's version (its
+      # latest.json), when there is one. Before anything is built.
+      - name: Check the version is above the current experimental release
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
+          if gh release view experimental-latest > /dev/null 2>&1; then
+            CURRENT=$(gh release download experimental-latest --pattern latest.json --output - \
+              | node -e "let s = ''; process.stdin.on('data', d => (s += d)).on('end', () => process.stdout.write(String(JSON.parse(s).version)))")
+            # Both are X.Y.Z-N with a numeric N, where semver's order is the
+            # order of the four numbers.
+            NEXT="$EXPERIMENTAL_VERSION" CURRENT="$CURRENT" node -e "
+              const parts = (v) => /^(\d+)\.(\d+)\.(\d+)-(\d+)$/.exec(v)?.slice(1).map(Number);
+              const next = parts(process.env.NEXT);
+              const current = parts(process.env.CURRENT);
+              if (!current) {
+                console.log('::error::The current experimental release\'s version, ' + process.env.CURRENT + ', is not X.Y.Z-N.');
+                process.exit(1);
+              }
+              const i = next.findIndex((n, k) => n !== current[k]);
+              if (i < 0 || next[i] < current[i]) {
+                console.log('::error::' + process.env.NEXT + ' is not above the current experimental release, ' + process.env.CURRENT + ': Studio would never offer it to experimental users. Enter a version at least as high as the current one.');
+                process.exit(1);
+              }
+            "
+          else
+            echo "No experimental-latest release yet: nothing to compare the version with."
+          fi
 
       # The release body: the `Release note:` lines of the PRs merged since
       # the latest stable vX.Y.Z tag, grouped New / Fixed / Changed, then every
@@ -73,21 +122,26 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `dev`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going.
+      # commit has no CI of its own). It waits while a run is still going, at
+      # most 25 minutes: the wait plus the slowest build (23 min) stays under
+      # the job's 50-minute limit, so the limit never fires mid-release after
+      # experimental-latest is deleted (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.commit.outputs.SHA }}
-        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev
+        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev --timeout 25
 
+      # The one Rust every CI job uses too (ci.yml), so a release is built by
+      # the compiler its tests ran on (#2158).
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: 1.98.1
           targets: i686-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target"
 
@@ -96,15 +150,15 @@ jobs:
       # app builds for the host's native 64-bit target. Built before
       # tauri-action so tauri.conf.json's `bundle.resources` entry for it
       # already exists on disk when bundling runs.
-      # `--locked` here but not on tauri-action's build: the version stamp below
-      # rewrites studio/src-tauri/Cargo.toml, so Cargo.lock no longer matches it.
+      # `--locked`, as is tauri-action's build below (its `args`); the step after
+      # the version stamp makes the lock match the stamped manifest first.
       - name: Build goldsrc-hooks (32-bit DoD/GoldSrc companion DLL)
         run: cargo build -p goldsrc-hooks --release --target i686-pc-windows-msvc --locked
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: "24" # as CI's frontend jobs (#2158)
           cache: npm
           cache-dependency-path: studio/package-lock.json
 
@@ -132,46 +186,22 @@ jobs:
         shell: bash
         env:
           RELEASE_VERSION: ${{ github.event.inputs.version }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The version must be X.Y.Z (digits only, no 'v', no suffix), not '${RELEASE_VERSION}'."
-            exit 1
-          fi
-          EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
-          # Studio offers only a higher version on the build's own channel
-          # (#2163), so a build below the one experimental users run would
-          # never reach them: it must be above the current experimental
-          # release's version (its latest.json), when there is one.
-          if gh release view experimental-latest > /dev/null 2>&1; then
-            CURRENT=$(gh release download experimental-latest --pattern latest.json --output - \
-              | node -e "let s = ''; process.stdin.on('data', d => (s += d)).on('end', () => process.stdout.write(String(JSON.parse(s).version)))")
-            # Both are X.Y.Z-N with a numeric N, where semver's order is the
-            # order of the four numbers.
-            NEXT="$EXPERIMENTAL_VERSION" CURRENT="$CURRENT" node -e "
-              const parts = (v) => /^(\d+)\.(\d+)\.(\d+)-(\d+)$/.exec(v)?.slice(1).map(Number);
-              const next = parts(process.env.NEXT);
-              const current = parts(process.env.CURRENT);
-              if (!current) {
-                console.log('::error::The current experimental release\'s version, ' + process.env.CURRENT + ', is not X.Y.Z-N.');
-                process.exit(1);
-              }
-              const i = next.findIndex((n, k) => n !== current[k]);
-              if (i < 0 || next[i] < current[i]) {
-                console.log('::error::' + process.env.NEXT + ' is not above the current experimental release, ' + process.env.CURRENT + ': Studio would never offer it to experimental users. Enter a version at least as high as the current one.');
-                process.exit(1);
-              }
-            "
-          else
-            echo "No experimental-latest release yet: nothing to compare the version with."
-          fi
+          # Exported, because node reads it from its environment: a plain shell
+          # variable reached node as undefined, and JSON.stringify then dropped
+          # the version from both files (#2189).
+          export EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
           node -e "
             const fs = require('fs');
             const version = process.env.EXPERIMENTAL_VERSION;
+            if (!version) throw new Error('EXPERIMENTAL_VERSION is not set');
             for (const path of ['studio/src-tauri/tauri.conf.json', 'studio/package.json']) {
               const json = JSON.parse(fs.readFileSync(path, 'utf8'));
               json.version = version;
               fs.writeFileSync(path, JSON.stringify(json, null, 2) + '\n');
+              // Read back, so a stamp that didn't land fails here, not in the app.
+              const stamped = JSON.parse(fs.readFileSync(path, 'utf8')).version;
+              if (stamped !== version) throw new Error(path + ' has version ' + stamped + ', not ' + version);
             }
           "
           # tauri.conf.json's version is a display/manifest value only — Rust
@@ -179,7 +209,21 @@ jobs:
           # which is what tauri-action actually uses for bundle filenames and
           # the published latest.json, so it needs the same stamp.
           sed -i "s/^version = \".*\"/version = \"${EXPERIMENTAL_VERSION}\"/" studio/src-tauri/Cargo.toml
+          grep -qxF "version = \"${EXPERIMENTAL_VERSION}\"" studio/src-tauri/Cargo.toml \
+            || { echo "::error::studio/src-tauri/Cargo.toml lacks version ${EXPERIMENTAL_VERSION}"; exit 1; }
           echo "EXPERIMENTAL_VERSION=${EXPERIMENTAL_VERSION}" >> "$GITHUB_OUTPUT"
+
+      # The stamp above changes desktop-studio's version, which Cargo.lock
+      # records too: stamp it there as well, then prove the lock matches every
+      # manifest, so tauri-action's `--locked` build uses exactly the
+      # dependencies CI tested; this fails in seconds, not after the build (#2158).
+      - name: Stamp the version into Cargo.lock and check the lock
+        shell: bash
+        env:
+          EXPERIMENTAL_VERSION: ${{ steps.version.outputs.EXPERIMENTAL_VERSION }}
+        run: |
+          python .github/scripts/stamp_lock_version.py --package desktop-studio --version "$EXPERIMENTAL_VERSION"
+          cargo fetch --locked
 
       # As late as possible: the CI check, the hook DLL and the frontend install
       # have all passed by here, so a failure that early no longer leaves the
@@ -200,6 +244,12 @@ jobs:
         with:
           projectPath: studio
           tagName: experimental-latest
+          # The tag goes on the commit built (dev's head), not on `github.sha`,
+          # the branch the run was dispatched from (#2158).
+          releaseCommitish: ${{ steps.commit.outputs.SHA }}
+          # After `--`, to cargo: the build uses the lock checked above and
+          # never re-resolves it (#2158).
+          args: "-- --locked"
           releaseName: "DoD Studio ${{ steps.version.outputs.EXPERIMENTAL_VERSION }} (experimental)"
           # Starts with the "On-demand experimental build ..." line; built by
           # the Collect release notes step, in place of GitHub's generated notes.
