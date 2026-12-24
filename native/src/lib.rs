@@ -236,9 +236,15 @@ where
 /// the header and the directory are read, a few hundred bytes; no schema bump
 /// is needed, which would parse every cached demo again for about 1 file in
 /// 100. A file that can't be read keeps its entry.
+///
+/// Nor is one with damage before the first frame: a copy that stopped at full
+/// size has zeros for a directory, which read as an empty demo before #2059,
+/// and no analysis with nothing read is made now.
 fn cached_before_cut_off_was_noted(analysis: &Analysis, path: &std::path::Path) -> bool {
-    analysis.demo_info.damage.is_none()
-        && matches!(hl_demo_auditor::repair::lost_directory_in(path), Ok(true))
+    match &analysis.demo_info.damage {
+        None => matches!(hl_demo_auditor::repair::lost_directory_in(path), Ok(true)),
+        Some(damage) => damage.frame_index == 0,
+    }
 }
 
 /// Deletes the `v<N>` folders under the analyzer cache that an older schema
@@ -942,6 +948,42 @@ mod analyzer_cache_tests {
         let (_, fresh, from_cache) = run();
         assert!(!from_cache);
         assert!(fresh.demo_info.damage.is_some_and(|d| d.is_cut_off()));
+    }
+
+    /// A copy that stopped at full size read as an empty demo before #2059,
+    /// with no damage, or with its end for one once #1983 noted that. Either
+    /// entry is read again, and the analysis has what was recorded.
+    #[test]
+    fn a_zero_padded_copy_cached_as_empty_is_analysed_again() {
+        let dir = Scratch::new("analysis_padded_cached");
+        let mut bytes = test_support::ci_fixture().to_vec();
+        let stopped = bytes.len() * 2 / 3;
+        bytes[stopped..].fill(0);
+        let demo = dir.join("padded.dem");
+        fs::write(&demo, &bytes).unwrap();
+        let root = dir.join("cache");
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let run = || {
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
+                .unwrap()
+        };
+        let (file_info, first, _) = run();
+        let cut_off = first.demo_info.damage.expect("cut off");
+        let read_nothing = analysis::DemoDamage {
+            read_up_to_secs: 0.0,
+            frame_index: 0,
+            ..cut_off.clone()
+        };
+        for damage in [None, Some(read_nothing)] {
+            let mut stale = Analysis::default();
+            stale.demo_info.damage = damage.clone();
+            store_in_analyzer_cache(&root, &demo, &file_info, &stale);
+            let (_, fresh, from_cache) = run();
+            assert!(!from_cache, "{damage:?}");
+            assert_eq!(fresh.demo_info.damage.as_ref(), Some(&cut_off));
+            assert!(!fresh.state.players.is_empty());
+            assert!(run().2, "the new entry is kept: {damage:?}");
+        }
     }
 
     #[test]
