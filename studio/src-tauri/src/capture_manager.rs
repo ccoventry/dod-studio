@@ -429,7 +429,8 @@ pub struct CaptureManager {
     pub cancel_token: Arc<std::sync::atomic::AtomicBool>,
     /// Why `cancel_token` went up when the user didn't raise it (#1685).
     pub stop_cause: Arc<native::capture_engine::StopCause>,
-    /// Cached config from the most recent run (used for status queries).
+    /// The running or last batch's config, read by the close prompt
+    /// (`batch_close.rs`). `None` from `claim_batch` until it is built.
     pub last_config: Arc<Mutex<Option<PatcherConfig>>>,
     /// Recording blocks the most recent batch planned, used to verify takes
     /// against disk once the batch ends.
@@ -1264,11 +1265,10 @@ fn renders_while_capturing(
 
 /// Claims the running flag for a new batch, or refuses while one runs, and
 /// clears what the last batch left in the same lock: its cancel, its stop
-/// reason, its start state and its config. A close of Studio reads these as
-/// soon as the flag is up (`batch_close.rs`), so a reset after the awaits
-/// that follow let a close just after Start read the last batch's `Sent`
-/// and capture mode, and a cancel sent then was wiped (#2264). A refused
-/// claim touches none of them: they are the running batch's.
+/// reason, its start state and its config. Done before any await, so a close
+/// that sees the flag up (`batch_close.rs`) reads this batch's state, and a
+/// Cancel sent from then on stands (#2264). A refused claim touches none of
+/// them: they are the running batch's.
 fn claim_batch(manager: &CaptureManager) -> Result<(), String> {
     let mut running = lock_or_recover(&manager.is_running);
     if *running {
