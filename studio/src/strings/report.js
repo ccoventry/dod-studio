@@ -2,6 +2,8 @@
 // something (#934). Part of the STRINGS catalog that ../strings.js
 // assembles (#604).
 
+import { plural } from '../plural.js';
+
 export const REPORT_STRINGS = {
   REPORT: {
     MENU_ITEM: 'Report a problem / Suggest something…',
@@ -104,7 +106,7 @@ export const REPORT_STRINGS = {
     githubLog: 'Report a problem: opened the GitHub issue page',
     otherWayLog: 'Report a problem: showed the file and copied the text',
     githubFailedLog: (err) => `Report a problem: the GitHub issue page could not be opened: ${err}`,
-    filesGoneLog: (count) => `Report a problem: ${count} ticked file(s) were gone when saving; the report says so`,
+    filesGoneLog: (count) => `Report a problem: ${count} ticked ${plural(count, 'file was', 'files were')} gone when saving; the report says so`,
     crashReviewLog: (id) => `Report a problem: opened for crash ${id}`,
     crashNotNowLog: (id) => `Report a problem: crash ${id} set aside for now`,
   },
