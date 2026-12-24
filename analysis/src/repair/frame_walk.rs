@@ -140,6 +140,30 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     (next <= end).then_some(next)
 }
 
+/// Whether the frame at `at` is one the file's end at `end` cut short: what
+/// is left is less than a frame header, or the header has a frame's type and
+/// time and its body runs past `end`. A gap's rubble is not (#1983): its
+/// header does not read, or its body ends before `end`.
+pub(crate) fn cut_short_at(bytes: &[u8], at: usize, end: usize) -> bool {
+    if end.saturating_sub(at) < FRAME_HEADER_SIZE {
+        return true;
+    }
+    let (Some(t), Some(_)) = (frame_type(bytes, at), frame_time(bytes, at)) else {
+        return false;
+    };
+    let body = at + FRAME_HEADER_SIZE;
+    match frame_end(bytes, at, usize::MAX) {
+        Some(next) => next > end,
+        // The length field itself lies past the end.
+        None => match t {
+            0 | 1 => body + NETWORK_HEADER_ALIGNMENT > end,
+            8 => body + 8 > end,
+            9 => body + 4 > end,
+            _ => false,
+        },
+    }
+}
+
 /// Walks up to `max_frames` frames from `start`, stopping at the first one it
 /// cannot read.
 pub(crate) fn walk(bytes: &[u8], start: usize, end: usize, max_frames: usize) -> Run {
@@ -200,7 +224,7 @@ fn directory_offset(bytes: &[u8]) -> Option<usize> {
 /// Where the zeros start in a copy that stopped after the file was given its
 /// full size, its directory (if the recording had finished) among them
 /// (#2059). `None` for any other file.
-pub(crate) fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
+fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
     dem::demo_parser::zeros_from_a_stopped_copy(bytes, directory_offset(bytes)?)
         .map(|zeros_from| zeros_from.max(DEMO_HEADER_SIZE))
 }

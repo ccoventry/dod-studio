@@ -21,6 +21,7 @@
 //! is, and every live crash that taught it: `docs/goldsrc_demo_salvage.md`.
 
 mod bridge;
+mod directory;
 pub mod entity_carry;
 mod entity_count;
 mod frame_walk;
@@ -29,6 +30,8 @@ mod joins;
 mod snapshot;
 mod view_range;
 
+pub use directory::{lost_directory, lost_directory_with};
+pub(crate) use frame_walk::frames_end;
 pub use snapshot::JoinReport;
 
 use bridge::{BridgeError, BridgeHooks, Bridged};
@@ -185,7 +188,8 @@ impl RepairReport {
 /// What a repair came to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RepairOutcome {
-    /// The frames walk to the end: there is no hole to repair.
+    /// The frames walk to the end and the directory reads: there is no hole
+    /// to repair.
     NotDamaged,
     /// The repaired demo, which passed every check.
     Repaired {
@@ -362,22 +366,38 @@ pub struct FirstHole {
     pub byte_offset: u64,
     /// From there to the end of the frames.
     pub bytes_unread: u64,
+    /// The file has no directory ([`lost_directory`]): it was cut off before
+    /// its end: `viewdemo` plays it up to the cut, and the console's
+    /// `playdemo` refuses it until it is repaired (#1983).
+    pub no_directory: bool,
+    /// This hole is where the file was cut off: it has no directory and its
+    /// frames read up to its end, the last one cut short at most. False for a
+    /// gap, even in a file that also lost its directory, whose repair cuts the
+    /// gap out and brings back what follows it (#1983).
+    pub cut_at_hole: bool,
 }
 
 /// The first hole in `bytes`, from the frame headers alone (no message is
 /// decoded, so this is about as fast as reading the file). `None` when the
-/// frames walk to the end, which is when [`repair_demo`] finds nothing to
-/// repair. Damage inside a frame whose header is intact is not a hole; the
-/// analyzer's tolerant parse (#811) still sees it.
+/// frames walk to the end and the directory reads, which is when
+/// [`repair_demo`] finds nothing to repair. A file without its directory has
+/// one where its frames stop, however few bytes are left after them (#1983):
+/// viewdemo plays it up to the cut, the console's playdemo refuses it, and a
+/// repair writes it a directory. Damage inside a
+/// frame whose header is intact is not a hole; the analyzer's tolerant parse
+/// (#811) still sees it.
 pub fn find_first_hole(bytes: &[u8]) -> Option<FirstHole> {
     let end = frame_walk::frames_end(bytes);
     let run = frame_walk::walk(bytes, frame_walk::DEMO_HEADER_SIZE, end, usize::MAX);
-    (!bridge::walk_reached_end(bytes, run.cut, end)).then(|| FirstHole {
+    let no_directory = lost_directory(bytes);
+    (no_directory || run.cut < end.saturating_sub(bridge::END_SLACK_BYTES)).then(|| FirstHole {
         after_secs: bridge::time_at_end(bytes, frame_walk::DEMO_HEADER_SIZE, run.cut)
             .or(run.last_time)
             .unwrap_or(0.0),
         byte_offset: run.cut as u64,
-        bytes_unread: (end - run.cut) as u64,
+        bytes_unread: end.saturating_sub(run.cut) as u64,
+        no_directory,
+        cut_at_hole: no_directory && frame_walk::cut_short_at(bytes, run.cut, end),
     })
 }
 

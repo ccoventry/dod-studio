@@ -431,7 +431,8 @@ mod tests {
     }
 
     /// A count past what any demo has does not read either, with the count
-    /// named; the analyzer reads such a demo by walking its frames.
+    /// named; the analyzer reads such a demo by walking its frames, to their
+    /// end, and calls it cut off there for its lost directory (#1983).
     #[test]
     fn a_directory_of_too_many_entries_does_not_read() {
         let mut bytes = crate::tests_fixture::fixture();
@@ -441,7 +442,9 @@ mod tests {
         assert!(err.contains("1025 entries"), "{err}");
         let read = crate::Analysis::try_from_bytes(&bytes).expect("read by its frames");
         let whole = crate::tests_fixture::analysis();
-        assert_eq!(read.demo_info.damage, None);
+        let damage = read.demo_info.damage.expect("the lost directory is noted");
+        assert!(damage.is_cut_off(), "{damage:?}");
+        assert_eq!(damage.byte_offset, directory as u64);
         assert_eq!(
             read.state.current_time.viewdemo_offset,
             whole.state.current_time.viewdemo_offset

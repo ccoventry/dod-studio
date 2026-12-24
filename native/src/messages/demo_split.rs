@@ -7,12 +7,6 @@ pub fn demo_has_no_folder() -> String {
     "the demo has no folder".to_string()
 }
 
-/// The demo's directory lists no entries though its frames are whole (#2148),
-/// so none of its maps can be found to split.
-pub fn demo_directory_is_empty() -> String {
-    "the demo's directory is empty, so its maps can't be found".to_string()
-}
-
 /// The split was asked for the map at `part` (1-based) and the demo has none.
 pub fn demo_has_no_map(part: usize) -> String {
     format!("the demo has no map {part}")

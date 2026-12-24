@@ -11,21 +11,14 @@
 
 use super::frame_walk::{
     DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, MIN_RUN_FRAMES, NEXT_SECTION, Run, entry0_end,
-    frame_end, frame_starts, frame_time, frame_type, frames_end, stopped_copy_end, walk,
+    frame_end, frame_starts, frame_time, frame_type, frames_end, walk,
 };
 
-/// A walk that stops this close to the end of the frames has reached it: a
-/// recording cut off mid-frame by the game closing is not a hole.
-const END_SLACK_BYTES: usize = 64;
-
-/// Whether a walk of `bytes` that stopped at `cut` read its frames to their
-/// end, `end` ([`frames_end`]). Never for a copy that stopped at full size
-/// (#2059): the zeros after its frames, and the directory they took, need the
-/// repair however close to a frame's end the copy stopped.
-pub(crate) fn walk_reached_end(bytes: &[u8], cut: usize, end: usize) -> bool {
-    cut >= end.saturating_sub(END_SLACK_BYTES) && stopped_copy_end(bytes).is_none()
-}
-
+/// A walk that stops this close to the end of the frames has reached it, in a
+/// demo whose directory reads: a few stray bytes before the directory are not
+/// a hole. A file whose directory is lost (cut off before its end, #1983) has
+/// one where its frames stop however close to the end that is.
+pub(crate) const END_SLACK_BYTES: usize = 64;
 /// Guard against a pathological file turning the search into an endless one.
 const MAX_HOLES: usize = 64;
 /// A segment trimmed back further than this many frames is given up on.
@@ -98,11 +91,14 @@ pub(crate) struct BridgeHooks<'a> {
 }
 
 /// Finds every hole in `bytes` and splices the recording around them. A demo
-/// whose frames walk to the end has no hole: `cuts` comes back empty and no
-/// bytes are built.
+/// whose frames walk to the end and whose directory reads has no hole: `cuts`
+/// comes back empty and no bytes are built. One without its directory (cut
+/// off before its end, #1983) is rebuilt with a new one whatever is left
+/// after its last whole frame, and ends there.
 pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, BridgeError> {
     let end = frames_end(bytes);
     let e0 = entry0_end(bytes, end).ok_or(BridgeError::NoSignon)?;
+    let no_directory = super::lost_directory(bytes);
     let mut segments: Vec<Segment> = Vec::new();
     let mut pos = DEMO_HEADER_SIZE;
     let mut last_time = 0.0f32;
@@ -113,8 +109,8 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         }
         (hooks.progress)(pos as f32 / end as f32);
         let (starts, cut) = frame_starts(bytes, pos, end);
-        let reached_end = walk_reached_end(bytes, cut, end);
-        if hole == 0 && reached_end {
+        let reached_end = cut >= end.saturating_sub(END_SLACK_BYTES);
+        if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
         }
         if !starts.is_empty() {
@@ -143,6 +139,8 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
             }
         }
         if reached_end {
+            // The recording ends where the file was cut off.
+            stopped_early = no_directory;
             break;
         }
         if hole == MAX_HOLES {

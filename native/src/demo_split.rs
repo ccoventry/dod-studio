@@ -422,20 +422,18 @@ pub fn old_split_name_at(demo_stem: &str, maps: &[&str], index: usize) -> String
 
 /// Why the demo in `bytes` does not read. A damaged one (#15) says where it
 /// breaks and points at the repair, which a split of the repaired copy
-/// follows. One whose directory alone is lost (its count reads 0, its frames
-/// whole) has no break to point at, so it says that its maps can't be found
-/// (#2148); anything else keeps the parser's reason.
+/// follows; so does one whose directory alone is lost (its count reads 0, its
+/// frames whole, #2148), where its frames end (#1983). Anything else keeps the
+/// parser's reason.
 fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
-    if let Some(hole) = analysis::repair::find_first_hole(bytes) {
-        return crate::messages::repair::split_needs_repair(&analysis::integrity::clock(
+    match analysis::repair::find_first_hole(bytes) {
+        Some(hole) => crate::messages::repair::split_needs_repair(&analysis::integrity::clock(
             hole.after_secs,
-        ));
+        )),
+        None => crate::messages::repair::split_could_not_read(
+            analysis::integrity::parse_error_reason(&err.to_string()),
+        ),
     }
-    let reason = analysis::integrity::parse_error_reason(&err.to_string());
-    if reason.contains(dem::demo_parser::EMPTY_DIRECTORY_REASON) {
-        return crate::messages::demo_split::demo_directory_is_empty();
-    }
-    crate::messages::repair::split_could_not_read(reason)
 }
 
 /// The maps of the demo at `path`, without a full parse when it can: the

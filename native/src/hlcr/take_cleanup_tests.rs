@@ -430,7 +430,7 @@ fn making_room_passes_over_a_partial_take() {
     let plan = plan_room(
         &need(&capture, 1000),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(500),
         |_| {},
     );
@@ -448,7 +448,7 @@ fn making_room_passes_over_a_partial_take() {
     let plan = plan_room(
         &need(&capture, 1000),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(500),
         |_| {},
     );
@@ -512,7 +512,7 @@ fn room_too_short_for_the_segments_is_made_for_the_clip_alone() {
     let plan = plan_room(
         &with_fallback(2400, 1200),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(500),
         |_| {},
     );
@@ -527,7 +527,7 @@ fn room_too_short_for_the_segments_is_made_for_the_clip_alone() {
         plan_room(
             &with_fallback(2400, 400),
             &dirs,
-            &HashSet::new(),
+            &TakesAside::default(),
             |_| Some(500),
             |_| {}
         ),
@@ -538,7 +538,7 @@ fn room_too_short_for_the_segments_is_made_for_the_clip_alone() {
         plan_room(
             &with_fallback(4000, 2000),
             &dirs,
-            &HashSet::new(),
+            &TakesAside::default(),
             |_| Some(500),
             |_| {}
         ),
@@ -583,7 +583,7 @@ fn room_is_made_by_the_oldest_finished_takes_only_as_far_as_needed() {
     let plan = plan_room(
         &need(&capture, 2000),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(500),
         |_| {},
     );
@@ -597,6 +597,96 @@ fn room_is_made_by_the_oldest_finished_takes_only_as_far_as_needed() {
             .iter()
             .all(|d| d.size_bytes == freed_by(&d.take_folder))
     );
+}
+
+/// #1988: the oldest finished take's delete failed lately (a player has its
+/// file open), so the plan goes on to the takes behind it instead of picking
+/// it again.
+#[test]
+fn a_take_whose_delete_failed_lately_is_planned_after_the_takes_behind_it() {
+    let capture = Scratch::new("take_cleanup_plan_failed_last");
+    let a = rendered(&capture, "a.mov");
+    let b = rendered(&capture, "b.mov");
+    let c = rendered(&capture, "c.mov");
+    let oldest = take_with_history(
+        &capture,
+        "chain_01_b0",
+        vec![attempt("all", 100, RenderOutcome::Finished, &a)],
+    );
+    let second = take_with_history(
+        &capture,
+        "chain_01_b1",
+        vec![attempt("all", 200, RenderOutcome::Finished, &b)],
+    );
+    let third = take_with_history(
+        &capture,
+        "chain_01_b2",
+        vec![attempt("all", 300, RenderOutcome::Finished, &c)],
+    );
+    let dirs = vec![capture.path().to_path_buf()];
+    let aside = TakesAside {
+        failed_lately: HashSet::from([folder_key(&oldest.to_string_lossy())]),
+        ..TakesAside::default()
+    };
+    // 500 free, 2000 needed: two takes make it.
+    let plan = plan_room(&need(&capture, 2000), &dirs, &aside, |_| Some(500), |_| {});
+    let RoomPlan::Delete(chosen) = plan else {
+        panic!("expected deletions, got {plan:?}");
+    };
+    let folders: Vec<_> = chosen.iter().map(|d| d.take_folder.clone()).collect();
+    assert_eq!(folders, vec![second, third]);
+}
+
+/// A take whose delete failed lately is still planned, last, when the takes
+/// behind it can't make the room alone: its file may be closed by now.
+#[test]
+fn a_take_whose_delete_failed_lately_is_planned_last_when_it_is_needed() {
+    let capture = Scratch::new("take_cleanup_plan_failed_needed");
+    let a = rendered(&capture, "a.mov");
+    let b = rendered(&capture, "b.mov");
+    let oldest = take_with_history(
+        &capture,
+        "chain_01_b0",
+        vec![attempt("all", 100, RenderOutcome::Finished, &a)],
+    );
+    let second = take_with_history(
+        &capture,
+        "chain_01_b1",
+        vec![attempt("all", 200, RenderOutcome::Finished, &b)],
+    );
+    let dirs = vec![capture.path().to_path_buf()];
+    let aside = TakesAside {
+        failed_lately: HashSet::from([folder_key(&oldest.to_string_lossy())]),
+        ..TakesAside::default()
+    };
+    let plan = plan_room(&need(&capture, 2000), &dirs, &aside, |_| Some(500), |_| {});
+    let RoomPlan::Delete(chosen) = plan else {
+        panic!("expected deletions, got {plan:?}");
+    };
+    let folders: Vec<_> = chosen.iter().map(|d| d.take_folder.clone()).collect();
+    assert_eq!(folders, vec![second, oldest]);
+}
+
+/// A failed delete is said once while it keeps failing, however the folder is
+/// spelled, and is forgotten a minute after its latest failure.
+#[test]
+fn a_failed_delete_counts_as_lately_for_a_minute_after_its_last_failure() {
+    let mut failed = FailedDeletes::new();
+    let start = Instant::now();
+    assert!(failed.note(Path::new("E:/caps/s/b0/take0000"), start));
+    let later = start + Duration::from_secs(50);
+    assert!(!failed.note(Path::new(r"e:\CAPS\s\b0\take0000"), later));
+    let key = folder_key("E:/caps/s/b0/take0000");
+    assert_eq!(
+        failed.lately(start + FAILED_TRIED_LAST_FOR),
+        HashSet::from([key.clone()]),
+        "counted from its latest failure"
+    );
+    assert!(failed.lately(later + FAILED_TRIED_LAST_FOR).is_empty());
+    assert!(failed.note(
+        Path::new("E:/caps/s/b0/take0000"),
+        later + FAILED_TRIED_LAST_FOR
+    ));
 }
 
 #[test]
@@ -613,7 +703,7 @@ fn nothing_is_planned_when_there_is_room_or_free_space_is_unknown() {
         plan_room(
             &need(&capture, 100),
             &dirs,
-            &HashSet::new(),
+            &TakesAside::default(),
             |_| Some(100),
             |_| {}
         ),
@@ -623,7 +713,7 @@ fn nothing_is_planned_when_there_is_room_or_free_space_is_unknown() {
         plan_room(
             &need(&capture, 100),
             &dirs,
-            &HashSet::new(),
+            &TakesAside::default(),
             |_| None,
             |_| {}
         ),
@@ -636,7 +726,13 @@ fn nothing_is_planned_when_there_is_room_or_free_space_is_unknown() {
         headroom_bytes: 0,
     };
     assert!(matches!(
-        plan_room(&no_targets, &dirs, &HashSet::new(), |_| Some(0), |_| {}),
+        plan_room(
+            &no_targets,
+            &dirs,
+            &TakesAside::default(),
+            |_| Some(0),
+            |_| {}
+        ),
         RoomPlan::Unknown
     ));
 }
@@ -654,7 +750,7 @@ fn nothing_is_planned_when_every_finished_take_is_still_not_enough() {
     let plan = plan_room(
         &need(&capture, 10_000),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(0),
         |_| {},
     );
@@ -704,7 +800,7 @@ fn a_finished_take_whose_clip_moved_is_kept_and_counted() {
     let plan = plan_room(
         &need(&capture, 500),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(0),
         |_| {},
     );
@@ -734,7 +830,7 @@ fn progress_is_silent_with_room_and_steps_through_a_scan_without() {
     plan_room(
         &need(&capture, 10),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(10),
         |s| steps.push(s),
     );
@@ -742,7 +838,7 @@ fn progress_is_silent_with_room_and_steps_through_a_scan_without() {
     plan_room(
         &need(&capture, 900),
         &dirs,
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(0),
         |s| steps.push(s),
     );
@@ -769,7 +865,7 @@ fn takes_outside_the_destinations_folders_are_never_planned() {
     let plan = plan_room(
         &need(&capture, 500),
         &[other.path().to_path_buf()],
-        &HashSet::new(),
+        &TakesAside::default(),
         |_| Some(0),
         |_| {},
     );

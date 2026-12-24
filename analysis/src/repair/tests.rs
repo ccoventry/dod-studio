@@ -330,8 +330,8 @@ fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
 }
 
 /// A copy that stopped right at a frame's end reads to its zeros with no
-/// frame broken. The analyzer called it undamaged, so Studio offered no
-/// Repair for a hole the repair finds (#2059).
+/// frame broken, and is damaged there as the same plain cut is (#1983,
+/// #2059).
 #[test]
 fn a_copy_that_stopped_at_a_frame_end_is_damaged_and_has_a_hole() {
     use crate::tests_fixture::damaged;
@@ -347,7 +347,12 @@ fn a_copy_that_stopped_at_a_frame_end_is_damaged_and_has_a_hole() {
             .find(|&&at| at > whole.len() / 2 && whole[at - 1] != 0)
             .expect("a frame past half that ends in a byte other than 0");
         let cut = crate::Analysis::try_from_bytes(&whole[..keep]).expect("reads");
-        assert_eq!(cut.demo_info.damage, None, "{name}: {keep} is a frame end");
+        let damage = cut.demo_info.damage.expect(name);
+        assert_eq!(
+            (damage.byte_offset, damage.bytes_unread),
+            (keep as u64, 0),
+            "{name}: {keep} is a frame end"
+        );
         damaged::assert_reads_as_the_same_cut(&whole, keep);
         let hole = find_first_hole(&damaged::padded(&whole, keep)).expect(name);
         assert_eq!(hole.byte_offset, keep as u64, "{name}");
@@ -487,6 +492,176 @@ fn the_first_hole_is_found_where_the_frames_stop_reading() {
         "{hole:?}"
     );
     assert!(hole.after_secs > 60.0, "{hole:?}");
+}
+
+/// The fixture cut off `extra` bytes into the network frame that starts about
+/// two thirds through it, as an interrupted copy leaves a file (#1983): every
+/// frame before that one whole, the directory gone with the end of the file.
+/// Returns the cut file and the frames before the cut.
+fn cut_fixture(extra: usize) -> (Vec<u8>, usize) {
+    let whole = crate::tests_fixture::fixture();
+    let end = frame_walk::frames_end(&whole);
+    let (starts, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, end);
+    let k = (starts.len() * 2 / 3..starts.len())
+        .find(|&k| whole[starts[k]] == 1 && starts[k + 1] - starts[k] > extra + 9)
+        .expect("a network frame");
+    (whole[..starts[k] + extra].to_vec(), k)
+}
+
+/// A file cut off with 64 bytes or fewer after its last whole frame
+/// (`END_SLACK_BYTES`), or right on a frame's edge: its frames walk to the
+/// end, but it has no directory, so `playdemo` refuses it. It is a hole
+/// all the same, and the repair writes a directory after the last whole frame
+/// that every frame before the cut is played from.
+#[test]
+fn a_demo_cut_off_at_any_point_has_a_hole_and_repairs_to_its_last_whole_frame() {
+    for extra in [0, 20, 64] {
+        let (cut, frames_before) = cut_fixture(extra);
+        assert!(lost_directory(&cut));
+        let hole = find_first_hole(&cut).unwrap_or_else(|| panic!("+{extra}: no hole"));
+        assert!(hole.no_directory, "+{extra}: {hole:?}");
+        assert_eq!(hole.bytes_unread, extra as u64, "+{extra}: {hole:?}");
+        let outcome = repair(&cut).expect("repairs");
+        let RepairOutcome::Repaired { bytes, report } = outcome else {
+            panic!("+{extra}: not repaired: {outcome:?}");
+        };
+        assert!(report.holes.is_empty(), "+{extra}: {report:?}");
+        assert!(report.ends_at_last_hole, "+{extra}: {report:?}");
+        assert!(
+            report.seconds_lost().is_sign_positive(),
+            "+{extra}: -0 s lost"
+        );
+        assert!(!lost_directory(&bytes), "+{extra}");
+        assert_eq!(find_first_hole(&bytes), None, "+{extra}");
+        // Every frame before the cut is in the repair: the signon's, the
+        // playback's, and the closing frame the repair adds.
+        let parsed: usize = dem::open_demo_from_bytes(&bytes)
+            .expect("parses")
+            .directory
+            .entries
+            .iter()
+            .map(|e| e.frames.len())
+            .sum();
+        assert!(
+            parsed >= frames_before,
+            "+{extra}: {parsed} of {frames_before}"
+        );
+    }
+}
+
+/// A file cut off further into a frame already had a hole; it is told apart
+/// from a gap by its missing directory.
+#[test]
+fn a_demo_cut_off_well_into_a_frame_says_it_has_no_directory() {
+    let (cut, _) = cut_fixture(300);
+    let hole = find_first_hole(&cut).expect("a hole");
+    assert!(hole.no_directory, "{hole:?}");
+    let original = crate::tests_fixture::fixture();
+    let gap = find_first_hole(&damaged_fixture(original.len() / 2, 300_000)).expect("a hole");
+    assert!(!gap.no_directory, "{gap:?}");
+    assert!(hole.cut_at_hole && !gap.cut_at_hole, "{hole:?} {gap:?}");
+}
+
+/// A file with a gap that was also cut off (a damaged recording copied by an
+/// interrupted copy) has no directory, but its first hole is the gap, not the
+/// cut: its repair cuts the gap out and brings back what follows it, so it is
+/// not told apart as only cut off (#1983).
+#[test]
+fn a_gap_in_a_file_that_also_lost_its_directory_is_not_the_cut() {
+    let original = crate::tests_fixture::fixture();
+    let damaged = damaged_fixture(original.len() / 3, 300_000);
+    let headless = &damaged[..frame_walk::frames_end(&damaged) - 5000];
+    assert!(lost_directory(headless));
+    let hole = find_first_hole(headless).expect("a hole");
+    assert!(hole.no_directory, "{hole:?}");
+    assert!(!hole.cut_at_hole, "{hole:?}");
+    for extra in [0, 20, 64, 300] {
+        let (cut, _) = cut_fixture(extra);
+        let hole = find_first_hole(&cut).expect("a hole");
+        assert!(hole.cut_at_hole, "+{extra}: {hole:?}");
+    }
+}
+
+/// An HLTV proxy stamps its first frames a little below zero. Cut off right
+/// on a frame's edge, such a demo is a hole with no directory all the same,
+/// and since #2058 its start reads, so it repairs to its last whole frame
+/// (`a_cut_off_demo_whose_first_frames_are_stamped_below_zero_repairs` covers
+/// a cut part-way into a frame).
+#[test]
+fn a_demo_stamped_below_zero_and_cut_on_a_frame_edge_repairs() {
+    let (mut cut, _) = cut_fixture(0);
+    cut[frame_walk::DEMO_HEADER_SIZE + 1..frame_walk::DEMO_HEADER_SIZE + 5]
+        .copy_from_slice(&(-0.0128f32).to_le_bytes());
+    let hole = find_first_hole(&cut).expect("a hole");
+    assert!(hole.no_directory, "{hole:?}");
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(!lost_directory(&bytes));
+    assert_eq!(find_first_hole(&bytes), None);
+}
+
+/// Every demo in `DOD_ANALYSIS_DEMOS` (or the PRE install's `dod` folder)
+/// with only its directory taken away, as a copy cut off right at the end
+/// leaves it: each is a hole with no directory, and a repair either writes a
+/// demo whose directory reads or fails with an error, never a demo that
+/// still has no directory. Prints how many repaired; the failures are
+/// #2008's.
+#[test]
+#[ignore = "needs a folder of demos (DOD_ANALYSIS_DEMOS or the PRE install)"]
+fn every_demo_without_its_directory_repairs_or_says_why_not() {
+    let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(concat!(
+                r"C:\Program Files (x86)\Steam\steamapps\common",
+                r"\Half-Life - PRE-Anniversary for Movies\dod"
+            ))
+        });
+    let demos: Vec<_> = std::fs::read_dir(&folder)
+        .unwrap_or_else(|e| panic!("{}: {e}", folder.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dem")))
+        .take(40)
+        .collect();
+    assert!(!demos.is_empty(), "no demo in {}", folder.display());
+    let (mut repaired, mut failed) = (0, Vec::new());
+    for path in &demos {
+        let Ok(whole) = std::fs::read(path) else {
+            continue;
+        };
+        if lost_directory(&whole) {
+            continue;
+        }
+        let cut = &whole[..frame_walk::frames_end(&whole)];
+        assert!(lost_directory(cut), "{}", path.display());
+        match repair(cut) {
+            Ok(RepairOutcome::Repaired { bytes, .. }) => {
+                assert!(!lost_directory(&bytes), "{}", path.display());
+                repaired += 1;
+            }
+            Ok(RepairOutcome::NotDamaged) => panic!("{}: not damaged", path.display()),
+            Ok(RepairOutcome::Refused { reasons, .. }) => {
+                failed.push(format!("{}: refused {reasons:?}", path.display()));
+            }
+            Err(err) => failed.push(format!("{}: {err}", path.display())),
+        }
+    }
+    eprintln!("{repaired} repaired, {} failed:", failed.len());
+    for line in &failed {
+        eprintln!("  {line}");
+    }
+}
+
+/// A file shorter than a demo header: no frame starts inside it, and nothing
+/// is past its end to count as unread.
+#[test]
+fn a_file_shorter_than_a_demo_header_has_no_hole() {
+    let mut bytes = b"HLDEMO\0\0".to_vec();
+    bytes.resize(300, 0);
+    assert_eq!(find_first_hole(&bytes), None);
 }
 
 /// The fixture with one mid-file network frame's messages overwritten, its

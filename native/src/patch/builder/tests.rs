@@ -1691,16 +1691,23 @@ fn mock_config_with_game_cfg(tag: &str, cfg_body: &str) -> PatcherConfig {
     config
 }
 
+/// The `r_decals` lines in `commands`, in order.
+fn r_decals_lines(commands: &[String]) -> Vec<&str> {
+    commands
+        .iter()
+        .map(String::as_str)
+        .filter(|c| c.starts_with("r_decals "))
+        .collect()
+}
+
 #[test]
-fn test_a_game_config_setting_the_cvar_to_zero_is_now_left_alone() {
-    // Regression: this used to assert the opposite — that a config's
-    // `r_decals 0` got silently overridden with a pin (to MAX_RENDER_DECALS
-    // in this exact case), on the reasoning that adopting it would leave a
-    // ring the engine keeps nothing in. That override is gone: r_decals now
-    // follows the same config precedence mirv_fov always has, and a
-    // resulting 0 is caught and reported as its own fact
-    // (`decal_flush_is_noop` / `prepare_flushed_source`'s own zero-check)
-    // rather than silently patched away.
+fn test_a_game_configs_r_decals_zero_is_sent_again_after_the_demo_loads() {
+    // A config's `r_decals 0` is not silently pinned away to the maximum: it
+    // follows the same config precedence mirv_fov has, and a resulting 0 is
+    // reported as its own fact (`decal_flush_is_noop` /
+    // `prepare_flushed_source`'s own zero-check). Loading the demo sets
+    // r_decals to mp_decals, though, so the 0 only holds because the job sends
+    // it again after the demo loads (#2057).
     let mut config = mock_config_with_game_cfg("zero", "r_decals 0\nfps_max 999\n");
     config.decal_ring_limit = crate::decals::MAX_RENDER_DECALS;
 
@@ -1711,12 +1718,10 @@ fn test_a_game_config_setting_the_cvar_to_zero_is_now_left_alone() {
     )
     .unwrap();
 
-    assert!(
-        !jobs[1]
-            .init_commands
-            .iter()
-            .any(|c| c.starts_with("r_decals")),
-        "the config's own 0 already stands, nothing left to pin: {:?}",
+    assert_eq!(
+        r_decals_lines(&jobs[1].init_commands),
+        ["r_decals 0"],
+        "the config's own 0, sent once: {:?}",
         jobs[1].init_commands
     );
     assert_eq!(
@@ -1727,9 +1732,10 @@ fn test_a_game_config_setting_the_cvar_to_zero_is_now_left_alone() {
 }
 
 #[test]
-fn test_a_nonzero_game_config_value_is_adopted_without_a_pin() {
-    // The config's own line already achieves what a pin would — appending
-    // a second, identical-in-effect command would be pure noise.
+fn test_a_nonzero_game_config_value_is_sent_again_after_the_demo_loads() {
+    // Loading the demo sets r_decals to mp_decals, so the config's line alone
+    // is not the ring during capture: the job sends the config's value
+    // after the demo loads, and the flush is sized to it (#2057).
     let config = mock_config_with_game_cfg("nonzero", "r_decals 512\n");
     // decal_ring_limit stays at its default (256): if the config's value
     // were being ignored in favor of it, the pin would read 256, not 512.
@@ -1741,12 +1747,10 @@ fn test_a_nonzero_game_config_value_is_adopted_without_a_pin() {
     )
     .unwrap();
 
-    assert!(
-        !jobs[1]
-            .init_commands
-            .iter()
-            .any(|c| c.starts_with("r_decals")),
-        "the config's own line is already the pin, nothing to append: {:?}",
+    assert_eq!(
+        r_decals_lines(&jobs[1].init_commands),
+        ["r_decals 512"],
+        "the config's value, not Studio's default: {:?}",
         jobs[1].init_commands
     );
     assert_eq!(crate::game_config::ring_limit(&config), 512);
