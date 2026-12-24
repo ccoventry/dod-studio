@@ -338,6 +338,24 @@ fn a_test_module_in_the_middle_of_a_file_does_not_hide_the_code_after_it() {
 }
 
 #[test]
+fn a_test_module_nested_in_another_module_counts_as_code() {
+    let path = workspace_root().join("analysis/src/example.rs");
+    let nested = [
+        "mod outer {",
+        "    #[cfg(test)]",
+        "    mod t {",
+        "        fn g() {}",
+        "    }",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(
+        non_test_line_numbers(&path, &nested),
+        vec![0, 1, 2, 3, 4, 5]
+    );
+}
+
+#[test]
 fn a_brace_in_a_string_or_comment_does_not_end_a_test_module() {
     let path = workspace_root().join("goldsrc-hooks/src/example.rs");
     let src = [

@@ -261,7 +261,9 @@ pub fn kept_lines(code: &str) -> Vec<usize> {
     let mut kept = Vec::new();
     let mut at = 0;
     while at < lines.len() {
-        if is_test_cfg(lines[at]) {
+        // Only a cfg at column 0 starts a dropped module: the rule is for
+        // top-level test modules, and a nested one stays inside its parent.
+        if !lines[at].starts_with(char::is_whitespace) && is_test_cfg(lines[at]) {
             let item = (at + 1..lines.len()).find(|&i| !lines[i].starts_with("#["));
             if let Some(item) = item.filter(|&i| declares_mod(lines[i])) {
                 at = module_end(&lines, item) + 1;
