@@ -108,14 +108,10 @@ fn ends_in_zeros(demo: &Path) -> std::io::Result<bool> {
     Ok(tail.iter().all(|&b| b == 0))
 }
 
-/// Where the zeros a stopped copy ends in start in the demo `bytes`. A file
-/// that also ends before its directory (one that grew in steps while it was
-/// copied) has no directory to go by, as a recording that never finished.
+/// Where the zeros a stopped copy ends in start in the demo `bytes`.
 fn zeros_from(bytes: &[u8]) -> Option<usize> {
     let offset = le_i32(bytes, crate::patch::DIRECTORY_OFFSET_POS).ok()?;
-    let offset = usize::try_from(offset).ok()?;
-    let in_file = if offset < bytes.len() { offset } else { 0 };
-    dem::demo_parser::zeros_from_a_stopped_copy(bytes, in_file)
+    dem::demo_parser::zeros_from_a_stopped_copy(bytes, usize::try_from(offset).ok()?)
 }
 
 #[cfg(test)]

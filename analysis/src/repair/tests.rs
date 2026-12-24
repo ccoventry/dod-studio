@@ -310,10 +310,17 @@ fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
         crate::tests_fixture::fixture(),
         crate::tests_fixture::damaged::unfinished(),
     );
-    for (name, whole) in [("finished", &finished), ("unfinished", &unfinished)] {
+    // `ends`: how much of the zeros the file has. Half of them is a file that
+    // grew in steps and ends before its directory.
+    for (name, whole, ends) in [
+        ("finished", &finished, 1),
+        ("unfinished", &unfinished, 1),
+        ("shorter", &finished, 2),
+    ] {
         for percent in (20..=80).step_by(6) {
             let keep = whole.len() * percent / 100;
-            let copy = crate::tests_fixture::damaged::padded(whole, keep);
+            let mut copy = crate::tests_fixture::damaged::padded(whole, keep);
+            copy.truncate(keep + (whole.len() - keep) / ends);
             let at = format!("{name}, {percent}%");
             let outcome = repair(&copy).unwrap_or_else(|e| panic!("{at}: {e}"));
             let (bytes, report) = match outcome {

@@ -101,6 +101,8 @@ pub enum TrimError {
     /// The trimmed demo did not pass the check it is put through before
     /// anything plays it.
     CheckFailed(String),
+    /// The copy could not be written.
+    NotSaved(String),
     /// The drive the copy goes on hasn't room for it.
     NoRoom {
         folder: std::path::PathBuf,
@@ -157,6 +159,7 @@ impl std::fmt::Display for TrimError {
                 *free_bytes,
                 *needed_bytes,
             )),
+            TrimError::NotSaved(why) => f.write_str(why),
             TrimError::ZerosNotLeftOut(why) => write!(f, "{why}"),
             TrimError::Cancelled => write!(f, "cancelled"),
         }

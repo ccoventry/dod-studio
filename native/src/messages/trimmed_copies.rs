@@ -47,7 +47,7 @@ pub fn cut_off_demo_plays_to_cut(demo: impl Display, cut_at: impl Display) -> St
 pub fn zeros_left_out(demo: impl Display, copy: impl Display) -> String {
     format!(
         "✂️ **Empty end left out** — `{demo}` stops partway and the rest of the file is empty, as an interrupted copy or download leaves it. \
-         The game would take minutes to read that, so it plays `{copy}`, which ends where the recording does. The original is unchanged."
+         The game can take minutes to read that, so it plays `{copy}`, which ends where the recording does. The original is unchanged."
     )
 }
 

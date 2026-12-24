@@ -545,6 +545,13 @@ mod tests {
                 assert!(!line.contains(wrong), "{line}");
             }
         }
+        let e = TrimError::ZerosNotLeftOut(Box::new(TrimError::NotSaved("not saved".into())));
+        let engine = engine(PRE_ANNIVERSARY_PACKET_ENTITIES);
+        let line = cannot_play_line(&demo.path, &engine, &e, TrimmedFor::Capture);
+        assert!(
+            line.contains("could be made: not saved. Or repair"),
+            "{line}"
+        );
     }
 
     #[test]

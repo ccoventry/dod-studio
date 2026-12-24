@@ -651,6 +651,12 @@ mod test {
                 zeros_from_a_stopped_copy(&ending_in_zeros(478), 0),
                 Some(600)
             );
+            // Nor does a file that ends before its directory have one.
+            assert_eq!(
+                zeros_from_a_stopped_copy(&ending_in_zeros(478), 5000),
+                Some(600)
+            );
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(477), 5000), None);
             // A directory among the zeros needs no such margin.
             assert_eq!(
                 zeros_from_a_stopped_copy(&ending_in_zeros(8), 602),

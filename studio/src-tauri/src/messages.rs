@@ -591,8 +591,8 @@ pub enum TrimmedFor {
 /// Why a demo over the engine's entity limit can't be played: no trimmed copy
 /// could be made safely. Only a pre-Anniversary engine is told to switch
 /// installs: the 25th Anniversary engine takes the most entities of any, so
-/// there the demo can't play at all, unless the copy only lacked room or the
-/// demo a repair (whose reason already says what to do).
+/// there the demo can't play at all, unless the copy only lacked room or
+/// couldn't be saved, or the demo needs a repair (whose reason already says what to do).
 pub fn demo_cannot_be_trimmed(
     demo: &str,
     engine: &native::patch::trimmed_copies::Engine,
@@ -609,6 +609,7 @@ pub fn demo_cannot_be_trimmed(
             " Play it with the 25th Anniversary install instead (Configuration → Paths), or {leave_out}."
         ),
         TrimError::NoRoom { .. }
+        | TrimError::NotSaved(_)
         | TrimError::DamagedOver {
             repairable: true, ..
         } => String::new(),
@@ -658,7 +659,7 @@ pub fn demo_not_settled(demo: &str, why: native::patch::settled_demo::NotSettled
 /// made.
 pub fn demo_zeros_not_left_out(demo: &str, why: impl Display) -> String {
     format!(
-        "{demo} stops partway and the rest of the file is empty, which the game would take minutes to read, and no copy without that part could be made: {why}. \
+        "{demo} stops partway and the rest of the file is empty, which the game can take minutes to read, and no copy without that part could be made: {why}. \
          Or repair the demo (its Damaged · Repair button) and play the repaired one."
     )
 }

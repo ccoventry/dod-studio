@@ -457,7 +457,7 @@ fn save_map_marker(path: &Path, map_tag: &str) {
 /// the new map beside it would have it reused with the wrong map for good.
 pub(super) fn store_copy(path: &Path, bytes: &[u8], map_tag: &str) -> Result<(), TrimError> {
     let saved = save_copy(path, bytes).map_err(|e| {
-        TrimError::CheckFailed(crate::messages::trimmed_copies::could_not_be_saved(
+        TrimError::NotSaved(crate::messages::trimmed_copies::could_not_be_saved(
             path.display(),
             e,
         ))

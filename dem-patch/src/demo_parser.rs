@@ -275,17 +275,15 @@ fn directory_headers(
 /// hold its directory, at `directory_offset` (#2059). A `directory_offset` of
 /// 0 is a recording that never finished, with no directory to go by: its
 /// zeros count when there are more of them than an empty frame has
-/// ([`EMPTY_NETWORK_FRAME_LEN`]). `None` for any other file: a real directory
-/// starts with a count of 1 or more.
+/// ([`EMPTY_NETWORK_FRAME_LEN`]), and so do those of a file that ends before its
+/// directory. `None` for any other file: a real directory starts with a count
+/// of 1 or more.
 pub fn zeros_from_a_stopped_copy(file: &[u8], directory_offset: usize) -> Option<usize> {
-    if directory_offset >= file.len() {
-        return None;
-    }
     let zeros_from = file
         .iter()
         .rposition(|&b| b != 0)
         .map_or(0, |last| last + 1);
-    let stopped = if directory_offset == 0 {
+    let stopped = if directory_offset == 0 || directory_offset >= file.len() {
         file.len() - zeros_from > EMPTY_NETWORK_FRAME_LEN
     } else {
         zeros_from <= directory_offset
