@@ -14,7 +14,7 @@ use super::EngineEvent;
 use super::game::{BatchGame, end_game, kill_hl_exe_and_wait, wait_for_hl_exe_to_exit};
 use super::markers::{RecordingGoAhead, console_log_len, marker_event};
 use super::processes::Processes;
-use crate::game_handoff::{BatchStart, GameHandoff, StartState};
+use crate::game_handoff::{BatchStart, GameHandoff, StartState, is_early_lines_echo};
 use crate::log_markdown;
 use crate::messages;
 use crate::utils::duration_text::duration_text;
@@ -527,14 +527,15 @@ impl<'a> BatchWatch<'a> {
     fn drain_markers(&mut self) {
         for marker in self.io.marker_rx.try_iter() {
             // The open game's word that it ran the early lines (#2121) is
-            // the handoff's, not the batch's.
-            // Logged once: the log's copy of an echo the pipe brought, or
-            // one that came after the fallback start, is only dropped.
-            if let Some(handoff) = self.handoff.as_mut()
-                && let waited = handoff.waits_on_echo()
-                && handoff.on_marker(&marker.label)
-            {
-                if waited && let Some(took) = handoff.echo_took() {
+            // the handoff's, not the batch's. One a cancelled batch left
+            // unread is nobody's: counted as this batch's first marker, it
+            // would turn off the check for a demo that never starts (#1214).
+            if is_early_lines_echo(&marker.label) {
+                if let Some(took) = self
+                    .handoff
+                    .as_mut()
+                    .and_then(|handoff| handoff.on_echo(&marker.label))
+                {
                     log_markdown(&messages::open_game_ran_early_lines(took.as_millis()));
                 }
                 continue;
@@ -655,6 +656,11 @@ impl<'a> BatchWatch<'a> {
             Handoff::JustSent(pid) => {
                 self.foreground_lock.release();
                 self.io.batch_start.set(StartState::Sent);
+                if let Some(waited) = handoff.echo_missing_for() {
+                    log_markdown(&messages::open_game_never_echoed(duration_text(
+                        waited.as_secs_f64(),
+                    )));
+                }
                 log_markdown(&messages::game_up_batch_started(
                     pid,
                     handoff.lines.join("; "),

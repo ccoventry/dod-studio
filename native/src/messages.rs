@@ -795,6 +795,14 @@ pub fn open_game_ran_early_lines(millis: u128) -> String {
     format!("[HLAE] The open game ran the batch's early lines in {millis} ms")
 }
 
+/// #2121: the open game never said it ran the early lines, so the batch
+/// started once the wait for it ran out.
+pub fn open_game_never_echoed(waited: impl Display) -> String {
+    format!(
+        "[HLAE] The open game didn't confirm the batch's early lines within {waited}; starting the batch anyway"
+    )
+}
+
 pub fn handoff_failed(why: impl Display) -> String {
     format!("[HLAE] {why}")
 }

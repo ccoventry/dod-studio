@@ -45,7 +45,8 @@ pub(super) struct LaunchPlan {
     pub(super) extra_args: String,
     /// Sent as soon as the game takes commands.
     pub(super) early_lines: Vec<String>,
-    /// Sent once the game has settled: what starts the batch. Empty when the
+    /// What starts the batch: sent once a launched game has settled, or once
+    /// one that is already open has run `early_lines` (#2121). Empty when the
     /// launch line already does.
     pub(super) first_lines: Vec<String>,
     /// The open game the batch runs in instead of starting one (#725).
