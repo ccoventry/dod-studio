@@ -220,6 +220,68 @@ fn a_stray_soun_in_the_payload_is_not_an_audio_track() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A Matroska `TrackType` element saying "audio".
+const MKV_AUDIO_TRACK: [u8; 3] = [0x83, 0x81, 0x02];
+
+/// Whether a scratch `video.<ext>` holding `body` reads as having sound.
+fn reads_as_having_audio(name: &str, ext: &str, body: &[u8]) -> bool {
+    let root = scratch(name);
+    video_has_audio(&write_named_video(&root, "all", ext, body))
+}
+
+/// The start of a Matroska file with one track of the given `TrackType`
+/// (1 is video, 2 is audio).
+fn mkv_with_track(track_type: u8) -> Vec<u8> {
+    let mut v = vec![0x1A, 0x45, 0xDF, 0xA3, 0x8B]; // EBML header, 11 bytes long
+    v.extend_from_slice(&[0x42, 0x82, 0x88]); // DocType, 8 bytes long
+    v.extend_from_slice(b"matroska");
+    v.extend_from_slice(&[0xAE, 0x83]); // TrackEntry, 3 bytes long
+    v.extend_from_slice(&[0x83, 0x81, track_type]);
+    v
+}
+
+/// The picture data of a silent direct-to-video take holds the Matroska
+/// audio mark by chance, in the first stretch scanned or the last (#2300).
+#[test]
+fn a_silent_avi_with_the_mkv_audio_mark_in_its_picture_has_no_audio() {
+    let mut near_start = build_avi(10, Some(10));
+    near_start.extend_from_slice(&MKV_AUDIO_TRACK);
+    assert!(!reads_as_having_audio("mark_start", "avi", &near_start));
+
+    let mut near_end = build_avi(10, Some(10));
+    near_end.resize(3 * media_probe::AUDIO_SCAN_BYTES, 0);
+    near_end.extend_from_slice(&MKV_AUDIO_TRACK);
+    assert!(!reads_as_having_audio("mark_end", "avi", &near_end));
+}
+
+#[test]
+fn an_avi_with_an_audio_stream_has_audio() {
+    let mut avi = build_avi(10, Some(10));
+    avi.extend_from_slice(b"strh");
+    avi.extend_from_slice(&56u32.to_le_bytes());
+    avi.extend_from_slice(b"auds");
+    avi.extend_from_slice(&[0u8; 52]);
+    assert!(reads_as_having_audio("avi_sound", "avi", &avi));
+}
+
+/// Known by its header, so a Matroska file under another extension counts.
+#[test]
+fn an_mkv_with_an_audio_track_has_audio_whatever_its_extension() {
+    for ext in ["mkv", "avi"] {
+        let name = format!("mkv_sound_{ext}");
+        assert!(reads_as_having_audio(&name, ext, &mkv_with_track(2)));
+    }
+}
+
+#[test]
+fn an_mkv_with_only_a_video_track_has_no_audio() {
+    assert!(!reads_as_having_audio(
+        "mkv_silent",
+        "mkv",
+        &mkv_with_track(1)
+    ));
+}
+
 #[test]
 fn test_stream_header_length_wins_over_avih_total_frames() {
     // Measured on a real capture: FFmpeg's AVI muxer wrote 1067 into
