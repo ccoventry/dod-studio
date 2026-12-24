@@ -104,6 +104,22 @@ test('Right and Left at the top level switch between File and Help, wrapping rou
   await expect(page.locator('#update-check-btn')).toBeFocused();
 });
 
+test('Right in a menu the mouse opened switches to Help, and Esc leaves no focus behind', async ({ page }) => {
+  await boot(page);
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  await page.locator('#file-menu-btn').click();
+  await page.keyboard.press('ArrowRight');
+  await expect(help).toHaveClass(/open/);
+  await expect(page.locator('.menu-dropdown[data-menu="file"]')).not.toHaveClass(/open/);
+  await expect(page.locator('#update-check-btn')).toBeFocused();
+  expect(await underlined(page, '#about-menu-btn')).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  await expect(page.locator('#update-check-btn')).not.toBeFocused();
+  await expect(page.locator('#file-menu-btn')).not.toBeFocused();
+});
+
 test('Right inside Open Recent goes on to Help; Left in it still goes back to its row', async ({ page }) => {
   await boot(page);
   const submenu = page.locator('#recent-projects-panel');
