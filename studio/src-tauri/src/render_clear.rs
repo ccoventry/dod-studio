@@ -115,9 +115,9 @@ impl SchedulerHandles {
     /// The scheduler's pass while Clear Queue stops the batch: every
     /// Rendering row's FFmpeg is told to stop and every Queued row becomes
     /// Cancelled. Does nothing when no Clear Queue is pending. Returns whether
-    /// a row became Cancelled, so the pass sends the page the list: a render
-    /// slow to stop sends nothing until it has, and the page went on showing
-    /// the cancelled rows as Queued for the whole wait (#2317).
+    /// a row became Cancelled, so the pass sends the page the list then: a
+    /// render slow to stop sends no update of its own until it has stopped
+    /// (#2317).
     #[must_use = "the page is sent the list only when a row changed"]
     pub(super) fn cancel_rows_if_clearing(&self) -> bool {
         let mut jobs = lock_or_recover(&self.jobs);

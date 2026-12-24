@@ -1040,10 +1040,21 @@ fn the_cancel_pass_says_when_queued_rows_became_cancelled() {
         "a Queued row became Cancelled: the list is sent"
     );
     assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
+}
+
+#[test]
+fn the_cancel_pass_after_the_cancelling_one_sends_nothing_again() {
+    // #2317: the list goes once for the change, not on every pass while a
+    // slow render stops.
+    let (manager, _dir, path) = recovered_manager("rm_2317_cancel_sends_once");
+    start(&manager, &path).expect("starts");
+    assert_eq!(manager.clear_or_defer(&path), ClearOutcome::Deferred);
+    cancel_pass(&manager);
     assert!(
         !manager.handles().cancel_rows_if_clearing(),
         "the next pass changes nothing, so the list is not sent again"
     );
+    assert_eq!(status_of_row(&manager, 'b'), "Cancelled");
 }
 
 #[test]
