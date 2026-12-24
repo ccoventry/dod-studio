@@ -17,7 +17,7 @@
 //!   in the last minute planned after the rest, and tried first when the plan
 //!   still needs it, so failing again costs none of the others (#1988).
 //!   A capture or render batch's start checks its room only once, so there a
-//!   pass in which a take failed to delete for the first time lately is
+//!   pass in which a take its plan didn't put last failed to delete is
 //!   followed by one more, straight away, which plans it last
 //!   ([`make_room_at_batch_start`]); a capture batch already running asks
 //!   again by itself at its next look.
@@ -883,7 +883,7 @@ fn newly_failed_deletes(made: &MadeRoom) -> usize {
 }
 
 /// Runs `pass` (a [`make_room`]) once, and once more when a take in that
-/// pass failed to delete for the first time lately and `cancelled` says the
+/// pass that its plan didn't put last failed to delete and `cancelled` says the
 /// start goes on, handing `say_again` how many did. Never a third time: a
 /// second pass that still falls short is the start's to refuse. Returns the
 /// last pass's outcome.

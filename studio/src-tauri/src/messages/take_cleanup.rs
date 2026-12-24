@@ -117,8 +117,8 @@ pub fn take_cleanup_tried_last(take_folder: impl Display, secs: u64) -> String {
     )
 }
 
-/// A capture or render batch start's making room had `failed` takes fail to
-/// delete for the first time lately, so it plans once more straight away,
+/// A capture or render batch start's making room had `failed` takes that its
+/// plan didn't put last fail to delete, so it plans once more straight away,
 /// with those takes last (#1988).
 pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
     let takes = match failed {
