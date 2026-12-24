@@ -309,13 +309,7 @@ pub fn repair_demo(bytes: &[u8], hooks: RepairHooks) -> Result<RepairOutcome, Re
         return Ok(RepairOutcome::NotDamaged);
     }
     let mut report = report_from_bridge(&bridged);
-    let frames_kept = frame_walk::frame_starts(
-        &bridged.bytes,
-        frame_walk::DEMO_HEADER_SIZE,
-        frame_walk::frames_end(&bridged.bytes),
-    )
-    .0
-    .len();
+    let frames_kept = playback_frames(&bridged.bytes);
 
     cancelled()?;
     let mut demo = parse(&bridged.bytes, &mut |f| report_step(RepairStep::Reading, f))?;
@@ -355,6 +349,13 @@ pub fn repair_demo(bytes: &[u8], hooks: RepairHooks) -> Result<RepairOutcome, Re
     } else {
         RepairOutcome::Refused { report, reasons }
     })
+}
+
+/// The frames after the signon, by their headers.
+fn playback_frames(bytes: &[u8]) -> usize {
+    let end = frame_walk::frames_end(bytes);
+    frame_walk::entry0_end(bytes, end)
+        .map_or(0, |e0| frame_walk::frame_starts(bytes, e0, end).0.len())
 }
 
 /// Where a demo's frames first stop making sense: the first hole a repair
@@ -469,7 +470,6 @@ fn refusals(report: &RepairReport, frames_expected: usize) -> Vec<Refusal> {
             reason: reason.clone(),
         });
     }
-    // Entry 0's frames are in the walk's count and not in `frames`.
     if checks.frames * 10 < frames_expected * 9 {
         reasons.push(Refusal::FramesLost {
             kept: frames_expected,

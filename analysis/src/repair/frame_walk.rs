@@ -6,6 +6,8 @@
 //! fixed by the type or read from it. The walk stops at the first header that
 //! cannot be a frame, or whose body runs past the end.
 
+use std::collections::BTreeSet;
+
 use dod::le::u32_at;
 
 /// The demo header in front of the first frame.
@@ -17,6 +19,9 @@ const FRAME_HEADER_SIZE: usize = 9;
 /// then the message length.
 const NETMSG_INFO_SIZE: usize = 464;
 const NETWORK_HEADER_ALIGNMENT: usize = 468;
+/// Where in a network frame's body its `incoming_sequence` is: the first of
+/// the seven sequence numbers that end the fixed part.
+const INCOMING_SEQUENCE_POS: usize = 436;
 /// No real message is longer than this; a longer length is a damaged header.
 const MAX_PAYLOAD: usize = 2_097_152;
 /// A frame of a fixed-size type (anything but a network message) this long has
@@ -43,6 +48,9 @@ pub(crate) struct Run {
     /// every healthy demo measured.
     pub client_data: usize,
     pub demo_buffers: usize,
+    /// A section end with more frames after it. The parser and the engine stop
+    /// reading there, so a run that holds one parses whatever follows it.
+    pub section_ends_inside: bool,
     pub bytes: usize,
     pub first_time: Option<f32>,
     pub last_time: Option<f32>,
@@ -63,14 +71,15 @@ const BYTES_PER_FRAME_HIGH: f64 = 400.0;
 impl Run {
     /// Whether the run has the shape of real recording: a sane size a frame
     /// (about 160 bytes in a 12-player match, 77 in `ci_fixture.dem`'s game
-    /// against five bots), nothing swallowed, and client-data and demo-buffer
-    /// frames paired.
+    /// against five bots), nothing swallowed, client-data and demo-buffer
+    /// frames paired, and no section end before the last frame.
     pub fn is_plausible(&self) -> bool {
         if self.frames < MIN_RUN_FRAMES {
             return false;
         }
         let bytes_per_frame = self.bytes as f64 / self.frames as f64;
         self.swallows == 0
+            && !self.section_ends_inside
             && self.backwards <= 2
             && self.client_data.abs_diff(self.demo_buffers) <= 2
             && (BYTES_PER_FRAME_LOW..=BYTES_PER_FRAME_HIGH).contains(&bytes_per_frame)
@@ -104,6 +113,14 @@ pub(crate) fn frame_time(bytes: &[u8], at: usize) -> Option<f32> {
 pub(crate) fn frame_type(bytes: &[u8], at: usize) -> Option<u8> {
     let t = *bytes.get(at)?;
     (t <= 9 || t == LAST_IN_SEGMENT).then_some(t)
+}
+
+/// The `incoming_sequence` of the frame at `at`, when it is a network frame.
+pub(crate) fn incoming_sequence(bytes: &[u8], at: usize) -> Option<i32> {
+    matches!(bytes.get(at), Some(0 | 1))
+        .then(|| u32_at(bytes, at + FRAME_HEADER_SIZE + INCOMING_SEQUENCE_POS))
+        .flatten()
+        .map(|sequence| sequence as i32)
 }
 
 /// The end of the frame starting at `at`, or `None` when no frame starts
@@ -171,6 +188,7 @@ pub(crate) fn walk(bytes: &[u8], start: usize, end: usize, max_frames: usize) ->
     };
     let mut pos = start;
     let mut prev_time: Option<f32> = None;
+    let mut section_ended = false;
     while run.frames < max_frames {
         let Some(next) = frame_end(bytes, pos, end) else {
             break;
@@ -190,6 +208,12 @@ pub(crate) fn walk(bytes: &[u8], start: usize, end: usize, max_frames: usize) ->
             9 => run.demo_buffers += 1,
             _ => {}
         }
+        // Some recordings end a section twice in a row ([`entry0_end`]).
+        if t == NEXT_SECTION {
+            section_ended = true;
+        } else if section_ended {
+            run.section_ends_inside = true;
+        }
         if next - pos > SWALLOW_BYTES && t != 0 && t != 1 {
             run.swallows += 1;
         }
@@ -201,8 +225,27 @@ pub(crate) fn walk(bytes: &[u8], start: usize, end: usize, max_frames: usize) ->
     run
 }
 
+/// Whether a walk from `start` comes to a frame that starts at one of
+/// `targets`.
+pub(crate) fn walk_reaches(bytes: &[u8], start: usize, targets: &BTreeSet<usize>) -> bool {
+    let Some(&last) = targets.last() else {
+        return false;
+    };
+    let mut pos = start;
+    while pos <= last {
+        if targets.contains(&pos) {
+            return true;
+        }
+        match frame_end(bytes, pos, bytes.len()) {
+            Some(next) => pos = next,
+            None => return false,
+        }
+    }
+    false
+}
+
 /// Every frame's start from `start` up to where the walk breaks, and that
-/// break: the segment can then be trimmed back frame by frame.
+/// break: the segment can then be cut at the start of any of them.
 pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize>, usize) {
     let mut starts = Vec::new();
     let mut pos = start;
@@ -308,6 +351,48 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
         let bytes = client_data(200_000.0);
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+    }
+
+    /// A demo buffer (type 9) of 40 bytes at `time`.
+    fn demo_buffer(time: f32) -> Vec<u8> {
+        let mut f = vec![9];
+        f.extend_from_slice(&time.to_le_bytes());
+        f.extend_from_slice(&0i32.to_le_bytes());
+        f.extend_from_slice(&40u32.to_le_bytes());
+        f.extend_from_slice(&[0; 40]);
+        f
+    }
+
+    /// The parser stops at a section end, so it says nothing about what
+    /// follows one: such a run is no place to resume at. One at the run's end
+    /// is the recording's own.
+    #[test]
+    fn a_run_with_a_section_end_inside_it_is_not_plausible() {
+        let section_end = [NEXT_SECTION, 0, 0, 0, 0, 0, 0, 0, 0];
+        let pairs = |count: usize| -> Vec<u8> {
+            (0..count)
+                .flat_map(|_| [client_data(1.0), demo_buffer(1.0)].concat())
+                .collect()
+        };
+        let plausible = |bytes: &[u8]| walk(bytes, 0, bytes.len(), usize::MAX).is_plausible();
+        assert!(plausible(&pairs(MIN_RUN_FRAMES)));
+        assert!(!plausible(
+            &[&pairs(3), &section_end[..], &pairs(MIN_RUN_FRAMES)].concat()
+        ));
+        // Twice in a row, as some recordings write it.
+        assert!(plausible(
+            &[&pairs(MIN_RUN_FRAMES), &section_end[..], &section_end[..]].concat()
+        ));
+    }
+
+    #[test]
+    fn a_walk_reaches_only_frames_on_its_own_way() {
+        let bytes = [client_data(1.0), client_data(2.0), client_data(3.0)].concat();
+        let second = bytes.len() / 3;
+        let reaches = |from: usize, at: usize| walk_reaches(&bytes, from, &[at].into());
+        assert!(reaches(0, second * 2));
+        assert!(!reaches(0, second + 1), "inside a frame");
+        assert!(!reaches(second, 0), "behind the start");
     }
 
     /// An HLTV demo's first frames are stamped a little below zero (#2058).

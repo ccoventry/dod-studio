@@ -9,10 +9,14 @@
 //! the match). So each resume point is judged on the shape of the run it
 //! starts ([`Run::is_plausible`]) and confirmed by parsing that run.
 
+use std::collections::BTreeSet;
+
 use super::frame_walk::{
     DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, MIN_RUN_FRAMES, NEXT_SECTION, Run, entry0_end,
-    frame_end, frame_starts, frame_time, frame_type, frames_end, walk,
+    frame_end, frame_starts, frame_time, frame_type, frames_end, incoming_sequence, walk,
+    walk_reaches,
 };
+use super::joins::JOIN_SEQUENCE_JUMP;
 
 /// A walk that stops this close to the end of the frames has reached it, in a
 /// demo whose directory reads: a few stray bytes before the directory are not
@@ -21,9 +25,13 @@ use super::frame_walk::{
 pub(crate) const END_SLACK_BYTES: usize = 64;
 /// Guard against a pathological file turning the search into an endless one.
 const MAX_HOLES: usize = 64;
-/// The most frames that read a trim may leave out with the damaged ones
-/// after them ([`trim_to_parse`]).
-const MAX_TRIM_LOSS_FRAMES: usize = 2048;
+/// How often a stretch is cut again because what is left still does not parse
+/// ([`trim_to_parse`]). Everything before the first cut parsed once already,
+/// so one is enough.
+const MAX_TRIMS: usize = 4;
+/// Fewer playback frames than this, a fraction of a second, is no recording:
+/// a file damaged where playback starts, with nothing after it that reads.
+const MIN_PLAYBACK_FRAMES: usize = 100;
 /// Frames at each side of a hole whose times are checked against the
 /// recording around them ([`drop_misplaced_edge_frames`]).
 const EDGE_FRAMES: usize = 8;
@@ -73,7 +81,8 @@ pub(crate) struct Bridged {
 pub(crate) enum BridgeError {
     /// The signon (directory entry 0) does not walk: nothing to build on.
     NoSignon,
-    /// The recording before the first hole never parses.
+    /// The recording before the first hole never parses, or next to none of
+    /// it does and nothing after it is found.
     NothingParses,
     Cancelled,
 }
@@ -114,20 +123,21 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         if hole == 0 && reached_end && !no_directory {
             return Ok(Bridged::default());
         }
-        // Whether this stretch is kept up to where its frames stop.
-        let mut kept_whole = starts.is_empty();
+        // Where this stretch is kept up to: where its frames stop, unless
+        // something in it does not parse.
+        let mut kept_to = cut;
         if !starts.is_empty() {
             let stretch = Segment {
                 start: pos,
                 stop: cut,
             };
-            let trimmed = trim_to_parse(bytes, e0, stretch, &starts, hooks.is_cancelled);
+            let trimmed = trim_to_parse(bytes, e0, stretch, &starts, &mut hooks);
             if (hooks.is_cancelled)() {
                 return Err(BridgeError::Cancelled);
             }
             match trimmed {
                 Some(seg) => {
-                    kept_whole = seg.stop == cut;
+                    kept_to = seg.stop;
                     segments.push(seg);
                     // The median of the kept frames' last times, never the
                     // last frame's own: a frame the damage reached can be
@@ -139,28 +149,36 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
                 }
                 None if segments.is_empty() => return Err(BridgeError::NothingParses),
                 // A stretch after a hole that never parses is dropped.
-                None => {}
+                None => kept_to = pos,
             }
         }
-        if reached_end {
-            // The repair ends before the recording does: the file was cut
-            // off, or the end of the last stretch does not parse (or none of
-            // it does), which no cut lists.
-            stopped_early = no_directory || !kept_whole;
+        if reached_end && kept_to == cut {
+            // Without a directory the file was cut off, which no cut lists.
+            stopped_early = no_directory;
             break;
         }
         if hole == MAX_HOLES {
             stopped_early = true;
             break;
         }
-        match next_resume(bytes, e0, cut + 1, end, last_time, &mut hooks) {
+        let from = resume_search_start(bytes, &starts, kept_to, cut);
+        match next_resume(bytes, e0, from, end, last_time, &mut hooks) {
             Some(next) => pos = next,
             None if (hooks.is_cancelled)() => return Err(BridgeError::Cancelled),
+            // The repair ends before the recording does, which no cut lists.
             None => {
                 stopped_early = true;
                 break;
             }
         }
+    }
+    let playback_frames: usize = segments
+        .iter()
+        .flat_map(|seg| timed_frames(bytes, *seg))
+        .filter(|frame| frame.start >= e0)
+        .count();
+    if playback_frames < MIN_PLAYBACK_FRAMES {
+        return Err(BridgeError::NothingParses);
     }
     let (frames, edge_frames_dropped) = drop_misplaced_edge_frames(bytes, e0, &segments);
     let cuts = cuts_between(bytes, &segments, &frames);
@@ -176,6 +194,35 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
     })
 }
 
+/// Where to look for the recording after a stretch whose frames stop at `cut`
+/// (`starts`: its frames) and which is kept up to `kept_to`. With nothing
+/// trimmed that is past the byte no frame starts at. After a trim the frames
+/// may read again as soon as the damaged one is over, but a join gets its
+/// entity snapshot only where the server's packet sequence jumps
+/// ([`super::joins`]). Resumed any sooner, the packets that build on a lost one
+/// would build on an older snapshot instead, and no check sees that. So the
+/// search starts where the sequence has moved on far enough: a second later at
+/// 100 packets a second, 3 to 4 at the 30 of `ci_fixture.dem`.
+fn resume_search_start(bytes: &[u8], starts: &[usize], kept_to: usize, cut: usize) -> usize {
+    let mut previous = None;
+    let mut advanced = 0;
+    for &at in &starts[starts.partition_point(|start| *start < kept_to)..] {
+        let Some(sequence) = incoming_sequence(bytes, at) else {
+            continue;
+        };
+        // Steps of one are counted, not the numbers compared: a damaged
+        // header's number is anything at all.
+        if previous.is_some_and(|p: i32| p.checked_add(1) == Some(sequence)) {
+            advanced += 1;
+            if advanced > JOIN_SEQUENCE_JUMP {
+                return at;
+            }
+        }
+        previous = Some(sequence);
+    }
+    cut + 1
+}
+
 /// The first offset at or after `from` where the recording plausibly resumes:
 /// a run of real-looking frames, no earlier in time than `after_time`, that
 /// parses. Shape alone is not enough: on `m3_h2` the first shape-plausible
@@ -189,8 +236,13 @@ fn next_resume(
     hooks: &mut BridgeHooks,
 ) -> Option<usize> {
     const QUICK_FRAMES: usize = 400;
+    // The run a candidate is judged on.
+    const RUN_FRAMES: usize = MIN_RUN_FRAMES * 4;
     // How often the byte-by-byte search reports and checks for a cancel.
     const REPORT_EVERY_BYTES: usize = 65_536;
+    // The frames of earlier runs that lead to one that does not parse: a run
+    // that comes to any of them fails there too, so it isn't parsed.
+    let mut dead_end: BTreeSet<usize> = BTreeSet::new();
     for scan in from..end {
         if scan % REPORT_EVERY_BYTES == 0 {
             if (hooks.is_cancelled)() {
@@ -207,79 +259,124 @@ fn next_resume(
         if quick.frames < QUICK_FRAMES || quick.swallows > 0 || quick.backwards > 2 {
             continue;
         }
-        let run: Run = walk(bytes, scan, end, MIN_RUN_FRAMES * 4);
+        if walk_reaches(bytes, scan, &dead_end) {
+            continue;
+        }
+        let run: Run = walk(bytes, scan, end, RUN_FRAMES);
         if !run.is_plausible() {
             continue;
         }
-        let probe = probe_demo(
-            bytes,
-            e0,
-            Segment {
-                start: scan,
-                stop: run.cut,
-            },
-        );
+        let candidate = Segment {
+            start: scan,
+            stop: run.cut,
+        };
         // Each parse is a few milliseconds and `m3_h1-1` needs 2,675 of them
         // at one hole, so a cancel is checked before each.
         if (hooks.is_cancelled)() {
             return None;
         }
-        if parses(&probe) {
+        let Some(unread) = first_unread(bytes, e0, candidate, &mut |_| {}) else {
             return Some(scan);
+        };
+        // Only a frame that fails on its own too: after a false start the
+        // parser may refuse one that is fine. No later run comes to the first
+        // frame of this one, so that needs no check.
+        let alone = frame_end(bytes, unread, end).map(|stop| Segment {
+            start: unread,
+            stop,
+        });
+        if unread > scan && alone.is_some_and(|frame| !parses(&probe_demo(bytes, e0, frame))) {
+            dead_end.extend(frame_starts(bytes, scan, unread).0);
+            dead_end.insert(unread);
         }
     }
     None
 }
 
-/// Trims frames off the end of `seg` until it parses. The frames right before
-/// a hole keep their headers while their messages are damaged, so a segment
-/// can walk perfectly and still not parse. Each trim doubles the last, however
-/// far that goes: a damaged frame early in a long stretch costs what follows
-/// it, not the good part before it. A trim found by doubling can be nearly
-/// twice what is needed, so one past [`MAX_TRIM_LOSS_FRAMES`] is narrowed to
-/// within that many frames of the shortest that parses. `None` when not even
-/// the segment's first frame parses (its first past the signon, for the
-/// segment that holds that), or once `is_cancelled`.
+/// Cuts `seg` (`starts`: its frames) right before its first frame that does not
+/// parse, wherever in it that is: a frame can keep its header while its
+/// messages are damaged, so a segment can walk perfectly and still not parse.
+/// Two parses, one that finds the frame and one that confirms what is left;
+/// the progress moves with both. `None` when nothing is left (past the signon,
+/// which the segment that holds it always keeps whole), or once cancelled.
 fn trim_to_parse(
     bytes: &[u8],
     e0: usize,
     seg: Segment,
     starts: &[usize],
-    is_cancelled: &dyn Fn() -> bool,
+    hooks: &mut BridgeHooks,
 ) -> Option<Segment> {
-    // `seg` without its last `trimmed` frames.
-    let less = |trimmed: usize| Segment {
-        start: seg.start,
-        stop: match trimmed {
-            0 => seg.stop,
-            _ => starts[starts.len() - trimmed],
-        },
+    let end = frames_end(bytes);
+    let least_kept = if seg.start == DEMO_HEADER_SIZE {
+        e0
+    } else {
+        seg.start + 1
     };
-    let reads = |trimmed: usize| parses(&probe_demo(bytes, e0, less(trimmed)));
-    let first_kept = seg.start.max(e0);
-    let most = starts.iter().filter(|start| **start > first_kept).count();
+    let mut kept = seg;
+    for _ in 0..MAX_TRIMS {
+        // Each parse moves the bar half of what it reads, so the two together
+        // end where the kept part does.
+        let from = seg.start;
+        let mut report = |read_by_both: usize| {
+            (hooks.progress)((from + read_by_both / 2) as f32 / end as f32);
+        };
+        let Some(unread) = first_unread(bytes, e0, kept, &mut |at| report(at - from)) else {
+            return Some(kept);
+        };
+        if (hooks.is_cancelled)() {
+            return None;
+        }
+        // The start of the frame it is in, should the parser and the walk
+        // ever disagree about where frames start.
+        let frames_before = starts.partition_point(|start| *start <= unread);
+        kept.stop = starts[frames_before.checked_sub(1)?].min(kept.stop);
+        if kept.stop < least_kept {
+            return None;
+        }
+        let first_read = kept.stop - from;
+        let confirmed = dem::open_demo_from_bytes_with_progress(
+            &probe_demo(bytes, e0, kept),
+            &mut |read, _| report(first_read + file_offset(e0, kept, read) - from),
+        )
+        .is_ok();
+        if (hooks.is_cancelled)() {
+            return None;
+        }
+        if confirmed {
+            return Some(kept);
+        }
+    }
+    None
+}
 
-    let mut too_little = 0;
-    let mut enough = 0;
-    while !reads(enough) {
-        if enough == most || is_cancelled() {
-            return None;
-        }
-        too_little = enough;
-        enough = (enough * 2).clamp(1, most);
+/// Where the first frame of `seg` that does not parse starts in the file, or
+/// `None` when all of it parses. One tolerant parse, which reports where in
+/// the file it has read to.
+fn first_unread(
+    bytes: &[u8],
+    e0: usize,
+    seg: Segment,
+    progress: &mut dyn FnMut(usize),
+) -> Option<usize> {
+    let probe = probe_demo(bytes, e0, seg);
+    let mut on_bytes = |read: usize, _: usize| progress(file_offset(e0, seg, read));
+    match dem::open_demo_from_bytes_tolerant_with_progress(&probe, &mut on_bytes) {
+        Ok((_, None)) => None,
+        Ok((_, Some(damage))) => Some(file_offset(e0, seg, damage.byte_offset)),
+        // Not one frame parses.
+        Err(_) => Some(seg.start),
     }
-    while enough - too_little > MAX_TRIM_LOSS_FRAMES {
-        if is_cancelled() {
-            return None;
-        }
-        let middle = too_little + (enough - too_little) / 2;
-        if reads(middle) {
-            enough = middle;
-        } else {
-            too_little = middle;
-        }
-    }
-    Some(less(enough))
+}
+
+/// Where in the file the byte at `probe_offset` of `seg`'s [`probe_demo`] is:
+/// within `seg`, its start for a byte of the signon put in front of it.
+fn file_offset(e0: usize, seg: Segment, probe_offset: usize) -> usize {
+    let at = if seg.start == DEMO_HEADER_SIZE {
+        probe_offset
+    } else {
+        seg.start + probe_offset.saturating_sub(e0)
+    };
+    at.clamp(seg.start, seg.stop)
 }
 
 /// A demo of one segment for a parse check: entry 0 then the segment. The
