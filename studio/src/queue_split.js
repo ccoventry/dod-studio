@@ -21,6 +21,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -59,15 +60,17 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // The file is kept; its row goes, and its highlights' work moves to the
   // pieces. Resolves whether it split.
   // A second split of a demo already being split would write its pieces
-  // twice (#2065).
-  const splitting = new Set();
+  // twice (#2065). While it runs, the demo can't be removed (#2137). The
+  // job registry is the one record of both, matched by pathKey.
   async function splitQueuedDemo(demo, { update } = {}) {
-    if (splitting.has(demo.path)) return false;
-    splitting.add(demo.path);
+    if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) return false;
+    // Its events name the file it started on, whatever the row points at since.
+    const startedOn = demo.path;
+    const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
     try {
       return await splitOne(demo, update);
     } finally {
-      splitting.delete(demo.path);
+      endJob();
     }
   }
 
@@ -84,7 +87,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     };
     report({ fraction: 0, stage: 'reading' });
     const unlisten = await listen('split_progress', (event) => {
-      if (event.payload?.path === demo.path) report(event.payload.progress);
+      if (event.payload?.path === startedOn) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
     try {

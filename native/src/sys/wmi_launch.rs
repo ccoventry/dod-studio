@@ -306,7 +306,7 @@ fn run_script(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        powershell.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        powershell.creation_flags(crate::sys::CREATE_NO_WINDOW);
     }
     let mut child = powershell.spawn().map_err(WmiLaunchError::PowerShell)?;
     if let Some(mut stdin) = child.stdin.take() {
