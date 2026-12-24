@@ -2086,6 +2086,9 @@ pub async fn start_capture_batch_impl(
                             }
                             clip_evidence.salvaged.push(folder);
                         }
+                        EngineEvent::ObsNotRecorded(folder) => {
+                            clip_evidence.not_recorded.push(folder);
+                        }
                         EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
                         // Once per skipped demo (#2025): no throttle. The
                         // activity log's line is native's (markers.rs).

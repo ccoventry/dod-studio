@@ -88,6 +88,11 @@ pub enum EngineEvent {
     /// folder, was salvaged (#2066): cut off where OBS's recording ended, so
     /// it isn't captured. Sent before the clip's `ClipRecorded`.
     ObsSalvaged(std::path::PathBuf),
+    /// OBS mode: the recording of the clip whose take folder this is did not
+    /// start (#2271), so nothing was recorded for it and it isn't captured,
+    /// whatever its folder holds. Sent at the clip's trigger, before its
+    /// `ClipStarted`.
+    ObsNotRecorded(std::path::PathBuf),
     /// hl.exe went away by itself mid-batch: closed (quit, ALT+F4, End
     /// Process) or crashed. Sent just before the `Error` that ends the batch,
     /// so the clip it cut short says the game closed.
@@ -721,5 +726,32 @@ mod tests {
         send_late_markers(&tx, None, std::slice::from_ref(&stop));
         let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
         assert_eq!(events, ["ClipRecorded(Some(900))"]);
+    }
+
+    /// #2271: a clip whose recording did not start (here its take folder
+    /// can't be made) is reported at its trigger, ahead of its
+    /// `ClipStarted`, so the take check doesn't count it captured.
+    #[test]
+    fn a_clip_whose_recording_did_not_start_is_reported_not_recorded() {
+        let root = crate::test_support::Scratch::new("engine_not_recorded");
+        let block = root.join("chain_01_b0");
+        std::fs::create_dir_all(&block).unwrap();
+        std::fs::write(block.join("take0000"), b"x").unwrap();
+        let mut session = crate::obs::ObsSession::planned_for_test(vec![block.clone()]);
+        let parse = |line| crate::obs::log_tail::parse_marker(line).unwrap();
+        let markers = [
+            parse("[dod-studio] AUDIO_SYNC - Tick 800"),
+            parse("[dod-studio] START_RECORD - Tick 900"),
+        ];
+        let (tx, rx) = std::sync::mpsc::channel();
+        send_late_markers(&tx, Some(&mut session), &markers);
+        let events: Vec<String> = rx.try_iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(
+            events,
+            [
+                format!("ObsNotRecorded({block:?})"),
+                "ClipStarted(Some(900))".to_string()
+            ]
+        );
     }
 }

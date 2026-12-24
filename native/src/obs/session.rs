@@ -134,6 +134,9 @@ pub struct ObsSession {
     /// Take folders whose stop failed and that were salvaged (#2066), not
     /// yet handed over by `take_salvaged`.
     salvaged: Vec<PathBuf>,
+    /// Take folders of the blocks whose start did not happen (#2271), not
+    /// yet handed over by `take_unrecorded`.
+    unrecorded: Vec<PathBuf>,
 }
 
 impl ObsSession {
@@ -220,6 +223,7 @@ impl ObsSession {
                 recorded: Vec::new(),
                 skipped: Vec::new(),
                 salvaged: Vec::new(),
+                unrecorded: Vec::new(),
             },
             preflight,
         ))
@@ -242,6 +246,14 @@ impl ObsSession {
     /// `STOP_RECORD` reaches anything else.
     pub fn take_salvaged(&mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.salvaged)
+    }
+
+    /// The take folders of the blocks whose start did not happen since the
+    /// last call (#2271): nothing was recorded for their clips, which play
+    /// on unrecorded or end the batch, so whatever their folders hold is not
+    /// their recording. Asked after every `on_marker`, like `take_salvaged`.
+    pub fn take_unrecorded(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.unrecorded)
     }
 
     /// Feeds one console-log marker in.
@@ -306,6 +318,7 @@ impl ObsSession {
         if let Err(e) = std::fs::create_dir_all(&dest) {
             self.skipped
                 .push(format!("could not create {}: {e}", dest.display()));
+            self.unrecorded.push(take_folder);
             return;
         }
 
@@ -327,6 +340,7 @@ impl ObsSession {
             Ok(started) => started,
             Err(e) => {
                 self.note_start_failure(&e);
+                self.unrecorded.push(take_folder);
                 return;
             }
         };
@@ -593,6 +607,7 @@ impl ObsSession {
             recorded: Vec::new(),
             skipped: Vec::new(),
             salvaged: Vec::new(),
+            unrecorded: Vec::new(),
         }
     }
 
@@ -668,6 +683,19 @@ impl ObsSession {
 
 #[cfg(test)]
 impl ObsSession {
+    /// A session about to record `take_folders` in order, with no OBS
+    /// connection and nothing recording.
+    pub(crate) fn planned_for_test(take_folders: Vec<PathBuf>) -> Self {
+        ObsSession {
+            take_folders,
+            next_block: 0,
+            active: None,
+            active_since: None,
+            obs_started: None,
+            ..Self::recording_for_test(Path::new("unused"), std::time::Instant::now())
+        }
+    }
+
     /// A session recording into `dest` since `obs_started`, with no OBS
     /// connection: its stop fails, as it does once OBS's recording ended.
     pub(crate) fn recording_for_test(dest: &Path, obs_started: std::time::Instant) -> Self {
@@ -689,6 +717,7 @@ impl ObsSession {
             recorded: Vec::new(),
             skipped: Vec::new(),
             salvaged: Vec::new(),
+            unrecorded: Vec::new(),
         }
     }
 }
@@ -941,6 +970,45 @@ mod tests {
             session.go_ahead_line(WAITED),
             crate::messages::obs_not_recording_game_plays_on(9)
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2271's case: a block whose take folder can't be made records
+    /// nothing, so its clip is handed over as unrecorded, once.
+    #[test]
+    fn a_block_whose_take_folder_cannot_be_made_is_reported_unrecorded() {
+        let root = scratch("unmakeable_take");
+        let block = root.join("chain_01_b0");
+        std::fs::create_dir_all(&block).unwrap();
+        // A file where the stream folder's parent goes.
+        std::fs::write(block.join(TAKE_FOLDER), b"x").unwrap();
+        let mut session = session_recording(Path::new("unused"), std::time::Instant::now());
+        session.active = None;
+        session.next_block = 0;
+        session.take_folders = vec![block.clone()];
+
+        session.begin_block();
+
+        assert!(!session.has_active_block());
+        assert_eq!(session.take_unrecorded(), [block]);
+        assert!(session.take_unrecorded().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #2271: a block whose start OBS refused is handed over as unrecorded
+    /// too.
+    #[test]
+    fn a_block_whose_start_failed_is_reported_unrecorded() {
+        let root = scratch("unrecorded_start");
+        let (mut session, _obs) = session_starting_against(&root, |kind, _| match kind {
+            "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": false })),
+            "SetRecordDirectory" => Reply::err("refused"),
+            _ => Reply::ok(serde_json::json!({})),
+        });
+
+        session.begin_block();
+
+        assert_eq!(session.take_unrecorded(), [root.join("chain_01_b0")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

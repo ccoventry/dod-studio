@@ -60,6 +60,14 @@ pub fn take_verify_obs_salvaged(take_key: &str, folder: &str) -> String {
     )
 }
 
+/// A take whose OBS recording did not start, so its clip played on
+/// unrecorded (#2271).
+pub fn take_verify_obs_not_recorded(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: this clip's OBS recording did not start, so nothing was recorded for it: not counted as captured, whatever {folder} holds."
+    )
+}
+
 /// A take whose recording stopped before the clip ended.
 pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) -> String {
     format!(
