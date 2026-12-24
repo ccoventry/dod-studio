@@ -1,6 +1,8 @@
 // strings/hd.js: the app's text for the HD Textures page.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
 export const HD_STRINGS = {
   // ── hd_pane.js: the HD Textures page (#372) ─────────────────────────────
   HD: {
@@ -59,9 +61,9 @@ export const HD_STRINGS = {
     // Asset types, as the hook's folder names.
     TYPE_NAMES: { world: 'Map textures', models: 'Model skins', sprites: 'Sprites', decals: 'Decals', detail: 'Detail textures', sky: 'Skies' },
     NOTHING_BUILT: 'Nothing yet',
-    cellSummary: (files, size) => `${files.toLocaleString()} files, ${size}`,
+    cellSummary: (files, size) => `${files.toLocaleString()} ${plural(files, 'file', 'files')}, ${size}`,
     // #426: how much of the game a style covers.
-    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${most.toLocaleString()} files, ${size}`,
+    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${most.toLocaleString()} ${plural(most, 'file', 'files')}, ${size}`,
     CELL_OF_TITLE: 'Fewer files than the fullest style has for this type. Wherever this style has none, the game shows the stock texture.',
     largestSize: (width, height) => `up to ${width}×${height}`,
     LARGEST_SIZE_TITLE: "The size of this style's biggest file of this type.",
@@ -183,8 +185,8 @@ export const HD_STRINGS = {
     mapPickedByTitle: (patterns, own) => `Matched by ${own ? 'its own line and by ' : ''}the pattern${patterns.length > 1 ? 's' : ''} ${patterns.join(' and ')}. To leave this map out, change or remove ${patterns.length > 1 ? 'those lines' : 'that line'}${own ? '; unticking alone would not' : ''}.`,
     MAPS_NONE_FOUND: 'No maps found in dod\\maps. Check the Half-Life Executable on the Configuration page.',
     MAPS_NO_MATCH: 'No map matches the search.',
-    mapsSummaryEvery: (count) => `All ${count} maps get map textures and skies.`,
-    mapsSummary: (picked, count) => `${picked} of ${count} maps get map textures and skies.`,
+    mapsSummaryEvery: (count) => `${plural(count, 'The 1 map gets', `All ${count} maps get`)} map textures and skies.`,
+    mapsSummary: (picked, count) => `${picked} of ${counted(count, 'map', 'maps')} ${plural(picked, 'gets', 'get')} map textures and skies.`,
     MAPS_UNSAVED: 'Not saved yet: builds still use the saved list.',
     MAPS_TICK_OWN: 'its own line',
     MAPS_TICK_PATTERN: 'a pattern',
@@ -240,7 +242,7 @@ export const HD_STRINGS = {
           : `${textures} texture${textures === 1 ? '' : 's'} kept their original.${mapCount > 1 ? ' One used on several maps is listed under each.' : ''}`}`,
     missesMap: (map, total, onPurpose) => `${map}: ${total} kept their original${onPurpose ? `, ${onPurpose} of them on purpose` : ''}`,
     MISSES_ONLY_ON_PURPOSE: 'Only textures left alone on purpose.',
-    missesLoads: (loads, type) => (type === 'sprite' ? `${loads} frames` : `${loads} loads`),
+    missesLoads: (loads, type) => (type === 'sprite' ? counted(loads, 'frame', 'frames') : counted(loads, 'load', 'loads')),
     missesAlsoOn: (count) => `also on ${count} other map${count === 1 ? '' : 's'}`,
     // What to do about each reason, after the hook's own heading.
     MISSES_ADVICE: {

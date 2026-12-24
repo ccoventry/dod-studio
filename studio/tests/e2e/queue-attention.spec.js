@@ -487,7 +487,7 @@ test('Remove all keeps a demo whose split starts while its confirm is open, with
   await expect(page.locator('#toast-container')).toContainText('"frozen.dem" stays in the queue while it is being split. Remove it once the split ends.');
   await expect(page.locator('#toast-container .toast-warning')).toHaveCount(1);
   expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toContain('frozen.dem');
-  expect(await logLine(page, 'Remove all: 1 demos, 1 with work')).toBeTruthy();
+  expect(await logLine(page, 'Remove all: 1 demo, 1 with work')).toBeTruthy();
   expect(await logLine(page, 'Remove all done: 1 of 1 removed')).toBeTruthy();
   await page.evaluate(() => window.__endJob());
 });
