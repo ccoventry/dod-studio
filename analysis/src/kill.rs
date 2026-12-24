@@ -422,7 +422,7 @@ mod tests {
     /// from `DOD_1591_DEMO` or the POST install's `dod` folder, where it is.
     /// `cargo test -p analysis --release -- --ignored the_1591`.
     #[test]
-    #[ignore]
+    #[ignore = "needs the #1591 demo: DOD_1591_DEMO or the POST install's dod folder"]
     fn the_1591_grenade_kill_is_not_joined_to_the_next_life() {
         let path = std::env::var_os("DOD_1591_DEMO")
             .map(std::path::PathBuf::from)

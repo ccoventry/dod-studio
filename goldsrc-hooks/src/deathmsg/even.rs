@@ -351,12 +351,10 @@ pub(super) fn first_key(uploaded: &[(String, u64)], name: &str) -> u64 {
 /// What a load read, as [`UPLOADED`] keeps it: FNV-1a 64 over the sprite's
 /// bytes, then the table's, never 0.
 pub(super) fn files_key(sprite: &[u8], table: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in sprite.iter().chain(table) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h.max(1)
+    let mut h = analysis::fnv1a::Fnv1a::new();
+    h.update(sprite);
+    h.update(table);
+    h.finish().max(1)
 }
 
 /// Whether files read now (`now`) may be laid out over the upload the engine

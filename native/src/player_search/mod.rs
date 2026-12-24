@@ -18,8 +18,9 @@
 //!    only in the cloud is left out as in step 2.
 //!
 //! Then each roster is matched ([`matching::find_match`]), the matches of one
-//! recording at other lengths become one ([`other_lengths`], #2075), and the
-//! cache is saved ([`roster_cache`]). Nothing here writes outside the cache file, and
+//! recording at other lengths become one ([`other_lengths`], #2075), the
+//! rows of one match are put next to each other ([`same_match`], #2119), and
+//! the cache is saved ([`roster_cache`]). Nothing here writes outside the cache file, and
 //! the Demo Auditor can reuse it all if it becomes the demo-library home.
 
 pub mod matching;
@@ -27,6 +28,7 @@ pub mod other_lengths;
 pub mod recording;
 pub mod roster;
 pub mod roster_cache;
+pub mod same_match;
 
 use lock_recover::lock_or_recover;
 use matching::{MatchKind, PlayerQuery};
@@ -117,6 +119,10 @@ pub struct DemoMatch {
     /// Other files of the same recording at another length (a trim, a cut, a
     /// repaired copy, a Split Maps first piece), longest first (#2075).
     pub other_lengths: Vec<OtherLength>,
+    /// The number of the match this row is a recording of, shared by every
+    /// row of that match and counted from 1 in the order shown; `None` when
+    /// no other row is of its match ([`same_match`], #2119).
+    pub same_match: Option<usize>,
 }
 
 /// A file of a listed recording at another length than the one shown.
@@ -145,7 +151,7 @@ pub struct SearchOutcome {
     /// Demos read in this search.
     pub read_now: usize,
     /// Demos whose cached roster (from an older version) had only its start
-    /// read in this search, for its recording key (#2075); also counted in
+    /// read in this search, for its recording key (#2075) and server (#2119); also counted in
     /// `from_cache`.
     pub starts_read: usize,
     /// Demos whose recording key could not be read in this search (a drive
@@ -209,7 +215,7 @@ fn search_with(
     let groups = group_by_key(&keyed);
     run.outcome.copies_skipped = keyed.len() - groups.len();
     run.read_missing_rosters(&groups);
-    run.outcome.matches = match_groups(&groups, &run.cache, request);
+    run.outcome.matches = match_groups(&groups, &run.cache, request, cancel);
     run.forget_moved_demos(&listing);
 
     // Only a cache: a failed save costs the next search time, nothing else.
@@ -354,7 +360,7 @@ impl SearchRun<'_> {
 
     /// Reads the roster of each key the cache lacks, from its first copy that
     /// reads ([`copies_to_read`]: local copies first), and caches it; a key
-    /// whose roster lacks only its recording key (a version 2 cache) has just
+    /// whose roster lacks only what its start gives (a version 2 or 3 cache) has just
     /// its start read for it ([`recording`]). A key whose every copy is only
     /// in the cloud is counted in `in_cloud` and not read, unless
     /// `read_cloud_only`.
@@ -423,8 +429,8 @@ impl SearchRun<'_> {
                     self.outcome.from_cache += 1
                 }
                 Some(ReadResult::Whole(Err(_))) => self.note_unreadable(&copies[0].path),
-                Some(ReadResult::Start(Ok(recording))) => {
-                    self.cache.put_recording(key, recording);
+                Some(ReadResult::Start(Ok(start))) => {
+                    self.cache.put_start(key, start);
                     self.outcome.from_cache += 1;
                     self.outcome.starts_read += 1;
                 }
@@ -576,13 +582,13 @@ fn read_first_readable(
 enum Read {
     /// The whole file: the roster.
     Whole,
-    /// Only its start, for the recording key a version 2 roster lacks.
+    /// Only its start, for the recording key and server an older roster lacks.
     Start,
 }
 
 /// What a start read is counted as on the Reading bar: about where the key
 /// ends in most demos (`recording`'s survey: median 65 KB), so a library
-/// whose old rosters only need their recording key shows a short bar.
+/// whose old rosters only need their start read shows a short bar.
 const START_READ_BYTES: u64 = 128 * 1024;
 
 impl Read {
@@ -600,18 +606,19 @@ impl Read {
 /// did (no copy opened, or each failed mid-read).
 enum ReadResult {
     Whole(Result<Roster, roster::RosterError>),
-    Start(Result<Option<String>, String>),
+    Start(Result<Option<recording::RecordingStart>, String>),
 }
 
-/// The recording key of the first of `copies` whose start reads, or the
-/// first copy's path and error when none does.
-fn read_first_start(copies: &[&Keyed]) -> Result<Option<String>, String> {
+/// What the start of the first of `copies` whose start reads gives (its
+/// recording key and server), or the first copy's path and error when none
+/// does.
+fn read_first_start(copies: &[&Keyed]) -> Result<Option<recording::RecordingStart>, String> {
     let mut first_error = None;
     for copy in copies {
-        let read = std::fs::File::open(&copy.path)
-            .and_then(|mut file| recording::recording_key(&mut file));
+        let read =
+            std::fs::File::open(&copy.path).and_then(|mut file| recording::read_start(&mut file));
         match read {
-            Ok(key) => return Ok(key),
+            Ok(start) => return Ok(start),
             Err(e) => {
                 first_error.get_or_insert_with(|| format!("{}: {e}", copy.path.display()));
             }
@@ -622,11 +629,13 @@ fn read_first_start(copies: &[&Keyed]) -> Result<Option<String>, String> {
 
 /// Each key whose roster holds the player in one of the request's kinds,
 /// one recording's files at other lengths folded into its longest match:
-/// every file of that recording counts, the player in it or not.
+/// every file of that recording counts, the player in it or not; the rows
+/// of one match next to each other unless `cancel` is set ([`same_match`]).
 fn match_groups(
     groups: &BTreeMap<&str, Vec<&Keyed>>,
     cache: &RosterCache,
     request: &SearchRequest,
+    cancel: &AtomicBool,
 ) -> Vec<DemoMatch> {
     let candidates: Vec<other_lengths::Candidate> = groups
         .iter()
@@ -655,6 +664,7 @@ fn match_groups(
                     hltv_name: roster.hltv_name.clone(),
                     player_name: player.names.last().cloned().unwrap_or_default(),
                     other_lengths: Vec::new(),
+                    same_match: None,
                 });
             // A demo the player is not in still counts as another length
             // of a recording they are in (a trim cut before they joined).
@@ -676,7 +686,7 @@ fn match_groups(
         .collect();
     let mut matches = other_lengths::fold(candidates);
     matches.sort_by(|a, b| a.path.cmp(&b.path));
-    matches
+    same_match::group(matches, |key| cache.roster(key), cancel)
 }
 
 /// `work` over `items`, [`READ_WORKERS`] at a time, results in `items`' order;

@@ -98,6 +98,7 @@ mod tests {
             hltv_name: Some("Philly LAN Server 1 - HLTV".into()),
             player_name: "m00cat".into(),
             other_lengths: Vec::new(),
+            same_match: None,
         }
     }
 

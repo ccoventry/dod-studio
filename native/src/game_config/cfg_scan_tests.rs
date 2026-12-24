@@ -145,6 +145,63 @@ fn a_comment_is_not_a_setting_and_a_semicolon_separates_commands() {
     assert_eq!(scan.effective("r_decals").unwrap().value, "128");
 }
 
+/// The game splits at `;` before it looks for comments (#1960, checked in
+/// both builds): text after a semicolon in a comment runs.
+#[test]
+fn a_semicolon_after_a_comment_still_starts_a_command_as_in_the_game() {
+    assert_eq!(commands_in("// old value; fps_max 60"), ["fps_max 60"]);
+    assert_eq!(
+        commands_in("fps_max 100 // high; r_decals 64"),
+        ["fps_max 100", "r_decals 64"]
+    );
+}
+
+#[test]
+fn a_double_slash_inside_a_value_is_part_of_it_as_in_the_game() {
+    assert_eq!(commands_in("name a//b"), ["name a//b"]);
+}
+
+#[test]
+fn a_line_that_is_only_a_comment_is_no_command() {
+    assert!(commands_in("// note").is_empty());
+    assert!(commands_in("  // note // more").is_empty());
+}
+
+#[test]
+fn the_scan_reads_a_config_line_the_way_the_game_splits_it() {
+    let dir = scratch("comment_order");
+    std::fs::write(
+        dir.join("config.cfg"),
+        "// old value; mirv_fov 60\nsv_contact a//b // mine\n",
+    )
+    .unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "60");
+    assert_eq!(scan.effective("sv_contact").unwrap().value, "a//b");
+}
+
+/// The value's text is what the game stores, so Show Setting Values shows it
+/// whole; a reader that wants the number takes the one in front
+/// (`console_line::leading_number`).
+#[test]
+fn a_comment_glued_to_a_value_stays_part_of_its_text() {
+    assert_eq!(commands_in("mirv_fov 105//wide"), ["mirv_fov 105//wide"]);
+    let dir = scratch("glued_comment");
+    std::fs::write(dir.join("config.cfg"), "mirv_fov 105//wide\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("mirv_fov").unwrap().value, "105//wide");
+}
+
+#[test]
+fn sv_cheats_with_a_comment_glued_to_its_value_is_on_as_in_the_game() {
+    let dir = scratch("glued_cheats");
+    std::fs::write(dir.join("config.cfg"), "sv_cheats 1//on\n").unwrap();
+
+    assert!(sv_cheats_enabled(&scan(&dir)));
+}
+
 #[test]
 fn a_subcommand_is_not_an_assignment() {
     // `mirv_fov handleZoom enabled 1` appears in real movie configs.
@@ -787,6 +844,56 @@ fn cl_lw_is_fatal_with_or_without_cheats() {
         assert_eq!(hazards.len(), 1, "extra={extra:?} -> {hazards:?}");
         assert_eq!(hazards[0].cvar, "cl_lw");
     }
+}
+
+#[test]
+fn banned_commands_finds_a_refused_command_after_a_semicolon() {
+    // The game runs every `;`-separated command of a line, not only its
+    // first (#2233).
+    let hits = banned_commands(&["r_decals 64; host_framerate 1".to_string()]);
+    assert_eq!(
+        hits,
+        vec![(
+            "host_framerate".to_string(),
+            "r_decals 64; host_framerate 1".to_string()
+        )]
+    );
+}
+
+#[test]
+fn banned_commands_finds_a_refused_command_after_a_commented_out_one() {
+    // The game splits at `;` before it looks for `//`, so the command after
+    // a commented-out one still runs (#1960, #2233).
+    let hits = banned_commands(&["// x; host_framerate 1".to_string()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "host_framerate");
+}
+
+#[test]
+fn banned_commands_ignores_a_refused_command_inside_a_comment() {
+    let hits = banned_commands(&["echo hi // host_framerate 1".to_string()]);
+    assert!(hits.is_empty(), "{hits:?}");
+}
+
+#[test]
+fn scheduled_banned_commands_finds_r_decals_after_a_semicolon() {
+    let hits = scheduled_banned_commands(&["echo hi; r_decals 64".to_string()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "r_decals");
+}
+
+#[test]
+fn mid_demo_hazards_finds_a_fast_forward_cvar_after_a_semicolon() {
+    let hits = mid_demo_hazards(&["echo hi; fps_max 60".to_string()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "fps_max");
+}
+
+#[test]
+fn a_line_with_two_refused_commands_names_both() {
+    let hits = banned_commands(&["host_framerate 1; r_norefresh 1".to_string()]);
+    let cvars: Vec<&str> = hits.iter().map(|(cvar, _)| cvar.as_str()).collect();
+    assert_eq!(cvars, ["host_framerate", "r_norefresh"]);
 }
 
 #[test]
