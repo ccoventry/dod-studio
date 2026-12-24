@@ -21,12 +21,13 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { swapInScanned } from './queue_swap.js';
 import { STRINGS } from './strings.js';
 
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, removeDemo(demo) take one row out of it,
- *   scan(paths, opts) main.js's triggerAutoScan, getTakeIndex() the
+ *   scan(paths, opts) queue_scan.js's scanFor, getTakeIndex() the
  *   project's take index, refreshQueue() redraw the queue and the selected
  *   demo and mark the project changed, and pickedDemosPresent()
  *   project_demos.js's missing/changed check.
@@ -56,8 +57,9 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     refreshQueue();
   }
 
-  // The file is kept; its row goes, and its highlights' work moves to the
-  // pieces. Resolves whether it split.
+  // The file is kept; its row goes once the pieces are in, and its
+  // highlights' work moves to them. Resolves whether it split: false too
+  // when the pieces' scan was cancelled or failed, and the row stayed.
   // A second split of a demo already being split would write its pieces
   // twice (#2065).
   const splitting = new Set();
@@ -96,18 +98,24 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     } finally {
       unlisten();
     }
-    removeDemo(demo);
     showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    let swapped = false;
     try {
-      await scan(written.map((w) => w.path), {
+      swapped = await swapInScanned({ getDemos, removeDemo, scan }, demo, written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`),
       });
-      carryWork(demo, written);
+      if (swapped) carryWork(demo, written);
     } finally {
-      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job))));
+      progress.end(job, swapped
+        ? STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)))
+        : STRINGS.MAIN.queueSplitKept(name));
     }
-    return true;
+    if (!swapped) {
+      showToast(STRINGS.MAIN.queueSplitKept(name), 'warning', 10000);
+      logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name));
+    }
+    return swapped;
   }
 
   // Start Capture Batch's demo check: missing or changed demos (#21), as

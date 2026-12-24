@@ -174,19 +174,20 @@ export function createQueueScan({
   // Scans run one after another: several Split Maps at once each add their
   // pieces with a scan, and the progress events, the Cancel button and the
   // backend's cancel flag all belong to one scan at a time. Cancel Scan stops
-  // the running scan only; the ones waiting still run (a split's row is
-  // already out of the queue, its pieces must still come in).
+  // the running scan only; the ones waiting still run (a split's pieces
+  // must still come in; its row waits in the queue for them, queue_swap.js).
   // Nothing a scan awaits in its turn may itself wait for a scan
   // (regroupMatches), or the line never moves on.
   function triggerAutoScan(pathsToScan, options = {}) {
     return scanFor(pathsToScan, options).then((r) => r.ok);
   }
 
-  // triggerAutoScan's whole result: `ok`, and `addedNothingCancelled`, set
-  // when Cancel stopped it before it added anything (e.g. while it was
-  // still listing a whole drive's folders, #843).
+  // triggerAutoScan's whole result: `ok`, `cancelled` when Cancel stopped
+  // it, and `addedNothingCancelled`, set when Cancel stopped it before it
+  // added anything (e.g. while it was still listing a whole drive's
+  // folders, #843).
   function scanFor(pathsToScan, options = {}) {
-    if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, addedNothingCancelled: false });
+    if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, cancelled: false, addedNothingCancelled: false });
     const within = options?.within ?? null;
     if (scansInFlight > 0 && within) {
       progress.show(within.job, placed(nest(within, SCAN_STEPS.looking), {
@@ -209,7 +210,7 @@ export function createQueueScan({
   // `onScanId(id)` tells the caller which scan it is waiting for, so it can
   // tell that scan's progress events from any other's.
   async function runScan(pathsToScan, { pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null } = {}) {
-    const failed = { ok: false, addedNothingCancelled: false, copies: [], pickedFiles };
+    const failed = { ok: false, cancelled: false, addedNothingCancelled: false, copies: [], pickedFiles };
     cancelling = false;
 
     const addFilesBtn = document.querySelector('#add-files-btn');
@@ -373,7 +374,7 @@ export function createQueueScan({
       }
       const { offered, orphaned } = splitByQueuedOriginal(copies);
       if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
-      return { ok: true, addedNothingCancelled, copies: offered, pickedFiles };
+      return { ok: true, cancelled, addedNothingCancelled, copies: offered, pickedFiles };
     } catch (err) {
       console.error("Error scanning directories:", err);
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));
@@ -483,5 +484,5 @@ export function createQueueScan({
     for (const folder of [...folders].reverse()) await rememberRecentFolder(folder);
   }
 
-  return { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning: () => scansInFlight > 0 };
+  return { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning: () => scansInFlight > 0 };
 }

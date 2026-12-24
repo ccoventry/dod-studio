@@ -313,7 +313,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
     getDemos: queue.getDemos,
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    scan: (paths, opts) => triggerAutoScan(paths, opts),
+    scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
     pickedDemosPresent,
@@ -323,7 +323,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const { repairQueuedDemo, repairAndSplitQueuedDemo } = createQueueRepair({
     getDemos: queue.getDemos,
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    scan: (paths, opts) => triggerAutoScan(paths, opts),
+    scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
     renderQueue: queue.renderQueue,
@@ -372,8 +372,8 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Add Demo Files / Add Folder, Cancel Scan and the scan itself:
   // queue_scan.js. Declared before anything can start a scan; the earlier
-  // callers above reach triggerAutoScan through closures.
-  const { triggerAutoScan, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
+  // callers above reach triggerAutoScan and scanFor through closures.
+  const { triggerAutoScan, scanFor, addDemoFolder, addDroppedPaths, isScanning } = createQueueScan({
     getDemos: queue.getDemos,
     setSelectedDemoIdx: queue.setSelectedIdx,
     getSelectedDemoIdx: queue.getSelectedIdx,

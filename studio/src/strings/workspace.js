@@ -381,6 +381,10 @@ export const WORKSPACE_STRINGS = {
     queueSplitHead: (name) => `Splitting ${name}`,
     QUEUE_SPLIT_ADDING: 'adding its maps to the queue',
     queueSplitDoneLine: (elapsed) => `Done in ${elapsed}: split 1 demo`,
+    // The scan of the maps was cancelled or failed: the demo's row stays
+    // (queue_swap.js, #1735).
+    queueSplitKept: (name) => `${name} stays in the queue: its maps were saved next to it, but their scan did not finish. Split it again to add them.`,
+    queueSplitKeptLog: (name) => `[split] queue: ${name} kept in the queue, the scan of its maps was cancelled or failed`,
     // #217: the activity log's lines when picks are in demos with several
     // maps: one per demo naming what is captured and what is left out, or
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.

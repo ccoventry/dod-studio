@@ -202,6 +202,10 @@ export const REPAIR_STRINGS = {
     gameRepairEndLog: (name, verdict, elapsed) => `[repair] from the game's notice: ${name}: ${verdict} in ${elapsed}`,
     queueStartLog: (name) => `[repair] queue: repairing ${name}`,
     queueEndLog: (name, elapsed) => `[repair] queue: ${name} swapped for its repair in ${elapsed}`,
+    // The scan of the repaired demo (or its maps) was cancelled or failed:
+    // the original's row stays (queue_swap.js, #1735).
+    queueKept: (name) => `${name} stays in the queue: its repair was saved next to it, but the scan of it did not finish. Repair it again to add it.`,
+    queueKeptLog: (name, elapsed) => `[repair] queue: ${name} kept in the queue after ${elapsed}, the scan of its repair was cancelled or failed`,
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',
     ANALYZER_BUTTON_TITLE: 'Cut the damage out and save the repaired demo next to this one (<name>_repaired.dem), then open it. This demo is not changed.',
