@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use super::{comparable, is_inside};
+use super::paths::{comparable, is_inside};
 use crate::patch::protocol47_files::{kept, swap};
 use crate::patch::source_copies::is_copy_file_name;
 use crate::shared::paths;
