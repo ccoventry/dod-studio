@@ -117,6 +117,18 @@ pub fn take_cleanup_tried_last(take_folder: impl Display, secs: u64) -> String {
     )
 }
 
+/// A batch start's making room had deletes fail, so it plans once more
+/// straight away, with those takes last (#1988).
+pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
+    let takes = match failed {
+        1 => "1 take".to_string(),
+        n => format!("{n} takes"),
+    };
+    format!(
+        "[take-cleanup] Making room for {job}: {takes} couldn't be deleted, so the room is worked out once more with the other finished takes first."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +162,17 @@ mod tests {
             "[take-cleanup] E:/caps/s/b0/take0000 couldn't be deleted, so for the next 60 s making room tries the other finished takes before it."
         );
         assert!(take_cleanup_tried_last("t", 90).contains("for the next 90 s"));
+    }
+
+    /// #1988 review: the batch start's second pass says how many takes
+    /// failed, in the singular for one.
+    #[test]
+    fn the_room_again_line_says_how_many_takes_failed() {
+        assert_eq!(
+            take_cleanup_room_again("a capture", 1),
+            "[take-cleanup] Making room for a capture: 1 take couldn't be deleted, so the room is worked out once more with the other finished takes first."
+        );
+        assert!(take_cleanup_room_again("a capture", 2).contains(": 2 takes couldn't"));
     }
 
     #[test]
