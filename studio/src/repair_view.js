@@ -47,6 +47,21 @@ export function repairProgressBar() {
   return { el, update };
 }
 
+/**
+ * The Damaged Demos tab's "Breaks at" cell for a demo's first hole: `{ text,
+ * title }`. A first hole where the file was cut off before its end
+ * (`cut_at_hole`, #1983) says so; a gap ahead of such a cut reads as a gap.
+ * `size(bytes)` words the bytes left unread.
+ */
+export function breaksAtCell(hole, size) {
+  const R = STRINGS.REPAIR;
+  const clock = clockFloor(hole?.after_secs || 0);
+  const rest = size(hole?.bytes_unread || 0);
+  return hole?.cut_at_hole
+    ? { text: R.cutOffAt(clock, rest), title: R.cutOffTitle(clock) }
+    : { text: R.breaksAt(clock, rest), title: R.BREAKS_TITLE };
+}
+
 /** The gaps as "0:39–1:08 (29 s), 13:36–13:48 (13 s)". */
 export function gapsText(holes) {
   return (holes || [])
@@ -61,7 +76,7 @@ export function repairResultText(result) {
     case 'repaired': {
       const kept = result.percent_kept.toFixed(1);
       const name = fileNameOf(result.written || '');
-      // The break the recording never resumes after is not one of `holes`
+      // The break after which nothing could be read is not one of `holes`
       // (each of those has recording on both sides): damage that runs to
       // the end of the file has no gap at all.
       if (result.ends_at_last_hole && result.holes.length === 0) return R.repairedEndCutOff(kept, name);

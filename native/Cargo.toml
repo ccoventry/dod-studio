@@ -56,17 +56,26 @@ flate2 = "1.1"
 winreg = "0.55"
 
 [features]
-# Sends the activity log to a temp folder (`redirected_log_dir`, #1883) without
-# `cfg(test)`, which is off in this crate for `native/tests/*.rs` and for other
-# crates' tests. Only dev-dependencies turn it on (this crate's own below,
-# studio/src-tauri's), so a build, `cargo run` and `tauri build` never get it.
+# Sends the activity log (`redirected_log_dir`, #1883), the analyzer cache
+# (`analyzer_cache_root`) and the entity counts (`EntityCounts::studio`, both
+# #2030) to temp folders without `cfg(test)`, which is off in this crate for
+# `native/tests/*.rs` and for other crates' tests. Only dev-dependencies turn it
+# on (this crate's own below, studio/src-tauri's), so a build, `cargo run` and
+# `tauri build` never get it.
 # `cargo test`, `--all-targets` builds, doctests, examples and `--release` test
 # runs do get it, so an exe such as dod-studio-cli.exe or
 # check_maps.exe (even desktop-studio.exe) left in target/debug by one of those
-# logs to the temp folder until a plain build replaces it; its log's first line
-# says so. source-checks/tests/test_log_feature.rs checks that no normal or
-# build dependency edge turns the feature on.
+# logs and caches in the temp folders until a plain build replaces it; its log's
+# first line says where the log went. source-checks/tests/test_log_feature.rs
+# checks that no normal or build dependency edge turns the feature on.
 test-log-redirect = []
+# Lets a test serve a game's pipes as that game (`sys::game_pipe::serve_as_fake_game`,
+# #1959): studio/src-tauri's `FakeGame` serves the command pipe from the test process,
+# which `check_server` otherwise refuses. Turned on only from studio/src-tauri's
+# dev-dependencies, as `test-log-redirect` above, and checked the same way by
+# source-checks/tests/test_log_feature.rs. A build that gets it anyway accepts nothing
+# more: only a test registers a pid.
+test-fake-game = []
 
 [dev-dependencies]
 # Self dev-dependency: `native/tests/*.rs` and examples link this crate without

@@ -719,3 +719,60 @@ fn a_copy_in_each_protocol_goes_to_a_row_each() {
         vec![text(&new.join("a.dem")), text(&new.join("b.dem"))]
     );
 }
+
+/// A demo moved from `old` to `new` with an analyzer cache entry made at
+/// `old` under `root`, and the row the move makes.
+fn moved_with_entry(root: &Path, old: &Path, new: &Path, content: &[u8]) -> RelocatedDemo {
+    let demo = demo_at(old, content);
+    let info = analysis::cache::FileInfo::of(old).unwrap();
+    analysis::cache::store(
+        root,
+        old,
+        &analysis::cache::DemoRead::now(old, &info).unwrap(),
+        &analysis::Analysis::default(),
+    )
+    .unwrap();
+    std::fs::rename(old, new).unwrap();
+    RelocatedDemo {
+        from: demo.path,
+        to: new.to_string_lossy().into_owned(),
+        file_key: demo.file_key,
+    }
+}
+
+#[test]
+fn a_relocated_demos_cache_entry_follows_it_when_its_key_matches() {
+    let scratch = Scratch::new("follow_cache");
+    let root = scratch.path().join("cache");
+    let moved = moved_with_entry(
+        &root,
+        &scratch.path().join("x.dem"),
+        &scratch.path().join("y.dem"),
+        b"a demo that moved",
+    );
+    assert_eq!(follow_cache_entries_in(&root, &[moved]), 1);
+    assert!(analysis::cache::is_fresh(
+        &root,
+        &scratch.path().join("y.dem")
+    ));
+}
+
+#[test]
+fn a_relocated_demo_whose_file_has_another_key_keeps_no_entry() {
+    let scratch = Scratch::new("follow_cache_other");
+    let root = scratch.path().join("cache");
+    let mut moved = moved_with_entry(
+        &root,
+        &scratch.path().join("x.dem"),
+        &scratch.path().join("y.dem"),
+        b"a demo that moved",
+    );
+    moved.file_key = "17-0000000000000000".into();
+    assert_eq!(follow_cache_entries_in(&root, &[moved.clone()]), 0);
+    moved.file_key.clear();
+    assert_eq!(follow_cache_entries_in(&root, &[moved]), 0);
+    assert!(!analysis::cache::is_fresh(
+        &root,
+        &scratch.path().join("y.dem")
+    ));
+}

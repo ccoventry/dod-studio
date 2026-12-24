@@ -1,5 +1,22 @@
 import { describe, it, expect } from 'vitest';
-import { isDamagedDemo, repairProgressView, gapsText, repairResultText, repairGapsTitle } from './repair_view.js';
+import { isDamagedDemo, repairProgressView, gapsText, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
+import { STRINGS } from './strings.js';
+
+describe('breaksAtCell', () => {
+  const size = (bytes) => `${bytes} B`;
+
+  it('tells a file cut off before its end apart from a gap (#1983)', () => {
+    const cut = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true }, size);
+    expect(cut.text).toBe('6:50, cut off (20 B unread)');
+    expect(cut.title).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
+    const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false, cut_at_hole: false }, size);
+    expect(gap.text).toBe('0:39 (300 B unread)');
+    expect(gap.title).toBe(STRINGS.REPAIR.BREAKS_TITLE);
+    // A gap in a file that was also cut off later is a gap where it breaks.
+    const both = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false }, size);
+    expect(both.text).toBe('0:39 (300 B unread)');
+  });
+});
 
 const repaired = {
   verdict: 'repaired',
@@ -45,12 +62,12 @@ describe('repairResultText', () => {
     expect(repairResultText(repaired))
       .toBe('Repaired: 2 gaps cut out (in all 42 s of recording lost, 96.7% kept). Saved as match_repaired.dem.');
   });
-  it('says when the recording breaks once more after the last gap and never resumes', () => {
-    expect(repairResultText({ ...repaired, ends_at_last_hole: true })).toMatch(/breaks once more and never resumes/);
+  it('says when the recording breaks once more after the last gap and the rest could not be read', () => {
+    expect(repairResultText({ ...repaired, ends_at_last_hole: true })).toMatch(/breaks once more and the rest could not be read, so/);
   });
   it('lists no gap for damage that runs to the end, only where the repair ends', () => {
     const text = repairResultText({ ...repaired, holes: [], seconds_lost: 0, percent_kept: 98.2, ends_at_last_hole: true });
-    expect(text).toBe('Repaired: the recording breaks and never resumes, so the repair ends at the break (98.2% kept). Saved as match_repaired.dem.');
+    expect(text).toBe('Repaired: the recording breaks and the rest could not be read, so the repair ends at the break (98.2% kept). Saved as match_repaired.dem.');
   });
   it('says nothing was saved for a demo with no damage, a failed check or a cancel', () => {
     expect(repairResultText({ verdict: 'not_damaged' })).toMatch(/nothing saved/);

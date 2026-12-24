@@ -17,6 +17,9 @@ const FRAME_HEADER_SIZE: usize = 9;
 /// then the message length.
 const NETMSG_INFO_SIZE: usize = 464;
 const NETWORK_HEADER_ALIGNMENT: usize = 468;
+/// Where in a network frame's body its `incoming_sequence` is: the first of
+/// the seven sequence numbers that end the fixed part.
+const INCOMING_SEQUENCE_POS: usize = 436;
 /// No real message is longer than this; a longer length is a damaged header.
 const MAX_PAYLOAD: usize = 2_097_152;
 /// A frame of a fixed-size type (anything but a network message) this long has
@@ -106,6 +109,14 @@ pub(crate) fn frame_type(bytes: &[u8], at: usize) -> Option<u8> {
     (t <= 9 || t == LAST_IN_SEGMENT).then_some(t)
 }
 
+/// The `incoming_sequence` of the frame at `at`, when it is a network frame.
+pub(crate) fn incoming_sequence(bytes: &[u8], at: usize) -> Option<i32> {
+    matches!(bytes.get(at), Some(0 | 1))
+        .then(|| u32_at(bytes, at + FRAME_HEADER_SIZE + INCOMING_SEQUENCE_POS))
+        .flatten()
+        .map(|sequence| sequence as i32)
+}
+
 /// The end of the frame starting at `at`, or `None` when no frame starts
 /// there or it runs past `end`.
 pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
@@ -136,6 +147,30 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
         _ => return None,
     };
     (next <= end).then_some(next)
+}
+
+/// Whether the frame at `at` is one the file's end at `end` cut short: what
+/// is left is less than a frame header, or the header has a frame's type and
+/// time and its body runs past `end`. A gap's rubble is not (#1983): its
+/// header does not read, or its body ends before `end`.
+pub(crate) fn cut_short_at(bytes: &[u8], at: usize, end: usize) -> bool {
+    if end.saturating_sub(at) < FRAME_HEADER_SIZE {
+        return true;
+    }
+    let (Some(t), Some(_)) = (frame_type(bytes, at), frame_time(bytes, at)) else {
+        return false;
+    };
+    let body = at + FRAME_HEADER_SIZE;
+    match frame_end(bytes, at, usize::MAX) {
+        Some(next) => next > end,
+        // The length field itself lies past the end.
+        None => match t {
+            0 | 1 => body + NETWORK_HEADER_ALIGNMENT > end,
+            8 => body + 8 > end,
+            9 => body + 4 > end,
+            _ => false,
+        },
+    }
 }
 
 /// Walks up to `max_frames` frames from `start`, stopping at the first one it

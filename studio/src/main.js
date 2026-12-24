@@ -298,7 +298,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
@@ -326,7 +326,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    renderQueue: queue.renderQueue,
+    renderQueue: queue.renderQueue, replaceInGroup: demoGroups.replacePart,
   });
   const repairHandlers = {
     repair: (demo, update) => repairQueuedDemo(demo, { update }),
@@ -357,7 +357,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Which match and half each queued demo is (#685): queue_match_groups.js.
   // Runs after a scan and a project load. The Group by dropdown (#823):
   // queue_group_by.js; grouped by match, a regroup also reads uncached demos.
-  const { regroup: regroupMatches } = createQueueMatchGroups({
+  const { regroup: regroupMatches, followRelocated } = createQueueMatchGroups({
     getDemos: queue.getDemos,
     renderQueue: () => queue.renderQueue(),
     parseMissingByDefault: isGroupedByMatch,

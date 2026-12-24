@@ -709,7 +709,7 @@ anything survive to send `StopRecord`?** Where nothing does, OBS records until t
 | **`disconnect` in console** | **Nothing — hl.exe is alive and idle at the menu** (a seeking batch moves on to its next clip instead, measured 2026-10-26) | **Marker-silence watchdog**, fired live at 5 min 0 s |
 | Demo fails to load, or ends early | Same as `disconnect` | Same watchdog |
 | hl.exe freezes | Same as `disconnect` | Same watchdog |
-| OBS closed or crashes | Requests start failing | One reconnect, then abort the batch |
+| OBS closed or crashes during a batch | Requests start failing | One reconnect, then abort the batch. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
 | dod-studio panics | — | Nothing. `panic = "abort"`, no unwind, no `Drop` |
 | dod-studio force-killed, or power cut | — | Nothing |
 
@@ -760,12 +760,46 @@ Two smaller ones found on the way:
   failed at the clip's end: may be cut off", the end toast counts it, and Render While Capturing
   never renders (or deletes) it. A take OBS also started late is named by the late start, and the
   clip the batch's end cut by the end.
+- **The clip the batch's end cut is a partial take on disk too (#2115).** Cancel, the game closing
+  or an error mid-clip ends the batch with that clip's recording running; the session's last stop
+  then succeeds and its state file reads whole. Only the batch's markers show the clip never
+  reached its `STOP_RECORD`, so the take check (`capture_manager::mark_cut_short`, a caught-up
+  batch's too) writes `cut_by_batch_end` into the take's state once it has found the clip.
 - **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
-  salvaged, or still `recording`) with a **Partial** mark and the reason
+  cut by the batch's end, salvaged, or still `recording`) with a **Partial** mark and the reason
   (`obs::take_state::partial_take`, which looks in the block above the scan's `take0000`), and take
   cleanup ("After a clip is finished", making room) never removes it: only Delete Take does.
 - **Automatic file splitting silently truncates a block.** `StopRecord` reports only the last piece,
   so everything before it is stranded under a name nothing downstream resolves. Preflight warns.
+
+---
+
+
+## OBS 32.1.x can crash when it is closed (#2351)
+
+OBS 32.1.2 was seen crashing in its own shutdown when it was closed after an OBS-mode batch
+(`c0000005` at `obs.dll!obs_enter_graphics+0xd`, from the `OBSBasicPreview` destructor while
+`OBSBasic` is destroyed, after the log's `Freeing OBS context data`): its preview widget is
+destroyed after its graphics are already shut down. The tests closed OBS with a plain
+`taskkill /PID` (no `/F`), which asks its window to close, and saw it after every batch of a run.
+
+From its stack, every frame of which is inside OBS, and from OBS's own issue
+obsproject/obs-studio#13248, which OBS closed as fixed by its PR obsproject/obs-studio#13347, it
+is OBS's bug rather than Studio's. Studio never closes OBS: at the end of a batch
+`ObsSession::finish` only puts the user's scene and profile back and drops the WebSocket
+connection, and "Launch OBS" starts it and forgets it. Whether a normal close (OBS's X or its tray
+menu) crashes too is still to be tested (#2351).
+
+That fix is in OBS 32.2.0 *(unverified)*. The issue, its fix and the release it shipped in were
+read on a mirror of OBS's source (obs-versions.com), not on OBS's own GitHub. OBS's own
+[32.2 release notes](https://obsproject.com/blog/obs-studio-32-2-release-notes) say only "Fixed
+some erroneous crashes during shutdown", and name no issue or PR.
+
+What this means for a user: OBS 32.2.0 or later should not crash on close *(unverified)*. On
+32.1.x the crash comes only when OBS is closed, after the batch has ended and OBS has stopped
+recording; in the test runs the takes were already written, and OBS showed its crash box. OBS
+started from Studio's "Launch OBS" button doesn't offer its updates (it passes `--disable-updater`,
+#645), so check for one from OBS's Help menu or OBS's download page.
 
 ---
 
@@ -809,3 +843,5 @@ Two smaller ones found on the way:
 - ~~**Measure wall-clock and disk against a real batch**~~ **Measured 2026-10-26**: 3 clips took
   6 min 6 s and 110 GB with HLAE (300 fps, utvideo) against 1 min 55 s and 3.3 GB with OBS (120 fps),
   before HLAE's render step.
+- **Does OBS 32.2.0 or later still crash on close?** See "OBS 32.1.x can crash when it is closed"
+  above ([#2351](https://github.com/ccoventry/dod-studio/issues/2351)).

@@ -16,6 +16,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { queueProgress } from './queue_progress.js';
 import { movedDemoEntry } from './moved_demos_dialog.js';
+import { renameDemoJobs } from './queue_demo_jobs.js';
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -24,8 +25,10 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  *   `changed`), scan(paths, opts) main.js's triggerAutoScan,
  *   removeDemo(demo) take one row out of the queue,
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
- *   and offerOthers({ from, to }) missing_demos_look.js's, run after Locate
- *   matched.
+ *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
+ *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
+ *   handed `[{ from, to, file_key }]` once rows point at their new files, so
+ *   their match and half come back (#1973).
  *
  * Every check waits for the disk, and the queue can change meanwhile (a
  * project opened, a row removed or pointed elsewhere). So what a check found
@@ -34,7 +37,7 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  */
 export function createProjectDemos({
   getDemos, getTakeIndex, getScanPaths, refreshQueue, scan, removeDemo,
-  renameDemoPath = () => {}, offerOthers = async () => {},
+  renameDemoPath = () => {}, offerOthers = async () => {}, onRelocated = async () => {},
   progress = queueProgress(),
 }) {
   const M = STRINGS.MISSING_DEMOS;
@@ -279,11 +282,12 @@ export function createProjectDemos({
     }
     if (!Array.isArray(answer)) return null;
     const used = [];
+    const moves = [];
     const gone = [];
     pending.forEach(({ demo, path, file }, i) => {
       if (!isQueued(demo) || !demo.missing || demo.path !== path) return;
       if (answer[i] === 'same' && !rowUsing(file, demo)) {
-        relocateDemo(demo, file);
+        moves.push(relocateDemo(demo, file));
         used.push(demo);
       } else {
         gone.push(fileNameOf(file));
@@ -292,6 +296,7 @@ export function createProjectDemos({
     });
     logFrontendEvent(M.relocatedLog(used.length, gone.length, Date.now() - startedAt));
     if (used.length + gone.length > 0) refreshQueue(used.length > 0);
+    followMoves(moves);
     return { used, gone };
   }
 
@@ -341,8 +346,9 @@ export function createProjectDemos({
     keep: (offered) => offered.filter((c) => isQueued(c.sameAs)),
     onAnswer: (ok, offered) => {
       if (!ok || offered.length === 0) return;
-      offered.forEach((c) => relocateDemo(c.sameAs, c.demo.path));
+      const moves = offered.map((c) => relocateDemo(c.sameAs, c.demo.path));
       refreshQueue(true);
+      followMoves(moves);
       showToast(STRINGS.MAIN.relocatedDemosToast(offered.length), 'success');
     },
   });
@@ -400,6 +406,7 @@ export function createProjectDemos({
   }
 
   // Points a demo, its highlights and the take index at a new file (#21).
+  // Returns the move, `{ from, to, file_key }`, for followMoves.
   function relocateDemo(demo, newPath) {
     const oldPath = demo.path;
     demo.path = newPath;
@@ -414,6 +421,18 @@ export function createProjectDemos({
     });
     renameDemoInTakeIndex(getTakeIndex(), oldPath, newPath);
     renameDemoPath(oldPath, newPath);
+    renameDemoJobs(oldPath, newPath); // a Split or Repair running on it (#2137)
+    return { from: oldPath, to: newPath, file_key: demo.file_key || '' };
+  }
+
+  // Hands the moves on, not waited for: the rows are already at their new
+  // files, and the grouping that follows has its own place on the line. A
+  // failed follow is logged where it fails (ipc_bridge.js) and the regroup
+  // catches its own errors, so the catch only keeps a throw added later from
+  // going unhandled.
+  function followMoves(moves) {
+    if (moves.length === 0) return;
+    Promise.resolve(onRelocated(moves)).catch((err) => logFrontendEvent(M.followFailedLog(err)));
   }
 
   // Whether the file picked for `demo` is the one that was scanned: only that
@@ -480,8 +499,9 @@ export function createProjectDemos({
         // A scan can have added the file as a row of its own meanwhile.
         if (refuseUsedPick(demo, newPath)) return;
       }
-      relocateDemo(demo, newPath);
+      const move = relocateDemo(demo, newPath);
       refreshQueue(true);
+      followMoves([move]);
       showToast(STRINGS.MAIN.relocatedDemosToast(1), 'success');
       // A demo from before keys were saved was taken on the user's word, so
       // it says nothing about where the others are.

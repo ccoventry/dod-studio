@@ -84,15 +84,62 @@ impl FileInfo {
 }
 
 /// A demo's size and modified time (whole seconds since the epoch): what an
-/// entry stays valid for.
+/// entry stays valid for. The coarse form of its [`read_stamp`].
 pub fn stamp(demo_path: &Path) -> Option<(u64, u64)> {
+    read_stamp(demo_path).map(ReadStamp::coarse)
+}
+
+/// A demo's size and modified time as precisely as the file system keeps
+/// them, taken before a read, so [`store`] can tell the file changed while it
+/// was read (#1971). An entry keeps only its coarse [`stamp`]: whole seconds
+/// would miss a writer that pre-sizes the file and lands its last bytes
+/// within the second the read started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadStamp {
+    size_bytes: u64,
+    modified: Option<SystemTime>,
+}
+
+impl ReadStamp {
+    /// The entry's form of it: the size, and the modified time in whole
+    /// seconds since the epoch (0 when there is none, or it is earlier).
+    fn coarse(self) -> (u64, u64) {
+        let secs = self
+            .modified
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        (self.size_bytes, secs)
+    }
+}
+
+/// `demo_path`'s [`ReadStamp`] now.
+pub fn read_stamp(demo_path: &Path) -> Option<ReadStamp> {
     let metadata = std::fs::metadata(demo_path).ok()?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    Some((metadata.len(), modified))
+    Some(ReadStamp {
+        size_bytes: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+/// What a read of a demo found, for [`store`]: its stamp from before the
+/// bytes were read, and its file info.
+#[derive(Clone, Copy, Debug)]
+pub struct DemoRead<'a> {
+    /// [`read_stamp`] taken before the read.
+    pub before: ReadStamp,
+    /// The demo's file info.
+    pub file_info: &'a FileInfo,
+}
+
+impl<'a> DemoRead<'a> {
+    /// A read of `demo_path` stamped now: for a file nothing is writing, such
+    /// as one Studio wrote whole and renamed into place.
+    pub fn now(demo_path: &Path, file_info: &'a FileInfo) -> Option<Self> {
+        Some(Self {
+            before: read_stamp(demo_path)?,
+            file_info,
+        })
+    }
 }
 
 /// Where `demo_path`'s entry lives under `root`.
@@ -107,11 +154,15 @@ fn version_dir(root: &Path, version: u32) -> PathBuf {
 
 /// The file name of `demo_path`'s entry, the same in every `v<N>` folder.
 fn entry_name(demo_path: &Path) -> Option<String> {
-    let canonical = std::fs::canonicalize(demo_path).ok()?;
+    Some(name_of_canonical(&std::fs::canonicalize(demo_path).ok()?))
+}
+
+/// The entry file name of a demo whose canonical path is `canonical`.
+fn name_of_canonical(canonical: &Path) -> String {
     // The same hash `hl_demo_auditor` named every entry with before this
     // module existed (`native` tests that the names stay).
     let hash = crate::fnv1a::fnv1a_hash(canonical.to_string_lossy().as_bytes());
-    Some(format!("{hash:016x}.json"))
+    format!("{hash:016x}.json")
 }
 
 /// One entry: the demo file's stamp when it was analysed, and the analysis.
@@ -264,6 +315,133 @@ fn upgrade_named(
         &entry.analysis,
     );
     Ok((entry.file_info, entry.analysis))
+}
+
+/// Gives `new_demo` the current entry of `old_demo`, the same recording at a
+/// new path: a demo moved or renamed outside Studio and pointed at its new
+/// file, or an identical copy put in a row's place (#1973). Entries are kept
+/// by path, so without it the new path is a miss until the demo is parsed
+/// again, and the match grouping, which reads the cache alone, places it
+/// nowhere. The caller has checked that `new_demo` is the file the entry was
+/// made from (its file key); the entry's size is checked again here.
+///
+/// The entry is written for `new_demo` with its own stamp and file info. The
+/// old entry and its players file are removed once `old_demo` is gone, and
+/// kept while a file is still there. Returns whether `new_demo` has an entry
+/// for the file as it is now, which it may have had already. Best-effort,
+/// like [`store`].
+pub fn follow_moved_demo(root: &Path, old_demo: &Path, new_demo: &Path) -> bool {
+    if is_fresh(root, new_demo) {
+        return true;
+    }
+    let (Some(stamp), Some(to)) = (stamp(new_demo), entry_path(root, new_demo)) else {
+        return false;
+    };
+    let Some((from, entry)) =
+        name_even_if_gone(old_demo).and_then(|name| entry_of_size(root, &name, stamp.0))
+    else {
+        return false;
+    };
+    let Ok(info) = FileInfo::of(new_demo) else {
+        return false;
+    };
+    if write_entry(&to, stamp, &info, &entry.analysis).is_none() {
+        return false;
+    }
+    if from != to && !old_demo.exists() {
+        // Best-effort cleanup of the cache's own files: a leftover is only
+        // dead weight, never read for another file.
+        let _ = std::fs::remove_file(players_path_of(&from));
+        let _ = std::fs::remove_file(&from);
+    }
+    true
+}
+
+/// The entry named `name` for a file of `size_bytes`, and the file it is in:
+/// the current folder's, or else the newest older folder's that a step
+/// upgrades from, upgraded in memory as [`upgrade`] would (an entry that then
+/// fails to upgrade does not fall back to an older one). A demo that was gone
+/// when Studio last changed the schema was never loaded, so its entry was
+/// never upgraded (#1973). Only the size is matched: a copy's modified time
+/// may differ.
+fn entry_of_size(root: &Path, name: &str, size_bytes: u64) -> Option<(PathBuf, Entry)> {
+    let current = version_dir(root, SCHEMA_VERSION).join(name);
+    if let Some(entry) = std::fs::read(&current)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Entry>(&bytes).ok())
+    {
+        return (entry.size_bytes == size_bytes).then_some((current, entry));
+    }
+    let prefix = format!("{{\"size_bytes\":{size_bytes},");
+    let (version, path, bytes) = upgradable_versions().find_map(|v| {
+        let path = version_dir(root, v).join(name);
+        let bytes = std::fs::read(&path).ok()?;
+        bytes
+            .starts_with(prefix.as_bytes())
+            .then_some((v, path, bytes))
+    })?;
+    let entry = upgrade_entry_bytes(version, &bytes).ok()?;
+    Some((path, entry))
+}
+
+/// The entry name `demo_path` has, or had while its file was there: a file
+/// that is gone can't be canonicalized, so its nearest folder that is left is,
+/// and the rest of its path goes on that. With no folder left (the whole
+/// drive or share is gone, or its letter changed), the name is worked out
+/// from the path alone ([`verbatim_of_gone`]).
+fn name_even_if_gone(demo_path: &Path) -> Option<String> {
+    if demo_path.exists() {
+        return entry_name(demo_path);
+    }
+    let mut rest = Vec::new();
+    let mut at = demo_path;
+    let canonical = loop {
+        // A drive's or share's root has no file name: nothing above it is left.
+        let Some(part) = at.file_name() else {
+            break verbatim_of_gone(demo_path)?;
+        };
+        rest.push(part);
+        at = at.parent()?;
+        if let Ok(folder) = std::fs::canonicalize(at) {
+            break rest.iter().rev().fold(folder, |path, part| path.join(part));
+        }
+    };
+    Some(name_of_canonical(&canonical))
+}
+
+/// What Windows' canonicalize gave `path` while its drive or share was there:
+/// the verbatim form, `\\?\C:\...` for a drive and `\\?\UNC\server\share\...`
+/// for a share, so a demo whose drive letter changed or whose drive is
+/// unplugged keeps the entry name it had (#1973). `None` for a path with no
+/// drive or share, which never comes here off Windows: there the root is
+/// always left to canonicalize.
+fn verbatim_of_gone(path: &Path) -> Option<PathBuf> {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return None;
+    };
+    let mut out =
+        match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => PathBuf::from(format!(
+                r"\\?\{}:\",
+                char::from(letter.to_ascii_uppercase())
+            )),
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => PathBuf::from(
+                format!(r"\\?\UNC\{}\{}\", server.to_str()?, share.to_str()?),
+            ),
+            _ => return None,
+        };
+    for part in parts {
+        match part {
+            Component::Normal(name) => out.push(name),
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    Some(out)
 }
 
 /// `bytes`, an entry schema `from` wrote, upgraded to the current schema in
@@ -540,8 +718,17 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
         .max(1)
 }
 
-/// Saves `analysis` as `demo_path`'s entry, and returns where. Best-effort:
-/// `None` on any failure, which must never fail the caller.
+/// Saves `analysis` as `demo_path`'s entry, and returns where. `read` holds
+/// the demo's [`ReadStamp`] from before the bytes the analysis came from were
+/// read. Best-effort: `None` on any failure, which must never fail the
+/// caller, and when the file no longer has that stamp.
+///
+/// A demo still being copied, downloaded or recorded can be finished while it
+/// is read: stamped after the read, the analysis of its first part would be
+/// kept as the finished file's, damaged or with highlights missing, until the
+/// file changed again (#1971). So the entry carries the stamp from before the
+/// read, and is only saved while the file still has it, to the file system's
+/// precision.
 ///
 /// The file is written beside its final name and then renamed over it, so
 /// Studio and the game writing the same demo at once, or one reading while
@@ -549,11 +736,14 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
 pub fn store(
     root: &Path,
     demo_path: &Path,
-    file_info: &FileInfo,
+    read: &DemoRead,
     analysis: &Analysis,
 ) -> Option<PathBuf> {
+    if read_stamp(demo_path)? != read.before {
+        return None;
+    }
     let path = entry_path(root, demo_path)?;
-    write_entry(&path, stamp(demo_path)?, file_info, analysis)?;
+    write_entry(&path, read.before.coarse(), read.file_info, analysis)?;
     Some(path)
 }
 
@@ -823,7 +1013,13 @@ mod tests {
         std::fs::write(&demo, b"not really a demo").unwrap();
         let root = dir.join("cache");
         let info = FileInfo::of(&demo).unwrap();
-        let written = store(&root, &demo, &info, &Analysis::default()).unwrap();
+        let written = store(
+            &root,
+            &demo,
+            &DemoRead::now(&demo, &info).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
         assert!(written.starts_with(root.join(format!("v{SCHEMA_VERSION}"))));
         let (read, _) = load(&root, &demo).unwrap();
         assert_eq!(read.size_bytes, 17);
@@ -850,6 +1046,233 @@ mod tests {
         std::fs::write(&demo, b"a longer demo than before").unwrap();
         assert!(load(&root, &demo).is_none());
         assert!(!is_fresh(&root, &demo));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1971: the stamp from before the read no longer fits the file.
+    #[test]
+    fn an_analysis_of_a_file_that_changed_while_it_was_read_is_not_stored() {
+        let dir = scratch("changed_while_read");
+        let demo = dir.join("copying.dem");
+        std::fs::write(&demo, b"half a demo").unwrap();
+        let root = dir.join("cache");
+        let before = read_stamp(&demo).unwrap();
+        std::fs::write(&demo, b"half a demo, and the rest of it").unwrap();
+        let info = FileInfo::of(&demo).unwrap();
+        let read = DemoRead {
+            before,
+            file_info: &info,
+        };
+        assert!(store(&root, &demo, &read, &Analysis::default()).is_none());
+        assert!(load(&root, &demo).is_none());
+        assert!(!is_fresh(&root, &demo));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1971: a writer that sizes the file up front and lands its last bytes
+    /// within the second the read started leaves the size and the whole
+    /// seconds as they were; the refusal still sees the change.
+    #[test]
+    fn a_same_size_change_within_the_second_is_not_stored() {
+        let dir = scratch("same_size_change");
+        let demo = dir.join("presized.dem");
+        std::fs::write(&demo, b"first piece.....").unwrap();
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_100);
+        let set_modified = |t| {
+            let file = std::fs::File::options().write(true).open(&demo).unwrap();
+            file.set_modified(t).unwrap();
+        };
+        set_modified(at);
+        let before = read_stamp(&demo).unwrap();
+        std::fs::write(&demo, b"every last piece").unwrap();
+        set_modified(at + std::time::Duration::from_millis(1));
+        assert_eq!(stamp(&demo), Some(before.coarse()), "the same coarse stamp");
+        let root = dir.join("cache");
+        let info = FileInfo::of(&demo).unwrap();
+        let read = DemoRead {
+            before,
+            file_info: &info,
+        };
+        assert!(store(&root, &demo, &read, &Analysis::default()).is_none());
+        assert!(load(&root, &demo).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A demo at `name` in `dir` with an entry under `root`.
+    fn cached_demo(dir: &Path, root: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let demo = dir.join(name);
+        std::fs::write(&demo, bytes).unwrap();
+        store(
+            root,
+            &demo,
+            &DemoRead::now(&demo, &FileInfo::of(&demo).unwrap()).unwrap(),
+            &Analysis::default(),
+        )
+        .unwrap();
+        demo
+    }
+
+    #[test]
+    fn a_moved_demos_entry_follows_it_to_its_new_path() {
+        let dir = scratch("follow_moved");
+        let root = dir.join("cache");
+        let old = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let old_entry = entry_path(&root, &old).unwrap();
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        let new = dir.join("moved").join("renamed.dem");
+        std::fs::rename(&old, &new).unwrap();
+        assert!(!is_fresh(&root, &new));
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        let (info, _) = load(&root, &new).unwrap();
+        assert_eq!(info.name, "renamed.dem");
+        assert_eq!(info.path, new.to_string_lossy());
+        assert!(load_players(&root, &new).is_some());
+        // The old file is gone, so its entry and players file go too.
+        assert!(!old_entry.exists());
+        assert!(!old_entry.with_extension("players.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_followed_to_a_copy_stays_for_the_file_still_there() {
+        let dir = scratch("follow_copy");
+        let root = dir.join("cache");
+        let original = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let copy = dir.join("x copy.dem");
+        std::fs::copy(&original, &copy).unwrap();
+
+        assert!(follow_moved_demo(&root, &original, &copy));
+        assert!(is_fresh(&root, &copy));
+        assert!(is_fresh(&root, &original));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_entry_is_not_given_to_a_file_of_another_size() {
+        let dir = scratch("follow_other");
+        let root = dir.join("cache");
+        let old = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let other = dir.join("y.dem");
+        std::fs::write(&other, b"another demo, longer").unwrap();
+        std::fs::remove_file(&old).unwrap();
+
+        assert!(!follow_moved_demo(&root, &old, &other));
+        assert!(!is_fresh(&root, &other));
+        // Kept: it was not used.
+        let kept = version_dir(&root, SCHEMA_VERSION).join(name_even_if_gone(&old).unwrap());
+        assert!(kept.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_gone_from_disk_keeps_the_entry_name_it_had() {
+        let dir = scratch("gone_name");
+        let demo = dir.join("x.dem");
+        std::fs::write(&demo, b"not really a demo").unwrap();
+        let name = entry_name(&demo).unwrap();
+        std::fs::remove_file(&demo).unwrap();
+        assert_eq!(name_even_if_gone(&demo).as_deref(), Some(name.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_demo_whose_folder_was_renamed_keeps_the_entry_name_it_had() {
+        let dir = scratch("gone_folder_name");
+        std::fs::create_dir_all(dir.join("before").join("inner")).unwrap();
+        let demo = dir.join("before").join("inner").join("x.dem");
+        std::fs::write(&demo, b"not really a demo").unwrap();
+        let name = entry_name(&demo).unwrap();
+        std::fs::rename(dir.join("before"), dir.join("after")).unwrap();
+        assert!(!demo.exists());
+        assert_eq!(name_even_if_gone(&demo).as_deref(), Some(name.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_moved_demos_entry_follows_it_when_its_folder_was_renamed() {
+        let dir = scratch("follow_renamed_folder");
+        let root = dir.join("cache");
+        std::fs::create_dir_all(dir.join("before")).unwrap();
+        let old = cached_demo(&dir.join("before"), &root, "x.dem", b"not really a demo");
+        let old_entry = entry_path(&root, &old).unwrap();
+        std::fs::rename(dir.join("before"), dir.join("after")).unwrap();
+        let new = dir.join("after").join("x.dem");
+        assert!(!is_fresh(&root, &new));
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        assert!(is_fresh(&root, &new));
+        assert!(!old_entry.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_schema_entry_follows_a_moved_demo() {
+        let _steps = migrations::use_steps(migrations::V7_UPGRADES);
+        let dir = scratch("follow_older");
+        let root = dir.join("cache");
+        let old = dir.join("x.dem");
+        std::fs::write(&old, b"not really a demo").unwrap();
+        write_old(&root, 7, &old, stamp(&old).unwrap(), &empty_v7());
+        let old_entry = version_dir(&root, 7).join(entry_name(&old).unwrap());
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        let new = dir.join("moved").join("x.dem");
+        std::fs::rename(&old, &new).unwrap();
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        assert!(is_fresh(&root, &new));
+        let (info, _) = load(&root, &new).unwrap();
+        assert_eq!(info.path, new.to_string_lossy());
+        // The old file is gone, so its older entry goes too.
+        assert!(!old_entry.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drive letter no drive has on this PC, for a demo whose drive is gone.
+    #[cfg(windows)]
+    fn free_drive_letter() -> Option<char> {
+        (b'D'..=b'Z')
+            .rev()
+            .map(char::from)
+            .find(|letter| !Path::new(&format!(r"{letter}:\")).exists())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_on_a_drive_that_is_gone_keeps_the_entry_name_it_had() {
+        let Some(letter) = free_drive_letter() else {
+            return;
+        };
+        let canonical = format!(r"\\?\{letter}:\demos\x.dem");
+        let expected = name_of_canonical(Path::new(&canonical));
+        let demo = PathBuf::from(format!(r"{letter}:\demos\x.dem"));
+        assert_eq!(name_even_if_gone(&demo), Some(expected.clone()));
+        // A lower-case letter names the same drive.
+        let lower = PathBuf::from(format!(r"{}:\demos\x.dem", letter.to_ascii_lowercase()));
+        assert_eq!(name_even_if_gone(&lower), Some(expected));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_demo_whose_drive_is_gone_follows_to_its_new_drive() {
+        let Some(letter) = free_drive_letter() else {
+            return;
+        };
+        let dir = scratch("follow_gone_drive");
+        let root = dir.join("cache");
+        // The entry as it was written while the demo was on the gone drive.
+        let new = cached_demo(&dir, &root, "x.dem", b"not really a demo");
+        let old = PathBuf::from(format!(r"{letter}:\demos\x.dem"));
+        let from = version_dir(&root, SCHEMA_VERSION).join(name_even_if_gone(&old).unwrap());
+        let written = entry_path(&root, &new).unwrap();
+        std::fs::rename(&written, &from).unwrap();
+        std::fs::rename(players_path_of(&written), players_path_of(&from)).unwrap();
+        assert!(!is_fresh(&root, &new));
+
+        assert!(follow_moved_demo(&root, &old, &new));
+        assert!(is_fresh(&root, &new));
+        assert!(load_players(&root, &new).is_some());
+        assert!(!from.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -968,7 +1391,7 @@ mod tests {
         store(
             &root,
             &cached,
-            &FileInfo::of(&cached).unwrap(),
+            &DemoRead::now(&cached, &FileInfo::of(&cached).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1424,7 +1847,7 @@ mod tests {
         store(
             &root,
             &fresh,
-            &FileInfo::of(&fresh).unwrap(),
+            &DemoRead::now(&fresh, &FileInfo::of(&fresh).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1450,7 +1873,7 @@ mod tests {
         store(
             &root,
             &current,
-            &FileInfo::of(&current).unwrap(),
+            &DemoRead::now(&current, &FileInfo::of(&current).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();

@@ -12,6 +12,7 @@ const { themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js
 const { showToast } = await import('./toast.js');
 const { pickPath } = await import('./pick_path.js');
 const { renameDemoInTakeIndex } = await import('./take_index.js');
+const { DEMO_JOB, beginDemoJob, demoJobOf } = await import('./queue_demo_jobs.js');
 
 const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
@@ -355,7 +356,7 @@ describe('the question when a project opens', () => {
     expect([a.path, b.path]).toEqual(['E:/a.dem', 'E:/b.dem']);
     expect(left).toBe(0);
     expect(refreshQueue).toHaveBeenCalledWith(true);
-    expect(names()).toBe('Updated the location of 2 moved demo(s).');
+    expect(names()).toBe('Updated the location of 2 moved demos.');
   });
 
   it('a file that changed while it was open is not used, and is named', async () => {
@@ -390,7 +391,7 @@ describe('the question when a project opens', () => {
       return false;
     });
     expect(await setUp(demos).checkMissingDemos('C:/p.dodstudio', [])).toBe(2);
-    expect(names()).toContain('1 demo(s) in this project could not be found: b.dem.');
+    expect(names()).toContain('1 demo in this project could not be found: b.dem. Its highlights can\'t be captured until it\'s back.');
   });
 
   it('does not count a row that left while its file was read again', async () => {
@@ -437,6 +438,59 @@ describe('Start Capture Batch', () => {
   });
 });
 
+describe('a demo switched to a copy while its split runs', () => {
+  it('stays known as being split under its new path (#2137)', async () => {
+    const a = row('a.dem');
+    const end = beginDemoJob(a.path, DEMO_JOB.SPLIT);
+    themedConfirm.mockResolvedValueOnce(true);
+    await setUp([a]).offerIdenticalCopies([{ demo: { path: 'E:/a copy.dem' }, sameAs: a, queued: true }], true);
+    expect(a.path).toBe('E:/a copy.dem');
+    expect(demoJobOf(a)).toBe(DEMO_JOB.SPLIT);
+    end();
+    expect(demoJobOf(a)).toBeNull();
+  });
+});
+
+// A relocated row's analyzer cache entry follows it and the queue is grouped
+// again, so its match and half come back without a scan (#1973).
+describe('a relocated row is handed on for its match and half', () => {
+  it('Use found copy hands on the rows it moved, and not the ones it left', async () => {
+    const [a, b] = [missingRow('a.dem', 'E:/a.dem'), missingRow('b.dem', 'E:/b.dem')];
+    const onRelocated = vi.fn(async () => {});
+    const app = setUp([a, b], { onRelocated });
+    matchDemoFiles.mockResolvedValueOnce(['same', 'different']);
+    await app.relocateFound([a, b]);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a.dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('Locate… hands on the row it moved', async () => {
+    const a = missingRow('a.dem');
+    const onRelocated = vi.fn(async () => {});
+    const app = setUp([a], { onRelocated });
+    pickPath.mockResolvedValueOnce('E:/new/a.dem');
+    matchDemoFiles.mockResolvedValueOnce(['same']);
+    await app.locateDemoByHand(a);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/new/a.dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('a switch to identical copies hands on every row it moved', async () => {
+    const a = row('a.dem');
+    const onRelocated = vi.fn(async () => {});
+    const app = setUp([a], { onRelocated });
+    themedConfirm.mockResolvedValueOnce(true);
+    await app.offerIdenticalCopies([{ demo: { path: 'E:/a copy.dem' }, sameAs: a, queued: true }], true);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a copy.dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('nothing is handed on when no row moved', async () => {
+    const a = missingRow('a.dem', 'E:/a.dem');
+    const onRelocated = vi.fn(async () => {});
+    matchDemoFiles.mockResolvedValueOnce(['different']);
+    await setUp([a], { onRelocated }).relocateFound([a]);
+    expect(onRelocated).not.toHaveBeenCalled();
+  });
+});
+
 describe('identical copies from scans that end close together (#2130)', () => {
   /** themedConfirm as the app's one dialog: a call answers the open one with
    *  its replacedAnswer, when it gave one, and isThemedConfirmOpen follows it. */
@@ -472,7 +526,7 @@ describe('identical copies from scans that end close together (#2130)', () => {
     await Promise.all([first, second]);
     expect([a.path, b.path]).toEqual(['E:/split/a_1.dem', 'E:/split/b_1.dem']);
     expect(refreshQueue).toHaveBeenCalledExactlyOnceWith(true);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 2 moved demo(s).', 'success');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 2 moved demos.', 'success');
   });
 
   it('Keep leaves both rows as they are, and both splits go on', async () => {
@@ -515,7 +569,7 @@ describe('identical copies from scans that end close together (#2130)', () => {
     await asked;
     expect([a.path, b.path]).toEqual(['C:/old/a.dem', 'E:/split/b_1.dem']);
     expect(renameDemoInTakeIndex).toHaveBeenCalledTimes(1);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 1 moved demo(s).', 'success');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 1 moved demo.', 'success');
   });
 
   it("one scan's copies notice and another scan's switch question wait for each other, and both scans go on", async () => {

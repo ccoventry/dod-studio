@@ -22,41 +22,44 @@
           <!-- Custom in-app dropdowns, not a native OS menu bar — Windows
                renders native menus with system chrome and offers no API to
                recolor them (see #122), so this is styled like the rest of
-               the app instead. Wired up by app_menu.js. -->
+               the app instead. Wired up by app_menu.js. Each label, the
+               menus' and their items', is a .menu-label span so its first
+               letter, the key that opens or picks it, can be underlined: the
+               button is a flex box, which ::first-letter skips (#2060). No
+               two items in one menu start with the same letter
+               (app_menu_logic.test.js). -->
           <nav class="nav-menubar">
             <div class="menu-dropdown" data-menu="file">
-              <button class="menu-dropdown-btn" id="file-menu-btn" data-str="NAV.FILE_MENU">File</button>
+              <button class="menu-dropdown-btn" id="file-menu-btn"><span class="menu-label" data-str="NAV.FILE_MENU">File</span></button>
               <div class="menu-dropdown-panel" id="file-menu-panel">
                 <button class="menu-dropdown-item" id="new-session-btn" data-str-title="NAV.NEW_SESSION_TITLE">
-                  <span data-str="NAV.NEW_SESSION_BUTTON">New Session</span><span class="menu-shortcut-hint">Ctrl+N</span>
+                  <span class="menu-label" data-str="NAV.NEW_SESSION_BUTTON">New Session</span><span class="menu-shortcut-hint">Ctrl+N</span>
                 </button>
                 <button class="menu-dropdown-item" id="load-project-btn" data-str-title="NAV.LOAD_SESSION_TITLE">
-                  <span data-str="NAV.LOAD_SESSION_BUTTON">Load Session</span><span class="menu-shortcut-hint">Ctrl+O</span>
+                  <span class="menu-label" data-str="NAV.LOAD_SESSION_BUTTON">Load Session</span><span class="menu-shortcut-hint">Ctrl+O</span>
                 </button>
-                <!-- #935: filled by recent_projects.js; opens on hover. -->
-                <div class="menu-dropdown-item menu-submenu" id="recent-projects-menu">
-                  <span data-str="NAV.OPEN_RECENT">Open Recent</span><span class="menu-shortcut-hint">▸</span>
+                <!-- #935: filled by recent_projects.js; opens on hover, or from the keys (app_menu.js, #2060). -->
+                <div class="menu-dropdown-item menu-submenu" id="recent-projects-menu" tabindex="-1">
+                  <span class="menu-label" data-str="NAV.OPEN_RECENT">Open Recent</span><span class="menu-shortcut-hint">▸</span>
                   <div class="menu-submenu-panel" id="recent-projects-panel"></div>
                 </div>
                 <button class="menu-dropdown-item" id="save-project-btn" data-str-title="NAV.SAVE_SESSION_TITLE">
-                  <span id="save-project-btn-label" data-str="NAV.SAVE_SESSION_BUTTON">Save Session</span><span class="menu-shortcut-hint">Ctrl+S</span>
+                  <span class="menu-label" id="save-project-btn-label" data-str="NAV.SAVE_SESSION_BUTTON">Save Session</span><span class="menu-shortcut-hint">Ctrl+S</span>
                 </button>
                 <!-- #938: rescan_recent.js. -->
-                <button class="menu-dropdown-item" id="rescan-recent-btn" data-str="NAV.RESCAN_RECENT" data-str-title="NAV.RESCAN_RECENT_TITLE">Rescan Recent Sessions…</button>
+                <button class="menu-dropdown-item" id="rescan-recent-btn" data-str-title="NAV.RESCAN_RECENT_TITLE"><span class="menu-label" data-str="NAV.RESCAN_RECENT">Rescan Recent Sessions…</span></button>
               </div>
             </div>
             <div class="menu-dropdown" data-menu="help">
-              <button class="menu-dropdown-btn" id="help-menu-btn" data-str="NAV.HELP_MENU">
-                Help
-              </button>
+              <button class="menu-dropdown-btn" id="help-menu-btn"><span class="menu-label" data-str="NAV.HELP_MENU">Help</span></button>
               <div class="menu-dropdown-panel" id="help-menu-panel">
-                <button class="menu-dropdown-item" id="update-check-btn" data-str="FOOTER.CHECK_UPDATES_BUTTON" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates">Check for Updates</button>
+                <button class="menu-dropdown-item" id="update-check-btn" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates"><span class="menu-label" data-str="FOOTER.CHECK_UPDATES_BUTTON">Check for Updates</span></button>
                 <!-- #1013: whats_new.js. -->
-                <button class="menu-dropdown-item" id="whats-new-menu-btn" data-str="WHATS_NEW.MENU_ITEM" data-str-title="WHATS_NEW.MENU_ITEM_TITLE">What's New</button>
-                <button class="menu-dropdown-item" id="report-menu-btn" data-str="REPORT.MENU_ITEM" data-str-title="REPORT.MENU_ITEM_TITLE">Report a problem / Suggest something…</button>
-                <button class="menu-dropdown-item" id="view-logs-btn" data-str="FOOTER.VIEW_LOGS_BUTTON" data-str-title="FOOTER.VIEW_LOGS_TITLE" title="Open today's activity log in Explorer">View Logs</button>
-                <button class="menu-dropdown-item" id="setup-menu-btn" data-str="SETUP.MENU_ITEM" data-str-title="SETUP.MENU_ITEM_TITLE">Setup…</button>
-                <button class="menu-dropdown-item" id="about-menu-btn" data-str="NAV.ABOUT_MENU">About</button>
+                <button class="menu-dropdown-item" id="whats-new-menu-btn" data-str-title="WHATS_NEW.MENU_ITEM_TITLE"><span class="menu-label" data-str="WHATS_NEW.MENU_ITEM">What's New</span></button>
+                <button class="menu-dropdown-item" id="report-menu-btn" data-str-title="REPORT.MENU_ITEM_TITLE"><span class="menu-label" data-str="REPORT.MENU_ITEM">Report a problem / Suggest something…</span></button>
+                <button class="menu-dropdown-item" id="view-logs-btn" data-str-title="FOOTER.VIEW_LOGS_TITLE" title="Open today's activity log in Explorer"><span class="menu-label" data-str="FOOTER.VIEW_LOGS_BUTTON">View Logs</span></button>
+                <button class="menu-dropdown-item" id="setup-menu-btn" data-str-title="SETUP.MENU_ITEM_TITLE"><span class="menu-label" data-str="SETUP.MENU_ITEM">Setup…</span></button>
+                <button class="menu-dropdown-item" id="about-menu-btn"><span class="menu-label" data-str="NAV.ABOUT_MENU">About</span></button>
               </div>
             </div>
             <!-- #868: an update is out, or downloaded; update_chip.js. -->
@@ -453,7 +456,7 @@
                   <select id="config-capture-codec" data-str-title="CAPTURE_CONFIG.CAPTURE_CODEC_TITLE">
                     <option value="utvideo" data-str="CAPTURE_CONFIG.CODEC_UTVIDEO">Ut Video (fastest, recommended)</option>
                     <option value="ffv1" data-str="CAPTURE_CONFIG.CODEC_FFV1">FFV1 (smaller, slower)</option>
-                    <option value="x264_lossless" data-str="CAPTURE_CONFIG.CODEC_X264_LOSSLESS">x264 lossless (smallest, slowest)</option>
+                    <option value="x264_lossless" data-str="CAPTURE_CONFIG.CODEC_X264_LOSSLESS">x264 lossless (slowest)</option>
                     <option value="rawvideo" data-str="CAPTURE_CONFIG.CODEC_RAWVIDEO">Uncompressed (no CPU cost, huge)</option>
                   </select>
                   <p class="setting-hint" data-str="CAPTURE_CONFIG.CAPTURE_CODEC_UNVERIFIED_HINT">
@@ -2151,7 +2154,7 @@
          tracked work. Enumerates what would be lost and offers to save
          first. -->
     <div id="clear-all-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="clear-all-title" aria-describedby="clear-all-summary clear-all-target" style="max-width: 480px; padding: 20px;">
         <h2 id="clear-all-title" data-str="CLEAR_ALL_MODAL.TITLE_DEFAULT">Clear All Demos</h2>
         <p id="clear-all-summary"></p>
         <p id="clear-all-target"></p>
@@ -2167,7 +2170,7 @@
          Capture Studio project state (main.js's onCloseRequested handler).
          Same three-button shape as #clear-all-modal above. -->
     <div id="unsaved-changes-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="unsaved-changes-title" aria-describedby="unsaved-changes-summary unsaved-changes-target" style="max-width: 480px; padding: 20px;">
         <h2 id="unsaved-changes-title" data-str="UNSAVED_CHANGES_MODAL.TITLE">Unsaved Changes</h2>
         <p id="unsaved-changes-summary" data-str="UNSAVED_CHANGES_MODAL.MESSAGE">DoD Studio has unsaved changes. Save your session before closing?</p>
         <p id="unsaved-changes-target"></p>
@@ -2204,7 +2207,7 @@
          delete-confirmation call sites that don't need Clear All's
          Save-First escalation above. See issue #43. -->
     <div id="themed-confirm-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 420px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="themed-confirm-title" aria-describedby="themed-confirm-message" style="max-width: 420px; padding: 20px;">
         <h2 id="themed-confirm-title" data-str="THEMED_CONFIRM_MODAL.TITLE_DEFAULT">Confirm</h2>
         <p id="themed-confirm-message" style="white-space: pre-line;"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">

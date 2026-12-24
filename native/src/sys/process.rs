@@ -181,7 +181,8 @@ fn wait_until(wait: Duration, step: Duration, mut is_done: impl FnMut() -> bool)
 /// window, and logs a refusal of a process still running (#2148): a game
 /// taskkill can't end is left running after its batch, and the log is where
 /// that shows. A game already ending refuses too (Windows won't end a process
-/// that is terminating), and is gone a moment later, so it isn't logged.
+/// that is terminating): one gone by the time the process list is read isn't
+/// logged, but one still there, held open by its error box, is.
 pub fn kill_pid(pid: u32) {
     let mut cmd = std::process::Command::new("taskkill");
     cmd.args(["/F", "/PID", &pid.to_string()]);
