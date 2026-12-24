@@ -758,8 +758,13 @@ Two smaller ones found on the way:
   failed at the clip's end: may be cut off", the end toast counts it, and Render While Capturing
   never renders (or deletes) it. A take OBS also started late is named by the late start, and the
   clip the batch's end cut by the end.
+- **The clip the batch's end cut is a partial take on disk too (#2115).** Cancel, the game closing
+  or an error mid-clip ends the batch with that clip's recording running; the session's last stop
+  then succeeds and its state file reads whole. Only the batch's markers show the clip never
+  reached its `STOP_RECORD`, so the take check (`capture_manager::mark_cut_short`, a caught-up
+  batch's too) writes `cut_by_batch_end` into the take's state once it has found the clip.
 - **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
-  salvaged, or still `recording`) with a **Partial** mark and the reason
+  cut by the batch's end, salvaged, or still `recording`) with a **Partial** mark and the reason
   (`obs::take_state::partial_take`, which looks in the block above the scan's `take0000`), and take
   cleanup ("After a clip is finished", making room) never removes it: only Delete Take does.
 - **Automatic file splitting silently truncates a block.** `StopRecord` reports only the last piece,

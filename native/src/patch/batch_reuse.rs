@@ -114,7 +114,9 @@ pub fn game_to_reuse(facts: &ReuseFacts) -> Result<u32, String> {
 /// Sent to a reused game ahead of the batch's own early lines: stop whatever
 /// it is doing (a review, an earlier batch, a demo), and load the helper cfg
 /// with the batch's aliases, which a launch gets from `+exec` on its command
-/// line.
+/// line. The review's stop comes first and in the same message as the rest:
+/// the hook lets a running review's locked commands (`disconnect`) through
+/// only after it (#2129).
 pub const REUSE_LINES: &[&str] = &[
     "ds_demo_review stop",
     "ds_capture_batch stop",
@@ -309,5 +311,15 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    /// The hook refuses `disconnect` while a review runs, and lets it through
+    /// only when the review's own stop line came before it in the same
+    /// message (`goldsrc-hooks` `review_lock::StudioLines`, #2129).
+    #[test]
+    fn the_review_is_stopped_before_the_game_disconnects() {
+        let at = |line| REUSE_LINES.iter().position(|l| *l == line);
+        let stop = at("ds_demo_review stop").expect("the review's stop line");
+        assert!(stop < at("disconnect").expect("the disconnect"));
     }
 }

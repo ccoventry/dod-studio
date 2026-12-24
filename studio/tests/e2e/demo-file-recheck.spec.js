@@ -3,7 +3,7 @@
 // focus back, and back again when the file returns; Launch Preview names the
 // missing file instead of trying it. Driven against
 // tests/e2e/demo-file-recheck.html. See tests/e2e/README.md.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 async function gotoHarness(page) {
   await page.goto('/tests/e2e/demo-file-recheck.html');
@@ -41,7 +41,7 @@ test.describe('a demo file that changes while Studio is open', () => {
     await expect(toast(page)).toContainText('No longer where the queue says: harrington.dem');
     const logged = await page.evaluate(() => window.__mockInvocations
       .filter((i) => i.cmd === 'log_frontend_event').map((i) => i.args.message));
-    expect(logged.filter((l) => l.includes('looked at 2 demo file(s) again'))).toHaveLength(1);
+    expect(logged.filter((l) => l.includes('looked at 2 demo files again'))).toHaveLength(1);
   });
 
   test('once it is missing, the right-click menu dims what needs the file', async ({ page }) => {

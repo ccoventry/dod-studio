@@ -207,11 +207,11 @@ pub fn batch_file_playing(
 /// way (goldsrc-hooks `hlae_window.rs`). The batch's own init commands set
 /// both settings too, but only once the first demo has loaded, and an
 /// unfocused game loads a demo several times slower without the first (85 s
-/// for a 21-minute HLTV demo, measured). Sent ahead of [`start_lines`]'
-/// settle, so the game holds the user's screen and mouse for as short a time
-/// as it can. With `keep_game_behind` off the game stays in front, and the
-/// setting goes to 0 in case a game left from an earlier batch (#666) still
-/// has it on.
+/// for a 21-minute HLTV demo, measured). Sent ahead of [`start_lines`],
+/// which wait for the game (`game_handoff`), so the game holds the user's
+/// screen and mouse for as short a time as it can. With `keep_game_behind`
+/// off the game stays in front, and the setting goes to 0 in case a game left
+/// from an earlier batch (#666) still has it on.
 pub fn early_lines(keep_game_behind: bool) -> Vec<String> {
     use crate::patch::builder::{RUN_IN_BACKGROUND, STAY_BEHIND};
     let mut lines = vec![
@@ -224,7 +224,8 @@ pub fn early_lines(keep_game_behind: bool) -> Vec<String> {
     lines
 }
 
-/// The console line that starts `batch`'s file, once the game has settled.
+/// The console line that starts `batch`'s file: sent once a launched game has
+/// settled, or once one that is already open has run the early lines (#2121).
 /// A batch that plays a demo on another drive by its full path first turns
 /// the hook's other-drive opens on, in case the player turned them off.
 pub fn start_lines(batch: &RuntimeBatch) -> Vec<String> {
