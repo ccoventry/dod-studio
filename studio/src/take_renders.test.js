@@ -4,7 +4,7 @@ import { pruneTakeIndex, markBlockCaptured, resolveTake } from './take_index.js'
 import { attachCaptures, capturesToSave, recordCapture } from './take_record.js';
 import {
   rendersOf, recordRender, recordTakeFolderRenders, attachRenders, rendersToSave, carryRenders,
-  projectRenderedVideos, existingVideos, relocateRender, movedFromOf, forgetRender,
+  projectRenderedVideos, existingVideos, relocateRender, movedFromOf, forgetRender, unforgetRender,
 } from './take_renders.js';
 import * as before1085Renders from './test_fixtures/take_renders_before_1085.js';
 import * as before1264Index from './test_fixtures/take_index_before_1264.js';
@@ -322,5 +322,42 @@ describe('forgetRender (#1866)', () => {
     attachRenders(reopened, saved);
     expect(rendersOf(reopened, KEY)).toHaveLength(2);
     expect(projectRenderedVideos(reopened).map((v) => v.started_unix_ms)).toEqual([2]);
+  });
+
+  it('stays forgotten through a save in a build from before it', () => {
+    const index = project();
+    forgetRender(index, KEY, finished(1));
+    const json = saveProject(index, new Set([FIRST]));
+    // A build from before #1866 keeps a render's entry whole: it lists the
+    // video again, and saves the field it doesn't know back unchanged.
+    const old = { [KEY]: [FIRST] };
+    before1085Renders.attachRenders(old, JSON.parse(json).takeRenders);
+    const savedThere = JSON.parse(JSON.stringify(before1085Renders.rendersToSave(old)));
+    expect(savedThere[KEY][0].forgotten).toBe(true);
+    const reopened = { [KEY]: [FIRST] };
+    attachRenders(reopened, savedThere);
+    expect(projectRenderedVideos(reopened).map((v) => v.started_unix_ms)).toEqual([2]);
+  });
+});
+
+describe('unforgetRender (#1866)', () => {
+  it('lists a forgotten video again, from a copy of the entry, and only once', () => {
+    const index = { [KEY]: [FIRST] };
+    recordRender(index, KEY, finished(1));
+    recordRender(index, KEY, finished(2));
+    const [first] = projectRenderedVideos(index);
+    forgetRender(index, KEY, first);
+    expect(unforgetRender(index, KEY, first)).toBe(true);
+    expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1, 2]);
+    expect('forgotten' in rendersOf(index, KEY)[0]).toBe(false);
+    expect(unforgetRender(index, KEY, first)).toBe(false);
+  });
+
+  it('changes nothing for a video that was never forgotten, or a render the project does not have', () => {
+    const index = { [KEY]: [FIRST] };
+    recordRender(index, KEY, finished(1));
+    expect(unforgetRender(index, KEY, finished(1))).toBe(false);
+    expect(unforgetRender(index, KEY, finished(9))).toBe(false);
+    expect(unforgetRender(index, 'other', finished(1))).toBe(false);
   });
 });

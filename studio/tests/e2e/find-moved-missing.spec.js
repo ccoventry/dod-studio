@@ -1,7 +1,8 @@
 // clip_relink.js: the list of the videos Find Moved Videos still didn't find
 // (#1866). Pins that the result toast opens it, that each video shows where
 // it was last, that nothing is ticked at first, and that forgetting the
-// ticked ones takes them out of the project's list and the next scan.
+// ticked ones takes them out of the project's list and the next scan, until
+// the toast's Undo.
 import { test, expect } from './fixtures.js';
 
 async function loadHarness(page) {
@@ -49,4 +50,16 @@ test('forgetting a ticked video takes it out of the project and the next scan', 
   await expect(page.locator('#toast-container')).toContainText('1 of 1 still not found.');
   const scans = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'relink_rendered_clips'));
   expect(scans.at(-1).args.clips.map((c) => c.output_path)).toEqual(['E:\\Unsorted\\gskill_row12.mov']);
+});
+
+test('the forget toast\'s Undo lists the video again', async ({ page }) => {
+  await loadHarness(page);
+  await page.locator('#find-moved-videos-btn').click();
+  await page.locator('#toast-container').getByRole('button', { name: 'Show them…' }).click();
+  await page.locator('#moved-demos-modal .moved-demos-list label').first().click();
+  await page.locator('#moved-demos-use-btn').click();
+  await page.locator('#toast-container').getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('#toast-container')).toContainText('Undone: Find Moved Videos and Export Project to VEGAS count that video again.');
+  expect(await page.evaluate(() => window.__dirty)).toBe(2);
+  expect(await page.evaluate(() => window.__listedVideos())).toEqual(['E:\\Unsorted\\dyelife_row11.mov', 'E:\\Unsorted\\gskill_row12.mov']);
 });

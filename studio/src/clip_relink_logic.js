@@ -7,8 +7,7 @@
 
 import { STRINGS } from './strings.js';
 import { relocateRender } from './take_renders.js';
-import { fileNameOf, folderOf, shortFolder } from './path_display.js';
-import { driveLabel } from './setup_checklist.js';
+import { fileNameOf, folderOf, shortFolder, driveLabel } from './path_display.js';
 
 /** Whether a report entry says its video wasn't found anywhere: missing, or
  *  no path, but not a render a later one replaced. */

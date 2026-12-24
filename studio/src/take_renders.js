@@ -117,6 +117,15 @@ export function forgetRender(takeIndex, takeKey, render) {
   return true;
 }
 
+/** Takes back `forgetRender` (its toast's Undo): the render is listed and
+ *  looked for again. Returns true when the record changed. */
+export function unforgetRender(takeIndex, takeKey, render) {
+  const known = rendersOf(takeIndex, takeKey).find((entry) => sameRender(entry, render));
+  if (!known || known.forgotten !== true) return false;
+  delete known.forgotten;
+  return true;
+}
+
 /** Records every finished render in a take folder's history (#438). Returns
  *  how many were new to the project. */
 export function recordTakeFolderRenders(takeIndex, takeKey, history) {
