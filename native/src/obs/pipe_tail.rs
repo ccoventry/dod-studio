@@ -11,6 +11,7 @@
 //! `GOLDSRC_HOOKS_EVENTS=0`) never serves the pipe, so the log simply stays
 //! the source, exactly as before.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,8 +42,9 @@ impl PipeTailer {
     /// (it exits, or the batch kills it), or `cancel`, and lets go of the
     /// pipe on any of them.
     pub fn run(self, tx: Sender<Marker>, cancel: Arc<AtomicBool>, gate: Arc<MarkerGate>) {
+        let mut refused = HashSet::new();
         while !cancel.load(Ordering::Relaxed) {
-            let Some((pid, pipe)) = open_any_game() else {
+            let Some((pid, pipe)) = open_any_game(&mut refused) else {
                 std::thread::sleep(RETRY);
                 continue;
             };
@@ -161,17 +163,22 @@ fn forward(
     true
 }
 
-/// The first running `hl.exe` whose events pipe opens.
-fn open_any_game() -> Option<(u32, std::fs::File)> {
+/// The first running `hl.exe` whose events pipe opens and is served by that
+/// game (#1959). `refused` holds the games whose pipe another process serves,
+/// so each is logged once rather than at every retry.
+fn open_any_game(refused: &mut HashSet<u32>) -> Option<(u32, std::fs::File)> {
+    use crate::sys::game_remote::{EventsNotOpened, events_pipe_name, open_events_pipe};
     crate::sys::process::game_pids()
         .into_iter()
-        .find_map(|pid| {
-            let name = crate::sys::game_remote::events_pipe_name(pid);
-            std::fs::OpenOptions::new()
-                .read(true)
-                .open(name)
-                .ok()
-                .map(|pipe| (pid, pipe))
+        .find_map(|pid| match open_events_pipe(pid) {
+            Ok(pipe) => Some((pid, pipe)),
+            Err(EventsNotOpened::NotTheGame(why)) => {
+                if refused.insert(pid) {
+                    crate::log_markdown(&why.line(&events_pipe_name(pid), pid));
+                }
+                None
+            }
+            Err(EventsNotOpened::Open(_)) => None,
         })
 }
 

@@ -56,7 +56,7 @@ evaluating call until the dialog closes: click from a `setTimeout` (as above) an
 ## Related tools elsewhere
 
 - `goldsrc-hooks/tools/game_probe.py`: one scripted in-game test; `play_through.py` drives it. Both write their reports to `--out`, else `$DS_TEST_OUT/<tool>/<timestamp>`, else the system temp folder (which Windows may clean up): set `DS_TEST_OUT` to your test folder.
-- `goldsrc-hooks/tools/crash_report.py`: every game crash in the hook logs, grouped, known ones named.
+- `goldsrc-hooks/tools/crash_report.py`: every game crash in the hook logs, grouped, known ones named. It reads `%APPDATA%` only, and a `game_probe.py` run keeps its log in its own `<out>\dod-studio\logs`, so read that with `hook_log.py --report <out>\report.json` (or `--log`).
 - `goldsrc-hooks/tools/crosshair_frames.py`: whether a crosshair is drawn, frame by frame.
 - `native/examples/demo_integrity.rs`, `hl-demo-auditor --integrity`: deltas built on frames a demo lacks.
 - PR #1375 (unmerged) adds `analysis::repair` with its own frame walk and a `repair_compare` example; once

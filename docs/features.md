@@ -315,7 +315,7 @@ It logs to `%APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_YYYYMMDD.log`, and
 
 **Refuses to join a server, except an HLTV proxy.** While the DLL is loaded, `connect` and `listen` first ask the address what it is, and the game only joins an HLTV proxy that says VAC is off. Anything else is refused, with a console message and a hook-log line (issue #451): joining a VAC-secured server with it loaded is a ban risk. `connect local` (what `map` runs) still works. `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off. See `docs/vac_safety.md`.
 
-**Commands from Studio.** The DLL serves a local named pipe, `\\.\pipe\dodstudio-hl-<pid>`, and runs each line Studio writes to it as a console command on the next frame. Only the same Windows user on the same machine can write to it. Launch Preview, Review highlights, the Players settings and a batch's first demo use it. `GOLDSRC_HOOKS_REMOTE=0` turns it off.
+**Commands from Studio.** The DLL serves a local named pipe, `\\.\pipe\dodstudio-hl-<pid>`, and runs each line Studio writes to it as a console command on the next frame. Only the same Windows user on the same machine can write to it, and Studio uses this pipe and the next only when that game itself serves them (issue #1959). Launch Preview, Review highlights, the Players settings and a batch's first demo use it. `GOLDSRC_HOOKS_REMOTE=0` turns it off.
 
 **Events to Studio.** A second pipe, `\\.\pipe\dodstudio-hl-<pid>-events`, carries the pipeline's `[dod-studio]` markers from the game as the engine runs each `echo` (the DLL wraps `echo` through the engine's command list, with no per-build address). Markers from before Studio connects are sent when it does. `GOLDSRC_HOOKS_EVENTS=0` turns it off; Studio then reads `qconsole.log` as before (issue #434, step 1).
 
@@ -387,7 +387,7 @@ Command-line only: `setup_tools.py`, the per-type scripts, `--also` and `--extra
 | Demo type | "HLTV" if any HLTV message or camera-moving director command appears, else "POV". DoD Studio's own injected commands don't count, so a patched batch copy stays POV (#351), and so do the bookmarks of a Launch Preview copy from before #2269. |
 | Kill positions | Where both players stood at each kill, and the distance between them, from a replay of the entity snapshots (#448). The recording player's own position comes from its client data. On a POV demo, enemies out of the recorder's view have no position. |
 
-Analyses are cached as JSON in `%APPDATA%\dod-studio\analyzer_cache\v<N>\`, keyed by path and invalidated by size and modified time.
+Analyses are cached as JSON in `%APPDATA%\dod-studio\analyzer_cache\v<N>\`, keyed by path and invalidated by size and modified time. A demo pointed at its moved file (same file key) takes its entry with it, from an older schema folder too, and its match and half come back without a scan (#1973).
 
 ### 7.3 Highlights
 
