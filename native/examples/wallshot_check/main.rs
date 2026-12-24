@@ -3,8 +3,8 @@
 //! For every gun kill with both players' positions it asks four things and
 //! counts how they agree:
 //!
-//! - **rule**: `KillPosition::wallshot`, the analyzer's rule. A hole in a wall
-//!   and then one on the victim, on the kill's own frame.
+//! - **rule**: `KillPosition::wallshot`, the analyzer's rule: in the shot's
+//!   packet, a hole on a wall between the players and one on the victim.
 //! - **old**: the 2026-11 rule, any hole between the two within 0.15 s.
 //! - **sight**: what the map puts between the killer's eyes and the victim's
 //!   body: nothing, an object or the world. Needs the map's `.bsp`.
@@ -13,7 +13,7 @@
 //!   map must be solid somewhere on it.
 //!
 //!     cargo run --release -p native --example wallshot_check -- \
-//!         [--maps DIR]... [--clips FILE] [--csv FILE] <demo, folder or @list.txt>...
+//!       [--maps DIR]... [--clips FILE] [--csv FILE] <demo, folder or @list.txt>...
 //!
 //! `--maps` folders hold `<map>.bsp`; `dod/maps`, `dod_downloads/maps` and
 //! `dod_addon/maps` beside the demo's own folder are searched too. `--clips`
@@ -27,8 +27,8 @@
 
 mod sight;
 
+use analysis::Analysis;
 use analysis::entity_replay::{ClientDataReplay, EntityFields, EntityReplay, field_f32};
-use analysis::{Analysis, KillPosition};
 use dem::types::{Delta, EngineMessage, FrameData, MessageData, NetMessage, TempEntity};
 use native::maps::bsp::Bsp;
 use native::maps::bsp_entities::parse_entities;
@@ -123,9 +123,8 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
     };
     let mut players: EntityReplay<Pose> = EntityReplay::default();
     let mut recorder: ClientDataReplay<Pose> = ClientDataReplay::default();
-    let mut index = 0;
-    for frame in demo.directory.entries.iter().flat_map(|e| &e.frames) {
-        index += 1;
+    let frames = demo.directory.entries.iter().flat_map(|e| &e.frames);
+    for (index, frame) in frames.enumerate() {
         let FrameData::NetworkMessage(bt) = &frame.frame_data else {
             continue;
         };
@@ -266,8 +265,14 @@ struct Totals {
     rule: usize,
     old: usize,
     old_only: usize,
-    /// The rule's holes on another frame nearby, by how many frames off.
-    near_frames: BTreeMap<i64, usize>,
+    /// Kills with the rule's holes on another frame, by how many ms after the
+    /// kill (negative: before it). Up to 25 ms before, the rule counts them.
+    other_frame: BTreeMap<i64, usize>,
+    /// Holes between the two players on the kill's frame, by how far off the
+    /// line, in steps of 10 units.
+    off_line: BTreeMap<u32, usize>,
+    /// The player limit each demo's server info gives.
+    max_players: BTreeMap<u16, usize>,
     /// (rule, sight) to kills, where the map was found.
     against_sight: BTreeMap<(bool, String), usize>,
     /// What the map has on the bullet's own path, for the rule's kills.
@@ -295,22 +300,6 @@ fn read_clips(path: &str) -> Vec<Clip> {
         })
     };
     text.lines().filter_map(line).collect()
-}
-
-fn is_gun(kill: &KillPosition) -> bool {
-    use dod::Weapon as W;
-    !kill.weapon.is_projectile()
-        && !matches!(
-            kill.weapon,
-            W::Kabar
-                | W::GermanKnife
-                | W::BritishKnife
-                | W::Spade
-                | W::K98Bayonet
-                | W::EnfieldBayonet
-                | W::ButtStock
-                | W::Unknown
-        )
 }
 
 struct Run {
@@ -341,6 +330,7 @@ impl Run {
         let hltv = analysis.demo_info.demo_type == "HLTV";
         let totals = &mut self.totals[usize::from(hltv)];
         totals.demos += 1;
+        *totals.max_players.entry(raw.max_players).or_default() += 1;
         let stem = path.file_stem().unwrap().to_string_lossy().to_lowercase();
         let name = |id: &Option<analysis::PlayerGlobalId>| {
             let players = &analysis.state.players;
@@ -348,7 +338,7 @@ impl Run {
             player.map_or("?".to_string(), |p| p.name.replace(',', " "))
         };
         for kill in &analysis.state.kill_positions {
-            if kill.killer.is_none() || !is_gun(kill) {
+            if kill.killer.is_none() || !kill.weapon.fires_bullets() {
                 continue;
             }
             totals.gun_kills += 1;
@@ -386,14 +376,21 @@ impl Run {
             totals.rule += usize::from(kill.wallshot);
             totals.old += usize::from(old);
             totals.old_only += usize::from(old && !kill.wallshot);
-            if !kill.wallshot {
+            for hole in &own {
+                let (part, off) = along(hole.at, killer.origin, victim.origin);
+                let to_victim = ground(killer.origin, victim.origin) * (1.0 - part);
+                if part > 0.0 && to_victim > BODY_REACH && hole.entity != death.victim_entity {
+                    *totals.off_line.entry(off as u32 / 10 * 10).or_default() += 1;
+                }
+            }
+            if holes.is_none() {
                 let mut frames: Vec<usize> = near.iter().map(|h| h.frame).collect();
                 frames.dedup();
                 for frame in frames.into_iter().filter(|f| *f != death.frame) {
                     let on: Vec<Hole> = near.iter().filter(|h| h.frame == frame).copied().collect();
                     if both_holes(&on, &raw, death).is_some() {
-                        let off = frame as i64 - death.frame as i64;
-                        *totals.near_frames.entry(off).or_default() += 1;
+                        let ms = ((on[0].secs - death.secs) * 1000.0).round() as i64;
+                        *totals.other_frame.entry(ms).or_default() += 1;
                     }
                 }
             }
@@ -456,9 +453,14 @@ impl Run {
                 t.old, t.old_only
             );
             println!(
-                "  rule's holes on another frame, frames off: {:?}",
-                t.near_frames
+                "  rule's holes on another frame, ms from the kill: {:?}",
+                t.other_frame
             );
+            println!(
+                "  holes between the players, units off the line: {:?}",
+                t.off_line
+            );
+            println!("  player limits the demos give: {:?}", t.max_players);
             println!("  the map on the bullet's path, rule kills: {:?}", t.path);
             println!(
                 "  the map between eyes and body, by (rule, sight): {:?}",
