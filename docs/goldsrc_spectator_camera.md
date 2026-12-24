@@ -894,8 +894,8 @@ pitch is moved back to 2 s before the client's. No code is patched. In a POV
 demo played as POV `g_iUser3` is the recorder's own and is never written, but a
 noted clock more than 0.5 s ahead of the client's is moved back the same way
 (#1970). The recorder's own mortar is never noted more than a frame's step back
-ahead of the clock (a POV demo's clock almost never steps back, and then by 1
-to 17 ms, #927), so only a jump past the demo's end, or a load that noted a
+ahead of the clock (a POV demo's clock almost never steps back, #927; the
+steps back measured, in HLTV demos, are 1 to 17 ms), so only a jump past the demo's end, or a load that noted a
 later clock, puts it that far ahead; closer than that, the game's easing
 amplifies nothing and is left as stock draws it. Live
 play is never touched; a POV demo under `dem_forcehltv 1` counts as HLTV. A view

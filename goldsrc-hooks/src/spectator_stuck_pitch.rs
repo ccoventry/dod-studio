@@ -109,10 +109,10 @@ const NOTED_OFFSET_AT: usize = 2;
 const EASING_SECONDS: f32 = 1.0;
 const PAST_EASING: f32 = 2.0 * EASING_SECONDS;
 /// How far a noted clock may be ahead of a POV demo's before it is moved
-/// back. A POV demo's clock (almost) never steps back, and then by 1 to 17 ms
-/// (`docs/goldsrc_dod_quirks.md`, #927), so a real mortar's clock is never
-/// this far ahead; for `t` down to minus this, `3t^2 - 2t^3` is at most 1, so
-/// nothing is thrown off.
+/// back. A POV demo's clock (almost) never steps back (#927); the steps back
+/// measured, in HLTV demos, are 1 to 17 ms (`docs/goldsrc_dod_quirks.md`), so
+/// a real mortar's clock is never this far ahead; for `t` down to minus this,
+/// `3t^2 - 2t^3` is at most 1, so nothing is thrown off.
 const POV_AHEAD_SECONDS: f32 = 0.5;
 
 /// `g_iUser3`'s address, resolved against [`SCANNED_BASE`]; 0 when not found.
@@ -793,7 +793,8 @@ mod tests {
 
     /// The recorder's own mortar, deployed or put away at 30 s: the second
     /// of easing after it is what the recording showed. 29.983 s: the clock
-    /// stepped back 17 ms on the next frame, the most measured (#927).
+    /// stepped back 17 ms on the next frame, the most measured, in an HLTV
+    /// demo (#927).
     #[test]
     fn a_pov_demos_own_mortar_easing_is_kept() {
         for now in [30.0, 30.25, 30.5, 30.99, 29.999, 29.983] {
