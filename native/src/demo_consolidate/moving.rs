@@ -65,7 +65,8 @@ pub(super) fn copy_file(
 ) -> Result<(), MoveError> {
     let part = part_of(to);
     let copied = copy_to(from, &part, cancel, on_bytes).and_then(|()| {
-        move_no_replace(&part, to).map_err(|e| match e.kind() {
+        // A virus scan can hold the file just written for a moment (#2013).
+        retry_while_in_use(|| move_no_replace(&part, to)).map_err(|e| match e.kind() {
             std::io::ErrorKind::AlreadyExists => MoveError::Failed(msg::TARGET_EXISTS.into()),
             _ => failed_at(to)(e),
         })

@@ -601,6 +601,31 @@ fn a_batch_cut_off_keeps_its_undo() {
     assert_eq!(undoable(&folders.logs), None);
 }
 
+/// A virus scan opens the part file while it is written: the copy waits for
+/// it rather than fail.
+#[cfg(windows)]
+#[test]
+fn a_copy_held_open_for_a_moment_still_takes_its_name() {
+    use crate::sys::file_in_use::IN_USE_PAUSE;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("consolidate_part_held");
+    let (from, to) = (dir.join("from.dem"), dir.join("to.dem"));
+    std::fs::write(&from, b"demo").unwrap();
+    let mut scan = None;
+    copy_file(&from, &to, &AtomicBool::new(false), &mut |_| {
+        // Shared for reading and writing, not for a rename.
+        let mut open = std::fs::File::options();
+        let held = open.read(true).share_mode(3).open(part_of(&to)).unwrap();
+        scan = Some(std::thread::spawn(move || {
+            std::thread::sleep(IN_USE_PAUSE);
+            drop(held);
+        }));
+    })
+    .unwrap();
+    scan.unwrap().join().unwrap();
+    assert_eq!(std::fs::read(&to).unwrap(), b"demo");
+}
+
 /// A batch cut off in its first copy left nothing to undo: the next run
 /// clears its log and its half-written copy.
 #[test]
