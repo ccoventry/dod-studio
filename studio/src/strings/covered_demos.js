@@ -95,6 +95,7 @@ export const COVERED_DEMOS_STRINGS = {
     keptLog: (n) => `[copies] kept ${n} demo(s) that are copies of others; not asked about again in this project`,
     OFFER_STALE_LOG: '[copies] the question about copies was answered after another project took their place: nothing kept or removed',
     HELD_LOG: '[copies] not asking about copies in this project now: a batch or a review may still use their highlights',
+    busyStayLog: (paths) => `[copies] staying while a Split or Repair of them runs, whatever copy holds their highlights: ${paths.join(', ')}`,
     HELD_AFTER_YES_LOG: '[copies] no copy removed: a batch or a review that started while the question was open may still use their highlights',
     DISK_UNREAD_LOG: "[copies] could not check the copies' files on disk: no demo was left out or removed",
     failedLog: (err) => `[copies] could not look for copies among the demos just added: ${err}`,

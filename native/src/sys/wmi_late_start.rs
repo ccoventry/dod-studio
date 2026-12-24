@@ -258,7 +258,7 @@ mod tests {
         let ping = move |args: &[String]| {
             std::process::Command::new(r"C:\Windows\System32\PING.EXE")
                 .args(args)
-                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .creation_flags(crate::sys::CREATE_NO_WINDOW)
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap()
