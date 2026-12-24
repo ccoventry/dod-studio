@@ -30,7 +30,16 @@ pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 
 /// Configs the engine executes on its own at start-up. Everything else is only
 /// reached by being `exec`'d from one of these.
-const ENTRY_POINTS: &[&str] = &["valve.rc", "config.cfg", "autoexec.cfg", "userconfig.cfg"];
+///
+/// `valve.rc` is the engine's own first `exec` (`Host_Init`); `autoexec.cfg`
+/// and `config.cfg` run at start too (`docs/goldsrc_dod_quirks.md`, "Command
+/// Precedence"). `userconfig.cfg` is not one of them: the game runs it only
+/// through an `exec` line, so it is followed like any other `exec`. The usual
+/// one is the `exec userconfig.cfg` the engine writes as the last line of each
+/// `config.cfg` it saves (`Host_WriteConfiguration` in ReHLDS, a rebuild of
+/// the engine). With no such line the game leaves it unrun: the #2214 test
+/// run saw it not run by itself on both builds (#2273).
+const ENTRY_POINTS: &[&str] = &["valve.rc", "config.cfg", "autoexec.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
 /// folder of hundreds — cannot turn a scan into a hang.

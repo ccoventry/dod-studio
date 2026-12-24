@@ -229,6 +229,59 @@ fn a_config_nothing_execs_sets_nothing_but_is_still_reported() {
     assert_eq!(scan.unreferenced[0].file_name().unwrap(), "movie.cfg");
 }
 
+/// `userconfig.cfg` runs only when a config that runs execs it (#2273): the
+/// engine does not run it by itself.
+#[test]
+fn a_userconfig_nothing_execs_sets_nothing() {
+    let dir = scratch("userconfig_alone");
+    std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
+    std::fs::write(
+        dir.join("userconfig.cfg"),
+        "r_decals \"0\"\nmirv_fov \"105\"\n",
+    )
+    .unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(
+        scan.effective("r_decals").unwrap().file_name(),
+        "config.cfg"
+    );
+    assert!(scan.effective("mirv_fov").is_none(), "{:?}", scan.settings);
+    assert_eq!(scan.unreferenced.len(), 1);
+    assert_eq!(scan.unreferenced[0].file_name().unwrap(), "userconfig.cfg");
+}
+
+#[test]
+fn a_userconfig_execd_from_config_cfg_counts_where_the_exec_is() {
+    // The engine's own shape: every config.cfg it saves ends with this line.
+    let dir = scratch("userconfig_from_config");
+    std::fs::write(
+        dir.join("config.cfg"),
+        "r_decals \"300\"\nexec userconfig.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "r_decals \"0\"\n").unwrap();
+
+    let scan = scan(&dir);
+    let effective = scan.effective("r_decals").unwrap();
+    assert_eq!(effective.value, "0");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+    assert!(scan.unreferenced.is_empty(), "{:?}", scan.unreferenced);
+}
+
+#[test]
+fn a_userconfig_execd_from_autoexec_cfg_counts() {
+    let dir = scratch("userconfig_from_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "exec userconfig.cfg\n").unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "mirv_fov \"105\"\n").unwrap();
+
+    let scan = scan(&dir);
+    let effective = scan.effective("mirv_fov").unwrap();
+    assert_eq!(effective.value, "105");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+    assert!(scan.unreferenced.is_empty(), "{:?}", scan.unreferenced);
+}
+
 fn init(commands: &[&str]) -> Vec<String> {
     commands.iter().map(|c| c.to_string()).collect()
 }

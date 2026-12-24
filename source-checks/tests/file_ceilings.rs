@@ -105,8 +105,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // into DemoPlayer.dll's interface (the x86 `player` module) to
     // `demo_seek/player.rs`. Then to its size (1028) plus 3% by the room rule (#2172).
     ("goldsrc-hooks/src/demo_seek.rs", 1059),
-    // `native`.
-    ("native/src/game_config/cfg_scan.rs", 1300),
+    // `native`. cfg_scan.rs raised from 1300 to 1345 (1306 plus 3%) by the
+    // userconfig.cfg fix (part of #2273): `ENTRY_POINTS`' doc comment says why
+    // that file is followed through an `exec`, not run at start.
+    ("native/src/game_config/cfg_scan.rs", 1345),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app.
     ("native/src/messages.rs", 2237),

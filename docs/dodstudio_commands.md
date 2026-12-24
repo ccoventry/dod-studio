@@ -909,8 +909,8 @@ whole list; the signed-off one, with the names open PRs add, is on #555.
   DoD Studio's own file): the hook reads a line with an old name as its new
   name and writes the file back with the new names.
 - **Your own `.cfg` files are never changed.** The Commands tab's warnings list
-  every line in `config.cfg`, `userconfig.cfg`, `autoexec.cfg` and the configs
-  they `exec` (such as `movie.cfg`) that still uses an old name, with the name
+  every line in `config.cfg`, `autoexec.cfg` and the configs they `exec`
+  (such as `userconfig.cfg` or `movie.cfg`) that still uses an old name, with the name
   that replaced it. Typing an old name in Initial or Scheduled Commands
   suggests the new one.
 
@@ -945,7 +945,7 @@ is added there). The old names are not in
 `goldsrc-hooks/ui/Commands.txt` or Studio's suggestions, but being commands
 they do show in the game console's own type-ahead, without a value. The Commands tab also
 names such a line in the configs the game runs at start (`config.cfg`,
-`autoexec.cfg`, `userconfig.cfg`, `valve.rc` and the files they `exec`) and the
+`autoexec.cfg`, `valve.rc` and the files they `exec`, such as `userconfig.cfg`) and the
 files Initial Commands `exec`, so it moves off the deprecated name. The
 `dodstudio_` names above print nothing.
 
