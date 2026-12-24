@@ -16,9 +16,9 @@ import { escapeHtml } from './html.js';
 import { STRINGS } from './strings.js';
 import { setAuditorFooter } from './auditor_footer.js';
 import { fileNameOf } from './path_display.js';
-import { clockFloor, durationTextMs } from './time_format.js';
+import { durationTextMs } from './time_format.js';
 import { sizeText } from './analyzer_damage.js';
-import { repairProgressBar, repairResultText, repairGapsTitle } from './repair_view.js';
+import { repairProgressBar, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairThenSplit } from './repair_split.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
 
@@ -163,10 +163,11 @@ export function createRepairPane() {
     const before = d.repaired
       ? `<span class="split-done-chip" title="${escapeHtml(R.alreadyRepairedTitle(fileNameOf(d.repaired)))}">${escapeHtml(R.ALREADY_REPAIRED_CHIP)}</span>`
       : '';
+    const breaks = breaksAtCell(d.first_hole, sizeText);
     tr.innerHTML = `
       <td><input type="checkbox" class="repair-tick" checked /></td>
       <td><span class="repair-name" title="${escapeHtml(d.path)}">${escapeHtml(name)}</span> ${maps}${before}</td>
-      <td title="${escapeHtml(R.BREAKS_TITLE)}">${escapeHtml(R.breaksAt(clockFloor(d.first_hole.after_secs), sizeText(d.first_hole.bytes_unread)))}</td>
+      <td title="${escapeHtml(breaks.title)}">${escapeHtml(breaks.text)}</td>
       <td>${escapeHtml(sizeText(d.size_bytes))}</td>
       <td class="repair-result-cell"><button type="button" class="repair-row-btn">${escapeHtml(R.REPAIR_BUTTON)}</button>${maps ? ` <button type="button" class="repair-split-btn" title="${escapeHtml(R.REPAIR_SPLIT_TITLE)}">${escapeHtml(R.REPAIR_SPLIT_BUTTON)}</button>` : ''}<span class="repair-result"></span></td>`;
     const row = {
