@@ -279,7 +279,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
   // present. Not awaited: a background check shouldn't block startup.
-  initUpdater(settings, persistAppSettings, batchGuard);
+  initUpdater(settings, persistAppSettings, batchGuard, auditorPane);
   startWhatsNew();
   startCrashNotice(startProblemReport());
   initAppMenu();
@@ -454,7 +454,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     projectPath: projectSession.currentPath(),
   }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
-  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }), demosMoving: auditorPane.isMovingDemos });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
@@ -511,7 +511,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     openProject, startCapture: startCaptureFromOffer, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
-  startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,
+  startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, demoMoves: auditorPane,
     persistAppSettings: async () => { await reviewLibrary.flush(); await persistAppSettings(); } });
 
   // Clear Untracked / Selected / All and the tracked-work modal:

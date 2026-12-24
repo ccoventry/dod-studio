@@ -166,6 +166,16 @@ test('with a game open on another build of the map, Watch asks first and Cancel 
   expect(await invocations(page, 'watch_in_game')).toEqual([]);
 });
 
+test('both buttons are refused while the Demo Auditor moves demos (#872)', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => { window.__demosMoving = true; });
+  await watchButtons(page).first().click();
+  await testButtons(page).first().click();
+  await expect(page.locator('#toast-container')).toContainText('The Demo Auditor is moving demos.');
+  expect(await invocations(page, 'watch_in_game')).toHaveLength(0);
+  expect(await invocations(page, 'start_capture_batch')).toHaveLength(0);
+});
+
 test('a highlight with no kills is refused by both buttons', async ({ page }) => {
   await gotoHarness(page);
   await page.evaluate(() => { window.__demo.streaks[0].kills = []; window.__render(); });

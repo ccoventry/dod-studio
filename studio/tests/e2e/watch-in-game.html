@@ -45,7 +45,8 @@
     window.__demo = demo;
     initThemedConfirm();
     initDetailPane(() => [demo], () => {}, () => {});
-    createWatchInGame({ getState: () => ({ targetDrives: ['D:\\captures'] }) });
+    window.__demosMoving = false;
+    createWatchInGame({ getState: () => ({ targetDrives: ['D:\\captures'] }), demosMoving: () => window.__demosMoving });
     window.__render = () => renderDetailView(demo, 0);
     window.__render();
     window.__harnessReady = true;

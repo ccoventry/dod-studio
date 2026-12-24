@@ -1,7 +1,8 @@
 // close_guard.js
 // What stands between the user and losing work when the window closes or the
 // page reloads: a running batch (#545), running renders (#1439) or a combine
-// (#1496), a protocol-47 convert (#1553), an unsaved project, and a settings
+// (#1496), a protocol-47 convert (#1553), demos being moved into one folder
+// (#872), an unsaved project, and a settings
 // edit still in a focused field. Kept out of main.js,
 // which only wires (#683).
 
@@ -12,12 +13,14 @@ import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
+import { confirmCloseDuringConsolidate } from './consolidate_close_prompt.js';
 
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
- *   from project_session.js, persistAppSettings() saves the settings file.
+ *   from project_session.js, persistAppSettings() saves the settings file,
+ *   demoMoves auditor_pane.js's, whether its Consolidate is moving demos.
  */
-export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings }) {
+export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, persistAppSettings, demoMoves }) {
   // Settings are flushed before the window closes: list_editor.js (Init/Custom
   // Commands, numeric fields) only writes on 'change' (blur/Enter), so closing
   // while a field still has focus would otherwise drop an edit that's already
@@ -34,6 +37,9 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     // A protocol-47 Convert or Undo renames the user's demos: it stops after
     // the demo it is on (#1553).
     if (!(await confirmCloseDuringP47())) return;
+    // Consolidate or its Undo moves them (#872). Before the unsaved-changes
+    // question: the queue's rows follow the demos that moved.
+    if (!(await confirmCloseDuringConsolidate(demoMoves))) return;
     // Project state changed since the last save: offer save, discard or cancel.
     if (needsSavePrompt()) {
       const outcome = await requestUnsavedChangesConfirmation({ closing: true });

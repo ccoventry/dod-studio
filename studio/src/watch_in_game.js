@@ -47,9 +47,10 @@ function setBusy(value) {
 
 /**
  * Wires the rows' Try buttons. `getState()` gives `{ targetDrives }` for the
- * capture settings, as Start Capture Batch reads them.
+ * capture settings, as Start Capture Batch reads them; `demosMoving()` whether
+ * the Demo Auditor's Consolidate is moving demos now (#872).
  */
-export function createWatchInGame({ getState }) {
+export function createWatchInGame({ getState, demosMoving = () => false }) {
   const strip = document.getElementById('watch-progress');
   const lineEl = document.getElementById('watch-progress-text');
   const bar = document.getElementById('watch-progress-bar');
@@ -89,6 +90,8 @@ export function createWatchInGame({ getState }) {
     if (isTryBusy()) return STRINGS.WATCH_IN_GAME.BUSY;
     if (isCaptureRunning() || isCaptureStarting()) return STRINGS.WATCH_IN_GAME.CAPTURE_RUNNING;
     if (isBatchStillRunningInGame()) return STRINGS.WATCH_IN_GAME.STILL_RUNNING_IN_GAME;
+    // The game would play the demo from where it was.
+    if (demosMoving()) return STRINGS.WATCH_IN_GAME.DEMOS_MOVING;
     return null;
   };
 

@@ -21,13 +21,13 @@ describe('update_chip (#868)', () => {
   });
 
   it('waits for a running batch once the update has downloaded', () => {
-    const view = updateChipView({ version: '0.2.1', ready: true, batchRunning: true });
+    const view = updateChipView({ version: '0.2.1', ready: true, heldBy: 'batch' });
     expect(view.text).toBe('Restart after the batch');
     expect(view.title).toMatch(/batch/);
   });
 
   it('still names an update it has not downloaded during a batch', () => {
-    expect(updateChipView({ version: '0.2.1', batchRunning: true }).text).toBe('Update 0.2.1 available');
+    expect(updateChipView({ version: '0.2.1', heldBy: 'batch' }).text).toBe('Update 0.2.1 available');
   });
 
   it('checks again every few hours, not every few minutes', () => {
@@ -37,14 +37,21 @@ describe('update_chip (#868)', () => {
 
 describe('the update window during a batch', () => {
   it('holds Restart and Install, saying why', () => {
-    const view = updateButtonsView(true);
+    const view = updateButtonsView('batch');
     expect(view.held).toBe(true);
     expect(view.restartText).toBe('Restart after the batch');
     expect(view.restartTitle).toMatch(/batch/);
     expect(view.installTitle).toMatch(/closes DoD Studio/);
   });
 
+  it('holds them while demos are being moved too (#872)', () => {
+    const view = updateButtonsView('move');
+    expect(view.held).toBe(true);
+    for (const title of [view.restartTitle, view.installTitle]) expect(title).toMatch(/moving demos/);
+    expect(updateChipView({ version: '0.2.1', ready: true, heldBy: 'move' }).text).toBe('Restart after the move');
+  });
+
   it('gives them back when it ends', () => {
-    expect(updateButtonsView(false)).toEqual({ held: false, restartText: 'Restart to Apply', restartTitle: '', installTitle: '' });
+    expect(updateButtonsView(null)).toEqual({ held: false, restartText: 'Restart to Apply', restartTitle: '', installTitle: '' });
   });
 });

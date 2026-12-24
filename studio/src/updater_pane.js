@@ -2,6 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { checkForUpdate, downloadAndInstallUpdate, restartApp, getAppVersion, isDebugBuild, localGitBranch } from './ipc_bridge.js';
 import { notify } from './os_notifications.js';
+import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
@@ -19,7 +20,10 @@ function setStatus(text) {
 // The version a check found, and whether it has downloaded: shown on the menu
 // bar's update button (#868), and kept so a later check neither notifies
 // again for the same version nor undoes "Restart to update".
-const found = { version: null, ready: false, batchRunning: false };
+const found = { version: null, ready: false, heldBy: null };
+// What holds Restart and Install now: a capture batch (#1085), demos on the
+// move (#872).
+const holds = { batch: false, move: false };
 let notifiedVersion = null;
 // True from Download & Install's click until it fails: that button stays
 // disabled through the download whatever a batch does.
@@ -156,12 +160,13 @@ function showUpdateProgress() {
   if (container) container.style.display = 'block';
 }
 
-// Restart and Install wait out a running batch (#1085). Called each time a
-// batch starts or ends.
-function showBatchHold(batchRunning) {
-  found.batchRunning = batchRunning;
+// Restart and Install wait out a running batch and a Consolidate. Called each
+// time one starts (`on`) or ends.
+function showHold(reason, on) {
+  holds[reason] = on;
+  found.heldBy = (holds.batch && 'batch') || (holds.move && 'move') || null;
   showUpdateChip(found);
-  const view = updateButtonsView(batchRunning);
+  const view = updateButtonsView(found.heldBy);
   const restartBtn = document.querySelector('#restart-to-apply-btn');
   if (restartBtn) {
     restartBtn.disabled = view.held;
@@ -193,7 +198,7 @@ async function beginDownloadAndInstall() {
     // ipc_bridge.js already toasted; leave the button re-enabled so the user
     // can retry rather than getting stuck on a dead "Download & Install".
     installing = false;
-    if (downloadBtn) downloadBtn.disabled = found.batchRunning;
+    if (downloadBtn) downloadBtn.disabled = !!found.heldBy;
     if (progressContainer) progressContainer.style.display = 'none';
     setStatus(STRINGS.IPC.updateInstallFailed(err));
   }
@@ -212,11 +217,20 @@ async function beginDownloadAndInstall() {
  *  three never had a listener wired, so toggling them did nothing until
  *  whatever next unrelated action happened to trigger a save.
  *
- *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch. */
-export async function initUpdater(settings, persistSettings, batchGuard) {
+ *  `batchGuard` (batch_guard.js) holds Restart and Install during a batch,
+ *  and `demoMoves` (auditor_pane.js) while Consolidate moves demos (#872). */
+export async function initUpdater(settings, persistSettings, batchGuard, demoMoves) {
   const modal = document.querySelector('#update-modal');
   displayCurrentVersion();
-  batchGuard?.onChange(showBatchHold);
+  batchGuard?.onChange((running) => showHold('batch', running));
+  demoMoves?.onMovingChange((moving) => showHold('move', moving));
+  // Says why nothing happens, and returns true for the click to stop.
+  const refuseWhileHeld = () => {
+    if (batchGuard?.refuseDuringBatch()) return true;
+    if (!demoMoves?.isMovingDemos()) return false;
+    showToast(STRINGS.UPDATE_MODAL.MOVE_REFUSED_TOAST, 'info');
+    return true;
+  };
 
   for (const id of ['#update-check-btn', '#update-chip']) {
     document.querySelector(id)?.addEventListener('click', () => {
@@ -237,7 +251,7 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
 
   document.querySelector('#download-install-update-btn')
     ?.addEventListener('click', () => {
-      if (!batchGuard?.refuseDuringBatch()) beginDownloadAndInstall();
+      if (!refuseWhileHeld()) beginDownloadAndInstall();
     });
 
   document.querySelector('#restart-to-apply-btn')?.addEventListener('click', async () => {
@@ -246,7 +260,7 @@ export async function initUpdater(settings, persistSettings, batchGuard) {
     // place settings get saved. Without this, anything changed since the
     // last real save (not just in this modal) is silently lost the moment
     // the app relaunches.
-    if (batchGuard?.refuseDuringBatch()) return;
+    if (refuseWhileHeld()) return;
     await persistSettings?.();
     restartApp();
   });
