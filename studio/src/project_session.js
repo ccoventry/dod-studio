@@ -30,6 +30,7 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
+import { focusDialogBox } from './dialog_focus.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { closeMovedDemosDialog } from './moved_demos_dialog.js';
@@ -613,6 +614,7 @@ export function createProjectSession({
     if (unsavedChangesModal) {
       fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
       unsavedChangesModal.style.display = 'flex';
+      focusDialogBox(unsavedChangesModal);
     }
     return new Promise(resolve => { pendingUnsavedChangesResolve = resolve; });
   }

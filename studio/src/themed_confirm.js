@@ -5,6 +5,7 @@
 // for the richer tracked-delete case (with a Save-First escalation), this
 // generalizes the same "ask, await the answer" Promise shape for the plain
 // case that just needs a themed Confirm/Cancel. See issue #43.
+import { focusDialogBox } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 
 let pendingResolve = null;
@@ -55,7 +56,8 @@ function resolveAndClose(result) {
  * each `{ primary, secondary, title }` (a main line, a smaller second line,
  * or an array of them, one per line, and a hover text). `footer`: an optional line after the list.
  * `focusConfirm`: the confirm button takes focus, so Enter picks it; only for
- * a question whose yes loses nothing.
+ * a question whose yes loses nothing. Any other dialog's box takes it, where
+ * Enter picks nothing (dialog_focus.js).
  * `choices`: more answers than yes and no, `[{ id, label, destructive?,
  * primary? }]`, shown as buttons under the message. The promise then resolves
  * to the clicked one's `id`, or false for the cancel button; the confirm
@@ -122,6 +124,7 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
   }
   if (modal) modal.style.display = 'flex';
   if (focusConfirm) okBtn?.focus();
+  else focusDialogBox(modal);
   return new Promise((resolve) => { pendingResolve = resolve; });
 }
 

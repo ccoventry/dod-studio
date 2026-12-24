@@ -1635,6 +1635,12 @@ button.danger-btn {
   justify-content: center;
 }
 
+/* A dialog's box takes the focus as it opens (dialog_focus.js) only to keep
+   it off the page beneath; the box itself is nothing to press. */
+.modal-content:focus {
+  outline: none;
+}
+
 /* A confirmation opens on top of whichever modal asked for it (#356). With
    every .modal at 1000, DOM order decides, and a modal declared after this
    one would cover the confirm it opens. */
