@@ -7,6 +7,9 @@
 // puts that file in the row's place, rather than Repair alone, which would
 // write a second `_repaired-2.dem`.
 //
+// A kept repair that wrote another name (`_repaired-2.dem`, an older
+// `_repaired.dem` being there) is remembered, and that file offered first.
+//
 // Asked when shown, as split_status.js is: the file can be made or deleted
 // after the scan, so an answer is kept only a few seconds.
 
@@ -29,20 +32,37 @@ export function repairedCopyPath(path) {
  * @param {object} deps
  *   exist(paths) resolves one boolean per path (ipc_bridge's filesExist),
  *   or null when it could not tell; now() the clock in ms (tests).
- * @returns {{ last(path): string|null, check(path): Promise<string|null> }}
- *   the repaired copy's path when it is there, else null (also while
- *   unknown, so the row offers nothing more by default).
+ * @returns {{ last(path): string|null, check(path): Promise<string|null>, remember(path, copy): void }}
+ *   `last` and `check`: the repaired copy's path when it is there, else null
+ *   (also while unknown, so the row offers nothing more by default).
+ *   `remember(path, copy)`: the copy a kept repair of `path` wrote
+ *   (queue_repair.js, `result.written`). A repair takes the next free name
+ *   (`_repaired-2.dem` when an older `_repaired.dem` is there), so the
+ *   check offers that file first while it is there, then the first name.
  */
 export function createRepairedCopyCheck({ exist, now = () => Date.now() }) {
-  return createCachedCheck({
+  const kept = new Map(); // demo path -> the copy its kept repair wrote
+  const cached = createCachedCheck({
     keepMs: RECHECK_AFTER_MS,
     now,
     ask: async (path) => {
-      const copy = repairedCopyPath(path);
-      const found = await exist([copy]);
-      return Array.isArray(found) && found[0] === true ? copy : null;
+      const first = repairedCopyPath(path);
+      const wrote = kept.get(path);
+      const copies = wrote && wrote !== first ? [wrote, first] : [first];
+      const found = await exist(copies);
+      if (!Array.isArray(found)) return null;
+      return copies.find((_, i) => found[i] === true) ?? null;
     },
   });
+  return {
+    last: cached.last,
+    check: cached.check,
+    remember(path, copy) {
+      if (!copy) return;
+      kept.set(path, copy);
+      cached.remember(path, copy);
+    },
+  };
 }
 
 /** Studio's one checker, over IPC. */

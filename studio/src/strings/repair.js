@@ -180,6 +180,7 @@ export const REPAIR_STRINGS = {
       'not-found': 'no highlight in the repaired demo has the same player and kills',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: "another highlight's work went to the same highlight",
+      'own-work': 'the same highlight in the repaired demo, already in the queue, has work of its own, which was kept',
     },
     // Highlight Details' warning above the list (#1668, detail_damage_warning.js).
     DETAIL_REPAIR_BUTTON: 'Repair',
@@ -213,6 +214,8 @@ export const REPAIR_STRINGS = {
     queueAddRepairHead: (name) => `Adding the repair of ${name}`,
     queueAddRepairDoneLine: (elapsed) => `Done in ${elapsed}: added the repair of 1 demo`,
     queueAddRepairStartLog: (name) => `[repair] queue: adding the repair already saved next to ${name}`,
+    // A repair refused while Add its maps of the same demo runs (queue_repair_hint.js).
+    queueRepairBusySplitLog: (name) => `[repair] queue: ${name} not repaired: its maps are being added to the queue. Try again once that ends.`,
     queueKeptLog: (name, elapsed) => `[repair] queue: ${name} kept in the queue after ${elapsed}, the scan of its repair was cancelled or failed`,
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',

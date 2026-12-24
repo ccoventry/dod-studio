@@ -14,6 +14,35 @@ const hl = (kills, extra = {}) => ({
 const demo = (path, streaks, extra = {}) => ({ path, map_name: 'dod_lennon2', tickrate: 100, streaks, ...extra });
 const piece = (path, streaks, splitIndex = 0) => ({ ...demo(path, streaks), splitIndex });
 
+describe('carrying onto a piece that was already queued (#1735, Add its maps / Add its repair)', () => {
+  const kills = [[9000, 900, 'K98'], [9300, 903, 'BAR']];
+  const pieceKills = [[100, 10, 'K98'], [400, 13, 'BAR']];
+
+  it("never writes over the piece's own work, and lists the original's as not kept", () => {
+    const from = hl(kills, { notes: 'from original', curation: 'Keep' });
+    const to = hl(pieceKills, { notes: 'piece own note' });
+    const original = demo('a.dem', [from]);
+    const queued = { ...piece('a_split1_lennon2.dem', [to]), queuedBefore: true };
+    const result = matchSplitHighlights(original, [queued]);
+    expect(result.carried).toEqual([]);
+    expect(result.uncarried).toEqual([{ from, reason: UNCARRIED_REASON.OWN_WORK }]);
+    applyCarriedWork(original, result.carried);
+    expect(to.notes).toBe('piece own note');
+    expect(to.curation).toBeUndefined();
+    const report = carryReport(original, result, ['a_split1_lennon2.dem']);
+    expect(report.log.some((l) => l.includes('NOT KEPT') && l.includes('has work of its own') && l.includes('from original'))).toBe(true);
+    expect(report.toast.type).toBe('warning');
+  });
+
+  it("still carries onto an already-queued piece's highlight with no work, and onto a piece the scan added", () => {
+    const from = hl(kills, { notes: 'from original' });
+    const empty = hl(pieceKills);
+    expect(matchSplitHighlights(demo('a.dem', [from]), [{ ...piece('p.dem', [empty]), queuedBefore: true }]).carried[0].to).toBe(empty);
+    const fresh = hl(pieceKills, { status: 'Pending' });
+    expect(matchSplitHighlights(demo('a.dem', [from]), [{ ...piece('p.dem', [fresh]), queuedBefore: false }]).carried[0].to).toBe(fresh);
+  });
+});
+
 describe('matching a split demo\'s highlights (#217)', () => {
   it('finds the same kills when the piece restarts the clock', () => {
     const from = hl([[9000, 900, 'K98'], [9300, 903, 'BAR'], [9500, 905.2, 'K98']], { curation: 'Keep', notes: 'nice' });

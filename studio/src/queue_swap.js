@@ -10,24 +10,39 @@
 // later puts them in the same way, without writing them again
 // (queue_split.js, queue_repair.js).
 
-import { samePath } from './path_display.js';
+import { logFrontendEvent } from './ipc_bridge.js';
+import { fileNameOf, samePath } from './path_display.js';
+import { STRINGS } from './strings.js';
 
 /**
  * Scans `paths`, the demos written from `original`, into the queue and puts
  * them in its place. `app`: `getDemos()` the queue, `removeDemo(demo)` take
  * one row out of it, `scan(paths, opts)` queue_scan.js's scanFor, resolving
- * its whole result (`opts` is passed on, with `onAdded`). Once the scan
- * ends, `original`'s row comes out: the row itself, or the one at its path
- * when another scan rescanned it into a new object while this one waited.
- * When the scan was cancelled or failed, it stays, and the demos this scan
- * added come out again (one that was in the queue before, or that another
- * scan added meanwhile, is left in). Resolves to the original's row that
- * came out, which is the one to carry the work from, or null when the
- * original was kept. A scan that throws takes out what it added too, and
+ * its whole result (`opts` is passed on, with `onAdded`).
+ *
+ * The swap is done only when the scan ended (not cancelled, not failed) and
+ * every one of `paths` is in the queue afterwards: a file deleted since it
+ * was written is skipped by the scan, and the original then stays rather
+ * than lose its work to the pieces that are left (#1735). Then `original`'s
+ * row comes out: the row itself, or the one at its path when another scan
+ * rescanned it into a new object while this one waited.
+ *
+ * Otherwise the original stays, and the demos this scan added come out
+ * again (one that was in the queue before, or that another scan added
+ * meanwhile, is left in). `app.onMissing(files)`, when given, hears the
+ * file names a finished scan left out, for the caller's toast.
+ *
+ * Resolves null when the original was kept, else `{ from, added }`: `from`
+ * the original's row that came out, which is the one to carry the work
+ * from, or null when its row had already left the queue (nothing is carried
+ * then: its work went with it); `added` the paths this scan put in as new
+ * rows, so the carry knows which rows were already queued and may hold work
+ * of their own. A scan that throws takes out what it added too, and
  * rejects.
  */
 export async function swapInScanned(app, original, paths, opts = {}) {
   const { getDemos, removeDemo, scan } = app;
+  const name = fileNameOf(original.path);
   // The paths this scan added, as runScan reports them: told once they are
   // in, so a scan that throws afterwards still has them taken back.
   let added = [];
@@ -41,14 +56,20 @@ export async function swapInScanned(app, original, paths, opts = {}) {
     takeBack();
     throw err;
   }
-  if (result?.ok && !result.cancelled) {
-    const row = getDemos().find((d) => d === original)
-      ?? getDemos().find((d) => samePath(d.path, original.path))
-      ?? original;
-    removeDemo(row);
-    return row;
-  }
   if (Array.isArray(result?.added)) added = result.added;
+  if (result?.ok && !result.cancelled && paths.length > 0) {
+    const missing = paths.filter((p) => !getDemos().some((d) => samePath(d.path, p)));
+    if (missing.length === 0) {
+      const row = getDemos().find((d) => d === original)
+        ?? getDemos().find((d) => samePath(d.path, original.path))
+        ?? null;
+      if (row) removeDemo(row);
+      else logFrontendEvent(STRINGS.MAIN.queueSwapRowGoneLog(name));
+      return { from: row, added: [...added] };
+    }
+    logFrontendEvent(STRINGS.MAIN.queueSwapMissingLog(name, missing.map(fileNameOf)));
+    app.onMissing?.(missing.map(fileNameOf));
+  }
   takeBack();
   return null;
 }

@@ -25,6 +25,20 @@ describe('createRepairedCopyCheck (#1735)', () => {
     expect(await copy.check('C:/d/m.dem')).toBeNull();
   });
 
+  it('offers the copy a kept repair wrote (_repaired-2.dem) before an older _repaired.dem (#1735)', async () => {
+    const clock = { ms: 0 };
+    const exist = vi.fn().mockResolvedValueOnce([true, true]).mockResolvedValueOnce([false, true]);
+    const copy = createRepairedCopyCheck({ exist, now: () => clock.ms });
+    copy.remember('C:/d/m.dem', 'C:/d/m_repaired-2.dem');
+    expect(copy.last('C:/d/m.dem')).toBe('C:/d/m_repaired-2.dem');
+    clock.ms = RECHECK_AFTER_MS + 1;
+    expect(await copy.check('C:/d/m.dem')).toBe('C:/d/m_repaired-2.dem');
+    expect(exist).toHaveBeenCalledWith(['C:/d/m_repaired-2.dem', 'C:/d/m_repaired.dem']);
+    // Deleted since: the first name, when it is there.
+    clock.ms = 2 * RECHECK_AFTER_MS + 2;
+    expect(await copy.check('C:/d/m.dem')).toBe('C:/d/m_repaired.dem');
+  });
+
   it('answers null when the backend could not tell', async () => {
     const copy = createRepairedCopyCheck({ exist: vi.fn().mockResolvedValue(null) });
     expect(await copy.check('C:/d/m.dem')).toBeNull();

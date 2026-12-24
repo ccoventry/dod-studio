@@ -88,6 +88,15 @@ describe('piecesNextTo (#1735, Add its maps)', () => {
     expect(piecesNextTo('C:/demos/a.dem', null)).toEqual([]);
   });
 
+  it("reads the map's place after the demo's own stem, not from a _split<N>_ in the stem itself (#1735)", () => {
+    expect(piecesNextTo('C:/demos/m_split1_anzio.dem', ['m_split1_anzio_split1_armory.dem', 'm_split1_anzio_split2_anzio.dem'])
+      .map((p) => p.index)).toEqual([0, 1]);
+    expect(piecesNextTo('C:/demos/m_split1_anzio.dem', ['m_split1_anzio_repaired_split2_anzio.dem'])[0].index).toBe(1);
+    // A stem with regex characters, and a name that does not start with it.
+    expect(piecesNextTo('C:/demos/a+b (1).dem', ['A+B (1)_split2_flash.dem'])[0].index).toBe(1);
+    expect(piecesNextTo('C:/demos/a.dem', ['other_split1_x_split2_flash.dem'])[0].index).toBe(1);
+  });
+
   it('puts a name next to a demo', () => {
     expect(pathNextTo('D:\\x\\m.dem', 'm_repaired.dem')).toBe('D:\\x\\m_repaired.dem');
   });

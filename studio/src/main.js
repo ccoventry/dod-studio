@@ -328,6 +328,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
     renderQueue: queue.renderQueue,
+    addPieces: addSplitPieces, // Add its maps on a damaged row whose repair's maps are split (#1735)
   });
   setRepairDemoHandlers(repairHandlers);
   setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected() })); // Highlight Details' warning (#1668)

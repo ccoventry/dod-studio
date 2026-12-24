@@ -51,13 +51,22 @@ export function pathNextTo(demoPath, name) {
  * The pieces `files` (an answer's file names, split next to the demo at
  * `demoPath`) as a split's Written list, `[{ path, index }]`: `index` the
  * map's place in the demo from Split Maps' `_split<N>_` name, which tells
- * split_carry.js which piece holds the first map's highlights. A piece named
- * the way splits did before `_split<N>` has no index, and split_carry.js then
- * goes by the map's name. Pure.
+ * split_carry.js which piece holds the first map's highlights. It is read
+ * right after the demo's own stem (or its repair's, `<stem>_repaired`), so a
+ * demo whose own name holds `_split1_` is not misread; a name that does not
+ * start with the stem goes by its last `_split<N>_`. A piece named the way
+ * splits did before `_split<N>` has no index, and split_carry.js then goes
+ * by the map's name. Pure.
  */
 export function piecesNextTo(demoPath, files) {
+  const stem = fileNameOf(String(demoPath || '')).replace(/\.[^.]*$/, '');
+  const afterStem = new RegExp(`^${escapeRegExp(stem)}(?:_repaired)?_split(\\d+)_[^\\\\/]*\\.dem$`, 'i');
   return (files || []).map((name) => {
-    const n = /_split(\d+)_[^\\/]*\.dem$/i.exec(name);
+    const n = afterStem.exec(name) ?? /^.*_split(\d+)_[^\\/]*\.dem$/i.exec(name);
     return { path: pathNextTo(demoPath, name), index: n ? Number(n[1]) - 1 : undefined };
   });
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

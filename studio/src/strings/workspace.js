@@ -371,6 +371,7 @@ export const WORKSPACE_STRINGS = {
       'not-found': 'no highlight in the split demo has the same player and kills',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: 'another highlight\'s work went to the same highlight',
+      'own-work': 'the same highlight in the split demo, already in the queue, has work of its own, which was kept',
     },
     splitWorkText: ({ curation, status, picked, notes, clipName, range }) => [
       curation && `Review: ${curation}`,
@@ -395,6 +396,14 @@ export const WORKSPACE_STRINGS = {
     queueAddPiecesDoneLine: (elapsed) => `Done in ${elapsed}: added the maps of 1 demo`,
     queueAddPiecesStartLog: (name, count) => `[split] queue: adding the ${count} map${count === 1 ? '' : 's'} already split next to ${name}`,
     queueAddPiecesEndLog: (name, elapsed) => `[split] queue: ${name} swapped for its maps in ${elapsed}`,
+    // Add its maps refused while a repair of the same demo runs (queue_split.js).
+    queueAddPiecesBusyLog: (name) => `[split] queue: Add its maps for ${name} not started: a repair of it is running. Try again once it ends.`,
+    // queue_swap.js: the new demos' scan ended, but not every file is in the
+    // queue (deleted since), so the original stays; or the original's row
+    // had already left the queue, so nothing is carried.
+    queueSwapMissingLog: (name, files) => `[queue] ${name} kept in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not in the queue after the scan (deleted or moved?); the demos it added were taken back out`,
+    queueKeptMissing: (name, files) => `${name} stays in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} no longer next to it, so nothing was put in its place.`,
+    queueSwapRowGoneLog: (name) => `[queue] ${name} had left the queue before its new demos were in; nothing was carried to them`,
     // #217: the activity log's lines when picks are in demos with several
     // maps: one per demo naming what is captured and what is left out, or
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.

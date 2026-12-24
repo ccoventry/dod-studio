@@ -40,6 +40,7 @@ export const UNCARRIED_REASON = Object.freeze({
   NOT_FOUND: 'not-found',
   AMBIGUOUS: 'ambiguous',
   TAKEN: 'taken',
+  OWN_WORK: 'own-work',
 });
 
 /** True when `streak` carries anything the user set (what a split or a rescan carries). */
@@ -130,7 +131,11 @@ function rangeTarget(original, place) {
 /**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
- * `Written.index`) when known. Pure: changes nothing.
+ * `Written.index`) when known, and `queuedBefore` true for one that was in
+ * the queue already rather than added by the swap's own scan (Add its maps
+ * or Add its repair of files queued another way, #1735): its highlights may
+ * hold the user's own work, so a match that `hasWork` is never written over
+ * and is reported as OWN_WORK instead. Pure: changes nothing.
  *
  * Resolves `{ carried: [{ from, to, piece, start_index, end_index, narrowed }],
  * uncarried: [{ from, reason }], withWork }`.
@@ -146,6 +151,11 @@ export function matchSplitHighlights(original, pieces) {
     return result;
   }
   matchByKills(original, candidates, worked, new Set(), result);
+  const own = result.carried.filter((c) => c.piece.queuedBefore === true && hasWork(c.to));
+  if (own.length > 0) {
+    result.carried = result.carried.filter((c) => !own.includes(c));
+    own.forEach(({ from }) => result.uncarried.push({ from, reason: UNCARRIED_REASON.OWN_WORK }));
+  }
   return result;
 }
 

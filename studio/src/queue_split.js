@@ -23,6 +23,7 @@ import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
 import { piecesNextTo } from './split_status.js';
+import { isRepairing } from './queue_repair_hint.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -41,12 +42,17 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
 
   // The pieces are in the queue now: put the original's highlight work on
   // them, and say what didn't carry, in the activity log. `original` is the
-  // row that came out (queue_swap.js), whose work is the latest.
-  function carryWork(original, written) {
+  // row that came out (queue_swap.js), whose work is the latest; `added` the
+  // paths its scan put in as new rows. A piece that was queued already
+  // keeps the work it has (split_carry.js, queuedBefore).
+  function carryWork(original, written, added) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
-        return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
+        return demo && {
+          path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index,
+          queuedBefore: !added.some((p) => samePath(p, demo.path)),
+        };
       })
       .filter(Boolean);
     const result = matchSplitHighlights(original, pieces);
@@ -114,31 +120,41 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // when the scan threw. Resolves whether the pieces took its place.
   async function swapPieces(demo, written, job, within, { doneLine, endLog = null }) {
     const name = fileNameOf(demo.path);
-    let from = null;
+    let swap = null;
+    let missing = null;
     try {
-      from = await swapInScanned({ getDemos, removeDemo, scan }, demo, written.map((w) => w.path), { pickedFiles: true, within });
-      if (from) carryWork(from, written);
+      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } },
+        demo, written.map((w) => w.path), { pickedFiles: true, within });
+      if (swap?.from) carryWork(swap.from, written, swap.added);
     } finally {
       const elapsed = durationTextMs(progress.ms(job));
-      if (from) {
+      if (swap) {
         progress.end(job, doneLine(elapsed));
         if (endLog) logFrontendEvent(endLog(name, elapsed));
       } else {
-        progress.end(job, STRINGS.MAIN.queueSplitKept(name));
-        showToast(STRINGS.MAIN.queueSplitKept(name), 'warning', 10000);
+        // A piece deleted since: the row offers Split again, not Add its maps.
+        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, missing) : STRINGS.MAIN.queueSplitKept(name);
+        progress.end(job, kept);
+        showToast(kept, 'warning', 10000);
         logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name, elapsed));
       }
     }
-    return Boolean(from);
+    return Boolean(swap);
   }
 
   // Add its maps (#1735): `files`, the pieces split_status.js found split
   // next to `demo` (its own, or its repair's), go in its place as a split's
   // would, the work carried, nothing written again. A Cancel Scan during a
   // split or a Repair & Split leaves the row with its pieces on disk, and
-  // splitting again would write a second set ("name (2).dem").
+  // splitting again would write a second set ("name (2).dem"). Refused
+  // while a repair of the demo runs (queue_repair_hint.js): its scan would
+  // swap the same row out a second time.
   async function addSplitPieces(demo, files) {
     if (splitting.has(demo.path) || !files?.length) return false;
+    if (isRepairing(demo.path)) {
+      logFrontendEvent(STRINGS.MAIN.queueAddPiecesBusyLog(fileNameOf(demo.path)));
+      return false;
+    }
     splitting.add(demo.path);
     try {
       const name = fileNameOf(demo.path);
