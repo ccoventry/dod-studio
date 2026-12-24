@@ -12,7 +12,13 @@ import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
-import { setClosing } from './toast.js';
+import { setClosing, showToast } from './toast.js';
+import { STRINGS } from './strings.js';
+
+// How long after a rejected destroy the window must still be there to count
+// as not closed: well past the 1.5 s a rejected destroy's window was seen to
+// take to go (#2012), so a slow teardown never flashes the toast.
+const STILL_OPEN_AFTER_DESTROY_MS = 10000;
 
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
@@ -25,6 +31,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
   // in the in-memory state persistAppSettings() reads (a reproducible
   // data-loss case).
   const appWindow = getCurrentWindow();
+  let stillOpenTimer = null;
   appWindow.onCloseRequested(async (event) => {
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
@@ -43,14 +50,29 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       // handler; 'discard' falls through to close as-is either way.
     }
     // Studio is going now: a call racing the webview's teardown is logged
-    // without an error toast (#2012). A close that fails leaves Studio open,
+    // without an error toast (#2012). A save that fails leaves Studio open,
     // so its errors show again.
+    clearTimeout(stillOpenTimer);
     setClosing(true);
     try {
       await persistAppSettings();
-      await appWindow.destroy();
     } catch (err) {
       setClosing(false);
+      throw err;
+    }
+    try {
+      await appWindow.destroy();
+    } catch (err) {
+      // destroy itself can reject with "failed to send message to the
+      // webview" while the window still goes (seen 1.5 s later), so its
+      // rejection keeps the flag and is logged as a close-time error.
+      // Telling the two apart by outcome, not by the error's text: if this
+      // page still runs after the grace period, the window stayed, so the
+      // flag clears and the failure shows (#2012).
+      stillOpenTimer = setTimeout(() => {
+        setClosing(false);
+        showToast(STRINGS.CLOSE_FAILED(err?.message ?? err), 'error', 6000);
+      }, STILL_OPEN_AFTER_DESTROY_MS);
       throw err;
     }
   });

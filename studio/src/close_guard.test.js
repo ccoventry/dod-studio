@@ -16,6 +16,7 @@ vi.mock('./toast.js', () => closingFlag);
 
 const { startCloseGuard } = await import('./close_guard.js');
 const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
+const { STRINGS } = await import('./strings.js');
 
 function guard(overrides = {}) {
   const app = {
@@ -69,11 +70,56 @@ describe('close guard (#1747)', () => {
     expect(closingFlag.setClosing).toHaveBeenLastCalledWith(true);
   });
 
-  it('a close whose shutdown work fails clears the closing flag again', async () => {
+  it('a close whose settings save fails clears the closing flag again and never destroys the window', async () => {
     closingFlag.setClosing.mockClear();
     guard({ persistAppSettings: vi.fn(async () => { throw new Error('disk full'); }) });
+    destroy.mockClear();
     await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('disk full');
     expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('a destroy that rejects keeps Studio marked as closing, so its error shows no toast (#2012)', async () => {
+    vi.useFakeTimers();
+    closingFlag.setClosing.mockClear();
+    closingFlag.showToast.mockClear();
+    destroy.mockRejectedValueOnce('failed to send message to the webview');
+    guard();
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toBe('failed to send message to the webview');
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true]]);
+    vi.advanceTimersByTime(9999);
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true]]);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('a window still open well after its destroy rejected clears the flag and shows the failure (#2012)', async () => {
+    vi.useFakeTimers();
+    closingFlag.setClosing.mockClear();
+    closingFlag.showToast.mockClear();
+    destroy.mockRejectedValueOnce(new Error('window gone wrong'));
+    guard();
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('window gone wrong');
+    vi.advanceTimersByTime(10000);
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
+    expect(closingFlag.showToast).toHaveBeenCalledWith(STRINGS.CLOSE_FAILED('window gone wrong'), 'error', 6000);
+    vi.useRealTimers();
+  });
+
+  it('a second close cancels the first one\'s still-open check, so its own teardown shows no toast (#2012)', async () => {
+    vi.useFakeTimers();
+    closingFlag.setClosing.mockClear();
+    closingFlag.showToast.mockClear();
+    destroy.mockRejectedValueOnce('failed to send message to the webview');
+    guard();
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toBe('failed to send message to the webview');
+    vi.advanceTimersByTime(5000);
+    destroy.mockResolvedValueOnce();
+    await closeHandler({ preventDefault: () => {} });
+    vi.advanceTimersByTime(10000);
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true], [true]]);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it('a cancelled close never marks Studio as closing', async () => {

@@ -6,6 +6,8 @@ export const SHELL_STRINGS = {
   TOAST_DISMISS: 'Dismiss',
   // After an error toast's log line while Studio closes, when it isn't shown (toast.js, #2012).
   TOAST_NOT_SHOWN_CLOSING: '(not shown: Studio was closing)',
+  // The window's destroy call failed and Studio is still open well after it (close_guard.js, #2012).
+  CLOSE_FAILED: (message) => `DoD Studio could not close (${message}). Details are in the activity log (Help → View Logs).`,
   // ── Top Navigation / Header ─────────────────────────────────────────────
   NAV: {
     APP_TITLE: 'DoD Studio',
