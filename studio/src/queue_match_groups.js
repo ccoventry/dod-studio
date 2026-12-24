@@ -171,10 +171,12 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (running && place) progress.show(place.job, placed(place, groupingStepView(event.payload)));
   }).catch((err) => console.error('Failed to register match_group_progress listener:', err));
 
-  /** path -> number of the queued demos whose file is missing. */
-  function missingNumbers() {
+  /** path -> number of the queued demos that have one and weren't `grouped`:
+   *  their file is missing, or they were pointed at it while the grouping
+   *  ran. They keep it for the next one (#1973). */
+  function heldNumbers(grouped = new Set()) {
     return new Map(getDemos()
-      .filter((d) => d.missing && previous.has(d.path))
+      .filter((d) => !grouped.has(d.path) && previous.has(d.path))
       .map((d) => [d.path, previous.get(d.path)]));
   }
 
@@ -184,12 +186,9 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
       return;
     }
     const demos = getDemos().filter((d) => !d.missing);
-    // A queued demo whose file is missing isn't grouped, but keeps its number
-    // for when it's pointed at its file (#1973).
-    const missing = missingNumbers();
     if (!demos.length) {
       currentMatches = [];
-      previous = missing;
+      previous = heldNumbers();
       // Nothing left to group: a question about demos now gone goes too.
       onGrouped({ demos: [], matches: [], split_halves: [] });
       return;
@@ -202,10 +201,12 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (place) progress.show(place.job, placed(place, { ...groupingStepView(null), indeterminate: !within }));
     try {
       const grouping = await queueMatchGroups(demos.map((d) => d.path), parseMissing);
-      const numbers = stableNumbers(previous, grouping.matches || [], new Set(missing.values()));
+      // Taken now, not when asked: a demo can be pointed at its file meanwhile.
+      const held = heldNumbers(new Set((grouping.demos || []).map((d) => d.path)));
+      const numbers = stableNumbers(previous, grouping.matches || [], new Set(held.values()));
       currentMatches = applyGrouping(getDemos(), grouping, numbers);
       previous = new Map([
-        ...missingNumbers(),
+        ...held,
         ...getDemos().filter((d) => d.match_info).map((d) => [d.path, d.match_info.match]),
       ]);
       renderQueue();
@@ -237,12 +238,13 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
    */
   async function followRelocated(moves) {
     if (moves.length === 0) return;
-    const followed = await followRelocatedDemos(moves);
+    // Before the wait, so a grouping that ends meanwhile finds them.
     moves.forEach(({ from, to }) => {
       if (!previous.has(from)) return;
       previous.set(to, previous.get(from));
       previous.delete(from);
     });
+    const followed = await followRelocatedDemos(moves);
     if (followed || parseMissingByDefault()) await regroup();
   }
 

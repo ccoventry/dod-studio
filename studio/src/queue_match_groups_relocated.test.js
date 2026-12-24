@@ -87,9 +87,9 @@ describe('followRelocated', () => {
     expect([a.match_info.match, b.match_info.match]).toEqual([1, 2]);
   });
 
-  it('demos relocated one after another keep their match numbers', async () => {
-    // Three demos, each alone in a match. Their folder moves: one is pointed
-    // at its new file, and the others only after the queue was grouped again.
+  /** Three demos, each alone in a match, and the backend's answer when it
+   *  dates the matches in `order`. */
+  function threeMatches() {
     const names = ['a.dem', 'b.dem', 'c.dem'];
     const demos = names.map((name) => ({ path: `C:/old/${name}`, file_key: `k-${name}` }));
     const byPath = (order) => (paths) => {
@@ -100,21 +100,27 @@ describe('followRelocated', () => {
         split_halves: [],
       };
     };
-    const groups = createQueueMatchGroups({ getDemos: () => demos, renderQueue: vi.fn() });
-    h.grouping = byPath(names);
-    await groups.regroup();
-    const numbers = () => demos.map((d) => d.match_info?.match);
-    expect(numbers()).toEqual([1, 2, 3]);
-
-    // Dated the other way round from here on, so a lost number would show.
-    h.grouping = byPath(['c.dem', 'b.dem', 'a.dem']);
-    demos.forEach((d) => { d.missing = true; });
     const locate = (d) => {
       const from = d.path;
       d.path = from.replace('C:/old', 'E:/new');
       d.missing = false;
       return { from, to: d.path, file_key: d.file_key };
     };
+    const groups = createQueueMatchGroups({ getDemos: () => demos, renderQueue: vi.fn() });
+    return { names, demos, byPath, locate, groups, numbers: () => demos.map((d) => d.match_info?.match) };
+  }
+
+  it('demos relocated one after another keep their match numbers', async () => {
+    // Three demos, each alone in a match. Their folder moves: one is pointed
+    // at its new file, and the others only after the queue was grouped again.
+    const { names, demos, byPath, locate, groups, numbers } = threeMatches();
+    h.grouping = byPath(names);
+    await groups.regroup();
+    expect(numbers()).toEqual([1, 2, 3]);
+
+    // Dated the other way round from here on, so a lost number would show.
+    h.grouping = byPath(['c.dem', 'b.dem', 'a.dem']);
+    demos.forEach((d) => { d.missing = true; });
     await groups.followRelocated([locate(demos[0])]);
     // A new match meanwhile takes none of the missing demos' numbers.
     const added = { path: 'E:/new/d.dem', file_key: 'k-d' };
@@ -124,5 +130,25 @@ describe('followRelocated', () => {
     expect(added.match_info.match).toBe(4);
     await groups.followRelocated([locate(demos[1]), locate(demos[2])]);
     expect(numbers()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('demos relocated while a grouping runs keep their match numbers', async () => {
+    const { names, demos, byPath, locate, groups, numbers } = threeMatches();
+    h.grouping = byPath(names);
+    await groups.regroup();
+    demos.forEach((d) => { d.missing = true; });
+
+    // The grouping after the first relocation waits, and the others are
+    // pointed at their files before it answers.
+    const answer = byPath(['c.dem', 'b.dem', 'a.dem']);
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    h.grouping = async (paths) => { await gate; return answer(paths); };
+    const first = groups.followRelocated([locate(demos[0])]);
+    await vi.waitFor(() => expect(h.order.filter((o) => o === 'group')).toHaveLength(2));
+    const second = groups.followRelocated([locate(demos[1]), locate(demos[2])]);
+    release();
+    await Promise.all([first, second]);
+    await vi.waitFor(() => expect(numbers()).toEqual([1, 2, 3]));
   });
 });
