@@ -206,3 +206,108 @@ test.describe('master_pane totals row', () => {
   });
 });
 
+
+test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
+  const toasts = (page) => page.locator('#toast-container');
+
+  test("the row's garbage can keeps a demo being split and says why, then removes it once the split ends", async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
+    await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(row(page, 'gone.dem')).toHaveCount(1);
+    await page.evaluate(() => window.__endJob());
+    await row(page, 'gone.dem').locator('.list-editor-remove-btn').click();
+    await expect(row(page, 'gone.dem')).toHaveCount(0);
+  });
+
+  test('Clear Untracked keeps a demo being repaired and clears the others', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
+    await page.locator('#clear-untracked-btn').click();
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
+    await page.evaluate(() => window.__endJob());
+  });
+
+  const tick = (page, name) => row(page, name).locator('input[type="checkbox"]').check();
+  const warnings = (page) => page.locator('#toast-container .toast-warning');
+
+  test('Clear Selected keeps a ticked demo being split, ticked, and counts it nowhere as hidden by the search', async ({ page }) => {
+    await gotoHarness(page);
+    await tick(page, 'moved.dem');
+    await tick(page, 'gone.dem');
+    await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
+    await page.locator('#clear-selected-btn').click();
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 1 selected demo(s) from the queue?');
+    await page.locator('#themed-confirm-ok-btn').click();
+    await expect(row(page, 'moved.dem')).toHaveCount(0);
+    await expect(toasts(page)).toContainText('Removed 1 demo(s) from the queue.');
+    await expect(toasts(page)).not.toContainText('hidden by the search filter');
+    expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
+    expect(await page.evaluate(() => window.__checked())).toEqual(['C:\\demos\\gone.dem']);
+    await page.evaluate(() => window.__endJob());
+  });
+
+  test('Clear Selected keeps a demo whose repair starts while its confirm is open, with one toast', async ({ page }) => {
+    await gotoHarness(page);
+    await tick(page, 'moved.dem');
+    await tick(page, 'gone.dem');
+    await page.locator('#clear-selected-btn').click();
+    await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 2 selected demo(s) from the queue?');
+    await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
+    await page.locator('#themed-confirm-ok-btn').click();
+    await expect(row(page, 'moved.dem')).toHaveCount(0);
+    await expect(warnings(page)).toHaveCount(1);
+    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
+    await page.evaluate(() => window.__endJob());
+  });
+
+  test('Clear All keeps a demo being repaired, says why, and clears the others', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
+    await page.locator('#clear-all-btn').click();
+    await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    // here.dem has work on it, so the tracked-work modal asks, counting 2.
+    await expect(page.locator('#clear-all-summary')).toContainText('This removes 2 demos');
+    await page.locator('#clear-all-confirm-btn').click();
+    await expect(row(page, 'here.dem')).toHaveCount(0);
+    expect(await page.evaluate(() => window.__names())).toEqual(['gone.dem']);
+    await page.evaluate(() => window.__endJob());
+  });
+
+  test('Clear All keeps a demo whose split starts while its confirm is open, with one toast', async ({ page }) => {
+    await gotoHarness(page);
+    await page.locator('#clear-all-btn').click();
+    await expect(page.locator('#clear-all-summary')).toContainText('This removes 3 demos');
+    await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
+    await page.locator('#clear-all-confirm-btn').click();
+    await expect(row(page, 'here.dem')).toHaveCount(0);
+    await expect(warnings(page)).toHaveCount(1);
+    await expect(warnings(page)).toHaveText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    expect(await page.evaluate(() => window.__names())).toEqual(['gone.dem']);
+    await page.evaluate(() => window.__endJob());
+  });
+
+  test("the garbage can of a demo with work keeps it when its split starts while the confirm is open", async ({ page }) => {
+    await gotoHarness(page);
+    await row(page, 'here.dem').locator('.list-editor-remove-btn').click();
+    await expect(page.locator('#themed-confirm-message')).toContainText('Remove "here.dem" from the queue?');
+    await page.evaluate(() => window.__beginJob('here.dem', 'SPLIT'));
+    await page.locator('#themed-confirm-ok-btn').click();
+    await expect(warnings(page)).toHaveCount(1);
+    await expect(warnings(page)).toHaveText('"here.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    await expect(row(page, 'here.dem')).toHaveCount(1);
+    await page.evaluate(() => window.__endJob());
+  });
+
+  test('a remove the queue does for Review keeps a demo being split', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
+    expect(await page.evaluate(() => window.__removeQueued('gone.dem'))).toBe(false);
+    await expect(row(page, 'gone.dem')).toHaveCount(1);
+    await page.evaluate(() => window.__endJob());
+  });
+});

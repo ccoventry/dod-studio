@@ -85,7 +85,10 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  menu's own button (File or Help), which closes that menu or switches to
  *  it, as Space does. With the focus anywhere else (an empty Open Recent's
  *  own row, or a page control), Enter does nothing, rather than clicking
- *  whatever holds the focus. A letter picks the item it starts
+ *  whatever holds the focus. Space with the focus outside the menus does
+ *  nothing either: the mouse moving to the other menu gives a page control the
+ *  focus back while a menu is still open, and Space would press it. A space
+ *  typed into a text field stays the field's. A letter picks the item it starts
  *  (`rowForLetter`), however the menu was opened: a greyed item's letter
  *  does nothing, a submenu's opens it, and a letter no item starts does
  *  nothing. A letter typed into a text field stays the field's.
@@ -121,6 +124,11 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
         return;
       }
       const letter = isTextEntry(doc.activeElement) ? null : menuLetterFor(e);
+      if (isSpaceOutsideMenu(e, doc.activeElement)) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
       if (!letter && !OPEN_MENU_KEYS.has(e.key)) return;
       // Immediate, so a later capture listener on `win` doesn't hear it either.
       e.stopImmediatePropagation();
@@ -144,6 +152,13 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
 /** Whether `el` is a menu's own button or inside a menu's panel. */
 function isInMenu(el) {
   return !!el?.closest?.('.menu-dropdown');
+}
+
+/** Whether `e` is Space with the focus, `active`, outside the menus and not in
+ *  a text field: the open menu keeps it from pressing a control behind it.
+ *  Alt + Space stays Windows' own window menu. */
+function isSpaceOutsideMenu(e, active) {
+  return e.key === ' ' && !e.altKey && !isInMenu(active) && !isTextEntry(active);
 }
 
 /** Whether `el` is a menu's own button, File or Help. */
@@ -305,7 +320,10 @@ export function initAppMenu() {
       if (menu.classList.contains('open')) return;
       const anotherIsOpen = [...menus].some((m) => m !== menu && m.classList.contains('open'));
       if (anotherIsOpen) {
-        closeAll();
+        // The keys may have left the focus on an item of the menu that hides
+        // here: it goes back to where it was before them, rather than stay on
+        // a hidden item, which Space could press.
+        closeOpenMenu(focusBeforeKeys);
         showMenu(menu);
       }
     });
@@ -322,8 +340,8 @@ export function initAppMenu() {
     });
   });
 
-  /** Closes the open menu by a key, the focus going to `back`. */
-  function closeByKey(back) {
+  /** Closes the open menu; a focus on one of its items goes to `back`. */
+  function closeOpenMenu(back) {
     const panel = openPanel();
     closeAll();
     if (panel) focusAfterPick({ doc: document, panel, back });
@@ -336,7 +354,7 @@ export function initAppMenu() {
     menu: {
       rows: openRows,
       labelOf: (row) => row.querySelector(':scope > .menu-label')?.textContent ?? '',
-      close: () => closeByKey(focusBeforeKeys),
+      close: () => closeOpenMenu(focusBeforeKeys),
       closeForDialog: closeAll,
       openSubmenu,
       leaveSubmenu,

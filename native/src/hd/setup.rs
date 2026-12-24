@@ -401,7 +401,7 @@ fn unzip(zip: &Path, dest: &Path, cancel: &AtomicBool) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     }
     let mut child = cmd
         .spawn()
