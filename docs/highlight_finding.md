@@ -61,10 +61,10 @@ first one it hit, with that surface's entity (0 is the world), in the packet of 
 open can mark the victim, where the bullet left them, and what is behind them. A kill through a wall
 marks the wall's far side and the victim.
 
-**The rule.** In one packet, the kill's own or one at most 25 ms before it: a hole on the victim within
-48 units of where they stand, and a hole on something that is not a player between the killer and that
-hole, at most 24 units off the line. The `DeathMsg` is reliable and the holes are not, so it can come one
-packet after its shot (14 of 222 kills in the `dod_armory_b6` match, 6 to 18 ms late).
+**The rule.** In one packet, the kill's own or the one before it when that is at most 45 ms older: a hole
+on the victim within 48 units of where they stand, and a hole on something that is not a player between
+the killer and that hole, at most 24 units off the line. The `DeathMsg` is reliable and the holes are
+not, so it can come one packet after its shot (14 of 222 kills in the `dod_armory_b6` match).
 
 **Measured 2026-12-24** on three POV demos: `ci_fixture` (a test account against bots),
 `dodstudio_benchmark_anzio` and a full `dod_armory_b6` match, both recorded by the owner. A side script
@@ -74,7 +74,7 @@ that also takes the killer's place from the shot's own event placed both players
   line and one 130 off, so another player's bullet is not mistaken for the killing one.
 - 21 kills had a wall's hole there, and all 21 also had a hole on the victim.
 - The first rule tried (any hole near the line within 0.15 s, #449) adds 12 more kills. Their holes are
-  at least 37 ms from the kill, so another shot made them.
+  at least 37 ms from the kill, in other packets, and other shots made them.
 
 The analyzer marks 12 of those 21. For 8 it never knew where the killer stood (a POV demo places other
 players only while the recorder could see them), and 1 is a warm-up kill it drops. The recorder's own
