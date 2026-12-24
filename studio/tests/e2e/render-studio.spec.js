@@ -1014,7 +1014,7 @@ test.describe('start-up recovery dialog', () => {
     ]);
     await expect(page.locator('#render-jobs-tbody tr[data-job-id]')).toHaveCount(3);
     await expect(page.locator('#render-status')).toHaveText('Status: Render batch recovered — 2 takes queued');
-    await expect(page.locator('#toast-container')).toContainText('Recovered 1 completed, 2 pending render job(s).');
+    await expect(page.locator('#toast-container')).toContainText('Recovered 1 completed, 2 pending render jobs.');
   });
 
   test('a failed Recover toasts the error and puts the status line back', async ({ page }) => {

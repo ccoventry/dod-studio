@@ -41,7 +41,7 @@ test.describe('a demo file that changes while Studio is open', () => {
     await expect(toast(page)).toContainText('No longer where the queue says: harrington.dem');
     const logged = await page.evaluate(() => window.__mockInvocations
       .filter((i) => i.cmd === 'log_frontend_event').map((i) => i.args.message));
-    expect(logged.filter((l) => l.includes('looked at 2 demo file(s) again'))).toHaveLength(1);
+    expect(logged.filter((l) => l.includes('looked at 2 demo files again'))).toHaveLength(1);
   });
 
   test('once it is missing, the right-click menu dims what needs the file', async ({ page }) => {
