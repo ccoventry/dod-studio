@@ -707,7 +707,7 @@ anything survive to send `StopRecord`?** Where nothing does, OBS records until t
 | **`disconnect` in console** | **Nothing — hl.exe is alive and idle at the menu** (a seeking batch moves on to its next clip instead, measured 2026-10-26) | **Marker-silence watchdog**, fired live at 5 min 0 s |
 | Demo fails to load, or ends early | Same as `disconnect` | Same watchdog |
 | hl.exe freezes | Same as `disconnect` | Same watchdog |
-| OBS closed or crashes | Requests start failing | One reconnect, then abort the batch |
+| OBS closed or crashes during a batch | Requests start failing | One reconnect, then abort the batch. A crash when OBS is closed after a batch is OBS's own: see [OBS 32.1.x can crash when it is closed](#obs-321x-can-crash-when-it-is-closed-2351) |
 | dod-studio panics | — | Nothing. `panic = "abort"`, no unwind, no `Drop` |
 | dod-studio force-killed, or power cut | — | Nothing |
 
