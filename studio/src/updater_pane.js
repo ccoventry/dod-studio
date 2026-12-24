@@ -8,6 +8,7 @@ import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js'
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
 import { setMenuItemLabel } from './app_menu.js';
+import { isUpdateInstalling, setUpdateInstalling } from './update_install_state.js';
 
 function currentChannel() {
   return document.querySelector('#config-update-channel')?.value || 'stable';
@@ -26,9 +27,6 @@ const found = { version: null, ready: false, heldBy: null };
 // move (#872).
 const holds = { batch: false, move: false };
 let notifiedVersion = null;
-// True from Download & Install's click until it fails: that button stays
-// disabled through the download whatever a batch does.
-let installing = false;
 
 // Reflected on the Help menu's Check for Updates item (#update-check-btn,
 // moved from the footer into #help-menu-panel by #122) and on the update
@@ -176,7 +174,8 @@ function showHold(reason, on) {
   }
   const downloadBtn = document.querySelector('#download-install-update-btn');
   if (downloadBtn) {
-    downloadBtn.disabled = view.held || installing;
+    // Disabled through the download whatever a batch does.
+    downloadBtn.disabled = view.held || isUpdateInstalling();
     downloadBtn.title = view.installTitle;
   }
 }
@@ -185,7 +184,7 @@ async function beginDownloadAndInstall() {
   // Belt and braces: the button is never shown on a local or debug build,
   // and the backend refuses too.
   if (await isLocalOrDebugBuild()) return;
-  installing = true;
+  setUpdateInstalling(true);
   const downloadBtn = document.querySelector('#download-install-update-btn');
   const progressContainer = document.querySelector('#update-progress-container');
   setStatus(STRINGS.UPDATE_MODAL.STATUS_DOWNLOADING);
@@ -198,7 +197,7 @@ async function beginDownloadAndInstall() {
   } catch (err) {
     // ipc_bridge.js already toasted; leave the button re-enabled so the user
     // can retry rather than getting stuck on a dead "Download & Install".
-    installing = false;
+    setUpdateInstalling(false);
     if (downloadBtn) downloadBtn.disabled = !!found.heldBy;
     if (progressContainer) progressContainer.style.display = 'none';
     setStatus(STRINGS.IPC.updateInstallFailed(err));
@@ -282,6 +281,8 @@ export async function initUpdater(settings, persistSettings, batchGuard, demoMov
   });
 
   listen('update_ready', () => {
+    // From here only Restart closes Studio, which waits for demos on the move.
+    setUpdateInstalling(false);
     found.ready = true;
     const container = document.querySelector('#update-progress-container');
     if (container) container.style.display = 'none';

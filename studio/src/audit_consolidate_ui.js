@@ -7,6 +7,7 @@ import { listen } from '@tauri-apps/api/event';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { isTryBusy } from './watch_in_game_logic.js';
+import { isUpdateInstalling } from './update_install_state.js';
 import { STRINGS } from './strings.js';
 import {
   consolidatePlan, consolidateRun, consolidateUndo, consolidateUndoable, consolidateCancel,
@@ -160,11 +161,12 @@ export function createAuditConsolidate({
     movingListeners.forEach((listener) => listener(!!working));
   }
 
-  /// While a capture batch, Watch in Game or Test Capture runs or starts: says why nothing moves, and
-  /// returns true for the caller to stop.
-  function refuseDuringBatch() {
-    if (!isHeld() && !isTryBusy()) return false;
-    showToast(STRINGS.AUDITOR.CONSOLIDATE_HELD, 'info');
+  /// While a capture batch, Watch in Game or Test Capture runs or starts, or an update that will close
+  /// Studio installs: says why nothing moves, and returns true for the caller to stop.
+  function refuseWhileHeld() {
+    const updating = isUpdateInstalling();
+    if (!updating && !isHeld() && !isTryBusy()) return false;
+    showToast(updating ? STRINGS.AUDITOR.CONSOLIDATE_UPDATING : STRINGS.AUDITOR.CONSOLIDATE_HELD, 'info');
     return true;
   }
 
@@ -197,15 +199,15 @@ export function createAuditConsolidate({
   }
 
   startBtn?.addEventListener('click', async () => {
-    if (!ready || working || refuseDuringBatch()) return;
+    if (!ready || working || refuseWhileHeld()) return;
     const n = Number(startBtn.dataset.moves || 0);
     const ok = await themedConfirm(previewEl?.textContent ?? '', {
       title: STRINGS.AUDITOR.CONSOLIDATE_CONFIRM_TITLE,
       confirmLabel: STRINGS.AUDITOR.consolidateConfirmLabel(n),
       footer: STRINGS.AUDITOR.CONSOLIDATE_CONFIRM_FOOTER,
     });
-    // The question can stay open for long: a batch may have started since.
-    if (!ok || refuseDuringBatch()) return;
+    // The question can stay open for long: a batch or an update may have started since.
+    if (!ok || refuseWhileHeld()) return;
     const req = request();
     await runJob('run', () => consolidateRun(req), STRINGS.AUDITOR.consolidatedStatus,
       (outcome) => recycledFollowPairs(req, outcome));
@@ -222,8 +224,8 @@ export function createAuditConsolidate({
   });
 
   undoBtn?.addEventListener('click', async () => {
-    if (!undoable || working || refuseDuringBatch()) return;
-    if (!(await themedConfirm(STRINGS.AUDITOR.CONSOLIDATE_UNDO_CONFIRM)) || refuseDuringBatch()) return;
+    if (!undoable || working || refuseWhileHeld()) return;
+    if (!(await themedConfirm(STRINGS.AUDITOR.CONSOLIDATE_UNDO_CONFIRM)) || refuseWhileHeld()) return;
     await runJob('undo', () => consolidateUndo(), STRINGS.AUDITOR.undoneStatus);
   });
 

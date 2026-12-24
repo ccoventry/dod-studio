@@ -15,7 +15,9 @@ vi.mock('./ipc_bridge.js', () => ({
 const { createAuditConsolidate } = await import('./audit_consolidate_ui.js');
 const { consolidateUndo, consolidateCancel } = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
+const { themedConfirm } = await import('./themed_confirm.js');
 const { setTryBusy } = await import('./watch_in_game_logic.js');
+const { setUpdateInstalling } = await import('./update_install_state.js');
 const { STRINGS } = await import('./strings.js');
 
 /** The page's controls, each with what the module uses of an element. */
@@ -52,6 +54,7 @@ async function openPane(over = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   setTryBusy(false);
+  setUpdateInstalling(false);
 });
 
 describe('Consolidate and its Undo while they move demos (#872)', () => {
@@ -76,6 +79,17 @@ describe('Consolidate and its Undo while they move demos (#872)', () => {
     setTryBusy(true);
     clickUndo();
     await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith(STRINGS.AUDITOR.CONSOLIDATE_HELD, 'info'));
+    expect(consolidateUndo).not.toHaveBeenCalled();
+  });
+
+  it('does not start while an update installs, not even one begun behind the question', async () => {
+    const { clickUndo } = await openPane();
+    themedConfirm.mockImplementationOnce(async () => { setUpdateInstalling(true); return true; });
+    clickUndo();
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledWith(STRINGS.AUDITOR.CONSOLIDATE_UPDATING, 'info'));
+    clickUndo();
+    await vi.waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
+    expect(themedConfirm).toHaveBeenCalledOnce();
     expect(consolidateUndo).not.toHaveBeenCalled();
   });
 

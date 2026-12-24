@@ -151,6 +151,7 @@ export const AUDITOR_STRINGS = {
     },
     NOTHING_TO_CONSOLIDATE: 'Nothing to move or recycle.',
     CONSOLIDATE_HELD: 'A capture batch, Watch in Game or Test Capture is running and plays the demos where they are. Move them once it has finished.',
+    CONSOLIDATE_UPDATING: 'DoD Studio is installing an update, which closes it. Move the demos once it has restarted.',
     consolidateNoSpace: (need, free) => `Not enough space: the demos copied from other drives need ${need} and ${free} is free.`,
     CONSOLIDATE_CONFIRM_TITLE: 'Consolidate Demos',
     CONSOLIDATE_CONFIRM_FOOTER: 'Undo puts the moved demos back. Copies in the Recycle Bin can be restored from there. Other project files that list a moved demo will ask you to locate it.',
