@@ -116,6 +116,25 @@ fn a_recovered_batch_starts_with_a_config_rebuilt_from_autosave_and_settings() {
     );
 }
 
+/// Start keeps the folders its config came with, which an open project may
+/// have of its own (#1085), and takes Settings' once they change (#1430).
+#[test]
+fn start_takes_settings_export_folders_only_once_they_change() {
+    let manager = RenderManager::new();
+    manager.export_dirs().saved(&["C:/configuration".into()]);
+    manager.install_recovered(
+        session(vec![autosave_job("a", AutosaveJobStatus::Pending, true)]),
+        &settings(),
+    );
+    let dirs = || {
+        let (config, _) = start_config_of(&manager).expect("starts");
+        config.export_directories
+    };
+    assert_eq!(dirs(), vec![PathBuf::from("E:/exports")]);
+    manager.export_dirs().saved(&["D:/new".into()]);
+    assert_eq!(dirs(), vec![PathBuf::from("D:/new")]);
+}
+
 /// "Resumable renders" off (#1451): the cleanup before a batch makes room
 /// for the clips alone, with no fallback, so no take goes for segments.
 #[test]

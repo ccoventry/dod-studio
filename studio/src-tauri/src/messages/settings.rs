@@ -119,6 +119,10 @@ pub fn project_switched(from: impl Display, to: impl Display) -> String {
 /// Why a file or a candidate can't be used as the snapshot.
 pub const SNAPSHOT_NOT_A_SNAPSHOT: &str = "it has no `settings` block";
 
+/// Why no snapshot is taken at a start whose settings.json couldn't be read.
+pub const SNAPSHOT_NOT_FROM_RESET: &str =
+    "the settings file couldn't be read, so Configuration holds a new install's settings";
+
 /// The snapshot was taken: once per PC, the first start of a build with
 /// project settings.
 pub fn snapshot_taken(path: &Path, taken_at: &str, elapsed_ms: u128) -> String {

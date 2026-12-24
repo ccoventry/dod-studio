@@ -22,8 +22,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+use lock_recover::lock_or_recover;
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::settings_manager::SettingsManager;
 
 /// The snapshot's file name, in the app's settings folder.
 const FILE_NAME: &str = "project_settings_snapshot.json";
@@ -132,6 +135,21 @@ pub fn keep_snapshot_in(dir: &Path, candidate: Value) -> Result<KeptSnapshot, St
     }
 }
 
+/// [`keep_snapshot_in`], but with nothing taken when settings.json couldn't
+/// be read at this start (`settings_reset`, #1820): Configuration then holds
+/// a new install's settings, and a snapshot of those would be every older
+/// project's for good. The next start with a readable file takes it.
+fn keep_unless_reset(
+    dir: &Path,
+    candidate: Value,
+    settings_reset: bool,
+) -> Result<KeptSnapshot, String> {
+    if settings_reset && !matches!(read_snapshot(&dir.join(FILE_NAME)), Ok(Some(_))) {
+        return Err(crate::messages::settings::SNAPSHOT_NOT_FROM_RESET.to_string());
+    }
+    keep_snapshot_in(dir, candidate)
+}
+
 /// The app's settings folder, where settings.json is.
 fn settings_dir() -> PathBuf {
     crate::settings_manager::settings_path()
@@ -143,11 +161,15 @@ fn settings_dir() -> PathBuf {
 /// The frontend's one call, at every start: keeps `snapshot` if none was
 /// taken before, and answers with the one in effect. Logs the take, once.
 #[tauri::command(async)]
-pub async fn keep_project_settings_snapshot(snapshot: Value) -> Result<KeptSnapshot, String> {
+pub async fn keep_project_settings_snapshot(
+    state: tauri::State<'_, SettingsManager>,
+    snapshot: Value,
+) -> Result<KeptSnapshot, String> {
+    let settings_reset = lock_or_recover(&state.inner).kept.was_reset();
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         let dir = settings_dir();
-        let kept = keep_snapshot_in(&dir, snapshot)?;
+        let kept = keep_unless_reset(&dir, snapshot, settings_reset)?;
         if kept.taken {
             let taken_at = kept.snapshot["takenAt"].as_str().unwrap_or_default();
             native::log_markdown(&crate::messages::settings::snapshot_taken(
@@ -226,6 +248,22 @@ mod tests {
         );
         let again = keep_snapshot_in(&dir, snapshot(640)).expect("keep again");
         assert_eq!(again.snapshot["settings"]["picture"]["width"], 1280);
+    }
+
+    /// A start whose settings.json couldn't be read takes none (#1820), and
+    /// still answers with one taken before.
+    #[test]
+    fn a_reset_configuration_is_never_the_snapshot() {
+        let dir = Scratch::new("snapshot_reset");
+        assert!(keep_unless_reset(&dir, snapshot(1280), true).is_err());
+        assert!(!dir.path().join(FILE_NAME).exists());
+        assert!(
+            keep_unless_reset(&dir, snapshot(2560), false)
+                .expect("keep")
+                .taken
+        );
+        let later = keep_unless_reset(&dir, snapshot(1280), true).expect("the kept one");
+        assert_eq!(later.snapshot["settings"]["picture"]["width"], 2560);
     }
 
     /// Something that isn't a snapshot is refused, and nothing is written.

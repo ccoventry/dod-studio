@@ -33,6 +33,9 @@ pub struct KeptFields {
     /// The settings file couldn't be read at all, so these are a fresh
     /// install's settings, until the player has been told (#1820).
     reset: bool,
+    /// The same, for as long as this Studio runs: what the settings hold is
+    /// not what the player had.
+    stands_in: bool,
 }
 
 /// A saved value this build couldn't parse, and what it loaded in its
@@ -64,6 +67,13 @@ impl KeptFields {
     /// Marks these settings as standing in for a file that couldn't be read.
     pub fn mark_reset(&mut self) {
         self.reset = true;
+        self.stands_in = true;
+    }
+
+    /// Whether [`Self::mark_reset`] was called since Studio started, told or
+    /// not.
+    pub fn was_reset(&self) -> bool {
+        self.stands_in
     }
 
     /// True the first time it is asked after [`Self::mark_reset`], for the
@@ -100,6 +110,7 @@ pub fn read(text: &str) -> Option<AppSettings> {
         unread,
         told: false,
         reset: false,
+        stands_in: false,
     };
     Some(settings)
 }

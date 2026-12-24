@@ -32,7 +32,7 @@ use native::shared::paths::take_key;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -300,6 +300,9 @@ pub struct RenderManager {
     room_volume: Arc<RwLock<Option<String>>>,
     /// The export folders as Settings saved them last (#1430).
     export_dirs: LiveExportDirs,
+    /// `export_dirs`' change count as `last_config` took its folders: Start
+    /// takes Settings' list only when it changed after that.
+    config_dirs_count: AtomicU64,
     /// "Resumable renders" as Settings saved it last (#1451).
     resumable: LiveResumable,
     ffmpeg: LiveFfmpegPath,
@@ -396,6 +399,7 @@ impl RenderManager {
             capture_held: Arc::new(AtomicBool::new(false)),
             room_volume: Arc::new(RwLock::new(None)),
             export_dirs: LiveExportDirs::default(),
+            config_dirs_count: AtomicU64::new(0),
             resumable: LiveResumable::default(),
             ffmpeg: LiveFfmpegPath::default(),
         }
@@ -601,10 +605,11 @@ impl RenderManager {
         let queued = lock_or_recover(&self.last_config).clone();
         match queued {
             Some(mut config) => {
-                // The folders Settings has now, not the ones the last scan
-                // brought (#1430).
-                let live = self.export_dirs.dirs();
-                if !live.is_empty() {
+                // The folders Settings has now, when they changed after the
+                // last scan brought its own (#1430). Unchanged, the scan's
+                // stand: they may be the open project's (#1085).
+                let count = self.config_dirs_count.load(Ordering::SeqCst);
+                if let Some(live) = self.export_dirs.changed_since(count) {
                     config.export_directories = live;
                 }
                 Ok((config, starting))
@@ -625,6 +630,8 @@ impl RenderManager {
         let jobs = recovered_jobs(&session);
         match recovered_config(&session, settings) {
             Ok(config) => {
+                self.config_dirs_count
+                    .store(self.export_dirs.count(), Ordering::SeqCst);
                 *lock_or_recover(&self.last_config) = Some(config);
                 *lock_or_recover(&self.recovery_gap) = None;
             }
@@ -1313,6 +1320,8 @@ async fn scan_and_merge(
         payload.max_concurrent_renders,
     ));
 
+    // Read before the walk, so folders changed while it runs reach Start.
+    let dirs_count = state.export_dirs.count();
     // Open before the walk: a take whose delete ends from here on is left out
     // of this scan's merge, whatever its folder holds then (#2022).
     let scan = crate::take_leaving::scan_window();
@@ -1423,6 +1432,7 @@ async fn scan_and_merge(
     } else {
         // What the next Start runs with; a batch already rendering keeps the
         // config it started with.
+        state.config_dirs_count.store(dirs_count, Ordering::SeqCst);
         *lock_or_recover(&state.last_config) = Some(config);
         *lock_or_recover(&state.recovery_gap) = None;
     }

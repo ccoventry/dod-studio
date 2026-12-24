@@ -35,9 +35,17 @@ impl LiveExportDirs {
         read_or_recover(&self.0).clone()
     }
 
-    /// The list Settings has; empty only when it has none.
-    pub fn dirs(&self) -> Vec<PathBuf> {
-        self.snapshot().1
+    /// How many times the list has changed, for [`Self::changed_since`].
+    pub fn count(&self) -> u64 {
+        self.snapshot().0
+    }
+
+    /// The list Settings has, when it changed after `count` was read. A list
+    /// that didn't is not news to a caller with folders of its own: an open
+    /// project's differ from Settings' all along (#1085).
+    pub fn changed_since(&self, count: u64) -> Option<Vec<PathBuf>> {
+        let (now, dirs) = self.snapshot();
+        (now != count).then_some(dirs)
     }
 
     /// Follows the list for one render batch that started with
@@ -134,6 +142,19 @@ mod tests {
         live.saved(&["D:/clips".into()]);
         live.saved(&[" D:/clips".into(), "".into()]);
         assert_eq!(batch.current(), (&paths(&["D:/clips"])[..], false));
+    }
+
+    /// Start Render Batch keeps the folders its scan brought (an open
+    /// project's own, #1085) until Settings' list changes (#1430).
+    #[test]
+    fn only_a_change_after_the_count_was_read_is_news() {
+        let live = LiveExportDirs::default();
+        live.saved(&["E:/clips".into()]);
+        let count = live.count();
+        live.saved(&["E:/clips".into()]);
+        assert_eq!(live.changed_since(count), None);
+        live.saved(&["D:/clips".into()]);
+        assert_eq!(live.changed_since(count), Some(paths(&["D:/clips"])));
     }
 
     #[test]

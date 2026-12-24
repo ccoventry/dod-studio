@@ -586,6 +586,10 @@ fn an_unreadable_settings_file_resets_says_so_and_is_copied_on_save() {
     assert!(!fresh.decal_flush);
     assert!(fresh.kept.take_reset_notice(), "the toast is raised once");
     assert!(!fresh.kept.take_reset_notice(), "and only once");
+    assert!(
+        fresh.kept.was_reset(),
+        "still known, for the snapshot (#1085)"
+    );
 
     fresh.save_to(&path, "0.0.0-test").unwrap();
     assert_eq!(
