@@ -564,8 +564,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     SETTING_FOR_CVAR: {
       mirv_movie_fps: 'Output Format → Capture FPS',
       r_decals: 'Pipeline → Flush Decals Between Clips',
-      // Sent only when nothing else sets it, so each take records sound (#2300).
-      mirv_movie_export_sound: 'its own default, so takes have sound',
+      // Its 1 when nothing sets it, a config's own value when only a config does (#2300).
+      mirv_movie_export_sound: 'its sound export rule: 1, or the value a config sets',
     },
     UNKNOWN_SETTING: 'its own setting',
     BANNED_TITLE: 'These commands are not allowed:',

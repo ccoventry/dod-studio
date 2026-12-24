@@ -315,7 +315,7 @@ fn config_cfg_is_writable(game_dir: &Path) -> bool {
 /// back, so they come earlier — then everything set after it, nearest first.
 /// Which one is first matters: only the first command to touch a cvar displaces
 /// what the configs and init commands left it at. The rest displace each other.
-fn application_order(commands: &[CustomCommand]) -> Vec<&CustomCommand> {
+pub(super) fn application_order(commands: &[CustomCommand]) -> Vec<&CustomCommand> {
     let is_after = |c: &CustomCommand| c.relation == CommandRelation::After;
     let mut before: Vec<&CustomCommand> = commands.iter().filter(|c| !is_after(c)).collect();
     before.sort_by(|a, b| {

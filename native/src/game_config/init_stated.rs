@@ -1,9 +1,11 @@
 //! What Initial Commands state for a cvar, in the order they run: the lines
 //! typed there and, in a Seek Between Clips batch, the settings of each config
-//! an `exec` there runs (#1975).
+//! an `exec` there runs (#1975). Also the batch's one read of the start-up
+//! configs ([`start_up_scan`], #2300).
 
 use super::cfg_scan::{
-    CvarSetting, assigned_cvar, commands_in, demo_filter_rule, exec_target, follow_initial_exec,
+    CfgScan, CvarSetting, assigned_cvar, commands_in, demo_filter_rule, exec_target,
+    follow_initial_exec, scan,
 };
 use super::game_dir_for;
 use crate::patch::types::PatcherConfig;
@@ -12,13 +14,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// The followed `exec`s of one game folder while a batch holds it: how many
-/// holds are open, and the settings each `exec` (lowercased) found when the
-/// hold first read it.
+/// The configs of one game folder while a batch holds it: how many holds are
+/// open, the settings each `exec` (lowercased) found when the hold first read
+/// it, and the hold's first scan of the start-up configs.
 #[derive(Default)]
 struct Held {
     holds: usize,
     execs: HashMap<String, Arc<Vec<CvarSetting>>>,
+    scan: Option<Arc<CfgScan>>,
 }
 
 fn held_dirs() -> &'static Mutex<HashMap<PathBuf, Held>> {
@@ -26,10 +29,11 @@ fn held_dirs() -> &'static Mutex<HashMap<PathBuf, Held>> {
     HELD.get_or_init(Default::default)
 }
 
-/// Keeps what each Initial `exec` read for one game folder until dropped.
-/// A batch holds one while it builds its jobs, flush and recorded settings,
-/// so they all read each config once and agree even when the file is saved
-/// meanwhile, as `scan_cached` does for start-up configs (#1975).
+/// Keeps what each Initial `exec` and the start-up configs read for one game
+/// folder until dropped. A batch holds one while it builds its jobs, flush,
+/// sound export and recorded settings, so they all read each config once and
+/// agree even when the file is saved meanwhile (#1975), and the next batch
+/// reads it again (#2300).
 pub struct FollowedExecsHold(Option<PathBuf>);
 
 /// Starts a hold on the game folder `config` plays from (none when there is
@@ -60,6 +64,25 @@ impl Drop for FollowedExecsHold {
     }
 }
 
+/// The start-up configs' scan of `game_dir` (`cfg_scan::scan`): while a hold
+/// is open on that folder, the one read the hold made first, so a batch's
+/// calls agree; outside every hold a fresh read, so a config saved since the
+/// last batch counts in the next (#2300). `cfg_scan::scan_cached` is this.
+pub(super) fn start_up_scan(game_dir: &Path) -> Arc<CfgScan> {
+    if let Some(hit) = lock_or_recover(held_dirs())
+        .get(game_dir)
+        .and_then(|held| held.scan.clone())
+    {
+        return hit;
+    }
+    // Read outside the lock; a hold keeps the first read.
+    let scanned = Arc::new(scan(game_dir));
+    if let Some(held) = lock_or_recover(held_dirs()).get_mut(game_dir) {
+        return Arc::clone(held.scan.get_or_insert(scanned));
+    }
+    scanned
+}
+
 /// The settings of the config `command` (an `exec`) runs.
 fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
     let key = command.trim().to_lowercase();
@@ -82,7 +105,37 @@ fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
 
 /// The values `config`'s Initial Commands state for any of `names`, as
 /// `(name, value)` with the name as written, oldest first, so the caller
-/// takes the last one that parses, as the console does.
+/// takes the last one that parses, as the console does. [`init_stated_for`]
+/// without where each came from.
+pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(String, String)> {
+    init_stated_for(config, names)
+        .into_iter()
+        .map(|v| (v.cvar, v.value))
+        .collect()
+}
+
+/// One value Initial Commands state for a cvar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct InitValue {
+    /// The cvar, as written.
+    pub cvar: String,
+    pub value: String,
+    /// The config line it comes from, when an `exec` there ran it.
+    pub from_exec: Option<ExecLine>,
+}
+
+/// A line of a config an Initial `exec` ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ExecLine {
+    /// The file's name (`CvarSetting::file_name`).
+    pub file: String,
+    pub line: usize,
+    /// The `exec` command in Initial Commands that ran it, as split there.
+    pub exec: String,
+}
+
+/// The values `config`'s Initial Commands state for any of `names`, oldest
+/// first, each with the config line it comes from when an `exec` ran it.
 ///
 /// Only what the batch delivers counts. A Seek Between Clips batch
 /// (`hook_runs_batch`) runs every Initial Command through the console, so an
@@ -93,7 +146,7 @@ fn followed_settings(game_dir: &Path, command: &str) -> Arc<Vec<CvarSetting>> {
 /// commands as the console splits it (`;`, quotes, `//` comments), and an
 /// assignment is read as the value rules read it ([`assigned_cvar`]: any
 /// case, value unquoted). Reads configs; never writes one.
-pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(String, String)> {
+pub(super) fn init_stated_for(config: &PatcherConfig, names: &[&str]) -> Vec<InitValue> {
     let seeking = config.hook_runs_batch;
     let game_dir = if seeking { game_dir_for(config) } else { None };
     let wanted = |cvar: &str| names.iter().any(|n| cvar.eq_ignore_ascii_case(n));
@@ -109,13 +162,25 @@ pub(super) fn init_values_for(config: &PatcherConfig, names: &[&str]) -> Vec<(St
                         followed_settings(dir, &command)
                             .iter()
                             .filter(|s| wanted(&s.cvar))
-                            .map(|s| (s.cvar.clone(), s.value.clone())),
+                            .map(|s| InitValue {
+                                cvar: s.cvar.clone(),
+                                value: s.value.clone(),
+                                from_exec: Some(ExecLine {
+                                    file: s.file_name(),
+                                    line: s.line,
+                                    exec: command.clone(),
+                                }),
+                            }),
                     );
                 }
             } else if let Some((cvar, value)) = assigned_cvar(&command)
                 && wanted(&cvar)
             {
-                out.push((cvar, value));
+                out.push(InitValue {
+                    cvar,
+                    value,
+                    from_exec: None,
+                });
             }
         }
     }

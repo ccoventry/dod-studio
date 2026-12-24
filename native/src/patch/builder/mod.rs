@@ -281,7 +281,7 @@ pub fn plays_primer(hook_dll: bool) -> bool {
 /// block's take folder.
 /// Logs a warning for rolls shorter than the capture needs, a note for each
 /// Scheduled Command that runs during fast-forward and each post-roll cut at
-/// a demo's end.
+/// a demo's end, and whether the takes record sound (#2300).
 ///
 /// Errors when `game_path` has no parent folder or `primary_media_dir` is
 /// unset (`NotFound`), when a block fits on no capture drive, and when a
@@ -291,12 +291,16 @@ pub fn build_batch_queue(
     config: &PatcherConfig,
     global_arrays: &std::collections::HashMap<std::path::PathBuf, std::sync::Arc<Vec<f32>>>,
 ) -> Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>), std::io::Error> {
-    build_batch_queue_with(
+    let _configs_read_once = crate::game_config::hold_followed_execs(config);
+    let planned = build_batch_queue_with(
         raw_streaks,
         config,
         global_arrays,
         alloc::plannable_free_bytes,
-    )
+    )?;
+    // A capture batch's own line: a watch records nothing (#2300).
+    crate::game_config::sound_export::log_sound_export(config);
+    Ok(planned)
 }
 
 /// [`build_batch_queue`] for a batch that records nothing: Watch in Game
@@ -335,6 +339,9 @@ pub(super) fn build_batch_queue_with(
     global_arrays: &std::collections::HashMap<std::path::PathBuf, std::sync::Arc<Vec<f32>>>,
     free_of: impl FnMut(&std::path::Path) -> Option<u64>,
 ) -> Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>), std::io::Error> {
+    // Each config is read once for the whole plan, also when no caller holds
+    // them (`hold_followed_execs`), so every demo's jobs agree.
+    let _configs_read_once = crate::game_config::hold_followed_execs(config);
     let passes = plan_batch(&raw_streaks, config);
     warn_short_rolls(config);
 
@@ -358,7 +365,6 @@ pub(super) fn build_batch_queue_with(
 
     let mut helper_cfg = helper_cfg_preamble(config, &dod_dir);
     announce_capture_mode(config);
-    crate::game_config::sound_export::log_sound_export(config);
 
     let total_jobs = passes.len();
     let mut jobs = Vec::new();

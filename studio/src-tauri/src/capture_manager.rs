@@ -1595,10 +1595,10 @@ pub async fn start_capture_batch_impl(
                     // The jobs and the recorded settings were planned for a
                     // seeking batch, which counts what a config an Initial
                     // `exec` sets; patched, the filter drops that `exec`, so
-                    // the ring, the flush and the FOV go by the patched rule
-                    // (#1975).
+                    // the ring, the flush, the FOV and sound export go by the
+                    // patched rule (#1975, #2300).
                     patcher_config.hook_runs_batch = false;
-                    native::game_config::pin_decals_for_patched_batch(
+                    native::game_config::fit_jobs_to_patched_batch(
                         &mut patch_jobs,
                         &patcher_config,
                     );

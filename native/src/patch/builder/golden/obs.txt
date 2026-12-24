@@ -5,7 +5,6 @@ init	mirv_fov 90
 init	cl_righthand 1
 init	sys_autodir
 init	mirv_movie_fps 120
-init	mirv_movie_export_sound 1
 init	ds_capture_run_in_background 1
 init	ds_capture_stay_behind 1
 init	fps_override 1
@@ -40,7 +39,6 @@ init	mirv_fov 90
 init	cl_righthand 1
 init	sys_autodir
 init	mirv_movie_fps 120
-init	mirv_movie_export_sound 1
 init	ds_capture_run_in_background 1
 init	ds_capture_stay_behind 1
 init	fps_override 1
@@ -109,7 +107,6 @@ init	mirv_fov 90
 init	cl_righthand 1
 init	sys_autodir
 init	mirv_movie_fps 120
-init	mirv_movie_export_sound 1
 init	ds_capture_run_in_background 1
 init	ds_capture_stay_behind 1
 init	fps_override 1
@@ -172,7 +169,6 @@ init	mirv_fov 90
 init	cl_righthand 1
 init	sys_autodir
 init	mirv_movie_fps 120
-init	mirv_movie_export_sound 1
 init	ds_capture_run_in_background 1
 init	ds_capture_stay_behind 1
 init	fps_override 1
@@ -245,7 +241,6 @@ job 0: D:/demos/charlie_pov.dem -> <root>\game\dod\dodstudio_chain_01.dem (Some(
   init cl_righthand 1
   init sys_autodir
   init mirv_movie_fps 120
-  init mirv_movie_export_sound 1
   init ds_capture_run_in_background 1
   init ds_capture_stay_behind 1
   init fps_override 1
@@ -295,7 +290,6 @@ job 1: D:/demos/alpha_pov.dem -> <root>\game\dod\dodstudio_chain_02.dem (Some("m
   init cl_righthand 1
   init sys_autodir
   init mirv_movie_fps 120
-  init mirv_movie_export_sound 1
   init ds_capture_run_in_background 1
   init ds_capture_stay_behind 1
   init fps_override 1
@@ -382,7 +376,6 @@ job 2: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_03.dem (Some("
   init cl_righthand 1
   init sys_autodir
   init mirv_movie_fps 120
-  init mirv_movie_export_sound 1
   init ds_capture_run_in_background 1
   init ds_capture_stay_behind 1
   init fps_override 1
@@ -460,7 +453,6 @@ job 3: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_04.dem (Some("
   init cl_righthand 1
   init sys_autodir
   init mirv_movie_fps 120
-  init mirv_movie_export_sound 1
   init ds_capture_run_in_background 1
   init ds_capture_stay_behind 1
   init fps_override 1

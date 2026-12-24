@@ -24,7 +24,7 @@ use crate::patch::types::PatcherConfig;
 pub use capture_fov::{capture_fov, capture_fov_resolved, capture_fov_stated_by_init};
 pub use cfg_scan::{CfgScan, CvarSetting, WATCHED_CVARS, scan as scan_game_cfgs};
 pub use decal_ring::{ring_limit, ring_limit_from_game_config, ring_limit_stated_by_init};
-pub use init_commands::{final_init_commands, pin_decals_for_patched_batch, too_long_commands};
+pub use init_commands::{final_init_commands, fit_jobs_to_patched_batch, too_long_commands};
 pub use init_stated::{FollowedExecsHold, hold_followed_execs};
 
 /// The mod folder holding the game's configs, for a configured `hl.exe`.
