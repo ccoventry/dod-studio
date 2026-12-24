@@ -305,7 +305,10 @@ export function initAppMenu() {
       if (menu.classList.contains('open')) return;
       const anotherIsOpen = [...menus].some((m) => m !== menu && m.classList.contains('open'));
       if (anotherIsOpen) {
-        closeAll();
+        // The keys may have left the focus on an item of the menu that hides
+        // here: it goes back to where it was before them, rather than stay on
+        // a hidden item, which Space could press.
+        closeOpenMenu(focusBeforeKeys);
         showMenu(menu);
       }
     });
@@ -322,8 +325,8 @@ export function initAppMenu() {
     });
   });
 
-  /** Closes the open menu by a key, the focus going to `back`. */
-  function closeByKey(back) {
+  /** Closes the open menu; a focus on one of its items goes to `back`. */
+  function closeOpenMenu(back) {
     const panel = openPanel();
     closeAll();
     if (panel) focusAfterPick({ doc: document, panel, back });
@@ -336,7 +339,7 @@ export function initAppMenu() {
     menu: {
       rows: openRows,
       labelOf: (row) => row.querySelector(':scope > .menu-label')?.textContent ?? '',
-      close: () => closeByKey(focusBeforeKeys),
+      close: () => closeOpenMenu(focusBeforeKeys),
       closeForDialog: closeAll,
       openSubmenu,
       leaveSubmenu,
