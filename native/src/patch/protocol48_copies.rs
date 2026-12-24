@@ -377,8 +377,7 @@ mod tests {
         analysis::cache::store(
             cache,
             demo,
-            analysis::cache::stamp(demo).unwrap(),
-            &info,
+            &analysis::cache::DemoRead::now(demo, &info).unwrap(),
             &analysis::Analysis::default(),
         )
         .unwrap();

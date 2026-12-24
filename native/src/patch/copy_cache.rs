@@ -121,12 +121,12 @@ pub fn seed_entry(
     file_info: &analysis::cache::FileInfo,
     analysis: &analysis::Analysis,
 ) {
-    // The analysis is of the original's bytes, which the copy holds, so the
-    // copy's stamp now is the one to save it under.
-    let Some(copy_stamp) = analysis::cache::stamp(copy) else {
+    // `copy` is a whole file Studio wrote (`save_copy` renames it into
+    // place), not one being read, so its stamp now is its final one.
+    let Some(read) = analysis::cache::DemoRead::now(copy, file_info) else {
         return;
     };
-    let _ = analysis::cache::store(root, copy, copy_stamp, file_info, analysis);
+    let _ = analysis::cache::store(root, copy, &read, analysis);
 }
 
 /// Whether `copy`, about to be played for `original`, needs [`seed_analysis`]
@@ -378,8 +378,7 @@ mod tests {
         analysis::cache::store(
             &root,
             &original,
-            analysis::cache::stamp(&original).unwrap(),
-            &info,
+            &analysis::cache::DemoRead::now(&original, &info).unwrap(),
             &analysis,
         )
         .unwrap();
@@ -403,8 +402,7 @@ mod tests {
             analysis::cache::store(
                 &root,
                 demo,
-                analysis::cache::stamp(demo).unwrap(),
-                &info,
+                &analysis::cache::DemoRead::now(demo, &info).unwrap(),
                 &analysis::Analysis::default(),
             )
             .unwrap();
@@ -432,8 +430,7 @@ mod tests {
         analysis::cache::store(
             &root,
             &original,
-            analysis::cache::stamp(&original).unwrap(),
-            &info,
+            &analysis::cache::DemoRead::now(&original, &info).unwrap(),
             &analysis::Analysis::default(),
         )
         .unwrap();
@@ -454,8 +451,7 @@ mod tests {
         analysis::cache::store(
             &root,
             &trimmed,
-            analysis::cache::stamp(&trimmed).unwrap(),
-            &own,
+            &analysis::cache::DemoRead::now(&trimmed, &own).unwrap(),
             &analysis::Analysis::default(),
         )
         .unwrap();

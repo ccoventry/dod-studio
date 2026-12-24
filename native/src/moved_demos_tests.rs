@@ -728,8 +728,7 @@ fn moved_with_entry(root: &Path, old: &Path, new: &Path, content: &[u8]) -> Relo
     analysis::cache::store(
         root,
         old,
-        analysis::cache::stamp(old).unwrap(),
-        &info,
+        &analysis::cache::DemoRead::now(old, &info).unwrap(),
         &analysis::Analysis::default(),
     )
     .unwrap();

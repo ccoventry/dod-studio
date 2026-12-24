@@ -116,8 +116,7 @@ mod tests {
         analysis::cache::store(
             &root,
             &cached,
-            analysis::cache::stamp(&cached).unwrap(),
-            &info,
+            &analysis::cache::DemoRead::now(&cached, &info).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -127,8 +126,7 @@ mod tests {
         analysis::cache::store(
             &root,
             &cached_cloud,
-            analysis::cache::stamp(&cached_cloud).unwrap(),
-            &info,
+            &analysis::cache::DemoRead::now(&cached_cloud, &info).unwrap(),
             &Analysis::default(),
         )
         .unwrap();

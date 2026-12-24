@@ -84,15 +84,62 @@ impl FileInfo {
 }
 
 /// A demo's size and modified time (whole seconds since the epoch): what an
-/// entry stays valid for.
+/// entry stays valid for. The coarse form of its [`read_stamp`].
 pub fn stamp(demo_path: &Path) -> Option<(u64, u64)> {
+    read_stamp(demo_path).map(ReadStamp::coarse)
+}
+
+/// A demo's size and modified time as precisely as the file system keeps
+/// them, taken before a read, so [`store`] can tell the file changed while it
+/// was read (#1971). An entry keeps only its coarse [`stamp`]: whole seconds
+/// would miss a writer that pre-sizes the file and lands its last bytes
+/// within the second the read started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadStamp {
+    size_bytes: u64,
+    modified: Option<SystemTime>,
+}
+
+impl ReadStamp {
+    /// The entry's form of it: the size, and the modified time in whole
+    /// seconds since the epoch (0 when there is none, or it is earlier).
+    fn coarse(self) -> (u64, u64) {
+        let secs = self
+            .modified
+            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        (self.size_bytes, secs)
+    }
+}
+
+/// `demo_path`'s [`ReadStamp`] now.
+pub fn read_stamp(demo_path: &Path) -> Option<ReadStamp> {
     let metadata = std::fs::metadata(demo_path).ok()?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    Some((metadata.len(), modified))
+    Some(ReadStamp {
+        size_bytes: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+/// What a read of a demo found, for [`store`]: its stamp from before the
+/// bytes were read, and its file info.
+#[derive(Clone, Copy, Debug)]
+pub struct DemoRead<'a> {
+    /// [`read_stamp`] taken before the read.
+    pub before: ReadStamp,
+    /// The demo's file info.
+    pub file_info: &'a FileInfo,
+}
+
+impl<'a> DemoRead<'a> {
+    /// A read of `demo_path` stamped now: for a file nothing is writing, such
+    /// as one Studio wrote whole and renamed into place.
+    pub fn now(demo_path: &Path, file_info: &'a FileInfo) -> Option<Self> {
+        Some(Self {
+            before: read_stamp(demo_path)?,
+            file_info,
+        })
+    }
 }
 
 /// Where `demo_path`'s entry lives under `root`.
@@ -671,16 +718,17 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
         .max(1)
 }
 
-/// Saves `analysis` as `demo_path`'s entry, and returns where. `read_stamp`
-/// is the demo's [`stamp`] taken before the bytes the analysis came from were
+/// Saves `analysis` as `demo_path`'s entry, and returns where. `read` holds
+/// the demo's [`ReadStamp`] from before the bytes the analysis came from were
 /// read. Best-effort: `None` on any failure, which must never fail the
-/// caller, and when the file's stamp is no longer `read_stamp`.
+/// caller, and when the file no longer has that stamp.
 ///
 /// A demo still being copied, downloaded or recorded can be finished while it
 /// is read: stamped after the read, the analysis of its first part would be
 /// kept as the finished file's, damaged or with highlights missing, until the
 /// file changed again (#1971). So the entry carries the stamp from before the
-/// read, and is only saved while the file still has it.
+/// read, and is only saved while the file still has it, to the file system's
+/// precision.
 ///
 /// The file is written beside its final name and then renamed over it, so
 /// Studio and the game writing the same demo at once, or one reading while
@@ -688,15 +736,14 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
 pub fn store(
     root: &Path,
     demo_path: &Path,
-    read_stamp: (u64, u64),
-    file_info: &FileInfo,
+    read: &DemoRead,
     analysis: &Analysis,
 ) -> Option<PathBuf> {
-    if stamp(demo_path)? != read_stamp {
+    if read_stamp(demo_path)? != read.before {
         return None;
     }
     let path = entry_path(root, demo_path)?;
-    write_entry(&path, read_stamp, file_info, analysis)?;
+    write_entry(&path, read.before.coarse(), read.file_info, analysis)?;
     Some(path)
 }
 
@@ -969,8 +1016,7 @@ mod tests {
         let written = store(
             &root,
             &demo,
-            stamp(&demo).unwrap(),
-            &info,
+            &DemoRead::now(&demo, &info).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1010,12 +1056,45 @@ mod tests {
         let demo = dir.join("copying.dem");
         std::fs::write(&demo, b"half a demo").unwrap();
         let root = dir.join("cache");
-        let read_stamp = stamp(&demo).unwrap();
+        let before = read_stamp(&demo).unwrap();
         std::fs::write(&demo, b"half a demo, and the rest of it").unwrap();
         let info = FileInfo::of(&demo).unwrap();
-        assert!(store(&root, &demo, read_stamp, &info, &Analysis::default()).is_none());
+        let read = DemoRead {
+            before,
+            file_info: &info,
+        };
+        assert!(store(&root, &demo, &read, &Analysis::default()).is_none());
         assert!(load(&root, &demo).is_none());
         assert!(!is_fresh(&root, &demo));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1971: a writer that sizes the file up front and lands its last bytes
+    /// within the second the read started leaves the size and the whole
+    /// seconds as they were; the refusal still sees the change.
+    #[test]
+    fn a_same_size_change_within_the_second_is_not_stored() {
+        let dir = scratch("same_size_change");
+        let demo = dir.join("presized.dem");
+        std::fs::write(&demo, b"first piece.....").unwrap();
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_000_100);
+        let set_modified = |t| {
+            let file = std::fs::File::options().write(true).open(&demo).unwrap();
+            file.set_modified(t).unwrap();
+        };
+        set_modified(at);
+        let before = read_stamp(&demo).unwrap();
+        std::fs::write(&demo, b"every last piece").unwrap();
+        set_modified(at + std::time::Duration::from_millis(1));
+        assert_eq!(stamp(&demo), Some(before.coarse()), "the same coarse stamp");
+        let root = dir.join("cache");
+        let info = FileInfo::of(&demo).unwrap();
+        let read = DemoRead {
+            before,
+            file_info: &info,
+        };
+        assert!(store(&root, &demo, &read, &Analysis::default()).is_none());
+        assert!(load(&root, &demo).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1026,8 +1105,7 @@ mod tests {
         store(
             root,
             &demo,
-            stamp(&demo).unwrap(),
-            &FileInfo::of(&demo).unwrap(),
+            &DemoRead::now(&demo, &FileInfo::of(&demo).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1313,8 +1391,7 @@ mod tests {
         store(
             &root,
             &cached,
-            stamp(&cached).unwrap(),
-            &FileInfo::of(&cached).unwrap(),
+            &DemoRead::now(&cached, &FileInfo::of(&cached).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1770,8 +1847,7 @@ mod tests {
         store(
             &root,
             &fresh,
-            stamp(&fresh).unwrap(),
-            &FileInfo::of(&fresh).unwrap(),
+            &DemoRead::now(&fresh, &FileInfo::of(&fresh).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();
@@ -1797,8 +1873,7 @@ mod tests {
         store(
             &root,
             &current,
-            stamp(&current).unwrap(),
-            &FileInfo::of(&current).unwrap(),
+            &DemoRead::now(&current, &FileInfo::of(&current).unwrap()).unwrap(),
             &Analysis::default(),
         )
         .unwrap();

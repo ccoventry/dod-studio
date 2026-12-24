@@ -37,8 +37,7 @@ impl Folders {
         analysis::cache::store(
             &self.cache,
             file,
-            analysis::cache::stamp(file).unwrap(),
-            &info,
+            &analysis::cache::DemoRead::now(file, &info).unwrap(),
             &analysis::Analysis::default(),
         )
         .unwrap();

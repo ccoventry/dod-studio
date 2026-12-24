@@ -306,8 +306,7 @@ impl Played {
         analysis::cache::store(
             &self.folders.analyzer,
             &self.demo,
-            analysis::cache::stamp(&self.demo).unwrap(),
-            &info,
+            &analysis::cache::DemoRead::now(&self.demo, &info).unwrap(),
             &analysis,
         )
         .unwrap();

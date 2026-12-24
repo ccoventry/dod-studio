@@ -246,8 +246,7 @@ fn the_analyzer_cache_entry_is_carried_both_ways() {
     analysis::cache::store(
         &s.analyzer,
         &a,
-        analysis::cache::stamp(&a).unwrap(),
-        &info,
+        &analysis::cache::DemoRead::now(&a, &info).unwrap(),
         &analysis,
     )
     .unwrap();
