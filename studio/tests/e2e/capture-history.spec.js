@@ -42,6 +42,21 @@ test.describe('Highlight Details capture history', () => {
     await expect(old).toContainText('folder not recorded');
   });
 
+  test('a Skip highlight dims its card but not its open history', async ({ page }) => {
+    await gotoHarness(page);
+    await toggles(page).first().click();
+    const card = page.locator('#detail-streaks-list .highlight-card').first();
+    await card.getByRole('combobox', { name: 'Review' }).selectOption('Skip');
+    await expect(card.locator('.highlight-main')).toHaveCSS('opacity', '0.5');
+    await expect(lines(page)).toHaveCount(3);
+    const outside = await page.locator('.capture-history-list').evaluate((el) => {
+      const seen = [];
+      for (let node = el; node; node = node.parentElement) seen.push(getComputedStyle(node).opacity);
+      return seen;
+    });
+    expect(new Set(outside)).toEqual(new Set(['1']));
+  });
+
   test('each take says what it was captured with; one from before that says not recorded', async ({ page }) => {
     await gotoHarness(page);
     await toggles(page).first().click();

@@ -2,16 +2,18 @@ import { describe, it, expect } from 'vitest';
 import { highlightTags, highlightTagsHtml, FAST_RUN_SECONDS } from './highlight_tags.js';
 import { STRINGS } from './strings.js';
 
-/** A highlight from `[time, weapon]` pairs, its Kill Range the whole life. */
+/** A highlight from `[time, weapon]` pairs, its Kill Range the whole life.
+ *  Kills at one time are on one tick, as a scan writes them. */
 const streak = (kills, extra = {}) => ({
-  kills: kills.map(([time, weapon], i) => [i + 1, time, weapon]), start_index: 0, end_index: kills.length - 1, ...extra,
+  kills: kills.map(([time, weapon]) => [Math.round(time * 100), time, weapon]), start_index: 0, end_index: kills.length - 1, ...extra,
 });
 const tagTexts = (s) => highlightTags(s).map(({ label, count }) => (count > 1 ? STRINGS.HIGHLIGHT_TAGS.counted(label, count) : label));
 
 describe('double and triple kills', () => {
-  it('are one rifle bullet killing two or three players at one moment', () => {
+  it('are one rifle or pistol bullet killing two or three players on one tick', () => {
     expect(tagTexts(streak([[60, 'K98'], [60, 'K98']]))).toEqual(['Double kill']);
     expect(tagTexts(streak([[60, 'Scoped K98'], [60, 'Scoped K98'], [60, 'Scoped K98']]))).toEqual(['Triple kill']);
+    expect(tagTexts(streak([[60, 'Colt'], [60, 'Colt']]))).toEqual(['Double kill', 'Pistol ×2']);
   });
 
   it('count each semi-automatic rifle shot that did it', () => {
@@ -23,11 +25,15 @@ describe('double and triple kills', () => {
     expect(tagTexts(streak([[60, 'Carbine'], [60.1, 'Carbine']]))).toEqual(['Fast 2K']);
   });
 
-  it('are never given to an automatic weapon, a pistol or an unknown one', () => {
+  it('are never given to an automatic weapon or an unknown one', () => {
     expect(tagTexts(streak([[60, 'MG42'], [60, 'MG42']]))).toEqual(['Fast 2K']);
     expect(tagTexts(streak([[60, 'Scoped FG42'], [60, 'Scoped FG42']]))).toEqual(['Fast 2K']);
-    expect(tagTexts(streak([[60, 'Colt'], [60, 'Colt']]))).toEqual(['Fast 2K', 'Pistol ×2']);
     expect(tagTexts(streak([[60, 'Unknown'], [60, 'Unknown']]))).toEqual(['Fast 2K']);
+  });
+
+  it('are not kills on different ticks that a stopped clock gives one time, and those are not fast either', () => {
+    const stopped = { ...streak([[60, 'K98'], [60, 'K98'], [60, 'K98']]), kills: [[100, 60, 'K98'], [600, 60, 'K98'], [1400, 60, 'K98']] };
+    expect(tagTexts(stopped)).toEqual([]);
   });
 
   it('take the same weapon for both kills', () => {

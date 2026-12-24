@@ -16,19 +16,18 @@ import { flagTagCounts } from './flag_tags.js';
 import { headshotCounts } from './headshots.js';
 import { weaponKind } from './weapon_kinds.js';
 
-/** Kills by one shot or one blast reach the demo in one server message, so at
- *  one time; this much is slack for a frame. No rifle fires twice this fast
- *  (a Garand's quickest two shots in test-fixtures/ci_fixture.dem are 0.38 s
- *  apart). An automatic nearly can, which is why it gets no double kill. */
-const ONE_SHOT_SECONDS = 0.03;
-
 /** Kills this close, each after the one before, are one fast run. */
 export const FAST_RUN_SECONDS = 1.5;
 
-/** The kinds whose kills at one moment are one bullet, rocket or blast. */
-const ONE_SHOT_KINDS = new Set(['rifle', 'rocket', 'grenade']);
+/** The kinds whose kills on one tick are one bullet, rocket or blast: the
+ *  deaths of one shot reach the demo in one server message, so on one tick,
+ *  and none of these fires twice that fast (the quickest two shots in
+ *  test-fixtures/ci_fixture.dem are 0.38 s apart for a Garand, 0.15 s for a
+ *  Colt). An automatic nearly can, which is why it gets no double kill. The
+ *  tick, not the time: a damaged copy's clock can stand still (#920). */
+const ONE_SHOT_KINDS = new Set(['rifle', 'pistol', 'rocket', 'grenade']);
 
-/** The Kill Range's kills in time order: `{ time, weapon, kind }`. A project
+/** The Kill Range's kills in time order: `{ tick, time, weapon, kind }`. A project
  *  row with no kill times gives none. */
 function killsInRange(streak) {
   const kills = Array.isArray(streak?.kills) ? streak.kills : [];
@@ -37,22 +36,27 @@ function killsInRange(streak) {
   const end = Math.max(start, Math.min(streak.end_index ?? kills.length - 1, kills.length - 1));
   return kills.slice(start, end + 1)
     .filter((kill) => Array.isArray(kill) && Number.isFinite(kill[1]))
-    .map(([, time, weapon]) => ({ time, weapon, kind: weaponKind(weapon) }))
+    .map(([tick, time, weapon]) => ({ tick, time, weapon, kind: weaponKind(weapon) }))
     .sort((a, b) => a.time - b.time);
 }
 
-/** The kills grouped by shot: a rifle's, rocket's or grenade's kills at one
- *  moment are one shot; every other kill is a shot of its own. */
+/** The kills grouped by shot: a rifle's, pistol's, rocket's or grenade's kills
+ *  on one tick are one shot; every other kill is a shot of its own. */
 function shotsOf(kills) {
   const shots = [];
   kills.forEach((kill) => {
     const shot = ONE_SHOT_KINDS.has(kill.kind)
-      && shots.find((s) => s.weapon === kill.weapon && kill.time - s.time <= ONE_SHOT_SECONDS);
+      && shots.find((s) => s.weapon === kill.weapon && s.tick === kill.tick);
     if (shot) shot.kills += 1;
-    else shots.push({ time: kill.time, weapon: kill.weapon, kind: kill.kind, kills: 1 });
+    else shots.push({ tick: kill.tick, time: kill.time, weapon: kill.weapon, kind: kill.kind, kills: 1 });
   });
   return shots;
 }
+
+/** Whether `shot` is quick after `previous`. Two ticks with one time between
+ *  them say the copy's clock stands still, not that the kills were fast. */
+const quickAfter = (previous, shot) => shot.time - previous.time <= FAST_RUN_SECONDS
+  && (shot.time > previous.time || shot.tick === previous.tick);
 
 /** The longest run of kills each within FAST_RUN_SECONDS of the one before,
  *  as `{ kills, count }` (`count`: how many runs are that long), or `null`.
@@ -60,7 +64,7 @@ function shotsOf(kills) {
 function longestFastRun(shots) {
   const runs = [];
   shots.forEach((shot, i) => {
-    if (i > 0 && shot.time - shots[i - 1].time <= FAST_RUN_SECONDS) {
+    if (i > 0 && quickAfter(shots[i - 1], shot)) {
       const run = runs[runs.length - 1];
       run.kills += shot.kills;
       run.shots += 1;

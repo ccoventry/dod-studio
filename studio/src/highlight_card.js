@@ -73,7 +73,7 @@ function fieldsHtml(streak) {
   const last = Math.max((streak.kills || []).length, 1);
   const narrowed = isRangeModified(streak);
   const box = (cls, label, value) =>
-    `<input type="number" class="${cls}" min="1" max="${last}" value="${value}" aria-label="${escapeHtml(label)}" />`;
+    `<input type="number" class="${cls}" min="1" max="${last}" value="${escapeHtml(value)}" aria-label="${escapeHtml(label)}" />`;
   return `<div class="highlight-fields">
       <div class="highlight-field highlight-range${narrowed ? ' highlight-range-narrowed' : ''}">
         <span>${H.KILL_RANGE_LABEL}</span>

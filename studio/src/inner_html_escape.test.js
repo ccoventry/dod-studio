@@ -77,7 +77,7 @@ const ALLOWED = {
   },
   'highlight_card.js': {
     reason: "row numbers, kill indexes and counts, fixed class names, and the part chip and same-highlight note detail_pane.js hands it, built escaped by queue_group_row.js and same_highlight_notes.js",
-    exprs: ['streakIdx', 'rowNum', 'cls', 'value', 'last', 'kills', 'partChip', 'sameNote'],
+    exprs: ['streakIdx', 'rowNum', 'cls', 'last', 'kills', 'partChip', 'sameNote'],
   },
   'map_warnings.js': {
     reason: 'two counts',

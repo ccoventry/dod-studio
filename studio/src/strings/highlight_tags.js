@@ -12,7 +12,7 @@ export const HIGHLIGHT_TAGS_STRINGS = {
     LIST_LABEL: 'Tags',
     counted: (label, count) => `${label} ×${count}`,
     multiKill: (n) => sentenceCase(multiKillName(n)),
-    multiKillTitle: (n) => `One bullet (or one rocket) killed ${numberWord(n)} players: the demo has their deaths at the same moment. For rifles, sniper rifles and rocket launchers; automatic weapons don't get it, because they can fire twice almost at once.`,
+    multiKillTitle: (n) => `One bullet (or one rocket) killed ${numberWord(n)} players: the demo has their deaths at the same moment. For rifles, sniper rifles, pistols and rocket launchers; automatic weapons don't get it, because they can fire twice almost at once.`,
     grenadeMultiKill: (n) => (SIZE_WORDS[n] ? `Grenade ${SIZE_WORDS[n]}` : `Grenade ${n}K`),
     grenadeMultiKillTitle: (n) => `One grenade killed ${numberWord(n)} players.`,
     fast: (n) => `Fast ${n}K`,

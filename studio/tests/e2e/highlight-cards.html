@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <!--
   Harness for Highlight Details' cards and their tags (highlight-cards.spec.js):
-  one POV demo whose highlights hold each tag, and an HLTV demo of three
-  players' highlights. `window.__show(0 | 1)` draws one of them.
+  one POV demo whose highlights hold each tag, an HLTV demo of three
+  players' highlights, and one part of a demo group whose only highlight has
+  everything a card can hold at once. `window.__show(0 | 1 | 2)` draws one of
+  them.
 -->
 <html lang="en">
 <head>
@@ -19,13 +21,14 @@
   <div id="detail-streaks-container" style="width: 1000px"></div>
 
   <script type="module">
-    import { initDetailPane, renderDetailView, updateStreakVisuals } from '/src/detail_pane.js';
+    import { initDetailPane, renderDetailView, setDetailGroupParts, updateStreakVisuals } from '/src/detail_pane.js';
+    import { streakUid } from '/src/take_index.js';
 
     // `kills` are `[seconds from the first kill, weapon]`.
     const streak = (at, kills, extra = {}) => {
       const s = {
         start_index: 0, end_index: kills.length - 1, selected: false, status: 'None', notes: '', target_player: 'stealth',
-        kills: kills.map(([after, weapon], i) => [Math.round((at + after) * 100) + i, at + after, weapon]),
+        kills: kills.map(([after, weapon]) => [Math.round((at + after) * 100), at + after, weapon]),
         viewdemo_times: kills.map(([after]) => at + after),
         headshots: kills.map(() => 'no'), flag_tags: kills.map(() => []), ...extra,
       };
@@ -51,10 +54,26 @@
       streaks: ['stealth', 'xX_ProSniperKillerOfDoom_Xx', '[CLAN]=TheExtremelyLongPlayerName=[CLAN]'].map((target_player, i) =>
         streak(100 + i * 60, [[0, 'BAR'], [1, 'BAR'], [2, 'Knife']], { target_player, headshots: ['unknown', 'unknown', 'yes'] })),
     };
-    const demos = [pov, hltv];
+    const LONG_TAKE = 'wsod25_group_stage_round_3_session/chain_12_the_extraordinarily_long_take_name_b7';
+    const crowded = {
+      name: 'match_h2_part2.dem', path: 'C:\\demos\\match_h2_part2.dem', is_pov: true, local_player_index: 1, tickrate: 100, map_name: 'dod_avalanche',
+      streaks: [streak(300, [[0, 'Scoped Enfield'], [2, 'Scoped Enfield'], [2, 'Scoped Enfield'], [3, 'Webley']], {
+        start_index: 1, curation: 'Maybe', status: 'Captured', statusByHand: true, mergedTakeKey: LONG_TAKE, mergedCount: 3, notes: 'Mine says one thing.',
+      })],
+    };
+    const otherCopy = { path: 'D:\\copies\\match_h2_part2_the_other_copy_of_the_recording.dem', streaks: [{ curation: 'Keep', notes: 'The other says another.' }] };
+    const [busy] = crowded.streaks;
+    const sameHighlights = {
+      repeatOf: () => null, markOf: () => null, answeredElsewhereOf: () => null, holds: () => true,
+      conflictOf: (s) => (s === busy ? { other: otherCopy.streaks[0], otherDemo: otherCopy } : null),
+    };
+    setDetailGroupParts((demo) => (demo === crowded ? { parts: [crowded], numbers: [2], count: 3 } : null));
+    const takeIndex = { [LONG_TAKE]: [streakUid(crowded.path, busy)] };
+
+    const demos = [pov, hltv, crowded];
     window.__demos = demos;
     window.__dirty = 0;
-    initDetailPane(() => demos, () => {}, () => { window.__dirty += 1; });
+    initDetailPane(() => demos, () => {}, () => { window.__dirty += 1; }, { sameHighlights, getTakeIndex: () => takeIndex });
     window.__show = (i) => renderDetailView(demos[i], i);
     window.__show(0);
     window.__harnessReady = true;

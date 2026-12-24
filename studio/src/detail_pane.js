@@ -20,7 +20,7 @@ import { refreshAfterTyping } from './input_refresh.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
 import { highlightCardHtml } from './highlight_card.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
-import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote, rowDim } from './same_highlight_rows.js';
+import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote, rowDim, dimCard } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
 import { createCaptureHistory } from './capture_history.js';
 import { updateStreakVisuals } from './streak_visuals.js';
@@ -165,7 +165,7 @@ function updatePreviewButtonStates() {
 export { updateStreakVisuals };
 
 /** Selects every currently-visible (Player filtered) streak in
- *  `currentDemo` — the header checkbox's checked state. Only the rows on
+ *  `currentDemo` — the Select All box's ticked state. Only the cards on
  *  screen: selecting the raw list once checked highlights that were never
  *  rendered and could not be unchecked. The batch groups by (demo, target player), so
  *  each of those became its own chained demo: one 15-row table produced five
@@ -185,8 +185,8 @@ function selectAllVisibleStreaks() {
   return changed;
 }
 
-/** Deselects every streak in `currentDemo` — the header checkbox's
- *  unchecked state. Deliberately NOT filtered, unlike selectAllVisibleStreaks.
+/** Deselects every streak in `currentDemo` — the Select All box's
+ *  unticked state. Deliberately NOT filtered, unlike selectAllVisibleStreaks.
  *  This is the escape hatch: if anything ever selects a streak the list does
  *  not show, this is what clears it. Erring wide costs nothing here; erring
  *  narrow leaves a capture running that nobody asked for. */
@@ -495,7 +495,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
 
     // The same highlight in another copy of the recording (#1584): dimmed and
     // named, but its checkbox stays free for a tick on purpose.
-    card.style.opacity = rowDim(skipped, currentSame.repeatOf(streak));
+    dimCard(card, rowDim(skipped, currentSame.repeatOf(streak)));
     const sameNote = sameHighlightNote(streak, currentSame, isVisibleStreak);
 
     card.innerHTML = highlightCardHtml({
@@ -621,7 +621,7 @@ export function renderDetailView(demo, selectedDemoIdx) {
     refreshAfterTyping(notesInput, () => {
       // A typed note is work, so it can make this copy the kept one, or flag
       // it against its other copy: redraw what the lookups drew (the note, the
-      // dim, the checkbox tooltip, the header box), not the card, which would
+      // dim, the checkbox tooltip, the Select All box), not the card, which would
       // take the caret and the textarea's size (#1590).
       if (redrawSameRow(card, { streak, same: currentSame, isShown: isVisibleStreak, skipped: isSkipped(streak) })) wireSame();
       syncSelectAllHeader();

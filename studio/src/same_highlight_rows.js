@@ -56,6 +56,12 @@ export function rowDim(skipped, repeat) {
   return repeat ? '0.6' : '';
 }
 
+/** Dims a card's own parts by `rowDim`'s answer, and leaves its open capture
+ *  history at full strength (styles.css, `.highlight-card`). */
+export function dimCard(card, dim) {
+  card.style.setProperty('--card-dim', dim || '1');
+}
+
 /**
  * Redraws everything a row draws from the same-highlight lookups, after a
  * typed note changed which copy is kept or flagged: the note in its slot,
@@ -67,7 +73,7 @@ export function rowDim(skipped, repeat) {
 export function redrawSameRow(card, { streak, same, isShown, skipped }) {
   const slot = card.querySelector('.same-highlight-slot');
   if (!slot) return false;
-  card.style.opacity = rowDim(skipped, same.repeatOf(streak));
+  dimCard(card, rowDim(skipped, same.repeatOf(streak)));
   const box = card.querySelector('.streak-select-cb');
   if (box && !box.disabled) {
     const title = handTickTitle(same, streak);

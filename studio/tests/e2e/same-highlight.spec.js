@@ -76,7 +76,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
 
   test('Select All leaves the original\'s repeats unticked; a tick by hand still works', async ({ page }) => {
     await gotoHarness(page);
-    // Nothing to tick, so the header box stays unticked: click, not check().
+    // Nothing to tick, so the Select All box stays unticked: click, not check().
     await headerCb(page).click();
     expect(await selected(page, 0)).toEqual([false, false, false]);
     await page.locator('#detail-streaks-list .streak-select-cb').first().check();
@@ -86,7 +86,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     expect(await selected(page, 1)).toEqual([true, true, true]);
   });
 
-  test('the header box unticks a demo whose only tick is a repeat\'s', async ({ page }) => {
+  test('Select All unticks a demo whose only tick is a repeat\'s', async ({ page }) => {
     await gotoHarness(page);
     await page.locator('#detail-streaks-list .streak-select-cb').first().check();
     await page.evaluate(() => window.__show(0));
@@ -246,7 +246,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     expect(await page.evaluate(() => window.__demos[1].streaks[1].curation)).toBe('Keep');
   });
 
-  test('the row dims, its checkbox tooltip and the header box follow a typed note', async ({ page }) => {
+  test('the card dims, its checkbox tooltip and Select All follow a typed note', async ({ page }) => {
     await gotoHarness(page);
     // Two plain copies (no Split Maps piece): the piece's rows are repeats.
     await page.evaluate(() => {
@@ -256,14 +256,14 @@ test.describe('Same highlight: a typed note (#1590)', () => {
       window.__show(1);
     });
     const row = list(page).locator('.highlight-card').nth(1);
-    await expect(row).toHaveCSS('opacity', '0.6');
+    await expect(row.locator('.highlight-main')).toHaveCSS('opacity', '0.6');
     await expect(row.locator('.streak-select-cb')).toHaveAttribute('title', /Select All/);
     const header = page.locator('#detail-select-all-cb');
     await expect(header).toBeChecked();
     // A note of its own makes this copy's answer differ from the other's: neither is a repeat.
     await noteBox(page, 1).fill('mine');
     await expect(flag(page)).toHaveCount(1);
-    await expect(row).toHaveCSS('opacity', '1');
+    await expect(row.locator('.highlight-main')).toHaveCSS('opacity', '1');
     await expect(row.locator('.streak-select-cb')).toHaveAttribute('title', /^Tick this highlight/);
     expect(await header.evaluate((el) => el.indeterminate)).toBe(true);
   });
@@ -314,10 +314,10 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await gotoHarness(page);
     await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; window.__show(1); });
     const row = list(page).locator('.highlight-card').nth(1);
-    await expect(row).toHaveCSS('opacity', '0.5');
+    await expect(row.locator('.highlight-main')).toHaveCSS('opacity', '0.5');
     await noteBox(page, 1).click();
     await noteBox(page, 1).pressSequentially('why', { delay: 30 });
     await page.waitForTimeout(400);
-    await expect(row).toHaveCSS('opacity', '0.5');
+    await expect(row.locator('.highlight-main')).toHaveCSS('opacity', '0.5');
   });
 });

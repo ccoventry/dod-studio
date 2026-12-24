@@ -58,7 +58,7 @@ test('a card has every control the table row had, each with a name', async ({ pa
 
 test('marking Skip dims the card, unticks it and locks its box', async ({ page }) => {
   await cards(page).nth(1).getByRole('combobox', { name: 'Review' }).selectOption('Skip');
-  await expect(cards(page).nth(1)).toHaveCSS('opacity', '0.5');
+  await expect(cards(page).nth(1).locator('.highlight-main')).toHaveCSS('opacity', '0.5');
   await expect(cards(page).nth(1).locator('.streak-select-cb')).toBeDisabled();
   await expect(cards(page).nth(1).locator('.streak-select-cb')).not.toBeChecked();
   expect(await page.evaluate(() => window.__dirty)).toBe(1);
@@ -75,11 +75,18 @@ test('an HLTV demo\'s cards name the player, and the Player filter shares the ba
   expect(await page.evaluate(() => window.__demos[1].streaks.map((s) => s.selected))).toEqual([true, false, false]);
 });
 
+test('a crowded card shows the part, the capture history, the marks on its status, the other copy and Reset', async ({ page }) => {
+  await page.evaluate(() => window.__show(2));
+  for (const part of ['.group-part-chip', '.capture-history-toggle', '.status-by-hand-mark', '.highlight-merged-badge', '.same-highlight-use-btn', '.kr-reset-btn']) {
+    await expect(cards(page).locator(part)).toBeVisible();
+  }
+});
+
 for (const width of [340, 560, 700, 1000, 1600]) {
   test(`nothing on a card runs past its edge or over another part at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width: 1700, height: 900 });
     await page.evaluate((w) => { document.querySelector('#detail-streaks-container').style.width = `${w}px`; }, width);
-    for (const demo of [0, 1]) {
+    for (const demo of [0, 1, 2]) {
       await page.evaluate((i) => window.__show(i), demo);
       const problems = await cards(page).evaluateAll((all) => all.flatMap((card, n) => {
         const box = card.getBoundingClientRect();

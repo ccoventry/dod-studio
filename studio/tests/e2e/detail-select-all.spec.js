@@ -1,5 +1,5 @@
-// Highlight Details' header checkbox: ticking or unticking every row marks
-// the project unsaved, as a row's own checkbox does. Driven against
+// Highlight Details' Select All box: ticking or unticking every highlight
+// marks the project unsaved, as a card's own checkbox does. Driven against
 // tests/e2e/detail-notes.html (one demo, two highlights). See tests/e2e/README.md.
 import { test, expect } from './fixtures.js';
 
@@ -12,15 +12,15 @@ const headerCb = (page) => page.locator('#detail-select-all-cb');
 const dirtyCount = (page) => page.evaluate(() => window.__dirty);
 const selected = (page) => page.evaluate(() => window.__demo.streaks.map((s) => s.selected));
 
-test.describe('Highlight Details header checkbox', () => {
-  test('ticking all rows marks the project unsaved once', async ({ page }) => {
+test.describe('Highlight Details Select All box', () => {
+  test('ticking all highlights marks the project unsaved once', async ({ page }) => {
     await gotoHarness(page);
     await headerCb(page).check();
     expect(await selected(page)).toEqual([true, true]);
     expect(await dirtyCount(page)).toBe(1);
   });
 
-  test('unticking all rows marks the project unsaved', async ({ page }) => {
+  test('unticking all highlights marks the project unsaved', async ({ page }) => {
     await gotoHarness(page);
     await headerCb(page).check();
     await headerCb(page).uncheck();

@@ -3499,6 +3499,12 @@ input[type="checkbox"].hd-box-pattern {
   font-size: 12px;
 }
 
+/* A Skip card or a repeat (#44, #1584): --card-dim is set by dimCard. Not the
+   open capture history, whose deleted takes have a dim of their own. */
+.highlight-card > :not(.capture-history-list) {
+  opacity: var(--card-dim, 1);
+}
+
 .highlight-card:has(.streak-select-cb:checked) {
   border-color: var(--accent-line);
 }
