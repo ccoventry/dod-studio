@@ -9,10 +9,9 @@
 //! job from the queue (the confirm says so). Only a rendering one is refused,
 //! since FFmpeg holds its files open and the move would fail.
 
+use crate::project_folders::known_capture_dirs;
 use crate::render_manager::RenderManager;
-use crate::settings_manager::SettingsManager;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
-use lock_recover::lock_or_recover;
 use native::hlcr::take_delete::{
     TakeDeletion, Tidied, plan_take_deletion, recycle_take, remove_emptied_session,
 };
@@ -125,17 +124,6 @@ fn unique(take_folders: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// The configured Destinations folders: the only places a take is ever
-/// deleted from.
-pub(crate) fn capture_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
-    lock_or_recover(&settings.inner)
-        .target_drives
-        .iter()
-        .filter(|d| !d.trim().is_empty())
-        .map(PathBuf::from)
-        .collect()
-}
-
 /// Whether a capture batch may still write into `session`, so the emptied
 /// folder stays (`take_delete::remove_emptied_session`): a batch of this
 /// Studio's is running, a game with HLAE in it is running (a batch outlives a
@@ -234,7 +222,6 @@ fn check_listed_and_idle(render: &RenderManager, folders: &[String]) -> Result<(
 pub async fn measure_take_folders(
     app: AppHandle,
     render: tauri::State<'_, RenderManager>,
-    settings: tauri::State<'_, SettingsManager>,
     take_folders: Vec<String>,
 ) -> Result<Vec<TakeSize>, String> {
     let folders = unique(take_folders);
@@ -242,7 +229,7 @@ pub async fn measure_take_folders(
         return Err(crate::messages::NO_TAKES_TO_DELETE.to_string());
     }
     check_listed_and_idle(&render, &folders)?;
-    let dirs = capture_dirs(&settings);
+    let dirs = known_capture_dirs(&app);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let mut progress = Progress::new(app, "measuring", folders.len());
         let mut sizes = Vec::with_capacity(folders.len());
@@ -264,7 +251,6 @@ pub async fn measure_take_folders(
 pub async fn delete_take_folders(
     app: AppHandle,
     render: tauri::State<'_, RenderManager>,
-    settings: tauri::State<'_, SettingsManager>,
     take_folders: Vec<String>,
 ) -> Result<DeleteTakesResult, String> {
     let folders = unique(take_folders);
@@ -272,7 +258,7 @@ pub async fn delete_take_folders(
         return Err(crate::messages::NO_TAKES_TO_DELETE.to_string());
     }
     check_listed_and_idle(&render, &folders)?;
-    let dirs = capture_dirs(&settings);
+    let dirs = known_capture_dirs(&app);
     let plans: Vec<(String, TakeDeletion)> =
         crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking({
             let folders = folders.clone();

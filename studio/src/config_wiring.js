@@ -112,10 +112,11 @@ function obsSettingsFromForm() {
  *
  * Silent unless there is something to act on: OBS not running is the ordinary
  * answer at startup, and a recording that is not ours is not ours to stop.
+ *
+ * Asked whatever Configuration's capture mode is: a project captures with its
+ * own (#1085), and none is open yet to say the last batch used OBS.
  */
 export async function checkObsOrphanOnStartup() {
-  if (currentCaptureMode() !== 'obs') return;
-
   const report = await obsCheckOrphan(obsSettingsFromForm()).catch((err) => {
     console.error('OBS orphan check failed:', err);
     return null;

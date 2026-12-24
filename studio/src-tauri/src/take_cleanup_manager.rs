@@ -28,9 +28,10 @@
 //! check. Every take that goes is written to the activity log with its size,
 //! where it went, and why.
 
+use crate::project_folders::{capture_dirs, known_capture_dirs};
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
-use crate::take_delete_manager::{DeletedTake, capture_dirs, send_takes_deleted, session_in_use};
+use crate::take_delete_manager::{DeletedTake, send_takes_deleted, session_in_use};
 use crate::take_leaving::leave_then;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
@@ -438,7 +439,9 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
     let going = all_deleting(finished_takes);
     tokio::task::spawn_blocking(move || {
         let render = app.state::<RenderManager>();
-        let dirs = capture_dirs(&app.state::<SettingsManager>());
+        // An earlier project's folders too: its renders can end after another
+        // project was opened (#1529).
+        let dirs = known_capture_dirs(&app);
         let why = Why::Finished;
         let mut progress = Progress::new(app.clone(), why);
         let mut done = Done::new(why, method);
@@ -560,7 +563,7 @@ impl ShortReport {
 /// The takes in the Destinations folders [`make_room`] may delete when a job
 /// needs their room, oldest first. Walks those folders. Blocking.
 pub(crate) fn deletable_takes(app: &AppHandle) -> Vec<PathBuf> {
-    let dirs = capture_dirs(&app.state::<SettingsManager>());
+    let dirs = capture_dirs(app);
     let busy = app.state::<RenderManager>().busy_take_keys();
     native::hlcr::take_cleanup::finished_takes(&dirs, &busy)
         .into_iter()
@@ -571,7 +574,7 @@ pub(crate) fn deletable_takes(app: &AppHandle) -> Vec<PathBuf> {
 /// What [`make_room`] would free by deleting the take at `folder`; `None`
 /// when the delete's own check refuses it.
 pub(crate) fn deletion_bytes(app: &AppHandle, folder: &Path) -> Option<u64> {
-    plan_take_deletion(folder, &capture_dirs(&app.state::<SettingsManager>()))
+    plan_take_deletion(folder, &capture_dirs(app))
         .ok()
         .map(|plan| plan.size_bytes)
 }
@@ -743,7 +746,7 @@ pub(crate) fn make_room(
         return MadeRoom::Nothing;
     }
     // The Destinations folders are the only place a take is ever deleted from.
-    let dirs: Vec<PathBuf> = capture_dirs(&settings);
+    let dirs: Vec<PathBuf> = capture_dirs(app);
     if dirs.is_empty() || need.targets.is_empty() {
         return MadeRoom::Nothing;
     }

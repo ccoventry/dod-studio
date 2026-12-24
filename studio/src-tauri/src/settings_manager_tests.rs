@@ -88,6 +88,62 @@ fn test_setup_dismissed_roundtrip() {
     assert!(restored.setup_dismissed);
 }
 
+/// The PC id survives a save, and a file from before it has none (#1085).
+#[test]
+fn pc_id_roundtrip_and_default() {
+    let original = AppSettings {
+        pc_id: "3f2a".into(),
+        ..AppSettings::default()
+    };
+    let json = serde_json::to_string(&original).expect("settings must serialize");
+    let restored: AppSettings = serde_json::from_str(&json).expect("settings must deserialize");
+    assert_eq!(restored.pc_id, "3f2a");
+    let mut before = serde_json::to_value(AppSettings::default()).expect("settings must serialize");
+    before
+        .as_object_mut()
+        .expect("settings are an object")
+        .remove("pc_id");
+    let old: AppSettings =
+        serde_json::from_value(before).expect("a file without pc_id must deserialize");
+    assert!(old.pc_id.is_empty());
+}
+
+/// A PC with no settings file waits with the snapshot older projects start
+/// from; one with a file, whatever its age, doesn't (#1085).
+#[test]
+fn only_a_pc_without_a_settings_file_waits_with_the_snapshot() {
+    let dir = crate::test_support::Scratch::new("settings_new_pc");
+    let path = dir.path().join("settings.json");
+    assert!(matches!(
+        crate::settings_load::read_file(&path),
+        crate::settings_load::Loaded::Missing
+    ));
+    let mut fresh = crate::settings_load::fresh_install();
+    assert!(fresh.snapshot_waits_for_project);
+    // Still at the next start: the first save wrote the defaults.
+    fresh.save_to(&path, "0.0.0-test").expect("saves");
+    let crate::settings_load::Loaded::Read(next) = crate::settings_load::read_file(&path) else {
+        panic!("the saved file reads");
+    };
+    assert!(next.snapshot_waits_for_project);
+    let old: AppSettings = crate::settings_keep::read("{}").expect("an older file reads");
+    assert!(!old.snapshot_waits_for_project);
+}
+
+/// The defaults that stand in for a file that couldn't be read are nobody's
+/// either: once saved, the next start still waits with the snapshot.
+#[test]
+fn a_pc_whose_settings_file_was_unreadable_waits_with_the_snapshot() {
+    let dir = crate::test_support::Scratch::new("settings_unreadable_snapshot");
+    let path = dir.path().join("settings.json");
+    let mut standing_in = crate::settings_load::fresh_after_unreadable();
+    standing_in.save_to(&path, "0.0.0-test").expect("saves");
+    let crate::settings_load::Loaded::Read(next) = crate::settings_load::read_file(&path) else {
+        panic!("the saved file reads");
+    };
+    assert!(next.snapshot_waits_for_project);
+}
+
 /// Open Recent's list survives a save, and a file from before it has none (#935).
 #[test]
 fn recent_projects_roundtrip_and_default() {
@@ -566,6 +622,10 @@ fn an_unreadable_settings_file_resets_says_so_and_is_copied_on_save() {
     assert!(!fresh.decal_flush);
     assert!(fresh.kept.take_reset_notice(), "the toast is raised once");
     assert!(!fresh.kept.take_reset_notice(), "and only once");
+    assert!(
+        fresh.kept.was_reset(),
+        "still known, for the snapshot (#1085)"
+    );
 
     fresh.save_to(&path, "0.0.0-test").unwrap();
     assert_eq!(

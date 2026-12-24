@@ -1,4 +1,4 @@
-use super::autosave::fixtures::{autosave_job, session, settings};
+use super::autosave::fixtures::{autosave_job, rows_of, session, settings};
 use super::autosave::mark_finished_in_autosave_to;
 use super::start::{StartBy, StartClaim};
 
@@ -9,6 +9,7 @@ const HANDOFF: StartBy = StartBy::Handoff {
     cancels_seen: None,
 };
 use super::*;
+use crate::project_folders::ProjectKey;
 use native::hlcr::autosave::{RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus};
 use native::hlcr::scanner::ClipType;
 
@@ -33,6 +34,11 @@ fn the_scan_count_is_sent_at_most_every_33_ms_and_once_at_the_end() {
     assert_eq!(throttle.last(), None, "the last count went out already");
     assert_eq!(throttle.found_one(at(50)), None);
     assert_eq!(throttle.last(), Some(5));
+}
+
+/// Rows for tests that render nothing.
+fn no_export_dirs() -> JobExportDirs {
+    JobExportDirs::new(&[], ExportSource::Settings { seen: 0 })
 }
 
 fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
@@ -116,6 +122,273 @@ fn a_recovered_batch_starts_with_a_config_rebuilt_from_autosave_and_settings() {
     );
 }
 
+/// A recovered batch that rendered to Settings' folders (or one from a file
+/// from before the folders were saved) goes to them, and follows them once
+/// they change (#1430).
+#[test]
+fn start_takes_settings_export_folders_only_once_they_change() {
+    let manager = RenderManager::new();
+    manager.export_dirs().saved(&["C:/configuration".into()]);
+    manager.install_recovered(
+        session(vec![autosave_job("a", AutosaveJobStatus::Pending, true)]),
+        &settings(),
+    );
+    let dirs = || {
+        let (config, _) = start_config_of(&manager).expect("starts");
+        config.export_directories
+    };
+    assert_eq!(dirs(), vec![PathBuf::from("E:/exports")]);
+    manager.export_dirs().saved(&["D:/new".into()]);
+    assert_eq!(dirs(), vec![PathBuf::from("D:/new")]);
+}
+
+/// The export folders each row of `manager` would render to now.
+fn row_dirs(manager: &RenderManager) -> Vec<Vec<PathBuf>> {
+    lock_or_recover(&manager.jobs)
+        .iter()
+        .map(|j| j.export_dirs.dirs().to_vec())
+        .collect()
+}
+
+/// #1085: project A's clips are still queued or rendering when project B's
+/// takes are scanned into the same batch. Each row renders to its own
+/// project's folder, a crash recovery keeps it so, and changing A's list
+/// moves A's rows alone.
+#[test]
+fn each_projects_rows_render_to_its_own_folders_and_recover_there() {
+    let (manager, dir, path) = recovered_manager("rm_1085_two_projects");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let projects = manager.project_folders();
+    lock_or_recover(&manager.jobs).clear();
+    for name in ["a", "b"] {
+        projects.open(name, &[], &[own(name)]);
+        let settings = NewJobSettings {
+            codec: RenderCodec::from_str_id("prores"),
+            custom_codec_args: String::new(),
+            fps: 60,
+            export_dirs: JobExportDirs::new(
+                &[own(name)],
+                ExportSource::now(&manager.export_dirs, &projects),
+            ),
+        };
+        manager
+            .merge_into_list(
+                &path,
+                vec![new_take(&format!("Z:/new-take-{name}"))],
+                &HashSet::new(),
+                &crate::take_leaving::scan_window(),
+                &settings,
+                &RenderConfig::default(),
+            )
+            .expect("merged");
+    }
+    let dir_of = |name: &str| vec![PathBuf::from(own(name))];
+    assert_eq!(row_dirs(&manager), vec![dir_of("a"), dir_of("b")]);
+
+    // Settings' list is neither's.
+    let after_crash = RenderManager::new();
+    after_crash
+        .recover_from(&path, &settings())
+        .expect("recovers");
+    assert_eq!(row_dirs(&after_crash), vec![dir_of("a"), dir_of("b")]);
+
+    projects.open("a", &[], &[own("a-new")]);
+    let moved = manager
+        .handles()
+        .move_export_dirs(&path, &RenderConfig::default());
+    assert_eq!(moved, vec![dir_of("a-new")]);
+    assert_eq!(row_dirs(&manager), vec![dir_of("a-new"), dir_of("b")]);
+    let saved_dirs: Vec<_> = saved(&path)
+        .jobs
+        .into_iter()
+        .map(|j| j.export_directories)
+        .collect();
+    assert_eq!(
+        saved_dirs,
+        vec![Some(vec![own("a-new")]), Some(vec![own("b")])]
+    );
+}
+
+/// A `Queued` row for the take `Z:/new-take-<name>`, scanned while the open
+/// project of `manager` has `exports` as its export folders.
+fn queue_take(manager: &RenderManager, path: &Path, name: &str, exports: &[String]) {
+    let source = ExportSource::now(&manager.export_dirs, &manager.project_folders);
+    let take = format!("Z:/new-take-{name}");
+    queue_take_from(manager, path, &take, JobExportDirs::new(exports, source));
+}
+
+/// The same for the take in `take_folder`, to render to `export_dirs`.
+fn queue_take_from(
+    manager: &RenderManager,
+    path: &Path,
+    take_folder: &str,
+    export_dirs: JobExportDirs,
+) {
+    let settings = NewJobSettings {
+        codec: RenderCodec::from_str_id("prores"),
+        custom_codec_args: String::new(),
+        fps: 60,
+        export_dirs,
+    };
+    manager
+        .merge_into_list(
+            path,
+            vec![new_take(take_folder)],
+            &HashSet::new(),
+            &crate::take_leaving::scan_window(),
+            &settings,
+            &RenderConfig::default(),
+        )
+        .expect("merged");
+}
+
+/// A manager with an empty list, and where its recovery file goes.
+fn empty_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let dir = crate::test_support::Scratch::new(tag);
+    let path = dir.path().join(".render_autosave.json");
+    (RenderManager::new(), dir, path)
+}
+
+/// One pass of the scheduler over the export folders: the lists it logs.
+fn move_dirs(manager: &RenderManager, path: &Path) -> Vec<Vec<PathBuf>> {
+    manager
+        .handles()
+        .move_export_dirs(path, &RenderConfig::default())
+}
+
+/// #1361 re-check: a project first saved in this window is named by an id
+/// until then. Its renders, those queued before a crash included, follow its
+/// folders once its file is opened again, however the path is spelled.
+#[test]
+fn a_new_projects_renders_follow_its_file_after_a_crash() {
+    let (manager, dir, path) = empty_manager("rm_1361_first_save");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let dir_of = |name: &str| vec![PathBuf::from(own(name))];
+    let (id, file) = ("0b5e-new", "D:/movies/New.dodstudio");
+    let projects = manager.project_folders();
+    projects.open(id, &[], &[own("full-drive")]);
+    // A scan that began before the save ends after it.
+    let walking = ExportSource::now(&manager.export_dirs, &projects);
+    queue_take(&manager, &path, "before", &[own("full-drive")]);
+    projects.open(file, &[], &[own("full-drive")]);
+    let rows = manager.rename_project_in(&path, &ProjectKey::of(id), &ProjectKey::of(file));
+    assert_eq!(rows, 1);
+    let late = JobExportDirs::new(&[own("full-drive")], walking);
+    queue_take_from(&manager, &path, "Z:/new-take-late", late);
+    queue_take(&manager, &path, "after", &[own("full-drive")]);
+
+    let after_crash = RenderManager::new();
+    after_crash
+        .recover_from(&path, &settings())
+        .expect("recovers");
+    let spelled = "d:\\movies\\new.dodstudio";
+    for manager in [manager, after_crash] {
+        let projects = manager.project_folders();
+        projects.close();
+        projects.open(spelled, &[], &[own("full-drive")]);
+        assert_eq!(move_dirs(&manager, &path), Vec::<Vec<PathBuf>>::new());
+        projects.open(spelled, &[], &[own("roomy")]);
+        assert_eq!(move_dirs(&manager, &path), vec![dir_of("roomy")]);
+        assert_eq!(row_dirs(&manager), vec![dir_of("roomy"); 3]);
+    }
+}
+
+/// The same for a `.json` project switched to `.dodstudio` before its batch
+/// from before a crash is recovered: the file on disk takes the new name.
+#[test]
+fn a_renamed_project_is_followed_by_a_batch_not_recovered_yet() {
+    let (queued, dir, path) = empty_manager("rm_1361_switch");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let (json, switched) = ("D:/p/a.json", "D:/p/a.dodstudio");
+    queued.project_folders().open(json, &[], &[own("a")]);
+    queue_take(&queued, &path, "a", &[own("a")]);
+
+    let manager = RenderManager::new();
+    let projects = manager.project_folders();
+    projects.open(json, &[], &[own("a")]);
+    projects.open(switched, &[], &[own("a")]);
+    let rows = manager.rename_project_in(&path, &ProjectKey::of(json), &ProjectKey::of(switched));
+    assert_eq!(rows, 0, "none is in the list yet");
+    manager.recover_from(&path, &settings()).expect("recovers");
+    projects.open(switched, &[], &[own("moved")]);
+    move_dirs(&manager, &path);
+    assert_eq!(
+        row_dirs(&manager),
+        vec![vec![PathBuf::from(own("moved"))]],
+        "it follows the switched project"
+    );
+}
+
+/// "Save a copy" makes another project: the clips queued from the original
+/// stay its own, and opening it again moves none queued from the copy.
+#[test]
+fn a_copys_renders_stay_with_the_copy_when_the_original_is_opened_again() {
+    let (manager, dir, path) = empty_manager("rm_1361_copy");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let dir_of = |name: &str| vec![PathBuf::from(own(name))];
+    let projects = manager.project_folders();
+    projects.open("D:/p/a.dodstudio", &[], &[own("a")]);
+    queue_take(&manager, &path, "of-a", &[own("a")]);
+    projects.open("D:/p/a copy.dodstudio", &[], &[own("a")]);
+    queue_take(&manager, &path, "of-copy", &[own("a")]);
+
+    projects.open("D:/p/a.dodstudio", &[], &[own("a-new")]);
+    move_dirs(&manager, &path);
+    assert_eq!(row_dirs(&manager), vec![dir_of("a-new"), dir_of("a")]);
+}
+
+/// A finished row renders nowhere until it is queued again: its folders
+/// change, and are saved, without a line that says renders go there now.
+#[test]
+fn only_a_queued_rows_new_folders_are_logged() {
+    let (manager, dir, path) = empty_manager("rm_1361_log");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let projects = manager.project_folders();
+    projects.open("a", &[], &[own("a")]);
+    queue_take(&manager, &path, "a", &[own("a")]);
+    lock_or_recover(&manager.jobs)[0].status = "Finished".to_string();
+    projects.open("a", &[], &[own("a-new")]);
+    assert_eq!(move_dirs(&manager, &path), Vec::<Vec<PathBuf>>::new());
+    assert_eq!(row_dirs(&manager), vec![vec![PathBuf::from(own("a-new"))]]);
+    assert_eq!(
+        saved(&path).jobs[0].export_directories,
+        Some(vec![own("a-new")])
+    );
+}
+
+/// A take in a capture folder only its project names can be deleted once its
+/// recovered render finished, though the project wasn't opened since the
+/// restart; what is no take in that folder is still refused.
+#[test]
+fn a_recovered_takes_own_capture_folder_is_known_after_a_restart() {
+    let (manager, dir, path) = empty_manager("rm_1361_captures");
+    let captures = dir.path().join("captures");
+    let take = captures.join("session_1").join("block_1");
+    std::fs::create_dir_all(take.join("all")).expect("make take");
+    std::fs::write(take.join("all").join("00000.bmp"), b"BM").expect("frame");
+    std::fs::write(take.join("sound.wav"), b"RIFF").expect("sound");
+    let own = captures.display().to_string();
+    manager
+        .project_folders()
+        .open("a", std::slice::from_ref(&own), &[]);
+    let source = ExportSource::now(&manager.export_dirs, &manager.project_folders);
+    let exports = JobExportDirs::new(&[], source);
+    queue_take_from(&manager, &path, &take.display().to_string(), exports);
+
+    let after_restart = RenderManager::new();
+    let projects = after_restart.project_folders();
+    assert_eq!(projects.known_captures(), Vec::<PathBuf>::new());
+    after_restart
+        .recover_from(&path, &super::autosave::fixtures::settings())
+        .expect("recovers");
+    assert_eq!(projects.known_captures(), vec![captures.clone()]);
+    let known = projects.known_captures();
+    let plan = |folder: &Path| native::hlcr::take_delete::plan_take_deletion(folder, &known);
+    assert_eq!(plan(&take).expect("a take").take_folder, take);
+    assert!(plan(&captures.join("session_1")).is_err());
+    assert!(plan(dir.path()).is_err());
+}
+
 /// "Resumable renders" off (#1451): the cleanup before a batch makes room
 /// for the clips alone, with no fallback, so no take goes for segments.
 #[test]
@@ -187,11 +460,7 @@ fn segment_room_is_planned_only_with_the_setting_on_and_a_short_enough_folder() 
 fn a_job_started_after_the_setting_changes_gets_the_new_value() {
     let manager = RenderManager::new();
     let handles = manager.handles();
-    let jobs = recovered_jobs(&session(vec![autosave_job(
-        "a",
-        AutosaveJobStatus::Pending,
-        true,
-    )]));
+    let jobs = rows_of(vec![autosave_job("a", AutosaveJobStatus::Pending, true)]);
     let per_job = |handles: &SchedulerHandles| PerJob {
         export_directories: Vec::new(),
         thread_share: 1,
@@ -214,11 +483,7 @@ fn a_job_started_after_the_setting_changes_gets_the_new_value() {
 /// its next segment recounts its threads (#1512).
 #[test]
 fn a_started_job_follows_the_schedulers_thread_share() {
-    let jobs = recovered_jobs(&session(vec![autosave_job(
-        "a",
-        AutosaveJobStatus::Pending,
-        true,
-    )]));
+    let jobs = rows_of(vec![autosave_job("a", AutosaveJobStatus::Pending, true)]);
     let live = native::hlcr::renderer::thread_share::LiveThreadShare::new(3);
     let config = job_config(
         &RenderConfig::default(),
@@ -626,11 +891,7 @@ fn the_file_is_written_through_a_temp_file_that_does_not_stay() {
 fn a_job_started_after_the_ffmpeg_setting_changes_runs_the_new_one() {
     let manager = RenderManager::new();
     manager.ffmpeg().saved(&None);
-    let jobs = recovered_jobs(&session(vec![autosave_job(
-        "a",
-        AutosaveJobStatus::Pending,
-        true,
-    )]));
+    let jobs = rows_of(vec![autosave_job("a", AutosaveJobStatus::Pending, true)]);
     let queued = RenderConfig {
         ffmpeg_path: "ffmpeg".to_string(),
         ..RenderConfig::default()
@@ -719,6 +980,8 @@ fn ended_job(frames: usize, take_fps: Option<u32>, video: bool) -> RenderJobRunt
         custom_codec_args: String::new(),
         fps: 60,
         take_fps,
+        export_dirs: no_export_dirs(),
+        capture_dir: None,
         history: Vec::new(),
         current_attempt: Some(2_000),
         attempt_clock: None,
@@ -1180,6 +1443,7 @@ fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSumma
         codec: RenderCodec::from_str_id("prores"),
         custom_codec_args: String::new(),
         fps: 60,
+        export_dirs: no_export_dirs(),
     };
     manager
         .merge_into_list(
@@ -1891,7 +2155,7 @@ fn a_new_attempt_forgets_the_last_ones_resume() {
 fn a_recovered_take_without_its_own_rate_keeps_the_batchs() {
     let mut saved = autosave_job("a", AutosaveJobStatus::Pending, true);
     saved.take_fps = Some(120);
-    let jobs = recovered_jobs(&session(vec![saved]));
+    let jobs = rows_of(vec![saved]);
     assert_eq!(jobs[0].take_fps, Some(120));
 }
 
@@ -1923,7 +2187,7 @@ fn a_saved_row_keeps_its_batch_rate_through_a_recovery() {
         &[row],
         &RenderConfig::default(),
     );
-    let rows = recovered_jobs(&saved(&path));
+    let rows = recovered_jobs(&saved(&path), &settings(), &LiveExportDirs::default());
     assert_eq!(rows[0].take_fps, Some(120));
 }
 
@@ -2293,6 +2557,7 @@ fn a_scan_that_drops_a_gone_queued_row_counts_it() {
         codec: RenderCodec::from_str_id("prores"),
         custom_codec_args: String::new(),
         fps: 60,
+        export_dirs: no_export_dirs(),
     };
     let (summary, _) = manager
         .merge_into_list(
@@ -2323,6 +2588,7 @@ fn a_scan_adds_no_row_for_a_leaving_take_until_its_delete_is_over() {
         codec: RenderCodec::from_str_id("prores"),
         custom_codec_args: String::new(),
         fps: 60,
+        export_dirs: no_export_dirs(),
     };
     let merge = |scan: &crate::take_leaving::ScanWindow| {
         manager

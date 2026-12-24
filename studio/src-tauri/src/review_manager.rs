@@ -236,13 +236,14 @@ pub async fn start_highlight_review(
     highlights: Vec<ReviewHighlight>,
     fast_forward_gap: Option<f64>,
     start_from: Option<f64>,
+    request: Option<crate::game_process_manager::LaunchRequest>,
 ) -> Result<ReviewStarted, String> {
+    // Launch settings over the saved ones: an open project's own window size
+    // (#1085), so the game Review reuses or starts is the one a batch would.
+    let request = request.unwrap_or_default();
     let count = highlights.len();
     let settings = crate::game_process_manager::saved_settings(&app);
-    let launch = crate::game_process_manager::launch_config(
-        &settings,
-        &crate::game_process_manager::LaunchRequest::default(),
-    );
+    let launch = crate::game_process_manager::launch_config(&settings, &request);
     // A demo over the engine's entity limit plays a trimmed copy (#207), and
     // a protocol-47 one, which viewdemo refuses, a converted copy (#1549):
     // the latest review's once the game has the queue.
@@ -294,7 +295,8 @@ pub async fn start_highlight_review(
                 CopiesFor::Review,
                 crate::messages::review::STARTING_GAME,
             );
-            let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
+            let watch =
+                crate::game_process_manager::launch_game_watched(app.clone(), request).await?;
             let pid =
                 crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
                     wait_and_send(

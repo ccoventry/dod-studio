@@ -27,21 +27,28 @@ pub(crate) fn running_game_pids() -> Vec<u32> {
 // global actions area rather than the per-demo detail pane.
 
 /// Launches HLAE directly against `hl.exe` with no demo loaded, applying the
-/// persisted resolution/HUD configuration from `AppSettings`. Deliberately
+/// persisted resolution/HUD configuration from `AppSettings`, with `request`
+/// over it: an open project's own window size (#1085). Deliberately
 /// does not apply Initial Commands: this button is for quickly opening
 /// HLAE+DoD, not for reproducing a capture batch's config state, and Initial
 /// Commands lack the guaranteed-last-word property here that they have in a
 /// real batch (no demo to STUFFTEXT-inject into, so they would just be raw
 /// command-line args that config.cfg/movie.cfg can still override).
 #[tauri::command]
-pub async fn launch_standalone_game(app: tauri::AppHandle) -> Result<(), String> {
-    launch_game_watched(app).await.map(|_| ())
+pub async fn launch_standalone_game(
+    app: tauri::AppHandle,
+    request: Option<LaunchRequest>,
+) -> Result<(), String> {
+    launch_game_watched(app, request.unwrap_or_default())
+        .await
+        .map(|_| ())
 }
 
 /// Launch Game's launch, and the watch on it, for a caller that waits on the
 /// game (Review highlights, #1598).
 pub(crate) async fn launch_game_watched(
     app: tauri::AppHandle,
+    request: LaunchRequest,
 ) -> Result<crate::launch_error_boxes::LaunchWatch, String> {
     let settings = saved_settings(&app);
 
@@ -56,7 +63,7 @@ pub(crate) async fn launch_game_watched(
             return Err(crate::messages::HL_NOT_FOUND_AT_CONFIGURED_PATH.to_string());
         }
 
-        let patcher_config = launch_config(&settings, &LaunchRequest::default());
+        let patcher_config = launch_config(&settings, &request);
         let mut cmd = patcher_config.build_hlae_process("");
         native::tool_versions::log_hlae_launch(&patcher_config);
         let before_launch = native::sys::process::games();

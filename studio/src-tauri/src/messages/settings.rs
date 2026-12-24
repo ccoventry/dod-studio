@@ -1,6 +1,7 @@
 // messages/settings.rs
 // Activity-log lines of settings that fall back or move a file
-// (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`) (#237).
+// (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`, `pc_id.rs`,
+// `project_folders.rs`, `project_settings_snapshot.rs`) (#237).
 
 use std::fmt::Display;
 use std::path::Path;
@@ -111,6 +112,68 @@ pub fn copy_not_removed(copy: &Path, err: impl Display) -> String {
 
 pub fn project_switched(from: impl Display, to: impl Display) -> String {
     format!("📁 **Project** — switched {from} to {to}")
+}
+
+/// This PC's id couldn't be read from, or written to, the file it is kept in
+/// beside settings.json (`pc_id.rs`, #1530).
+pub fn pc_id_not_kept(path: &Path, err: impl Display) -> String {
+    format!(
+        "⚠️ **Settings** — this PC's id could not be kept in {}: {err}",
+        path.display()
+    )
+}
+
+/// The open project's own folders on this PC were taken (#1085); `refused`
+/// of them were not full folder paths and are left out.
+pub fn project_folders_taken(captures: usize, exports: usize, refused: usize) -> String {
+    let left_out = if refused == 0 {
+        String::new()
+    } else {
+        format!(", {refused} left out: not a full folder path")
+    };
+    format!(
+        "📁 **Project** — its own folders on this PC: {captures} for captures, {exports} for clips{left_out}"
+    )
+}
+
+/// Renders queued from a project took the name it has now, its file (#1085).
+pub fn project_renders_follow(rows: usize, project: &str) -> String {
+    let renders = if rows == 1 { "render" } else { "renders" };
+    format!("📁 **Project** — {rows} {renders} in the list now follow the folders of {project}")
+}
+
+// ── The settings snapshot older projects start from (project_settings_snapshot.rs, #1085) ──
+
+/// Why a file or a candidate can't be used as the snapshot.
+pub const SNAPSHOT_NOT_A_SNAPSHOT: &str = "it has no `settings` block";
+
+/// Why no snapshot is taken at a start whose settings.json couldn't be read.
+pub const SNAPSHOT_NOT_FROM_RESET: &str =
+    "the settings file couldn't be read, so Configuration holds a new install's settings";
+
+/// The snapshot was taken: once per PC, the first start of a build with
+/// project settings, or the first older project opened on a new PC.
+pub fn snapshot_taken(path: &Path, taken_at: &str, elapsed_ms: u128) -> String {
+    format!(
+        "📁 **Settings** — took the snapshot of Configuration that older projects start from: {} (taken {taken_at}, {elapsed_ms} ms)",
+        path.display()
+    )
+}
+
+/// An unreadable snapshot, moved aside before a new one is taken.
+pub fn snapshot_damaged(path: &Path, moved_to: &Path, reason: impl Display) -> String {
+    format!(
+        "⚠️ **Settings** — the snapshot older projects start from, {}, could not be read ({reason}): moved to {} and taken again from Configuration",
+        path.display(),
+        moved_to.display()
+    )
+}
+
+pub fn snapshot_not_written(path: &Path, err: impl Display) -> String {
+    format!(
+        "Could not save the settings snapshot older projects start from at {}: {err}",
+        path.display()
+    )
 }
 
 #[cfg(test)]

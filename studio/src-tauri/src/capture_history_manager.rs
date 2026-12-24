@@ -5,13 +5,11 @@
 //! list can mark a take gone while its line stays.
 
 use crate::render_manager::{HistoryEntry, history_for};
-use crate::settings_manager::SettingsManager;
-use lock_recover::lock_or_recover;
 use native::log_markdown;
 use serde::Serialize;
 use std::path::Path;
 use std::time::Instant;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 /// One take folder's state on disk.
 #[derive(Serialize)]
@@ -44,16 +42,12 @@ pub fn take_capture_states(take_folders: Vec<String>) -> Vec<TakeCaptureState> {
 
 /// Where each rendered video the project recorded is now (#1264), in order:
 /// its own path while it is there, else the first file of that name in the
-/// render export folders (a video the user moved), else `None` (missing).
+/// render export folders, the open project's included (a video the user moved), else `None` (missing).
 /// Off the main thread, like `take_capture_states`: a moved video means a
 /// walk of the export folders, which can sit on a slow drive.
 #[tauri::command(async)]
 pub fn locate_rendered_videos(app: AppHandle, paths: Vec<String>) -> Vec<Option<String>> {
-    let export_dirs = {
-        let settings = app.state::<SettingsManager>();
-        let s = lock_or_recover(&settings.inner);
-        s.render_export_dirs.clone()
-    };
+    let export_dirs = crate::project_folders::export_dirs_to_search(&app);
     let started = Instant::now();
     let located = native::hlcr::render_locate::locate_videos(&paths, &export_dirs);
     let moved = located

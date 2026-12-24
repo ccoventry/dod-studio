@@ -45,6 +45,7 @@ use serde::Serialize;
 use tauri::Emitter;
 
 use crate::capture_manager::{CaptureManager, CapturePayload};
+use crate::game_process_manager::LaunchRequest;
 use crate::hand_over::{NotSent, send_checked};
 use crate::messages::watch_in_game as text;
 
@@ -337,6 +338,7 @@ async fn start(
         }))
         .await?;
     let hook = planned.config.goldsrc_hooks_dll().is_some();
+    let size = launch_size(&planned.config);
     let lines = watch_batch::watch_lines(&planned.batch, planned.config.player_overrides, hook);
     let send_to = SendTo {
         lines,
@@ -348,7 +350,7 @@ async fn start(
         Err(why) if !native::sys::process::game_pids().is_empty() => {
             Err(text::open_game_cannot_watch(why))
         }
-        Err(_) => launch_and_send(app, send_to, clicked).await,
+        Err(_) => launch_and_send(app, send_to, size, clicked).await,
     }?;
     Ok((watch, tail, id))
 }
@@ -497,16 +499,28 @@ async fn send_to_open_game(
     ))
 }
 
-/// Starts the game as Launch Game does and sends the batch once it takes
-/// commands, checking every [`RETRY`] that the launch is alive and this
-/// watch is still the newest.
+/// The window size `config` plays at, over Configuration's: an open
+/// project's own (#1085). A game started at another size would be refused by
+/// the next watch (`open_game_for_batch`).
+fn launch_size(config: &native::patch::PatcherConfig) -> LaunchRequest {
+    LaunchRequest {
+        resolution_width: Some(config.resolution_width),
+        resolution_height: Some(config.resolution_height),
+        ..LaunchRequest::default()
+    }
+}
+
+/// Starts the game as Launch Game does, at `size`, and sends the batch once
+/// it takes commands, checking every [`RETRY`] that the launch is alive and
+/// this watch is still the newest.
 async fn launch_and_send(
     app: &tauri::AppHandle,
     send_to: SendTo,
+    size: LaunchRequest,
     clicked: Instant,
 ) -> Result<(WatchStarted, Tail), String> {
     emit(app, Step::StartingGame);
-    let watch = crate::game_process_manager::launch_game_watched(app.clone()).await?;
+    let watch = crate::game_process_manager::launch_game_watched(app.clone(), size).await?;
     let pid = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         wait_and_send(
             || watch.failed(),

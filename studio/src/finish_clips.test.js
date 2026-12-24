@@ -12,12 +12,33 @@ import {
   showFinishFailure,
 } from './finish_clips.js';
 import { STRINGS } from './strings.js';
+import { createProjectSettings } from './project_settings.js';
 
 describe('finishCodecsInUse', () => {
   it('lists each mode\'s finish codec only while finishing is on (#1853)', () => {
     const c = codecs({ video: 'hevc_nvenc', renderCodec: 'h264_nvenc' });
     expect(finishCodecsInUse({ enabled: true, codecs: c })).toEqual(['source_copy', 'hevc_nvenc', 'h264_nvenc']);
     expect(finishCodecsInUse({ enabled: false, codecs: c })).toEqual([]);
+  });
+
+  it("follows the open project's finish step, but not a codec this build has no option for (#1085, #1580)", () => {
+    const select = (value, values) => ({ value, options: values.map((v) => ({ value: v })) });
+    const fields = {
+      '#config-finish-clips': { value: 'off' },
+      '#config-finish-codec-obs': select('source_copy', ['source_copy', 'h264_nvenc']),
+      '#config-finish-codec-video': select('render_tab', ['render_tab', 'prores_422']),
+    };
+    const before = globalThis.document;
+    globalThis.document = { querySelector: (s) => fields[s] || null };
+    const project = createProjectSettings({ markDirty: () => {} });
+    try {
+      expect(finishCodecsInUse()).toEqual([]);
+      project.setBlock({ picture: { finished: { enabled: true, codecObs: 'h264_nvenc', codecVideo: 'a_newer_codec' } } });
+      expect(finishCodecsInUse()).toEqual(['h264_nvenc', 'prores_422', 'prores_422']);
+    } finally {
+      project.clear();
+      globalThis.document = before;
+    }
   });
 });
 

@@ -62,6 +62,42 @@ export async function takeOpenFiles() {
     });
 }
 
+/** Keeps `snapshot` as the settings snapshot older projects start from
+ *  (#1085, project_settings_snapshot.js) unless one was taken before.
+ *  `moment` is `studio_start` or `older_project_opening`. Resolves
+ *  `{ snapshot, taken }`, the snapshot in effect, or null at the start of a
+ *  new PC, which takes none until an older project opens; rejects with the
+ *  backend's error, which the caller logs. */
+export async function keepProjectSettingsSnapshot(snapshot, moment) {
+  return invoke("keep_project_settings_snapshot", { snapshot, moment })
+    .catch((err) => {
+      console.error("IPC Execution Error (keep_project_settings_snapshot):", err);
+      throw err;
+    });
+}
+
+/** The open project's own capture and export folders on this PC (#1085,
+ *  project_folders.js); `project` names it (its file, or an id until it has
+ *  one), null when none is open. Rejects when the backend couldn't be told; the caller logs it. */
+export async function setProjectFolders(project, captureFolders, exportFolders) {
+  return invoke("set_project_folders", { project, captureFolders, exportFolders })
+    .catch((err) => {
+      console.error("IPC Execution Error (set_project_folders):", err);
+      throw err;
+    });
+}
+
+/** The open project, named `from` to the backend until now, is the file `to`:
+ *  its first save, or a rename (#1085, project_folders.js). Rejects when the
+ *  backend couldn't be told; the caller logs it. */
+export async function renameProject(from, to) {
+  return invoke("rename_project", { from, to })
+    .catch((err) => {
+      console.error("IPC Execution Error (rename_project):", err);
+      throw err;
+    });
+}
+
 /** The `.dodstudio` name a just-loaded `.json` project could switch to
  *  (#528, project_convert.js), or null when there's nothing to offer or the
  *  check failed. */
@@ -369,12 +405,12 @@ export async function addMapBuild(mapName, sourcePath, gamePath) {
 }
 
 
-// What the pre-roll and post-roll have to cover. Quiet on failure: a timing
-// hint that cannot be computed is not worth interrupting anyone over.
-export async function getRollFloors(preRoll, postRoll, decalFlush, customCommands = []) {
-  const recordStartLead = parseFloat(document.querySelector('#config-record-start-lead')?.value) || 0;
-  const recordStopTrail = parseFloat(document.querySelector('#config-record-stop-trail')?.value) || 0;
-  return invoke("roll_floors", { preRoll, postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands })
+// What the pre-roll and post-roll have to cover, for `timing`: `{ preRoll,
+// postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands }`.
+// Quiet on failure: a timing hint that cannot be computed is not worth
+// interrupting anyone over.
+export async function getRollFloors(timing) {
+  return invoke("roll_floors", timing)
     .catch((err) => {
       console.error("IPC Execution Error (roll_floors):", err);
       return null;
@@ -684,11 +720,13 @@ export const obsTestDeleteTake = (takeFolder) => obsTestCall('obs_test_delete_ta
 
 /** Starts the game on the demo of `streaks` (the original, or its trimmed
  *  or converted copy) and opens the in-game Highlights tab, which lists its
- *  highlights (#434). Resolves to the lines saying it plays a copy
+ *  highlights (#434). `size`: the window size to start at
+ *  (`resolution_width`, `resolution_height`, from withProjectLaunchSize),
+ *  else the saved one. Resolves to the lines saying it plays a copy
  *  (`toastPreviewCopies`). Rejects, with a toast saying why, when the game can't
  *  play it: no hook DLL, or a path the game's console can't take (#2269). */
-export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
-  return invoke("launch_demo_preview", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
+export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHooksDllPath, size = null) {
+  return invoke("launch_demo_preview", { hlaePath, gamePath, streaks, goldsrcHooksDllPath, ...launchSizeArgs(size) })
     .catch((err) => {
       console.error("IPC Execution Error (launch_demo_preview):", previewErrorText(err));
       showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
@@ -703,9 +741,10 @@ export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHook
  *  copy (`toastPreviewCopies`), or `null` when no running game
  *  takes commands (not started by DoD Studio), so the caller can fall back to
  *  the "already running" prompt. A refusal rejects with `refused` set
- *  (`preview_error.js`), and offers no relaunch. */
-export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
-  return invoke("send_preview_to_running_game", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
+ *  (`preview_error.js`), and offers no relaunch. `size` as for
+ *  launchDemoPreview: only a game at that size is sent the preview. */
+export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, goldsrcHooksDllPath, size = null) {
+  return invoke("send_preview_to_running_game", { hlaePath, gamePath, streaks, goldsrcHooksDllPath, ...launchSizeArgs(size) })
     .catch((err) => {
       console.error("IPC Execution Error (send_preview_to_running_game):", previewErrorText(err));
       showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
@@ -717,9 +756,10 @@ export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, gold
  *  starts one. `fastForwardGap`: seconds between kills above which a gap
  *  plays fast, or null (#665). `startFrom`: the game starts at the first
  *  highlight at or after this demo time, or null for the first (#1142).
- *  Resolves to `{ pid, launched, count }`. */
-export async function startHighlightReview(highlights, fastForwardGap = null, startFrom = null) {
-  return invoke("start_highlight_review", { highlights, fastForwardGap, startFrom })
+ *  Resolves to `{ pid, launched, count }`. `request`: launch settings over
+ *  the saved ones, as for checkRunningGame. */
+export async function startHighlightReview(highlights, fastForwardGap = null, startFrom = null, request = null) {
+  return invoke("start_highlight_review", { highlights, fastForwardGap, startFrom, request })
     .catch((err) => {
       console.error("IPC Execution Error (start_highlight_review):", err);
       showToast(STRINGS.IPC.reviewFailed(err), 'error', 8000);
@@ -807,6 +847,12 @@ export async function checkEngineProcesses() {
     });
 }
 
+/** A launch size (`{ resolution_width, resolution_height }`, or null) as a
+ *  preview command's arguments; null fields leave the saved size. */
+function launchSizeArgs(size) {
+  return { resolutionWidth: size?.resolution_width ?? null, resolutionHeight: size?.resolution_height ?? null };
+}
+
 /** Whether a game is running and was started with the launch settings a
  *  launch would use now (#666): `{ state: 'none' }`, `{ state: 'match', pid }`
  *  or `{ state: 'mismatch', pid, running, wanted, differs }`. `request`
@@ -845,9 +891,10 @@ export async function closeRunningGame(pid) {
 }
 
 /** Launches HLAE against `hl.exe` directly with no demo loaded, applying the
- *  persisted resolution/HUD/init-command settings. */
-export async function launchStandaloneGame() {
-  return invoke("launch_standalone_game")
+ *  persisted resolution/HUD/init-command settings, with `request` (as for
+ *  checkRunningGame) over them. */
+export async function launchStandaloneGame(request = null) {
+  return invoke("launch_standalone_game", { request })
     .catch((err) => {
       console.error("IPC Execution Error (launch_standalone_game):", err);
       showToast(STRINGS.IPC.launchFailed(err), 'error');
@@ -1806,9 +1853,10 @@ export async function restartApp() {
 
 /** What is built under `<game>/dod_addon/dodstudio_hd` (or `dod/` from before #415), and whether the upscaler is
  *  downloaded (#372). No toast: the HD page shows the error in place, and the
- *  common one (no Half-Life path yet) is a state, not a failure. */
-export async function hdStatus(gamePath) {
-  return invoke("hd_status", { gamePath })
+ *  common one (no Half-Life path yet) is a state, not a failure.
+ *  `initCommands`: the Initial Commands in effect, null for the saved ones. */
+export async function hdStatus(gamePath, initCommands = null) {
+  return invoke("hd_status", { gamePath, initCommands })
     .catch((err) => {
       console.error("IPC Execution Error (hd_status):", err);
       throw err;

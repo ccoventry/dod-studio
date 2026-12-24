@@ -13,6 +13,7 @@ import { startHighlightReview, stopHighlightReview, logFrontendEvent, checkRunni
 import { ensureSteamReady } from './steam_guard.js';
 import { buildReviewQueue, dropRepeats, applyReviewAnswer, applyReviewEdit, fastForwardGap, reviewDemoPaths, hltvPlayersFor, HLTV_PLAYERS } from './review_queue.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
+import { withProjectLaunchSize } from './project_settings.js';
 import { showToast } from './toast.js';
 import { watchReviewCopies } from './copy_progress.js';
 import { STRINGS } from './strings.js';
@@ -231,7 +232,8 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       const stopCopyStatus = await watchReviewCopies();
       let started;
       try {
-        started = await startHighlightReview(highlights, gap, startFrom);
+        // The open project's window size, when it sets one (#1085).
+        started = await startHighlightReview(highlights, gap, startFrom, withProjectLaunchSize(null));
       } finally {
         stopCopyStatus();
       }

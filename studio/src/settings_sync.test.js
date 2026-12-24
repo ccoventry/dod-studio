@@ -12,6 +12,7 @@ vi.stubGlobal('document', { querySelector: () => null, querySelectorAll: () => [
 
 const { saveSettings, logFrontendEvent } = await import('./ipc_bridge.js');
 const { createSettingsSync } = await import('./settings_sync.js');
+const { createProjectSettings } = await import('./project_settings.js');
 const { STRINGS } = await import('./strings.js');
 
 describe('persistAppSettings after a failed startup load (#1820 review)', () => {
@@ -30,5 +31,14 @@ describe('persistAppSettings after a failed startup load (#1820 review)', () => 
     await sync.persistAppSettings();
     expect(saveSettings).not.toHaveBeenCalled();
     expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
+  });
+
+  it("gives a project nothing to copy: the blank form never becomes its own settings (#1085)", async () => {
+    const sync = createSettingsSync({ getState: () => ({}), currentCaptureMode: () => 'frame_sequence' });
+    const project = createProjectSettings({ markDirty: () => {} });
+    sync.settingsLoadFailed();
+    expect(await project.open(undefined, 'D:/p/old.dodstudio')).toEqual({ copied: false, snapshotTakenAt: null });
+    expect(project.toSave()).toBeUndefined();
+    project.clear();
   });
 });

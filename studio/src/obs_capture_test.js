@@ -17,7 +17,8 @@ import { runObsConnectionTest, launchObsAndRetry } from './obs_connection_ui.js'
 import { isObsConnected } from './obs_status.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { setObsTestBatch } from './obs_test_flag.js';
-import { numberField } from './number_field.js';
+import { obsSizeAndRateInEffect } from './capture_in_effect.js';
+import { setOpenProjectSetting } from './project_settings.js';
 import { pickPath } from './pick_path.js';
 import { STRINGS } from './strings.js';
 import {
@@ -247,7 +248,7 @@ export function createObsCaptureTest({ getState, persist }) {
 
   testBtn.addEventListener('click', async () => {
     if (running || !(await begin())) return;
-    const rate = numberField('#config-obs-capture-fps', 120, { integer: true, positive: true });
+    const rate = obsSizeAndRateInEffect().obsCaptureFps; // the open project's (#1085)
     try {
       const r = await runClip(rate, '');
       if (r.error) {
@@ -279,8 +280,7 @@ export function createObsCaptureTest({ getState, persist }) {
       if (err) lines.push(STRINGS.OBS_TEST.failed(err.error));
       const rec = recommendedRate(results, { ownDemo });
       showResult(lines, rec == null ? 'not_steady' : 'steady');
-      const current = numberField('#config-obs-capture-fps', 120, { integer: true, positive: true });
-      if (rec != null && rec.rate !== current) {
+      if (rec != null && rec.rate !== obsSizeAndRateInEffect().obsCaptureFps) {
         applyRate = rec.rate;
         applyBtn.textContent = STRINGS.OBS_TEST.applyButton(rec.rate);
         applyBtn.hidden = false;
@@ -338,6 +338,9 @@ export function createObsCaptureTest({ getState, persist }) {
     input.value = String(applyRate);
     ['input', 'change'].forEach((t) => input.dispatchEvent(new Event(t, { bubbles: true })));
     if (persist) persist();
+    // The save copies a changed field into the open project; the field may
+    // have shown this rate all along, with the project on another.
+    setOpenProjectSetting('obs_capture_fps', applyRate);
     showResult([...resultEl.textContent.split('\n'), STRINGS.OBS_TEST.applied(applyRate)], 'steady');
     applyBtn.hidden = true;
     runObsConnectionTest({ auto: true }).catch(() => {}); // runObsConnectionTest catches its own failure and shows it in the pane

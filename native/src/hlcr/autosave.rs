@@ -36,6 +36,21 @@ pub struct RenderJob {
     /// older autosave.
     #[serde(default)]
     pub take_fps: Option<u32>,
+    /// The export folders the job was to render to, in priority order: an
+    /// open project's own (#1085) differ from Settings', and a batch can hold
+    /// several projects' clips. `None` in an older autosave.
+    #[serde(default)]
+    pub export_directories: Option<Vec<String>>,
+    /// The project those folders are the own ones of; `None` when they were
+    /// Settings', and in an older autosave.
+    #[serde(default)]
+    pub export_project: Option<String>,
+    /// The project's own capture folder (#1085) the take is in, which Settings
+    /// may not name: where the take may be deleted from once its clip is
+    /// finished, with that project not opened since. `None` in an older
+    /// autosave.
+    #[serde(default)]
+    pub capture_directory: Option<String>,
     /// The scanned take, so a recovered job renders as it was queued instead
     /// of as a stub that needs a re-scan (an OBS take's Skip needs its
     /// `video_file`, which the stub lacks). `None` in an older autosave.

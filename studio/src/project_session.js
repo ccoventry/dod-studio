@@ -33,10 +33,16 @@ import { fileNameOf } from './path_display.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { closeMovedDemosDialog } from './moved_demos_dialog.js';
+import { createProjectSettings } from './project_settings.js';
+import { snapshotDay } from './project_settings_snapshot.js';
+import { offerProjectInstall } from './project_install_offer.js';
 
 /** How long the toasts that say where a backup went, or what a newer file's
  *  save means, stay up: long enough to read a whole path. */
 const UPDATE_TOAST_MS = 12000;
+
+/** What an open copied into a project without settings: nothing. */
+const NOTHING_COPIED = Object.freeze({ copied: false, snapshotTakenAt: null });
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -105,6 +111,9 @@ export function createProjectSession({
   // Counts the saves, loads and new sessions, so noteSaved can tell that the
   // file it noted is still the one the project was last the same as.
   let fileCount = 0;
+  // Counts the opens and new sessions alone, so a question an open asks can
+  // tell that its project is still the one open, whatever saved it meanwhile.
+  let openCount = 0;
   // "Opening the project…", then the search for its missing demos, on the
   // queue's line (#958).
   const openProgress = createProjectOpenProgress();
@@ -184,6 +193,11 @@ export function createProjectSession({
     };
   }
 
+  // The project's own settings (#1085): its `settings` block, and what this
+  // open copied in (`{ copied, snapshotTakenAt }`), for the one-time summary.
+  const projectSettings = createProjectSettings({ markDirty: markProjectDirty });
+  let settingsCopiedPending = NOTHING_COPIED;
+
   // The project's record of its rendered videos (#1264): kept current as
   // renders finish, and filled from the take folders when a project opens.
   const projectRenders = createProjectRenders({ getTakeIndex, markDirty: markProjectDirty });
@@ -212,7 +226,14 @@ export function createProjectSession({
   // always and as a toast unless saving quietly. The take check reads the
   // disk, so it runs once the save is safely done.
   async function reportUpdate(filePath, takeIndex, backup, quiet) {
-    const summary = await updateSummary(getDemos(), takeIndex);
+    const { copied, snapshotTakenAt } = settingsCopiedPending;
+    const summary = {
+      ...await updateSummary(getDemos(), takeIndex),
+      settingsCopied: copied,
+      snapshotTakenAt,
+      snapshotDay: snapshotTakenAt ? snapshotDay(snapshotTakenAt) : '',
+    };
+    settingsCopiedPending = NOTHING_COPIED;
     logFrontendEvent(projectUpdatedLine(filePath, summary, backup));
     if (!quiet) showToast(STRINGS.PROJECT_FILE.updatedToast(summary, backup), 'success', UPDATE_TOAST_MS);
   }
@@ -283,6 +304,8 @@ export function createProjectSession({
         demoGroups: getDemoGroups(),
         // Copies of other demos the user chose to keep (#1963); left out when none.
         keptCopies: getKeptCopies(),
+        // The project's own settings (#1085, project_settings.js).
+        settings: projectSettings.toSave(),
         // Kept for older-file/older-version compatibility — nothing on the
         // reading side branches on it any more (Quick-Clip mode is gone).
         mode: 'workspace'
@@ -291,6 +314,7 @@ export function createProjectSession({
       if (!written) return false;
       const { filePath, raised } = written;
       currentSessionPath = filePath;
+      projectSettings.savedTo(filePath);
       // A mark that landed during the write isn't in the file.
       hasUnsavedChanges = changeCount !== changesInThisSave;
       fileCount += 1;
@@ -465,6 +489,7 @@ export function createProjectSession({
       currentSessionPath = selected;
       hasUnsavedChanges = false;
       fileCount += 1;
+      openCount += 1;
       updateSessionFileIndicator();
       if (!quiet) onProjectFile(selected);
       // Load Session is reachable from any tab (#122) — jump to Studio
@@ -491,6 +516,9 @@ export function createProjectSession({
       // A project saved before #1646 has no `demoGroups`: nothing decided.
       setDemoGroups(data.demoGroups);
       setKeptCopies(data.keptCopies);
+      // A file made before #1085 takes the snapshot of Configuration every
+      // older project starts from (project_settings_snapshot.js).
+      settingsCopiedPending = await projectSettings.open(data.settings, selected);
       if (data.demos) {
         // timeline_string is a derived field, saved as a convenience
         // snapshot rather than the source of truth — recompute it from
@@ -537,7 +565,17 @@ export function createProjectSession({
     // The session reopened at the end still asks.
     // Nor once another project was opened while this one's questions were up:
     // the switch would point that one's saves at this file.
-    if (!quiet && currentSessionPath === selected) await switchToDodstudio(selected);
+    if (!quiet && currentSessionPath === selected) {
+      const opened = openCount;
+      await switchToDodstudio(selected);
+      // Last: a switch may ask to close a running game. Only for the project
+      // these questions were about, here and once it is answered.
+      const stillOpen = () => openCount === opened;
+      if (stillOpen()) {
+        await offerProjectInstall({ path: currentSessionPath, settings: projectSettings, markDirty: markProjectDirty, stillOpen })
+          .catch((err) => logFrontendEvent(projectFailedLine('offer the install of', currentSessionPath, err)));
+      }
+    }
     return true;
   }
 
@@ -549,6 +587,7 @@ export function createProjectSession({
     const renamed = await offerConvert(path);
     if (!renamed) return;
     currentSessionPath = renamed;
+    projectSettings.renamedTo(renamed);
     updateSessionFileIndicator();
     onProjectRenamed(path, renamed);
     if (hasUnsavedChanges) await saveProjectSession();
@@ -578,9 +617,12 @@ export function createProjectSession({
     setReviewSettings(null);
     setDemoGroups(null);
     setKeptCopies(null);
+    projectSettings.clear();
+    settingsCopiedPending = NOTHING_COPIED;
     refreshTeamsPane();
     hasUnsavedChanges = false;
     fileCount += 1;
+    openCount += 1;
     updateSessionFileIndicator();
     if (quiet) return;
     logFrontendEvent(NEW_SESSION_LINE);

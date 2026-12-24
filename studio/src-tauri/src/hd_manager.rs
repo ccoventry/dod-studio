@@ -58,19 +58,23 @@ fn scripts_dir(app: &AppHandle) -> Option<PathBuf> {
 
 /// What is built under `<game>\dod_addon\dodstudio_hd` (or `dod\` from before #415), which upscaler folder and
 /// Python a build would use, and what each is missing. `game_path` is the
-/// `hl.exe` the Configuration page holds.
+/// `hl.exe` the Configuration page holds, `init_commands` the Initial Commands
+/// in effect, an open project's own (#1085); without them, the saved ones.
 #[tauri::command]
-pub async fn hd_status(app: AppHandle, game_path: String) -> Result<HdStatus, String> {
+pub async fn hd_status(
+    app: AppHandle,
+    game_path: String,
+    init_commands: Option<Vec<String>>,
+) -> Result<HdStatus, String> {
     let exe = game_exe(&game_path)?;
     let root = hd::hd_root(&exe).ok_or_else(|| crate::messages::HD_NEEDS_GAME_PATH.to_string())?;
     let scripts = scripts_dir(&app);
     // Initial Commands run after every config, so they have the last word on
     // gl_max_size (#680).
-    let init_commands = {
+    let init_commands = init_commands.unwrap_or_else(|| {
         let settings = app.state::<crate::settings_manager::SettingsManager>();
-        let guard = lock_or_recover(&settings.inner);
-        guard.init_commands.clone()
-    };
+        lock_or_recover(&settings.inner).init_commands.clone()
+    });
     // A big HD folder is tens of thousands of files, and finding Python runs
     // a few processes: neither belongs on the async runtime's own threads.
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
