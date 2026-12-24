@@ -411,6 +411,14 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
         "p is served by process 2, not the game (1); not read"
     );
     assert_eq!(
+        game_remote::pipe_wrong_server("p", 1, 2),
+        "p is served by process 2, not the game (1); let go of it unused"
+    );
+    assert_eq!(
+        game_remote::pipe_unknown_server("p"),
+        "Windows didn't say which process serves p; let go of it unused"
+    );
+    assert_eq!(
         game_remote::could_not_write_to_pipe("p", "e"),
         "could not write to p: e"
     );

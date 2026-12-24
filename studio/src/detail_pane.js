@@ -12,6 +12,7 @@ import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { previewIsStarting, toastPreviewCopies, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { confirmCutOffDemos, cutOffStopLine, demoToPreview } from './cut_off_demos.js';
 import { confirmMissingWads } from './missing_wads.js';
 import { highlightStartSeconds, highlightDurationSeconds } from './highlight_time.js';
 import { clockFloor, durationText } from './time_format.js';
@@ -264,7 +265,7 @@ window.addEventListener("DOMContentLoaded", () => {
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
       const parts = liveParts();
-      const previewDemo = previewPartOf(parts) || currentDemo;
+      let previewDemo = previewPartOf(parts) || currentDemo;
       if (parts.length > 1) {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
@@ -272,8 +273,19 @@ window.addEventListener("DOMContentLoaded", () => {
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
       const present = await currentEnsureDemoFiles([previewDemo]);
+      // A demo cut off before its end plays up to the cut; Repair first
+      // swaps its repaired copy into the queue, which is previewed instead
+      // (#1983); a row's Repair & Split it waited on stops it (logged). Still disabled while it repairs.
+      const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
       updatePreviewButtonStates();
-      if (!present) return;
+      if (!cut.go) return cut.split?.length && showToast(cutOffStopLine(cut, true), 'error');
+      const toPreview = demoToPreview(previewDemo, cut);
+      if (!toPreview) {
+        logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(true, STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST));
+        showToast(STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST, 'error');
+        return;
+      }
+      previewDemo = toPreview;
       const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;
