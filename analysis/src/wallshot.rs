@@ -29,8 +29,8 @@ use dod::UserMessage;
 use std::time::Duration;
 
 /// How far sideways a hole may be from the killer-victim line, in world
-/// units. The killing bullet's holes measured under 10 off it, the only other
-/// hole between two players on a kill's frame 130.
+/// units: the holes between the two players on 215 kills' frames measured
+/// under 10 off it.
 const LINE_REACH: f32 = 24.0;
 /// How far above or below that line: the line runs from the killer's origin,
 /// and their eyes are up to 22 units higher.
