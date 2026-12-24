@@ -67,6 +67,13 @@ winreg = "0.55"
 # says so. source-checks/tests/test_log_feature.rs checks that no normal or
 # build dependency edge turns the feature on.
 test-log-redirect = []
+# Lets a test serve a game's pipes as that game (`sys::game_pipe::serve_as_fake_game`,
+# #1959): studio/src-tauri's `FakeGame` serves the command pipe from the test process,
+# which `check_server` otherwise refuses. Turned on only from studio/src-tauri's
+# dev-dependencies, as `test-log-redirect` above, and checked the same way by
+# source-checks/tests/test_log_feature.rs. A build that gets it anyway accepts nothing
+# more: only a test registers a pid.
+test-fake-game = []
 
 [dev-dependencies]
 # Self dev-dependency: `native/tests/*.rs` and examples link this crate without

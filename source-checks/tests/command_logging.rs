@@ -113,10 +113,11 @@ const NO_LOG_NEEDED: &[NoLog] = &[
     ),
     logs_in(
         "studio/src-tauri/src/project_session_cmd.rs",
-        "saves and loads one small session file (project_session.js logs both); the missing and changed demo searches log in project_demos.js",
+        "saves and loads one small session file (project_session.js logs both); the missing and changed demo searches log in project_demos.js, and the relocated demos' cache entries in native moved_demos (#1973)",
         &[
             "studio/src/project_session.js",
             "studio/src/project_demos.js",
+            "native/src/moved_demos.rs",
         ],
     ),
     logs_in(

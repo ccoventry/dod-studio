@@ -465,6 +465,7 @@ mod review_keys;
 mod review_load;
 mod review_lock;
 mod review_progress;
+mod review_queue_file;
 mod review_speed;
 mod run_in_background;
 mod scan;

@@ -1616,6 +1616,19 @@ button.danger-btn {
   z-index: 1100;
 }
 
+/* Which demo the Demo Analyzer opens (analyzer_demo_choice_dialog.js): asked
+   when files arrive from Explorer, whatever window is up, so over all of them
+   (Setup's Make a movie copy is at 1050). */
+#analyzer-choice-modal {
+  z-index: 1060;
+}
+
+/* The unsaved-changes prompt: closing Studio asks it whatever is open, that
+   question included. Under a themed confirm, which its Save may open. */
+#unsaved-changes-modal {
+  z-index: 1070;
+}
+
 /* The list of moved demos (moved_demos_dialog.js): under every other dialog,
    so one that opens without waiting, like closing Studio's, is never behind it. */
 #moved-demos-modal {
@@ -1669,6 +1682,45 @@ button.danger-btn {
   display: flex;
   gap: 8px;
   margin-top: 16px;
+  justify-content: flex-end;
+}
+
+#analyzer-choice-modal .analyzer-choice-content {
+  max-width: 560px;
+  padding: 20px;
+}
+
+.analyzer-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.analyzer-choice-demo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  word-break: break-word;
+}
+
+.analyzer-choice-name {
+  font-weight: 600;
+}
+
+.analyzer-choice-folder,
+.analyzer-choice-note {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.analyzer-choice-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
   justify-content: flex-end;
 }
 

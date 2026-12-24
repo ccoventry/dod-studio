@@ -647,7 +647,7 @@ mod activity_log_tests {
     /// enough others to make the interleaving likely. Any test that reads or
     /// writes through `redirected_log_dir()` must hold this for its full
     /// touch-env-through-assert span, not just the `set_var` call.
-    static ENV_VAR_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) static ENV_VAR_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// The invariant: a test run must not write outside the repo and its
     /// scratch. This is the one that matters — everything else here just

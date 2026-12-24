@@ -8,9 +8,10 @@
 //! throwaway test Studio (`tools/agent-kit/studio_live`) uses that Studio's
 //! folder rather than the user's. HLAE starts `hl.exe` with its own
 //! environment, so the variable reaches the game the way `SteamAppId` does.
-//! With nothing passed (a game started by hand, by `game_probe.py`, or by a
-//! Studio from before #1923) the folder is `%APPDATA%\dod-studio`, as it
-//! always was.
+//! With nothing passed (a game started by hand, by a Studio from before
+//! #1923, or by `game_probe.py --owner-data`) the folder is
+//! `%APPDATA%\dod-studio`, as it always was; `game_probe.py` otherwise passes
+//! a folder in its run's output (#2038).
 //!
 //! Each Studio keeps its own analyzer cache. A game whose Studio has gone,
 //! or one started without `-dodstudio_pipe` (`game_probe.py`), asks
@@ -93,7 +94,7 @@ fn describe(resolution: &Resolution) -> String {
     let (folder, source) = match (&resolution.dir, resolution.passed) {
         (Some(dir), true) => (
             dir.display().to_string(),
-            format!("passed by Studio in {DATA_DIR_ENV}"),
+            format!("passed in {DATA_DIR_ENV}"),
         ),
         (Some(dir), false) => (
             dir.display().to_string(),
@@ -225,7 +226,7 @@ mod tests {
         let passed = describe(&resolve(os(r"G:\live\dod-studio"), os(r"C:\Roaming")));
         assert_eq!(
             passed,
-            r"data folder: G:\live\dod-studio (passed by Studio in DOD_STUDIO_DATA_DIR)"
+            r"data folder: G:\live\dod-studio (passed in DOD_STUDIO_DATA_DIR)"
         );
         let fallback = describe(&resolve(None, os(r"C:\Roaming")));
         assert_eq!(
