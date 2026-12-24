@@ -16,16 +16,15 @@
 //! wall behind them.
 //!
 //! The kill's `DeathMsg` is usually in the shot's own packet, but it is
-//! reliable and the holes are not, so it can come one packet later. Holes up
-//! to [`SHOT_LEAD`] old count, each packet's by themselves.
+//! reliable and the holes are not, so it can come one packet later. The packet
+//! before the kill's counts too, each packet's holes by themselves.
 //!
 //! `true` is evidence; `false` is only "not shown". A demo that lacks a
 //! player's position, or whose recording dropped the holes, cannot say.
 //! `docs/highlight_finding.md` has the measurements.
 
-use crate::time::GameTime;
 use crate::{AnalyzerEvent, AnalyzerState};
-use dem::types::{EngineMessage, TempEntity};
+use dem::types::{EngineMessage, FrameData, TempEntity};
 use dod::UserMessage;
 use std::time::Duration;
 
@@ -42,10 +41,10 @@ const LINE_HEIGHT: f32 = 48.0;
 /// off is the bullet reaching the wall behind them.
 const BODY_REACH: f32 = 48.0;
 
-/// How long before its `DeathMsg` a kill's holes can come. A late `DeathMsg`
-/// measured 6 to 18 ms behind its shot (14 of 222 kills), the nearest hole of
-/// another shot 37 ms, and the fastest gun fires a round every 50 ms or so.
-const SHOT_LEAD: Duration = Duration::from_millis(25);
+/// How old the packet before the kill's may be for its holes to count. A
+/// demo's packets are 6 to 31 ms apart, and the fastest gun fires a round
+/// every 50 ms or so.
+const PACKET_REACH: Duration = Duration::from_millis(45);
 
 /// One `TE_GUNSHOTDECAL`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,9 +56,9 @@ struct Hole {
 }
 
 /// One packet's holes and when it came.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Packet {
-    at: GameTime,
+    at: Duration,
     holes: Vec<Hole>,
 }
 
@@ -76,8 +75,10 @@ struct FrameKill {
 #[derive(Debug, Default)]
 pub(crate) struct WallshotTracker {
     max_players: u16,
-    /// The packets with holes from the last [`SHOT_LEAD`], oldest first.
-    packets: Vec<Packet>,
+    /// The packet being read.
+    packet: Packet,
+    /// The one before it.
+    last_packet: Packet,
     kills: Vec<FrameKill>,
 }
 
@@ -145,52 +146,51 @@ fn settle_frame(state: &mut AnalyzerState) {
         if !position.weapon.fires_bullets() {
             continue;
         }
-        if let Some((killer, victim)) = position.killer_origin.zip(position.victim_origin) {
-            let oldest = position.time.real_offset.saturating_sub(SHOT_LEAD);
-            let WallshotTracker {
-                max_players,
-                packets,
-                ..
-            } = &state.wallshots;
-            position.wallshot = packets
-                .iter()
-                .filter(|packet| packet.at.real_offset >= oldest)
-                .any(|packet| {
-                    let holes = &packet.holes;
-                    went_through_a_wall(holes, *max_players, killer, victim, kill.victim_entity)
-                });
-        }
+        let Some((killer, victim)) = position.killer_origin.zip(position.victim_origin) else {
+            continue;
+        };
+        let WallshotTracker {
+            max_players,
+            packet,
+            last_packet,
+            ..
+        } = &state.wallshots;
+        let shown_by = |packet: &Packet| {
+            let holes = &packet.holes;
+            went_through_a_wall(holes, *max_players, killer, victim, kill.victim_entity)
+        };
+        position.wallshot = shown_by(packet)
+            || (packet.at.abs_diff(last_packet.at) <= PACKET_REACH && shown_by(last_packet));
     }
 }
 
-/// Adds a hole to the packet that came at `now`, and drops the packets too
-/// old for a kill from now on.
-fn note_hole(packets: &mut Vec<Packet>, now: &GameTime, hole: Hole) {
-    match packets.last_mut() {
-        Some(packet) if packet.at.frame_index == now.frame_index => packet.holes.push(hole),
-        _ => {
-            packets.retain(|packet| packet.at.real_offset + SHOT_LEAD >= now.real_offset);
-            packets.push(Packet {
-                at: now.clone(),
-                holes: vec![hole],
-            });
-        }
-    }
+/// Starts a packet that came now; the one read so far becomes the last one.
+fn start_packet(state: &mut AnalyzerState) {
+    let next = Packet {
+        at: state.current_time.real_offset,
+        holes: Vec::new(),
+    };
+    let tracker = &mut state.wallshots;
+    tracker.last_packet = std::mem::replace(&mut tracker.packet, next);
 }
 
 /// Sets `wallshot` on the kills in `kill_positions`. Runs after
 /// `use_position_updates`, which pushes them.
 pub fn use_wallshot_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     match event {
-        AnalyzerEvent::Frame(_) | AnalyzerEvent::Finalization => settle_frame(state),
+        AnalyzerEvent::Frame(frame) => {
+            settle_frame(state);
+            if let FrameData::NetworkMessage(_) = &frame.frame_data {
+                start_packet(state);
+            }
+        }
+        AnalyzerEvent::Finalization => settle_frame(state),
         AnalyzerEvent::EngineMessage(EngineMessage::SvcServerInfo(info)) => {
             state.wallshots.max_players = u16::from(info.max_players);
         }
         AnalyzerEvent::EngineMessage(EngineMessage::SvcTempEntity(temp)) => {
-            if let TempEntity::TeGunshotDecal(payload) = &temp.entity
-                && let Some(hole) = hole_from(payload)
-            {
-                note_hole(&mut state.wallshots.packets, &state.current_time, hole);
+            if let TempEntity::TeGunshotDecal(payload) = &temp.entity {
+                state.wallshots.packet.holes.extend(hole_from(payload));
             }
         }
         AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death))
