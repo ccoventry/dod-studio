@@ -24,6 +24,7 @@ pub mod demo_groups;
 pub mod demo_split;
 pub mod downloads;
 pub mod engine_build;
+pub mod game_cfgs_line;
 pub mod game_folder;
 pub mod game_remote;
 pub mod game_requests;
@@ -1527,72 +1528,7 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 
 // ── game_config/cfg_warn.rs: activity log (#237) ───────────────────
 
-/// The game-configs line: what the configs set (`found`), then what this
-/// capture takes for the decal ring (`ring`, one of the `game_cfgs_ring_*`
-/// clauses, Initial Commands' `r_decals` included) and for the FOV (`fov`,
-/// likewise, unless Initial Commands state one). A config's
-/// readable `r_decals` is the ring because `init_commands::decal_pin` sends
-/// that same value again after the demo loads (loading one sets `r_decals` to
-/// `mp_decals`), so this line must not call it overridden (#2057).
-pub fn decal_flush_game_cfgs_set_values(
-    found: impl Display,
-    ring: impl Display,
-    fov: impl Display,
-) -> String {
-    format!(
-        "⚠️ **The game's own configs set values this pipeline depends on**: {found}. Nothing here \
-         changes them — they are yours. `r_decals` decides how many decals the engine keeps, and \
-         the decal flush is sized to it; `mirv_fov` decides what counts as on screen. For this \
-         capture, {ring}; unless Initial Commands state their own FOV, {fov}."
-    )
-}
-
-/// The game-configs line's ring clause when a config's readable `r_decals` is
-/// the ring: Studio sends it again as `pin` after the demo loads, since
-/// loading a demo sets `r_decals` to `mp_decals` (#2057).
-pub fn game_cfgs_ring_is_the_configs(pin: impl Display) -> String {
-    format!(
-        "the config's `r_decals` is the decal ring: loading a demo sets `r_decals` to \
-         `mp_decals`, so Studio sends `{pin}` again after the demo loads"
-    )
-}
-
-/// The ring clause when the configs state no `r_decals` the pipeline reads (a
-/// negative or a word, or none at all), so Studio adds `pin` after them (#2057).
-pub fn game_cfgs_ring_pinned_by_studio(pin: impl Display) -> String {
-    format!(
-        "the configs state no `r_decals` the pipeline can read, so Studio adds `{pin}` after them"
-    )
-}
-
-/// The ring clause when the configs state no `r_decals` the pipeline reads and
-/// Studio adds none either, so the flush is sized to `ring` (#2057).
-pub fn game_cfgs_ring_is_studios(ring: impl Display) -> String {
-    format!(
-        "the configs state no `r_decals` the pipeline can read, so the decal flush is sized to a \
-         ring of {ring}"
-    )
-}
-
-/// The ring clause when Initial Commands state an `r_decals` the pipeline
-/// reads: Studio sends no `r_decals` of its own, and the flush is sized to
-/// theirs, `ring`, whatever the configs state (#2213's review).
-pub fn game_cfgs_ring_is_initial_commands(ring: impl Display) -> String {
-    format!(
-        "Initial Commands state `r_decals`, so Studio sends none of its own and the decal flush \
-         is sized to their ring of {ring}"
-    )
-}
-
-/// The game-configs line's FOV clause when a config's FOV is the one used.
-pub const GAME_CFGS_FOV_IS_THE_CONFIGS: &str =
-    "the config's FOV is the one the on-screen test uses";
-
-/// The FOV clause when the configs state no FOV the pipeline reads (0, a
-/// negative or a word), so the on-screen test uses `fov` (#2057).
-pub fn game_cfgs_fov_is_studios(fov: impl Display) -> String {
-    format!("the configs state no FOV the pipeline can read, so the on-screen test uses {fov}")
-}
+// The game-configs line and its clauses live in `messages/game_cfgs_line.rs`.
 
 pub const DECAL_FLUSH_SKIPPED_NO_RING: &str = "⚠️ **Decal flush skipped** — Flush Decals Between Clips is on, but r_decals \
      resolves to 0 (stated in Initial Commands or a config they exec, in one of the game's configs, \

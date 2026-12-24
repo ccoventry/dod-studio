@@ -1,10 +1,10 @@
 //! Reporting what the game's own configs set that the pipeline depends on.
 
-use super::capture_fov::{capture_fov_resolved, fov_from_game_config};
+use super::capture_fov::{capture_fov_resolved, capture_fov_stated_by_init, fov_from_game_config};
 use super::decal_ring::{ring_limit, ring_limit_stated_by_init};
 use super::init_commands::{DecalPin, decal_pin};
 use super::{cfg_scan, game_dir_for};
-use crate::messages;
+use crate::messages::game_cfgs_line as messages;
 use crate::patch::types::PatcherConfig;
 
 /// Report anything the game's configs set that the pipeline depends on.
@@ -62,7 +62,9 @@ pub(crate) fn warn_about_game_cfgs(config: &PatcherConfig) {
 /// sends: a readable config value is named with the command that sends it
 /// again after the demo loads, and when Initial Commands state one, Studio
 /// sends none and the line names their ring, the one the flush is sized to.
-/// Reads the (cached) config scan. Never writes a file.
+/// The FOV clause follows `capture_fov_resolved`'s order the same way: a FOV
+/// Initial Commands state outranks the configs', and the line names it
+/// (#2213's review). Reads the (cached) config scan. Never writes a file.
 fn game_cfgs_line(config: &PatcherConfig, found: &str) -> String {
     let ring = match decal_pin(config) {
         Some(pin @ DecalPin::ConfigsValue(_)) => {
@@ -76,7 +78,9 @@ fn game_cfgs_line(config: &PatcherConfig, found: &str) -> String {
             None => messages::game_cfgs_ring_is_studios(ring_limit(config)),
         },
     };
-    let fov = if fov_from_game_config(config).is_some() {
+    let fov = if let Some(fov) = capture_fov_stated_by_init(config) {
+        messages::game_cfgs_fov_is_initial_commands(fov)
+    } else if fov_from_game_config(config).is_some() {
         messages::GAME_CFGS_FOV_IS_THE_CONFIGS.to_string()
     } else {
         messages::game_cfgs_fov_is_studios(capture_fov_resolved(config))
@@ -210,6 +214,39 @@ mod tests {
             !line.contains(messages::GAME_CFGS_FOV_IS_THE_CONFIGS),
             "{line}"
         );
+    }
+
+    #[test]
+    fn the_game_cfgs_line_names_initial_commands_fov_over_a_readable_configs_fov() {
+        // #2213's review: Initial Commands' `mirv_fov 110` outranks movie.cfg's
+        // 100 (`capture_fov_resolved`), so the line names 110 as theirs.
+        let (_root, mut config) = game_with_movie_cfg("warn_fov_init", "mirv_fov 100\n");
+        config.init_commands = vec!["mirv_fov 110".to_string()];
+
+        let line = game_cfgs_line(&config, "`mirv_fov 100` in `movie.cfg` line 1");
+
+        assert_eq!(capture_fov_resolved(&config), 110.0);
+        assert!(
+            line.contains(&messages::game_cfgs_fov_is_initial_commands(110)),
+            "{line}"
+        );
+        assert!(line.contains("the on-screen test uses their 110"), "{line}");
+        assert!(
+            !line.contains(messages::GAME_CFGS_FOV_IS_THE_CONFIGS),
+            "{line}"
+        );
+        assert!(!line.contains("unless"), "{line}");
+    }
+
+    #[test]
+    fn the_game_cfgs_line_names_initial_commands_fov_over_an_unreadable_configs_fov() {
+        let (_root, mut config) = game_with_movie_cfg("warn_fov_init_unread", "mirv_fov 0\n");
+        config.init_commands = vec!["mirv_fov 110".to_string()];
+
+        let line = game_cfgs_line(&config, "`mirv_fov 0` in `movie.cfg` line 1");
+
+        assert!(line.contains("the on-screen test uses their 110"), "{line}");
+        assert!(!line.contains("the configs state no FOV"), "{line}");
     }
 
     #[test]

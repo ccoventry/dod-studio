@@ -232,30 +232,6 @@ fn decal_flush_log_lines_match_their_original_inline_text() {
 }
 
 #[test]
-fn the_game_cfgs_line_says_a_configs_r_decals_is_the_ring_sent_again_after_the_demo_loads() {
-    let line = decal_flush_game_cfgs_set_values(
-        "`r_decals 300` in `movie.cfg` line 2",
-        game_cfgs_ring_is_the_configs("r_decals 300"),
-        GAME_CFGS_FOV_IS_THE_CONFIGS,
-    );
-    assert!(
-        line.contains("`r_decals 300` in `movie.cfg` line 2"),
-        "{line}"
-    );
-    assert!(
-        line.contains(
-            "the config's `r_decals` is the decal ring: loading a demo sets `r_decals` to \
-             `mp_decals`, so Studio sends `r_decals 300` again after the demo loads"
-        ),
-        "says why the config's value is the ring (#2057): {line}"
-    );
-    assert!(
-        !line.contains("overrid"),
-        "Studio sends the config's own value, overriding nothing of it: {line}"
-    );
-}
-
-#[test]
 fn crosshair_and_overview_errors_match_their_original_inline_text() {
     assert_eq!(
         crosshair_zip_many(2, "a.spr, b.spr"),

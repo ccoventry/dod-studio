@@ -651,11 +651,18 @@ fn flagged_cvars(
 /// it; weighed as Studio's own, it would set the config against itself (a
 /// `300.5` sent as 300, a `99999` sent as 4096) and blame Flush Decals for a
 /// value the configs chose (#2213's review). Studio's default pin, which no
-/// config states, stays in.
+/// config states, stays in. So does the re-sent value when Initial Commands
+/// (or, in a Seek Between Clips batch, a file they `exec`) state an
+/// `r_decals` the pipeline can't read, such as `-1`: it runs after theirs, so
+/// it is the value the game reads, and the pool must end on it for the view
+/// to show it in effect (#2213's round-2 review).
 fn value_rule_commands(cfg: &crate::patch::PatcherConfig) -> Vec<String> {
     use crate::game_config::init_commands::{DecalPin, decal_pin};
     let mut commands = crate::game_config::final_init_commands(cfg);
-    if let Some(pin @ DecalPin::ConfigsValue(_)) = decal_pin(cfg) {
+    let init_states_r_decals = !super::init_stated::init_values_for(cfg, &["r_decals"]).is_empty();
+    if let Some(pin @ DecalPin::ConfigsValue(_)) = decal_pin(cfg)
+        && !init_states_r_decals
+    {
         let resent = pin.command();
         if let Some(at) = commands.iter().rposition(|c| *c == resent) {
             commands.remove(at);
