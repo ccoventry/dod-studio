@@ -15,6 +15,8 @@ pub mod disk;
 /// Whether an install's engine DLLs are builds goldsrc-hooks was checked
 /// against, for the unsupported-build warning.
 pub mod engine_build;
+/// Whether two open files are one file, whatever paths opened them (#872).
+pub mod file_identity;
 /// A remove refused because another program has the file open (#2013).
 pub mod file_in_use;
 /// Moving a file without replacing one at the new name (#1553).
@@ -73,6 +75,8 @@ pub mod process;
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub mod recycle_bin;
+/// Whether a drive's Recycle Bin takes a file, or Windows deletes it (#872).
+pub mod recycle_bin_check;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;
 pub mod steam;

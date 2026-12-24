@@ -66,7 +66,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // progress event lives in `scan_events.rs` (#1737). Lowered to 1161 by
     // #2172, its size (1127) plus 3%.
     ("studio/src-tauri/src/scan_manager.rs", 1161),
-    ("studio/src-tauri/src/audit_manager.rs", 850),
+    // Lowered from 850 to 808 by #872, its size (784) plus 3%: the byte for
+    // byte check before a delete moved to `native::demo_compare`, which
+    // Consolidate shares.
+    ("studio/src-tauri/src/audit_manager.rs", 808),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
     // settings struct this file holds, so still its one job. Raised to 860
     // by #1819: the hints notice's saved flag, one more field of that struct.

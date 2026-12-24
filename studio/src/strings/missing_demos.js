@@ -55,6 +55,7 @@ export const MISSING_DEMOS_STRINGS = {
     STILL_OPENING: 'The project is still opening. Look again once it has.',
     pickUnreadable: (name) => `${name} couldn't be read, so the row was left as it is. Check that its drive is ready, then try again.`,
     // Start Capture Batch, when the check itself failed.
+    DEMOS_MOVING: "The Demo Auditor is moving demos, so the batch wasn't started. Try again once it has finished.",
     PICKED_CHECK_FAILED: "Couldn't check that the picked demos are still there, so the batch wasn't started. Try again.",
     // A preview, a review or another action waiting for a slow drive.
     CHECKING_FILE: "Checking that the demo's file is there…",

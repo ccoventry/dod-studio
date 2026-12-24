@@ -15,6 +15,7 @@ import { toastReadMs } from './toast_time.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { queueProgress } from './queue_progress.js';
+import { realPathsFor, followMovedRows } from './moved_queue_rows.js';
 import { movedDemoEntry } from './moved_demos_dialog.js';
 
 /**
@@ -27,7 +28,8 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
  *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
  *   handed `[{ from, to, file_key }]` once rows point at their new files, so
- *   their match and half come back (#1973).
+ *   their match and half come back (#1973), and demosMoving() whether the
+ *   Demo Auditor's Consolidate is moving demos now (#872).
  *
  * Every check waits for the disk, and the queue can change meanwhile (a
  * project opened, a row removed or pointed elsewhere). So what a check found
@@ -36,7 +38,7 @@ import { movedDemoEntry } from './moved_demos_dialog.js';
  */
 export function createProjectDemos({
   getDemos, getTakeIndex, getScanPaths, refreshQueue, scan, removeDemo,
-  renameDemoPath = () => {}, offerOthers = async () => {}, onRelocated = async () => {},
+  renameDemoPath = () => {}, offerOthers = async () => {}, onRelocated = async () => {}, demosMoving = () => false,
   progress = queueProgress(),
 }) {
   const M = STRINGS.MISSING_DEMOS;
@@ -130,9 +132,11 @@ export function createProjectDemos({
    * Marks nothing while checkMissingDemos runs, or when one started during
    * the search: that check marks the same rows itself after its dialog, and
    * a second toast with its own Use found copy would contradict the dialog.
+   * Nor while Consolidate moves demos: the rows follow their files when it
+   * ends.
    */
   async function markDemosGone(demos) {
-    if (demos.length === 0 || checksRunning > 0) return [];
+    if (demos.length === 0 || checksRunning > 0 || demosMoving()) return [];
     const found = await findMissingDemos(demos, searchDirs(demos));
     if (!found || checksRunning > 0) return [];
     return markMissing(found.missing);
@@ -237,6 +241,11 @@ export function createProjectDemos({
   async function pickedDemosPresent({ onProgress = null } = {}) {
     const picked = getDemos().filter((d) => (d.streaks || []).some((s) => s.selected === true));
     if (picked.length === 0) return true;
+    // A batch plays each demo where it was when it started.
+    if (demosMoving()) {
+      toastToRead(M.DEMOS_MOVING, 'warning');
+      return false;
+    }
     const missing = await checkMissingDemos(null, [], picked);
     if (missing === null) toastToRead(M.PICKED_CHECK_FAILED, 'error');
     if (missing !== 0) return false;
@@ -509,6 +518,19 @@ export function createProjectDemos({
     }
   }
 
+  // The Demo Auditor's Consolidate (and its Undo) moved demos (#872): each
+  // queued one follows its file (moved_queue_rows.js). A row on a recycled copy
+  // stays as it is, and shows as missing, when another row has the demo kept
+  // in its place. Resolves to how many queue rows moved.
+  async function relocateMovedDemos(pairs) {
+    if (!pairs?.length || getDemos().length === 0) return 0;
+    const realPaths = await realPathsFor(getDemos(), pairs);
+    const moves = followMovedRows(getDemos(), pairs, realPaths, relocateDemo);
+    if (moves.length > 0) refreshQueue(true);
+    followMoves(moves);
+    return moves.length;
+  }
+
   return {
     checkMissingDemos,
     pickedDemosPresent,
@@ -519,6 +541,7 @@ export function createProjectDemos({
     useFoundCopies,
     offerIdenticalCopies,
     locateDemoByHand,
+    relocateMovedDemos,
   };
 }
 

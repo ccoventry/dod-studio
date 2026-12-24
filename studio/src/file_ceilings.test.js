@@ -27,8 +27,9 @@ const CEILINGS = {
   'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
   'detail_pane.js': 809, // +12: Launch Preview offers Repair first for a demo cut off before its end and previews the repaired copy, its import and the check, its logic in cut_off_demos.js (#1983); +3: the Try column's import, heading and cell, Watch in Game and Test Capture (#2113), the cell and its wiring in watch_in_game_cell.js; +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
   // Every frontend call into the backend goes through it, one thin wrapper per
-  // command (#2172: its size, 2313, plus 3%).
-  'ipc_bridge.js': 2382,
+  // command (#2172: its size, 2313, plus 3%). Raised from 2382 to 2434 by #872:
+  // Consolidate's five commands (41 lines), on top of the 2350 it had grown to.
+  'ipc_bridge.js': 2434,
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   'overview_draw.js': 908,

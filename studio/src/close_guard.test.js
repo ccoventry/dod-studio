@@ -10,6 +10,8 @@ vi.mock('./batch_close_prompt.js', () => batchPrompt);
 vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
+const consolidatePrompt = vi.hoisted(() => ({ confirmCloseDuringConsolidate: vi.fn(async () => true) }));
+vi.mock('./consolidate_close_prompt.js', () => consolidatePrompt);
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
 
 const { startCloseGuard } = await import('./close_guard.js');
@@ -46,6 +48,17 @@ describe('close guard (#1747)', () => {
     const app = guard({ needsSavePrompt: () => false });
     await closeHandler({ preventDefault: () => {} });
     expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('stays open while demos are being moved and the answer is no (#872)', async () => {
+    destroy.mockClear();
+    const demoMoves = { moveKind: () => 'run' };
+    const app = guard({ demoMoves });
+    consolidatePrompt.confirmCloseDuringConsolidate.mockResolvedValueOnce(false);
+    await closeHandler({ preventDefault: () => {} });
+    expect(consolidatePrompt.confirmCloseDuringConsolidate).toHaveBeenLastCalledWith(demoMoves);
+    expect(app.requestUnsavedChangesConfirmation).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
   });
 
   it('names the running batch to the batch prompt by its serial (#1835)', async () => {

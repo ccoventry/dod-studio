@@ -199,7 +199,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Initialize modular UI panes
   initThemedConfirm();
-  initAuditorPane({ getDemos: queue.getDemos, onSettingsChange: () => persistAppSettings() });
+  const auditorPane = initAuditorPane({ getDemos: queue.getDemos, relocateMoved: (pairs) => projectDemos.relocateMovedDemos(pairs), isHeld: () => batchGuard.isHeld() || isBatchStillRunningInGame(), onSettingsChange: () => persistAppSettings() });
   initAuditorTabs();
   initSplitPane();
   createRepairPane(); // Damaged Demos (#15)
@@ -279,7 +279,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // Wires the Updates tab's buttons regardless of whether settings loaded —
   // only the startup auto-check itself is conditional on settings being
   // present. Not awaited: a background check shouldn't block startup.
-  initUpdater(settings, persistAppSettings, batchGuard);
+  initUpdater(settings, persistAppSettings, batchGuard, auditorPane);
   startWhatsNew();
   startCrashNotice(startProblemReport());
   initAppMenu();
@@ -298,7 +298,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved), onRelocated: (moves) => followRelocated(moves), demosMoving: auditorPane.isMovingDemos,
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
@@ -454,7 +454,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     projectPath: projectSession.currentPath(),
   }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
-  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }), demosMoving: auditorPane.isMovingDemos });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
@@ -511,7 +511,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     openProject, startCapture: startCaptureFromOffer, saveIfOnlyChange: projectSession.saveIfOnlyChange }).start();
 
   // Window close and page reload with a batch running or unsaved work: close_guard.js.
-  startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation,
+  startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, demoMoves: auditorPane,
     persistAppSettings: async () => { await reviewLibrary.flush(); await persistAppSettings(); } });
 
   // Clear Untracked / Selected / All and the tracked-work modal:

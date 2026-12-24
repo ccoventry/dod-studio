@@ -7,13 +7,15 @@ import { STRINGS } from './strings.js';
 
 /**
  * What the button shows: hidden with no update, "Update 0.2.1 available"
- * once a check finds one, "Restart to update" once it has downloaded, or
- * "Restart after the batch" while a capture batch runs.
- * `state` is `{ version: string|null, ready: boolean, batchRunning: boolean }`.
+ * once a check finds one, "Restart to update" once it has downloaded, or what
+ * the restart waits for.
+ * `state` is `{ version: string|null, ready: boolean, heldBy }`, `heldBy` as
+ * updateButtonsView takes it.
  */
-export function updateChipView({ version = null, ready = false, batchRunning = false } = {}) {
+export function updateChipView({ version = null, ready = false, heldBy = null } = {}) {
   const S = STRINGS.UPDATE_CHIP;
-  if (ready && batchRunning) return { hidden: false, text: S.RESTART_AFTER_BATCH, title: S.RESTART_AFTER_BATCH_TITLE };
+  if (ready && heldBy === 'batch') return { hidden: false, text: S.RESTART_AFTER_BATCH, title: S.RESTART_AFTER_BATCH_TITLE };
+  if (ready && heldBy === 'move') return { hidden: false, text: S.RESTART_AFTER_MOVE, title: S.RESTART_AFTER_MOVE_TITLE };
   if (ready) return { hidden: false, text: S.READY, title: S.READY_TITLE };
   if (version) return { hidden: false, text: S.available(version), title: S.AVAILABLE_TITLE };
   return { hidden: true, text: '', title: '' };
@@ -31,13 +33,23 @@ export function showUpdateChip(state) {
 
 /**
  * The update window's Restart to Apply and Download & Install while
- * `batchRunning`. Both wait: a restart ends Studio's watch of the batch, and on
- * Windows the installer closes Studio. Neither happens by itself when the
- * batch ends, since a restart would lose the batch's unsaved results.
+ * held: `heldBy` is 'batch' while a capture batch runs, 'move' while the Demo
+ * Auditor's Consolidate moves demos (#872), else null. Both buttons wait: a
+ * restart ends Studio's watch of the batch or cuts the move short, and on
+ * Windows the installer closes Studio. Neither happens by itself when that
+ * ends, since a restart would lose the batch's unsaved results.
  */
-export function updateButtonsView(batchRunning) {
+export function updateButtonsView(heldBy) {
   const S = STRINGS.UPDATE_MODAL;
-  if (!batchRunning) return { held: false, restartText: S.RESTART_BUTTON, restartTitle: '', installTitle: '' };
+  if (!heldBy) return { held: false, restartText: S.RESTART_BUTTON, restartTitle: '', installTitle: '' };
+  if (heldBy === 'move') {
+    return {
+      held: true,
+      restartText: S.RESTART_AFTER_MOVE_BUTTON,
+      restartTitle: S.RESTART_AFTER_MOVE_TITLE,
+      installTitle: S.INSTALL_AFTER_MOVE_TITLE,
+    };
+  }
   return {
     held: true,
     restartText: S.RESTART_AFTER_BATCH_BUTTON,
