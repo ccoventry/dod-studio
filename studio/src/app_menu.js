@@ -12,11 +12,18 @@
 // .menu-dropdown-panel in index.html. Their click handlers, defined in
 // main.js/updater_pane.js, needed no changes at all.
 
-import { altMenuFor, isTextEntry, menuItemAfter } from './app_menu_logic.js';
+import { altMenuFor, isTextEntry, menuItemAfter, menuLetterFor, rowForLetter } from './app_menu_logic.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 
 // The keys an open menu keeps from the rest of the page (#2060).
-const OPEN_MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Enter', 'Escape']);
+const OPEN_MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape']);
+
+// On an open menu the keys have worked: it underlines its items' letters
+// (styles.css), as a Windows menu opened from the keyboard does (#2060).
+const MENU_KEYS_CLASS = 'menu-keys';
+
+// On Open Recent's row while the keys hold its submenu open (#2060).
+const SUBMENU_OPEN_CLASS = 'submenu-open';
 
 /** Listens for Alt + a menu's letter on `win` and calls `openMenu(name)`,
  *  unless the focus is in a text field or a dialog is up. A dialog's `.modal`
@@ -46,40 +53,85 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
   doc.addEventListener('visibilitychange', () => setHeld(false));
 }
 
-/** While a menu is open it owns Up, Down, Enter and Esc. They are heard on
- *  `win` in the capture phase, before any pane's own key handler, and go no
- *  further: the Studio tab's queue and the Demo Analyzer's list listen for
- *  the same keys, and would also move their selection, load a demo, or take
- *  the click that closes the menu (#2060). Enter keeps its default, so the
- *  focused item still clicks. `openItems()` gives the open menu's items the
- *  arrows reach, or null when no menu is open; `escape()` closes it. */
-export function startOpenMenuKeys({ win, doc, openItems, escape }) {
+/** While a menu is open it owns the arrows, Enter, Esc and the item letters.
+ *  They are heard on `win` in the capture phase, before any pane's own key
+ *  handler, and go no further: the Studio tab's queue and the Demo
+ *  Analyzer's list listen for the same keys, and would also move their
+ *  selection, load a demo, or take the click that closes the menu (#2060).
+ *  Up and Down move through the open level's items, skipping greyed ones;
+ *  Right or Enter on a submenu's row opens it, Left or Esc in a submenu goes
+ *  back to its row, and Esc elsewhere closes the menu. Enter on any other
+ *  item keeps its default, so the focused item clicks. A letter picks the
+ *  item it starts (`rowForLetter`), however the menu was opened: a greyed
+ *  item's letter does nothing, a submenu's opens it, and a letter no item
+ *  starts does nothing. A letter typed into a text field stays the field's.
+ *
+ *  `menu` is the open menu as the keys see it: `rows()` gives the open
+ *  level's rows (a submenu's, while one is open from the keys), or null when
+ *  no menu is open; `labelOf(row)` reads a row's label; `close()` closes the
+ *  menu; `openSubmenu(row)` opens a submenu's row and says whether it did;
+ *  `leaveSubmenu()` closes an open submenu and says whether there was one;
+ *  `keysUsed()` marks the menu as worked from the keys, so it shows its
+ *  letters and puts the focus back after a pick. */
+export function startOpenMenuKeys({ win, doc, menu }) {
   win.addEventListener(
     'keydown',
     (e) => {
-      if (!OPEN_MENU_KEYS.has(e.key)) return;
-      const items = openItems();
-      if (!items) return;
+      const rows = menu.rows();
+      if (!rows) return;
+      const letter = isTextEntry(doc.activeElement) ? null : menuLetterFor(e);
+      if (!letter && !OPEN_MENU_KEYS.has(e.key)) return;
       // Immediate, so a later capture listener on `win` doesn't hear it either.
       e.stopImmediatePropagation();
       if (e.key === 'Escape') {
-        escape();
+        if (!menu.leaveSubmenu()) menu.close();
         return;
       }
-      if (e.key === 'Enter') return;
-      e.preventDefault();
-      menuItemAfter(items, doc.activeElement, e.key === 'ArrowDown' ? 1 : -1)?.focus();
+      menu.keysUsed();
+      if (letter) {
+        // No default either: in WebView2 an Alt + letter nothing takes dings.
+        e.preventDefault();
+        pickByLetter(rows, letter, menu);
+        return;
+      }
+      openMenuKey({ e, rows, doc, menu });
     },
     true,
   );
 }
 
+/** Runs the item `letter` picks in `rows`: opens it when it is a submenu's
+ *  row, else clicks it. A greyed item, or no item, does nothing. */
+function pickByLetter(rows, letter, menu) {
+  const row = rowForLetter(rows, letter, menu.labelOf);
+  if (!row || row.disabled) return;
+  if (!menu.openSubmenu(row)) row.click();
+}
+
+/** What an arrow or Enter does in an open menu (see startOpenMenuKeys). */
+function openMenuKey({ e, rows, doc, menu }) {
+  const focused = rows.includes(doc.activeElement) ? doc.activeElement : null;
+  if (e.key === 'Enter') {
+    if (focused && menu.openSubmenu(focused)) e.preventDefault();
+    return;
+  }
+  e.preventDefault();
+  if (e.key === 'ArrowLeft') {
+    menu.leaveSubmenu();
+  } else if (e.key === 'ArrowRight') {
+    if (focused) menu.openSubmenu(focused);
+  } else {
+    const enabled = rows.filter((row) => !row.disabled);
+    menuItemAfter(enabled, doc.activeElement, e.key === 'ArrowDown' ? 1 : -1)?.focus();
+  }
+}
+
 /** After an item is picked, or Esc closes a menu the keys opened, the focus
- *  goes back to where it was before the keys opened the menu, as Windows
+ *  goes back to where it was before the keys first worked the menu, as Windows
  *  menus do, rather than staying on the hidden item. Where that place can't
  *  take the focus (the page itself, the usual case), the item lets go of it.
  *  An item that moved the focus itself (one that opened a dialog) keeps it,
- *  as does a menu opened by the mouse (`back` null). */
+ *  as does a menu the mouse opened and the keys never worked (`back` null). */
 export function focusAfterPick({ doc, panel, back }) {
   if (!back || !panel.contains(doc.activeElement)) return;
   back.focus?.();
@@ -88,20 +140,55 @@ export function focusAfterPick({ doc, panel, back }) {
 
 export function initAppMenu() {
   const menus = document.querySelectorAll('.menu-dropdown');
-  // Where the focus was when a key opened a menu, for Esc to put it back.
+  // Where the focus was when the keys first worked a menu, for Esc or a pick
+  // to put it back.
   let focusBeforeKeys = null;
 
   function closeAll() {
-    menus.forEach((m) => m.classList.remove('open'));
+    menus.forEach((m) => {
+      m.classList.remove('open', MENU_KEYS_CLASS);
+      m.querySelectorAll(`.${SUBMENU_OPEN_CLASS}`).forEach((sub) => sub.classList.remove(SUBMENU_OPEN_CLASS));
+    });
     focusBeforeKeys = null;
   }
 
-  /** The open menu's own items a key can reach, or null when no menu is
-   *  open: Open Recent's submenu rows open on hover and are left out. */
-  function openItems() {
-    const panel = document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
+  const openPanel = () => document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
+  const openSubmenuRow = () => openPanel()?.querySelector(`:scope > .menu-submenu.${SUBMENU_OPEN_CLASS}`) ?? null;
+
+  /** The rows of the open menu's level the keys work in, greyed ones
+   *  included, or null when no menu is open. A submenu is that level only
+   *  while the keys hold it open: one the mouse shows on hover is not. */
+  function openRows() {
+    const panel = openPanel();
     if (!panel) return null;
-    return [...panel.querySelectorAll(':scope > button.menu-dropdown-item')].filter((b) => !b.disabled);
+    const level = openSubmenuRow()?.querySelector(':scope > .menu-submenu-panel') ?? panel;
+    return [...level.querySelectorAll(':scope > .menu-dropdown-item')];
+  }
+
+  /** The first time the keys work a menu (the mouse opened it, or Alt + F),
+   *  remembers where the focus was. A menu's own button counts as the page:
+   *  the focus goes back to no control, not to File. */
+  function keysUsed() {
+    openPanel()?.parentElement.classList.add(MENU_KEYS_CLASS);
+    if (focusBeforeKeys) return;
+    const active = document.activeElement;
+    focusBeforeKeys = !active || active.closest?.('.menu-dropdown') ? document.body : active;
+  }
+
+  function openSubmenu(row) {
+    if (!row?.classList?.contains('menu-submenu')) return false;
+    row.classList.add(SUBMENU_OPEN_CLASS);
+    const rows = openRows() ?? [];
+    menuItemAfter(rows.filter((r) => !r.disabled), null, 1)?.focus();
+    return true;
+  }
+
+  function leaveSubmenu() {
+    const row = openSubmenuRow();
+    if (!row) return false;
+    row.classList.remove(SUBMENU_OPEN_CLASS);
+    row.focus();
+    return true;
   }
 
   function openByKey(name) {
@@ -115,8 +202,11 @@ export function initAppMenu() {
       focusBeforeKeys = before;
       menu.classList.add('open');
     }
+    menu.classList.add(MENU_KEYS_CLASS);
+    // Alt + F again from inside Open Recent starts over at File's own items.
+    menu.querySelectorAll(`.${SUBMENU_OPEN_CLASS}`).forEach((sub) => sub.classList.remove(SUBMENU_OPEN_CLASS));
     // The first item takes focus, so Enter or the arrows go on from the keys.
-    menuItemAfter(openItems() ?? [], null, 1)?.focus();
+    menuItemAfter((openRows() ?? []).filter((r) => !r.disabled), null, 1)?.focus();
   }
 
   menus.forEach((menu) => {
@@ -152,12 +242,18 @@ export function initAppMenu() {
   startOpenMenuKeys({
     win: window,
     doc: document,
-    openItems,
-    escape: () => {
-      const back = focusBeforeKeys;
-      const panel = document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
-      closeAll();
-      if (panel) focusAfterPick({ doc: document, panel, back });
+    menu: {
+      rows: openRows,
+      labelOf: (row) => row.querySelector(':scope > .menu-label')?.textContent ?? '',
+      close: () => {
+        const back = focusBeforeKeys;
+        const panel = openPanel();
+        closeAll();
+        if (panel) focusAfterPick({ doc: document, panel, back });
+      },
+      openSubmenu,
+      leaveSubmenu,
+      keysUsed,
     },
   });
   startAltMenuKeys({ win: window, doc: document, openMenu: openByKey });

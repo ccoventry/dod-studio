@@ -128,8 +128,13 @@ body {
 
 /* Alt + the letter opens the menu (app_menu.js, #2060): the letter shows
    while Alt is held, as in Windows' own menu bars. The label is a flex item,
-   so it is a block box that ::first-letter applies to. */
-body.alt-held .menu-dropdown-btn > .menu-label::first-letter {
+   so it is a block box that ::first-letter applies to. An open menu's items
+   show theirs too while Alt is held, and for as long as the menu is open
+   once the keys opened or worked it (`.menu-keys`), as a Windows menu opened
+   from the keyboard does; one opened and used with the mouse shows none. */
+body.alt-held .menu-dropdown-btn > .menu-label::first-letter,
+body.alt-held .menu-dropdown-panel .menu-dropdown-item > .menu-label::first-letter,
+.menu-dropdown.menu-keys .menu-dropdown-item > .menu-label::first-letter {
   text-decoration: underline;
 }
 
@@ -205,7 +210,8 @@ body.alt-held .menu-dropdown-btn > .menu-label::first-letter {
 }
 
 .menu-dropdown-item:hover,
-.menu-dropdown-item:focus-visible {
+.menu-dropdown-item:focus-visible,
+.menu-submenu.submenu-open {
   background: var(--primary-accent);
   color: var(--text-strong);
 }
@@ -243,8 +249,12 @@ body.alt-held .menu-dropdown-btn > .menu-label::first-letter {
   padding: 4px;
 }
 
+/* Opened from the keys (app_menu.js, #2060), the submenu stays open until
+   Left or Esc takes the focus back to its row: the row itself takes the
+   focus then, so a :focus-within on the row would keep it open. */
 .menu-submenu:hover .menu-submenu-panel,
-.menu-submenu:focus-within .menu-submenu-panel {
+.menu-submenu.submenu-open .menu-submenu-panel,
+.menu-submenu-panel:focus-within {
   display: flex;
 }
 
@@ -292,6 +302,11 @@ html.picking-path * {
 .recent-project-item {
   justify-content: flex-start;
   gap: 10px;
+}
+
+/* The row's digit, its key in the open submenu (#2060). */
+.recent-project-number {
+  color: var(--text-muted);
 }
 
 .recent-project-folder {

@@ -65,28 +65,56 @@ describe('Alt + a letter opens a menu (#2060)', () => {
   });
 });
 
+/** A row of an open menu as the keys see it. */
+function row(label, { disabled = false, submenu = false } = {}) {
+  return { label, disabled, submenu, click: vi.fn(), focus: vi.fn() };
+}
+
 /** A window with a menu's keys started on it and a list's own key handler
- *  after them, as master_pane.js and analyzer_browser.js add theirs. */
-function menuPage({ open = true } = {}) {
-  const items = [{ focus: vi.fn() }, { focus: vi.fn() }];
-  const doc = { activeElement: items[0] };
+ *  after them, as master_pane.js and analyzer_browser.js add theirs. The
+ *  menu is File's top level (`rows`), with Open Recent as its submenu row,
+ *  until `inSubmenu` says the keys opened that. */
+function menuPage({ open = true, rows, activeElement, inSubmenu = false } = {}) {
+  const items = rows ?? [row('New Session'), row('Load Session'), row('Open Recent', { submenu: true }), row('Save Session')];
+  const doc = { activeElement: activeElement === undefined ? items[0] : activeElement };
   const win = new EventTarget();
   let isOpen = open;
-  const escape = vi.fn(() => { isOpen = false; });
-  startOpenMenuKeys({ win, doc, openItems: () => (isOpen ? items : null), escape });
+  let sub = inSubmenu;
+  const menu = {
+    rows: () => (isOpen ? items : null),
+    labelOf: (r) => r.label,
+    close: vi.fn(() => { isOpen = false; }),
+    openSubmenu: vi.fn((r) => !!r?.submenu),
+    leaveSubmenu: vi.fn(() => {
+      const was = sub;
+      sub = false;
+      return was;
+    }),
+    keysUsed: vi.fn(),
+  };
+  startOpenMenuKeys({ win, doc, menu });
   const list = vi.fn();
   win.addEventListener('keydown', list);
-  return { win, items, escape, list };
+  return { win, doc, items, menu, list };
 }
 
 describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
   it('ArrowDown moves to the next item and reaches no list behind the menu', () => {
-    const { win, items, list } = menuPage();
+    const { win, items, list, menu } = menuPage();
     const event = key('keydown', { key: 'ArrowDown' });
     win.dispatchEvent(event);
     expect(items[1].focus).toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(true);
     expect(list).not.toHaveBeenCalled();
+    expect(menu.keysUsed).toHaveBeenCalled();
+  });
+
+  it('the arrows step over a greyed item', () => {
+    const items = [row('New Session'), row('Load Session', { disabled: true }), row('Save Session')];
+    const { win } = menuPage({ rows: items });
+    win.dispatchEvent(key('keydown', { key: 'ArrowDown' }));
+    expect(items[1].focus).not.toHaveBeenCalled();
+    expect(items[2].focus).toHaveBeenCalled();
   });
 
   it('Enter reaches no list behind the menu, and keeps its default so the focused item clicks', () => {
@@ -98,17 +126,128 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
   });
 
   it('Esc closes the menu and reaches nothing else', () => {
-    const { win, escape, list } = menuPage();
+    const { win, menu, list } = menuPage();
     win.dispatchEvent(key('keydown', { key: 'Escape' }));
-    expect(escape).toHaveBeenCalled();
+    expect(menu.close).toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(menu.keysUsed).not.toHaveBeenCalled();
+  });
+
+  it('with no menu open the keys, letters included, go on to the page', () => {
+    const { win, menu, list } = menuPage({ open: false });
+    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'n']) {
+      win.dispatchEvent(key('keydown', { key: k }));
+    }
+    expect(list).toHaveBeenCalledTimes(7);
+    expect(menu.close).not.toHaveBeenCalled();
+  });
+});
+
+describe("an open menu's item letters (#2060)", () => {
+  it("a letter runs the item it starts, and reaches no list behind the menu", () => {
+    const { win, items, list, menu } = menuPage();
+    const event = key('keydown', { key: 'l' });
+    win.dispatchEvent(event);
+    expect(items[1].click).toHaveBeenCalledTimes(1);
+    expect(items[0].click).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(menu.keysUsed).toHaveBeenCalled();
+  });
+
+  it('either case picks it, and so does the letter with Alt still held from Alt + F', () => {
+    const { win, items } = menuPage();
+    win.dispatchEvent(key('keydown', { key: 'N', shiftKey: true }));
+    win.dispatchEvent(key('keydown', { key: 'n', altKey: true }));
+    expect(items[0].click).toHaveBeenCalledTimes(2);
+  });
+
+  it("a greyed item's letter does nothing", () => {
+    const items = [row('New Session'), row('Load Session', { disabled: true })];
+    const { win } = menuPage({ rows: items });
+    win.dispatchEvent(key('keydown', { key: 'l' }));
+    expect(items[1].click).not.toHaveBeenCalled();
+  });
+
+  it("a submenu's letter opens it rather than clicking its row", () => {
+    const { win, items, menu } = menuPage();
+    win.dispatchEvent(key('keydown', { key: 'o' }));
+    expect(menu.openSubmenu).toHaveBeenCalledWith(items[2]);
+    expect(items[2].click).not.toHaveBeenCalled();
+  });
+
+  it('a letter no item starts does nothing, and still reaches no list behind the menu', () => {
+    const { win, items, list } = menuPage();
+    win.dispatchEvent(key('keydown', { key: 'x' }));
+    items.forEach((r) => expect(r.click).not.toHaveBeenCalled());
     expect(list).not.toHaveBeenCalled();
   });
 
-  it('with no menu open the keys go on to the page', () => {
-    const { win, escape, list } = menuPage({ open: false });
-    for (const k of ['ArrowDown', 'ArrowUp', 'Enter', 'Escape']) win.dispatchEvent(key('keydown', { key: k }));
-    expect(list).toHaveBeenCalledTimes(4);
-    expect(escape).not.toHaveBeenCalled();
+  it('a digit picks a numbered row, as in Open Recent', () => {
+    const items = [row('1'), row('2'), row('Clear Recent')];
+    const { win } = menuPage({ rows: items, inSubmenu: true });
+    win.dispatchEvent(key('keydown', { key: '2' }));
+    expect(items[1].click).toHaveBeenCalled();
+  });
+
+  it('Alt + H is left to the menu bar, which switches to Help', () => {
+    const items = [row('Help me'), row('New Session')];
+    const { win, list } = menuPage({ rows: items });
+    win.dispatchEvent(key('keydown', { key: 'h', altKey: true }));
+    expect(items[0].click).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalled();
+  });
+
+  it('Ctrl + a letter is a shortcut, not an item letter', () => {
+    const { win, items, list } = menuPage();
+    win.dispatchEvent(key('keydown', { key: 'n', ctrlKey: true }));
+    expect(items[0].click).not.toHaveBeenCalled();
+    expect(list).toHaveBeenCalled();
+  });
+
+  it('a letter typed into a text field stays the field\'s', () => {
+    const { win, items, list } = menuPage({ activeElement: { tagName: 'INPUT', type: 'text' } });
+    const event = key('keydown', { key: 'n' });
+    win.dispatchEvent(event);
+    expect(items[0].click).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+    expect(list).toHaveBeenCalled();
+  });
+});
+
+describe("a submenu's keys (#2060)", () => {
+  it('Right or Enter on the submenu row opens it; Enter on it clicks nothing', () => {
+    const items = [row('New Session'), row('Open Recent', { submenu: true })];
+    const { win, menu } = menuPage({ rows: items, activeElement: items[1] });
+    win.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
+    const enter = key('keydown', { key: 'Enter' });
+    win.dispatchEvent(enter);
+    expect(menu.openSubmenu).toHaveBeenCalledTimes(2);
+    expect(enter.defaultPrevented).toBe(true);
+  });
+
+  it('Right on an item with no submenu does nothing', () => {
+    const { win, menu, items } = menuPage();
+    win.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
+    expect(menu.openSubmenu).toHaveBeenCalledWith(items[0]);
+    expect(items[0].click).not.toHaveBeenCalled();
+  });
+
+  it('Esc in an open submenu goes back to its row and leaves the menu open', () => {
+    const { win, menu } = menuPage({ inSubmenu: true });
+    win.dispatchEvent(key('keydown', { key: 'Escape' }));
+    expect(menu.leaveSubmenu).toHaveBeenCalled();
+    expect(menu.close).not.toHaveBeenCalled();
+    win.dispatchEvent(key('keydown', { key: 'Escape' }));
+    expect(menu.close).toHaveBeenCalled();
+  });
+
+  it('Left in an open submenu goes back to its row', () => {
+    const { win, menu } = menuPage({ inSubmenu: true });
+    const event = key('keydown', { key: 'ArrowLeft' });
+    win.dispatchEvent(event);
+    expect(menu.leaveSubmenu).toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
   });
 });
 
