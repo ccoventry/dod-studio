@@ -47,8 +47,8 @@ describe('themedConfirm OK colour', () => {
 });
 
 describe('themedConfirm details', () => {
-  it('draws an array of second lines one line each (#1963)', () => {
-    const made = [];
+  const made = [];
+  beforeAll(() => {
     globalThis.document.createElement = () => {
       const e = fakeElement();
       e.children = [];
@@ -59,9 +59,24 @@ describe('themedConfirm details', () => {
     };
     els['#themed-confirm-message'] = fakeElement();
     initThemedConfirm();
+  });
+
+  it('draws an array of second lines one line each (#1963)', () => {
     const details = made.find((e) => e.id === 'themed-confirm-details');
     themedConfirm('Remove?', { details: [{ primary: 'a.dem', secondary: ['Remove: C:\\x', 'Keep: C:\\y'] }, { primary: 'b.dem', secondary: 'one line' }] });
     expect(details.children.map((entry) => entry.children.map((c) => c.textContent)))
       .toEqual([['a.dem', 'Remove: C:\\x', 'Keep: C:\\y'], ['b.dem', 'one line']]);
+  });
+
+  it('draws a destructive choice red, a primary one in the accent colour, and the rest plain (#1981)', () => {
+    const choices = made.find((e) => e.id === 'themed-confirm-choices');
+    themedConfirm('Batch running', {
+      choices: [
+        { id: 'cancel', label: 'Cancel', destructive: true },
+        { id: 'close', label: 'Close', primary: true },
+        { id: 'other', label: 'Other' },
+      ],
+    });
+    expect(choices.children.map((b) => b.className)).toEqual(['danger-btn', 'primary-btn', '']);
   });
 });

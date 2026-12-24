@@ -1,7 +1,7 @@
 //! Console commands from DoD Studio, while the game runs (issue #413).
 //!
 //! Studio already knows when the game is open; this lets it do something
-//! about it, like sending `viewdemo <demo>_preview` to the running game when
+//! about it, like sending the demo to the running game's `viewdemo` when
 //! Launch Preview is clicked, instead of only saying the game is running.
 //!
 //! ## How
@@ -255,7 +255,13 @@ pub fn start() {
         *queue = Some(receiver);
     }
     #[cfg(target_arch = "x86")]
-    std::thread::spawn(move || server::serve(sender));
+    if let Err(e) = crate::threads::spawn("ds_remote_pipe", move || server::serve(sender)) {
+        unsafe {
+            crate::debug::report(&format!(
+                "remote: the pipe thread did not start ({e}); no commands from Studio this session"
+            ))
+        };
+    }
     #[cfg(not(target_arch = "x86"))]
     drop(sender);
 }
