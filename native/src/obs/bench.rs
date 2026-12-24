@@ -394,7 +394,7 @@ pub async fn analyze_file(
     );
     let mut cmd = Command::new(ffmpeg);
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(0x08000000);
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
     cmd.kill_on_drop(true)
         .args(["-hide_banner", "-v", "error", "-nostats", "-i"])
         .arg(video)
@@ -472,7 +472,7 @@ pub async fn analyze_file(
     if report.has_audio {
         let mut cmd = Command::new(ffmpeg);
         #[cfg(target_os = "windows")]
-        cmd.creation_flags(0x08000000);
+        cmd.creation_flags(crate::sys::CREATE_NO_WINDOW);
         cmd.kill_on_drop(true)
             .args(["-hide_banner", "-nostats", "-i"])
             .arg(video)

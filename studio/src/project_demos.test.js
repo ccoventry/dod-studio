@@ -12,6 +12,7 @@ const { themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js
 const { showToast } = await import('./toast.js');
 const { pickPath } = await import('./pick_path.js');
 const { renameDemoInTakeIndex } = await import('./take_index.js');
+const { DEMO_JOB, beginDemoJob, demoJobOf } = await import('./queue_demo_jobs.js');
 
 const settle = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
 
@@ -434,6 +435,19 @@ describe('Start Capture Batch', () => {
     changedDemos.mockResolvedValueOnce([]);
     expect(await setUp([picked()]).pickedDemosPresent()).toBe(true);
     expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('a demo switched to a copy while its split runs', () => {
+  it('stays known as being split under its new path (#2137)', async () => {
+    const a = row('a.dem');
+    const end = beginDemoJob(a.path, DEMO_JOB.SPLIT);
+    themedConfirm.mockResolvedValueOnce(true);
+    await setUp([a]).offerIdenticalCopies([{ demo: { path: 'E:/a copy.dem' }, sameAs: a, queued: true }], true);
+    expect(a.path).toBe('E:/a copy.dem');
+    expect(demoJobOf(a)).toBe(DEMO_JOB.SPLIT);
+    end();
+    expect(demoJobOf(a)).toBeNull();
   });
 });
 

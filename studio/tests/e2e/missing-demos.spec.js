@@ -1,7 +1,7 @@
 // Missing demos in the queue (#1964): the line with Look again, a row's own,
 // and Locate… offering the others it finds near the picked file. Driven
 // against tests/e2e/missing-demos.html. See tests/e2e/README.md.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 const line = (page) => page.locator('#missing-demos-line');
 const lookAll = (page) => page.locator('#look-again-btn');

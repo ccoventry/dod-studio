@@ -3,7 +3,7 @@
 // focus back, and back again when the file returns; Launch Preview names the
 // missing file instead of trying it. Driven against
 // tests/e2e/demo-file-recheck.html. See tests/e2e/README.md.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 async function gotoHarness(page) {
   await page.goto('/tests/e2e/demo-file-recheck.html');
