@@ -52,7 +52,7 @@ describe('Find Moved Videos', () => {
     ], null);
     expect(rendersOf(index, KEY)[1].output_path).toBe('E:/sorted/renamed.mov');
     expect(markDirty).toHaveBeenCalledTimes(1);
-    expect(io.log.mock.calls[0][0]).toContain('1 of 2 video(s) found in a new place');
+    expect(io.log.mock.calls[0][0]).toContain('1 of 2 videos found in a new place');
     expect(io.toast).toHaveBeenCalledWith('Found 1 moved video and pointed the project at it.', 'success');
     expect(unlisten).toHaveBeenCalled();
   });
