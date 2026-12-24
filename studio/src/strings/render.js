@@ -1,6 +1,8 @@
 // strings/render.js: the app's text for Render Studio, finishing clips and take cleanup.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
 export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
@@ -78,7 +80,7 @@ export const RENDER_STRINGS = {
     findMovedDone: ({ moved, notFound, total, complete = true, cloudSkipped = 0, cancelled = false }) => {
       const found = moved > 0
         ? `Found ${moved} moved video${moved === 1 ? '' : 's'} and pointed the project at ${moved === 1 ? 'it' : 'them'}.`
-        : `No moved videos found${notFound === 0 && !cancelled ? `: all ${total} are where they were rendered` : ''}.`;
+        : `No moved videos found${notFound === 0 && !cancelled ? `: ${plural(total, 'the 1 video is where it was rendered', `all ${total} are where they were rendered`)}` : ''}.`;
       const cloud = cloudSkipped > 0
         ? ` ${cloudSkipped} file${cloudSkipped === 1 ? ' is' : 's are'} in the cloud, so ${cloudSkipped === 1 ? 'it was' : 'they were'} left unread (reading could download ${cloudSkipped === 1 ? 'it' : 'them'}).${notFound > 0 && !cancelled ? ' If a missing video is there, copy it to a disk on this PC or move it back, then use Find Moved Videos again (Look in a folder… if it is not in a render export folder).' : ''}`
         : '';
@@ -113,6 +115,11 @@ export const RENDER_STRINGS = {
     RELINK_NOT_A_PROJECT: 'not a project file',
     relinkBackupFailed: (path, err) => `Couldn't read ${path} as a project file: ${err}`,
     relinkWriteFailed: (err) => `Couldn't save the relink list: ${err}`,
+    // vegas_relink_export.js's activity-log lines.
+    relinkBackupReadLog: (matched, unmatched) => `[vegas-relink] backup read: ${counted(matched, 'render', 'renders')} matched, ${unmatched} not in this project`,
+    RELINK_TARGETS_UNCHECKED_NOTE: 'the new files could not be checked',
+    relinkTargetsMissingNote: (missing) => `${missing} new ${plural(missing, 'file', 'files')} not there`,
+    relinkSavedLog: (path, moved, reused, missingNote, ms) => `[vegas-relink] saved ${path}: ${moved} moved, ${reused} ${plural(reused, 'name', 'names')} reused by more than one video, ${missingNote}, in ${ms} ms`,
     relinkDone: ({ moved, reused = 0, missingTargets = 0, checkFailed = false }) => {
       const parts = [`${moved} moved video${moved === 1 ? '' : 's'}`];
       const notes = [];
@@ -124,6 +131,7 @@ export const RENDER_STRINGS = {
     exportEdlProbing: (count) => `Reading the length of ${count} video${count === 1 ? '' : 's'} for the EDL…`,
     exportEdlDone: (count, skipped, nameplates = 0) => `EDL saved (${count} clip${count === 1 ? '' : 's'}${nameplates > 0 ? `, ${nameplates} with a nameplate` : ''}${skipped > 0 ? `, ${skipped} left out: FFmpeg couldn't read the length` : ''})`,
     exportEdlFailed: (err) => `Couldn't save the EDL: ${err}`,
+    exportEdlLog: (clips, skipped) => `Exported VEGAS EDL: ${counted(clips, 'clip', 'clips')}, ${skipped} left out`,
     // #429: the clip manifest beside the EDL, for the nameplate script.
     exportManifestFailed: (err) => `The EDL is saved, but the clip list for the nameplate script isn't: ${err}`,
     CODEC_HUFFYUV: 'HuffYUV (Lossless, AVI)',
@@ -176,6 +184,8 @@ export const RENDER_STRINGS = {
     CANCEL_SELECTED_TITLE: 'Stop the ticked rows that are rendering or queued.',
     cancelQueued: (n) => `Cancel Queued (${n})`,
     CANCEL_QUEUED_TITLE: 'Stop every row that is waiting to render. Rows already rendering keep going.',
+    cancelQueuedClickedLog: (queued) => `[render] Cancel Queued clicked with ${queued} queued ${plural(queued, 'row', 'rows')}`,
+    cancelQueuedDoneLog: (n) => `[render] Cancel Queued: ${counted(n, 'row', 'rows')} cancelled`,
     retrySelected: (n) => `Retry (${n})`,
     RETRY_SELECTED_TITLE: 'Queue the ticked rows that finished, failed or were cancelled again.',
     removeSelected: (n) => `Remove (${n})`,
@@ -276,6 +286,7 @@ export const RENDER_STRINGS = {
     // A partial OBS take (#2110): the mark beside its name and its tooltip.
     PARTIAL_TAKE_LABEL: 'Partial',
     partialTakeStartedLate: (ms) => `Partial take: OBS started recording ${ms} ms after the clip began, so its opening is missing.`,
+    PARTIAL_TAKE_CUT_BY_BATCH_END: 'Partial take: the batch ended while this clip recorded, so the take stops early.',
     PARTIAL_TAKE_SALVAGED: "Partial take: OBS's stop failed at the clip's end, so the take may be cut off.",
     PARTIAL_TAKE_NOT_STOPPED: 'Partial take: Studio never saw OBS stop this recording, so it may not be the whole clip.',
     PARTIAL_TAKE_UNREADABLE: "Partial take: its OBS state file can't be read, so whether it is the whole clip can't be told.",
@@ -316,14 +327,14 @@ export const RENDER_STRINGS = {
     requiredEstimatedFooter: (gb) => `Required (Over-estimated): ${gb} GB`,
     REQUIRED_ESTIMATED_FOOTER_TITLE: "A loose upper bound, not a tight prediction — most codecs compress well below this, and it can't be known ahead of time how much. Covers every job that hasn't finished yet (Queued + Rendering).",
     REQUIRED_ESTIMATED_DEFAULT: 'Required (Over-estimated): 0.00 GB',
-    recoveredJobsToast: (completed, pending) => `Recovered ${completed} completed, ${pending} pending render job(s).`,
+    recoveredJobsToast: (completed, pending) => `Recovered ${completed} completed, ${pending} pending render ${plural(pending, 'job', 'jobs')}.`,
     // #1658: the FFmpeg picked in Configuration > Paths is not there.
     ffmpegPickMissing: (picked, using) => using
       ? `The FFmpeg picked in Configuration > Paths isn't there (${picked}); using ${using}. Pick it again there.`
       : `The FFmpeg picked in Configuration > Paths isn't there (${picked}) and no other FFmpeg was found. Pick it again there.`,
     recoverFailed: (err) => `Failed to recover render batch: ${err}`,
     STATUS_RECOVERING: 'Status: Recovering the render batch…',
-    recoveredStatus: (queued) => `Status: Render batch recovered — ${queued} take(s) queued`,
+    recoveredStatus: (queued) => `Status: Render batch recovered — ${counted(queued, 'take', 'takes')} queued`,
     // #954: the batch line counts only this batch's rows.
     renderingLine: (n, total) => `Rendering ${n} of ${total}`,
     doneIn: (duration, parts) => `Done in ${duration}: ${parts}`,
@@ -351,7 +362,7 @@ export const RENDER_STRINGS = {
     // The line under the field that is wrong (#25), where a toast used to be the only word.
     RENDER_DIR_FIELD_EMPTY: 'Add the folder your captures are written to, so Scan for Takes has somewhere to look.',
     EXPORT_DIR_FIELD_EMPTY: 'Add an export folder: finished clips are written there, and Start Render Batch stays off until you do.',
-    scanCompleteStatus: (count) => `Status: Scan complete — ${count} take(s) found`,
+    scanCompleteStatus: (count) => `Status: Scan complete — ${counted(count, 'take', 'takes')} found`,
     // What a scan changed in the queue (#772); render_scan_summary.js joins them.
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
@@ -370,7 +381,7 @@ export const RENDER_STRINGS = {
     renderBatchError: (err) => `Error executing render batch: ${err}`,
     CANCELLING_RENDER_BATCH: 'Cancelling render batch...',
     nvencWarning: (n) => `${n} concurrent NVENC renders may exceed your GPU's encoder session limit (often 3-5 on consumer GeForce cards). If renders start failing, lower Max Concurrent Renders.`,
-    highlightsMarkedRendered: (n) => `${n} highlight(s) marked Rendered.`,
+    highlightsMarkedRendered: (n) => `${counted(n, 'highlight', 'highlights')} marked Rendered.`,
     UNKNOWN_SOURCE_FOLDER: '(unknown)',
   },
   // ── Finishing clips after a capture batch (#440) + finish_clips.js ───────
@@ -531,7 +542,7 @@ export const RENDER_STRINGS = {
     },
     KEEP_OPEN_BUTTON: 'Keep Studio open',
     logLine: (running, closed, combining = false) =>
-      `Close asked while ${running} render(s)${combining ? ' and a combine' : ''} ran: ${closed ? 'closed, stopping them' : 'kept Studio open'}`,
+      `Close asked while ${counted(running, 'render', 'renders')}${combining ? ' and a combine' : ''} ran: ${closed ? `closed, stopping ${plural(running + (combining ? 1 : 0), 'it', 'them')}` : 'kept Studio open'}`,
   },
   // ── combine_clips.js: Render Studio's Combine Clips (#107) ──────────────
   COMBINE: {
