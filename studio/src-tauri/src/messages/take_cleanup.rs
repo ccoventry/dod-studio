@@ -117,8 +117,9 @@ pub fn take_cleanup_tried_last(take_folder: impl Display, secs: u64) -> String {
     )
 }
 
-/// A batch start's making room had deletes fail, so it plans once more
-/// straight away, with those takes last (#1988).
+/// A capture or render batch start's making room had `failed` takes fail to
+/// delete for the first time lately, so it plans once more straight away,
+/// with those takes last (#1988).
 pub fn take_cleanup_room_again(job: impl Display, failed: usize) -> String {
     let takes = match failed {
         1 => "1 take".to_string(),
@@ -173,6 +174,10 @@ mod tests {
             "[take-cleanup] Making room for a capture: 1 take couldn't be deleted, so the room is worked out once more with the other finished takes first."
         );
         assert!(take_cleanup_room_again("a capture", 2).contains(": 2 takes couldn't"));
+        assert!(
+            take_cleanup_room_again("finishing clips", 1)
+                .starts_with("[take-cleanup] Making room for finishing clips: 1 take couldn't")
+        );
     }
 
     #[test]

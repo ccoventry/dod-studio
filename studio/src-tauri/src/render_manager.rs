@@ -1669,7 +1669,8 @@ pub async fn start_queued_render(
     let resumable = state.resumable().is_on();
 
     // #644: with "Only when space is needed", finished takes make room on the
-    // export drives before the first jobs reserve theirs there; not for a
+    // export drives before the first jobs reserve theirs there, once more
+    // when a take failed to delete for the first time (#1988); not for a
     // batch Clear Queue stops, which also stops a cleanup already running.
     let makes_room = crate::take_cleanup_manager::makes_room(&app);
     if state.makes_room_for_start(makes_room, &config.export_directories) {
@@ -1687,12 +1688,11 @@ pub async fn start_queued_render(
                 fallback_pieces,
                 headroom_bytes: native::hlcr::renderer::EXPORT_SAFETY_MARGIN_BYTES,
             };
-            crate::take_cleanup_manager::make_room(
+            crate::take_cleanup_manager::make_room_at_batch_start(
                 &cleanup_app,
                 crate::take_cleanup_manager::RoomFor::Finish,
-                need,
-                Some(&stop),
-                crate::take_cleanup_manager::ShortReport::Report,
+                &need,
+                &stop,
                 |_, _, _| {},
             );
         }))

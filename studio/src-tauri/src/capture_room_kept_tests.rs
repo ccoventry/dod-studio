@@ -55,6 +55,7 @@ impl<'a> Kept<'a> {
     fn asked(&self, volume: &str, failed: &[&str]) {
         let made = MadeRoom::Deleted {
             failed: failed.iter().map(PathBuf::from).collect(),
+            newly_failed: failed.len(),
         };
         let asked = lock_or_recover(self.state)
             .kept

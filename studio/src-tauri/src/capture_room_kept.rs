@@ -95,7 +95,7 @@ impl KeptTakes {
     /// would send the hold back and forth for good.
     fn asked(&mut self, volume: &str, began: Instant, made: MadeRoom) -> Asked {
         let failed = match made {
-            MadeRoom::Deleted { failed } => failed,
+            MadeRoom::Deleted { failed, .. } => failed,
             tried_nothing => {
                 self.failed.retain(|_, failing| {
                     failing.volume != volume || failing.last.elapsed() < FAILED_LAPSES

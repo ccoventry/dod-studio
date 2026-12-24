@@ -1424,6 +1424,7 @@ pub async fn start_capture_batch_impl(
             };
             crate::take_cleanup_manager::make_room_at_batch_start(
                 &app_handle_clone,
+                crate::take_cleanup_manager::RoomFor::Capture,
                 &need,
                 &cancel_token_arc,
                 |line, done, total| {
