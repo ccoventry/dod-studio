@@ -163,7 +163,7 @@ export const REPAIR_STRINGS = {
     // The check itself failed (native's demos_without_directory): it never
     // blocks a launch, but the activity log says it did not run.
     // `kind`: 'batch' or 'preview'.
-    cutOffCheckFailedLog: (kind, err) => `[repair] could not check the demos for ${CUT_OFF_BEFORE[kind]} for a missing directory, went on without it: ${err}`,
+    cutOffCheckFailedLog: (kind, err) => `[repair] could not check whether the demos for ${CUT_OFF_BEFORE[kind]} were cut off, went on without it: ${err}`,
     queueHead: (name) => `Repairing ${name}`,
     QUEUE_ADDING: 'adding the repaired demo to the queue',
     queueDoneLine: (elapsed) => `Done in ${elapsed}: repaired 1 demo`,

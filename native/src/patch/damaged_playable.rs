@@ -11,8 +11,8 @@
 //! A file cut off before its end has lost its directory (#1983): the batch's
 //! `viewdemo` plays it up to the cut, and only the console's `playdemo`
 //! refuses it. Studio offers to repair it before a batch starts; when the
-//! user starts anyway, it is passed on as it is and the activity log says it
-//! plays up to the cut and has no directory.
+//! user starts anyway, it is passed on as it is and the activity log says where
+//! it is cut off. One with a gap before the cut is said to be damaged at the gap.
 //!
 //! A demo still being copied reads as damaged too, and is whole by the time
 //! the game opens it, so a file that changed or that another program has open
@@ -66,7 +66,7 @@ fn passed_line(
 ) -> Result<String, TrimError> {
     let (read_up_to, count) = judge(info, bytes, limit).unwrap_or(Err(strict))?;
     Ok(match &info.damage {
-        Some(damage) if analysis::repair::lost_directory(bytes) => {
+        Some(damage) if damage.is_cut_off() => {
             messages::cut_off_demo_plays_to_cut(name, damage.read_up_to_clock())
         }
         _ => messages::damaged_demo_plays(name, read_up_to, count, limit),
@@ -131,5 +131,25 @@ mod tests {
             )
         );
         assert!(!line.contains("plays as it is"), "{line}");
+    }
+
+    /// A gap before the cut is where such a demo stops, and Repair brings back
+    /// what follows it, so its line is the gap's.
+    #[test]
+    fn a_gap_in_a_file_also_cut_off_later_is_not_called_the_cut() {
+        let whole = crate::test_support::ci_fixture();
+        let cut = &whole[..whole.len() / 2];
+        let mut info = read(cut);
+        info.damage.as_mut().unwrap().reason = "message length too long: 70000".into();
+        let line = passed_line(
+            "gap.dem",
+            &info,
+            cut,
+            256,
+            TrimError::Unreadable("s".into()),
+        )
+        .expect("passed on as it is");
+        assert!(line.contains("is damaged partway"), "{line}");
+        assert!(!line.contains("cut off"), "{line}");
     }
 }

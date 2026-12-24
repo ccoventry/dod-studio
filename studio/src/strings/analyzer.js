@@ -1,6 +1,8 @@
 // strings/analyzer.js: the app's text for the Demo Analyzer pane.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { cutOffDemo } from './repair.js';
+
 /**
  * "(2 upgraded, 3 already cached, 1 failed)", or nothing when all are 0
  * (#569). `already` counts the upgraded ones too: they are in the cache by
@@ -17,8 +19,6 @@ function cacheCounts(already, failed, upgraded = 0) {
 /** The network protocol of older game builds' demos (#239): the game's
  *  viewdemo refuses one, so DoD Studio plays a converted copy (#1549). */
 const OLDER_BUILD_NETWORK_PROTOCOL = 47;
-
-import { cutOffDemo } from './repair.js';
 
 export const ANALYZER_STRINGS = {
   // ── Demo Analyzer pane (explorer, filters, 7 report tabs) ────────────────

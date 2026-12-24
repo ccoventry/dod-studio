@@ -25,14 +25,14 @@ pub fn cut_off_check_ended(checked: usize, found: usize, unreadable: usize, took
         format!(", {unreadable} could not be read")
     };
     format!(
-        "[repair] checked {checked} demo(s) for a missing directory in {took}: {found} cut off before their end{unread}"
+        "[repair] checked whether {checked} demo(s) were cut off before their end in {took}: {found} cut off{unread}"
     )
 }
 
-/// A demo the check for a missing directory could not read: no answer
+/// A demo the check for a cut-off end could not read: no answer
 /// either way.
 pub fn cut_off_check_unreadable(path: &str, err: &str) -> String {
-    format!("[repair] {path}: could not read its directory to check it is whole: {err}")
+    format!("[repair] {path}: could not be read to check whether it was cut off: {err}")
 }
 
 pub fn repair_started(path: &str) -> String {
@@ -124,7 +124,7 @@ mod tests {
     fn the_cut_off_check_says_how_many_it_could_not_read_only_when_some() {
         assert_eq!(
             cut_off_check_ended(3, 1, 0, "5 ms"),
-            "[repair] checked 3 demo(s) for a missing directory in 5 ms: 1 cut off before their end"
+            "[repair] checked whether 3 demo(s) were cut off before their end in 5 ms: 1 cut off"
         );
         assert!(cut_off_check_ended(3, 1, 2, "5 ms").ends_with(", 2 could not be read"));
     }

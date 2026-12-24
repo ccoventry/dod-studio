@@ -361,7 +361,7 @@ mod damaged {
     }
 
     #[test]
-    fn a_cut_off_files_summary_says_it_plays_up_to_the_cut_and_playdemo_refuses_it() {
+    fn a_cut_off_files_summary_says_it_plays_up_to_the_cut() {
         let bytes = fixture();
         let damage = Analysis::try_from_bytes(&bytes[..bytes.len() / 2])
             .unwrap()

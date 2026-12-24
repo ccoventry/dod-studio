@@ -23,16 +23,20 @@ import { isAlreadySplit, splitStatus } from './split_status.js';
 /** A byte count as "14.2 MB" or "312 KB" (byte_size.js). */
 export const sizeText = mbOrKbText;
 
+/** How the analysis's reason for a cut-off demo starts (analysis's
+ *  demo_info.rs, CUT_OFF_REASON). */
+const CUT_OFF_REASON = 'the file was cut off before its end';
+
 /** The notice for a damaged demo's report, or null for one that read to the
  *  end (and for an older cache entry, which has no `damage`). A file cut off
- *  before its end (#1983: `cutOff`, the repair check's answer, or nothing
- *  left unread, which only such a file has) gets its own notice: it has
- *  lost its directory, which the console's playdemo needs. */
+ *  before its end (#1983: `cutOff`, the repair check's answer, or the
+ *  analysis's own reason, whose longer words an earlier build may have saved)
+ *  gets its own notice. */
 export function damageNotice(report, { cutOff = false } = {}) {
   const damage = report?.demo_info?.damage;
   if (!damage) return null;
   const clock = clockFloor(damage.read_up_to_secs || 0);
-  if (cutOff || damage.bytes_unread === 0) return STRINGS.ANALYZER.cutOffDemoNotice(clock);
+  if (cutOff || damage.bytes_unread === 0 || damage.reason?.startsWith(CUT_OFF_REASON)) return STRINGS.ANALYZER.cutOffDemoNotice(clock);
   return STRINGS.ANALYZER.damagedDemoNotice(
     clock,
     sizeText(damage.bytes_unread),

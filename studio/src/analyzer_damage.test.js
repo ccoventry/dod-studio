@@ -26,6 +26,10 @@ describe('damageNotice', () => {
     expect(damageNotice({ demo_info: { damage } }, { cutOff: true })).toBe(expected);
     expect(damageNotice({ demo_info: { damage: { ...damage, bytes_unread: 0 } } })).toBe(expected);
     expect(damageNotice({ demo_info: { damage } })).not.toContain('cut off at');
+    // The analysis's reason, as now and with the longer words an earlier build saved.
+    for (const reason of ['the file was cut off before its end', 'the file was cut off before its end and its directory is missing: viewdemo plays it']) {
+      expect(damageNotice({ demo_info: { damage: { ...damage, reason } } })).toBe(expected);
+    }
   });
 
   it('is null for a demo that read to the end, and for an older cache entry', () => {
