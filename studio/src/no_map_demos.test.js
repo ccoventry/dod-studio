@@ -62,6 +62,19 @@ describe('leaveOutDemosWithNoMap', () => {
   it('takes no picked demos as none', () => {
     expect(leaveOutDemosWithNoMap(undefined, { toast: vi.fn(), log: vi.fn() })).toEqual([]);
   });
+
+  it('names only the demos an earlier pass did not (the queue read again after Repair first, #1983)', () => {
+    const [toast, log] = [vi.fn(), vi.fn()];
+    const ok = { path: 'ok.dem', name: 'ok.dem', signon_maps: ['dod_anzio'] };
+    const seen = noMap('seen.dem');
+    expect(leaveOutDemosWithNoMap([ok, { ...seen }], { toast, log, named: [ok, seen] })).toEqual([ok]);
+    expect(toast).not.toHaveBeenCalled();
+    leaveOutDemosWithNoMap([ok, seen, noMap('new.dem')], { toast, log, named: [ok, seen] });
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toContain('new.dem');
+    expect(toast.mock.calls[0][0]).not.toContain('seen.dem');
+    expect(log).not.toHaveBeenCalled();
+  });
 });
 
 describe('the left-out line', () => {

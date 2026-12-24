@@ -375,7 +375,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let values = value_rules(ValueRuleInputs {
         game_dir: &dir,
         scan: &scan,
-        effective_commands: &effective_commands,
+        effective_commands: &value_rule_commands(&cfg),
         init_commands,
         scheduled_commands: &request.scheduled_commands,
         flagged: &flagged_cvars(&custom, &banned_scheduled),
@@ -529,10 +529,12 @@ fn unseen_settings(
     // *other* is a real (separate, more involved) cross-cvar precedence
     // question, left alone here.
     //
-    // r_decals now works the identical way (`ring_limit_from_game_config`
-    // — see `ring_limit`'s doc comment for why it used to be different):
-    // a config's own value is read and used directly, with no pin needed
-    // to make it "seen" the way `named` otherwise requires.
+    // r_decals is read the same way (`ring_limit_from_game_config` — see
+    // `ring_limit`'s doc comment for why it used to be different): a
+    // config's own value is the ring. With Flush Decals on, the pipeline
+    // also sends that value again after the demo loads (`decal_pin`, #2057),
+    // which names it in effective_commands; the filter below covers the case
+    // where it is not named.
     //
     // What Initial Commands state is read as the pipeline reads it: only the
     // lines the batch delivers, and a config they `exec` only in a Seek
@@ -641,11 +643,40 @@ fn flagged_cvars(
         .collect()
 }
 
+/// The Initial Commands the value rules and the setting values view weigh:
+/// [`final_init_commands`](crate::game_config::final_init_commands) without
+/// the `r_decals` it sends again for a start-up config's own readable value
+/// (`DecalPin::ConfigsValue`, #2057). That command restores the config's ring
+/// after the demo load resets it, so the config's own line already stands for
+/// it; weighed as Studio's own, it would set the config against itself (a
+/// `300.5` sent as 300, a `99999` sent as 4096) and blame Flush Decals for a
+/// value the configs chose (#2213's review). Studio's default pin, which no
+/// config states, stays in. So does the re-sent value when Initial Commands
+/// (or, in a Seek Between Clips batch, a file they `exec`) state an
+/// `r_decals` the pipeline can't read, such as `-1`: it runs after theirs, so
+/// it is the value the game reads, and the pool must end on it for the view
+/// to show it in effect (#2213's round-2 review).
+fn value_rule_commands(cfg: &crate::patch::PatcherConfig) -> Vec<String> {
+    use crate::game_config::init_commands::{DecalPin, decal_pin};
+    let mut commands = crate::game_config::final_init_commands(cfg);
+    let init_states_r_decals = !super::init_stated::init_values_for(cfg, &["r_decals"]).is_empty();
+    if let Some(pin @ DecalPin::ConfigsValue(_)) = decal_pin(cfg)
+        && !init_states_r_decals
+    {
+        let resent = pin.command();
+        if let Some(at) = commands.iter().rposition(|c| *c == resent) {
+            commands.remove(at);
+        }
+    }
+    commands
+}
+
 /// What [`value_rules`] reads.
 struct ValueRuleInputs<'a> {
     game_dir: &'a Path,
     scan: &'a crate::game_config::cfg_scan::CfgScan,
-    /// Initial Commands as the engine receives them, the app's own included.
+    /// Initial Commands as the engine receives them, the app's own included
+    /// but for a config's `r_decals` sent again ([`value_rule_commands`]).
     effective_commands: &'a [String],
     /// Initial Commands as the user typed them.
     init_commands: &'a [String],
@@ -714,7 +745,7 @@ pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForVie
     let dir = game_mod_dir(&request.game_path)?;
     let scan = crate::game_config::cfg_scan::scan(&dir);
     let cfg = pipeline_config(request);
-    let effective_commands = crate::game_config::final_init_commands(&cfg);
+    let effective_commands = value_rule_commands(&cfg);
     let command_texts: Vec<String> = request
         .scheduled_commands
         .iter()
