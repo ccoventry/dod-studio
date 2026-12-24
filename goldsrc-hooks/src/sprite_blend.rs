@@ -52,7 +52,7 @@
 //!
 //! Its own switch, [`NAME`], on by default: sprites darkened for the rest of
 //! the session by one setting at the first load are a fault nobody would
-//! choose, not a look (#2042, CLAUDE.md "Stock look by default"). The site is found
+//! choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default"). The site is found
 //! from `install_fixes`, once `client.dll` has initialised and before any map
 //! (and so any HUD sprite) loads; [`poll`] then writes the `nop`s while the
 //! cvar is on and puts the `jnp` back while it is off. The engine keeps an

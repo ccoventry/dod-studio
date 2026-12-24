@@ -2,7 +2,7 @@
 //! frame the demo clock steps back, each player model is drawn where it was
 //! drawn the frame before. Its own switch, `ds_player_fix_model_flicker`
 //! (on by default: a model flickering round for a frame is a fault nobody
-//! would choose, not a look, #2042, CLAUDE.md "Stock look by default"), not part
+//! would choose, not a look, #2042, docs/hook_setting_rules.md "Stock look by default"), not part
 //! of `ds_spec_match_pov`: it is a bug in how the game draws a model, which
 //! HLTV playback only shows more often, not a difference in what an HLTV
 //! demo records, so it is wanted with or without the match-POV changes. It

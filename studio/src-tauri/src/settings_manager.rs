@@ -164,8 +164,6 @@ pub struct AppSettings {
     pub obs_exe_path: String,
     #[serde(default)]
     pub auto_clear_logs: bool,
-    #[serde(default)]
-    pub auto_clear_previews: bool,
     /// On by default: keeping the patched demos is Save Local Patched Copy's
     /// job, so these are only leftovers.
     #[serde(default = "default_auto_clear_temp_demos")]
@@ -607,7 +605,6 @@ impl Default for AppSettings {
             obs_recording_quality: String::new(),
             obs_exe_path: String::new(),
             auto_clear_logs: false,
-            auto_clear_previews: false,
             auto_clear_temp_demos: default_auto_clear_temp_demos(),
             record_start_lead: default_record_start_lead(),
             record_stop_trail: default_record_stop_trail(),
@@ -615,7 +612,7 @@ impl Default for AppSettings {
             fast_forward_speed: default_fast_forward_speed(),
             target_drives: Vec::new(),
             // Empty, so a fresh install plays demos as the stock game does
-            // (#1820, CLAUDE.md "Stock look by default"). `Default` stands in
+            // (#1820, docs/hook_setting_rules.md "Stock look by default"). `Default` stands in
             // only when there is no settings file Studio can read (or for a
             // saved value that no longer parses), so a saved list, the
             // `r_decals 256` and `mirv_fov 90` older installs started with

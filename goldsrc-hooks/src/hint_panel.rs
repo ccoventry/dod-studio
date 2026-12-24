@@ -42,7 +42,7 @@
 //!
 //! With the cvar at `0` (its default) `_ah` is never read and the function
 //! is left alone, so a demo shows its hints as stock playback does: a stock
-//! cvar is not a fix's switch (CLAUDE.md, "Stock look by default"). `_ah 1`,
+//! cvar is not a fix's switch (docs/hook_setting_rules.md, "Stock look by default"). `_ah 1`,
 //! the game's default, leaves it alone too. Live play is never patched: the
 //! server already obeys `_ah` there.
 //!
@@ -73,7 +73,7 @@ use crate::setting::Cvar;
 pub const NAME: &str = console_name!("hud_hints_follow_ah");
 
 /// Off by default: a demo shows the hints it recorded, as stock playback
-/// does, whatever the viewer's `_ah` (CLAUDE.md, "Stock look by default").
+/// does, whatever the viewer's `_ah` (docs/hook_setting_rules.md, "Stock look by default").
 pub const DEFAULT: &str = "0";
 
 /// `ds_hud_hints_follow_ah`.

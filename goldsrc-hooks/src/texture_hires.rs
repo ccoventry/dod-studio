@@ -243,6 +243,7 @@
 //! kind rests on the offline reading of both builds above, not yet on a live
 //! test.
 
+use analysis::fnv1a::fnv1a32;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -1568,19 +1569,6 @@ static DECAL_INDEX: Cached<Index> = Cached::new();
 struct Index {
     dir: PathBuf,
     files: HashMap<(String, u32), PathBuf>,
-}
-
-/// FNV-1a, 32-bit, over `parts` in order. Must match the texture pipeline's
-/// Python implementation byte for byte.
-fn fnv1a32(parts: &[&[u8]]) -> u32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for part in parts {
-        for &b in *part {
-            hash ^= b as u32;
-            hash = hash.wrapping_mul(0x0100_0193);
-        }
-    }
-    hash
 }
 
 /// The HD key of a texture: its replacement's file name without `.tga`,

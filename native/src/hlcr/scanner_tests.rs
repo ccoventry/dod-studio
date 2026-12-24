@@ -704,3 +704,23 @@ fn a_take_with_only_its_sound_holds_no_picture() {
     assert!(!holds_no_picture(&empty));
     assert!(!holds_no_picture(&empty.join("not_there")));
 }
+
+/// A Test Capture's 1 s take (#2113) is a look check: the Render tab's scan
+/// leaves its session folder out, and still finds the session beside it.
+#[test]
+fn test_a_test_captures_take_is_not_listed_for_rendering() {
+    let root = scratch_dir("test_capture_skipped");
+    for session in ["session_20261217_100000", "test_capture_20261217_100500"] {
+        let take = root.join(session).join("dodstudio_chain_01_b0");
+        std::fs::create_dir_all(&take).unwrap();
+        std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+        write_frames(&take, "all");
+    }
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert!(
+        clips[0].take_folder.contains("session_20261217_100000"),
+        "{}",
+        clips[0].take_folder
+    );
+}

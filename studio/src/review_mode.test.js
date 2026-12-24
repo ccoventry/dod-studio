@@ -8,13 +8,14 @@ vi.mock('./ipc_bridge.js', () => ({
   startHighlightReview: vi.fn(),
   stopHighlightReview: vi.fn(() => Promise.resolve()),
   checkRunningGame: vi.fn(() => Promise.resolve({ state: "none" })),
+  logFrontendEvent: vi.fn(),
 }));
 vi.mock('./running_game_guard.js', () => ({ closeGameWithOtherSettings: vi.fn() }));
 vi.mock('./steam_guard.js', () => ({ ensureSteamReady: vi.fn(() => Promise.resolve(true)) }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const { listen } = await import('@tauri-apps/api/event');
-const { stopHighlightReview } = await import('./ipc_bridge.js');
+const { stopHighlightReview, logFrontendEvent } = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 const { initReviewMode } = await import('./review_mode.js');
@@ -83,6 +84,36 @@ describe('review_event toasts', () => {
     const onEvent = wire();
     onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
     expect(showToast).not.toHaveBeenCalled();
+  });
+});
+
+describe('review_event for a highlight no longer in the queue (#2252)', () => {
+  beforeEach(() => {
+    listen.mockClear();
+    logFrontendEvent.mockClear();
+  });
+
+  it('an answer for a highlight no longer in the queue writes one line to the activity log', () => {
+    const onChanged = vi.fn();
+    const onEvent = wire({ onChanged });
+    const answer = { kind: 'answer', demo: 'gone.dem', key: 'gone.dem#2#10#30', verdict: 'yes', from: 1, to: 3 };
+    onEvent({ payload: answer });
+    expect(logFrontendEvent.mock.calls).toEqual([[STRINGS.REVIEW.answerNotInQueueLog(answer)]]);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('a kill range and note for a highlight no longer in the queue writes one line to the activity log', () => {
+    const onEvent = wire();
+    const edit = { kind: 'edit', demo: 'gone.dem', key: 'gone.dem#2#10#30', from: 2, to: 3, note: 'flick' };
+    onEvent({ payload: edit });
+    expect(logFrontendEvent.mock.calls).toEqual([[STRINGS.REVIEW.editNotInQueueLog(edit)]]);
+  });
+
+  it('an answer that lands on its row writes nothing to the activity log', () => {
+    const streak = { player_index: 2, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], start_index: 0, end_index: 2 };
+    const onEvent = wire({ demos: [{ path: 'a.dem', streaks: [streak] }] });
+    onEvent({ payload: { kind: 'answer', demo: 'a.dem', key: streakUid('a.dem', streak), verdict: 'yes', from: 1, to: 3 } });
+    expect(logFrontendEvent).not.toHaveBeenCalled();
   });
 });
 

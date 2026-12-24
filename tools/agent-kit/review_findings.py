@@ -1,4 +1,4 @@
-"""Reads a PR's `## Review findings` comment and says what is missing from it (CLAUDE.md,
+"""Reads a PR's `## Review findings` comment and says what is missing from it (docs/pr_rules.md,
 "Every review finding gets an outcome before merge"). Used by merge_train.py; pure, no `gh`.
 
 The comment's first line is exactly `## Review findings`. What follows is either the single
@@ -8,7 +8,7 @@ you like and only plain notes after it (no second table, stray row, list or code
     | # | Finding | Severity | Outcome |
     |---|---|---|---|
     | 1 | Newest comment picked wrong | high | Fixed in 1a2b3c4: sorts by time, test test_newest |
-    | 2 | The release script's date is wrong (unrelated, since #1500) | low | Filed #1700 |
+    | 2 | The release script's date is wrong (unrelated, since #1500) | low | Filed #2273 (1 line) |
     | 3 | A typo in the review report | nit | No effect: the typo is in the report, not the repo |
 
 Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>` (several
@@ -23,7 +23,7 @@ whose first line is not exactly the heading stops the check rather than being sk
 """
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 
 HEADING = "## Review findings"
 HEADER = ("#", "finding", "severity", "outcome")
@@ -38,7 +38,7 @@ HEX = re.compile(r"[0-9a-f]{7,40}", re.IGNORECASE)
 PLACEHOLDER_REASONS = frozenset({"nit", "low", "medium", "high", "tbd", "todo", "owner's call", "owners call",
                                  "n/a", "none", "-", "later", "see above", "wording"})
 MIN_REASON_WORDS = 3
-# A test step put on #1909 or still waiting is not run, so it is no outcome (CLAUDE.md, "Test steps run before merge").
+# A test step put on #1909 or still waiting is not run, so it is no outcome (docs/pr_rules.md, "Test steps run before merge").
 FILED_CHECKLIST = re.compile(r"filed #1909(?!\d)", re.IGNORECASE)
 # Only a reason that STARTS by saying the step has not run: a finished row may use these words
 # later ("the bar no longer waits at 0%"). Plain cases only; a passing row is no proof the step ran,
@@ -47,6 +47,19 @@ WAITING_REASON = re.compile(
     r"^(waiting|waits|awaiting|pending|not (yet )?run|not run yet|still open|to be run|deferred|owner will run|on #1909)\b",
     re.IGNORECASE)
 OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason>`"
+# The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
+# the noticed list #2273 (docs/pr_rules.md, "Where an unrelated finding goes").
+STANDING_LISTS = frozenset({1909, 1936, 2273})
+# An issue opened before the noticed-list rule merged (#2268) followed the rule then in force,
+# which let any `Filed` row open a new issue, so merge_train.py does not refuse a row filed on one.
+NOTICED_LIST_SINCE = datetime(2026, 12, 22, 4, 16, 58, tzinfo=timezone.utc)
+# Severity words of a find that goes on the noticed list when the PR did not cause it; a cell that
+# also says medium or high is not small.
+SMALL_SEVERITIES = frozenset({"low", "nit", "standards", "wording"})
+LARGE_SEVERITIES = frozenset({"medium", "high"})
+FILED_NUMBERS = re.compile(r"filed (#[1-9]\d*(?:\s*(?:,|and)\s*#[1-9]\d*)*)(?!\w)", re.IGNORECASE)
+ISSUE_NUMBER = re.compile(r"#([1-9]\d*)")
+SEVERITY_WORD = re.compile(r"[a-z]+")
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
 LOOSE_HEADING = re.compile(r"^\s*#{1,6}\s*review findings\b", re.IGNORECASE | re.MULTILINE)
 SEPARATOR_CELL = re.compile(r"^:?-+:?$")
@@ -63,7 +76,8 @@ class Comment:
     minimized: bool = False
 
 
-def _when(stamp):
+def parse_time(stamp):
+    """A GitHub time (ISO 8601, `Z` or an offset, fractional seconds allowed) as an aware datetime."""
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
@@ -76,7 +90,7 @@ def comments_from_view(data):
         stamp = item.get("createdAt")
         if not stamp:
             continue
-        found.append(Comment(_when(stamp), item.get("body") or "", item.get("authorAssociation") or "",
+        found.append(Comment(parse_time(stamp), item.get("body") or "", item.get("authorAssociation") or "",
                              bool(item.get("isMinimized", True))))
     return sorted(found, key=lambda c: c.time)
 
@@ -219,6 +233,29 @@ def body_problem(body, commits=None):
             return f"`{HEADING}` {problem}"
     problem = after_table_problem(rest)
     return f"`{HEADING}` {problem}" if problem else None
+
+
+def is_small(severity):
+    """A Severity cell that names low, nit, standards or wording and not medium or high."""
+    words = set(SEVERITY_WORD.findall(severity.lower()))
+    return bool(words & SMALL_SEVERITIES) and not words & LARGE_SEVERITIES
+
+
+def small_filed_numbers(comments):
+    """The issue or PR numbers that the newest findings comment's small rows (`is_small`) are
+    `Filed` on, every number the row names, the standing lists left out. merge_train.py checks each
+    number's age: a small unrelated find goes on the noticed list, never a new issue."""
+    numbers = set()
+    for comment in newest_findings(comments):
+        rows, _rest = split_table(unfenced_lines(comment.body.lstrip("\ufeff"))[1:])
+        for row in rows[2:]:
+            parts = cells(row)
+            if len(parts) != len(HEADER):
+                continue
+            filed = FILED_NUMBERS.match(parts[3])
+            if filed and is_small(parts[2]):
+                numbers.update(int(n) for n in ISSUE_NUMBER.findall(filed.group(1)) if int(n) not in STANDING_LISTS)
+    return sorted(numbers)
 
 
 def findings_problem(comments, commits=None):

@@ -1,5 +1,7 @@
-// The demo-groups question (#1646) waits while Rescan Recent Sessions opens
-// projects in the background (#1663), and is asked once it is over.
+// The demo-groups question (#1646) is the needs-attention panel's (#2065):
+// demo_groups.js lists the sets to ask about and takes the answer. It waits
+// while Rescan Recent Sessions opens projects in the background (#1663), and
+// is asked once that is over.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -9,29 +11,31 @@ vi.mock('./context_menu.js', () => ({ createContextMenu: () => ({ open() {} }) }
 vi.mock('./take_index.js', () => ({ isDemoTracked: () => false }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
 vi.mock('./detail_pane.js', () => ({ setDetailGroupParts: () => {} }));
-vi.mock('./toast.js', () => ({ showToast: vi.fn(() => ({ isConnected: true, remove() {} })) }));
+vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const { createDemoGroups } = await import('./demo_groups.js');
-const { showToast } = await import('./toast.js');
+const { DECISION } = await import('./demo_groups_logic.js');
+const { logFrontendEvent } = await import('./ipc_bridge.js');
 
 const demo = (n) => ({ path: `C:/demos/p${n}.dem`, name: `p${n}.dem`, file_key: `100${n}-abc${n}` });
+const demos = [demo(1), demo(2)];
 const grouping = {
   split_halves: [{ paths: [demo(1).path, demo(2).path], confidence: 'Strong', reason: 'test', recorder_name: 'm00cat', map: 'dod_anzio', server: 'srv' }],
 };
 
 describe('the group question while Rescan Recent Sessions runs', () => {
-  beforeEach(() => showToast.mockClear());
-
-  const make = (isQuiet) => createDemoGroups({ getDemos: () => [demo(1), demo(2)], markDirty: () => {}, renderQueue: () => {}, isQuiet });
+  const make = (isQuiet) => createDemoGroups({ getDemos: () => demos, markDirty: () => {}, renderQueue: () => {}, isQuiet });
 
   it('is not asked while the batch runs', () => {
-    make(() => true).offer(grouping);
-    expect(showToast).not.toHaveBeenCalled();
+    const groups = make(() => true);
+    groups.offer(grouping);
+    expect(groups.offers()).toEqual([]);
   });
 
-  it('is asked otherwise', () => {
-    make(() => false).offer(grouping);
-    expect(showToast).toHaveBeenCalledTimes(1);
+  it('is asked otherwise, naming the demos', () => {
+    const groups = make(() => false);
+    groups.offer(grouping);
+    expect(groups.offers().map((s) => s.demos.map((d) => d.name))).toEqual([['p1.dem', 'p2.dem']]);
   });
 
   it('is asked for the session the batch reopens once it is over', () => {
@@ -41,6 +45,62 @@ describe('the group question while Rescan Recent Sessions runs', () => {
     quiet = false;
     groups.setState(undefined); // the reopened session's load
     groups.offer(grouping);
-    expect(showToast).toHaveBeenCalledTimes(1);
+    expect(groups.offers()).toHaveLength(1);
+  });
+});
+
+describe('answering the group question in the panel', () => {
+  let renders;
+  let groups;
+  beforeEach(() => {
+    renders = 0;
+    groups = createDemoGroups({ getDemos: () => demos, markDirty: () => {}, renderQueue: () => { renders += 1; }, isQuiet: () => false });
+    groups.offer(grouping);
+  });
+
+  it('Not now puts the set off until the project is opened again', () => {
+    groups.answer(groups.offers()[0], null);
+    expect(groups.offers()).toEqual([]);
+    groups.setState(undefined);
+    groups.offer(grouping);
+    expect(groups.offers()).toHaveLength(1);
+  });
+
+  it('Group is saved and ends the question', () => {
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    expect(groups.offers()).toEqual([]);
+    expect(groups.getState()[0].decision).toBe(DECISION.GROUPED);
+  });
+
+  it('Never is saved and ends the question', () => {
+    groups.answer(groups.offers()[0], DECISION.NEVER);
+    expect(groups.offers()).toEqual([]);
+    expect(groups.getState()[0].decision).toBe(DECISION.NEVER);
+  });
+
+  it('tells the panel to draw when the question appears', () => {
+    expect(renders).toBe(1); // offer() in beforeEach
+  });
+
+  it('tells the panel to draw when the question is answered', () => {
+    const before = renders;
+    groups.answer(groups.offers()[0], null);
+    expect(renders).toBeGreaterThan(before);
+  });
+
+  it('writes the offer to the activity log once, and again for a reopened session', () => {
+    const offered = () => logFrontendEvent.mock.calls.filter(([line]) => line.includes('offered')).length;
+    const before = offered();
+    groups.offer(grouping);
+    expect(offered()).toBe(before);
+    groups.setState(undefined);
+    groups.offer(grouping);
+    expect(offered()).toBe(before + 1);
+  });
+
+  it('lists nothing when a part has left the queue', () => {
+    demos.pop();
+    expect(groups.offers()).toEqual([]);
+    demos.push(demo(2));
   });
 });

@@ -49,8 +49,7 @@ const DRC_CMD_MESSAGE: u8 = 6;
 
 /// Where a `DRC_CMD_MESSAGE`'s text starts, counted from the command byte:
 /// command (1), effect (1), colour (4), then x, y, fade-in, fade-out, hold
-/// and fx time as six floats (24). The same layout
-/// `native::patch::build_director_message` writes.
+/// and fx time as six floats (24), as `hltv.h` lays it out.
 const TEXT_OFFSET: usize = 30;
 
 pub static CVAR: Cvar = Cvar::new();
