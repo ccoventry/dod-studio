@@ -36,10 +36,14 @@ pub struct UpdateInfo {
 
 /// Holds the `Update` handle a successful check produced, since it carries a
 /// live download/signature-verify closure that can't cross the IPC boundary
-/// — `download_and_install_update` reads it back out by channel.
+/// — `download_update` and `install_update` read it back out.
 #[derive(Default)]
 pub struct UpdaterState {
     pub pending: Arc<Mutex<Option<Update>>>,
+    /// The downloaded installer and the version it is for. The download and
+    /// the install are two commands so the frontend can ask about unsaved
+    /// work again between them: on Windows the install closes Studio (#2206).
+    pub downloaded: Arc<Mutex<Option<(String, Vec<u8>)>>>,
 }
 
 #[tauri::command]
@@ -102,23 +106,41 @@ fn pending_update<T: Clone>(slot: &Mutex<Option<T>>) -> Option<T> {
     lock_or_recover(slot).clone()
 }
 
-#[tauri::command]
-pub async fn download_and_install_update(
-    app: AppHandle,
-    state: tauri::State<'_, UpdaterState>,
-) -> Result<(), String> {
-    // A debug build is a `tauri dev` session or a `--debug` bundle made from
-    // the repo. Installing from it would quit it and replace the *installed*
-    // app, so refuse; the frontend never offers it either.
+/// A debug build is a `tauri dev` session or a `--debug` bundle made from the
+/// repo. Installing from it would quit it and replace the *installed* app, so
+/// both commands refuse; the frontend never offers it either.
+fn refuse_debug_build() -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Err(crate::messages::LOCAL_BUILD_CANNOT_INSTALL_UPDATE.to_string());
     }
+    Ok(())
+}
+
+/// The installer kept for `version`, if the one held is for that version: a
+/// newer check replaces the pending update, and its bytes would not match.
+fn held_download(slot: &Mutex<Option<(String, Vec<u8>)>>, version: &str) -> Option<Vec<u8>> {
+    lock_or_recover(slot)
+        .as_ref()
+        .filter(|(held, _)| held == version)
+        .map(|(_, bytes)| bytes.clone())
+}
+
+/// Downloads the update the last check found and keeps it for
+/// `install_update`; a second call for the same version reuses it. Download,
+/// then install, rather than `download_and_install`: its download-finished
+/// callback fires before the signature check and the install, too early for
+/// "Installing" or "Ready" (#957).
+#[tauri::command]
+pub async fn download_update(
+    app: AppHandle,
+    state: tauri::State<'_, UpdaterState>,
+) -> Result<(), String> {
+    refuse_debug_build()?;
     let update =
         pending_update(&state.pending).ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
-
-    // Download, then install, rather than `download_and_install`: its
-    // download-finished callback fires before the signature check and the
-    // install, too early for "Installing" or "Ready" (#957).
+    if held_download(&state.downloaded, &update.version).is_some() {
+        return Ok(());
+    }
     let mut meter = DownloadMeter::default();
     native::log_markdown(&crate::messages::update::update_downloading(
         &update.version,
@@ -139,9 +161,23 @@ pub async fn download_and_install_update(
         })?;
     // The throttle may have held back the last chunk: the bar ends full.
     let _ = app.emit("update_download_progress", meter.progress());
+    *lock_or_recover(&state.downloaded) = Some((update.version.clone(), bytes));
+    Ok(())
+}
+
+/// Installs the update `download_update` kept. On Windows this starts the
+/// installer and quits Studio, so nothing after it runs there.
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    state: tauri::State<'_, UpdaterState>,
+) -> Result<(), String> {
+    refuse_debug_build()?;
+    let update =
+        pending_update(&state.pending).ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
+    let bytes = held_download(&state.downloaded, &update.version)
+        .ok_or(crate::messages::NO_UPDATE_AVAILABLE_TO_INSTALL)?;
     let _ = app.emit("update_installing", ());
-    // On Windows this starts the installer and quits Studio, so nothing after
-    // it runs there.
     native::log_markdown(crate::messages::update::UPDATE_DOWNLOADED_INSTALLING);
     update.install(bytes).map_err(|e| {
         native::log_markdown(&crate::messages::update::update_install_failed(&e));
@@ -337,5 +373,22 @@ mod pending_update_tests {
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&slot), Some("v0.3.0"));
         assert_eq!(pending_update(&Mutex::new(None::<&str>)), None);
+    }
+}
+
+#[cfg(test)]
+mod held_download_tests {
+    use super::held_download;
+    use std::sync::Mutex;
+
+    /// The installer kept after a download installs only the version it was
+    /// downloaded for, and stays for a second Install after a Cancel (#2206).
+    #[test]
+    fn a_held_download_is_for_its_own_version_only_and_stays() {
+        let slot = Mutex::new(Some(("0.3.0".to_string(), vec![1u8, 2, 3])));
+        assert_eq!(held_download(&slot, "0.3.0"), Some(vec![1, 2, 3]));
+        assert_eq!(held_download(&slot, "0.3.0"), Some(vec![1, 2, 3]));
+        assert_eq!(held_download(&slot, "0.3.1"), None);
+        assert_eq!(held_download(&Mutex::new(None), "0.3.0"), None);
     }
 }

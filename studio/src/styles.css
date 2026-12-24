@@ -1616,6 +1616,14 @@ button.danger-btn {
   z-index: 1100;
 }
 
+/* The unsaved-changes prompt opens from inside the update window too, for
+   Restart to Apply and Download & Install (#2206), and the update window is
+   declared after it: over every other modal, under a themed confirm its Save
+   may open (#356). */
+#unsaved-changes-modal {
+  z-index: 1050;
+}
+
 /* The list of moved demos (moved_demos_dialog.js): under every other dialog,
    so one that opens without waiting, like closing Studio's, is never behind it. */
 #moved-demos-modal {
