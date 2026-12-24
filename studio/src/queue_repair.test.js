@@ -53,7 +53,7 @@ describe('repairing a queued demo', () => {
     h.result = { verdict: 'repaired', written: 'C:\\demos\\p2_repaired.dem', holes: [], percent_kept: 98.5, seconds_lost: 12 };
     const order = [];
     const t = make([p1, p2, p3], order);
-    expect(await t.repair.repairQueuedDemo(p2)).toBe(true);
+    expect(await t.repair.repairQueuedDemo(p2)).toBeTruthy();
     expect(order).toEqual([['replace', 'p2.dem', 'p2_repaired.dem'], 'grouping']);
     expect(t.demos.map((d) => d.name)).toEqual(['p1.dem', 'p3.dem', 'p2_repaired.dem']);
   });

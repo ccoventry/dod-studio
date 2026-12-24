@@ -41,7 +41,7 @@ function namesOf(demos) {
  * Details (a group's list changes with it). Returns:
  * `getState()` / `setState(raw)` for the project file, `offer(grouping)` for
  * each match grouping's answer, `replacePart(gone, replacement)` for a part
- * another copy stands in for, and `menuActions(demo)` for a queue row's
+ * another copy or its repaired demo stands in for, and `menuActions(demo)` for a queue row's
  * right-click menu (`{ group, ungroup }`, each a function or null).
  * `isQuiet()` holds the question back while Rescan Recent Sessions opens
  * projects in the background (#1663): it would flash up and vanish with each
@@ -209,7 +209,10 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
      *  the queue and marks the project unsaved. */
     replacePart(gone, replacement) {
       const next = withPartReplaced(decisions, gone, replacement);
-      const changed = next.find((d, i) => d !== decisions[i]);
+      const at = next.findIndex((d, i) => d !== decisions[i]);
+      const changed = next[at];
+      // A group shown open stays open under its new keys.
+      if (changed && open.delete(setId(decisions[at].keys))) open.add(setId(changed.keys));
       decisions = next;
       if (changed) logFrontendEvent(W.partReplacedLog(changed.decision, ...namesOf([gone, replacement])));
     },

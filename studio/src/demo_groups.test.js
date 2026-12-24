@@ -5,8 +5,10 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// What master_pane.js is handed to draw the groups.
+let queueGroups;
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn() }));
-vi.mock('./master_pane.js', () => ({ setDemoGroupBadge: () => {}, setQueueGroups: () => {}, removeQueuedDemo: () => {} }));
+vi.mock('./master_pane.js', () => ({ setDemoGroupBadge: () => {}, setQueueGroups: (wiring) => { queueGroups = wiring; }, removeQueuedDemo: () => {} }));
 vi.mock('./context_menu.js', () => ({ createContextMenu: () => ({ open() {} }) }));
 vi.mock('./take_index.js', () => ({ isDemoTracked: () => false }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn() }));
@@ -132,6 +134,17 @@ describe('a grouped part replaced by its repaired demo (#2081)', () => {
     logFrontendEvent.mockClear();
     groups.replacePart(demo(2), repaired);
     expect(logFrontendEvent.mock.calls).toEqual([['[demo groups] grouped: p2_repaired.dem takes the place of p2.dem']]);
+  });
+
+  it('a group shown open stays open', () => {
+    let queue = [demo(1), demo(2)];
+    const groups = createDemoGroups({ getDemos: () => queue, markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    queueGroups.toggle(queueGroups.viewOf(queue[0]));
+    queue = [demo(1), repaired];
+    groups.replacePart(demo(2), repaired);
+    expect(queueGroups.isExpanded(queueGroups.viewOf(queue[0]))).toBe(true);
   });
 
   it('replacing a part of no group logs nothing', () => {
