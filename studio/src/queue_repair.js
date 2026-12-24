@@ -69,7 +69,9 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
   // Runs `job()` as a Repair of `demo`, which can't be removed meanwhile
   // (#2137); resolves what `job` resolves.
   async function asRepairJob(demo, job) {
-    const endJob = beginDemoJob(demo.path, DEMO_JOB.REPAIR);
+    // Its events name the file it started on, whatever the row points at since.
+    const startedOn = demo.path;
+    const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);
     try {
       return await job();
     } finally {
@@ -97,7 +99,7 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     report(null);
     logFrontendEvent(R.queueStartLog(name));
     const unlisten = await listen('repair_progress', (event) => {
-      if (samePath(event.payload?.path || '', demo.path)) report(event.payload.progress);
+      if (samePath(event.payload?.path || '', startedOn)) report(event.payload.progress);
     }).catch(() => () => {});
     let result;
     try {

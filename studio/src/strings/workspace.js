@@ -130,7 +130,6 @@ export const WORKSPACE_STRINGS = {
     // #2137: a remove refused while a Split or Repair of the demo runs.
     removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split. Remove it once the split ends.`,
     removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired. Remove it once the repair ends.`,
-    removeGroupRefused: (why) => `The group was not removed. ${why}`,
     removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
     removeDemoConfirm: (name) => `Remove "${name}" from the queue? It has tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost.`,
     trackedBadgeTooltip: (reasons) => `Tracked — has ${reasons.join(', ')}. Protected from Clear Untracked in Workspace mode.`,
@@ -569,6 +568,7 @@ export const WORKSPACE_STRINGS = {
     MENU_GROUP: 'Group the parts of this half',
     MENU_REMOVE_GROUP: 'Remove all parts from Queue',
     groupMenuLabel: (name) => `Actions for ${name}`,
+    removeGroupRefused: (why) => `The group was not removed. ${why}`,
     removeGroupConfirm: (count) => `Remove all ${count} parts from the queue? Some have work on them (marks, notes, captures). The files stay on disk.`,
     // Activity log (#873).
     offerLog: (names, confidence, reason) => `[demo groups] offered (${confidence}): ${names.join(', ')} (${reason})`,

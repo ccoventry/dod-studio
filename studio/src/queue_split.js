@@ -64,7 +64,9 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // job registry is the one record of both, matched by pathKey.
   async function splitQueuedDemo(demo, { update } = {}) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) return false;
-    const endJob = beginDemoJob(demo.path, DEMO_JOB.SPLIT);
+    // Its events name the file it started on, whatever the row points at since.
+    const startedOn = demo.path;
+    const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
     try {
       return await splitOne(demo, update);
     } finally {
@@ -85,7 +87,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     };
     report({ fraction: 0, stage: 'reading' });
     const unlisten = await listen('split_progress', (event) => {
-      if (event.payload?.path === demo.path) report(event.payload.progress);
+      if (event.payload?.path === startedOn) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
     try {
