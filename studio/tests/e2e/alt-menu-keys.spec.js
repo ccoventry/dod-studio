@@ -88,6 +88,33 @@ test('the mouse moving to the other menu puts the focus back where it was before
   await expect(page.locator('#add-folder-btn')).toBeFocused();
 });
 
+test('Space presses no page control while the menu the mouse moved to is open', async ({ page }) => {
+  await page.evaluate(() => {
+    window.__addFolderClicks = 0;
+    // Counted and stopped here, so no folder scan runs.
+    document.querySelector('#add-folder-btn').addEventListener('click', (e) => {
+      window.__addFolderClicks += 1;
+      e.stopImmediatePropagation();
+    }, true);
+  });
+  const clicks = () => page.evaluate(() => window.__addFolderClicks);
+  await page.locator('#add-folder-btn').focus();
+  await page.keyboard.press('Alt+f');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  await help.locator('.menu-dropdown-btn').hover();
+  await expect(help).toHaveClass(/open/);
+  await expect(page.locator('#add-folder-btn')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(help).toHaveClass(/open/);
+  expect(await clicks()).toBe(0);
+  // With the menu closed Space presses the button again.
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  await expect(page.locator('#add-folder-btn')).toBeFocused();
+  await page.keyboard.press('Space');
+  expect(await clicks()).toBe(1);
+});
+
 test('a dialog that comes up over an open menu takes Esc, and the menu closes', async ({ page }) => {
   await page.keyboard.press('Alt+h');
   const help = page.locator('.menu-dropdown[data-menu="help"]');
