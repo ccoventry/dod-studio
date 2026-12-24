@@ -273,9 +273,7 @@ fn cached_cut_off_while_copying(analysis: &Analysis, path: &std::path::Path) -> 
 /// demos are all cached still clears the folders an older schema left.
 fn sweep_old_schemas_once(root: &std::path::Path) {
     static SWEPT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
-    let Ok(mut swept) = SWEPT.lock() else {
-        return;
-    };
+    let mut swept = lock_or_recover(&SWEPT);
     if swept.iter().any(|r| r == root) {
         return;
     }
