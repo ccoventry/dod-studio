@@ -67,16 +67,17 @@ describe('Alt + a letter opens a menu (#2060)', () => {
 
 /** A window with a menu's keys started on it and a list's own key handler
  *  after them, as master_pane.js and analyzer_browser.js add theirs. */
-function menuPage({ open = true } = {}) {
+function menuPage({ open = true, dialog = false } = {}) {
   const items = [{ focus: vi.fn() }, { focus: vi.fn() }];
   const doc = { activeElement: items[0] };
   const win = new EventTarget();
   let isOpen = open;
   const escape = vi.fn(() => { isOpen = false; });
-  startOpenMenuKeys({ win, doc, openItems: () => (isOpen ? items : null), escape });
+  const dismiss = vi.fn(() => { isOpen = false; });
+  startOpenMenuKeys({ win, doc, openItems: () => (isOpen ? items : null), escape, dismiss, dialogOpen: () => dialog });
   const list = vi.fn();
   win.addEventListener('keydown', list);
-  return { win, items, escape, list };
+  return { win, items, escape, dismiss, list };
 }
 
 describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
@@ -104,10 +105,30 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  it('Left and Right move nothing in the menu and reach no list behind it', () => {
+    const { win, items, list } = menuPage();
+    for (const k of ['ArrowLeft', 'ArrowRight']) win.dispatchEvent(key('keydown', { key: k }));
+    for (const item of items) expect(item.focus).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('a dialog that comes up over an open menu gets the key, and the menu closes', () => {
+    for (const k of ['ArrowDown', 'Enter', 'Escape', ' ']) {
+      const { win, items, escape, dismiss, list } = menuPage({ dialog: true });
+      const event = key('keydown', { key: k });
+      win.dispatchEvent(event);
+      expect(dismiss).toHaveBeenCalled();
+      expect(escape).not.toHaveBeenCalled();
+      expect(items[1].focus).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(false);
+      expect(list).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('with no menu open the keys go on to the page', () => {
     const { win, escape, list } = menuPage({ open: false });
-    for (const k of ['ArrowDown', 'ArrowUp', 'Enter', 'Escape']) win.dispatchEvent(key('keydown', { key: k }));
-    expect(list).toHaveBeenCalledTimes(4);
+    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape']) win.dispatchEvent(key('keydown', { key: k }));
+    expect(list).toHaveBeenCalledTimes(6);
     expect(escape).not.toHaveBeenCalled();
   });
 });
@@ -129,11 +150,15 @@ describe('focusAfterPick (#2060)', () => {
     expect(item.blur).toHaveBeenCalled();
   });
 
-  it('an item that moved the focus itself, or a menu the mouse opened, keeps it where it is', () => {
+  it('an item that moved the focus itself keeps it where it is', () => {
     const back = { focus: vi.fn() };
     focusAfterPick({ doc: { activeElement: { dialog: true } }, panel: { contains: () => false }, back });
     expect(back.focus).not.toHaveBeenCalled();
-    const item = {};
-    expect(() => focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back: null })).not.toThrow();
+  });
+
+  it('a menu the mouse opened leaves no focus on its hidden item', () => {
+    const item = { blur: vi.fn() };
+    focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back: null });
+    expect(item.blur).toHaveBeenCalled();
   });
 });

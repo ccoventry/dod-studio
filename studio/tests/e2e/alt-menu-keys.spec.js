@@ -59,3 +59,28 @@ test('Esc closes a menu the keys opened and leaves no focus on its hidden items'
   const inMenu = await page.evaluate(() => !!document.activeElement?.closest('.menu-dropdown'));
   expect(inMenu).toBe(false);
 });
+
+test('Esc after the arrows in a menu the mouse opened leaves no focus on its hidden items', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await file.locator('.menu-dropdown-btn').click();
+  await expect(file).toHaveClass(/open/);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('#new-session-btn')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(file).not.toHaveClass(/open/);
+  await expect(page.locator('#new-session-btn')).not.toBeFocused();
+});
+
+test('a dialog that comes up over an open menu takes Esc, and the menu closes', async ({ page }) => {
+  await page.keyboard.press('Alt+h');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  await expect(help).toHaveClass(/open/);
+  await page.evaluate(() => { document.querySelector('#about-modal').style.display = 'flex'; });
+  await page.evaluate(() => {
+    window.__escSeen = 0;
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.__escSeen += 1; });
+  });
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  expect(await page.evaluate(() => window.__escSeen)).toBe(1);
+});

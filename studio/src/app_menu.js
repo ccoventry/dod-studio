@@ -16,7 +16,7 @@ import { altMenuFor, isTextEntry, menuItemAfter } from './app_menu_logic.js';
 import { isAnyDialogOpen } from './themed_confirm.js';
 
 // The keys an open menu keeps from the rest of the page (#2060).
-const OPEN_MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Enter', 'Escape']);
+const OPEN_MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape']);
 
 /** Listens for Alt + a menu's letter on `win` and calls `openMenu(name)`,
  *  unless the focus is in a text field or a dialog is up. A dialog's `.modal`
@@ -46,27 +46,37 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
   doc.addEventListener('visibilitychange', () => setHeld(false));
 }
 
-/** While a menu is open it owns Up, Down, Enter and Esc. They are heard on
+/** While a menu is open it owns the arrows, Enter and Esc. They are heard on
  *  `win` in the capture phase, before any pane's own key handler, and go no
  *  further: the Studio tab's queue and the Demo Analyzer's list listen for
  *  the same keys, and would also move their selection, load a demo, or take
  *  the click that closes the menu (#2060). Enter keeps its default, so the
- *  focused item still clicks. `openItems()` gives the open menu's items the
- *  arrows reach, or null when no menu is open; `escape()` closes it. */
-export function startOpenMenuKeys({ win, doc, openItems, escape }) {
+ *  focused item still clicks. Left and Right do nothing in a menu, but would
+ *  fold and unfold the Demo Analyzer's tree. A dialog that comes up over an
+ *  open menu (demos opened from Explorer, the window's X) gets the keys: the
+ *  menu closes and the key goes on. `openItems()` gives the open menu's items
+ *  Up and Down reach, or null when no menu is open; `escape()` closes it, and
+ *  `dismiss()` closes it without moving the focus to anything behind the
+ *  dialog. `dialogOpen` is for tests. */
+export function startOpenMenuKeys({ win, doc, openItems, escape, dismiss, dialogOpen = () => isAnyDialogOpen(doc, win) }) {
   win.addEventListener(
     'keydown',
     (e) => {
-      if (!OPEN_MENU_KEYS.has(e.key)) return;
       const items = openItems();
       if (!items) return;
+      // Any key, since Space would press the focused item too.
+      if (dialogOpen()) {
+        dismiss();
+        return;
+      }
+      if (!OPEN_MENU_KEYS.has(e.key)) return;
       // Immediate, so a later capture listener on `win` doesn't hear it either.
       e.stopImmediatePropagation();
       if (e.key === 'Escape') {
         escape();
         return;
       }
-      if (e.key === 'Enter') return;
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       e.preventDefault();
       menuItemAfter(items, doc.activeElement, e.key === 'ArrowDown' ? 1 : -1)?.focus();
     },
@@ -78,11 +88,11 @@ export function startOpenMenuKeys({ win, doc, openItems, escape }) {
  *  goes back to where it was before the keys opened the menu, as Windows
  *  menus do, rather than staying on the hidden item. Where that place can't
  *  take the focus (the page itself, the usual case), the item lets go of it.
- *  An item that moved the focus itself (one that opened a dialog) keeps it,
- *  as does a menu opened by the mouse (`back` null). */
+ *  With a menu opened by the mouse (`back` null) the item just lets go. An
+ *  item that moved the focus itself (one that opened a dialog) keeps it. */
 export function focusAfterPick({ doc, panel, back }) {
-  if (!back || !panel.contains(doc.activeElement)) return;
-  back.focus?.();
+  if (!panel.contains(doc.activeElement)) return;
+  back?.focus?.();
   if (panel.contains(doc.activeElement)) doc.activeElement.blur?.();
 }
 
@@ -148,17 +158,20 @@ export function initAppMenu() {
     });
   });
 
+  /** Closes the open menu by a key, the focus going to `back`. */
+  function closeByKey(back) {
+    const panel = document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
+    closeAll();
+    if (panel) focusAfterPick({ doc: document, panel, back });
+  }
+
   document.addEventListener('click', () => closeAll());
   startOpenMenuKeys({
     win: window,
     doc: document,
     openItems,
-    escape: () => {
-      const back = focusBeforeKeys;
-      const panel = document.querySelector('.menu-dropdown.open > .menu-dropdown-panel');
-      closeAll();
-      if (panel) focusAfterPick({ doc: document, panel, back });
-    },
+    escape: () => closeByKey(focusBeforeKeys),
+    dismiss: () => closeByKey(null),
   });
   startAltMenuKeys({ win: window, doc: document, openMenu: openByKey });
 
