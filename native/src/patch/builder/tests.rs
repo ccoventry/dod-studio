@@ -1666,8 +1666,9 @@ fn test_a_sound_flush_clamped_at_the_demos_start_gives_a_shorter_lead_in() {
     config.record_start_lead = 2.0;
     let mut streak = streak_with_kills(250, 450, &[250, 450]);
     streak.viewdemo_times = vec![2.5, 4.5];
+    let streaks = vec![streak];
     let (jobs, _) =
-        build_batch_queue(vec![streak], &config, &std::collections::HashMap::new()).unwrap();
+        build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
     let job = &jobs[1];
     let syncs = audio_sync_ticks(job);
     assert_eq!(syncs, vec![0], "the flush is clamped to the demo's start");
@@ -1677,6 +1678,23 @@ fn test_a_sound_flush_clamped_at_the_demos_start_gives_a_shorter_lead_in() {
     let planned = plan_leads_secs(job);
     assert_eq!(planned.len(), 1);
     assert!((planned[0] - 0.5).abs() < 0.01, "plan {planned:?}");
+    // The video the plan expects is what the batch records: from the
+    // demo's start (record start on load) to the record stop, 4.5 s.
+    let text = crate::patch::runtime_batch::batch_file(&jobs, &streaks, false).unwrap();
+    let at = |command: &str| -> f64 {
+        text.lines()
+            .find(|l| l.ends_with(command))
+            .and_then(|l| l.split('\t').nth(1))
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_else(|| panic!("no {command} in {text}"))
+    };
+    let recorded = at("sys_record_stop") - at("sys_record_start");
+    assert!((recorded - 4.5).abs() < 0.002, "batch {text}");
+    let plan = job.blocks[0].plan.as_ref().expect("a plan");
+    assert!(
+        (plan.video_length_secs() - recorded).abs() < 0.002,
+        "plan {plan:?}, batch {recorded}"
+    );
 }
 
 #[test]
