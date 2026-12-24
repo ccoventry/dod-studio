@@ -109,8 +109,8 @@ fn ramp_cap(secs: f32) -> usize {
 /// How far past the last packet before a hole each frame of its ramp is, for a
 /// hole of `gap` packets: 1, 2, 3 and so on up to the join, or, when that is
 /// more than `max_frames`, evenly spread with the last [`RAMP_END_FRAMES`]
-/// still one apart. A gap of 0 or less (the damage reached the sequence of the
-/// packet after the hole) gives `max_frames` of the last packet's own: the
+/// still one apart. A gap of 0 or less (the damage reached the sequence of a
+/// packet on either side) gives `max_frames` of the last packet's own: the
 /// sequence stands still, and only the time crosses the hole.
 fn ramp_advances(gap: i64, max_frames: usize) -> Vec<i64> {
     if gap <= 0 {
