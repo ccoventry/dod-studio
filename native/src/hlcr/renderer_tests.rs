@@ -1324,8 +1324,7 @@ async fn skip_cancelled_before_it_starts_copies_nothing() {
 }
 
 fn real_ffmpeg() -> PathBuf {
-    let ffmpeg = crate::test_support::required_test_ffmpeg();
-    ffmpeg
+    crate::test_support::required_test_ffmpeg()
 }
 
 /// A 10-frame BMP take with a sound.wav, made by FFmpeg.
