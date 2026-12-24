@@ -37,6 +37,7 @@ mod pause_replay;
 mod player;
 mod position;
 mod pov_stats;
+mod recorder_shot;
 pub mod repair;
 mod round;
 mod scoreboard;
@@ -71,6 +72,7 @@ use crate::{
     player::use_player_updates,
     position::use_position_updates,
     pov_stats::use_pov_stats_updates,
+    recorder_shot::use_recorder_shot_updates,
     round::use_rounds_updates,
     scoreboard::{TeamScores, use_scoreboard_updates, use_team_score_updates},
     segment::{use_segment_boundary, use_signon_maps},
@@ -108,7 +110,8 @@ pub use crate::{
     },
     pause_replay::PauseReplay,
     player::{Connection, Player, PlayerGlobalId, SteamId, steam_id_of},
-    position::{KillPosition, PlayerPose},
+    position::{KillPosition, PlayerPose, kill_at},
+    recorder_shot::RecorderShot,
     round::Round,
     team_tag::{TeamTag, detect_team_tag, team_tags},
     travel::Travel,
@@ -204,6 +207,9 @@ pub struct AnalyzerState {
     /// Working state for `KillPosition::headshot`; never serialized.
     #[serde(skip)]
     headshots: headshot::HeadshotTracker,
+    /// Working state for `KillPosition::shot`; never serialized.
+    #[serde(skip)]
+    shots: recorder_shot::ShotTracker,
     /// Flag layout, ownership, captures and capture attempts (#192).
     #[serde(default)]
     pub objectives: Objectives,
@@ -317,6 +323,8 @@ fn run_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     use_timing_updates(state, event);
     use_player_updates(state, event);
     use_position_updates(state, event);
+    // After positions: it adds to the kill they pushed.
+    use_recorder_shot_updates(state, event);
     with_mortality_detection(state, event);
     use_scoreboard_updates(state, event);
     use_kill_streak_updates(state, event);

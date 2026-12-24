@@ -1,7 +1,7 @@
 // highlight_tags.js
 // The tags along the bottom of a highlight's card (part of #621): what the
-// clip holds, told from facts the scan already keeps per kill (time, weapon,
-// headshot, flags), over the Kill Range, so narrowing the range updates them.
+// clip holds, told from facts the scan keeps per kill (time, weapon, headshot,
+// flags, and the shot itself for a POV demo's recorder), over the Kill Range, so narrowing the range updates them.
 //
 // Tags describe a highlight. They never hide, drop, sort or score one: #2095
 // measured that hiding by tag loses clips worth keeping.
@@ -14,7 +14,7 @@ import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
 import { flagTagCounts } from './flag_tags.js';
 import { headshotCounts } from './headshots.js';
-import { weaponKind } from './weapon_kinds.js';
+import { isSniperRifle, weaponKind } from './weapon_kinds.js';
 
 /** Kills this close, each after the one before, are one fast run. */
 export const FAST_RUN_SECONDS = 1.5;
@@ -23,32 +23,51 @@ export const FAST_RUN_SECONDS = 1.5;
  *  deaths of one shot reach the demo in one server message, so on one tick,
  *  and none of these fires twice that fast (the quickest two shots in
  *  test-fixtures/ci_fixture.dem are 0.38 s apart for a Garand, 0.15 s for a
- *  Colt). An automatic nearly can, which is why it gets no double kill. The
- *  tick, not the time: a damaged copy's clock can stand still (#920). */
+ *  Colt). An automatic nearly can, so its double kill also needs the demo to
+ *  show one round leaving the clip (`oneRound`). The tick, not the time: a damaged copy's clock can stand still (#920). */
 const ONE_SHOT_KINDS = new Set(['rifle', 'pistol', 'rocket', 'grenade']);
 
-/** The Kill Range's kills in time order: `{ tick, time, weapon, kind }`. A project
+/** A one-bullet snipe: no other round from that gun for this long before and
+ *  after the one that killed, so it isn't a burst or tap-firing... */
+export const LONE_ROUND_SECONDS = 1.5;
+
+/** ...and the victim at least this far, in world units (an inch each, so
+ *  about 15 m): closer, one bullet that finishes someone off is no snipe. */
+export const SNIPE_UNITS = 600;
+
+const SNIPE_KINDS = new Set(['automatic', 'pistol']);
+
+/** The Kill Range's kills in time order: `{ tick, time, weapon, kind, fired }`,
+ *  `fired` being the scan's `shots` entry for it (recorder_shot.rs), or
+ *  `null`: an HLTV demo, another player's kill or an older scan. A project
  *  row with no kill times gives none. */
 function killsInRange(streak) {
   const kills = Array.isArray(streak?.kills) ? streak.kills : [];
   if (kills.length === 0) return [];
   const start = Math.min(streak.start_index ?? 0, kills.length - 1);
   const end = Math.max(start, Math.min(streak.end_index ?? kills.length - 1, kills.length - 1));
-  return kills.slice(start, end + 1)
-    .filter((kill) => Array.isArray(kill) && Number.isFinite(kill[1]))
-    .map(([tick, time, weapon]) => ({ tick, time, weapon, kind: weaponKind(weapon) }))
+  return kills
+    .map((kill, i) => ({ kill, fired: streak.shots?.[i] ?? null }))
+    .slice(start, end + 1)
+    .filter(({ kill }) => Array.isArray(kill) && Number.isFinite(kill[1]))
+    .map(({ kill: [tick, time, weapon], fired }) => ({ tick, time, weapon, kind: weaponKind(weapon), fired }))
     .sort((a, b) => a.time - b.time);
 }
 
+/** Whether the demo shows a single round leaving the clip at this kill: two
+ *  reported at once leave no gap between them. */
+const oneRound = ({ fired }) => fired?.quiet_before > 0 && fired?.quiet_after > 0;
+
 /** The kills grouped by shot: a rifle's, pistol's, rocket's or grenade's kills
- *  on one tick are one shot; every other kill is a shot of its own. */
+ *  on one tick are one shot, and an automatic's when the demo shows one round;
+ *  every other kill is a shot of its own. */
 function shotsOf(kills) {
   const shots = [];
   kills.forEach((kill) => {
-    const shot = ONE_SHOT_KINDS.has(kill.kind)
+    const shot = (ONE_SHOT_KINDS.has(kill.kind) || oneRound(kill))
       && shots.find((s) => s.weapon === kill.weapon && s.tick === kill.tick);
     if (shot) shot.kills += 1;
-    else shots.push({ tick: kill.tick, time: kill.time, weapon: kill.weapon, kind: kill.kind, kills: 1 });
+    else shots.push({ tick: kill.tick, time: kill.time, weapon: kill.weapon, kind: kill.kind, fired: kill.fired, kills: 1 });
   });
   return shots;
 }
@@ -77,6 +96,24 @@ function longestFastRun(shots) {
   return { kills, count: fast.filter((run) => run.kills === kills).length };
 }
 
+/** A sniper rifle's kill without its scope. Only `false` says so: `null` is a
+ *  demo that didn't tell. */
+const isNoscope = ({ weapon, fired }) => isSniperRifle(weapon) && fired?.zoomed === false;
+
+/** A lone bullet from an automatic or a pistol, from a distance. */
+const isSnipe = ({ kind, fired }) => SNIPE_KINDS.has(kind)
+  && fired?.quiet_before >= LONE_ROUND_SECONDS && fired?.quiet_after >= LONE_ROUND_SECONDS
+  && fired?.distance >= SNIPE_UNITS;
+
+/** One tag per gun that sniped, in the order they first did. */
+function snipeTags(shots) {
+  const T = STRINGS.HIGHLIGHT_TAGS;
+  const snipes = shots.filter(isSnipe);
+  return [...new Set(snipes.map((s) => s.weapon))].map((weapon) => ({
+    id: 'snipe', label: T.snipe(weapon), title: T.snipeTitle(weapon, LONE_ROUND_SECONDS), count: snipes.filter((s) => s.weapon === weapon).length,
+  }));
+}
+
 /** One tag per size of multiple kill among `shots`, biggest first. */
 function multiKillTags(shots, id, label, title) {
   const sizes = [...new Set(shots.map((s) => s.kills).filter((n) => n > 1))].sort((a, b) => b - a);
@@ -96,6 +133,8 @@ export function highlightTags(streak) {
   const tags = [
     ...multiKillTags(shots.filter((s) => s.kind !== 'grenade'), 'multi_kill', T.multiKill, T.multiKillTitle),
     ...multiKillTags(shots.filter((s) => s.kind === 'grenade'), 'grenade_multi_kill', T.grenadeMultiKill, T.grenadeMultiKillTitle),
+    { id: 'noscope', label: T.NOSCOPE, title: T.NOSCOPE_TITLE, count: shots.filter(isNoscope).length },
+    ...snipeTags(shots),
   ];
   const fast = longestFastRun(shots);
   if (fast) tags.push({ id: 'fast', label: T.fast(fast.kills), title: T.fastTitle(fast.kills, FAST_RUN_SECONDS), count: fast.count });

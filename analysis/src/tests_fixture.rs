@@ -492,6 +492,46 @@ fn headshots_are_told_from_the_helmet_events() {
 }
 
 #[test]
+fn the_recorders_kills_carry_their_shot() {
+    let recorder = player("CI_FIXTURE DEMO TESTER").id.clone();
+    let kills = &analysis().state.kill_positions;
+    let (own, others): (Vec<_>, Vec<_>) = kills
+        .iter()
+        .partition(|k| k.killer.as_ref() == Some(&recorder));
+    assert!(others.iter().all(|k| k.shot.is_none()));
+    // No scope on a Garand, a Colt, a knife or a grenade.
+    assert!(own.iter().all(|k| k.shot.unwrap().zoomed == Some(false)));
+    // Seconds the gun was quiet before and after the round that killed, as
+    // the demo's `CurWeapon` messages time them, by gun kill in demo order.
+    let quiet: Vec<_> = own
+        .iter()
+        .filter(|k| matches!(k.weapon, Weapon::Garand | Weapon::M1911))
+        .map(|k| {
+            let shot = k.shot.unwrap();
+            (shot.quiet_before.unwrap(), shot.quiet_after.unwrap())
+        })
+        .collect();
+    let expected = [
+        (0.463, 10.0),
+        (10.0, 8.931),
+        (8.931, 0.388),
+        (10.0, 10.0),
+        (3.365, 0.15),
+    ];
+    assert_eq!(quiet.len(), expected.len());
+    for (got, want) in quiet.iter().zip(expected) {
+        assert!((got.0 - want.0).abs() < 0.002, "{got:?} for {want:?}");
+        assert!((got.1 - want.1).abs() < 0.002, "{got:?} for {want:?}");
+    }
+    // A knife or a grenade fires no round.
+    assert!(
+        own.iter()
+            .filter(|k| matches!(k.weapon, Weapon::Kabar | Weapon::Mk2Grenade))
+            .all(|k| k.shot.unwrap().quiet_before.is_none())
+    );
+}
+
+#[test]
 fn a_highlight_counts_its_headshots() {
     let highlights = highlights::highlights(analysis());
     let total: usize = highlights.all.iter().map(|h| h.headshot_counts().0).sum();

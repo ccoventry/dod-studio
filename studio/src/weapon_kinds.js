@@ -20,10 +20,20 @@ const KINDS = {
   rocket: ['Bazooka', 'Panzerschreck', 'PIAT', 'Mortar'],
 };
 
+/** The rifles with a scope. Not the Scoped FG42, an automatic. */
+const SNIPER_RIFLES = new Set(['scoped k98', 'springfield', 'scoped enfield']);
+
+const nameKey = (name) => String(name || '').replace(/^Weapon::/, '').trim().toLowerCase();
+
 const KIND_OF = new Map(Object.entries(KINDS).flatMap(([kind, names]) => names.map((name) => [name.toLowerCase(), kind])));
 
 /** The kind of the weapon named `name`, or `null` for one this list doesn't
  *  know (the scan's "Unknown" included): such a kill gets no weapon tag. */
 export function weaponKind(name) {
-  return KIND_OF.get(String(name || '').replace(/^Weapon::/, '').trim().toLowerCase()) ?? null;
+  return KIND_OF.get(nameKey(name)) ?? null;
+}
+
+/** Whether the weapon named `name` is a bolt rifle with a scope. */
+export function isSniperRifle(name) {
+  return SNIPER_RIFLES.has(nameKey(name));
 }
