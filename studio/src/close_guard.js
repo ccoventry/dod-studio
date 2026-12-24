@@ -25,8 +25,9 @@ const CLOSE_FAILED_TOAST_MS = 6000;
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
  *   from project_session.js, flushReviewLibrary() writes the review marks
- *   still queued (it never rejects), persistAppSettings() saves the settings
- *   file and answers { failed, error } (settings_sync.js).
+ *   still queued (a rejection is logged and the close goes on),
+ *   persistAppSettings() saves the settings file and answers
+ *   { failed, error } (settings_sync.js).
  */
 export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirmation, flushReviewLibrary, persistAppSettings }) {
   // A wrapper that dropped the save's answer kept Studio closing on a failed
@@ -73,7 +74,14 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     setClosing(true);
     const generation = closingGeneration();
     const quitEvenIfUnsaved = saveFailedOnLastClose;
-    await flushReviewLibrary();
+    // On its own: a flush that fails must not stop the settings save or the
+    // close, or leave the closing flag on with Studio open, and the toast
+    // below is about the settings, so it isn't the save's try either.
+    try {
+      await flushReviewLibrary();
+    } catch (err) {
+      logFrontendEvent(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG(err?.message ?? String(err), err?.stack ?? STRINGS.ERROR_REPORTER.NO_STACK));
+    }
     let saved;
     try {
       saved = await persistAppSettings();

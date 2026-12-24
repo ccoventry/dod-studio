@@ -104,6 +104,23 @@ describe('close guard (#1747)', () => {
     expect(order).toEqual([['flush', 1], ['save']]);
   });
 
+  it('a review-library flush that rejects still saves the settings and closes, and logs it (#2012)', async () => {
+    closingFlag.setClosing.mockClear();
+    closingFlag.showToast.mockClear();
+    ipc.logFrontendEvent.mockClear();
+    const err = new Error('review library write failed');
+    const app = guard({ flushReviewLibrary: vi.fn(async () => { throw err; }) });
+    destroy.mockClear();
+    await expect(closeHandler({ preventDefault: () => {} })).resolves.toBeUndefined();
+    expect(app.persistAppSettings).toHaveBeenCalledTimes(1);
+    expect(destroy).toHaveBeenCalledTimes(1);
+    // Still closing: the flag is only cleared by a failed save or the
+    // still-open timer, and no toast blames the settings.
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true]]);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
+    expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_REVIEW_FLUSH_FAILED_LOG('review library write failed', err.stack));
+  });
+
   it("the settings save's own answer reaches the guard, so a failed save keeps Studio open (#2012)", async () => {
     // As main.js passes it: the function itself, not a wrapper that could
     // drop its { failed } answer.

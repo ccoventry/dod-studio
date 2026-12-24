@@ -22,6 +22,8 @@ export const SHELL_STRINGS = {
   CLOSE_SETTINGS_SAVE_THREW_LOG: (message, stack) => `[settings] The save on close threw: ${message}\n${stack}`,
   // Activity log: the save failed again on the close after that, so Studio closed anyway (close_guard.js, #2012).
   CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG: (err) => `[settings] Closed without saving the settings: the save failed again (${err}).`,
+  // Activity log: writing the review marks still queued failed on close; Studio goes on to save the settings and close (close_guard.js, #2012).
+  CLOSE_REVIEW_FLUSH_FAILED_LOG: (message, stack) => `[review] Writing the review marks on close failed: ${message}\n${stack}`,
   // ── Top Navigation / Header ─────────────────────────────────────────────
   NAV: {
     APP_TITLE: 'DoD Studio',
