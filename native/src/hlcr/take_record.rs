@@ -226,7 +226,7 @@ fn record_path(block_folder: &Path) -> Option<PathBuf> {
         .and_then(Path::file_name)
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_else(|| "_".to_string());
-    let hash = fnv1a64(path_key(block_folder).as_bytes());
+    let hash = analysis::fnv1a::fnv1a_hash(path_key(block_folder).as_bytes());
     Some(
         store_dir()?
             .join(session)
@@ -242,14 +242,6 @@ fn path_key(path: &Path) -> String {
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_lowercase()
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    bytes
-        .iter()
-        .fold(OFFSET, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(PRIME))
 }
 
 #[cfg(not(test))]

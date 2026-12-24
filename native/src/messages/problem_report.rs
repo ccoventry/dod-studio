@@ -30,6 +30,10 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
+/// What a password-like setting's value is replaced with in a report's
+/// logs (`problem_report::secrets`, #2156).
+pub const HIDDEN_VALUE: &str = "<hidden>";
+
 /// The engine build line of a report when the game's path isn't set.
 pub const ENGINE_GAME_NOT_SET: &str = "game not set";
 
@@ -62,6 +66,21 @@ pub fn windows_version(name: Option<&str>, build: Option<&str>) -> String {
         (None, Some(b)) => format!("Windows (build {b})"),
         (None, None) => "Windows (version unreadable)".to_string(),
     }
+}
+
+/// What marks Studio's own panic line in the activity log, after its time:
+/// `studio/src-tauri`'s `messages::studio_panicked` starts with it, and
+/// `crash_notices` finds the line by it.
+pub const STUDIO_PANIC_MARK: &str = "💥 **Studio** — PANIC: ";
+
+/// The crash notices' state file that could not be written.
+pub fn cant_save_crash_notices(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't save the crash notices to {path}: {err}")
+}
+
+/// The crash notices' state file that could not be read.
+pub fn cant_read_crash_notices(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't read the crash notices from {path}: {err}")
 }
 
 #[cfg(test)]

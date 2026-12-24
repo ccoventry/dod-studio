@@ -6,14 +6,14 @@
 // either GitHub's new-issue page opens with the text filled in and the user
 // drags the zip in, or, with no GitHub account, Explorer shows the zip and
 // the text is copied to send to whoever asked. Nothing is sent by the app,
-// and it holds no keys or tokens.
+// and it holds no keys or tokens. After a crash, crash_notice.js opens it
+// filled in (openFor).
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { STRINGS } from './strings.js';
 import { mbOrKbText } from './byte_size.js';
 import { fileNameOf } from './path_display.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { reportFiles, reportCheckFiles, reportVersions, saveProblemReport, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import {
@@ -312,6 +312,22 @@ function createProblemReport(deps) {
     await readFilesAndVersions();
   }
 
+  /** Opens the dialog as a problem report from `where`, starting with
+   *  `description` when nothing is written yet (a crash's report,
+   *  crash_notice.js). A text the user already wrote is kept as it is. */
+  async function openFor({ where: place, description: text }) {
+    const box = $('#report-description');
+    if (!busy && box && !box.value.trim()) {
+      for (const [name, value] of [['report-kind', 'problem'], ['report-where', place]]) {
+        const input = document.querySelector(`input[name="${name}"][value="${value}"]`);
+        if (input) input.checked = true;
+      }
+      box.value = text;
+      applyPreticks();
+    }
+    await open();
+  }
+
   /** Reads the files and versions again (a log or a dump may have appeared
    *  since the last read), showing that it is looking meanwhile. */
   function readFilesAndVersions() {
@@ -379,7 +395,7 @@ function createProblemReport(deps) {
   }
 
   wire();
-  return { open, close, saveReport, startNew };
+  return { open, openFor, close, saveReport, startNew };
 }
 
 /** Wires Help > Report a problem to the dialog with the real backend.
@@ -388,11 +404,11 @@ export function startProblemReport() {
   const report = createProblemReport({
     listFiles: reportFiles,
     readVersions: reportVersions,
-    pickSavePath: (defaultPath) => whileDialogOpens(() => save({
+    pickSavePath: (defaultPath) => pickSaveFile({
       title: STRINGS.REPORT.SAVE_DIALOG_TITLE,
       defaultPath,
       filters: [{ name: STRINGS.REPORT.ZIP_FILTER, extensions: ['zip'] }],
-    })).catch((err) => {
+    }).catch((err) => {
       console.error('Save dialog failed:', err);
       return null;
     }),
