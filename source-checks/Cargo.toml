@@ -7,7 +7,8 @@
 # engine::playing_demo (#1932), and every file of #[tauri::command]s calling
 # log_markdown( or sitting on a short reasoned allow list (#2142), and
 # goldsrc-hooks starting threads with Builder::spawn, not thread::spawn
-# (#2168). No
+# (#2168), and FFmpeg tests reading DODSTUDIO_TEST_FFMPEG only through
+# test_support (#2019). No
 # dependencies, so CI's `Source checks` job
 # fails a slipped one in about a minute instead of after `native`'s compile.
 [package]

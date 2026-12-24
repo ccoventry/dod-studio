@@ -197,9 +197,7 @@ pub(crate) fn test_ffmpeg() -> Option<PathBuf> {
         std::env::var_os(OLD_TEST_FFMPEG_VAR).map(PathBuf::from),
     );
     if let Some((OLD_TEST_FFMPEG_VAR, _)) = &set {
-        eprintln!(
-            "{OLD_TEST_FFMPEG_VAR} is the old name for {TEST_FFMPEG_VAR}: set {TEST_FFMPEG_VAR} instead"
-        );
+        warn_old_test_ffmpeg_name();
     }
     choose_test_ffmpeg(set, |program| {
         std::process::Command::new(program)
@@ -209,6 +207,20 @@ pub(crate) fn test_ffmpeg() -> Option<PathBuf> {
             .status()
             .is_ok_and(|s| s.success())
     })
+}
+
+/// Says once per test run that [`OLD_TEST_FFMPEG_VAR`] is the old name. It
+/// writes to stderr itself: the test harness captures `eprintln!`, so that line
+/// would show only when a test failed.
+fn warn_old_test_ffmpeg_name() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        let line = format!(
+            "{OLD_TEST_FFMPEG_VAR} is the old name for {TEST_FFMPEG_VAR}: set {TEST_FFMPEG_VAR} instead\n"
+        );
+        // A warning that can't be written changes no test's result.
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
+    });
 }
 
 /// [`test_ffmpeg`] for an `#[ignore]`d test that can't run without FFmpeg:

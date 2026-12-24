@@ -24,9 +24,7 @@ fn real_ffmpeg() -> PathBuf {
         .or_else(|| {
             let old = std::env::var_os("DOD_FFMPEG");
             if old.is_some() {
-                eprintln!(
-                    "DOD_FFMPEG is the old name for DODSTUDIO_TEST_FFMPEG: set DODSTUDIO_TEST_FFMPEG instead"
-                );
+                warn_old_test_ffmpeg_name();
             }
             old
         })
@@ -34,6 +32,20 @@ fn real_ffmpeg() -> PathBuf {
         .expect("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path");
     assert!(ffmpeg.is_file(), "no FFmpeg at {}", ffmpeg.display());
     ffmpeg
+}
+
+/// Says once per test run that `DOD_FFMPEG` is the old name. It writes to
+/// stderr itself: the test harness captures `eprintln!`, so that line would
+/// show only when a test failed.
+fn warn_old_test_ffmpeg_name() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        // A warning that can't be written changes no test's result.
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"DOD_FFMPEG is the old name for DODSTUDIO_TEST_FFMPEG: set DODSTUDIO_TEST_FFMPEG instead\n",
+        );
+    });
 }
 
 /// A take of `frames` 640x360 BMP frames with a sound.wav, made by FFmpeg.

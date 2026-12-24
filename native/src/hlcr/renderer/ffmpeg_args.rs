@@ -917,7 +917,7 @@ mod tests {
     /// reader from each codec's container (#1442): ProRes and the HUD pass
     /// (MOV), H.264 (MP4).
     #[test]
-    #[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
+    #[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
     fn a_real_ffmpeg_render_keeps_the_tag_where_studio_reads_it() {
         let ffmpeg = crate::test_support::required_test_ffmpeg();
         let dir = crate::test_support::Scratch::new("ffmpeg_clip_tag");

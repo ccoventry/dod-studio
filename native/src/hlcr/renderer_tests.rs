@@ -395,9 +395,10 @@ fn a_prores_profile_borrows_another_profiles_rate_until_it_has_its_own() {
 /// Renders a generated 2560x1440 Ut Video take with every ProRes choice
 /// through `run_render_job` and reads back each file's profile with
 /// ffprobe. Needs FFmpeg: `DODSTUDIO_TEST_FFMPEG` is the path to ffmpeg.exe, with
-/// ffprobe.exe beside it. Prints each file's size next to HQ's.
+/// ffprobe.exe beside it, else both on PATH. Prints each file's size next to
+/// HQ's.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn prores_choices_render_with_their_profile() {
     let ffmpeg = crate::test_support::required_test_ffmpeg();
     let ffprobe = ffmpeg.with_file_name(if cfg!(windows) {
@@ -1356,7 +1357,7 @@ fn make_bmp_take_sized(ffmpeg: &Path, take_folder: &Path, size: &str) {
 /// Cancel set before FFmpeg's first progress line: killed on the first
 /// poll, its partial file removed.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
     let ffmpeg = real_ffmpeg();
     let root = scratch("ffmpeg_cancel");
@@ -1385,7 +1386,7 @@ async fn an_ffmpeg_render_cancelled_at_once_leaves_no_file() {
 /// FFmpeg exiting with an error: `Error`, its exit code and log in the
 /// message, its partial file removed.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_failure_reports_its_exit_code_and_log() {
     let ffmpeg = real_ffmpeg();
     let root = scratch("ffmpeg_fail");
@@ -1415,7 +1416,7 @@ async fn an_ffmpeg_failure_reports_its_exit_code_and_log() {
 /// A finished BMP render: `Rendering`, progress and speed lines while
 /// FFmpeg reports, then `Finished`, 100, the output path, success.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_render_reports_progress_then_finishes() {
     let ffmpeg = real_ffmpeg();
     let root = scratch("ffmpeg_ok");
@@ -1457,7 +1458,7 @@ async fn an_ffmpeg_render_reports_progress_then_finishes() {
 /// ProRes through `prores_aw`, both NVENC choices at constant QP. Needs an
 /// NVIDIA GPU as well as FFmpeg.
 #[tokio::test]
-#[ignore = "needs FFmpeg (DODSTUDIO_TEST_FFMPEG) and an NVIDIA GPU"]
+#[ignore = "needs FFmpeg (DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH) and an NVIDIA GPU"]
 async fn a_render_job_finishes_with_prores_aw_and_both_nvenc_choices() {
     let ffmpeg = real_ffmpeg();
     for (codec, file) in [
@@ -1491,7 +1492,7 @@ async fn a_render_job_finishes_with_prores_aw_and_both_nvenc_choices() {
 /// FFmpeg failing after it has started writing (a broken frame halfway,
 /// `-xerror`): `Error` with its log, and the half-written file removed.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_failure_partway_removes_the_half_written_file() {
     let ffmpeg = real_ffmpeg();
     let root = scratch("ffmpeg_fail_partway");
@@ -1522,7 +1523,7 @@ async fn an_ffmpeg_failure_partway_removes_the_half_written_file() {
 /// while FFmpeg writes, the half-written file is removed, and the
 /// reservation is released once the job ends.
 #[tokio::test]
-#[ignore = "needs FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path"]
+#[ignore = "needs FFmpeg: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
 async fn an_ffmpeg_render_cancelled_partway_keeps_its_reservation_till_it_ends() {
     let ffmpeg = real_ffmpeg();
     let root = scratch("ffmpeg_cancel_partway");
