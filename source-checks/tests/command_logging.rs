@@ -74,6 +74,10 @@ const NO_LOG_NEEDED: &[NoLog] = &[
         "read-only report of the game's configs and the roll floors; changes nothing",
     ),
     lookup(
+        "studio/src-tauri/src/crash_maps_manager.rs",
+        "read-only lookup of the crashes remembered on the picked demos' maps",
+    ),
+    lookup(
         "studio/src-tauri/src/dir_browser.rs",
         "read-only folder listings and demo header reads for the file picker",
     ),

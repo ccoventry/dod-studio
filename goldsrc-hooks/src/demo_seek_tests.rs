@@ -387,3 +387,28 @@ fn a_seek_waiting_for_its_demo_is_dropped_when_cancelled() {
     cancel_queued("a review took over the demo's load");
     assert!(!is_a_seek_queued());
 }
+
+#[test]
+fn the_status_line_says_where_the_clock_stopped_and_that_it_is_paused() {
+    let c = Clock {
+        active: true,
+        loading: false,
+        paused: true,
+        now: 1102.0125,
+        start: 5.0,
+        end: 1347.25,
+        time_scale: 1.0,
+    };
+    assert_eq!(
+        clock_status(&c),
+        "demo player: clock 1102.013 s (18:22.01), demo 5.0..1347.2 s, paused, speed 1"
+    );
+    let playing = Clock {
+        paused: false,
+        loading: true,
+        ..c
+    };
+    assert!(clock_status(&playing).contains(", playing, loading, speed 1"));
+    let none = Clock { active: false, ..c };
+    assert_eq!(clock_status(&none), "demo player: no demo");
+}

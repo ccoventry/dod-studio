@@ -149,9 +149,9 @@ jobs:
       # 64-bit here only lengthened the slowest job.
       #
       # --lib --bins --tests: a plain `cargo test` also builds and links every
-      # example (114 R&D probes in native/ and analysis/), which run no tests;
-      # Clippy's --all-targets still checks that they compile. The doc tests
-      # (only dem-patch has any) run in a step of their own.
+      # example (the R&D probes in native/ and analysis/), which run no tests;
+      # Clippy's --all-targets still checks that they compile.
+      # The doc tests (only dem-patch has any) run in a step of their own.
       - name: cargo test (${{ matrix.part }})
         run: cargo test ${{ matrix.packages }} --lib --bins --tests --locked
 
@@ -406,13 +406,16 @@ jobs:
       # ELF symbols, game_probe, name_hw_dll's map merge); all standard library
       # only, so a skip means a test lost its import and fails the step (#1780).
       # discover does not enter tools/hd/, whose tests need numpy, scipy and
-      # pillow (#1797). Runs on the runner's own python3, printed first.
+      # pillow (#1797), except test_setup_tools.py, which needs none: the HD
+      # tools download's https-only redirects (#2188). Runs on the runner's own
+      # python3, printed first.
       # `shell: bash` adds pipefail, so a failing test still fails through tee.
       - name: Hook tools tests
         shell: bash
         run: |
           python3 --version
           python3 -m unittest discover -s goldsrc-hooks/tools -p "test_*.py" 2>&1 | tee hook-tools-tests.log
+          python3 -m unittest discover -s goldsrc-hooks/tools/hd -p "test_setup_tools.py" 2>&1 | tee -a hook-tools-tests.log
           if grep -q "skipped=" hook-tools-tests.log; then
             echo "::error::a hook tools test was skipped; they need only the standard library"
             exit 1
