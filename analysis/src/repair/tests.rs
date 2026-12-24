@@ -329,6 +329,31 @@ fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
     }
 }
 
+/// A copy that stopped right at a frame's end reads to its zeros with no
+/// frame broken. The analyzer called it undamaged, so Studio offered no
+/// Repair for a hole the repair finds (#2059).
+#[test]
+fn a_copy_that_stopped_at_a_frame_end_is_damaged_and_has_a_hole() {
+    use crate::tests_fixture::damaged;
+    for (name, whole) in [
+        ("finished", crate::tests_fixture::fixture()),
+        ("unfinished", damaged::unfinished()),
+    ] {
+        let end = frame_walk::frames_end(&whole);
+        let (starts, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, end);
+        // A frame ending in zeros can't be told from the ones after it.
+        let keep = *starts
+            .iter()
+            .find(|&&at| at > whole.len() / 2 && whole[at - 1] != 0)
+            .expect("a frame past half that ends in a byte other than 0");
+        let cut = crate::Analysis::try_from_bytes(&whole[..keep]).expect("reads");
+        assert_eq!(cut.demo_info.damage, None, "{name}: {keep} is a frame end");
+        damaged::assert_reads_as_the_same_cut(&whole, keep);
+        let hole = find_first_hole(&damaged::padded(&whole, keep)).expect(name);
+        assert_eq!(hole.byte_offset, keep as u64, "{name}");
+    }
+}
+
 /// Damage right where playback starts, behind an intact signon. The signon's
 /// last frames sit next to the hole, and their times spread over the map's
 /// loading (17 to 22.7 s in the fixture): judged as edge frames, three were

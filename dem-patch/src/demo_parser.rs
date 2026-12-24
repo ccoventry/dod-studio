@@ -124,6 +124,11 @@ fn plain_reason(err: &NomErr, file: &[u8]) -> String {
 /// an unfinalised demo's: frame by frame from the header, up to where the
 /// directory starts when that is inside the file.
 ///
+/// A copy that stopped at full size ([`zeros_from_a_stopped_copy`]) is damaged
+/// even when it stopped right at a frame's end and every frame before its
+/// zeros parses: the recording that should follow is missing, and the repair
+/// takes the zeros off ([`ZEROS_REASON`], #2059).
+///
 /// `Err` (the reason, in words) when not even one frame parses, or the header
 /// does not.
 pub fn parse_demo_tolerant(
@@ -139,10 +144,10 @@ pub fn parse_demo_tolerant(
     // A copy that stopped after the file got its full size is read as the
     // file cut off where its zeros start, so the frame it stopped in fails
     // as it does at a plain cut instead of reading zeros as its rest (#2059).
-    let file_start = match usize::try_from(header.directory_offset)
+    let zeros_from = usize::try_from(header.directory_offset)
         .ok()
-        .and_then(|offset| zeros_from_a_stopped_copy(i, offset))
-    {
+        .and_then(|offset| zeros_from_a_stopped_copy(i, offset));
+    let file_start = match zeros_from {
         Some(zeros_from) => &i[..zeros_from.max(header_len)],
         None => i,
     };
@@ -168,6 +173,9 @@ pub fn parse_demo_tolerant(
         Some(entries) => walk.entries(entries, bound),
         None => walk.fallback(frames_start, bound),
     };
+    let damage = damage.or_else(|| {
+        zeros_from.map(|_| walk.damage(&directory.entries, 0, bound, ZEROS_REASON.to_string()))
+    });
 
     let frames: usize = directory.entries.iter().map(|e| e.frames.len()).sum();
     if let (0, Some(damage)) = (frames, &damage) {
@@ -291,7 +299,8 @@ const FRAME_HEADER_LEN: usize = 9;
 /// this.
 const EMPTY_NETWORK_FRAME_LEN: usize = FRAME_HEADER_LEN + 464 + 4;
 
-/// [`ParseDamage::reason`] for a frame header that is all zeros.
+/// [`ParseDamage::reason`] for a frame header that is all zeros, and for a
+/// copy whose zeros start right at a frame's end.
 pub const ZEROS_REASON: &str = "the file holds zeros where the recording should go on, as a copy that stopped before its end leaves it";
 
 /// Whether `i` starts with a frame header of nine zero bytes. Such a header

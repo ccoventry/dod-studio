@@ -249,6 +249,15 @@ pub(crate) mod damaged {
         assert_eq!(analysis().demo_info.damage, None);
     }
 
+    /// A recording that never finished has no directory, and is no copy that
+    /// stopped: nothing is missing from it (#2059).
+    #[test]
+    fn an_unfinished_demo_is_not_damaged() {
+        let read = Analysis::try_from_bytes(&unfinished()).expect("read by its frames");
+        assert_eq!(read.demo_info.damage, None);
+        assert_eq!(total_kills(&read), total_kills(analysis()));
+    }
+
     #[test]
     fn a_file_cut_short_is_read_up_to_the_cut() {
         let bytes = fixture();
@@ -301,14 +310,22 @@ pub(crate) mod damaged {
     }
 
     /// `bytes` cut at `keep`, with and without zeros to its full size, read
-    /// the same.
-    fn assert_reads_as_the_same_cut(bytes: &[u8], keep: usize) {
-        let damaged = Analysis::try_from_bytes(&padded(bytes, keep))
+    /// the same. Only a cut right at a frame's end differs, in its damage: the
+    /// plain cut has none to see, and the copy is damaged by its zeros.
+    pub(crate) fn assert_reads_as_the_same_cut(bytes: &[u8], keep: usize) {
+        let mut damaged = Analysis::try_from_bytes(&padded(bytes, keep))
             .unwrap_or_else(|e| panic!("{keep}: {e}"));
         // Recording that ends in zero bytes can't be told from the padding:
         // the cut is where the last non-zero byte ends.
         let end = bytes[..keep].iter().rposition(|&b| b != 0).unwrap() + 1;
         let cut = Analysis::try_from_bytes(&bytes[..end]).unwrap();
+        if cut.demo_info.damage.is_none() {
+            let damage = damaged.demo_info.damage.take();
+            let damage = damage.unwrap_or_else(|| panic!("{keep}: not damaged"));
+            assert_eq!(damage.reason, dem::demo_parser::ZEROS_REASON, "{keep}");
+            assert_eq!(damage.byte_offset, end as u64, "{keep}");
+            assert_eq!(damage.bytes_unread, 0, "{keep}");
+        }
         assert_eq!(damaged.demo_info.damage, cut.demo_info.damage, "{keep}");
         // The whole state, maps compared by key whatever their order.
         assert_eq!(
