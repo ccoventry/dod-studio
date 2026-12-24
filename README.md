@@ -36,14 +36,18 @@ you. Only go past a warning if your installer came from this project's
   [web analyzer](https://ccoventry.github.io/dod-studio/) works either way.
 - **Your antivirus** may warn about `dodstudio_goldsrc_hooks.dll`, or move it
   to quarantine. DoD Studio loads that file into the game to change how demos
-  play back, and some malware loads DLLs the same way. If you're not sure,
-  leave it there: you lose the in-game features, and the block on joining
-  servers. Take a warning about any other file seriously.
+  play back, and some malware loads DLLs the same way. If your installer
+  came from the Releases page, you can restore the file. If you're not sure,
+  leave it there: DoD Studio still starts the game, but without its in-game
+  features and without its own guard against joining a server by mistake. Never
+  join a server from that game ([Staying VAC-safe](#staying-vac-safe)). Take a
+  warning about any other file seriously.
 
 To check a download, compare its SHA-256 with the one under **Assets** on the
 Releases page. In PowerShell:
 `Get-FileHash "$HOME\Downloads\DoD.Studio_<version>_x64-setup.exe"`.
-Capital or small letters don't matter; if anything else differs, don't run it.
+Capital or small letters and the `sha256:` in front don't matter; if anything
+else differs, don't run it.
 When DoD Studio updates itself it checks the project's own signature on the
 download, and refuses one without it.
 
