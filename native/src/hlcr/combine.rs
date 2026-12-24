@@ -606,7 +606,7 @@ mod tests {
     /// Joins two short generated clips for real, both ways. Needs an FFmpeg:
     /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`.
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs an FFmpeg: DODSTUDIO_TEST_FFMPEG"]
     async fn joins_real_clips() {
         let ffmpeg =
             PathBuf::from(std::env::var("DODSTUDIO_TEST_FFMPEG").expect("DODSTUDIO_TEST_FFMPEG"));
@@ -682,7 +682,7 @@ mod tests {
     /// re-encode and the joined file holds both. Needs an FFmpeg:
     /// `DODSTUDIO_TEST_FFMPEG=<path to ffmpeg.exe>`.
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs an FFmpeg: DODSTUDIO_TEST_FFMPEG"]
     async fn joins_a_prores_ks_and_a_prores_aw_render_without_re_encoding() {
         let ffmpeg =
             PathBuf::from(std::env::var("DODSTUDIO_TEST_FFMPEG").expect("DODSTUDIO_TEST_FFMPEG"));

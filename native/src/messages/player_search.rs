@@ -64,6 +64,17 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
             ", {other_lengths} other length(s) of a listed recording folded into its row"
         ));
     }
+    let same_matches = outcome
+        .matches
+        .iter()
+        .filter_map(|m| m.same_match)
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    if same_matches > 0 {
+        line.push_str(&format!(
+            ", {same_matches} match(es) with more than one recording listed together"
+        ));
+    }
     if outcome.in_cloud > 0 {
         line.push_str(&format!(
             ", {} demo file(s) left in the cloud",
@@ -106,5 +117,48 @@ mod tests {
             ended_line(&outcome)
                 .ends_with(r", folder(s) not found or could not be opened: H:\demos")
         );
+    }
+
+    #[test]
+    fn the_end_line_counts_the_matches_listed_together() {
+        let row = |n: Option<usize>| crate::player_search::DemoMatch {
+            path: String::new(),
+            copies: Vec::new(),
+            key: String::new(),
+            kind: crate::player_search::matching::MatchKind::Recorded,
+            demo_type: crate::player_search::roster::DemoType::Pov,
+            map: String::new(),
+            maps: Vec::new(),
+            length_secs: None,
+            recorder_name: None,
+            recorder_id: None,
+            recorder_names: Vec::new(),
+            hltv_name: None,
+            player_name: String::new(),
+            other_lengths: Vec::new(),
+            same_match: n,
+        };
+        let outcome = crate::player_search::SearchOutcome {
+            matches: vec![
+                row(Some(1)),
+                row(Some(1)),
+                row(None),
+                row(Some(2)),
+                row(Some(2)),
+            ],
+            ..Default::default()
+        };
+
+        assert!(
+            ended_line(&outcome)
+                .contains(", 2 match(es) with more than one recording listed together"),
+            "{}",
+            ended_line(&outcome)
+        );
+        let alone = crate::player_search::SearchOutcome {
+            matches: vec![row(None)],
+            ..Default::default()
+        };
+        assert!(!ended_line(&alone).contains("listed together"));
     }
 }

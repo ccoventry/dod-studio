@@ -112,4 +112,15 @@ mod tests {
             "  gap 1: 0:39 to 1:08 into the recording, 29 s lost"
         );
     }
+
+    #[test]
+    fn a_repair_with_no_gaps_reads_0_s_lost_in_all() {
+        let report = RepairReport {
+            ends_at_last_hole: true,
+            ..RepairReport::default()
+        };
+        let line = summary_line(&report);
+        assert!(line.contains(", 0 s lost in all;"), "{line}");
+        assert!(!line.contains("-0"), "{line}");
+    }
 }

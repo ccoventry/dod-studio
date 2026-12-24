@@ -30,12 +30,19 @@
       <button id="queue-attention-close-btn">Close</button>
     </div>
   </div>
+  <input type="checkbox" id="master-select-all-cb" />
+  <button id="clear-selected-btn" disabled>Clear Selected</button>
+  <select id="master-group-by-select">
+    <option value="none">None</option>
+    <option value="map">Map</option>
+  </select>
   <table id="master-demo-table"><tbody id="master-demo-table-body"></tbody></table>
 
   <script type="module">
     import { initMasterPane, renderMasterList } from '/src/master_pane.js';
     import { createQueueMatchGroups } from '/src/queue_match_groups.js';
     import { createDemoGroups } from '/src/demo_groups.js';
+    import { createQueueGroupBy } from '/src/queue_group_by.js';
     import { createQueueAttention } from '/src/queue_attention.js';
     import { startDemoContextMenu } from '/src/demo_context_menu.js';
 
@@ -49,14 +56,18 @@
     let dirty = 0;
     initMasterPane();
     let selectedIdx = null;
+    // The app's own select does not redraw the queue (queue_state.js draws
+    // only Highlight Details); `__redrawOnSelect = false` makes this harness do the same.
+    window.__redrawOnSelect = true;
     const render = () => renderMasterList(demos, selectedIdx, (d, i) => {
       selectedIdx = i;
       window.__selected = d?.name;
-      render();
+      if (window.__redrawOnSelect) render();
     });
     const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => { dirty += 1; }, renderQueue: render, isQuiet: () => window.__quiet === true });
     createQueueAttention({ getDemos: () => demos, groups });
     const { regroup } = createQueueMatchGroups({ getDemos: () => demos, renderQueue: render, onGrouped: groups.offer });
+    createQueueGroupBy({ getDemos: () => demos, renderQueue: render, regroupMatches: (opts) => regroup(opts) });
     startDemoContextMenu({ startReview: () => {}, demoGroupActions: groups.menuActions });
     render();
     window.__demos = demos;

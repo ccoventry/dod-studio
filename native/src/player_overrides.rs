@@ -337,21 +337,17 @@ pub fn table_path() -> PathBuf {
     crate::shared::paths::get_appdata_dir().join(TABLE_FILE)
 }
 
-/// Writes the hook's file when its text changed. The hook rereads it when
-/// its modified time moves, so an unchanged table isn't written again.
-pub fn write_table_at(path: &Path, table: &PlayerTable) -> Result<bool, String> {
+/// The text to write to the hook's file at `path`, or `None` when the file
+/// already holds it. The hook rereads the file when its modified time moves,
+/// so an unchanged table isn't written again. Reads `path`; writes nothing:
+/// Studio writes the text through its temp-file-and-rename helper, so the
+/// hook never reads a half-written table (#2169).
+pub fn changed_table_text(path: &Path, table: &PlayerTable) -> Option<String> {
     let text = table_text(table);
-    if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
-        return Ok(false);
+    match std::fs::read_to_string(path) {
+        Ok(old) if old == text => None,
+        _ => Some(text),
     }
-    std::fs::write(path, text).map_err(|e| {
-        crate::messages::player_overrides::could_not_write_players_table(path.display(), e)
-    })?;
-    Ok(true)
-}
-
-pub fn write_table(table: &PlayerTable) -> Result<bool, String> {
-    write_table_at(&table_path(), table)
 }
 
 /// The files in `dir` whose name `keep` accepts, sorted case-insensitively.
@@ -749,9 +745,11 @@ mod tests {
     fn written_only_when_the_text_changes() {
         let dir = crate::test_support::Scratch::new("players_table");
         let path = dir.join(TABLE_FILE);
-        assert!(write_table_at(&path, &fixture_table()).unwrap());
-        assert!(!write_table_at(&path, &fixture_table()).unwrap());
-        assert!(write_table_at(&path, &PlayerTable::default()).unwrap());
+        let text = changed_table_text(&path, &fixture_table()).unwrap();
+        assert_eq!(text, table_text(&fixture_table()));
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(changed_table_text(&path, &fixture_table()), None);
+        assert!(changed_table_text(&path, &PlayerTable::default()).is_some());
     }
 
     #[test]
