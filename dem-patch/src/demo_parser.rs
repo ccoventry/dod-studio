@@ -285,13 +285,13 @@ pub fn zeros_from_a_stopped_copy(file: &[u8], directory_offset: usize) -> Option
 /// The bytes of a frame header: type, time, ordinal.
 const FRAME_HEADER_LEN: usize = 9;
 
-/// [`ParseDamage::reason`] for a frame header that is all zeros.
 /// The bytes of a network frame with no messages: its header, the 464-byte
 /// `demo_info` and sequence info, and the message length. Even a recording
 /// whose last frame is one of zeros throughout ends in no more zeros than
 /// this.
 const EMPTY_NETWORK_FRAME_LEN: usize = FRAME_HEADER_LEN + 464 + 4;
 
+/// [`ParseDamage::reason`] for a frame header that is all zeros.
 pub const ZEROS_REASON: &str = "the file holds zeros where the recording should go on, as a copy that stopped before its end leaves it";
 
 /// Whether `i` starts with a frame header of nine zero bytes. Such a header
@@ -556,8 +556,9 @@ pub fn parse_directory<'a>(
     aux: AuxRefCell,
 ) -> Result<'a, Directory> {
     let (i, entry_count) = le_u32(i)?;
-    // As the game: a directory of no entries (zeros where a copy stopped,
-    // #2059) or of a count no demo has plays nothing.
+    // `playdemo` refuses the same counts as corrupt; `viewdemo` reads on from
+    // the header, as the tolerant parse does. 0 is what zeros where a copy
+    // stopped read as (#2059).
     if entry_count == 0 {
         return nom_fail(EMPTY_DIRECTORY_REASON);
     }

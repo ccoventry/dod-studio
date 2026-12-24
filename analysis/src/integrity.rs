@@ -416,8 +416,8 @@ mod tests {
     }
 
     /// A copy that stopped after the file got its full size has zeros for a
-    /// directory: no entries, which the game plays nothing of. It read as an
-    /// empty demo, and the integrity check called it OK (#2059).
+    /// directory: no entries, which `playdemo` refuses as corrupt. It read as
+    /// an empty demo, and the integrity check called it OK (#2059).
     #[test]
     fn a_directory_of_zeros_does_not_read() {
         let mut bytes = crate::tests_fixture::fixture();
