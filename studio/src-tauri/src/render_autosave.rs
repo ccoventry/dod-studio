@@ -176,11 +176,13 @@ pub(super) fn mark_finished_in_autosave_to(
 /// crashing before the batch ends does not offer them back (#1916, #2248);
 /// the batch's end removes the file as before. Only a cancelled row's
 /// Pending entry goes: a Completed stub of the same folder (matched on the
-/// folder alone) is left. A removed row (Remove, Delete Take) leaves no row
-/// for its entries, which go as the file written with no batch running
-/// leaves them out. The caller holds the jobs lock, as every writer of the
-/// file does. Nothing is written with no session kept (a Clear Queue
-/// dropped it, #1904) or no entry taken out.
+/// folder alone) is left. A removed row (Remove, Delete Take, take cleanup)
+/// leaves no row for its entries, which go as the file written with no batch
+/// running leaves them out. An entry saved without its clip stays while any
+/// row of its take is listed, so of an older file's two Completed stubs for a
+/// HUD pair, both stay while either row does. The caller holds the jobs lock,
+/// as every writer of the file does. Nothing is written with no session kept
+/// (a Clear Queue dropped it, #1904) or no entry taken out.
 pub(super) fn drop_unwanted_from_autosave_to(
     path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
