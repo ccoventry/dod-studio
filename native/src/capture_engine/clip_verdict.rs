@@ -338,6 +338,17 @@ mod tests {
         ));
         // OBS / AGR: nothing to measure it by, so no verdict, not 0 s.
         assert_eq!(judge(&c, Some(&p), None), None);
+        // A stop before its start (a stale or stepped-back clock) is no
+        // span either: the frames measure it, not a negative time.
+        let c = whole(5.0, 4.0, 600);
+        assert!(matches!(
+            judge(&c, Some(&p), Some(60.0)),
+            Some(ClipVerdict::Short(ShortClip {
+                recorded_secs: 10.0,
+                planned_secs: 20.0,
+                ..
+            }))
+        ));
     }
 
     #[test]

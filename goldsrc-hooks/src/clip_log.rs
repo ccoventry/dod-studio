@@ -67,8 +67,8 @@ pub(crate) fn take_frames(counted: u32) -> u32 {
 /// The demo time to note for a marker: the demo player's clock, only while a
 /// `viewdemo` demo is in the player. A patched demo (Seek Between Clips off)
 /// plays through `playdemo`, which leaves that clock where it was (0.00), so
-/// its every clip read 0.00 s recorded and was flagged short (#2227); with no
-/// time, Studio measures the take by its frames instead.
+/// a time read from it would make every clip 0 s long (#2227); with no time,
+/// Studio measures the take by its frames instead.
 pub(crate) fn demo_time(clock: Option<crate::demo_seek::Clock>) -> Option<f64> {
     clock.filter(|c| c.active).map(|c| c.now)
 }
@@ -394,12 +394,18 @@ mod tests {
     }
 
     /// A patched demo plays through `playdemo`, which leaves the player's
-    /// clock at 0.00: no time, so the summary leaves out `start` and `stop`
-    /// rather than say every clip recorded 0.00 s (#2227).
+    /// clock at 0.00: it gives no time, rather than 0.00 for every marker
+    /// (#2227).
     #[test]
     fn a_playdemo_demo_has_no_demo_time() {
         assert_eq!(demo_time(Some(clock(false, 0.0))), None);
         assert_eq!(demo_time(None), None);
+    }
+
+    /// With no demo time, the summary leaves out `start` and `stop` rather
+    /// than say the clip recorded 0.00 s (#2227).
+    #[test]
+    fn a_clip_with_no_demo_times_leaves_out_start_and_stop() {
         let mut c = Clips::new();
         c.on_label("DEMO_START 1 1 1", None, 0);
         c.on_label("START_RECORD - Tick 170", None, 0);
