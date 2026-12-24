@@ -110,15 +110,18 @@ test('a demo already split next to it gets a quiet line naming the files, with n
   await expect(banner).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
 });
 
-test('a first map with no kills says so, and stays a warning once split (#1938)', async ({ page }) => {
+test('a first map with no kills says so, and keeps Split now (#1938)', async ({ page }) => {
   await page.evaluate(() => { window.__mockInvokeHandlers.demo_split_status = () => ({ split: false, files: [] }); });
   await open(page, ['dod_lennon2', 'dod_anzio', 'dod_anzio'], { kills: 0 });
   const banner = page.locator('#analyzer-multimap-banner');
   await expect(banner).toContainText('Only the first is analysed, and it has no kills: everything after the map change is left out.');
   await expect(banner.locator('button')).toHaveText('Split now');
+});
 
+test('a first map with no kills stays a warning once split, pointing to the split demos (#1938)', async ({ page }) => {
   await page.evaluate(() => { window.__mockInvokeHandlers.demo_split_status = () => ({ split: true, files: ['a_dod_anzio_3.dem'] }); });
   await open(page, ['dod_lennon2', 'dod_anzio', 'dod_anzio'], { kills: 0 });
+  const banner = page.locator('#analyzer-multimap-banner');
   await expect(banner).toHaveText('This demo recorded 3 maps (dod_lennon2, dod_anzio, dod_anzio) and was already split. '
     + 'This report covers only the first, which has no kills: open the split demos for the rest.');
   await expect(banner).not.toHaveClass(/analyzer-multimap-quiet/);
