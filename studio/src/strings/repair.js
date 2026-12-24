@@ -20,12 +20,9 @@ const DETAIL_OFFER = {
   cut_off: ` The file was cut off there and lost its directory: ${cutOffWhere('there')}`,
 };
 
-// What a demo cut off before its end does (#1983), for the offer before a
-// batch or a preview: viewdemo plays it up to the cut (docs/goldsrc_hw_dll_survey.md
-// §14.2), the console's playdemo refuses it.
-const CUT_OFF_PLAYS = (one) => `${one ? 'It plays' : 'They play'} up to the cut, so the highlights before it play and capture as usual, but the file has lost the directory the game writes last, and the console's playdemo refuses ${one ? 'it' : 'them'} until ${one ? 'it is' : 'they are'} repaired.`;
-// What Repair first does, and what happens when it can't.
-const cutOffRepairFirst = (one, preview) => `Repair first tries to write a new directory after the last whole frame and swaps the repaired copy into the queue, keeping the highlights' work; ${one ? 'a demo' : 'any demo'} it can't repair ${preview ? 'is previewed' : 'is captured'} as it is.`;
+// The offer before a batch or a preview (#1983), in the owner's words: Studio
+// plays a demo cut off before its end up to the cut, repaired or not.
+const cutOffOffer = (one, does) => `${one ? 'It plays' : 'They play'} up to the cut, so highlights before that ${does} as usual. Repairing is optional, and makes the ${one ? 'demo' : 'demos'} playable outside DoD Studio too.`;
 // What a cut-off check ran before, for its log lines.
 const CUT_OFF_BEFORE = { batch: 'a capture batch', preview: 'a preview' };
 // How the offer was answered, for its log line.
@@ -133,9 +130,9 @@ export const REPAIR_STRINGS = {
     // Before a batch or a preview (cut_off_demos.js, #1983): an offer to
     // repair first, never a refusal.
     cutOffBatchTitle: (count) => `${count} demo${count === 1 ? ' was' : 's were'} cut off before ${count === 1 ? 'its' : 'their'} end`,
-    cutOffBatchMessage: (count) => `${CUT_OFF_PLAYS(count === 1)} ${cutOffRepairFirst(count === 1, false)}`,
+    cutOffBatchMessage: (count) => cutOffOffer(count === 1, 'capture'),
     CUT_OFF_PREVIEW_TITLE: 'This demo was cut off before its end',
-    CUT_OFF_PREVIEW_MESSAGE: `${CUT_OFF_PLAYS(true)} ${cutOffRepairFirst(true, true)}`,
+    CUT_OFF_PREVIEW_MESSAGE: cutOffOffer(true, 'preview'),
     CUT_OFF_DETAIL: "No directory: plays up to the cut; the console's playdemo refuses it until it is repaired",
     CUT_OFF_REPAIR_FIRST: 'Repair first',
     CUT_OFF_START_ANYWAY: 'Start anyway',

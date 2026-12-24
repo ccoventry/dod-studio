@@ -37,23 +37,23 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
-  it('offers Repair first or Start anyway, saying it plays up to the cut and only playdemo refuses it', async () => {
+  it('offers Repair first or Start anyway, saying it plays up to the cut and repairing is optional', async () => {
     const { result, confirm } = run([WHOLE, CUT], { answer: false });
     expect((await result).go).toBe(false);
     const [message, options] = confirm.mock.calls[0];
     expect(message).toBe(R.cutOffBatchMessage(1));
-    expect(message).toContain('It plays up to the cut');
-    expect(message).toContain('playdemo refuses it until it is repaired');
+    expect(message).toBe('It plays up to the cut, so highlights before that capture as usual. Repairing is optional, and makes the demo playable outside DoD Studio too.');
+    expect(R.cutOffBatchMessage(2)).toBe('They play up to the cut, so highlights before that capture as usual. Repairing is optional, and makes the demos playable outside DoD Studio too.');
     expect(options.title).toBe('1 demo was cut off before its end');
     expect(options.choices).toEqual([{ id: 'repair', label: 'Repair first' }, { id: 'anyway', label: 'Start anyway' }]);
     expect(options.details).toEqual([{ primary: 'cut_match.dem', secondary: R.CUT_OFF_DETAIL }]);
   });
 
   it('never says the game plays none of it or that its clips come out empty', () => {
-    for (const text of [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.CUT_OFF_PREVIEW_MESSAGE, R.CUT_OFF_DETAIL, R.CUT_OFF_TITLE, R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')]) {
-      expect(text).not.toMatch(/none of it|can't play|no frames|always/);
-      expect(text).toMatch(/playdemo/);
-    }
+    const offers = [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.CUT_OFF_PREVIEW_MESSAGE];
+    const details = [R.CUT_OFF_DETAIL, R.CUT_OFF_TITLE, R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
+    for (const text of [...offers, ...details]) expect(text).not.toMatch(/none of it|can't play|no frames|always/);
+    for (const text of details) expect(text).toMatch(/playdemo/);
   });
 
   it('Start anyway goes ahead with nothing repaired, and logs the answer', async () => {
@@ -119,7 +119,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect((await result).go).toBe(true);
     const [message, options] = confirm.mock.calls[0];
     expect(message).toBe(R.CUT_OFF_PREVIEW_MESSAGE);
-    expect(message).toContain('is previewed as it is');
+    expect(message).toBe('It plays up to the cut, so highlights before that preview as usual. Repairing is optional, and makes the demo playable outside DoD Studio too.');
     expect(options.title).toBe(R.CUT_OFF_PREVIEW_TITLE);
     expect(options.choices.map((c) => c.label)).toEqual(['Repair first', 'Launch anyway']);
     expect(log.mock.calls[0][0]).toMatch(/^\[repair\] before a preview: /);
