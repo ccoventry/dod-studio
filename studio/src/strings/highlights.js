@@ -404,7 +404,7 @@ export const HIGHLIGHTS_STRINGS = {
   },
   // ── The same highlight in two copies of one recording (#1584) ─────────────
   SAME_HIGHLIGHT: {
-    // The other copy's name goes on a line of its own under each of these.
+    // The other copy's name follows each of these.
     badge: (number) => `Same as highlight ${number} in`,
     badgeTitle: (number, demoName, folder, piece) => (piece
       ? `The Split Maps piece ${demoName} (${folder}) has this highlight too: the same kills at the same times. Review and Select All use the piece's highlight ${number} and leave this one out. Tick this highlight to capture it from here anyway.`

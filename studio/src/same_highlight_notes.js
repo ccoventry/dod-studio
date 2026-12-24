@@ -1,7 +1,7 @@
 // same_highlight_notes.js
 // The lines Highlight Details puts on a highlight's card when
 // another copy of its recording is in the queue (#1584), the other demo's
-// name on a line of its own: "Same as highlight N in" on a repeat; what the
+// name at the end: "Same as highlight N in" on a repeat; what the
 // other copy has ("Marked Keep in the other copy", "Different note in the
 // other copy") on both copies of a highlight whose marks or notes differ
 // (#1963); and "Marked Keep in" on a kept highlight with no mark or note

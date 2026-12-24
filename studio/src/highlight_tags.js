@@ -53,26 +53,25 @@ function shotsOf(kills) {
   return shots;
 }
 
-/** Whether `shot` is quick after `previous`. Two ticks with one time between
- *  them say the copy's clock stands still, not that the kills were fast. */
-const quickAfter = (previous, shot) => shot.time - previous.time <= FAST_RUN_SECONDS
-  && (shot.time > previous.time || shot.tick === previous.tick);
-
 /** The longest run of kills each within FAST_RUN_SECONDS of the one before,
  *  as `{ kills, count }` (`count`: how many runs are that long), or `null`.
  *  A run takes at least two shots: one bullet's double kill isn't "fast". */
 function longestFastRun(shots) {
   const runs = [];
   shots.forEach((shot, i) => {
-    if (i > 0 && quickAfter(shots[i - 1], shot)) {
+    if (i > 0 && shot.time - shots[i - 1].time <= FAST_RUN_SECONDS) {
       const run = runs[runs.length - 1];
       run.kills += shot.kills;
       run.shots += 1;
+      run.last = shot;
     } else {
-      runs.push({ kills: shot.kills, shots: 1 });
+      runs.push({ kills: shot.kills, shots: 1, first: shot, last: shot });
     }
   });
-  const fast = runs.filter((run) => run.shots > 1);
+  // A run over several ticks that took no time is a copy whose clock stands
+  // still (#920), not fast kills.
+  const fast = runs.filter((run) => run.shots > 1
+    && (run.last.time > run.first.time || run.last.tick === run.first.tick));
   if (fast.length === 0) return null;
   const kills = Math.max(...fast.map((run) => run.kills));
   return { kills, count: fast.filter((run) => run.kills === kills).length };

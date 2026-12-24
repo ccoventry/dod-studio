@@ -34,6 +34,9 @@ describe('double and triple kills', () => {
   it('are not kills on different ticks that a stopped clock gives one time, and those are not fast either', () => {
     const stopped = { ...streak([[60, 'K98'], [60, 'K98'], [60, 'K98']]), kills: [[100, 60, 'K98'], [600, 60, 'K98'], [1400, 60, 'K98']] };
     expect(tagTexts(stopped)).toEqual([]);
+    // Two ticks at one time inside a run that does move: a hitch, still one run.
+    const hitch = { ...stopped, kills: [[50, 59.5, 'MP40'], [100, 60, 'MP40'], [102, 60, 'MP40'], [150, 60.5, 'MP40']], end_index: 3 };
+    expect(tagTexts(hitch)).toEqual(['Fast 4K']);
   });
 
   it('take the same weapon for both kills', () => {
