@@ -110,13 +110,34 @@ export function withProjectLaunchSize(request) {
   return sized;
 }
 
+// The settings Configuration edits changed in the open project since the log
+// last said so: a field saves at every key press, the log says it once the
+// typing settles.
+const FOLLOWED_LOG_MS = 1000;
+const followedKeys = new Set();
+let followedTimer = null;
+
+function logFollowed() {
+  if (followedTimer !== null) clearTimeout(followedTimer);
+  followedTimer = null;
+  if (followedKeys.size === 0) return;
+  logFrontendEvent(projectSettingsFollowedLine([...followedKeys]));
+  followedKeys.clear();
+}
+
+function logFollowedSoon(keys) {
+  keys.forEach((key) => followedKeys.add(key));
+  if (followedTimer !== null) clearTimeout(followedTimer);
+  followedTimer = setTimeout(logFollowed, FOLLOWED_LOG_MS);
+}
+
 /** Copies the owned values that differ from `before` to `after` (settings
  *  payloads) into the open project, which is then unsaved. */
 function followEdits(before, after) {
   const { block: next, changed } = followFormEdits(block, before, after, pcId);
   if (changed.length === 0) return;
   block = next;
-  logFrontendEvent(projectSettingsFollowedLine(changed));
+  logFollowedSoon(changed);
   sendProjectFoldersSoon(() => [projectKey, block, pcId]);
   markDirty();
   // The field's own listeners may have read the project's old value: a save
@@ -181,6 +202,7 @@ export function createProjectSettings({ markDirty: mark }) {
   markDirty = mark;
 
   async function open(raw, path) {
+    logFollowed(); // the last project's edits, before this one's lines
     const opened = await openBlock(raw, path);
     projectKey = path;
     blockChanged();
@@ -230,6 +252,7 @@ export function createProjectSettings({ markDirty: mark }) {
   }
 
   function clear() {
+    logFollowed();
     block = null;
     projectKey = null;
     formAtLastLook = null;

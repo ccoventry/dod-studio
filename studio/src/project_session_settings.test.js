@@ -332,6 +332,26 @@ describe('the folders of its own, for the backend (#1529)', () => {
   });
 });
 
+describe('the log of a Configuration edit that reached the project', () => {
+  it('is one line once the typing settles, naming each setting once', async () => {
+    const session = openSession(projectText({ schema: 3, settings: { picture: { width: 640 } } }));
+    await session.openProject(PATH);
+    vi.mocked(ipc.logFrontendEvent).mockClear();
+    vi.useFakeTimers();
+    try {
+      for (const width of [1, 19, 192]) settings.noteFormSaved(appForm({ resolution_width: width }));
+      settings.noteFormSaved(appForm({ resolution_width: 192, capture_fps: 300 }));
+      expect(ipc.logFrontendEvent).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(vi.mocked(ipc.logFrontendEvent).mock.calls).toEqual([
+        ['[project] Configuration change copied into the open project: resolution_width, capture_fps'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('setOpenProjectSetting (Use N fps on the OBS test)', () => {
   it('changes the project though the form already shows the value', async () => {
     form = appForm({ obs_capture_fps: 60 });
