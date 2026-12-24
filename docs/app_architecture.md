@@ -42,7 +42,6 @@
 - **Filesystem Semantics:** Enforce `remove_dir_all` strictly for HLAE/Engine signal folders (`DOD_STUDIO_EXIT_TRIGGER`). Reserve `remove_file` for persistent configuration artifacts.
 - **Waterfall Resolution Pattern:** External tools (e.g., FFmpeg) must utilize a prioritized resolution chain: User Override -> Bundled Local -> System Path.
 - **Data Portability:** Path resolution (Saved Path -> Project Root -> Last Used Directory -> Game Directory) must be dynamically computed in memory. Never destructively overwrite relative saved JSON paths with locally resolved absolute paths.
-- **Watermarking Pattern:** Output generated assets tracking using 1:1 sidecar files (`.dodstudio_preview`) to maintain atomic cleanup and file-system renaming resilience, avoiding master list locks.
 - **The Game Folder Comes From `native::shared::paths`.** Never join `"dod"`, `"dod_addon"` or `"dod_downloads"` onto an install: use `mod_dir`, `addon_dir`, `downloads_dir` (or `mod_dir_for_exe`), which name the Game Folder setting (#402). It is process-wide (`set_game_folder`), set by Studio when settings load and on every save, because most callers hold only an `hl.exe` path; the CLIs and tests get the default, `dod`. The hook DLL reads the same name back off the game's `-game` (`goldsrc-hooks/src/game_folder.rs`), and the HD and Blender scripts get it as `HD_GAME_FOLDER` / `--game-folder`.
 - **`game_path` Names `hl.exe`, Not the Folder.** Every consumer reads `Path::new(&config.game_path).parent()` and joins from there, so a value pointing at the directory silently resolves one level too high — `dod_dir` becomes the game folder's *parent* plus `dod`. Nothing errors; the code just reads and writes somewhere else. This was live in the builder's own test helper, where it put every test's helper and chain `.cfg` files into a single shared `%TEMP%/dod`.
 - **A Test Run Must Not Write Outside the Repo and Its Scratch.** `log_markdown` once resolved
@@ -59,7 +58,7 @@
   covered, and a normal build, `cargo run`, `npm run tauri dev` and `tauri build` never get it
   (`source-checks/tests/test_log_feature.rs` checks that with `cargo tree`). Not covered: a new
   crate that links `native` without that dev-dependency, which needs the env var. One side effect:
-  an exe a test or `--all-targets` build leaves in `target\debug` (`preview_cli.exe`,
+  an exe a test or `--all-targets` build leaves in `target\debug` (`dod-studio-cli.exe`,
   `check_maps.exe`, even `desktop-studio.exe`) carries the feature and logs to the temp folder
   until a plain build replaces it; the first line of its log says where it went. Verify by running
   the suite and checking that the real log's size and mtime are unchanged.

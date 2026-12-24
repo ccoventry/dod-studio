@@ -1,6 +1,9 @@
 // strings/capture.js: the app's text for running a capture batch: the footer, progress and what a batch leaves behind.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+/** The no-map leave-out names at most this many demos, then counts the rest. */
+const NO_MAP_NAMES_MAX = 5;
+
 export const CAPTURE_STRINGS = {
   CAPTURE: {
     andNMore: (n) => `...and ${n} more`,
@@ -26,17 +29,6 @@ export const CAPTURE_STRINGS = {
     willBeCreatedMultiple: (doesnt, list) => `These Capture Output entries ${doesnt} exist yet — they'll be created when the capture starts:\n${list}`,
     DOESNT_SINGULAR: "doesn't",
     DOESNT_PLURAL: "don't",
-    DELETE_SELECTED_DEFAULT: 'Delete Selected',
-    deleteNSelected: (n) => `Delete ${n} Selected`,
-    NO_ORPHANED_PREVIEWS: 'No orphaned preview demos found.',
-    SCANNING_ORPHANED_PREVIEWS: 'Scanning for orphaned preview demos...',
-    SCAN_COMPLETE: 'Scan complete.',
-    SCAN_FAILED: 'Scan failed.',
-    scanFailedRow: (e) => `Scan failed: ${e}`,
-    CONFIGURE_HL_PATH_FIRST: 'Configure the Half-Life Executable (hl.exe) path before auditing previews.',
-    deletePreviewsConfirm: (n) => `Permanently delete ${n} orphaned preview demo(s)?`,
-    deletedPreviews: (n) => `Deleted ${n} orphaned preview demo(s).`,
-    deletionFailed: (e) => `Deletion failed: ${e}`,
     CAPTURING_ELLIPSIS_DEFAULT: 'Capturing...',
     // #643: the batch's time left, after the status line.
     timeLeftMinutes: (minutes) => ` · about ${minutes} min left`,
@@ -99,14 +91,17 @@ export const CAPTURE_STRINGS = {
     startBatchError: (err) => `Error starting batch: ${err}`,
     CANCELLING_BATCH_TOAST: 'Cancelling batch...',
     EMPTY_DASH: '—',
-    megabytesLabel: (mb) => `${mb} MB`,
   },
   // ── Closing Studio while a capture batch runs (batch_close_prompt.js, #545) ──
   BATCH_CLOSE_MODAL: {
     TITLE: 'Capture batch running',
-    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own. Studio checks the takes and marks them Captured the next time it opens. To stop the batch instead, use Cancel Batch first.',
-    CLOSE_BUTTON: 'Close DoD Studio',
+    MESSAGE: 'A capture batch is still running. If you close DoD Studio, the game keeps capturing on its own, and Studio checks the takes and marks them Captured the next time it opens. Cancelling the batch keeps the clips already captured and cuts short the clip recording now.',
+    CLOSE_BUTTON: 'Close, keep capturing',
     KEEP_OPEN_BUTTON: 'Keep Studio open',
+    // An OBS batch can't run without Studio, which starts and stops OBS for
+    // each clip (#1981): its close only cancels.
+    OBS_MESSAGE: 'A capture batch is still running in OBS mode, where Studio starts and stops each recording, so the batch can\'t go on without it. Closing DoD Studio cancels the batch and closes the game. The clips already captured are kept, and the clip recording now is cut short.',
+    CANCEL_RUNNING_AND_CLOSE_LOG: 'Closing DoD Studio: cancelling the running capture batch first',
     // The batch's start has not reached the game yet (#545): Studio waits for
     // it before asking, so the game does not sit at its main menu.
     WAIT_TITLE: 'Closing DoD Studio',
@@ -119,6 +114,10 @@ export const CAPTURE_STRINGS = {
     // (#1835): Studio stays open, and closing it again quits anyway.
     cancelFailed: (err) => `Could not cancel the capture batch (${err}), so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
     cancelTimedOut: (seconds) => `A capture batch is still running ${seconds} s after the cancel, so DoD Studio stays open. Close it again to quit anyway; the batch may keep running.`,
+    // The same for an OBS batch: only Studio stops OBS's recording, so it
+    // may go on after Studio quits (#1981).
+    cancelFailedObs: (err) => `Could not cancel the capture batch (${err}), so DoD Studio stays open. Close it again to quit anyway; OBS may still be recording: stop it in OBS if it is.`,
+    cancelTimedOutObs: (seconds) => `A capture batch is still running ${seconds} s after the cancel, so DoD Studio stays open. Close it again to quit anyway; OBS may still be recording: stop it in OBS if it is.`,
     cancelFailedLog: (err) => `Closing DoD Studio: cancelling the batch failed (${err}); Studio stays open and the next close quits`,
     cancelTimedOutLog: (seconds) => `Closing DoD Studio: a capture batch was still running ${seconds} s after the cancel; Studio stays open and the next close quits`,
     CLOSED_AFTER_FAILED_CANCEL_LOG: 'Closing DoD Studio with the batch still running: closed again after its cancel did not stop it',
@@ -207,9 +206,12 @@ export const CAPTURE_STRINGS = {
     rampedGaps: (n, speed) => `(${n === 1 ? 'gap' : `${n} gaps`} at ${speed}x)`,
     STATUS: {
       ok: 'Captured',
+      // Rendered, then its take deleted by Studio: Render While Capturing
+      // (#2111), take cleanup or Delete Take (#2272).
+      rendered: 'Captured and rendered',
+      // Studio deleted the take before its clip rendered (Delete Take, #2272).
+      deleted: 'Captured, take deleted since',
       unrenderable: "Captured, can't render yet",
-      // Rendered while capturing, its take deleted after (#861, #2111).
-      rendered: 'Captured and rendered (take deleted)',
       missing: 'Missing',
       cut_short: 'Cut short by Cancel (partial take, not captured)',
       short: 'Video stops early (partial take, not captured)',
@@ -261,6 +263,10 @@ export const CAPTURE_STRINGS = {
     // A take OBS started recording after its clip's first frame (#1109).
     startedLate: (ms) => `OBS started ${ms} ms late: missing the clip's opening (not captured)`,
     OPEN_FOLDER: 'Open folder',
+    // A partial take's status once Studio deleted it (#2272).
+    deletedSince: (status) => `${status}; take deleted since`,
+    // The activity log's line when takes Studio deleted change rows (#2272).
+    deletedLog: (n) => `Last Batch: marked ${n} take${n === 1 ? '' : 's'} Studio deleted after the batch's take check.`,
     // OBS mode's per-take frame loss (#172).
     obsCell: (skippedPct, missedPct) => `OBS: ${skippedPct}% skipped${missedPct >= 0.1 ? `, ${missedPct}% missed` : ''}`,
     obsCellTitle: (skipped, frames, missed, rendered) => `OBS left out ${skipped} of ${frames} frames because the encoder couldn't keep up, and ${missed} of ${rendered} because it couldn't draw them in time. A few tenths of a percent is normal; past 5% the take looks choppy.`,
@@ -275,6 +281,19 @@ export const CAPTURE_STRINGS = {
     fix: (fps) => (fps > 60
       ? 'Lower OBS Capture FPS to 60 (Configuration → Output Format) and capture again.'
       : 'Lower OBS Capture FPS or the resolution (Configuration → Output Format) and capture again.'),
+  },
+  // ── no_map_demos.js: damaged demos Start Capture Batch leaves out, the
+  //    game being unable to load them (#2228)
+  NO_MAP_DEMOS: {
+    leftOut: (names) => {
+      const shown = names.slice(0, NO_MAP_NAMES_MAX);
+      const rest = names.length - shown.length;
+      const list = shown.join(', ') + (rest > 0 ? ` and ${rest} more` : '');
+      return names.length === 1
+        ? `Left out of the batch: ${list}. It is damaged before its map starts, so the game can't load it.`
+        : `Left out of the batch: ${list}. They are damaged before their map starts, so the game can't load them.`;
+    },
+    NOT_STARTED: "Capture not started: every demo with picked highlights is damaged before its map starts, so the game can't load any of them.",
   },
   // ── capture_precheck.js: the Capture footer's line while Start Capture
   //    Batch checks everything before the batch starts (#953)

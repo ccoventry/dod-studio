@@ -222,8 +222,6 @@ pub struct CapturePayload {
     #[serde(default)]
     pub auto_clear_logs: bool,
     #[serde(default)]
-    pub auto_clear_previews: bool,
-    #[serde(default)]
     pub auto_clear_temp_demos: bool,
     /// Timestamped batch id (e.g. `session_20260813_142233`) stamped by the
     /// frontend before dispatch; routes capture output into its own
@@ -341,7 +339,7 @@ pub struct SerializedStreak {
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
     /// The scanned file's size and start hash, checked against the file on
-    /// disk before a batch or preview patches it (#196). Absent from
+    /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
     #[serde(default)]
     pub source_key: Option<String>,
@@ -512,7 +510,6 @@ pub(crate) fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     cfg.hook_runs_batch = payload.hook_runs_batch;
     cfg.keep_game_behind = payload.keep_game_behind;
     cfg.auto_clear_logs = payload.auto_clear_logs;
-    cfg.auto_clear_previews = payload.auto_clear_previews;
     cfg.auto_clear_temp_demos = payload.auto_clear_temp_demos;
     cfg.session_id = payload.session_id.clone();
     cfg.init_commands = payload.init_commands.clone();
@@ -2268,10 +2265,11 @@ fn collapse_whitespace_outside_quotes(line: &str) -> String {
 }
 
 /// Reads a `.cfg` file the user picked through a native dialog (never a typed
-/// path — see CLAUDE.md's filesystem-picking rule) and returns its console
-/// commands: one per line, blank lines and full-line `//` comments dropped,
-/// alignment whitespace outside quotes collapsed. Read-only, same as
-/// `cfg_scan.rs` — this never writes the file it reads.
+/// path — see CLAUDE.md's filesystem-picking rule) and returns one entry per
+/// command the game would run, each line split as the game splits it
+/// (`cfg_scan::commands_in`): comments dropped, `// old; fps_max 60` giving
+/// `fps_max 60` (#2232), alignment whitespace outside quotes collapsed.
+/// Read-only, same as `cfg_scan.rs` — this never writes the file it reads.
 #[tauri::command]
 pub async fn read_cfg_commands(path: String) -> Result<Vec<String>, String> {
     tokio::task::spawn_blocking(move || {
@@ -2279,9 +2277,8 @@ pub async fn read_cfg_commands(path: String) -> Result<Vec<String>, String> {
             .map_err(|e| crate::messages::failed_to_read_file(&path, e))?;
         Ok(content
             .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with("//"))
-            .map(collapse_whitespace_outside_quotes)
+            .flat_map(native::game_config::cfg_scan::commands_in)
+            .map(|command| collapse_whitespace_outside_quotes(&command))
             .collect())
     })
     .await

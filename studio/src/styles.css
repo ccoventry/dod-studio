@@ -1610,8 +1610,8 @@ button.danger-btn {
 }
 
 /* A confirmation opens on top of whichever modal asked for it (#356). With
-   every .modal at 1000, DOM order decided, and a modal declared after this
-   one (Clear Previews) covered the confirm it opened. */
+   every .modal at 1000, DOM order decides, and a modal declared after this
+   one would cover the confirm it opens. */
 #themed-confirm-modal {
   z-index: 1100;
 }

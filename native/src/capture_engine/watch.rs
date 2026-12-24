@@ -539,8 +539,9 @@ impl<'a> BatchWatch<'a> {
         }
     }
 
-    /// OBS is recording the clip the game waits on (#1109): let it
-    /// play. A failed send tries again on the next pass.
+    /// OBS's start for the clip the game waits on has run (#1109): let it
+    /// play, recorded or not, and say which (#2071). A failed send tries
+    /// again on the next pass.
     fn send_recording_go_ahead(&mut self) {
         if !self.go_ahead.owed() {
             return;
@@ -553,8 +554,9 @@ impl<'a> BatchWatch<'a> {
         });
         if let Some(Ok(crate::sys::game_remote::Sent::Delivered)) = sent
             && let Some(waited) = self.go_ahead.sent()
+            && let Some(session) = self.obs_session.as_ref()
         {
-            log_markdown(&messages::obs_recording_game_waited(waited.as_millis()));
+            log_markdown(&session.go_ahead_line(waited));
         }
     }
 
