@@ -270,8 +270,20 @@ fn folders_on_one_drive_are_one_volume() {
 
 // ── Scanning a Destinations folder ───────────────────────────────────────
 
+/// Sets the modified time of the take's frame and sound to `unix_ms`, as
+/// if recorded then (`take_recorded`, #2365).
+fn recorded_at(take: &Path, unix_ms: u64) {
+    let at = filetime::FileTime::from_system_time(
+        std::time::UNIX_EPOCH + Duration::from_millis(unix_ms),
+    );
+    for file in [take.join("sound.wav"), take.join("all").join("00000.bmp")] {
+        filetime::set_file_mtime(file, at).unwrap();
+    }
+}
+
 /// A frame-sequence take under `<capture>/<session>/<block>/take0000`,
-/// with `history` recorded in its block folder. Returns the take folder.
+/// recorded before every attempt in `history` (at 0), with `history`
+/// recorded in its block folder. Returns the take folder.
 fn take_with_history(capture: &Scratch, block: &str, history: Vec<RenderAttempt>) -> PathBuf {
     let take = capture
         .join("session_20261011_120000")
@@ -280,6 +292,7 @@ fn take_with_history(capture: &Scratch, block: &str, history: Vec<RenderAttempt>
     std::fs::create_dir_all(take.join("all")).unwrap();
     std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
     std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    recorded_at(&take, 0);
     let mut meta = take_meta::SessionMeta::new("s", 120);
     meta.renders = history;
     take_meta::write(take.parent().unwrap(), &meta).unwrap();
@@ -292,6 +305,91 @@ fn rendered(capture: &Scratch, name: &str) -> String {
     let file = out.join(name);
     std::fs::write(&file, b"clip").unwrap();
     file.to_string_lossy().into_owned()
+}
+
+/// A frame-sequence take with a sound at `take`, recorded at `unix_ms`.
+fn recorded_take(take: &Path, unix_ms: u64) {
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    recorded_at(take, unix_ms);
+}
+
+fn found_in(capture: &Scratch) -> Vec<PathBuf> {
+    finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect()
+}
+
+fn is_file(path: &str) -> bool {
+    Path::new(path).is_file()
+}
+
+/// #2365: a take recorded by hand into `X`, rendered and cleaned up with its
+/// folder, leaves its record in app data (#1527). A new recording into `X`
+/// makes `X/take0000` again, after that render started: it was never
+/// rendered, so it is not finished.
+#[test]
+fn a_new_take_where_a_cleaned_up_one_was_is_not_finished_by_its_render() {
+    let capture = Scratch::new("take_cleanup_new_take_kept_record");
+    let store = Scratch::new("take_cleanup_new_take_store");
+    crate::hlcr::take_record::use_store_for_test(store.path());
+    let folder = capture.join("X");
+    let out = rendered(&capture, "X_take0000_all_ab12.mp4");
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = vec![attempt("all", 1_000_000, RenderOutcome::Finished, &out)];
+    crate::hlcr::take_record::keep(&folder, &meta).unwrap();
+    let take = folder.join("take0000");
+    recorded_take(&take, 2_000_000);
+    assert_eq!(take_meta::read_history(&take).len(), 1, "the kept record");
+
+    assert!(found_in(&capture).is_empty(), "never rendered");
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2365: of takes side by side in `X`, take0001 was rendered and cleaned
+/// up; if HLAE gives the next recording the freed number, the new take0001
+/// is recorded after that render started, so it is not finished.
+#[test]
+fn a_new_take_given_a_freed_number_is_not_finished_by_the_old_takes_render() {
+    let capture = Scratch::new("take_cleanup_new_take_freed_number");
+    let folder = capture.join("X");
+    let out = rendered(&capture, "X_take0001_all_ab12.mp4");
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = vec![attempt("all", 1_000_000, RenderOutcome::Finished, &out)];
+    std::fs::create_dir_all(&folder).unwrap();
+    take_meta::write(&folder, &meta).unwrap();
+    recorded_take(&folder.join("take0000"), 500_000);
+    let new = folder.join("take0001");
+    recorded_take(&new, 2_000_000);
+
+    assert!(!found_in(&capture).contains(&new), "never rendered");
+    assert_eq!(
+        kept_after_finish(&new, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2365: a take copied in Explorer keeps its files' modified times, so a
+/// render that started after it was recorded still finishes the copy.
+#[test]
+fn a_copied_take_still_reads_its_render() {
+    let capture = Scratch::new("take_cleanup_copied_take");
+    let folder = capture.join("X");
+    let out = rendered(&capture, "X_take0000_all_ab12.mp4");
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = vec![attempt("all", 1_000_000, RenderOutcome::Finished, &out)];
+    std::fs::create_dir_all(&folder).unwrap();
+    take_meta::write(&folder, &meta).unwrap();
+    let take = folder.join("take0000");
+    recorded_take(&take, 500_000);
+
+    assert_eq!(found_in(&capture), vec![take.clone()]);
+    assert_eq!(kept_after_finish(&take, is_file), None);
 }
 
 #[test]

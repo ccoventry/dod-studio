@@ -17,6 +17,7 @@ use crate::take_leaving::ScanWindow;
 use lock_recover::lock_or_recover;
 use native::hlcr::config::{RenderCodec, RenderConfig};
 use native::hlcr::scanner::ClipData;
+use native::hlcr::take_recorded::recorded_unix_ms;
 use native::log_markdown;
 use native::shared::paths::take_key;
 use serde::Serialize;
@@ -30,7 +31,8 @@ pub(super) struct ScannedTake {
     pub clip: ClipData,
     pub history: Vec<HistoryEntry>,
     /// `last_finished_output` of `history`: the newest finished render of
-    /// this stream whose file is still there.
+    /// this stream whose file is still there, started once the take was
+    /// recorded (#2365).
     pub finished_output: Option<(String, Option<u64>)>,
     /// The rate the take records it was captured at, if it does.
     pub take_fps: Option<u32>,
@@ -62,7 +64,8 @@ pub(super) fn read_scanned(
             // A stream rendered before, with the file still there, comes in
             // as Finished (#70): Start renders what has no render yet, and
             // Retry queues it again.
-            let finished_output = last_finished_output(&history, &attempt_stream(&clip));
+            let recorded = recorded_unix_ms(Path::new(&clip.take_folder));
+            let finished_output = last_finished_output(&history, &attempt_stream(&clip), recorded);
             let take_fps = take_rate(
                 native::hlcr::take_meta::recorded_fps(Path::new(&clip.take_folder)),
                 batch_capture_fps,
@@ -748,6 +751,54 @@ mod tests {
             .collect();
         assert_eq!(folders, [kept.as_str()]);
         assert_eq!(gone, [went].into_iter().collect());
+    }
+
+    /// #2365: a new recording at the path of a take that was rendered reads
+    /// that render in its history, but it started before the new take was
+    /// recorded, so the scan stages the take to render (no finished output);
+    /// a render started after the take was recorded stages it Finished.
+    #[test]
+    fn a_new_take_at_a_rendered_takes_path_is_staged_to_render() {
+        use native::hlcr::take_meta::{self, RenderAttempt, RenderOutcome, SessionMeta};
+        let dir = crate::test_support::Scratch::new("read_scanned_new_take_2365");
+        let folder = dir.path().join("X");
+        let take = folder.join("take0000");
+        std::fs::create_dir_all(take.join("all")).expect("make take");
+        std::fs::write(take.join("all").join("00000.bmp"), b"frame").expect("frame");
+        std::fs::write(take.join("sound.wav"), b"sound").expect("sound");
+        let recorded = recorded_unix_ms(&take).expect("recorded");
+        let video = dir.path().join("X_take0000_all_ab12.mp4");
+        std::fs::write(&video, b"clip").expect("video");
+        let finished_at = |started_unix_ms: u64| RenderAttempt {
+            started_unix_ms,
+            stream: "all".to_string(),
+            codec: "prores".to_string(),
+            custom_codec_args: String::new(),
+            fps: 120,
+            outcome: RenderOutcome::Finished,
+            output_path: video.to_string_lossy().into_owned(),
+            output_size_bytes: Some(4),
+            error: None,
+        };
+        let staged = |started_unix_ms: u64| {
+            let meta = SessionMeta {
+                renders: vec![finished_at(started_unix_ms)],
+                ..SessionMeta::new(String::new(), 0)
+            };
+            take_meta::write(&folder, &meta).expect("write history");
+            let folder = take.to_string_lossy().into_owned();
+            let (scanned, _) =
+                read_scanned(vec![clip(&folder, "all")], vec![], &HashMap::new(), None);
+            assert_eq!(scanned.len(), 1);
+            assert_eq!(scanned[0].history.len(), 1, "its row still lists it");
+            scanned[0].finished_output.clone()
+        };
+
+        assert_eq!(staged(recorded - 1), None);
+        assert_eq!(
+            staged(recorded + 1),
+            Some((video.to_string_lossy().into_owned(), Some(4)))
+        );
     }
 
     /// #2022 (review 3, finding 17): a listed take whose folder goes after
