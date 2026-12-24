@@ -254,15 +254,16 @@ def hook_data_dir(env=os.environ):
     return APPDATA
 
 
-def missing_hook_log(path, owner_data):
-    """What to say when the game wrote no hook log at `path`, so its lines and
-    crashes went unread, or None when there is one. A hook DLL from before #1923
+def missing_hook_log(path, gained, owner_data):
+    """What to say when the game wrote nothing to the hook log at `path` (`gained`:
+    what the log got during the run), so its lines and crashes went unread, or None
+    when it did. A hook DLL from before #1923
     ignores DOD_STUDIO_DATA_DIR and logs in %APPDATA% as before."""
-    if path.exists():
+    if gained:
         return None
     older = "" if owner_data else ("; a hook DLL from before #1923 logs elsewhere: pass --owner-data"
                                    " or set DOD_STUDIO_LOG_DIR")
-    return f"no hook log at {path}, so no crash or hook line was seen{older}"
+    return f"the game wrote no hook log at {path}, so no crash or hook line was seen{older}"
 
 
 def hook_log_path(env=os.environ):
@@ -1071,7 +1072,7 @@ def run(args):
             probe_copy.unlink(missing_ok=True)
         report["console_log"] = console.text()[-20000:]
         report["hook_log"] = hooklog.text()[-20000:]
-        report["no_hook_log"] = missing_hook_log(hooklog.path, args.owner_data)
+        report["no_hook_log"] = missing_hook_log(hooklog.path, report["hook_log"], args.owner_data)
         report["crashes"] = [l for l in report["hook_log"].splitlines() if "CRASH:" in l]
     return report, out
 

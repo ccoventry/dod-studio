@@ -183,7 +183,7 @@ class RunLaunchTests(unittest.TestCase):
                     mock.patch.object(game_probe.subprocess, "Popen") as popen, \
                     mock.patch.object(game_probe, "Tail", wraps=game_probe.Tail) as tail:
                 report, _ = game_probe.run(args)
-            self.assertIn("no hook log at", report["no_hook_log"])
+            self.assertIn("wrote no hook log at", report["no_hook_log"])
             data = root / "run1" / "dod-studio"
             env = popen.call_args.kwargs["env"]
             self.assertEqual(env["DOD_STUDIO_DATA_DIR"], str(data))
@@ -193,12 +193,10 @@ class RunLaunchTests(unittest.TestCase):
 
 class MissingHookLogTests(unittest.TestCase):
     def test_a_game_that_wrote_no_hook_log_is_named_with_what_to_pass(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = game_probe.Path(tmp) / "hooks.log"
-            self.assertIn("--owner-data", game_probe.missing_hook_log(path, owner_data=False))
-            self.assertNotIn("--owner-data", game_probe.missing_hook_log(path, owner_data=True))
-            path.write_text("hello", encoding="utf-8")
-            self.assertIsNone(game_probe.missing_hook_log(path, owner_data=False))
+        path = game_probe.Path("hooks.log")
+        self.assertIn("--owner-data", game_probe.missing_hook_log(path, "", owner_data=False))
+        self.assertNotIn("--owner-data", game_probe.missing_hook_log(path, "", owner_data=True))
+        self.assertIsNone(game_probe.missing_hook_log(path, "hello", owner_data=False))
 
 
 class PreflightTests(unittest.TestCase):
