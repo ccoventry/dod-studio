@@ -12,7 +12,7 @@
 // and `cut_at_hole` when that cut is its first hole, not a gap ahead of it,
 // #1983), since the console's playdemo refuses such a file until it is
 // repaired, though viewdemo plays it up to the cut. Offered is not
-// promised: the repair can still fail (#2008, #2059), so no text says it
+// promised: the repair can still fail (#2008), so no text says it
 // will work.
 //
 // The same read lists every map the demo recorded, by the byte scan the
