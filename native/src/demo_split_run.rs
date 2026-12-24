@@ -218,6 +218,62 @@ enum MapOutcome {
     Cancelled,
 }
 
+/// One map cut out of the demo, to be checked and saved.
+struct CutMap<'a> {
+    /// [`MapSegment::index`].
+    index: usize,
+    map: &'a str,
+    /// The whole demo file it will be.
+    bytes: Vec<u8>,
+    /// Where it is saved, and under what name (without the `.dem`).
+    dir: &'a std::path::Path,
+    name: String,
+}
+
+/// Reads `cut` back and, when it is a demo of exactly its one map, saves it.
+/// `report` hears the map's own share of the split, from 0.5 (the write was
+/// the first half) to 1.0. `cancel` is asked once more just before the save.
+fn check_and_save(
+    cut: &CutMap,
+    report: &dyn Fn(f32),
+    cancel: &(dyn Fn() -> bool + Sync),
+) -> MapOutcome {
+    report(0.5);
+    let back = match dem::open_demo_from_bytes_with_progress(&cut.bytes, &mut |read, total| {
+        report(0.5 + 0.5 * read as f32 / total.max(1) as f32)
+    }) {
+        Ok(back) => back,
+        Err(e) => {
+            return MapOutcome::Failed(crate::messages::demo_split::map_did_not_read_back(
+                cut.index + 1,
+                cut.map,
+                e,
+            ));
+        }
+    };
+    let back_segs = segments(&back);
+    if back_segs.len() != 1 || back_segs[0].map != cut.map {
+        return MapOutcome::Failed(crate::messages::demo_split::map_read_back_as_other_maps(
+            cut.index + 1,
+            cut.map,
+            back_segs.len(),
+        ));
+    }
+    if cancel() {
+        return MapOutcome::Cancelled;
+    }
+    match save_new(cut.dir, &cut.name, &cut.bytes) {
+        Ok(target) => MapOutcome::Written(Written {
+            index: cut.index,
+            path: target.to_string_lossy().to_string(),
+            map: cut.map.to_string(),
+            seconds: back_segs[0].seconds(),
+            size_bytes: cut.bytes.len() as u64,
+        }),
+        Err(e) => MapOutcome::Failed(e),
+    }
+}
+
 /// Tells `progress` how each map is doing, from whichever thread is on it.
 struct Reporter<'a> {
     progress: &'a mut (dyn FnMut(SplitProgress) + Send),
@@ -353,7 +409,8 @@ pub fn split_file_report(
             crate::maps::bsp::map_checksum(&bytes).ok()
         })
     };
-    let map_name = |i: usize| segs.get(i).map_or_else(String::new, |s| s.map.clone());
+    let map_names: Vec<&str> = segs.iter().map(|s| s.map.as_str()).collect();
+    let map_name = |i: usize| map_names.get(i).map_or_else(String::new, |m| m.to_string());
 
     let reporter = std::sync::Mutex::new(Reporter {
         progress,
@@ -368,9 +425,9 @@ pub fn split_file_report(
     }
 
     /// A map on its way: settled on this thread, or written and to be checked.
-    enum Job {
+    enum Job<'a> {
         Settled(usize, usize, MapOutcome),
-        Check(usize, usize, Vec<u8>),
+        Check(usize, CutMap<'a>),
     }
     let jobs = keep.iter().enumerate().map(|(k, &i)| {
         if cancel() {
@@ -395,7 +452,16 @@ pub fn split_file_report(
             );
         };
         match part.write_to_bytes_reusing_source_cancellable(&bytes, cancel) {
-            Ok(Some(out)) => Job::Check(k, i, out),
+            Ok(Some(bytes)) => Job::Check(
+                k,
+                CutMap {
+                    index: i,
+                    map: &seg.map,
+                    bytes,
+                    dir,
+                    name: split_name_at(&stem, &map_names, i),
+                },
+            ),
             Ok(None) => Job::Settled(k, i, MapOutcome::Cancelled),
             Err(e) => Job::Settled(
                 k,
@@ -404,58 +470,13 @@ pub fn split_file_report(
             ),
         }
     });
-    let check = |k: usize, i: usize, out: Vec<u8>| -> MapOutcome {
-        let map = map_name(i);
-        report(k, i, "checking", 0.5, None);
-        let back = match dem::open_demo_from_bytes_with_progress(&out, &mut |read, total| {
-            report(
-                k,
-                i,
-                "checking",
-                0.5 + 0.5 * read as f32 / total.max(1) as f32,
-                None,
-            )
-        }) {
-            Ok(back) => back,
-            Err(e) => {
-                return MapOutcome::Failed(crate::messages::demo_split::map_did_not_read_back(
-                    i + 1,
-                    &map,
-                    e,
-                ));
-            }
-        };
-        let back_segs = segments(&back);
-        if back_segs.len() != 1 || back_segs[0].map != map {
-            return MapOutcome::Failed(crate::messages::demo_split::map_read_back_as_other_maps(
-                i + 1,
-                &map,
-                back_segs.len(),
-            ));
-        }
-        if cancel() {
-            return MapOutcome::Cancelled;
-        }
-        let name = split_name_at(
-            &stem,
-            &segs.iter().map(|s| s.map.as_str()).collect::<Vec<_>>(),
-            i,
-        );
-        match save_new(dir, &name, &out) {
-            Ok(target) => MapOutcome::Written(Written {
-                index: i,
-                path: target.to_string_lossy().to_string(),
-                map,
-                seconds: back_segs[0].seconds(),
-                size_bytes: out.len() as u64,
-            }),
-            Err(e) => MapOutcome::Failed(e),
-        }
-    };
     let work = |job: Job| -> (usize, MapOutcome) {
         let (k, i, outcome) = match job {
             Job::Settled(k, i, outcome) => (k, i, outcome),
-            Job::Check(k, i, out) => (k, i, check(k, i, out)),
+            Job::Check(k, cut) => {
+                let checked = |fraction| report(k, cut.index, "checking", fraction, None);
+                (k, cut.index, check_and_save(&cut, &checked, cancel))
+            }
         };
         let stage = match &outcome {
             MapOutcome::Written(_) => "finished",
