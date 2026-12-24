@@ -439,22 +439,15 @@ fn requests_sent_back_to_back_all_arrive() {
         let _ = tx.send(files);
     });
     let file = [PathBuf::from(r"D:\Movies\a.dodstudio")];
-    // The server thread needs a moment to make its first instance.
+    // No first try to wait for: `serve` made the pipe's first instance
+    // before it returned (`claim_or_forward`), so every send counts.
     let mut accepted = 0;
-    for _ in 0..50 {
-        if forward_to_running(&pipe, &file).is_ok() {
-            accepted = 1;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert_eq!(accepted, 1, "the server never opened its pipe");
     for _ in 0..SENDS {
         if forward_to_running(&pipe, &file).is_ok() {
             accepted += 1;
         }
     }
-    assert_eq!(accepted, SENDS + 1, "a sender was refused");
+    assert_eq!(accepted, SENDS, "a sender was refused");
     for n in 0..accepted {
         rx.recv_timeout(std::time::Duration::from_secs(5))
             .unwrap_or_else(|_| panic!("request {n} of {accepted} never arrived"));
