@@ -959,9 +959,9 @@ mod tests {
             return Err("the copy no longer parses strictly".into());
         }
         Ok(format!(
-            "{}, {} server info(s)",
+            "{}, {}",
             summary(&after),
-            converted.server_infos
+            crate::utils::plural::counted(converted.server_infos, "server info", "server infos")
         ))
     }
 

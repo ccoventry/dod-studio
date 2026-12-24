@@ -88,6 +88,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use crate::player_table::{self, Choice, Table};
+use crate::plural::{counted, plural};
 use crate::spray::{self, Key};
 use crate::{detour, engine, scan};
 
@@ -577,14 +578,18 @@ fn reload_table() {
     let active = table.active();
     unsafe {
         crate::debug::report(&format!(
-            "spray: Players table read: {} player(s), POV others -> {}, HLTV others -> {}{}",
-            table.players.len(),
+            "spray: Players table read: {}, POV others -> {}, HLTV others -> {}{}",
+            counted(table.players.len(), "player", "players"),
             table.pov,
             table.hltv,
             if table.bad.is_empty() {
                 String::new()
             } else {
-                format!("; line(s) {:?} not understood", table.bad)
+                format!(
+                    "; {} {:?} not understood",
+                    plural(table.bad.len(), "line", "lines"),
+                    table.bad
+                )
             }
         ))
     };
@@ -999,8 +1004,8 @@ pub fn status() -> String {
     if INSTALLED.load(Ordering::Relaxed) {
         let build = BUILD_NAME.lock().map(|n| *n).unwrap_or_default();
         format!(
-            "on ({build} hw.dll), {} spray(s) drawn this session; {}",
-            DRAWN.load(Ordering::Relaxed),
+            "on ({build} hw.dll), {} drawn this session; {}",
+            counted(DRAWN.load(Ordering::Relaxed), "spray", "sprays"),
             crate::spray_lambda::status()
         )
     } else if GAVE_UP.load(Ordering::Relaxed) {

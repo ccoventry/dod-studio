@@ -88,7 +88,10 @@ pub fn refusal(reason: &Refusal) -> String {
 }
 
 pub fn repair_totals(demos: usize, repaired: usize, not_damaged: usize, failed: usize) -> String {
-    format!("{demos} demos: {repaired} repaired, {not_damaged} not damaged, {failed} not repaired")
+    // No `native` dependency here, so the rule of `native::utils::plural`
+    // (#2302) is written out: the singular only for exactly one.
+    let word = if demos == 1 { "demo" } else { "demos" };
+    format!("{demos} {word}: {repaired} repaired, {not_damaged} not damaged, {failed} not repaired")
 }
 
 pub fn no_such_path(path: &str) -> String {
@@ -122,5 +125,17 @@ mod tests {
         let line = summary_line(&report);
         assert!(line.contains(", 0 s lost in all;"), "{line}");
         assert!(!line.contains("-0"), "{line}");
+    }
+
+    #[test]
+    fn the_totals_say_demo_for_one_and_demos_for_more() {
+        assert_eq!(
+            repair_totals(1, 1, 0, 0),
+            "1 demo: 1 repaired, 0 not damaged, 0 not repaired"
+        );
+        assert_eq!(
+            repair_totals(2, 1, 1, 0),
+            "2 demos: 1 repaired, 1 not damaged, 0 not repaired"
+        );
     }
 }

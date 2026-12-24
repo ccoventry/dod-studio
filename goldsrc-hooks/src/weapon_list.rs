@@ -66,6 +66,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::scan;
 use crate::setting::{Cvar, Setting};
 
@@ -229,7 +230,8 @@ pub fn status_line() -> Option<String> {
         "drawn as shipped".to_string()
     };
     Some(format!(
-        "weapon list: {state}; it was up, unseen, for {frames} frame(s) this session"
+        "weapon list: {state}; it was up, unseen, for {} this session",
+        counted(frames, "frame", "frames")
     ))
 }
 

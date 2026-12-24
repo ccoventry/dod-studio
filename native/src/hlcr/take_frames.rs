@@ -702,7 +702,7 @@ mod tests {
         let take = Path::new("T/take0");
         let made = sheet_log_line(take, "video", &Ok((sheet_of(6), false)), 2.0).unwrap();
         assert!(
-            made.starts_with("[take frames] made 6 frame(s) of video in "),
+            made.starts_with("[take frames] made 6 frames of video in "),
             "{made}"
         );
         assert_eq!(

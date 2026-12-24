@@ -9,11 +9,11 @@ fn the_audit_log_lines_say_what_ran_how_long_and_what_was_read() {
     );
     assert_eq!(
         audit_start_log(&["E:/demos".into()], &[], false),
-        "[audit] started: 1 folder(s)"
+        "[audit] started: 1 folder"
     );
     assert_eq!(
         audit_start_log(&["E:/demos".into()], &[], true),
-        "[audit] started: 1 folder(s), looking inside archives (.zip, .7z, .rar)"
+        "[audit] started: 1 folder, looking inside archives (.zip, .7z, .rar)"
     );
     let mut times = AuditTimes {
         cancelled: false,
@@ -34,16 +34,16 @@ fn the_audit_log_lines_say_what_ran_how_long_and_what_was_read() {
     };
     assert_eq!(
         audit_end_log(&times),
-        "[audit] finished after 6.6 s (walk 5.0 s, keys 1.6 s): 3217 demo(s) checked, \
-             1007 group(s) with copies, 1909 copies, 129.00 GB; opened 2930 start(s), 2919 end(s), \
-             0 whole file(s), the rest remembered"
+        "[audit] finished after 6.6 s (walk 5.0 s, keys 1.6 s): 3217 demos checked, \
+             1007 groups with copies, 1909 copies, 129.00 GB; opened 2930 starts, 2919 ends, \
+             0 whole files, the rest remembered"
     );
     times.zips = Some((40, 120, 7));
     assert!(
         audit_end_log(&times).ends_with(
-            "the rest remembered; looked inside 40 archive(s) holding 120 demo(s), opened 3 \
-                 archive(s) and read 2 demo(s) in them in full, the rest remembered; 7 loose \
-                 demo(s) backed up in an archive"
+            "the rest remembered; looked inside 40 archives holding 120 demos, opened 3 \
+                 archives and read 2 demos in them in full, the rest remembered; 7 loose \
+                 demos backed up in an archive"
         ),
         "{}",
         audit_end_log(&times)
@@ -61,7 +61,7 @@ fn skipped_zips_are_named_up_to_a_limit() {
     assert_eq!(lines.len(), SKIPPED_LINES + 1);
     assert_eq!(
         lines.last().unwrap(),
-        "[audit] skipped 5 more archive(s) or archived demo(s) that couldn't be read"
+        "[audit] skipped 5 more archives or archived demos that couldn't be read"
     );
 }
 

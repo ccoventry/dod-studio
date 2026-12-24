@@ -77,6 +77,7 @@ use std::ffi::CStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 
 /// The Demos tab's filters, columns and rows, worked out without the game.
 mod demos_tab;
@@ -1542,10 +1543,11 @@ mod hook {
                 let (x, y, w, h) = self.rect(vp);
                 let p = parent(self.panel, vp);
                 format!(
-                    "at {x},{y} {w}x{h}, visible {}, {} child panel(s), parent {:?}",
+                    "at {x},{y} {w}x{h}, visible {}, {} child {}, parent {:?}",
                     visible(self.panel, vp) & 0xff,
                     self.children(vp),
-                    self.name(p),
+                    plural(self.children(vp), "panel", "panels"),
+                    self.name(p)
                 )
             }
         }
@@ -3233,8 +3235,8 @@ mod hook {
             SHEET.store(sheet as usize, Ordering::Release);
             let (_, b) = gameui()?;
             notes.push(format!(
-                "built the window with {} tab(s) ({} GameUI)",
-                PAGES.len(),
+                "built the window with {} ({} GameUI)",
+                counted(PAGES.len(), "tab", "tabs"),
                 b.name
             ));
             let (object, vp) = window(vgui).ok_or("the new window has no panel")?;

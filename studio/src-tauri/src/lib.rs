@@ -164,8 +164,8 @@ pub fn run() {
     let migration = native::shared::paths::migrate_legacy_appdata_dir();
     if migration.did_something() {
         native::log_markdown(&format!(
-            "📁 **Settings** — moved {} item(s) from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
-            migration.moved.len(),
+            "📁 **Settings** — moved {} from %APPDATA%\\{} to %APPDATA%\\{}{}{} (#257)",
+            native::utils::plural::counted(migration.moved.len(), "item", "items"),
             native::shared::paths::LEGACY_APPDATA_DIR_NAME,
             native::shared::paths::APPDATA_DIR_NAME,
             if migration.skipped.is_empty() {

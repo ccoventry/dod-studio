@@ -76,7 +76,11 @@ const CEILINGS: &[(&str, usize)] = &[
     ("studio/src-tauri/src/capture_room_manager.rs", 1245),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
-    ("goldsrc-hooks/src/texture_hires.rs", 4050),
+    // Raised from 4050 to 4070 by #2302: `on_purpose_part` and
+    // `renamed_part`, the status line's "(on purpose)" / "(n of them on
+    // purpose)" and "(renamed by the engine)" / "(n of them renamed ...)"
+    // picked by the count.
+    ("goldsrc-hooks/src/texture_hires.rs", 4070),
     // Lowered from 1750 to 1667 by #2172, its size (1618) plus 3%.
     ("goldsrc-hooks/src/deathmsg.rs", 1667),
     // Added by #2172, each at its size plus 3%: the kill feed's own font, its
@@ -108,8 +112,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
-    // catalog for every `native` area, so it grows with the app.
-    ("native/src/messages.rs", 2237),
+    // catalog for every `native` area, so it grows with the app; #2302's
+    // word-by-count arguments raised it.
+    ("native/src/messages.rs", 2341),
     ("native/src/decals/decal_probe.rs", 1763),
     ("native/src/obs/client.rs", 1271),
     ("native/src/hlcr/renderer.rs", 1199),

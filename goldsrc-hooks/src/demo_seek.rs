@@ -161,6 +161,7 @@ use std::sync::atomic::Ordering;
 use crate::commands::console_print;
 use crate::engine::{self};
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::setting::Setting;
 
 mod chain;
@@ -818,10 +819,10 @@ fn poll_pending() {
             }
             let redated = crate::deathmsg::seek_restamp::land(seek.target);
             format!(
-                "{SEEK_TO_NAME}: at {:.2} s{} after {} step(s), {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
+                "{SEEK_TO_NAME}: at {:.2} s{} after {}, {} ms, {} bytes of replayed commands dropped; client clock {:.2}",
                 seek.target,
                 chain::feed_note(seek, redated),
-                seek.steps,
+                counted(seek.steps, "step", "steps"),
                 seek.started.elapsed().as_millis(),
                 seek.dropped,
                 engine::engine_client_time().unwrap_or(-1.0)

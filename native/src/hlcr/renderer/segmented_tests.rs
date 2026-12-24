@@ -1451,7 +1451,12 @@ async fn pictures_ending_mid_segment_render_in_one_piece_whatever_runs_beside_it
                 RenderUpdate::OutputPath(_, path) => Some(PathBuf::from(path)),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("{runners} runner(s): no clip: {updates:?}"));
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}: no clip: {updates:?}",
+                    crate::utils::plural::counted(runners, "runner", "runners")
+                )
+            });
         assert_eq!(frame_hashes(&ffmpeg, &clip_file).len(), 45, "{runners}");
         assert!(!export.join(SEGMENTS_DIR).exists(), "{runners}");
     }

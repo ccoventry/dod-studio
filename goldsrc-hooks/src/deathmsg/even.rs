@@ -89,6 +89,7 @@ use std::sync::atomic::{
 
 use super::scale::WRect;
 use crate::hud_sprite_edges::{ATLAS_MAX_FRAMES, ATLAS_NAME};
+use crate::plural::counted;
 
 /// The overrides atlas's style part: `dodstudio_hd\<type>\overrides` wins
 /// over every style (`texture_hires`), and so does this atlas.
@@ -304,8 +305,8 @@ pub(super) fn parse_sprite(bytes: &[u8]) -> Result<SpriteInfo, String> {
 pub(super) fn check_fit(table: &Table, sprite: &SpriteInfo) -> Result<(), String> {
     if sprite.frames.len() != table.frames as usize {
         return Err(format!(
-            "the table says {} frame(s), the sprite has {}",
-            table.frames,
+            "the table says {}, the sprite has {}",
+            counted(table.frames, "frame", "frames"),
             sprite.frames.len()
         ));
     }
@@ -1201,8 +1202,9 @@ fn load() {
             name,
         }) => {
             report(&format!(
-                "sprites/{name}.spr loaded as handle {handle} for the {style} HD style: {} box(es) in {frames} frame(s)",
-                table.boxes.len()
+                "sprites/{name}.spr loaded as handle {handle} for the {style} HD style: {} in {}",
+                counted(table.boxes.len(), "box", "boxes"),
+                counted(frames, "frame", "frames")
             ));
             if let Ok(mut t) = TABLE.write() {
                 *t = Some(table);

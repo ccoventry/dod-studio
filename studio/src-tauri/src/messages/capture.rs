@@ -4,6 +4,7 @@
 // batch, the batch start-up failures and render-while-capturing (#237). Each
 // function returns the text only; the caller still decides where it goes.
 
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 // ── capture_manager.rs: take verification ────────────────────────────────
@@ -70,14 +71,17 @@ pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) ->
 /// The clips a batch that ended early never got to (#1434): not missing.
 pub fn take_verify_not_reached(count: usize, total: usize, why: impl Display) -> String {
     format!(
-        "[take-verify] {count} of {total} clip(s) not reached ({why}): no take expected, not counted as missing."
+        "[take-verify] {count} of {} not reached ({why}): no take expected, not counted as missing.",
+        counted(total, "clip", "clips")
     )
 }
 
 /// The clips of a demo the game's batch skipped, and why (#2025).
 pub fn take_verify_demo_skipped(count: usize, demo: &str, why: &str) -> String {
     format!(
-        "[take-verify] {count} clip(s) of {demo} have no take: the game skipped the demo ({why})."
+        "[take-verify] {} of {demo} {} no take: the game skipped the demo ({why}).",
+        counted(count, "clip", "clips"),
+        plural(count, "has", "have")
     )
 }
 
@@ -128,7 +132,8 @@ pub fn take_verify_session_summary(
     renderable: usize,
 ) -> String {
     format!(
-        "[take-verify] session {session_id}: {captured}/{total} takes on disk or rendered while capturing, {renderable} renderable or rendered"
+        "[take-verify] session {session_id}: {captured}/{total} {} on disk or rendered while capturing, {renderable} renderable or rendered",
+        plural(total, "take", "takes")
     )
 }
 
@@ -207,7 +212,8 @@ pub fn room_on(clips: usize, renders: usize, can_hold: bool) -> String {
         format!("up to {renders} renders at a time")
     };
     format!(
-        "[render-while-capturing] on for {clips} clip(s): each take renders once recorded, {at_once}{tail}"
+        "[render-while-capturing] on for {}: each take renders once recorded, {at_once}{tail}",
+        counted(clips, "clip", "clips")
     )
 }
 
@@ -319,7 +325,8 @@ pub fn room_clip_no_drive(
 /// all recorded to other drives, #1489) were removed.
 pub fn room_unused_session_folders(count: usize) -> String {
     format!(
-        "[render-while-capturing] Removed {count} empty session folder(s) the batch left on its capture drives."
+        "[render-while-capturing] Removed {count} empty session {} the batch left on its capture drives.",
+        plural(count, "folder", "folders")
     )
 }
 
@@ -608,7 +615,7 @@ mod tests {
         );
         assert_eq!(
             take_verify_not_reached(165, 340, "the batch was cancelled"),
-            "[take-verify] 165 of 340 clip(s) not reached (the batch was cancelled): no take expected, not counted as missing."
+            "[take-verify] 165 of 340 clips not reached (the batch was cancelled): no take expected, not counted as missing."
         );
         use native::capture_engine::clip_verdict::{ClipFailure, ShortClip};
         assert_eq!(

@@ -522,7 +522,7 @@ const MISSES = {
     log_file: 'C:/Users/me/AppData/Roaming/dod-studio/logs/dodstudio_goldsrc_hooks_20260924.log',
     date: '2026-09-24',
     time: '22:05:57',
-    summary: '4 miss(es) this session, 3 different texture(s) (style "plain"). A texture several maps use is listed under each of them.',
+    summary: '4 misses this session, 3 different textures (style "plain"). A texture several maps use is listed under each of them.',
     style: 'plain',
     textures: 3,
     maps: [

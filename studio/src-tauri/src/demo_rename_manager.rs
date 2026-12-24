@@ -193,8 +193,9 @@ pub async fn demo_rename_apply(
 /// asked for, how many went through, and where the undo log is.
 fn outcome_log(what: &str, asked: usize, outcome: &RenameOutcome) -> String {
     let mut line = format!(
-        "[rename] {what} {} of {asked} demo(s)",
-        outcome.renamed.len()
+        "[rename] {what} {} of {asked} {}",
+        outcome.renamed.len(),
+        native::utils::plural::plural(asked, "demo", "demos")
     );
     if !outcome.failed.is_empty() {
         line.push_str(&format!(", {} failed", outcome.failed.len()));
@@ -252,7 +253,7 @@ mod tests {
         };
         assert_eq!(
             outcome_log("renamed", 0, &outcome),
-            "[rename] renamed 0 of 0 demo(s), undo log logs/1.json"
+            "[rename] renamed 0 of 0 demos, undo log logs/1.json"
         );
     }
 

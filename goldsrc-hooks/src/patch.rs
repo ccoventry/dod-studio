@@ -189,7 +189,8 @@ unsafe fn write_span(address: usize, len: usize, after: After, write: impl FnOnc
     if waited || rearms > 0 {
         unsafe {
             crate::debug::report(&format!(
-                "patch: writing {len} byte(s) at {address:#x}: {}{}",
+                "patch: writing {} at {address:#x}: {}{}",
+                crate::plural::counted(len, "byte", "bytes"),
                 if waited {
                     "waited for another of our threads' writes; "
                 } else {
@@ -197,7 +198,8 @@ unsafe fn write_span(address: usize, len: usize, after: After, write: impl FnOnc
                 },
                 if rearms > 0 {
                     format!(
-                        "the page went read-only mid-write (another writer's restore), made it writable again {rearms} time(s)"
+                        "the page went read-only mid-write (another writer's restore), made it writable again {}",
+                        crate::plural::counted(rearms, "time", "times")
                     )
                 } else {
                     "no other writer in the way".to_string()

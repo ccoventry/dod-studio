@@ -752,7 +752,7 @@ fn misses_are_listed_under_every_map_that_uses_them() {
     assert!(at("== dod_anzio") < at(&format!("== {NO_MAP}: 1")));
     assert!(report.contains("sprites/a.spr  y (2 frame loads) [also on dod_anzio]"));
     assert!(report.contains("sprites/a.spr  y (2 frame loads) [also on dod_zalec]"));
-    assert!(report.contains("7 miss(es) this session, 5 different texture(s)"));
+    assert!(report.contains("7 misses this session, 5 different textures"));
     // Within a map, worst first.
     let zalec = &report[at("== dod_zalec")..at("== dod_anzio")];
     let wrong = zalec.find(Miss::WrongVersion.heading()).unwrap();
@@ -761,7 +761,7 @@ fn misses_are_listed_under_every_map_that_uses_them() {
     assert!(wrong < none && none < fine);
 
     let anzio = misses_report(Some("DOD_ANZIO")).concat();
-    assert!(anzio.contains("3 miss(es) on DOD_ANZIO (style"));
+    assert!(anzio.contains("3 misses on DOD_ANZIO (style"));
     assert!(!anzio.contains("== dod_zalec"));
     assert!(
         misses_report(Some("dod_caen"))
@@ -970,4 +970,29 @@ fn status_reports_before_any_load() {
     if !has_observed() {
         assert!(status().contains("0 of 0"));
     }
+}
+
+/// #2302: `ds_debug_status`'s misses part says "of them" only about more
+/// than one texture.
+#[test]
+fn the_misses_bracket_says_of_them_only_for_more_than_one() {
+    assert_eq!(on_purpose_part(1, 1), "on purpose");
+    assert_eq!(on_purpose_part(1, 0), "not on purpose");
+    assert_eq!(on_purpose_part(3, 1), "1 of them on purpose");
+    assert_eq!(on_purpose_part(0, 0), "0 of them on purpose");
+}
+
+/// #2302: the world loads' renamed bracket says "of them" only about more
+/// than one replaced load.
+#[test]
+fn the_renamed_bracket_says_of_them_only_for_more_than_one() {
+    assert_eq!(renamed_part(5, 0), "");
+    assert_eq!(
+        renamed_part(1, 1),
+        " (renamed by the engine, matched anyway)"
+    );
+    assert_eq!(
+        renamed_part(4, 2),
+        " (2 of them renamed by the engine, matched anyway)"
+    );
 }

@@ -401,7 +401,7 @@ pub(in crate::hd) mod tests {
                 "plain      sky     exit 0, 0 new, 198 total, 0s".into()
             ))
         );
-        assert_eq!(parse_line("wrote 3 replacement(s)"), None);
+        assert_eq!(parse_line("wrote 3 replacements"), None);
         assert_eq!(parse_line("@@step x 35 remacri world"), None);
         assert_eq!(parse_line("[not a time] hello"), None);
     }

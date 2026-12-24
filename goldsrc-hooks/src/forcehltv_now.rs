@@ -90,6 +90,7 @@ use lock_recover::lock_or_recover;
 use crate::cmd_list::{self, call_real, wrap};
 use crate::commands::console_print;
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::setting::Setting;
 
 pub const NAME: &str = console_name!("demo_forcehltv_now");
@@ -801,7 +802,7 @@ fn finish(plan: &Plan, tries: u32, repaused: u32) {
         None => String::new(),
     };
     say(&format!(
-        "dem_forcehltv {}: {} {}{camera}; {}, speed {}; held the pause {repaused} time(s) through the load",
+        "dem_forcehltv {}: {} {}{camera}; {}, speed {}; held the pause {} through the load",
         u8::from(plan.to),
         if landed {
             "back at"
@@ -810,7 +811,8 @@ fn finish(plan: &Plan, tries: u32, repaused: u32) {
         },
         crate::demo_seek::clock_text(if landed { now } else { back.at }),
         if back.paused { "paused" } else { "playing" },
-        back.speed
+        back.speed,
+        counted(repaused, "time", "times")
     ));
     // A seek typed during the load came with a command to run once there.
     if let Some(then) = &back.then

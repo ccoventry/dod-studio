@@ -42,6 +42,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use crate::engine;
 
 use super::{COMMAND, FIELD_DISPLAY_TIME, FIELD_ID, ITEM, current_array};
+use crate::plural::counted;
 
 /// A stamp `Draw` always finds older than its HUD time.
 const EXPIRED: f32 = -1.0e9;
@@ -177,8 +178,9 @@ impl Trigger {
             format!("HUD time {t:.2}")
         });
         log(&format!(
-            "clear_on {}: cleared {count} line(s) at {when}",
-            self.what
+            "clear_on {}: cleared {} at {when}",
+            self.what,
+            counted(count, "line", "lines")
         ));
     }
 

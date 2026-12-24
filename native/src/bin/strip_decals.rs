@@ -240,10 +240,17 @@ fn main() {
             if !stats.bursts_short.is_empty() {
                 println!();
                 println!(
-                    "WARNING: {} window(s) had too little room for a full sweep.",
-                    stats.bursts_short.len()
+                    "WARNING: {} had too little room for a full sweep.",
+                    native::utils::plural::counted(stats.bursts_short.len(), "window", "windows")
                 );
-                println!("These clips are NOT guaranteed clean:");
+                println!(
+                    "{} NOT guaranteed clean:",
+                    native::utils::plural::plural(
+                        stats.bursts_short.len(),
+                        "This clip is",
+                        "These clips are"
+                    )
+                );
                 for (tick, placed, wanted) in &stats.bursts_short {
                     println!("  window @ tick {:>7}: placed {}/{}", tick, placed, wanted);
                 }

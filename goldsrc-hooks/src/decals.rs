@@ -78,6 +78,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use crate::commands::console_print;
 use crate::engine;
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::scan;
 
 /// The command name. Registered in `commands/install.rs`.
@@ -328,7 +329,8 @@ pub fn status() -> String {
             build.name()
         ),
         n => format!(
-            "the last decal clear removed {n} decal(s) ({} hw.dll)",
+            "the last decal clear removed {} ({} hw.dll)",
+            counted(n, "decal", "decals"),
             build.name()
         ),
     }
@@ -344,7 +346,10 @@ pub fn has_run() -> bool {
 pub(crate) unsafe extern "C" fn command() {
     match clear() {
         Ok(removed) => {
-            console_print(&format!("{NAME}: removed {removed} decal(s)\n"));
+            console_print(&format!(
+                "{NAME}: removed {}\n",
+                counted(removed, "decal", "decals")
+            ));
             unsafe { crate::debug::report(&format!("commands: {NAME} removed {removed}")) };
         }
         Err(why) => {

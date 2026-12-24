@@ -18,8 +18,9 @@ pub fn copy_started(
 /// The copy finished.
 pub fn copy_done(files: usize, bytes: u64, secs: f64) -> String {
     format!(
-        "[movie copy] done in {}: {files} file(s), {bytes} bytes copied",
-        native::utils::duration_text::duration_text(secs)
+        "[movie copy] done in {}: {}, {bytes} bytes copied",
+        native::utils::duration_text::duration_text(secs),
+        native::utils::plural::counted(files, "file", "files")
     )
 }
 
@@ -67,7 +68,7 @@ mod tests {
         assert!(copy_started("a", "b", true).ends_with("(with demos)"));
         let done = copy_done(12, 2048, 3.0);
         assert!(done.starts_with("[movie copy] done in "), "{done}");
-        assert!(done.ends_with("12 file(s), 2048 bytes copied"), "{done}");
+        assert!(done.ends_with("12 files, 2048 bytes copied"), "{done}");
         assert!(copy_cancelled(1.0).starts_with("[movie copy] cancelled after "));
         assert_eq!(copy_failed("boom"), "[movie copy] failed: boom");
         use native::shared::movie_copy::CopyOutcome;
@@ -77,7 +78,7 @@ mod tests {
             files: 3,
             bytes: 9,
         };
-        assert!(end_line(&Ok(done), 1.0).ends_with("3 file(s), 9 bytes copied"));
+        assert!(end_line(&Ok(done), 1.0).ends_with("3 files, 9 bytes copied"));
         assert!(end_line(&Ok(CopyOutcome::Cancelled), 1.0).contains("cancelled after"));
         assert_eq!(end_line(&Err("x".into()), 1.0), "[movie copy] failed: x");
     }

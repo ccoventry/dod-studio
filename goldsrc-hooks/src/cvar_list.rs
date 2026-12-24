@@ -48,6 +48,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use crate::engine::{self, ClEngineFuncsPartial};
+use crate::plural::plural;
 
 /// `cl_enginefunc_t` slot, from the public SDK's `APIProxy.h`: the one before
 /// `cmd_list`'s `pfnGetFirstCmdFunctionHandle`.
@@ -288,9 +289,14 @@ impl SentLog {
             return None;
         }
         let line = match self.quiet {
-            0 => format!("cvars: sent Studio {count} cvar value(s)"),
+            0 => format!(
+                "cvars: sent Studio {count} cvar {}",
+                plural(count, "value", "values")
+            ),
             quiet => format!(
-                "cvars: sent Studio {count} cvar value(s) ({quiet} more answer(s) since the last line)"
+                "cvars: sent Studio {count} cvar {} ({quiet} more {} since the last line)",
+                plural(count, "value", "values"),
+                plural(quiet, "answer", "answers")
             ),
         };
         self.last = Some(now);

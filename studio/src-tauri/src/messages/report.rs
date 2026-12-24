@@ -6,12 +6,14 @@ use std::fmt::Display;
 use native::messages::problem_report::megabytes;
 use native::problem_report::BundleSummary;
 use native::problem_report::crash_notices::CrashPrompt;
+use native::utils::plural::{counted, plural};
 
 /// The line logged when a save starts: how many files, how much to read,
 /// and where it goes.
 pub fn saving(files: usize, bytes: u64, dest: impl Display) -> String {
     format!(
-        "[report] Saving a problem report with {files} file(s) ({} to read) to {dest}",
+        "[report] Saving a problem report with {} ({} to read) to {dest}",
+        counted(files, "file", "files"),
         megabytes(bytes)
     )
 }
@@ -20,8 +22,8 @@ pub fn saving(files: usize, bytes: u64, dest: impl Display) -> String {
 /// the zip's size.
 pub fn saved(summary: &BundleSummary, secs: f64) -> String {
     format!(
-        "[report] Saved the report in {secs:.1} s: {} file(s), {} cut to their end, {} zipped",
-        summary.files,
+        "[report] Saved the report in {secs:.1} s: {}, {} cut to their end, {} zipped",
+        counted(summary.files, "file", "files"),
         summary.cut_logs,
         megabytes(summary.zip_bytes)
     )
@@ -30,7 +32,11 @@ pub fn saved(summary: &BundleSummary, secs: f64) -> String {
 /// The line logged when files checked a moment before were gone when the
 /// save started (the error names them).
 pub fn files_gone(count: usize) -> String {
-    format!("[report] Not saved: {count} file(s) the report showed were gone or had changed")
+    format!(
+        "[report] Not saved: {} the report showed {} gone or had changed",
+        counted(count, "file", "files"),
+        plural(count, "was", "were")
+    )
 }
 
 /// The line logged when a save fails, with its error.
@@ -40,7 +46,10 @@ pub fn failed(err: impl Display) -> String {
 
 /// The line logged when a look for crashes finds new ones to ask about.
 pub fn crashes_found(new: usize, pending: usize) -> String {
-    format!("[report] Found {new} new crash(es) to ask about; {pending} waiting")
+    format!(
+        "[report] Found {new} new {} to ask about; {pending} waiting",
+        plural(new, "crash", "crashes")
+    )
 }
 
 /// The line logged when the user reviews a crash notice.
@@ -82,7 +91,7 @@ mod tests {
     fn report_lines_name_counts_and_sizes() {
         assert_eq!(
             saving(2, 3 * 1024 * 1024, "D:/r.zip"),
-            "[report] Saving a problem report with 2 file(s) (3.0 MB to read) to D:/r.zip"
+            "[report] Saving a problem report with 2 files (3.0 MB to read) to D:/r.zip"
         );
         let summary = BundleSummary {
             zip_bytes: 1024 * 1024,
@@ -91,7 +100,7 @@ mod tests {
         };
         assert_eq!(
             saved(&summary, 1.25),
-            "[report] Saved the report in 1.2 s: 2 file(s), 1 cut to their end, 1.0 MB zipped"
+            "[report] Saved the report in 1.2 s: 2 files, 1 cut to their end, 1.0 MB zipped"
         );
     }
 }

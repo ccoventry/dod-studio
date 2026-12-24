@@ -2,6 +2,7 @@
 // Tidy Take Folders (`take_tidy_manager.rs`, #1527): its refusals and its
 // activity-log lines. Counts, never one line per folder, except a failure.
 
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 /// Refused while a capture batch of this Studio runs or a game with HLAE in
@@ -17,7 +18,9 @@ pub fn looking(root: impl Display) -> String {
 
 pub fn found(found: usize, left_alone: usize, checked: usize, ms: u128) -> String {
     format!(
-        "[take-tidy] found {found} take folder(s) holding only dodstudio_take.json and left {left_alone} alone, in {checked} folder(s) looked in, {ms} ms"
+        "[take-tidy] found {found} take {} holding only dodstudio_take.json and left {left_alone} alone, in {} looked in, {ms} ms",
+        plural(found, "folder", "folders"),
+        counted(checked, "folder", "folders")
     )
 }
 
@@ -26,7 +29,10 @@ pub fn look_failed(error: impl Display) -> String {
 }
 
 pub fn tidying(count: usize, root: impl Display) -> String {
-    format!("[take-tidy] tidying {count} take folder(s) in {root}")
+    format!(
+        "[take-tidy] tidying {count} take {} in {root}",
+        plural(count, "folder", "folders")
+    )
 }
 
 pub fn failed(error: impl Display) -> String {
@@ -40,7 +46,10 @@ pub fn skipped_planned(folder: impl Display) -> String {
 }
 
 pub fn look_cancelled(checked: usize, ms: u128) -> String {
-    format!("[take-tidy] the look was cancelled after {checked} folder(s), {ms} ms")
+    format!(
+        "[take-tidy] the look was cancelled after {}, {ms} ms",
+        counted(checked, "folder", "folders")
+    )
 }
 
 /// What one tidy did, for its end line.
@@ -61,7 +70,10 @@ pub fn tidied(counts: &TidiedCounts, records_folder: impl Display, ms: u128) -> 
         left_alone,
     } = counts;
     format!(
-        "[take-tidy] removed {removed} take folder(s) and {sessions} emptied folder(s) above them; kept {records} take record(s) in {records_folder}; {left_alone} left alone; {failed} failed; {ms} ms"
+        "[take-tidy] removed {removed} take {} and {sessions} emptied {} above them; kept {records} take {} in {records_folder}; {left_alone} left alone; {failed} failed; {ms} ms",
+        plural(removed, "folder", "folders"),
+        plural(sessions, "folder", "folders"),
+        plural(records, "record", "records")
     )
 }
 
@@ -77,12 +89,12 @@ mod tests {
         );
         assert_eq!(
             found(3, 1, 9, 12),
-            "[take-tidy] found 3 take folder(s) holding only dodstudio_take.json and left 1 alone, in 9 folder(s) looked in, 12 ms"
+            "[take-tidy] found 3 take folders holding only dodstudio_take.json and left 1 alone, in 9 folders looked in, 12 ms"
         );
         assert_eq!(look_failed("e"), "[take-tidy] couldn't look: e");
         assert_eq!(
             tidying(3, "G:/c"),
-            "[take-tidy] tidying 3 take folder(s) in G:/c"
+            "[take-tidy] tidying 3 take folders in G:/c"
         );
         assert_eq!(failed("e"), "[take-tidy] e");
         assert_eq!(
@@ -101,11 +113,11 @@ mod tests {
                 "C:/a/take_records",
                 40
             ),
-            "[take-tidy] removed 3 take folder(s) and 1 emptied folder(s) above them; kept 3 take record(s) in C:/a/take_records; 1 left alone; 0 failed; 40 ms"
+            "[take-tidy] removed 3 take folders and 1 emptied folder above them; kept 3 take records in C:/a/take_records; 1 left alone; 0 failed; 40 ms"
         );
         assert_eq!(
             look_cancelled(7, 3),
-            "[take-tidy] the look was cancelled after 7 folder(s), 3 ms"
+            "[take-tidy] the look was cancelled after 7 folders, 3 ms"
         );
         assert_eq!(
             CAPTURE_MAY_BE_RUNNING,

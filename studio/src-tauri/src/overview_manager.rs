@@ -198,7 +198,10 @@ pub async fn overview_export(request: Export) -> Result<Saved, String> {
 
 /// The activity log's line for an exported overview.
 fn export_log(map: &str, saved: &Saved) -> String {
-    let mut line = format!("[overview] exported {map}: {} file(s)", saved.written.len());
+    let mut line = format!(
+        "[overview] exported {map}: {}",
+        native::utils::plural::counted(saved.written.len(), "file", "files")
+    );
     if !saved.backed_up.is_empty() {
         line.push_str(&format!(
             ", {} of your own backed up",
@@ -206,7 +209,11 @@ fn export_log(map: &str, saved: &Saved) -> String {
         ));
     }
     if !saved.removed.is_empty() {
-        line.push_str(&format!(", {} older one(s) removed", saved.removed.len()));
+        line.push_str(&format!(
+            ", {} older {} removed",
+            saved.removed.len(),
+            native::utils::plural::plural(saved.removed.len(), "one", "ones")
+        ));
     }
     line
 }
@@ -224,7 +231,7 @@ mod log_tests {
         };
         assert_eq!(
             export_log("dod_anzio", &saved),
-            "[overview] exported dod_anzio: 2 file(s), 1 of your own backed up"
+            "[overview] exported dod_anzio: 2 files, 1 of your own backed up"
         );
     }
 }
