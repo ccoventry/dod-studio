@@ -2,12 +2,14 @@
 //! with what ships: every script's file is in `vegas/`, bundled by its own
 //! line in `tauri.conf.json` (its icon too, when it has one), and has its
 //! title and description in the frontend's strings; no script in `vegas/`
-//! is left out of the catalogue; and no old name could ever send a current
-//! script to the Recycle Bin (#1928). Reads sources only.
+//! is left out of the catalogue; no old name could ever send a current
+//! script to the Recycle Bin (#1928); every name stays inside VEGAS's menu
+//! folder; and the app's text names no script by an earlier name. Reads
+//! sources only.
 
 #[path = "../../native/src/vegas/catalogue.rs"]
 mod catalogue;
-use catalogue::{CATALOGUE, icon_name};
+use catalogue::{CATALOGUE, icon_name, is_bare_script_name};
 
 use std::path::{Path, PathBuf};
 
@@ -113,6 +115,61 @@ fn no_old_name_is_another_scripts_current_name() {
                 script.id
             );
             assert_eq!(CATALOGUE.owner_of_old_name(&old), Some(script));
+        }
+    }
+}
+
+/// Install copies to, and Send to Recycle Bin removes, exactly these names
+/// inside `Documents\Vegas Script Menu`, so a name with a separator, a
+/// drive, `..` or a trailing dot or space (which Windows drops) could reach
+/// another file. The owner asked that nothing else there be touched (#2067).
+#[test]
+fn every_file_name_is_a_bare_cs_name() {
+    for script in CATALOGUE.scripts {
+        let current = CATALOGUE.file_name(script);
+        for name in std::iter::once(current).chain(CATALOGUE.old_file_names(script)) {
+            assert!(
+                is_bare_script_name(&name),
+                "{name:?} ({}) isn't a bare .cs file name: no / \\ or :, \
+                 not . or .., no leading dot, no trailing space or dot",
+                script.id
+            );
+        }
+    }
+}
+
+/// A rename of the prefix or a script leaves no app text naming the old
+/// file or menu name (`strings/render.js`'s relink texts name the script).
+#[test]
+fn no_app_text_names_a_script_by_an_earlier_name() {
+    let strings = repo().join("studio/src/strings");
+    let current: Vec<String> = CATALOGUE
+        .scripts
+        .iter()
+        .map(|s| CATALOGUE.file_name(s))
+        .collect();
+    for entry in std::fs::read_dir(&strings).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "js") {
+            continue;
+        }
+        // A current name may hold an earlier one (a prefix added in
+        // front): only what is left once the current ones are out counts.
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        for name in &current {
+            text = text.replace(name.trim_end_matches(".cs"), "");
+        }
+        for script in CATALOGUE.scripts {
+            for old in CATALOGUE.old_file_names(script) {
+                let menu_name = old.trim_end_matches(".cs");
+                assert!(
+                    !text.contains(menu_name),
+                    "{} names {menu_name:?}, an earlier name of {}: write {:?}",
+                    path.display(),
+                    script.id,
+                    CATALOGUE.file_name(script).trim_end_matches(".cs")
+                );
+            }
         }
     }
 }

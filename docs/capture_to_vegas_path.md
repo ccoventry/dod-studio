@@ -10,7 +10,7 @@ How a captured highlight becomes a clip on a VEGAS Pro 21 timeline today, what e
 | 2. Render: each take re-encoded for editing (default ProRes 422, through `prores_aw` since #1854; `prores_ks` before), when a batch finishes (#440) or while capturing | Studio | `native/src/hlcr/renderer.rs`, `config.rs`, `studio/src/finish_clips.js` |
 | 3. Name: the finished file is named from the Clip Name Template (#441) | Studio | `studio/src/clip_name.js`, `placeholder_catalogue.js` |
 | 4. Export: Export VEGAS EDL… writes the EDL and the clip list; Add Scripts to VEGAS… copies the scripts you tick | one click each | `vegas_nameplates.md`, `vegas_scripts.md` |
-| 5. Import: File > Import > EDL Text File, Edit > Select None, run DoD Studio Nameplates; group video with audio by hand (#1298) | by hand in VEGAS | `vegas_nameplates.md` |
+| 5. Import: File > Import > EDL Text File, Edit > Select None, run [DoD Studio] Nameplates; group video with audio by hand (#1298) | by hand in VEGAS | `vegas_nameplates.md` |
 | 6. Edit: 300 fps clips in a project VEGAS caps at 240 fps; slow motion by ctrl-drag (at 5x slow every captured frame is shown); motion blur at normal speed with the Frame Blend plugin, which works only as a Media FX (#1048); a blur that follows each event's speed needs a subclip per event, which `blend_by_speed` in the closed R&D PR #1117 automates | by hand in VEGAS | |
 | 7. Clips renamed or moved mid-edit: Find Moved Videos, Export VEGAS Relink List…, the Relink Clips script | by hand, helped | `vegas_relink.md` (#1514) |
 

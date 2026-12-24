@@ -2,7 +2,7 @@
 // The Render tab's "Export VEGAS Relink List…" and "From a Project Backup…"
 // buttons (#1514): saves where each of the loaded project's rendered videos
 // used to be and where it is now (vegas_relink_map.js), for the VEGAS script
-// `DoD Studio Relink Clips.cs`, which swaps them on an existing VEGAS project
+// `[DoD Studio] Relink Clips.cs`, which swaps them on an existing VEGAS project
 // and keeps the edit. The first goes by the paths Find Moved Videos kept on
 // each render; the second also compares with an older copy of the project
 // file, which is only ever read. The bar and line under the buttons show each

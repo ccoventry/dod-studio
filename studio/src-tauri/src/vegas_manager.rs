@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use native::sys::cloud_file::CloudCheck;
 use native::vegas::menu::{self, Installed, ScriptState};
 use native::vegas::{self, CATALOGUE, VegasError};
 use serde::Serialize;
@@ -34,13 +35,20 @@ fn source_and_documents(app: &AppHandle) -> Result<(PathBuf, PathBuf), VegasErro
     Ok((source, vegas::documents_dir()?))
 }
 
-/// How VEGAS's script menu has each script Studio ships: missing, current
-/// or different, and any old copies under earlier names. Reads files only.
+/// How VEGAS's script menu has each script Studio ships: missing, current,
+/// different or online-only (left unread), and any old copies under earlier
+/// names. Reads files only.
+///
+/// Logs one line, at the end: it runs at every start-up and reads a few
+/// small files, so a start line would only double it.
 #[tauri::command(async)]
 pub fn vegas_scripts_status(app: AppHandle) -> Result<VegasMenuReport, String> {
     let started = Instant::now();
+    let mut cloud = CloudCheck::new();
     let result = source_and_documents(&app).and_then(|(source, documents)| {
-        let scripts = menu::read_menu(&CATALOGUE, &source, &documents)?;
+        let scripts = menu::read_menu(&CATALOGUE, &source, &documents, &mut |path| {
+            cloud.is_online_only(path)
+        })?;
         Ok(VegasMenuReport {
             folder: vegas::menu_folder(&documents).display().to_string(),
             scripts,
@@ -48,20 +56,25 @@ pub fn vegas_scripts_status(app: AppHandle) -> Result<VegasMenuReport, String> {
     });
     match &result {
         Ok(report) => native::log_markdown(&msg::menu_checked(
-            report.scripts.len(),
-            count(&report.scripts, Installed::Current),
-            count(&report.scripts, Installed::Different),
-            report.scripts.iter().map(|s| s.old_copies.len()).sum(),
+            &counts(&report.scripts),
             started.elapsed().as_millis(),
         )),
         Err(err) => native::log_markdown(&msg::menu_check_failed(err)),
     }
+    cloud.log_drives_met();
     result.map_err(|err| err.to_string())
 }
 
-/// How many of `scripts` are `installed`.
-fn count(scripts: &[ScriptState], installed: Installed) -> usize {
-    scripts.iter().filter(|s| s.installed == installed).count()
+/// What the activity log says of the menu's copies.
+fn counts(scripts: &[ScriptState]) -> msg::MenuCounts {
+    let count = |installed| scripts.iter().filter(|s| s.installed == installed).count();
+    msg::MenuCounts {
+        scripts: scripts.len(),
+        current: count(Installed::Current),
+        different: count(Installed::Different),
+        in_cloud: count(Installed::InCloud),
+        old_copies: scripts.iter().map(|s| s.old_copies.len()).sum(),
+    }
 }
 
 /// Copies the scripts `ids` names (with their icons) into the user's
@@ -93,6 +106,7 @@ pub fn vegas_install_scripts(app: AppHandle, ids: Vec<String>) -> Result<String,
 #[tauri::command(async)]
 pub fn vegas_remove_old_copy(file_name: String) -> Result<(), String> {
     let started = Instant::now();
+    native::log_markdown(&msg::recycling_old_copy(&file_name));
     let result = vegas::documents_dir()
         .and_then(|documents| menu::recycle_old_copy(&CATALOGUE, &documents, &file_name));
     match &result {

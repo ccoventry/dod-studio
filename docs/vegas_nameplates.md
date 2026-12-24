@@ -25,14 +25,14 @@ A clip gets no nameplate when its player has none set, when Studio doesn't know 
 
 ## 3. Run the script in VEGAS
 
-The script is [`vegas/DoD Studio Nameplates.cs`](../vegas/DoD%20Studio%20Nameplates.cs).
+The script is [`vegas/[DoD Studio] Nameplates.cs`](../vegas/%5BDoD%20Studio%5D%20Nameplates.cs).
 
 1. Put the clips on the timeline: File > Import > EDL Text File with the EDL (or drag the clips in yourself; the script goes by each clip's file, not its place). Studio's export is a `.txt`, so the dialog lists it. An `.edl` from another tool needs the dialog's file type switched to all files (or `*.*` typed in the file name box).
 2. **Edit > Select None.** VEGAS leaves the first imported event selected, and the script works on the selected clips only when any are selected, so skipping this gives you one nameplate.
-3. Tools > Scripting > **Run Script…**, and pick `DoD Studio Nameplates.cs`.
+3. Tools > Scripting > **Run Script…**, and pick `[DoD Studio] Nameplates.cs`.
 
-   To have it in the Tools > Scripting menu instead, click **Add Scripts to VEGAS…** on the Render tab, tick it and click Install ([`vegas_scripts.md`](vegas_scripts.md)). Studio copies it into your `Documents\Vegas Script Menu` folder (made if it is not there; your real Documents folder, so a OneDrive-redirected one works) and replaces an older copy of it; other scripts in that folder are left alone. Then in VEGAS use Tools > Scripting > Rescan Script Menu Folder. Studio tells you where it put the file.
-   By hand, the same thing: copy `vegas/DoD Studio Nameplates.cs` from the repo into that folder yourself, then rescan.
+   To have it in the Tools > Scripting menu instead, click **Add Scripts to VEGAS…** on the Render tab, tick it and click Install ([`vegas_scripts.md`](vegas_scripts.md)). Studio copies it into your `Documents\Vegas Script Menu` folder (made if it is not there; your real Documents folder, so a OneDrive-redirected one works) and replaces an older copy of it; other scripts in that folder are left alone. Then in VEGAS use Tools > Scripting > Rescan Script Menu Folder and pick **[DoD Studio] Nameplates**. Studio tells you where it put the file. A copy an older Studio put there as `DoD Studio Nameplates.cs` shows in the window as an old copy, with a button that sends it to the Recycle Bin.
+   By hand, the same thing: copy `vegas/[DoD Studio] Nameplates.cs` from the repo into that folder yourself, then rescan.
 
 With some clips selected it does only those; with none selected, every video clip on the timeline. The box at the end says which it did.
 

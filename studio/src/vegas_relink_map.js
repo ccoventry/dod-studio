@@ -1,6 +1,6 @@
 // vegas_relink_map.js
 // The VEGAS relink list (#1514): where each rendered video used to be and
-// where it is now, for `vegas/DoD Studio Relink Clips.cs`, which swaps every
+// where it is now, for `vegas/[DoD Studio] Relink Clips.cs`, which swaps every
 // old file on an existing VEGAS project for its new one and keeps the edit.
 // Pure, so it can be tested on its own; vegas_relink_export.js reads the
 // disk and saves it.

@@ -23,7 +23,7 @@ export const VEGAS_SCRIPTS_STRINGS = {
     },
     folderLine: (path) => `They go in ${path}. VEGAS Pro 14 or newer lists them under Tools > Scripting after Tools > Scripting > Rescan Script Menu Folder.`,
     READING: "Reading VEGAS's script menu…",
-    readFailed: (err) => `Couldn't read VEGAS's script menu: ${err}`,
+    readFailed: (err) => `Couldn't check the VEGAS scripts: ${err}`,
     SELECT_ALL: 'Select all',
     // The state of each script's copy in VEGAS's script menu.
     STATE_CURRENT: 'Installed',
@@ -32,6 +32,8 @@ export const VEGAS_SCRIPTS_STRINGS = {
     STATE_DIFFERENT_TITLE: "The copy in VEGAS's script menu isn't this version's: an older DoD Studio put it there, or it was changed by hand. VEGAS keeps running that copy until you install this one over it.",
     STATE_MISSING: 'Not installed',
     STATE_MISSING_TITLE: "Not in VEGAS's script menu.",
+    STATE_IN_CLOUD: 'Online only',
+    STATE_IN_CLOUD_TITLE: "The copy in VEGAS's script menu is online-only on your cloud drive, so Studio didn't download it to compare. Tick it and Install to put this version's there.",
     // A copy under an earlier name, which VEGAS lists as a script of its own.
     oldCopy: (name) => `Old copy: ${name}`,
     OLD_COPY_TITLE: 'A copy of this script under an earlier name. VEGAS lists it as a separate script and runs that old version when you pick it.',
@@ -45,6 +47,8 @@ export const VEGAS_SCRIPTS_STRINGS = {
     INSTALLING: 'Copying the scripts…',
     installDone: (n, path) => `${n} ${plural(n, 'script', 'scripts')} copied to ${path}. In VEGAS Pro use Tools > Scripting > Rescan Script Menu Folder, then pick them from Tools > Scripting.`,
     HELP_BUTTON: 'What do these do?',
+    // On main: stable builds come from main, where the page lands with this
+    // release. Until then a build from dev opens a page main doesn't have yet.
     HELP_URL: 'https://github.com/ccoventry/dod-studio/blob/main/docs/vegas_scripts.md',
     CLOSE: 'Close',
     // The mark on the Render tab's button when a copy needs the user.

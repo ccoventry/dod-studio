@@ -20,6 +20,16 @@ describe('defaultTicks (#2067, #1928)', () => {
     expect(defaultTicks([row('a', INSTALLED.CURRENT), row('b', INSTALLED.MISSING)]).size).toBe(0);
   });
 
+  it('ticks a renamed script whose only copy is under its earlier name, and not the others', () => {
+    const rows = [row('a', INSTALLED.MISSING, ['DoD Studio a.cs']), row('b', INSTALLED.MISSING)];
+    expect([...defaultTicks(rows)]).toEqual(['a']);
+  });
+
+  it('leaves an online-only copy unticked, and it is no first install', () => {
+    const rows = [row('a', INSTALLED.IN_CLOUD), row('b', INSTALLED.MISSING)];
+    expect(defaultTicks(rows).size).toBe(0);
+  });
+
   it('ticks nothing for no rows', () => {
     expect(defaultTicks(null).size).toBe(0);
   });
@@ -33,9 +43,11 @@ describe('needsAttention and attentionCount', () => {
       row('c', INSTALLED.DIFFERENT, ['c.cs']),
       row('d', INSTALLED.CURRENT),
       row('e', INSTALLED.MISSING),
+      row('f', INSTALLED.IN_CLOUD),
+      row('g', INSTALLED.MISSING, ['DoD Studio g.cs']),
     ];
-    expect(rows.map(needsAttention)).toEqual([true, true, true, false, false]);
-    expect(attentionCount(rows)).toBe(3);
+    expect(rows.map(needsAttention)).toEqual([true, true, true, false, false, false, true]);
+    expect(attentionCount(rows)).toBe(4);
   });
 
   it('counts nothing for no rows', () => {

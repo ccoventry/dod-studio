@@ -10,26 +10,35 @@ export const INSTALLED = Object.freeze({
   MISSING: 'missing',
   CURRENT: 'current',
   DIFFERENT: 'different',
+  // Online-only on a cloud drive, so not read (native's `Installed::InCloud`).
+  IN_CLOUD: 'in_cloud',
 });
+
+/** Whether a script has a copy under an earlier name beside it. */
+const hasOldCopy = (script) => (script?.old_copies?.length ?? 0) > 0;
 
 /**
  * The ids ticked when the window opens: every copy that differs from this
- * version's (VEGAS keeps running it otherwise, #1928), and every script when
- * none is installed yet (a first install). A script the user left out before
- * stays unticked, and a current copy has nothing to do.
+ * version's (VEGAS keeps running it otherwise, #1928), every script not
+ * installed under its name now but there under an earlier one (a rename,
+ * so the user gets the new one in its place), and every script when none is
+ * there under any name (a first install). A script the user left out before
+ * stays unticked, and a current or online-only copy has nothing to do.
  */
 export function defaultTicks(scripts) {
   const rows = scripts || [];
-  const firstInstall = rows.every((s) => s.installed === INSTALLED.MISSING);
+  const firstInstall = rows.every((s) => s.installed === INSTALLED.MISSING && !hasOldCopy(s));
   return new Set(rows
-    .filter((s) => firstInstall || s.installed === INSTALLED.DIFFERENT)
+    .filter((s) => firstInstall
+      || s.installed === INSTALLED.DIFFERENT
+      || (s.installed === INSTALLED.MISSING && hasOldCopy(s)))
     .map((s) => s.id));
 }
 
 /** Whether a script's row asks something of the user: its copy differs from
  *  this version's, or an old copy sits beside it. */
 export function needsAttention(script) {
-  return script?.installed === INSTALLED.DIFFERENT || (script?.old_copies?.length ?? 0) > 0;
+  return script?.installed === INSTALLED.DIFFERENT || hasOldCopy(script);
 }
 
 /** How many scripts need the user, for the mark on the Render tab's button. */

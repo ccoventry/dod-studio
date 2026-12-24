@@ -1194,7 +1194,7 @@ test.describe('take checks (#1084)', () => {
 // #429, #1514, #2067, #1928: the window that picks the VEGAS scripts for
 // VEGAS's script menu and shows which copies there are out of date.
 const VEGAS_MENU = 'D:/OneDrive/Documents/Vegas Script Menu';
-const vegasRow = (id, installed, oldCopies = []) => ({ id, file_name: `DoD Studio ${id}.cs`, installed, old_copies: oldCopies });
+const vegasRow = (id, installed, oldCopies = []) => ({ id, file_name: `[DoD Studio] ${id}.cs`, installed, old_copies: oldCopies });
 
 test.describe('Add Scripts to VEGAS', () => {
   test('the window lists the scripts, ticks the out-of-date one and installs only the ticked ones', async ({ page }) => {
@@ -1203,7 +1203,7 @@ test.describe('Add Scripts to VEGAS', () => {
       window.__testVegasState = { nameplates: 'current', relink_clips: 'different' };
       window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({
         folder,
-        scripts: Object.entries(window.__testVegasState).map(([id, installed]) => ({ id, file_name: `DoD Studio ${id}.cs`, installed, old_copies: [] })),
+        scripts: Object.entries(window.__testVegasState).map(([id, installed]) => ({ id, file_name: `[DoD Studio] ${id}.cs`, installed, old_copies: [] })),
       });
       window.__mockInvokeHandlers['vegas_install_scripts'] = ({ ids }) => {
         ids.forEach((id) => { window.__testVegasState[id] = 'current'; });
@@ -1242,10 +1242,10 @@ test.describe('Add Scripts to VEGAS', () => {
   test('an old copy goes to the Recycle Bin only from its own button, and the mark goes with it', async ({ page }) => {
     await page.addInitScript(() => {
       window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
-      window.__testOldCopies = ['[DoD Studio] Old Nameplates.cs'];
+      window.__testOldCopies = ['DoD Studio Nameplates.cs'];
       window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({
         folder: 'D:/Docs/Vegas Script Menu',
-        scripts: [{ id: 'nameplates', file_name: 'DoD Studio nameplates.cs', installed: 'current', old_copies: window.__testOldCopies }],
+        scripts: [{ id: 'nameplates', file_name: '[DoD Studio] nameplates.cs', installed: 'current', old_copies: window.__testOldCopies }],
       });
       window.__mockInvokeHandlers['vegas_remove_old_copy'] = () => { window.__testOldCopies = []; };
     });
@@ -1253,13 +1253,34 @@ test.describe('Add Scripts to VEGAS', () => {
     await expect(page.locator('#vegas-script-install-mark')).toHaveText('⚠ 1');
     await page.locator('#vegas-script-install-btn').click();
     const old = page.locator('li[data-script-id="nameplates"] .vegas-scripts-old');
-    await expect(old).toContainText('Old copy: [DoD Studio] Old Nameplates.cs');
+    await expect(old).toContainText('Old copy: DoD Studio Nameplates.cs');
     expect(await invocationsFor(page, 'vegas_remove_old_copy')).toHaveLength(0);
     await old.getByRole('button', { name: 'Send to Recycle Bin' }).click();
-    expect(await invocationsFor(page, 'vegas_remove_old_copy')).toEqual([{ fileName: '[DoD Studio] Old Nameplates.cs' }]);
-    await expect(page.locator('#toast-container')).toContainText('[DoD Studio] Old Nameplates.cs is in the Recycle Bin');
+    expect(await invocationsFor(page, 'vegas_remove_old_copy')).toEqual([{ fileName: 'DoD Studio Nameplates.cs' }]);
+    await expect(page.locator('#toast-container')).toContainText('DoD Studio Nameplates.cs is in the Recycle Bin');
     await expect(old).toHaveCount(0);
     await expect(page.locator('#vegas-script-install-mark')).toBeHidden();
+    // The button that had focus went with the redraw: the row's box has it.
+    await expect(page.locator('li[data-script-id="nameplates"] input[type=checkbox]')).toBeFocused();
+  });
+
+  test('Escape closes the window and gives the focus back to the button; the mark describes it', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+      window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({
+        folder: 'D:/Docs/Vegas Script Menu',
+        scripts: [{ id: 'nameplates', file_name: '[DoD Studio] Nameplates.cs', installed: 'different', old_copies: [] }],
+      });
+    });
+    await gotoHarness(page);
+    const opener = page.locator('#vegas-script-install-btn');
+    await expect(opener).toHaveAccessibleDescription(/1 of your VEGAS scripts is out of date/);
+    await opener.click();
+    await expect(page.getByRole('dialog', { name: 'Add Scripts to VEGAS' })).toBeVisible();
+    await expect(page.locator('#vegas-scripts-install-btn')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#vegas-scripts-modal')).toBeHidden();
+    await expect(opener).toBeFocused();
   });
 });
 

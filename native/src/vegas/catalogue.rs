@@ -36,11 +36,12 @@ pub struct Catalogue {
     pub scripts: &'static [VegasScript],
 }
 
-/// The scripts DoD Studio ships. Studio's own two keep their names (renaming
-/// them is the owner's call on #2067).
+/// The scripts DoD Studio ships. Every name starts `[DoD Studio] ` (#2067);
+/// Studio's own two were `DoD Studio Nameplates.cs` and `DoD Studio Relink
+/// Clips.cs` before, so a copy under those names shows as an old copy.
 pub const CATALOGUE: Catalogue = Catalogue {
-    prefix: "DoD Studio ",
-    past_prefixes: &[],
+    prefix: "[DoD Studio] ",
+    past_prefixes: &["DoD Studio "],
     scripts: &[
         // #429: nameplates over each clip, from the EDL's clip list.
         VegasScript {
@@ -107,6 +108,27 @@ pub fn icon_name(file_name: &str) -> String {
     format!("{file_name}{ICON_SUFFIX}")
 }
 
+/// Characters Windows refuses in a file name, beyond the separators.
+const NOT_IN_A_FILE_NAME: &[char] = &['<', '>', '"', '|', '?', '*'];
+
+/// Whether `name` is a plain script file name that stays inside the folder
+/// it is joined to: no `/`, `\` or `:`, not `.` or `..`, no leading dot, no
+/// trailing space or dot before `.cs`, nothing Windows refuses in a name, and
+/// ending `.cs`. Install copies to and **Send to Recycle Bin** removes
+/// exactly these names in VEGAS's menu folder, so a catalogue name of any
+/// other shape could reach outside it (`source-checks/tests/vegas_catalogue.rs`).
+pub fn is_bare_script_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(SCRIPT_EXTENSION) else {
+        return false;
+    };
+    !stem.is_empty()
+        && !name.starts_with('.')
+        && !stem.ends_with([' ', '.'])
+        && !name.contains(['/', '\\', ':'])
+        && !name.contains(NOT_IN_A_FILE_NAME)
+        && !name.chars().any(char::is_control)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,7 +148,7 @@ mod tests {
     #[test]
     fn a_file_name_is_prefix_stem_and_extension() {
         let script = &CATALOGUE.scripts[0];
-        assert_eq!(CATALOGUE.file_name(script), "DoD Studio Nameplates.cs");
+        assert_eq!(CATALOGUE.file_name(script), "[DoD Studio] Nameplates.cs");
         assert_eq!(
             BRACKETED.file_name(&BRACKETED.scripts[0]),
             "[DoD Studio] Fill Nameplates.cs"
@@ -142,9 +164,48 @@ mod tests {
     }
 
     #[test]
-    fn studios_own_scripts_have_no_old_names_yet() {
-        for script in CATALOGUE.scripts {
-            assert!(CATALOGUE.old_file_names(script).is_empty(), "{}", script.id);
+    fn studios_own_scripts_were_named_without_the_brackets() {
+        let names: Vec<Vec<String>> = CATALOGUE
+            .scripts
+            .iter()
+            .map(|script| CATALOGUE.old_file_names(script))
+            .collect();
+        assert_eq!(
+            names,
+            [["DoD Studio Nameplates.cs"], ["DoD Studio Relink Clips.cs"]]
+        );
+    }
+
+    #[test]
+    fn a_bare_script_name_stays_in_its_folder() {
+        for good in [
+            "[DoD Studio] Nameplates.cs",
+            "DoD Studio Relink Clips.cs",
+            "x.cs",
+        ] {
+            assert!(is_bare_script_name(good), "{good}");
+        }
+        for bad in [
+            "..\\Fill Nameplates.cs",
+            "../Fill Nameplates.cs",
+            "sub/x.cs",
+            "C:x.cs",
+            "x.cs:stream",
+            "..",
+            ".",
+            ".cs",
+            ".hidden.cs",
+            "x .cs",
+            "x..cs",
+            "x.cs ",
+            "x.txt",
+            "x.cs.png",
+            "a*.cs",
+            "a?.cs",
+            "a\tb.cs",
+            "",
+        ] {
+            assert!(!is_bare_script_name(bad), "{bad:?}");
         }
     }
 

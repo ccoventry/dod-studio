@@ -10,8 +10,11 @@ const { STRINGS } = await import('./strings.js');
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** Just enough of an element for the window: text, flags, children, classes
- *  and listeners. */
+/** The element the fake page last focused. */
+let focused = null;
+
+/** Just enough of an element for the window: text, flags, children, classes,
+ *  focus and listeners. */
 function fakeElement(tag = 'div') {
   const classes = new Set();
   const el = {
@@ -34,7 +37,7 @@ function fakeElement(tag = 'div') {
     replaceChildren(...kids) { el.children = kids; },
     addEventListener(type, fn) { el.handlers[type] = fn; },
     click() { return el.handlers.click?.(); },
-    focus() {},
+    focus() { focused = el; },
   };
   return el;
 }
@@ -45,18 +48,29 @@ function descendants(el) {
 }
 
 const IDS = [
-  'vegas-script-install-btn', 'vegas-script-install-mark', 'vegas-scripts-modal', 'vegas-scripts-folder',
+  'vegas-script-install-btn', 'vegas-script-install-mark', 'vegas-script-install-mark-text', 'vegas-scripts-modal', 'vegas-scripts-folder',
   'vegas-scripts-all', 'vegas-scripts-list', 'vegas-scripts-status', 'vegas-scripts-install-btn',
   'vegas-scripts-close-btn', 'vegas-scripts-help-btn',
 ];
 
 let page;
 let doc;
+let docHandlers;
 beforeEach(() => {
   showToast.mockClear();
+  focused = null;
+  docHandlers = {};
   page = Object.fromEntries(IDS.map((id) => [id, fakeElement()]));
-  doc = { querySelector: (sel) => page[sel.slice(1)] ?? null, createElement: fakeElement };
+  // As index.html has it.
+  page['vegas-scripts-modal'].style.display = 'none';
+  doc = {
+    querySelector: (sel) => page[sel.slice(1)] ?? null,
+    createElement: fakeElement,
+    addEventListener: (type, fn) => { docHandlers[type] = fn; },
+  };
 });
+
+const pressKey = (key) => docHandlers.keydown?.({ key });
 
 const row = (id, installed, oldCopies = []) => ({ id, file_name: `DoD Studio ${id}.cs`, installed, old_copies: oldCopies });
 const report = (...scripts) => ({ folder: 'D:\\Docs\\Vegas Script Menu', scripts });
@@ -79,6 +93,30 @@ describe('the button mark (#1928)', () => {
     expect(mark.hidden).toBe(false);
     expect(mark.textContent).toBe('⚠ 2');
     expect(mark.title).toContain('2 of your VEGAS scripts are out of date');
+  });
+
+  it("puts the mark's hover text in the button's description, and none at 0", async () => {
+    let rowsNow = [row('nameplates', 'different')];
+    const ui = start({ status: async () => report(...rowsNow) });
+    await flush();
+    const described = page['vegas-script-install-mark-text'];
+    expect(described.textContent).toBe(STRINGS.VEGAS_SCRIPTS.buttonMarkTitle(1));
+    rowsNow = [row('nameplates', 'current')];
+    await ui.checkForMark();
+    expect(described.textContent).toBe('');
+    expect(page['vegas-script-install-mark'].textContent).toBe('');
+  });
+
+  it('counts a renamed script whose only copy is under its earlier name (#2067)', async () => {
+    start({ status: async () => report(row('nameplates', 'missing', ['DoD Studio Nameplates.cs']), row('relink_clips', 'missing')) });
+    await flush();
+    expect(page['vegas-script-install-mark'].textContent).toBe('⚠ 1');
+  });
+
+  it('shows no mark for an online-only copy', async () => {
+    start({ status: async () => report(row('nameplates', 'in_cloud'), row('relink_clips', 'current')) });
+    await flush();
+    expect(page['vegas-script-install-mark'].hidden).toBe(true);
   });
 
   it('shows no mark when every copy is current or missing', async () => {
@@ -167,7 +205,7 @@ describe('the window (#2067)', () => {
   it('says in the window when the menu cannot be read', async () => {
     const ui = start({ status: async () => { throw 'Windows did not say where your Documents folder is'; } });
     await ui.open();
-    expect(page['vegas-scripts-status'].textContent).toContain("Couldn't read VEGAS's script menu: Windows did not say");
+    expect(page['vegas-scripts-status'].textContent).toContain("Couldn't check the VEGAS scripts: Windows did not say");
     expect(page['vegas-scripts-install-btn'].disabled).toBe(true);
   });
 
@@ -186,6 +224,21 @@ describe('the window (#2067)', () => {
     expect(page['vegas-script-install-mark'].hidden).toBe(true);
   });
 
+  it('shows an online-only copy as such, unticked', async () => {
+    const ui = start({ status: async () => report(row('nameplates', 'in_cloud'), row('relink_clips', 'current')) });
+    await ui.open();
+    const { nameplates } = rows();
+    expect(descendants(nameplates).some((el) => el.textContent === STRINGS.VEGAS_SCRIPTS.STATE_IN_CLOUD)).toBe(true);
+    expect(boxOf(nameplates).checked).toBe(false);
+  });
+
+  it('ticks the new name of a script found only under its earlier one', async () => {
+    const ui = start({ status: async () => report(row('nameplates', 'missing', ['DoD Studio Nameplates.cs']), row('relink_clips', 'current')) });
+    await ui.open();
+    expect(boxOf(rows().nameplates).checked).toBe(true);
+    expect(boxOf(rows().relink_clips).checked).toBe(false);
+  });
+
   it('Close hides the window and the help button opens the scripts page', async () => {
     const openHelp = vi.fn(async () => {});
     const ui = start({ status: async () => report(), openHelp });
@@ -194,5 +247,61 @@ describe('the window (#2067)', () => {
     expect(page['vegas-scripts-modal'].style.display).toBe('none');
     page['vegas-scripts-help-btn'].click();
     expect(openHelp).toHaveBeenCalledWith(STRINGS.VEGAS_SCRIPTS.HELP_URL);
+  });
+});
+
+describe('keyboard and focus (#2067)', () => {
+  it('focuses Install when something is ticked', async () => {
+    const ui = start({ status: async () => report(row('nameplates', 'different')) });
+    await ui.open();
+    expect(focused).toBe(page['vegas-scripts-install-btn']);
+  });
+
+  it('focuses the first tick box when nothing starts ticked, and Close when there are no rows', async () => {
+    const ui = start({ status: async () => report(row('nameplates', 'current'), row('relink_clips', 'current')) });
+    await ui.open();
+    expect(page['vegas-scripts-install-btn'].disabled).toBe(true);
+    expect(focused).toBe(boxOf(rows().nameplates));
+    const empty = start({ status: async () => { throw 'no Documents'; } });
+    await empty.open();
+    expect(focused).toBe(page['vegas-scripts-close-btn']);
+  });
+
+  it('Close and Escape give the focus back to Add Scripts to VEGAS…', async () => {
+    const ui = start({ status: async () => report(row('nameplates', 'different')) });
+    await ui.open();
+    page['vegas-scripts-close-btn'].click();
+    expect(focused).toBe(page['vegas-script-install-btn']);
+    await ui.open();
+    focused = null;
+    pressKey('Escape');
+    expect(page['vegas-scripts-modal'].style.display).toBe('none');
+    expect(focused).toBe(page['vegas-script-install-btn']);
+  });
+
+  it('Escape does nothing while the window is shut', async () => {
+    start({ status: async () => report(row('nameplates', 'different')) });
+    pressKey('Escape');
+    expect(focused).toBeNull();
+  });
+
+  it('keeps the focus in the window after Install', async () => {
+    let installed = 'different';
+    const install = vi.fn(async () => { installed = 'current'; return 'D:\\Docs'; });
+    const ui = start({ status: async () => report(row('nameplates', installed)), install });
+    await ui.open();
+    await page['vegas-scripts-install-btn'].click();
+    expect(page['vegas-scripts-install-btn'].disabled).toBe(true);
+    expect(focused).toBe(page['vegas-scripts-close-btn']);
+  });
+
+  it("puts the focus on the row's tick box after Send to Recycle Bin", async () => {
+    let old = ['DoD Studio Nameplates.cs'];
+    const removeOldCopy = vi.fn(async () => { old = []; });
+    const ui = start({ status: async () => report(row('nameplates', 'current', old), row('relink_clips', 'current')), removeOldCopy });
+    await ui.open();
+    const line = descendants(rows().nameplates).find((el) => el.className === 'vegas-scripts-old');
+    await line.children[1].click();
+    expect(focused).toBe(boxOf(rows().nameplates));
   });
 });

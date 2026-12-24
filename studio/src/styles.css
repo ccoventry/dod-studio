@@ -371,6 +371,16 @@ html.picking-path * {
   cursor: help;
 }
 
+/* Read by a screen reader (the button's aria-describedby), never seen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .vegas-scripts-content {
   max-width: 620px;
   padding: 20px;

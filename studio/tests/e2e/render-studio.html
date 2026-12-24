@@ -20,8 +20,9 @@
 <body>
   <div id="render-status-row">
     <button id="scan-render-btn">Scan for Takes</button>
-    <button id="vegas-script-install-btn">Add Scripts to VEGAS…</button>
-    <span id="vegas-script-install-mark" hidden></span>
+    <button id="vegas-script-install-btn" aria-describedby="vegas-script-install-mark-text">Add Scripts to VEGAS…</button>
+    <span id="vegas-script-install-mark" aria-hidden="true" hidden></span>
+    <span id="vegas-script-install-mark-text"></span>
     <button id="start-render-btn" disabled>Start Render Batch</button>
     <button id="cancel-render-btn" disabled>Cancel (0)</button>
     <button id="cancel-queued-render-btn" disabled>Cancel Queued (0)</button>
@@ -137,7 +138,8 @@
 
   <!-- #2067: the Add Scripts to VEGAS… window, copied from index.html. -->
   <div id="vegas-scripts-modal" class="modal" style="display: none;">
-    <div class="modal-content">
+    <div class="modal-content" role="dialog" aria-labelledby="vegas-scripts-title">
+      <h2 id="vegas-scripts-title">Add Scripts to VEGAS</h2>
       <p id="vegas-scripts-folder"></p>
       <label><input type="checkbox" id="vegas-scripts-all"> Select all</label>
       <ul id="vegas-scripts-list"></ul>

@@ -97,7 +97,7 @@ export const RENDER_STRINGS = {
     VEGAS_SCRIPT_TITLE: "Pick which of DoD Studio's VEGAS scripts to copy into Documents\\Vegas Script Menu, and see which copies there are older than this version's.",
     // #1514: the relink list for a VEGAS project made before the clips moved.
     RELINK_EXPORT_BUTTON: 'Export VEGAS Relink List…',
-    RELINK_EXPORT_TITLE: "Save a list of where each video rendered for the loaded project used to be and where it is now, from the moves Find Moved Videos found. In VEGAS Pro, run the DoD Studio Relink Clips script on your project: it points every moved clip at its new file and keeps your edit. Save it beside your .veg project and the script finds it by itself.",
+    RELINK_EXPORT_TITLE: "Save a list of where each video rendered for the loaded project used to be and where it is now, from the moves Find Moved Videos found. In VEGAS Pro, run the [DoD Studio] Relink Clips script on your project: it points every moved clip at its new file and keeps your edit. Save it beside your .veg project and the script finds it by itself.",
     RELINK_BACKUP_BUTTON: 'From a Project Backup…',
     RELINK_BACKUP_TITLE: "The same list, also comparing with an older copy of this project file saved before the videos moved (for videos moved before Studio kept track of moves). The copy is only read, never changed.",
     RELINK_BACKUP_PICK_TITLE: 'Older copy of this project file, from before the videos moved',
@@ -119,7 +119,7 @@ export const RENDER_STRINGS = {
       if (reused > 0) notes.push(` ${reused} file name${reused === 1 ? ' was' : 's were'} used by more than one video across your renames, so the script leaves clips there as they are and names them for you to check.`);
       if (checkFailed) notes.push(" Couldn't check the new files are there: the script says which ones are missing.");
       else if (missingTargets > 0) notes.push(` ${missingTargets} new file${missingTargets === 1 ? " isn't" : "s aren't"} there now: run Find Moved Videos first.`);
-      return `Relink list saved (${parts.join(', ')}). In VEGAS, run DoD Studio Relink Clips on the project.${notes.join('')}`;
+      return `Relink list saved (${parts.join(', ')}). In VEGAS, run [DoD Studio] Relink Clips on the project.${notes.join('')}`;
     },
     exportEdlProbing: (count) => `Reading the length of ${count} video${count === 1 ? '' : 's'} for the EDL…`,
     exportEdlDone: (count, skipped, nameplates = 0) => `EDL saved (${count} clip${count === 1 ? '' : 's'}${nameplates > 0 ? `, ${nameplates} with a nameplate` : ''}${skipped > 0 ? `, ${skipped} left out: FFmpeg couldn't read the length` : ''})`,

@@ -5,13 +5,18 @@
 // ticked ones. A copy older than this Studio's is shown as out of date and
 // ticked, and a copy under an earlier name can be sent to the Recycle Bin
 // with its own button, never by itself (#1928). At start-up the button gets
-// a mark when a copy needs the user. The rules are vegas_scripts_logic.js's;
+// a mark when a copy needs the user. Keyboard and focus follow the newer
+// windows (queue_attention.js): Escape closes, focus starts on the first
+// control that can take it, stays in the window after Install and Send to
+// Recycle Bin, and goes back to the button on close. The rules are
+// vegas_scripts_logic.js's;
 // the copies, the reads and the activity-log lines are the backend's
 // (`vegas_manager.rs`).
 
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { vegasScriptsStatus, vegasInstallScripts, vegasRemoveOldCopy } from './ipc_bridge.js';
 import { showToast } from './toast.js';
+import { isDialogOpenBesides } from './themed_confirm.js';
 import { STRINGS } from './strings.js';
 import {
   INSTALLED, defaultTicks, needsAttention, attentionCount, idsToInstall, selectAllState, toggleAll, scriptText,
@@ -22,6 +27,7 @@ const STATE_KEYS = {
   [INSTALLED.CURRENT]: ['STATE_CURRENT', 'STATE_CURRENT_TITLE'],
   [INSTALLED.DIFFERENT]: ['STATE_DIFFERENT', 'STATE_DIFFERENT_TITLE'],
   [INSTALLED.MISSING]: ['STATE_MISSING', 'STATE_MISSING_TITLE'],
+  [INSTALLED.IN_CLOUD]: ['STATE_IN_CLOUD', 'STATE_IN_CLOUD_TITLE'],
 };
 
 /**
@@ -41,16 +47,27 @@ export function startVegasScriptInstall({
   const $ = (selector) => doc.querySelector(selector);
   const button = $('#vegas-script-install-btn');
   const mark = $('#vegas-script-install-mark');
+  const markText = $('#vegas-script-install-mark-text');
   const modal = $('#vegas-scripts-modal');
   const folderEl = $('#vegas-scripts-folder');
   const allBox = $('#vegas-scripts-all');
   const listEl = $('#vegas-scripts-list');
   const statusEl = $('#vegas-scripts-status');
   const installBtn = $('#vegas-scripts-install-btn');
+  const closeBtn = $('#vegas-scripts-close-btn');
 
   let scripts = [];
   let ticks = new Set();
   let busy = false;
+  /** Each drawn row's tick box, by script id, for where focus goes. */
+  let boxes = new Map();
+
+  const isOpen = () => !!modal && modal.style.display !== 'none';
+
+  /** Focuses the first of `candidates` that is there and enabled. */
+  function focusFirst(...candidates) {
+    candidates.find((el) => el && !el.disabled)?.focus?.();
+  }
 
   function setStatus(text) {
     if (statusEl) statusEl.textContent = text;
@@ -62,6 +79,9 @@ export function startVegasScriptInstall({
     mark.hidden = n === 0;
     mark.textContent = n === 0 ? '' : S.buttonMark(n);
     mark.title = n === 0 ? '' : S.buttonMarkTitle(n);
+    // The button's aria-describedby reads this, so a keyboard or
+    // screen-reader user hears what the mark means, not only on a hover.
+    if (markText) markText.textContent = mark.title;
   }
 
   function stateChip(script) {
@@ -73,7 +93,7 @@ export function startVegasScriptInstall({
     return chip;
   }
 
-  function oldCopyLine(name) {
+  function oldCopyLine(script, name) {
     const line = doc.createElement('div');
     line.className = 'vegas-scripts-old';
     const text = doc.createElement('span');
@@ -85,7 +105,7 @@ export function startVegasScriptInstall({
     remove.textContent = S.REMOVE_OLD_BUTTON;
     remove.title = S.REMOVE_OLD_TITLE;
     remove.disabled = busy;
-    remove.addEventListener('click', () => removeOld(name));
+    remove.addEventListener('click', () => removeOld(script.id, name));
     line.append(text, remove);
     return line;
   }
@@ -103,6 +123,7 @@ export function startVegasScriptInstall({
     box.type = 'checkbox';
     box.checked = ticks.has(script.id);
     box.disabled = busy;
+    boxes.set(script.id, box);
     box.addEventListener('change', () => {
       if (box.checked) ticks.add(script.id);
       else ticks.delete(script.id);
@@ -116,11 +137,12 @@ export function startVegasScriptInstall({
     const about = doc.createElement('p');
     about.className = 'vegas-scripts-description';
     about.textContent = description;
-    row.append(pick, stateChip(script), about, ...(script.old_copies || []).map(oldCopyLine));
+    row.append(pick, stateChip(script), about, ...(script.old_copies || []).map((name) => oldCopyLine(script, name)));
     return row;
   }
 
   function render() {
+    boxes = new Map();
     listEl?.replaceChildren(...scripts.map(scriptRow));
     renderControls();
   }
@@ -176,6 +198,11 @@ export function startVegasScriptInstall({
     if (modal) modal.style.display = shown ? 'flex' : 'none';
   }
 
+  function close() {
+    show(false);
+    button?.focus?.();
+  }
+
   async function open() {
     if (busy) return;
     show(true);
@@ -190,7 +217,8 @@ export function startVegasScriptInstall({
         setStatus(S.readFailed(err?.message ?? err));
       }
     });
-    installBtn?.focus?.();
+    // Install is off when nothing starts ticked (every copy current).
+    focusFirst(installBtn, boxes.get(scripts[0]?.id), closeBtn);
   }
 
   async function installTicked() {
@@ -207,9 +235,11 @@ export function startVegasScriptInstall({
       }
       await readMenuShowingFailure();
     });
+    // Install is off now when every ticked copy went in.
+    focusFirst(installBtn, closeBtn);
   }
 
-  async function removeOld(name) {
+  async function removeOld(id, name) {
     if (busy) return;
     await whileBusy(async () => {
       setStatus(S.REMOVING);
@@ -221,6 +251,8 @@ export function startVegasScriptInstall({
       }
       await readMenuShowingFailure();
     });
+    // The redraw took away the button that had focus.
+    focusFirst(boxes.get(id), installBtn, closeBtn);
   }
 
   /** The start-up check for the button's mark. Quiet when the menu can't be
@@ -239,7 +271,11 @@ export function startVegasScriptInstall({
     render();
   });
   installBtn?.addEventListener('click', () => installTicked());
-  $('#vegas-scripts-close-btn')?.addEventListener('click', () => show(false));
+  closeBtn?.addEventListener('click', () => close());
+  // Esc is for the dialog on top.
+  doc.addEventListener?.('keydown', (e) => {
+    if (e.key === 'Escape' && isOpen() && !isDialogOpenBesides(modal, doc)) close();
+  });
   $('#vegas-scripts-help-btn')?.addEventListener('click', () => {
     Promise.resolve(openHelp(S.HELP_URL)).catch((err) => console.error('Error opening the VEGAS scripts page:', err));
   });

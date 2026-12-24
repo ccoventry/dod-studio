@@ -1839,8 +1839,8 @@ export async function blenderStatus(gamePath) {
 
 /** How VEGAS's script menu has each script Studio ships (#2067, #1928):
  *  `{ folder, scripts: [{ id, file_name, installed: 'missing' | 'current' |
- *  'different', old_copies }] }`. Not toasted: the window shows the error,
- *  and the start-up check stays quiet. */
+ *  'different' | 'in_cloud', old_copies }] }`. Not toasted: the window
+ *  shows the error, and the start-up check stays quiet. */
 export async function vegasScriptsStatus() {
   return invoke("vegas_scripts_status")
     .catch((err) => {

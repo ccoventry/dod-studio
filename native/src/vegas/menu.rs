@@ -23,6 +23,11 @@ pub enum Installed {
     /// that is there but can't be read counts too, since it can't be shown
     /// to be current; installing it reports the real error.
     Different,
+    /// There, but online-only on a cloud drive (a OneDrive-redirected
+    /// Documents folder): left unread, since reading it would download it at
+    /// every start-up, and offline the read fails and would show a false
+    /// Out of date (`sys::cloud_file`, #992). Gets no mark and no tick.
+    InCloud,
 }
 
 /// One script of the catalogue, as the menu folder has it.
@@ -51,12 +56,15 @@ pub struct InstallReport {
 }
 
 /// Each script of `catalogue` as `documents`' menu folder has it, compared
-/// with the copies in `source_dir`. Reads files only. Fails only when a
-/// shipped script can't be read.
+/// with the copies in `source_dir`. `is_online_only` says whether reading a
+/// file would download it first (`sys::cloud_file::CloudCheck`); such a
+/// copy is not read. Reads files only. Fails only when a shipped script
+/// can't be read.
 pub fn read_menu(
     catalogue: &Catalogue,
     source_dir: &Path,
     documents: &Path,
+    is_online_only: &mut dyn FnMut(&Path) -> bool,
 ) -> Result<Vec<ScriptState>, VegasError> {
     let folder = menu_folder(documents);
     catalogue
@@ -64,11 +72,15 @@ pub fn read_menu(
         .iter()
         .map(|script| {
             let file_name = catalogue.file_name(script);
-            let installed = compare(&source_dir.join(&file_name), &folder.join(&file_name))?;
+            let installed = compare(
+                &source_dir.join(&file_name),
+                &folder.join(&file_name),
+                is_online_only,
+            )?;
             let old_copies = catalogue
                 .old_file_names(script)
                 .into_iter()
-                .filter(|name| folder.join(name).is_file())
+                .filter(|name| is_plain_file(&folder.join(name)))
                 .collect();
             Ok(ScriptState {
                 id: script.id,
@@ -80,12 +92,33 @@ pub fn read_menu(
         .collect()
 }
 
-/// How the copy at `installed` compares with the shipped `shipped`.
-fn compare(shipped: &Path, installed: &Path) -> Result<Installed, VegasError> {
+/// Whether `path` is a file, or a link, and not a folder: the only kind of
+/// thing listed or removed as an old copy. Reads no file's data.
+fn is_plain_file(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() || meta.file_type().is_symlink())
+}
+
+/// How the copy at `installed` compares with the shipped `shipped`. An
+/// online-only copy is never read.
+fn compare(
+    shipped: &Path,
+    installed: &Path,
+    is_online_only: &mut dyn FnMut(&Path) -> bool,
+) -> Result<Installed, VegasError> {
     let ours = std::fs::read(shipped).map_err(|source| VegasError::Read {
         path: shipped.to_path_buf(),
         source,
     })?;
+    // A missing copy first: a streaming drive counts every path on it as
+    // online-only, even one with no file.
+    if std::fs::symlink_metadata(installed).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Ok(Installed::Missing);
+    }
+    if is_online_only(installed) {
+        return Ok(Installed::InCloud);
+    }
     match std::fs::read(installed) {
         Ok(theirs) if theirs == ours => Ok(Installed::Current),
         Ok(_) => Ok(Installed::Different),
@@ -166,7 +199,7 @@ pub fn old_copy_files(
     Ok([file_name.to_string(), icon_name(file_name)]
         .into_iter()
         .map(|name| folder.join(name))
-        .filter(|path| path.symlink_metadata().is_ok())
+        .filter(|path| is_plain_file(path))
         .collect())
 }
 
@@ -179,9 +212,22 @@ pub fn recycle_old_copy(
     file_name: &str,
 ) -> Result<usize, VegasError> {
     let files = old_copy_files(catalogue, documents, file_name)?;
-    let outcome = crate::sys::recycle_bin::recycle(files.clone(), |_| {});
-    for (path, failure) in files.iter().zip(outcome) {
-        if let Some(reason) = failure {
+    recycle_icon_first(&files, |paths| {
+        crate::sys::recycle_bin::recycle(paths, |_| {})
+    })
+}
+
+/// Sends `files` (an old copy's script, then its icon, as [`old_copy_files`]
+/// lists them) to the Recycle Bin through `recycle`, one at a time, the icon
+/// first. When the icon can't go the script is left too, so the error,
+/// which names the file that stayed, is true of the old copy: it is still in
+/// VEGAS's menu. Returns how many files went.
+fn recycle_icon_first(
+    files: &[PathBuf],
+    mut recycle: impl FnMut(Vec<PathBuf>) -> Vec<Option<String>>,
+) -> Result<usize, VegasError> {
+    for path in files.iter().rev() {
+        if let Some(Some(reason)) = recycle(vec![path.clone()]).into_iter().next() {
             return Err(VegasError::Recycle {
                 path: path.clone(),
                 reason,
@@ -238,6 +284,11 @@ mod tests {
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|id| (*id).to_string()).collect()
+    }
+
+    /// Every file is on this PC.
+    fn on_this_pc(_: &Path) -> bool {
+        false
     }
 
     #[test]
@@ -378,11 +429,23 @@ mod tests {
         let source = shipped(&scratch, "v2");
         let folder = menu(&scratch);
         std::fs::copy(source.join(FILL), folder.join(FILL)).unwrap();
-        let states = read_menu(&BRACKETED, &source, &scratch.path().join("Documents")).unwrap();
+        let states = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut on_this_pc,
+        )
+        .unwrap();
         assert_eq!(states[0].installed, Installed::Current);
         assert_eq!(states[1].installed, Installed::Missing);
         std::fs::write(folder.join(FILL), format!("v1 {FILL}")).unwrap();
-        let states = read_menu(&BRACKETED, &source, &scratch.path().join("Documents")).unwrap();
+        let states = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut on_this_pc,
+        )
+        .unwrap();
         assert_eq!(states[0].installed, Installed::Different);
         assert_eq!(states[0].file_name, FILL);
         assert_eq!(states[0].id, "fill_nameplates");
@@ -394,15 +457,66 @@ mod tests {
         let source = shipped(&scratch, "v1");
         // A folder of the script's name can't be read as a file.
         std::fs::create_dir_all(menu(&scratch).join(FILL)).unwrap();
-        let states = read_menu(&BRACKETED, &source, &scratch.path().join("Documents")).unwrap();
+        let states = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut on_this_pc,
+        )
+        .unwrap();
         assert_eq!(states[0].installed, Installed::Different);
+    }
+
+    #[test]
+    fn an_online_only_copy_is_not_read_and_reads_as_in_the_cloud() {
+        let scratch = Scratch::new("vegas_menu_cloud");
+        let source = shipped(&scratch, "v1");
+        let folder = menu(&scratch);
+        // A folder of the script's name fails any read: had it been read,
+        // the copy would be Different.
+        std::fs::create_dir_all(folder.join(FILL)).unwrap();
+        std::fs::copy(source.join(PHONE), folder.join(PHONE)).unwrap();
+        let mut asked = Vec::new();
+        let states = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut |path: &Path| {
+                asked.push(path.to_path_buf());
+                path.ends_with(FILL)
+            },
+        )
+        .unwrap();
+        assert_eq!(states[0].installed, Installed::InCloud);
+        assert_eq!(states[1].installed, Installed::Current);
+        assert_eq!(asked, [folder.join(FILL), folder.join(PHONE)]);
+    }
+
+    #[test]
+    fn a_missing_copy_is_missing_even_where_every_path_counts_as_in_the_cloud() {
+        let scratch = Scratch::new("vegas_menu_cloud_missing");
+        let source = shipped(&scratch, "v1");
+        let states = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut |_: &Path| true,
+        )
+        .unwrap();
+        assert!(states.iter().all(|s| s.installed == Installed::Missing));
     }
 
     #[test]
     fn no_menu_folder_reads_as_nothing_installed() {
         let scratch = Scratch::new("vegas_menu_no_folder");
         let source = shipped(&scratch, "v1");
-        let states = read_menu(&BRACKETED, &source, &scratch.path().join("Documents")).unwrap();
+        let states = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut on_this_pc,
+        )
+        .unwrap();
         assert!(
             states
                 .iter()
@@ -418,7 +532,13 @@ mod tests {
         std::fs::write(folder.join("Fill Nameplates.cs"), "old name").unwrap();
         std::fs::write(folder.join("DoD Studio Fix Phone Clips.cs"), "old prefix").unwrap();
         std::fs::write(folder.join("Fill Nameplates Mine.cs"), "theirs").unwrap();
-        let states = read_menu(&BRACKETED, &source, &scratch.path().join("Documents")).unwrap();
+        let states = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut on_this_pc,
+        )
+        .unwrap();
         assert_eq!(states[0].old_copies, ["Fill Nameplates.cs"]);
         assert_eq!(states[1].old_copies, ["DoD Studio Fix Phone Clips.cs"]);
     }
@@ -427,7 +547,13 @@ mod tests {
     fn a_shipped_script_that_cannot_be_read_fails_naming_it() {
         let scratch = Scratch::new("vegas_menu_no_source");
         let source = scratch.path().join("gone");
-        let err = read_menu(&BRACKETED, &source, &scratch.path().join("Documents")).unwrap_err();
+        let err = read_menu(
+            &BRACKETED,
+            &source,
+            &scratch.path().join("Documents"),
+            &mut on_this_pc,
+        )
+        .unwrap_err();
         assert!(
             err.to_string()
                 .contains(&source.join(FILL).display().to_string()),
@@ -453,6 +579,62 @@ mod tests {
         std::fs::remove_file(folder.join("Fill Nameplates.cs.png")).unwrap();
         let files = old_copy_files(&BRACKETED, &docs, "Fill Nameplates.cs").unwrap();
         assert_eq!(files, [folder.join("Fill Nameplates.cs")]);
+    }
+
+    #[test]
+    fn a_folder_under_an_old_name_is_neither_listed_nor_removed() {
+        let scratch = Scratch::new("vegas_menu_old_folder");
+        let source = shipped(&scratch, "v1");
+        let folder = menu(&scratch);
+        std::fs::create_dir_all(folder.join("Fill Nameplates.cs")).unwrap();
+        std::fs::create_dir_all(folder.join("Fill Nameplates.cs.png")).unwrap();
+        let docs = scratch.path().join("Documents");
+        let states = read_menu(&BRACKETED, &source, &docs, &mut on_this_pc).unwrap();
+        assert!(states[0].old_copies.is_empty());
+        let files = old_copy_files(&BRACKETED, &docs, "Fill Nameplates.cs").unwrap();
+        assert!(files.is_empty(), "{files:?}");
+    }
+
+    #[test]
+    fn the_icon_goes_first_and_a_failure_names_the_file_that_stayed() {
+        let script = PathBuf::from("menu/Fill Nameplates.cs");
+        let icon = PathBuf::from("menu/Fill Nameplates.cs.png");
+        let files = [script.clone(), icon.clone()];
+
+        // The icon can't go: the script is never handed over, and the
+        // error names the icon.
+        let mut handed = Vec::new();
+        let err = recycle_icon_first(&files, |paths| {
+            handed.extend(paths);
+            vec![Some("in use".to_string())]
+        })
+        .unwrap_err();
+        assert_eq!(handed, std::slice::from_ref(&icon));
+        assert!(
+            matches!(&err, VegasError::Recycle { path, .. } if *path == icon),
+            "{err}"
+        );
+        assert!(err.to_string().contains("Fill Nameplates.cs.png"), "{err}");
+
+        // The icon went and the script didn't: the error names the script.
+        let err = recycle_icon_first(&files, |paths| {
+            let failed = paths[0] == script;
+            vec![failed.then(|| "in use".to_string())]
+        })
+        .unwrap_err();
+        assert!(
+            matches!(&err, VegasError::Recycle { path, .. } if *path == script),
+            "{err}"
+        );
+
+        let mut handed = Vec::new();
+        let went = recycle_icon_first(&files, |paths| {
+            handed.extend(paths);
+            vec![None]
+        })
+        .unwrap();
+        assert_eq!(went, 2);
+        assert_eq!(handed, [icon, script]);
     }
 
     #[test]
@@ -490,6 +672,10 @@ mod tests {
             installed: Installed::Different,
             old_copies: vec!["Fill Nameplates.cs".to_string()],
         };
+        assert_eq!(
+            serde_json::to_value(Installed::InCloud).unwrap(),
+            serde_json::json!("in_cloud")
+        );
         assert_eq!(
             serde_json::to_value(&state).unwrap(),
             serde_json::json!({
