@@ -11,6 +11,8 @@ vi.mock('./capture_pane.js', () => ({ isCaptureRunning: () => false }));
 vi.mock('./render_close_prompt.js', () => ({ confirmCloseDuringRenders: async () => true }));
 vi.mock('./combine_clips.js', () => ({ isCombineRunning: () => false }));
 vi.mock('./p47_close_prompt.js', () => ({ confirmCloseDuringP47: async () => true }));
+const bridge = vi.hoisted(() => ({ stopTakingOpenFiles: vi.fn(async () => {}) }));
+vi.mock('./ipc_bridge.js', () => bridge);
 
 const { startCloseGuard } = await import('./close_guard.js');
 const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
@@ -40,6 +42,23 @@ describe('close guard (#1747)', () => {
     await closeHandler({ preventDefault: () => {} });
     expect(destroy).not.toHaveBeenCalled();
     expect(app.persistAppSettings).not.toHaveBeenCalled();
+  });
+
+  it('stops taking files from Explorer once closing is decided, before saving (#2080)', async () => {
+    bridge.stopTakingOpenFiles.mockClear();
+    const order = [];
+    bridge.stopTakingOpenFiles.mockImplementationOnce(async () => { order.push('stop'); });
+    const app = guard({ persistAppSettings: vi.fn(async () => { order.push('save'); }) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(order).toEqual(['stop', 'save']);
+    expect(app.persistAppSettings).toHaveBeenCalled();
+  });
+
+  it('keeps taking files from Explorer when the close is cancelled (#2080)', async () => {
+    bridge.stopTakingOpenFiles.mockClear();
+    guard({ requestUnsavedChangesConfirmation: vi.fn(async () => false) });
+    await closeHandler({ preventDefault: () => {} });
+    expect(bridge.stopTakingOpenFiles).not.toHaveBeenCalled();
   });
 
   it('asks nothing when there is nothing unsaved', async () => {

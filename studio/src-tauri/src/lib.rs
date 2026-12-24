@@ -62,6 +62,8 @@ mod overview_manager;
 mod packet_limit_manager;
 mod panic_log;
 mod pick_paths;
+#[cfg(windows)]
+mod pipe_security;
 mod player_index_cmd;
 mod player_search_cmd;
 mod players_tab;
@@ -503,6 +505,7 @@ pub fn run() {
             updater_manager::hook_dll_override_allowed,
             hook_dll_list::list_hook_dlls,
             open_files::take_open_files,
+            open_files::stop_taking_open_files,
             dem_open_with::dem_open_with_status,
             dem_open_with::set_dem_open_with,
             project_convert::project_convert_offer,

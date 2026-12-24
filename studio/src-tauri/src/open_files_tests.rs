@@ -221,7 +221,7 @@ fn a_failed_wait_gives_its_error_code() {
 #[cfg(windows)]
 fn serve<F: Fn(Vec<PathBuf>) + Send + 'static>(pipe: String, on_files: F) {
     match claim_or_forward(&pipe, &[]) {
-        Launch::Serving(server) => server.serve(|| false, on_files),
+        Launch::Serving(server) => server.serve(|| None, on_files),
         _ => panic!("the test's pipe was already taken"),
     }
 }
@@ -250,7 +250,7 @@ fn copies_started_together_end_up_in_one() {
                         // Its own file is opened from its command line.
                         let _ = tx.send(vec![file]);
                         server.serve(
-                            || false,
+                            || None,
                             move |files| {
                                 let _ = tx.send(files);
                             },
@@ -375,7 +375,7 @@ fn a_copy_that_found_the_pipe_taken_serves_it_once_free() {
     };
     let (tx, rx) = std::sync::mpsc::channel();
     server.serve(
-        || false,
+        || None,
         move |files| {
             let _ = tx.send(files);
         },
@@ -807,7 +807,7 @@ fn a_closing_copy_takes_nothing_and_the_sender_opens_its_files() {
     };
     let (tx, rx) = std::sync::mpsc::channel();
     server.serve(
-        || true,
+        || Some(Refusal::Closing),
         move |files| {
             let _ = tx.send(files);
         },
@@ -868,4 +868,235 @@ fn a_newer_copy_keeps_its_files_from_an_older_running_copy() {
         Err(HandoverFailed::Failed(5))
     );
     assert!(matches!(claim_or_forward(&pipe, &files), Launch::Alone(_)));
+}
+
+/// The window thread's ping (#2080's review): a thread that runs the
+/// callback answers; one that never runs it is no answer once the wait is
+/// out, and one that drops it unrun is no answer at once.
+#[test]
+fn a_thread_that_runs_the_ping_responds() {
+    let wait = std::time::Duration::from_secs(5);
+    assert!(responds_within(
+        |reply| {
+            std::thread::spawn(reply);
+        },
+        wait
+    ));
+}
+
+#[test]
+fn a_ping_never_run_is_no_answer_once_the_wait_is_out() {
+    let held = std::sync::Mutex::new(Vec::new());
+    let wait = std::time::Duration::from_millis(200);
+    let started = std::time::Instant::now();
+    assert!(!responds_within(
+        |reply| held.lock().unwrap().push(reply),
+        wait
+    ));
+    assert!(started.elapsed() >= wait, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_ping_dropped_unrun_is_no_answer_at_once() {
+    let started = std::time::Instant::now();
+    assert!(!responds_within(drop, std::time::Duration::from_secs(5)));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A copy whose window does not answer its ping takes nothing: the sender
+/// hears the pipe let go and opens its files itself, as from a closing copy
+/// (#2080's review).
+#[cfg(windows)]
+#[test]
+fn a_copy_whose_window_does_not_answer_takes_nothing() {
+    let pipe = pipe_name(
+        Path::new(&format!("hung-window-{}", std::process::id())),
+        "open-files-test",
+    );
+    let Launch::Serving(server) = claim_or_forward(&pipe, &[]) else {
+        panic!("the test's pipe was already taken");
+    };
+    let held = std::sync::Mutex::new(Vec::new());
+    let (tx, rx) = std::sync::mpsc::channel();
+    server.serve(
+        move || {
+            let hung = |reply| held.lock().unwrap().push(reply);
+            (!responds_within(hung, std::time::Duration::from_millis(200)))
+                .then_some(Refusal::NotResponding)
+        },
+        move |files| {
+            let _ = tx.send(files);
+        },
+    );
+    assert_eq!(
+        forward_within(
+            &pipe,
+            &[PathBuf::from(r"D:\a.dem")],
+            FORWARD_TIMEOUT,
+            ANSWER_WAIT
+        ),
+        Err(HandoverFailed::NotTaken)
+    );
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(300))
+            .is_err()
+    );
+}
+
+/// Studio that has decided to close or restart, while its window is still
+/// there, takes nothing (#2080's review).
+#[cfg(windows)]
+#[test]
+fn a_copy_that_stopped_taking_files_is_closing() {
+    stop_taking_open_files();
+    let app = std::sync::OnceLock::new();
+    assert!(studio_is_closing(&app));
+    assert_eq!(refusal(&app), Some(Refusal::Closing));
+}
+
+/// The pipe's first instance and a client that has sent a whole request and
+/// holds its end, opened to read the answer as a sender does.
+#[cfg(windows)]
+fn waiting_sender(tag: &str) -> (std::fs::File, std::fs::File) {
+    use std::io::Write;
+    let name = pipe_name(
+        Path::new(&format!("{tag}-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let pipe = make_pipe(&wide, PipeInstance::First).unwrap();
+    let mut client = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&name)
+        .unwrap();
+    client.write_all(b"open D:\\a.dem\nend\n").unwrap();
+    assert_eq!(wait_for_client(&pipe), Ok(()));
+    let pipe = std::fs::File::from(pipe);
+    let read = read_request(&pipe, std::time::Duration::from_secs(2));
+    assert_eq!(read.as_deref(), Ok(&b"open D:\\a.dem\nend\n"[..]));
+    (pipe, client)
+}
+
+/// A sender that closes its end without reading the answer (it gave up a
+/// moment before): the files are not taken, so they open once, in the
+/// sender's window (#2080's review).
+#[cfg(windows)]
+#[test]
+fn an_answer_the_sender_never_read_takes_nothing() {
+    let (pipe, client) = waiting_sender("unread");
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(client);
+    });
+    assert!(!answer_taken(&pipe, 1, &|| None));
+    closer.join().unwrap();
+}
+
+/// The control: a sender that reads the answer has its files taken.
+#[cfg(windows)]
+#[test]
+fn an_answer_the_sender_read_takes_the_files() {
+    use std::io::Read;
+    let (pipe, mut client) = waiting_sender("read");
+    let reader = std::thread::spawn(move || {
+        let mut answer = [0u8];
+        client.read_exact(&mut answer).unwrap();
+        answer[0]
+    });
+    assert!(answer_taken(&pipe, 1, &|| None));
+    assert_eq!(reader.join().unwrap(), TAKEN);
+}
+
+/// A sender that holds its end and never reads (frozen) can't hold the
+/// serving thread past the wait.
+#[cfg(windows)]
+#[test]
+fn a_sender_that_never_reads_the_answer_is_let_go() {
+    use std::io::Write;
+    let (mut pipe, client) = waiting_sender("never-reads");
+    // Should the cancel not work, the flush ends when this lets go, and the
+    // test fails on the time and the code rather than hang.
+    let backstop = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        drop(client);
+    });
+    pipe.write_all(&[TAKEN]).unwrap();
+    let wait = std::time::Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let flushed = flush_within(&pipe, wait);
+    let took = started.elapsed();
+    assert_eq!(flushed, Err(995), "after {took:?}");
+    assert!(
+        took >= wait && took < std::time::Duration::from_secs(3),
+        "{took:?}"
+    );
+    backstop.join().unwrap();
+}
+
+/// Opens the pipe `name` to read as the anonymous logon, an identity other
+/// than the user's: the Windows error, or 0 when it opened.
+#[cfg(windows)]
+fn open_error_as_anonymous(name: &str) -> i32 {
+    use windows_sys::Win32::Security::{ImpersonateAnonymousToken, RevertToSelf};
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+    // Safety: no pointers; the impersonation ends before anything else runs
+    // on this thread.
+    unsafe { assert_ne!(ImpersonateAnonymousToken(GetCurrentThread()), 0) };
+    let opened = std::fs::OpenOptions::new().read(true).open(name);
+    // Safety: no pointers.
+    unsafe { assert_ne!(RevertToSelf(), 0) };
+    match opened {
+        Ok(_) => 0,
+        Err(e) => e.raw_os_error().unwrap_or(-1),
+    }
+}
+
+/// Another account can't connect to the pipe, though it is duplex now; the
+/// user's own copies still can (#2080's review, like the hook's pipes, #478).
+#[cfg(windows)]
+#[test]
+fn another_account_cannot_open_the_pipe() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let name = pipe_name(
+        Path::new(&format!("owner-only-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let _pipe = make_pipe(&wide, PipeInstance::First).unwrap();
+    assert_eq!(open_error_as_anonymous(&name), 5);
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&name)
+        .expect("the user's own read-write open");
+
+    // The control: the same open succeeds on a duplex pipe with the default
+    // descriptor.
+    let default = pipe_name(
+        Path::new(&format!("default-dacl-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = default.encode_utf16().chain([0]).collect();
+    // Safety: a NUL-terminated name; no other pointers.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(raw, INVALID_HANDLE_VALUE);
+    // Safety: a pipe handle nothing else owns.
+    let _default = unsafe { OwnedHandle::from_raw_handle(raw) };
+    assert_eq!(open_error_as_anonymous(&default), 0);
 }

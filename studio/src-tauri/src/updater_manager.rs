@@ -322,6 +322,9 @@ mod git_branch_tests {
 
 #[tauri::command]
 pub fn restart_app(app: AppHandle) {
+    // The restart ends this process without the window closing first, so a
+    // file opened from Explorer meanwhile goes to a new window (#2080).
+    crate::open_files::stop_taking_open_files();
     app.restart();
 }
 

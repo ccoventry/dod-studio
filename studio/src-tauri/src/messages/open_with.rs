@@ -71,8 +71,14 @@ pub fn handover_unanswered(waited_secs: f64) -> String {
 }
 
 /// Why a handover failed: the running copy let go of the pipe without taking
-/// the files (it is closing, #2080).
-pub const HANDOVER_NOT_TAKEN: &str = "the running copy is closing and did not take them";
+/// the files (closing, its window not responding, or any other reason, #2080).
+pub const HANDOVER_NOT_TAKEN: &str =
+    "the running copy let go without taking them (it may be closing or not responding)";
+
+/// Studio has decided to close or restart: files opened from Explorer from now
+/// on open in a window of their own (#2080).
+pub const STOPPED_TAKING_FILES: &str =
+    "Open from Explorer: Studio is closing; files opened from now on open in a new window";
 
 /// Another copy handed this one `files` files while this one is closing: not
 /// taken, so that copy opens them in a window of its own (#2080).
@@ -83,9 +89,20 @@ pub fn refused_while_closing(files: usize) -> String {
     )
 }
 
-/// Another copy stopped waiting before this one could say it took its
-/// `files` files (writing the answer gave `code`): that copy opens them
-/// itself, so this one drops them rather than open them twice (#2080).
+/// Another copy handed this one `files` files while this one's window did
+/// not answer within `waited_secs` (not responding): not taken, so that copy
+/// opens them in a window of its own (#2080).
+pub fn refused_while_not_responding(files: usize, waited_secs: f64) -> String {
+    format!(
+        "Open from Explorer: another copy offered {} while this copy's window did not answer within {waited_secs:.1} s; not taken, so that copy opens them itself",
+        file_count(files)
+    )
+}
+
+/// Another copy stopped waiting before it heard that this one took its
+/// `files` files (writing or flushing the answer gave `code`): that copy
+/// opens them itself, so this one drops them rather than open them twice
+/// (#2080).
 pub fn sender_stopped_waiting(files: usize, code: u32) -> String {
     format!(
         "Open from Explorer: another copy stopped waiting before this copy could take its {} (error {code}); that copy opens them itself",

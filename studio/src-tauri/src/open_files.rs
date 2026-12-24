@@ -8,9 +8,10 @@
 //!
 //! A second double-click while Studio runs starts a second copy. That copy
 //! hands its paths to the running one over a named pipe and exits once the
-//! running copy says it took them (#2080): a running copy that is closing or
-//! frozen says nothing, and the second copy opens them in a window of its own
-//! rather than leave them in a pipe nobody reads. The pipe is
+//! running copy says it took them (#2080): a running copy that is closing,
+//! whose window is not responding, or that is frozen outright takes nothing,
+//! and the second copy opens them in a window of its own rather than leave
+//! them with a copy that will never open them. The pipe is
 //! named after this exe's path, so an installed Studio and a dev build never
 //! take each other's files, and a launch with no file to open still opens a
 //! window of its own, as before.
@@ -23,6 +24,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 #[cfg(windows)]
@@ -53,10 +55,24 @@ const TAKEN: u8 = 0x06;
 
 /// How long a copy waits for the running copy to say it took the files
 /// before it opens them itself (#2080). The running copy answers as soon as
-/// it has read the request; it may first spend [`READ_DEADLINE`] on a silent
-/// client ahead of this one, so the wait is that and room to spare.
+/// it has read the request and its window's thread has answered
+/// ([`MAIN_THREAD_WAIT`]); it may first spend [`READ_DEADLINE`] on a silent
+/// client ahead of this one, so the wait is those two and room to spare.
 #[cfg(windows)]
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long the running copy waits for its window's thread to answer before
+/// it takes a request's files. A healthy window answers within milliseconds;
+/// one that doesn't is hung ("Not responding"), and the user may end it with
+/// the files still unopened, so the sender opens them itself (#2080).
+#[cfg(windows)]
+const MAIN_THREAD_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+// A sender must still be waiting when a request held up by a silent client
+// ahead of it is answered.
+#[cfg(windows)]
+const _: () =
+    assert!(ANSWER_WAIT.as_millis() > READ_DEADLINE.as_millis() + MAIN_THREAD_WAIT.as_millis());
 
 /// What the pipe keeps of the running copy's answers until a sender reads
 /// them, so writing one never waits on the sender.
@@ -218,14 +234,15 @@ enum HandoverFailed {
     /// stopped serving (#2052).
     TimedOut { waited: std::time::Duration },
     /// The pipe could not be opened or written, with this error code (2: no
-    /// copy serves it; 5: an older copy, whose pipe only takes requests and
-    /// never answers, #2080).
+    /// copy serves it; 5: refused, by an older copy, whose pipe only takes
+    /// requests and never answers (#2080), or by one running elevated).
     Failed(u32),
-    /// The running copy read nothing back for `waited`: it is frozen, so
-    /// this copy opens the files itself (#2080).
+    /// The running copy read nothing back for `waited`: its pipe thread is
+    /// stuck (the whole process frozen), so this copy opens the files itself
+    /// (#2080).
     Unanswered { waited: std::time::Duration },
     /// The running copy let go of the pipe without taking the files: it is
-    /// closing (#2080).
+    /// closing, or its window is not responding (#2080).
     NotTaken,
 }
 
@@ -444,12 +461,12 @@ impl PipeServer {
 
     /// Serves the pipe on a thread of its own, calling `on_files` with each
     /// request's files, and logs the handed-over files once per burst from
-    /// another thread ([`log_bursts`]). Takes no files while `closing` says
-    /// this copy is on its way out: a sender that waits for an answer then
-    /// opens its files itself (#2080).
-    pub fn serve<C, F>(self, closing: C, on_files: F)
+    /// another thread ([`log_bursts`]). Takes no files while `refuse` gives
+    /// a reason not to (closing, or a window not responding): a sender that
+    /// waits for an answer then opens its files itself (#2080).
+    pub fn serve<C, F>(self, refuse: C, on_files: F)
     where
-        C: Fn() -> bool + Send + 'static,
+        C: Fn() -> Option<Refusal> + Send + 'static,
         F: Fn(Vec<PathBuf>) + Send + 'static,
     {
         let (tally, requests) = std::sync::mpsc::channel();
@@ -468,7 +485,7 @@ impl PipeServer {
         // later copy opens a window of its own: say so.
         if let Err(err) = std::thread::Builder::new()
             .name("open-files-server".into())
-            .spawn(move || serve_loop(self, &closing, on_files, &tally))
+            .spawn(move || serve_loop(self, &refuse, on_files, &tally))
         {
             native::log_markdown(&messages::open_with::server_thread_failed(err));
         }
@@ -477,42 +494,110 @@ impl PipeServer {
     /// Serves the pipe into `pending`. Once `app` holds the app (its `setup`
     /// fills it), each request also tells the page and brings the window to
     /// the front; before that the page takes the files at its own start.
-    /// Takes nothing once Studio is closing ([`studio_is_closing`]).
+    /// Takes nothing once Studio is closing, or while its window is not
+    /// responding ([`refusal`]).
     pub fn serve_into(
         self,
         pending: PendingOpenFiles,
     ) -> Arc<std::sync::OnceLock<tauri::AppHandle>> {
         let app: Arc<std::sync::OnceLock<tauri::AppHandle>> = Arc::default();
         let slot = Arc::clone(&app);
-        let closing_app = Arc::clone(&app);
-        let closing = move || studio_is_closing(&closing_app);
-        self.serve(closing, move |files| {
-            pending.push(&files);
-            let Some(handle) = slot.get() else {
-                return;
-            };
-            use tauri::{Emitter, Manager};
-            let _ = handle.emit(OPEN_FILES_EVENT, ());
-            if let Some(window) = handle.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        });
+        let checked_app = Arc::clone(&app);
+        self.serve(
+            move || refusal(&checked_app),
+            move |files| {
+                pending.push(&files);
+                let Some(handle) = slot.get() else {
+                    return;
+                };
+                use tauri::{Emitter, Manager};
+                let _ = handle.emit(OPEN_FILES_EVENT, ());
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            },
+        );
         app
     }
 }
 
+/// Why a copy takes no files from a sender now (#2080).
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// It is on its way out ([`studio_is_closing`]).
+    Closing,
+    /// Its window's thread did not answer within [`MAIN_THREAD_WAIT`].
+    NotResponding,
+}
+
+/// Set once Studio has decided to close or restart ([`stop_taking_open_files`]),
+/// while its window still exists.
+static STOPPED_TAKING: AtomicBool = AtomicBool::new(false);
+
+/// Marks Studio as closing for files opened from Explorer, so from now on
+/// another copy opens them in a window of its own (#2080). For the moments
+/// between the decision and the window going: the close guard calls it once
+/// every close prompt has said close (it then saves the settings and destroys
+/// the window), and the updater's restart before it restarts. Cannot be
+/// undone: should the close then fail, files opened later still open, in
+/// new windows. Logs it.
+#[tauri::command]
+pub fn stop_taking_open_files() {
+    if !STOPPED_TAKING.swap(true, Ordering::SeqCst) {
+        native::log_markdown(crate::messages::open_with::STOPPED_TAKING_FILES);
+    }
+}
+
 /// Whether this copy is on its way out, so files handed to it now would never
-/// open: its main window has gone, or it is past its last window
-/// (`stop_renders_for_exit` marks that, #1439). Before the app exists the page
-/// is still to come, and takes the files at its start.
+/// open: it has decided to close ([`stop_taking_open_files`]), its main
+/// window has gone, or it is past its last window (`stop_renders_for_exit`
+/// marks that, #1439). Before the app exists the page is still to come, and
+/// takes the files at its start.
 #[cfg(windows)]
 fn studio_is_closing(app: &std::sync::OnceLock<tauri::AppHandle>) -> bool {
     use tauri::Manager;
-    native::hlcr::renderer::is_exiting()
+    STOPPED_TAKING.load(Ordering::SeqCst)
+        || native::hlcr::renderer::is_exiting()
         || app
             .get()
             .is_some_and(|handle| handle.get_webview_window("main").is_none())
+}
+
+/// Why this copy takes no files now, if it doesn't: it is closing, or its
+/// window's thread did not answer a ping within [`MAIN_THREAD_WAIT`]. A hung
+/// window still lets this thread take files (showing them is fire-and-forget),
+/// but they would wait for a window that may never come back: Windows shows
+/// it "Not responding", and the user may end it (#2080). Before the app
+/// exists there is no window to ask, and the page takes the files at its
+/// start.
+#[cfg(windows)]
+fn refusal(app: &std::sync::OnceLock<tauri::AppHandle>) -> Option<Refusal> {
+    if studio_is_closing(app) {
+        return Some(Refusal::Closing);
+    }
+    let handle = app.get()?.clone();
+    let answered = responds_within(
+        move |reply| {
+            // A failed send drops `reply` unrun, which reads as no answer.
+            let _ = handle.run_on_main_thread(reply);
+        },
+        MAIN_THREAD_WAIT,
+    );
+    (!answered).then_some(Refusal::NotResponding)
+}
+
+/// Whether the thread `ping` hands its callback to runs it within `wait`.
+/// `ping` passes the callback on (`run_on_main_thread`); dropping it unrun
+/// counts as no answer, at once.
+fn responds_within(ping: impl FnOnce(Box<dyn FnOnce() + Send>), wait: std::time::Duration) -> bool {
+    let (answer, answered) = std::sync::mpsc::channel();
+    ping(Box::new(move || {
+        // The waiter may have given up: nobody is left to tell.
+        let _ = answer.send(());
+    }));
+    answered.recv_timeout(wait).is_ok()
 }
 
 /// Which instance of the pipe [`make_pipe`] makes.
@@ -533,6 +618,10 @@ fn make_pipe(
     which: PipeInstance,
 ) -> Result<std::os::windows::io::OwnedHandle, u32> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    // No pipe rather than one other accounts can open (#2080's review).
+    // Safety: no pointers.
+    let security =
+        crate::pipe_security::OwnerOnly::new().ok_or_else(|| unsafe { GetLastError() })?;
     // Duplex, so the running copy can say it took a request (#2080).
     let flags = PIPE_ACCESS_DUPLEX
         | if which == PipeInstance::First {
@@ -540,8 +629,8 @@ fn make_pipe(
         } else {
             0
         };
-    // Safety: a NUL-terminated name, no security attributes (the default
-    // DACL: only this user and the system can write to it).
+    // Safety: a NUL-terminated name, and attributes `security` keeps alive
+    // until the call returns (only this user and SYSTEM may open it).
     let raw = unsafe {
         CreateNamedPipeW(
             wide_name.as_ptr(),
@@ -551,7 +640,7 @@ fn make_pipe(
             ANSWER_BUFFER,
             64 * 1024,
             0,
-            std::ptr::null_mut(),
+            security.attributes().cast_mut().cast(),
         )
     };
     if raw == INVALID_HANDLE_VALUE {
@@ -693,7 +782,7 @@ fn log_bursts(
 #[cfg(windows)]
 fn serve_loop<F: Fn(Vec<PathBuf>)>(
     server: PipeServer,
-    closing: &dyn Fn() -> bool,
+    refuse: &dyn Fn() -> Option<Refusal>,
     on_files: F,
     tally: &std::sync::mpsc::Sender<usize>,
 ) {
@@ -750,7 +839,7 @@ fn serve_loop<F: Fn(Vec<PathBuf>)>(
             }
         };
         let files = parse_request(&String::from_utf8_lossy(&request));
-        if asks_for_answer(&request) && !answer_taken(&pipe, files.len(), closing) {
+        if asks_for_answer(&request) && !answer_taken(&pipe, files.len(), refuse) {
             continue;
         }
         if !files.is_empty() {
@@ -762,27 +851,92 @@ fn serve_loop<F: Fn(Vec<PathBuf>)>(
     }
 }
 
-/// Tells a waiting sender that its `files` files are taken, unless this copy
-/// is `closing`. Whether they are: when they aren't, or the sender has
-/// stopped waiting (the answer can't be written), the sender opens them
+/// Tells a waiting sender that its `files` files are taken, unless `refuse`
+/// gives a reason not to. Whether they are: when they aren't, or the sender
+/// has stopped waiting before it read the answer, the sender opens them
 /// itself and this copy drops them, so they open once (#2080). Logs both.
 #[cfg(windows)]
-fn answer_taken(mut pipe: &std::fs::File, files: usize, closing: &dyn Fn() -> bool) -> bool {
+fn answer_taken(
+    mut pipe: &std::fs::File,
+    files: usize,
+    refuse: &dyn Fn() -> Option<Refusal>,
+) -> bool {
     use std::io::Write;
-    if closing() {
-        native::log_markdown(&messages::open_with::refused_while_closing(files));
-        return false;
-    }
-    match pipe.write_all(&[TAKEN]) {
-        Ok(()) => true,
-        Err(e) => {
-            native::log_markdown(&messages::open_with::sender_stopped_waiting(
+    match refuse() {
+        Some(Refusal::Closing) => {
+            native::log_markdown(&messages::open_with::refused_while_closing(files));
+            return false;
+        }
+        Some(Refusal::NotResponding) => {
+            native::log_markdown(&messages::open_with::refused_while_not_responding(
                 files,
-                os_code(&e),
+                MAIN_THREAD_WAIT.as_secs_f64(),
             ));
+            return false;
+        }
+        None => {}
+    }
+    // A written answer only sits in the pipe's buffer: a sender that gave up
+    // a moment before still has its end open, and opens the files too. The
+    // flush returns only once the sender has read it.
+    let heard = pipe
+        .write_all(&[TAKEN])
+        .map_err(|e| os_code(&e))
+        .and_then(|()| flush_within(pipe, ANSWER_WAIT));
+    match heard {
+        Ok(()) => true,
+        Err(code) => {
+            native::log_markdown(&messages::open_with::sender_stopped_waiting(files, code));
             false
         }
     }
+}
+
+/// Waits until the client of `pipe` has read all that was written to it, or
+/// gives the error code: the client closed its end unread (broken pipe), or
+/// `wait` ran out and the wait was cancelled (995). A sender reads or closes
+/// within its own wait, so only a frozen sender meets the limit, which keeps
+/// it from holding this thread, and every later sender, for ever.
+#[cfg(windows)]
+fn flush_within(pipe: &std::fs::File, wait: std::time::Duration) -> Result<(), u32> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+    use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
+    // Safety: no pointers.
+    let raw = unsafe { OpenThread(THREAD_TERMINATE, 0, GetCurrentThreadId()) };
+    // Safety: a thread handle nothing else owns, when there is one.
+    let this_thread = (!raw.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(raw) });
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        if let Some(thread) = &this_thread {
+            // Without the watch (no handle, or no thread) the flush is
+            // unbounded, which only a frozen sender would notice.
+            let _ = std::thread::Builder::new()
+                .name("open-files-answer-watch".into())
+                .spawn_scoped(scope, move || {
+                    if finished.recv_timeout(wait)
+                        == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    {
+                        // Safety: a thread handle this function owns.
+                        unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
+                    }
+                });
+        }
+        // Safety: a pipe handle `pipe` owns.
+        let flushed = unsafe { FlushFileBuffers(pipe.as_raw_handle()) } != 0;
+        // Safety: no pointers.
+        let result = if flushed {
+            Ok(())
+        } else {
+            Err(unsafe { GetLastError() })
+        };
+        // The watch may have gone (it could not start).
+        let _ = done.send(());
+        // The scope waits for the watch to end before this thread does any
+        // other I/O it could cancel.
+        result
+    })
 }
 
 #[cfg(windows)]
