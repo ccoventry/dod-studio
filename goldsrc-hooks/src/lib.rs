@@ -449,6 +449,7 @@ mod player_names;
 mod player_overrides;
 mod player_table;
 mod plugin_text;
+mod plural;
 mod pmove_guard;
 mod position;
 mod pov_crosshair_gap;

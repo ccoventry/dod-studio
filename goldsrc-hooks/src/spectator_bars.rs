@@ -70,6 +70,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::setting::Cvar;
 
 /// Hides the spectator panel: the bands and everything on them.
@@ -333,14 +334,15 @@ pub fn status_line() -> Option<String> {
     }
     let hidden = HIDE.load(Ordering::Relaxed);
     Some(format!(
-        "spectator bars: {} ({NAME} = {}; {} panel paint(s) skipped so far)",
+        "spectator bars: {} ({NAME} = {}; {} panel {} skipped so far)",
         if hidden {
             "the spectator panel is hidden"
         } else {
             "nothing hidden"
         },
         hidden as u8,
-        SKIPPED.load(Ordering::Relaxed)
+        SKIPPED.load(Ordering::Relaxed),
+        plural(SKIPPED.load(Ordering::Relaxed), "paint", "paints")
     ))
 }
 

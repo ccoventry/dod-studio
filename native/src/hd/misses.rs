@@ -185,13 +185,13 @@ fn style_of(summary: &str) -> Option<String> {
     Some(rest[..rest.find('"')?].to_string())
 }
 
-/// `..., 5 different texture(s) (style ...` -> 5; `every HD-eligible
+/// `..., 5 different textures (style ...` -> 5 (or `1 different texture`); `every HD-eligible
 /// texture ... was replaced` -> 0.
 fn textures_of(summary: &str) -> Option<usize> {
     if summary.starts_with("every HD-eligible texture") {
         return Some(0);
     }
-    let head = &summary[..summary.find(" different texture(s)")?];
+    let head = &summary[..summary.find(" different texture")?];
     head.rsplit(' ').next()?.parse().ok()
 }
 
@@ -282,7 +282,7 @@ mod tests {
     /// Two lists in one log, as the hook writes them: the second one wins.
     const LOG: &str = "\
 [17:24:31.261] [demo   548.425] [dodstudio_goldsrc_hooks] texture_hires: ds_debug_hd_misses --
-ds_debug_hd_misses: 1 miss(es) this session, 1 different texture(s) (style \"ultrasharp\"). A texture several maps use is listed under each of them.
+ds_debug_hd_misses: 1 miss this session, 1 different texture (style \"ultrasharp\"). A texture several maps use is listed under each of them.
 == dod_railroad2_test: 1 (1 on purpose, 0 shared with other maps) ==
 -- left alone on purpose (1):
   world  black  32x32, tool texture, never built
@@ -291,7 +291,7 @@ ds_debug_hd_misses: 1 miss(es) this session, 1 different texture(s) (style \"ult
 ds_hud_hide_scoreboard = 0 -- the scoreboard behaves normally
 
 [22:05:57.463] [demo   828.700] [dodstudio_goldsrc_hooks] texture_hires: ds_debug_hd_misses --
-ds_debug_hd_misses: 5 miss(es) this session, 4 different texture(s) (style \"plain\"). A texture several maps use is listed under each of them.
+ds_debug_hd_misses: 5 misses this session, 4 different textures (style \"plain\"). A texture several maps use is listed under each of them.
 == dod_anzio: 3 (1 on purpose, 1 shared with other maps) ==
 -- HD file is for a different version of the texture (1):
   world  bido_wall1  128x128, built from other pixels (2 loads)
@@ -314,7 +314,7 @@ ds_debug_hd_misses: 5 miss(es) this session, 4 different texture(s) (style \"pla
         let report = parse_last(LOG).unwrap();
         assert_eq!(report.time, "22:05:57");
         assert_eq!(report.style.as_deref(), Some("plain"));
-        assert!(report.summary.starts_with("5 miss(es) this session"));
+        assert!(report.summary.starts_with("5 misses this session"));
         assert_eq!(report.textures, Some(4));
         let maps: Vec<_> = report.maps.iter().map(|m| m.map.as_str()).collect();
         assert_eq!(maps, ["dod_anzio", "dod_caen"]);
@@ -417,7 +417,7 @@ ds_debug_hd_misses: 5 miss(es) this session, 4 different texture(s) (style \"pla
             "\" ({n} frame loads)\"",
             "\" ({n} loads)\"",
             "(style {style:?})",
-            "\", {} different texture(s)\"",
+            "\", {} different {}\"",
             "\"{MISSES_NAME}: every HD-eligible texture loaded {scope}",
         ] {
             assert!(hook.contains(format), "{format}");

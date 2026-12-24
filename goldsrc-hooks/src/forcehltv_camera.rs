@@ -61,6 +61,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::engine;
+use crate::plural::counted;
 
 /// Set at start-up from `GOLDSRC_HOOKS_FORCEHLTV_CAMERA`; cleared by
 /// [`check_slot`] when the client is not the one checked.
@@ -183,14 +184,14 @@ pub fn clear_stale_death(player: i32) -> bool {
 /// The `ds_debug_status` line.
 pub fn status_line() -> String {
     format!(
-        "forcehltv camera: {}, put back {} time(s), the recorder's stale \"dead\" cleared after {} switch(es) this session",
+        "forcehltv camera: {}, put back {}, the recorder's stale \"dead\" cleared after {} this session",
         if ENABLED.load(Ordering::Relaxed) {
             "on (the viewer's slot can't move a POV demo's HLTV camera)"
         } else {
             "off (GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0, or a client.dll not checked)"
         },
-        KEPT.load(Ordering::Relaxed),
-        REVIVED.load(Ordering::Relaxed)
+        counted(KEPT.load(Ordering::Relaxed), "time", "times"),
+        counted(REVIVED.load(Ordering::Relaxed), "switch", "switches")
     )
 }
 

@@ -254,6 +254,7 @@ use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE
 use crate::detour;
 use crate::engine;
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::scan;
 use crate::setting::Cvar;
 
@@ -1147,13 +1148,18 @@ fn misses_report(only_map: Option<&str>) -> Vec<String> {
     let unique = if only_map.is_some() {
         String::new()
     } else {
-        format!(", {} different texture(s)", log.entries.len())
+        format!(
+            ", {} different {}",
+            log.entries.len(),
+            plural(log.entries.len(), "texture", "textures")
+        )
     };
     lines.insert(
         0,
         format!(
-            "{MISSES_NAME}: {total} miss(es) {scope}{unique} (style {style:?}). \
-             A texture several maps use is listed under each of them.\n"
+            "{MISSES_NAME}: {} {scope}{unique} (style {style:?}). \
+             A texture several maps use is listed under each of them.\n",
+            counted(total, "miss", "misses")
         ),
     );
     let dropped = MISSES_DROPPED.load(Ordering::Relaxed);
@@ -1721,17 +1727,18 @@ fn build_detail_index() -> HashMap<String, String> {
             )
         };
     }
-    build_folder_index(DETAIL_DIR, "HD detail texture(s)")
+    build_folder_index(DETAIL_DIR, ("HD detail texture", "HD detail textures"))
 }
 
 fn build_sky_index() -> HashMap<String, String> {
-    build_folder_index(SKY_DIR, "HD sky face(s)")
+    build_folder_index(SKY_DIR, ("HD sky face", "HD sky faces"))
 }
 
 /// Every file in `<type_dir>/<style>` and `<type_dir>/overrides` (overrides
 /// winning), keyed by its lowercased path relative to that folder, mapped to
 /// its path relative to [`hd_base`] (and so to the engine's search paths).
-fn build_folder_index(type_dir: &str, what: &str) -> HashMap<String, String> {
+/// `what` names one and many of the files, for the log line.
+fn build_folder_index(type_dir: &str, what: (&str, &str)) -> HashMap<String, String> {
     // `file_type` never follows a junction, so a link is indexed as a name
     // and never entered; the depth cap bounds the rest (#376).
     const MAX_DEPTH: usize = 16;
@@ -1757,8 +1764,8 @@ fn build_folder_index(type_dir: &str, what: &str) -> HashMap<String, String> {
         walk(&hd_base().join(&sub), "", 0, &mut found);
         unsafe {
             crate::debug::report(&format!(
-                "texture_hires: indexed {} {what} in {sub}",
-                found.len()
+                "texture_hires: indexed {} in {sub}",
+                counted(found.len(), what.0, what.1)
             ))
         };
         for rel in found {
@@ -2144,7 +2151,8 @@ fn build_index_in(type_dir: &str) -> Index {
         }
         unsafe {
             crate::debug::report(&format!(
-                "texture_hires: indexed {found} replacement(s) in {sub}"
+                "texture_hires: indexed {} in {sub}",
+                counted(found, "replacement", "replacements")
             ))
         };
     }
@@ -2750,10 +2758,13 @@ unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const Atomi
                 path
             }
             None if has_name => {
+                let named = index.files.keys().filter(|(n, _)| *n == stem).count();
                 return skip(
                     Miss::WrongVersion,
                     &format!(
-                        "replacement(s) named {stem:?} exist, none for this content (needs {}.tga)",
+                        "{} named {stem:?} {}, none for this content (needs {}.tga)",
+                        counted(named, "replacement", "replacements"),
+                        plural(named, "exists", "exist"),
                         hd_key(&stem, hash)
                     ),
                 );
@@ -3896,31 +3907,40 @@ pub fn status() -> String {
     };
     let files = INDEX
         .peek()
-        .map(|i| format!("{} file(s) in {}", i.files.len(), i.dir.display()))
+        .map(|i| {
+            format!(
+                "{} in {}",
+                counted(i.files.len(), "file", "files"),
+                i.dir.display()
+            )
+        })
         .unwrap_or_else(|| not_read(&WORLD_SEEN, "load another demo"));
     let models = format!(
-        "{} of {} model skin load(s) replaced ({})",
+        "{} of {} model skin {} replaced ({})",
         MODEL_REPLACED.load(Ordering::Relaxed),
         MODEL_SEEN.load(Ordering::Relaxed),
+        plural(MODEL_SEEN.load(Ordering::Relaxed), "load", "loads"),
         MODEL_INDEX
             .peek()
-            .map(|i| format!("{} file(s)", i.files.len()))
+            .map(|i| counted(i.files.len(), "file", "files"))
             .unwrap_or_else(|| not_read(&MODEL_SEEN, "restart the game"))
     );
     let sprites = format!(
-        "{} of {} sprite frame load(s) replaced ({})",
+        "{} of {} sprite frame {} replaced ({})",
         SPRITE_REPLACED.load(Ordering::Relaxed),
         SPRITE_SEEN.load(Ordering::Relaxed),
+        plural(SPRITE_SEEN.load(Ordering::Relaxed), "load", "loads"),
         SPRITE_INDEX
             .peek()
-            .map(|i| format!("{} file(s)", i.files.len()))
+            .map(|i| counted(i.files.len(), "file", "files"))
             .unwrap_or_else(|| not_read(&SPRITE_SEEN, "restart the game"))
     );
     // Same folder as the world sprites, so no file count of its own.
     let hud = format!(
-        "{} of {} HUD sprite load(s) replaced (from the sprites folder, uploaded with mipmaps; LOD bias {} on {}; soft kill-feed edges: {})",
+        "{} of {} HUD sprite {} replaced (from the sprites folder, uploaded with mipmaps; LOD bias {} on {}; soft kill-feed edges: {})",
         HUD_REPLACED.load(Ordering::Relaxed),
         HUD_SEEN.load(Ordering::Relaxed),
+        plural(HUD_SEEN.load(Ordering::Relaxed), "load", "loads"),
         crate::hud_sprite_lod::HUD_LOD_BIAS,
         HUD_BIASED.load(Ordering::Relaxed),
         match (
@@ -3929,26 +3949,28 @@ pub fn status() -> String {
         ) {
             (soft, _) if soft.is_empty() => "none".to_string(),
             (soft, draws) => format!(
-                "{soft}, {} icon(s) without the rows the icon below owns{}",
-                crate::hud_sprite_edges::trim_count(),
+                "{soft}, {} without the rows the icon below owns{}",
+                counted(crate::hud_sprite_edges::trim_count(), "icon", "icons"),
                 if draws.is_empty() {
                     String::new()
                 } else {
                     format!(", {draws}")
                 }
             ),
-        },
+        }
     );
     let decals = format!(
-        "{} of {} decal load(s) replaced ({}), of which {} of {} player spray(s) as Studio's Players table says",
+        "{} of {} decal {} replaced ({}), of which {} of {} player {} as Studio's Players table says",
         DECAL_REPLACED.load(Ordering::Relaxed),
         DECAL_SEEN.load(Ordering::Relaxed),
+        plural(DECAL_SEEN.load(Ordering::Relaxed), "load", "loads"),
         DECAL_INDEX
             .peek()
-            .map(|i| format!("{} file(s)", i.files.len()))
+            .map(|i| counted(i.files.len(), "file", "files"))
             .unwrap_or_else(|| not_read(&DECAL_SEEN, "restart the game")),
         SPRAY_REPLACED.load(Ordering::Relaxed),
         SPRAY_SEEN.load(Ordering::Relaxed),
+        plural(SPRAY_SEEN.load(Ordering::Relaxed), "spray", "sprays")
     );
     let renamed = match RENAMED.load(Ordering::Relaxed) {
         0 => String::new(),
@@ -3976,14 +3998,16 @@ pub fn status() -> String {
                 .filter(|(w, ..)| *w == Miss::OnPurpose)
                 .count();
             format!(
-                "; {} texture(s) kept their original ({} of them on purpose) -- {MISSES_NAME} lists them by map",
-                m.entries.len(),
-                on_purpose
+                "; {} kept {} original ({} of them on purpose) -- {MISSES_NAME} lists {} by map",
+                counted(m.entries.len(), "texture", "textures"),
+                plural(m.entries.len(), "its", "their"),
+                on_purpose,
+                plural(m.entries.len(), "it", "them")
             )
         })
         .unwrap_or_default();
     format!(
-        "{NAME}: {HD_NAME} {}{}; style {:?}; {replaced} of {world} world texture load(s) replaced{renamed}{last}{leftovers}; {files}; {models}; {sprites}; {hud}; {decals}; {} sky face(s) from {SKY_DIR}; ceiling {}; detail textures {}, {} loaded from {DETAIL_DIR} (logging {}){misses}",
+        "{NAME}: {HD_NAME} {}{}; style {:?}; {replaced} of {world} world texture {} replaced{renamed}{last}{leftovers}; {files}; {models}; {sprites}; {hud}; {decals}; {} sky {} from {SKY_DIR}; ceiling {}; detail textures {}, {} loaded from {DETAIL_DIR} (logging {}){misses}",
         if enabled() { "1 (on)" } else { "0 (off)" },
         if CHANGED_MID_SESSION.load(Ordering::Relaxed) {
             ", changed this session: some of what's loaded is still the old way until a restart"
@@ -3991,7 +4015,9 @@ pub fn status() -> String {
             ""
         },
         style_label(),
+        plural(world, "load", "loads"),
         SKY_REPLACED.load(Ordering::Relaxed),
+        plural(SKY_REPLACED.load(Ordering::Relaxed), "face", "faces"),
         if CEILING_RAISED.load(Ordering::Relaxed) {
             "up to 4096x4096, gl_max_size decides"
         } else {

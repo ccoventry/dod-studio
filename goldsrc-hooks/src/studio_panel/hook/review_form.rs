@@ -58,6 +58,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 use crate::deathmsg::font::hook::{FontTallFn, SURFACE_GET_FONT_TALL};
+use crate::plural::counted;
 use crate::review_form::{BoxCheck, BoxFont, FormView, LaidOutControl};
 
 /// The window's panel name, which its `.res` entry is keyed by.
@@ -310,8 +311,10 @@ unsafe fn scale_layout(vgui: &Vgui, vp: Vpanel) {
             }
         }
         trace(&format!(
-            "scaled by {}/{} for a font that grows with the screen: {wide}x{tall}, {scaled} control(s)",
-            scale.0, scale.1
+            "scaled by {}/{} for a font that grows with the screen: {wide}x{tall}, {}",
+            scale.0,
+            scale.1,
+            counted(scaled, "control", "controls")
         ));
     }
 }

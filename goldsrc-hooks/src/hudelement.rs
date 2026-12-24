@@ -142,6 +142,7 @@
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine;
+use crate::plural::plural;
 
 /// `Draw` is the fourth virtual: destructor, `Init`, `VidInit`, `Draw`.
 const DRAW_SLOT: usize = 3;
@@ -410,8 +411,9 @@ pub fn status() -> String {
         return "every HUD element draws normally".to_string();
     }
     format!(
-        "{} HUD element(s) stubbed at the vftable: {}",
+        "{} HUD {} stubbed at the vftable: {}",
         hidden.len(),
+        plural(hidden.len(), "element", "elements"),
         hidden.join(", ")
     )
 }

@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine;
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 
 pub const COMMAND_NAMES: &[&str] = &[COMMAND];
 const COMMAND: &str = console_name!("debug_msglog");
@@ -188,7 +189,11 @@ fn hex_dump(bytes: &[u8]) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     if bytes.len() > MAX_DUMP {
-        out.push_str(&format!(" … ({} more byte(s))", bytes.len() - MAX_DUMP));
+        out.push_str(&format!(
+            " … ({} more {})",
+            bytes.len() - MAX_DUMP,
+            plural(bytes.len() - MAX_DUMP, "byte", "bytes")
+        ));
     }
     out
 }
@@ -230,7 +235,8 @@ unsafe extern "C" fn hooked_msg(name: *const c_char, size: i32, buf: *mut c_void
             if !repeat {
                 unsafe {
                     crate::debug::report(&format!(
-                        "msglog: {name} ({size} byte(s)) {}",
+                        "msglog: {name} ({}) {}",
+                        counted(size, "byte", "bytes"),
                         hex_dump(bytes)
                     ))
                 };
@@ -359,7 +365,10 @@ fn status() -> String {
     match WANTED.lock() {
         Ok(w) => match &*w {
             Wanted::None => format!("{COMMAND} = logging nothing\n"),
-            Wanted::All => format!("{COMMAND} = logging all {} message(s)\n", MESSAGES.len()),
+            Wanted::All => format!(
+                "{COMMAND} = logging all {}\n",
+                counted(MESSAGES.len(), "message", "messages")
+            ),
             Wanted::Names(names) => format!("{COMMAND} = logging {}\n", names.join(", ")),
         },
         Err(_) => format!("{COMMAND} = (lock poisoned)\n"),
@@ -430,7 +439,10 @@ fn dispatch(argv: &[String]) -> String {
             *w = Wanted::All;
         }
         ACTIVE.store(true, Ordering::Relaxed);
-        return format!("{COMMAND}: logging all {} message(s)\n", MESSAGES.len());
+        return format!(
+            "{COMMAND}: logging all {}\n",
+            counted(MESSAGES.len(), "message", "messages")
+        );
     }
     // Anything else is a list of message names, replacing whatever was
     // wanted before -- the same "each call restates the whole set" shape
@@ -439,7 +451,8 @@ fn dispatch(argv: &[String]) -> String {
         Ok(names) => names,
         Err(unknown) => {
             return format!(
-                "{COMMAND}: no message(s) called {}\n{}",
+                "{COMMAND}: no {} called {}\n{}",
+                plural(unknown.len(), "message", "messages"),
                 unknown.join(", "),
                 usage()
             );

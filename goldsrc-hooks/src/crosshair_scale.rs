@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use crate::hud_sprites::Wrect;
 use crate::names::console_name;
 use crate::player_crosshair::{Sheet, is_crosshair_draw};
+use crate::plural::counted;
 use crate::setting::Setting;
 
 /// The cvar's name. Registered in `commands/install.rs`.
@@ -376,13 +377,15 @@ fn status_text(scale: f32, draw: CrosshairDraw, (w, h): (i32, i32), draws: u32) 
     };
     let fit = match draw {
         CrosshairDraw::PixelPerfect => format!(
-            "its {w}x{h} rect fitted by {} x {} so each texel is one pixel ({draws} draw(s) this session)",
+            "its {w}x{h} rect fitted by {} x {} so each texel is one pixel ({} this session)",
             side(w),
-            side(h)
+            side(h),
+            counted(draws, "draw", "draws")
         ),
         CrosshairDraw::Engine => format!(
-            "{} 0: its {w}x{h} rect is the engine's own stretched draw ({draws} draw(s) this session)",
-            PIXEL_PERFECT.name
+            "{} 0: its {w}x{h} rect is the engine's own stretched draw ({} this session)",
+            PIXEL_PERFECT.name,
+            counted(draws, "draw", "draws")
         ),
     };
     if scale != 1.0 {

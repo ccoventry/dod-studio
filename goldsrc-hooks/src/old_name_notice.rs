@@ -65,6 +65,7 @@ use std::ffi::CString;
 
 use crate::names::console_name;
 use crate::old_names::{MEANING_CHANGED, OLD_NAMES};
+use crate::plural::{counted, plural};
 
 /// The `ds_` names renamed since #555, in `old_names.rs`'s order.
 pub(crate) fn old_ds_names() -> Vec<&'static str> {
@@ -268,8 +269,9 @@ pub(crate) fn install() {
     crate::commands::add_commands(&names, command);
     unsafe {
         crate::debug::report(&format!(
-            "old_name_notice: registered {} renamed name(s), {} of them passed on to the new name",
+            "old_name_notice: registered {} renamed {}, {} of them passed on to the new name",
             names.len(),
+            plural(names.len(), "name", "names"),
             names
                 .iter()
                 .filter(|name| row(name).is_some_and(is_passed_on))
@@ -298,9 +300,9 @@ unsafe extern "C" fn command() {
     let outcome = pass_on(row, target, args);
     unsafe {
         crate::debug::report(&format!(
-            "old_name_notice: {} with {} argument(s) -> {outcome}",
+            "old_name_notice: {} with {} -> {outcome}",
             row.old,
-            args.len()
+            counted(args.len(), "argument", "arguments")
         ))
     };
 }

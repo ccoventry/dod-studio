@@ -1,11 +1,11 @@
 //! App text picks the singular or the plural word by its count ("1 take",
 //! "2 takes"), never "take(s)" (#2302): `native::utils::plural` holds the
-//! helper for `native` and Studio's backend. This reads the string literals
-//! of every tracked `.rs` file of `native`, `studio/src-tauri`,
-//! `hl-demo-auditor` and `analysis` and fails with `file:line` for each word
-//! followed by `(s)`, `(es)` or `(ies)`. The JavaScript side has
-//! `plural_brackets_js.rs`; `goldsrc-hooks` (its console and log lines) is
-//! not read yet.
+//! helper for `native` and Studio's backend, `goldsrc-hooks::plural` the
+//! hook's (it builds without `native`). This reads the string literals of
+//! every tracked `.rs` file of `native`, `studio/src-tauri`,
+//! `hl-demo-auditor`, `goldsrc-hooks` and `analysis` and fails with
+//! `file:line` for each word followed by `(s)`, `(es)` or `(ies)`. The
+//! JavaScript side has `plural_brackets_js.rs`.
 //!
 //! Comments are not read: a comment may say "the demo(s) that stay" about
 //! the code. Test files are read too, since a test that expects "take(s)"
@@ -22,22 +22,17 @@ mod source_tree;
 use source_tree::{read, relative, tracked_files};
 
 /// `(file, reason)` pairs whose bracketed plurals are deliberate. Keep it short.
-const ALLOWED: &[(&str, &str)] = &[
-    (
-        "native/src/hd/misses.rs",
-        "parses the hook's ds_debug_hd_misses line (goldsrc-hooks/src/texture_hires.rs), which still says \"miss(es)\"; the two change together",
-    ),
-    (
-        "native/src/hd/preview.rs",
-        "quotes the lines goldsrc-hooks/tools/hd/compare.py prints, which it parses",
-    ),
-];
+const ALLOWED: &[(&str, &str)] = &[(
+    "native/src/hd/preview.rs",
+    "quotes the lines goldsrc-hooks/tools/hd/compare.py prints, which it parses",
+)];
 
 /// The crates whose strings reach the user.
 const ROOTS: &[&str] = &[
     "native/src/",
     "studio/src-tauri/src/",
     "hl-demo-auditor/src/",
+    "goldsrc-hooks/src/",
     "analysis/src/",
 ];
 

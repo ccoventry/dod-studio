@@ -752,7 +752,7 @@ fn misses_are_listed_under_every_map_that_uses_them() {
     assert!(at("== dod_anzio") < at(&format!("== {NO_MAP}: 1")));
     assert!(report.contains("sprites/a.spr  y (2 frame loads) [also on dod_anzio]"));
     assert!(report.contains("sprites/a.spr  y (2 frame loads) [also on dod_zalec]"));
-    assert!(report.contains("7 miss(es) this session, 5 different texture(s)"));
+    assert!(report.contains("7 misses this session, 5 different textures"));
     // Within a map, worst first.
     let zalec = &report[at("== dod_zalec")..at("== dod_anzio")];
     let wrong = zalec.find(Miss::WrongVersion.heading()).unwrap();
@@ -761,7 +761,7 @@ fn misses_are_listed_under_every_map_that_uses_them() {
     assert!(wrong < none && none < fine);
 
     let anzio = misses_report(Some("DOD_ANZIO")).concat();
-    assert!(anzio.contains("3 miss(es) on DOD_ANZIO (style"));
+    assert!(anzio.contains("3 misses on DOD_ANZIO (style"));
     assert!(!anzio.contains("== dod_zalec"));
     assert!(
         misses_report(Some("dod_caen"))

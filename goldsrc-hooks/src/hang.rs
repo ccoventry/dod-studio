@@ -94,6 +94,7 @@ use crate::minidump::{DumpKind, Dumper};
 use crate::names::console_name;
 use crate::setting::Cvar;
 
+use crate::plural::plural;
 use names::Kind;
 
 mod names;
@@ -254,7 +255,8 @@ pub fn status_line() -> Option<String> {
     };
     Some(format!(
         "hang reporter: {when}; {hangs} reported this session, {resumed} of them came back; \
-         {slow} long load(s) that kept loading textures and came back, not reported"
+         {slow} long {} that kept loading textures and came back, not reported",
+        plural(slow, "load", "loads")
     ))
 }
 

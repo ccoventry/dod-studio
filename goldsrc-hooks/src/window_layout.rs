@@ -67,6 +67,7 @@
 use std::collections::BTreeMap;
 
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 use crate::setting::Setting;
 
 pub const RESIZABLE_NAME: &str = console_name!("ui_resizable_windows");
@@ -728,9 +729,10 @@ mod hook {
                         None => {
                             let design = api.design(vp);
                             crate::debug::report(&format!(
-                                "window_layout: {} -- {} control(s) follow its size",
+                                "window_layout: {} -- {} {} its size",
                                 window.key,
-                                design.children.len()
+                                counted(design.children.len(), "control", "controls"),
+                                plural(design.children.len(), "follows", "follow")
                             ));
                             window.design = Some(design);
                         }
@@ -789,9 +791,10 @@ mod hook {
                 let written = std::fs::write(&path, render(saved)).is_ok();
                 unsafe {
                     crate::debug::report(&format!(
-                        "window_layout: {} {} window position(s) to {}",
+                        "window_layout: {} {} window {} to {}",
                         if written { "saved" } else { "could not save" },
                         saved.len(),
+                        plural(saved.len(), "position", "positions"),
                         path.display()
                     ))
                 };

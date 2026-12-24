@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
 use crate::cmd_list::{self, call_real, wrap};
+use crate::plural::counted;
 
 /// Whether to serve the pipe at all -- `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -216,13 +217,13 @@ pub fn pipe_in_use() -> bool {
 pub fn status_line() -> Option<String> {
     WRAPPED.load(Ordering::Relaxed).then(|| {
         format!(
-            "events pipe: {}, {} line(s) waiting",
+            "events pipe: {}, {} waiting",
             if server::CONNECTED.load(Ordering::Relaxed) {
                 "Studio connected"
             } else {
                 "no reader"
             },
-            PENDING.load(Ordering::Relaxed)
+            counted(PENDING.load(Ordering::Relaxed), "line", "lines")
         )
     })
 }

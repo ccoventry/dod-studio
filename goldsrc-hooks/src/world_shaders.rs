@@ -54,6 +54,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::engine::{self, ClEngineFuncsPartial, CvarSPartial};
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::setting::Cvar;
 
 pub const NAME: &str = console_name!("map_allow_shaders");
@@ -195,7 +196,8 @@ pub fn poll() {
         let n = RAISES.fetch_add(1, Ordering::Relaxed) + 1;
         unsafe {
             crate::debug::report(&format!(
-                "world_shaders: sv_allow_shaders was 0 during playback, set to 1 ({n} time(s) so far)"
+                "world_shaders: sv_allow_shaders was 0 during playback, set to 1 ({} so far)",
+                counted(n, "time", "times")
             ))
         };
     }
@@ -211,8 +213,9 @@ pub fn status_line() -> Option<String> {
     let engfuncs = engine::engfuncs()?;
     let engine_side = match target(engfuncs) {
         Some(t) => format!(
-            "sv_allow_shaders value {} (the console shows the string, which stays \"0\"), raised {raises} time(s)",
-            unsafe { (*t).value }
+            "sv_allow_shaders value {} (the console shows the string, which stays \"0\"), raised {}",
+            unsafe { (*t).value },
+            counted(raises, "time", "times")
         ),
         None => "no sv_allow_shaders on this engine (pre-Anniversary)".to_string(),
     };

@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use crate::plural::plural;
 use analysis::cache::DemoPlayers;
 
 /// Bumped when players files were written, so a filtered list is filtered
@@ -53,7 +54,8 @@ pub fn ensure_filled() {
             }
             unsafe {
                 crate::debug::report(&format!(
-                    "demo_rosters: wrote {written} missing players file(s) under {}",
+                    "demo_rosters: wrote {written} missing players {} under {}",
+                    plural(written, "file", "files"),
                     root.display()
                 ))
             };

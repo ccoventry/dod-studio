@@ -62,6 +62,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::names::console_name;
+use crate::plural::{counted, plural};
 // The same waits as the review's (#1994): a demo that hasn't loaded in
 // `LOAD_TIMEOUT` has its load stopped and is skipped.
 use crate::review_load::{LOAD_TIMEOUT, SETTLE_FRAMES, UNSEEN_LOAD_FRAMES};
@@ -174,9 +175,10 @@ pub(crate) fn parse(text: &str) -> Result<Plan, String> {
         let need = |n: usize| -> Result<(), String> {
             if fields.len() < n {
                 Err(format!(
-                    "line {number}: \"{}\" needs {} tab-separated field(s)",
+                    "line {number}: \"{}\" needs {} tab-separated {}",
                     fields[0].trim(),
-                    n - 1
+                    n - 1,
+                    plural(n - 1, "field", "fields")
                 ))
             } else {
                 Ok(())
@@ -567,8 +569,8 @@ fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
 fn finish(guard: &mut Option<Batch>) {
     let Some(batch) = guard.take() else { return };
     say(&format!(
-        "done: {} demo(s) in {:.0} s{}{}",
-        batch.plan.demos.len(),
+        "done: {} in {:.0} s{}{}",
+        counted(batch.plan.demos.len(), "demo", "demos"),
         batch.started.elapsed().as_secs_f64(),
         if batch.skipped.is_empty() {
             String::new()
@@ -654,7 +656,7 @@ pub fn poll() {
             };
             let plan = &batch.plan.demos[batch.at];
             trace(&format!(
-                "demo {} of {}: loaded in {:.1} s, clock {:.1} ({:.1}..{:.1}); {} init command(s), {} timed",
+                "demo {} of {}: loaded in {:.1} s, clock {:.1} ({:.1}..{:.1}); {} init {}, {} timed",
                 batch.at + 1,
                 batch.plan.demos.len(),
                 since.elapsed().as_secs_f64(),
@@ -662,6 +664,7 @@ pub fn poll() {
                 c.start,
                 c.end,
                 plan.init.len(),
+                plural(plan.init.len(), "command", "commands"),
                 plan.entries.len()
             ));
             for line in plan.init.clone() {
@@ -697,9 +700,10 @@ pub fn poll() {
             }
             let beat = if beat.elapsed() >= HEARTBEAT {
                 trace(&format!(
-                    "demo {}: clock {:.1}, {left} timed line(s) left",
+                    "demo {}: clock {:.1}, {left} timed {} left",
                     batch.at + 1,
-                    c.now
+                    c.now,
+                    plural(left, "line", "lines")
                 ));
                 Instant::now()
             } else {
@@ -939,8 +943,9 @@ fn act(
                 skip(
                     guard,
                     format!(
-                        "the demo ended at {:.1} s with {left} timed line(s) not run",
-                        c.end
+                        "the demo ended at {:.1} s with {left} timed {} not run",
+                        c.end,
+                        plural(left, "line", "lines")
                     ),
                 );
             } else {
@@ -968,8 +973,9 @@ fn start(path: &str) {
     };
     let timed: usize = plan.demos.iter().map(|d| d.entries.len()).sum();
     say(&format!(
-        "{} demo(s), {timed} timed line(s), from {path}",
-        plan.demos.len()
+        "{}, {timed} timed {}, from {path}",
+        counted(plan.demos.len(), "demo", "demos"),
+        plural(timed, "line", "lines")
     ));
     // An earlier batch in this game (#725) ended long ago: its end is not
     // this one's.
@@ -1010,9 +1016,10 @@ pub unsafe extern "C" fn command() {
                         since.elapsed().as_secs_f64()
                     ),
                     Phase::Playing { cursor, .. } => format!(
-                        "{} of {} timed line(s) run",
+                        "{} of {} timed {} run",
                         cursor.next,
-                        b.plan.demos[b.at].entries.len()
+                        b.plan.demos[b.at].entries.len(),
+                        plural(b.plan.demos[b.at].entries.len(), "line", "lines")
                     ),
                 };
                 say(&format!(

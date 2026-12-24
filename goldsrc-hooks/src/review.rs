@@ -79,6 +79,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::names::console_name;
+use crate::plural::counted;
 use crate::review_in_player;
 use crate::review_keys::{KeyMode, KillClock, kill_lines};
 use crate::review_load::{
@@ -1310,7 +1311,7 @@ fn start(path: &str) {
             first
         }
     };
-    say(&format!("{} highlight(s)", queue.len()));
+    say(&counted(queue.len(), "highlight", "highlights"));
     crate::events::send(&format!("REVIEW_START\t{}", queue.len()));
     // Held for the whole review: it only matters on an HLTV highlight, and
     // it adds to the cvar rather than changing it (see the module docs).

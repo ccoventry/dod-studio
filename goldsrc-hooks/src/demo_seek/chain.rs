@@ -25,6 +25,7 @@
 
 use super::Pending;
 use super::rewind::feed_clear_at;
+use crate::plural::counted;
 
 /// A seek still on its way, as the seek replacing it sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,8 +100,14 @@ pub(super) fn stepped_seek(
 pub(super) fn feed_note(seek: &Pending, redated: usize) -> String {
     match seek.feed {
         Feed { at: None, .. } => String::new(),
-        Feed { keep: true, .. } => format!(", the kill feed kept ({redated} kill(s) re-dated)"),
-        Feed { .. } => format!(", the kill feed emptied on the way ({redated} kill(s) re-dated)"),
+        Feed { keep: true, .. } => format!(
+            ", the kill feed kept ({} re-dated)",
+            counted(redated, "kill", "kills")
+        ),
+        Feed { .. } => format!(
+            ", the kill feed emptied on the way ({} re-dated)",
+            counted(redated, "kill", "kills")
+        ),
     }
 }
 
@@ -183,7 +190,7 @@ mod tests {
             rewind_step(1490.0, 1500.0, next.feed.at, false),
             Step::ClearFeed
         );
-        assert!(feed_note(&next, 2).contains("2 kill(s) re-dated"));
+        assert!(feed_note(&next, 2).contains("2 kills re-dated"));
         // The PRE pb2 forward seek that kept three old kills.
         let alone = stepped_seek(978.61, None, 878.7, None, Some(10.0));
         assert!((alone.feed.at.unwrap() - 968.61).abs() < 1e-9);

@@ -77,6 +77,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use crate::commands::console_print;
 use crate::engine;
 use crate::names::console_name;
+use crate::plural::plural;
 use crate::scan;
 
 /// The command name. Registered in `commands/install.rs`.
@@ -466,8 +467,9 @@ pub fn status() -> String {
         return format!("the overview map is where the engine puts it ({NAME} lists both rects)");
     }
     format!(
-        "holding the {} overview rect(s) against VidInit -- note the kill feed and objective icons take their y from the full map's bounds",
-        held.join(" and ")
+        "holding the {} overview {} against VidInit -- note the kill feed and objective icons take their y from the full map's bounds",
+        held.join(" and "),
+        plural(held.len(), "rect", "rects")
     )
 }
 
