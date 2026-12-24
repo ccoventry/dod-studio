@@ -26,7 +26,7 @@ on:
         description: "Override version (e.g. 0.11.0 — no leading 'v'). Leave blank to auto-compute the next patch under Cargo.toml's major.minor."
         required: false
       ref:
-        description: "Only to rebuild an existing release: its tag (e.g. v0.11.3), with its version (0.11.3) above. Leave blank to build main."
+        description: "Only to rebuild an existing release: its tag (v0.2.1 or newer), with its version (e.g. 0.2.1) above. Leave blank to build main."
         required: false
 
 permissions:
@@ -210,7 +210,9 @@ jobs:
         run: |
           # From this workflow's own commit, not the checkout: a rebuild checks
           # out an old tag, and the tags up to v0.2.1 don't have the script.
-          git show "$WORKFLOW_SHA:.github/scripts/stamp_lock_version.py" > "$RUNNER_TEMP/stamp_lock_version.py"
+          # MSYS_NO_PATHCONV: Git Bash can take `<commit>:.github/...` for a
+          # list of paths and rewrite it.
+          MSYS_NO_PATHCONV=1 git show "$WORKFLOW_SHA:.github/scripts/stamp_lock_version.py" > "$RUNNER_TEMP/stamp_lock_version.py"
           python "$RUNNER_TEMP/stamp_lock_version.py" --package desktop-studio --version "$RELEASE_VERSION"
           cargo fetch --locked
 

@@ -138,6 +138,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("ref:", inputs)
         self.assertIn("          ref: dev\n", text)
 
+    def test_no_release_step_lets_git_bash_rewrite_a_commits_path(self):
+        # The release jobs run in Git Bash on Windows; this suite runs on ubuntu.
+        found = 0
+        for name in ("release_stable.yml", "release_experimental.yml"):
+            for m in re.finditer(r'(?m)^ *(.*)git show "[^"]*:', self.text(name)):
+                found += 1
+                with self.subTest(workflow=name, line=m.group(0).strip()):
+                    self.assertIn("MSYS_NO_PATHCONV=1", m.group(1))
+        self.assertTrue(found)
+
     def test_the_stable_guard_runs_before_anything_is_built(self):
         text = self.text("release_stable.yml")
         guard_at = text.index(f"- name: {GUARD}")

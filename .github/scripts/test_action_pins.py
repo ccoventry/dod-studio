@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_workflow_limits import jobs  # noqa: E402
+from test_workflow_limits import jobs, without_comments  # noqa: E402
 
 GITHUB = Path(__file__).resolve().parent.parent
 REPO = GITHUB.parent
@@ -103,7 +103,6 @@ class PinTests(unittest.TestCase):
                     self.assertRegex("\n".join(step), r"(?m)^\s+toolchain: \S+$")
 
 
-
 def rust_versions():
     """{version: the files that install it}, from every `toolchain:` line."""
     versions = {}
@@ -126,13 +125,13 @@ class OneRustTests(unittest.TestCase):
         # Without the step it would get whatever Rust the runner image has.
         checked = 0
         for path in FILES:
-            text = path.read_text(encoding="utf-8")
+            text = without_comments(path.read_text(encoding="utf-8"))
             # A composite action is one list of steps, so it counts as one job.
             for job, body in (jobs(text) if "\njobs:\n" in text else {"steps": text}).items():
                 runs = "\n".join(run_scripts(body))
                 with self.subTest(file=path.name, job=job):
                     self.assertNotRegex(runs, r"cargo \+|rustup (default|override)")
-                    if re.search(r"(?m)^\s*(cargo|npx tauri build)\b", runs) or "tauri-apps/tauri-action@" in body:
+                    if re.search(r"\bcargo (?!install\b)|\btauri build\b", runs) or "tauri-apps/tauri-action@" in body:
                         checked += 1
                         self.assertIn("uses: dtolnay/rust-toolchain@", body)
         self.assertGreater(checked, 5)
