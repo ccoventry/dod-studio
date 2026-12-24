@@ -21,15 +21,17 @@ import {
   projectSettingsCopiedLine, projectSettingsDifferLine, projectSettingsFollowedLine, projectSettingsFromSnapshotLine,
 } from './project_log.js';
 import { snapshotInEffect, blockFromSnapshot, startSnapshot } from './project_settings_snapshot.js';
-import { sendProjectFolders, sendProjectFoldersSoon, resetProjectFolders } from './project_folders.js';
+import { sendProjectFolders, sendProjectFoldersSoon, sendProjectRename, resetProjectFolders } from './project_folders.js';
+import { samePath } from './path_display.js';
 
 // The open project's block, or null when no project is open or a new one
 // hasn't been saved yet: everything then resolves to the form, as before #1085.
 let block = null;
-// Names the open project to the backend, which keeps each one's folders
-// (project_folders.js): its file as opened, kept through a rename, or an id
-// of its own for a project first saved in this window.
+// Names the open project to the backend, which keeps each one's folders and
+// which renders are its (project_folders.js): its file, or an id of its own
+// from its first save until that has written one.
 let projectKey = null;
+let keyIsFile = false;
 // This PC's id (settings.json's `pc_id`), the key of the block's folders.
 let pcId = '';
 // The settings payload the form last held, to tell what an edit changed.
@@ -186,6 +188,8 @@ export function startProjectSettings() {
  * @returns {{
  *   open: (raw: object|undefined, path: string) => Promise<{ copied: boolean, snapshotTakenAt: string|null }>,
  *   toSave: () => object,
+ *   savedTo: (path: string) => void,
+ *   renamedTo: (path: string) => void,
  *   clear: () => void,
  *   block: () => object|null,
  *   setBlock: (next: object) => void,
@@ -195,8 +199,11 @@ export function startProjectSettings() {
  *   starts from (decision 6, project_settings_snapshot.js), `copied` then
  *   true and `snapshotTakenAt` its time; with no snapshot (it failed), it
  *   takes Configuration as it is now. It is written with the next save. `toSave` is the block to
- *   write, made from the form for a project saved the first time. `clear`
- *   is New Session.
+ *   write, made from the form for a project saved the first time. `savedTo`
+ *   is told the file each save wrote, `renamedTo` the one the project's file
+ *   was renamed to: it is the project's name from then on, and the renders
+ *   queued from it take that name. Those queued before a copy was saved
+ *   elsewhere stay the original's. `clear` is New Session.
  */
 export function createProjectSettings({ markDirty: mark }) {
   markDirty = mark;
@@ -205,6 +212,7 @@ export function createProjectSettings({ markDirty: mark }) {
     logFollowed(); // the last project's edits, before this one's lines
     const opened = await openBlock(raw, path);
     projectKey = path;
+    keyIsFile = true;
     blockChanged();
     return opened;
   }
@@ -246,15 +254,34 @@ export function createProjectSettings({ markDirty: mark }) {
       formAtLastLook = form;
       block = form ? blockFromForm(form, { pcId, madeWith: madeWithOf(form.hl_path) }) : null;
       projectKey = newId();
-      sendProjectFolders(projectKey, block, pcId);
+      keyIsFile = false;
+      // savedTo sends them under the file's name; the id is for a save that
+      // fails or takes long.
+      sendProjectFoldersSoon(() => [projectKey, block, pcId]);
     }
     return block || undefined;
   }
+
+  /** The open project is the file `path` now. `isSameProject`: whatever was
+   *  queued under its name until now goes with it; false for a copy. */
+  function takeName(path, { isSameProject }) {
+    if (projectKey === null || samePath(projectKey, path)) return;
+    const before = projectKey;
+    projectKey = path;
+    keyIsFile = true;
+    sendProjectFolders(projectKey, block, pcId);
+    if (isSameProject) sendProjectRename(before, path);
+  }
+
+  /** A project with a file of its own already, saved to another, is a copy. */
+  const savedTo = (path) => takeName(path, { isSameProject: !keyIsFile });
+  const renamedTo = (path) => takeName(path, { isSameProject: true });
 
   function clear() {
     logFollowed();
     block = null;
     projectKey = null;
+    keyIsFile = false;
     formAtLastLook = null;
     blockChanged();
   }
@@ -262,6 +289,8 @@ export function createProjectSettings({ markDirty: mark }) {
   return {
     open,
     toSave,
+    savedTo,
+    renamedTo,
     clear,
     block: () => block,
     setBlock: (next) => { block = next; },

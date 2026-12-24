@@ -9,7 +9,7 @@
 //! "Keep free on the Windows drive" needs nothing here: every render reads
 //! it as it picks its folder (`native::sys::windows_drive`).
 
-use crate::project_folders::ProjectFolders;
+use crate::project_folders::{ProjectFolders, ProjectKey};
 use lock_recover::{read_or_recover, write_or_recover};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -47,9 +47,9 @@ pub(crate) enum ExportSource {
     Settings {
         seen: u64,
     },
-    /// A project's own folders; `key` is `ProjectFolders`'.
+    /// A project's own folders; `seen` is `ProjectFolders`' change stamp.
     Project {
-        key: String,
+        key: ProjectKey,
         seen: u64,
     },
 }
@@ -107,7 +107,7 @@ impl JobExportDirs {
         let saved = saved.unwrap_or_default();
         if let Some(key) = project {
             let source = ExportSource::Project {
-                key: key.to_string(),
+                key: ProjectKey::of(key),
                 seen: 0,
             };
             return Self::new(saved, source);
@@ -131,8 +131,21 @@ impl JobExportDirs {
     pub fn project(&self) -> Option<&str> {
         match &self.source {
             ExportSource::Settings { .. } => None,
-            ExportSource::Project { key, .. } => Some(key),
+            ExportSource::Project { key, .. } => Some(key.as_str()),
         }
+    }
+
+    /// Takes the name the project these folders are the own ones of has now,
+    /// and says whether it was renamed in this run.
+    pub fn follow_rename(&mut self, projects: &ProjectFolders) -> bool {
+        let ExportSource::Project { key, .. } = &mut self.source else {
+            return false;
+        };
+        let Some(now) = projects.renamed(key) else {
+            return false;
+        };
+        *key = now;
+        true
     }
 
     /// Takes a change to the list these folders came from, and says whether

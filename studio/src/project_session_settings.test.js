@@ -16,6 +16,7 @@ vi.mock('./ipc_bridge.js', () => ({
   takeCaptureStates: vi.fn(async () => []),
   logFrontendEvent: vi.fn(),
   setProjectFolders: vi.fn(async () => {}),
+  renameProject: vi.fn(async () => {}),
   findInstalls: vi.fn(async () => []),
   getAppVersion: vi.fn(async () => '0.12.0'),
   // The backend keeps the first snapshot it is given (project_settings_snapshot.rs).
@@ -28,7 +29,7 @@ vi.mock('./ipc_bridge.js', () => ({
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(async () => true) }));
 vi.mock('./install_picker.js', () => ({ installText: (install) => install.name, switchInstall: vi.fn(async () => true) }));
-vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
+vi.mock('./pick_path.js', () => ({ pickPath: vi.fn(), pickSaveFile: vi.fn() }));
 vi.mock('./dialog_wait.js', () => ({ whileDialogOpens: (open) => open() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: () => {} }));
 vi.mock('./master_pane.js', () => ({ clearCheckedPaths: () => {} }));
@@ -45,6 +46,7 @@ const { createProjectSession } = await import('./project_session.js');
 const snapshots = await import('./project_settings_snapshot.js');
 const settings = await import('./project_settings.js');
 const ipc = await import('./ipc_bridge.js');
+const { pickSaveFile } = await import('./pick_path.js');
 const { showToast } = await import('./toast.js');
 const { themedConfirm } = await import('./themed_confirm.js');
 const { switchInstall } = await import('./install_picker.js');
@@ -319,16 +321,83 @@ describe('the folders of its own, for the backend (#1529)', () => {
     }
   });
 
-  it('name a project saved for the first time, each its own', async () => {
+  it('name a project whose first save failed, each its own', async () => {
     const first = settings.createProjectSettings({ markDirty: () => {} });
-    first.clear();
-    first.toSave();
-    first.clear();
-    first.toSave();
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 2; i += 1) {
+        first.clear();
+        first.toSave();
+        vi.runAllTimers();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
     const keys = sent().filter(([key]) => key).map(([key]) => key);
     expect(keys).toHaveLength(2);
     expect(keys[0]).not.toBe(keys[1]);
     first.clear();
+  });
+});
+
+describe('the name of the open project, for its renders', () => {
+  const NEW = 'D:/p/new.dodstudio';
+  const own = { folders: { 'pc-a': { destinations: ['E:/own'], exports: ['F:/clips'] } } };
+  const sent = () => vi.mocked(ipc.setProjectFolders).mock.calls;
+  const renamed = () => vi.mocked(ipc.renameProject).mock.calls;
+
+  beforeEach(async () => {
+    await settings.startProjectSettings();
+    vi.mocked(ipc.setProjectFolders).mockClear();
+    vi.mocked(ipc.renameProject).mockClear();
+  });
+
+  /** A session with a demo in it and no file yet, saved to NEW. */
+  async function savedAsNew() {
+    vi.mocked(pickSaveFile).mockResolvedValueOnce(NEW);
+    const session = openSession('', { getDemos: () => [{ path: 'C:/demos/a.dem', name: 'a.dem', streaks: [] }] });
+    await session.newSession({ quiet: true });
+    session.markProjectDirty();
+    expect(await session.saveProjectSession()).toBe(true);
+    return session;
+  }
+
+  it('is its file once the first save wrote it, for what was queued before too', async () => {
+    await savedAsNew();
+    expect(sent().at(-1)).toEqual([NEW, ['E:/captures'], []]);
+    expect(renamed()).toHaveLength(1);
+    expect(renamed()[0][1]).toBe(NEW);
+    expect(renamed()[0][0]).not.toBe(NEW);
+  });
+
+  it('stays through later saves to the same file', async () => {
+    const session = await savedAsNew();
+    vi.mocked(ipc.renameProject).mockClear();
+    vi.mocked(ipc.setProjectFolders).mockClear();
+    session.markProjectDirty();
+    await session.saveProjectSession();
+    expect(sent()).toEqual([]);
+    expect(renamed()).toEqual([]);
+  });
+
+  it('follows a switch to .dodstudio', async () => {
+    const session = openSession(projectText({ schema: 3, settings: own }), { offerConvert: async () => NEW });
+    await session.openProject('D:/p/new.json');
+    expect(sent().map(([key]) => key)).toEqual(['D:/p/new.json', NEW]);
+    expect(renamed()).toEqual([['D:/p/new.json', NEW]]);
+  });
+
+  it('is the copy\'s after Save a copy, and the original keeps what was queued from it', async () => {
+    const session = openSession(projectText({ schema: 3, settings: own }));
+    await session.openProject(PATH);
+    session.markProjectDirty();
+    // The original can't be written (its drive is gone), so a copy is offered.
+    vi.mocked(ipc.writeProjectFile).mockRejectedValueOnce(new Error('drive gone'));
+    vi.mocked(pickSaveFile).mockResolvedValueOnce('D:/p/movie copy.dodstudio');
+    expect(await session.saveProjectSession()).toBe(true);
+    expect(session.currentPath()).toBe('D:/p/movie copy.dodstudio');
+    expect(sent().at(-1)).toEqual(['D:/p/movie copy.dodstudio', ['E:/own'], ['F:/clips']]);
+    expect(renamed()).toEqual([]);
   });
 });
 

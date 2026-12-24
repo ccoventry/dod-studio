@@ -13,13 +13,35 @@
 //! per project: a render queued from one project can finish after another was
 //! opened, and its take is still that project's to delete and its export
 //! folders still where it goes ([`crate::render_export_dirs`]).
+//!
+//! A project is named by its file, so a render queued from it finds it again
+//! after New Session or a restart; one that has no file yet is named by an id
+//! until its first save, when its folders and renders take the file's name
+//! ([`rename_project`]).
 
+use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
+use native::hlcr::take_cleanup::folder_key;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tauri::{AppHandle, Manager, State};
+
+/// Names one project: its file, whatever case or slashes it is spelled with,
+/// or an id of its own until it has a file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ProjectKey(String);
+
+impl ProjectKey {
+    pub fn of(project: &str) -> Self {
+        Self(folder_key(project))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// One project's own folders on this PC. Empty: it has none, so
 /// Configuration's are in effect.
@@ -27,15 +49,22 @@ use tauri::{AppHandle, Manager, State};
 struct Folders {
     capture: Vec<PathBuf>,
     export: Vec<PathBuf>,
-    /// How many times `export` has changed, 1 for the first list.
-    export_changes: u64,
+    /// `Named::changes` when `export` last changed, 0 for a list never set.
+    /// No two lists share one, so a render that moves to another project's
+    /// name still sees that project's list as news.
+    export_changed_at: u64,
 }
 
 #[derive(Debug, Default)]
 struct Named {
     /// The open project's key, `None` with none open.
-    open: Option<String>,
-    projects: BTreeMap<String, Folders>,
+    open: Option<ProjectKey>,
+    projects: BTreeMap<ProjectKey, Folders>,
+    /// How many times any project's export folders have changed.
+    changes: u64,
+    /// The names projects had before they were renamed or first saved, for a
+    /// render queued under one by a scan that was running then.
+    renamed: BTreeMap<ProjectKey, ProjectKey>,
 }
 
 /// The folders named by the projects opened in this run. A clone shares them.
@@ -70,17 +99,22 @@ fn usable(folders: &[String]) -> (Vec<PathBuf>, usize) {
 }
 
 impl ProjectFolders {
-    /// The project `key` is open with these folders of its own; empty lists
-    /// for one that has none here.
-    pub fn open(&self, key: &str, capture: &[String], export: &[String]) -> Opened {
+    /// The project named `project` is open with these folders of its own;
+    /// empty lists for one that has none here.
+    pub fn open(&self, project: &str, capture: &[String], export: &[String]) -> Opened {
         let (capture, refused_capture) = usable(capture);
         let (export, refused_export) = usable(export);
-        let mut named = write_or_recover(&self.0);
-        named.open = Some(key.to_string());
-        let project = named.projects.entry(key.to_string()).or_default();
+        let key = ProjectKey::of(project);
+        let mut guard = write_or_recover(&self.0);
+        let named = &mut *guard;
+        // A file of a name another project gave up is a project of its own.
+        named.renamed.remove(&key);
+        named.open = Some(key.clone());
+        let project = named.projects.entry(key).or_default();
         let changed = project.capture != capture || project.export != export;
         if project.export != export {
-            project.export_changes += 1;
+            named.changes += 1;
+            project.export_changed_at = named.changes;
             project.export = export;
         }
         project.capture = capture;
@@ -93,6 +127,27 @@ impl ProjectFolders {
     /// No project is open.
     pub fn close(&self) {
         write_or_recover(&self.0).open = None;
+    }
+
+    /// The project named `from` is named `to` now. Folders already known for
+    /// `to` stand: the page gives them with the new name.
+    pub fn rename(&self, from: &ProjectKey, to: &ProjectKey) {
+        if from == to {
+            return;
+        }
+        let mut named = write_or_recover(&self.0);
+        if named.open.as_ref() == Some(from) {
+            named.open = Some(to.clone());
+        }
+        if let Some(folders) = named.projects.remove(from) {
+            named.projects.entry(to.clone()).or_insert(folders);
+        }
+        named.renamed.insert(from.clone(), to.clone());
+    }
+
+    /// The name the project `key` has now, when it was renamed in this run.
+    pub fn renamed(&self, key: &ProjectKey) -> Option<ProjectKey> {
+        read_or_recover(&self.0).renamed.get(key).cloned()
     }
 
     fn of_open(&self, pick: impl Fn(&Folders) -> &Vec<PathBuf>) -> Vec<PathBuf> {
@@ -111,22 +166,26 @@ impl ProjectFolders {
     }
 
     /// The open project when it has export folders of its own: its key, and
-    /// the change count [`Self::exports_changed_since`] takes.
-    pub fn exporting_project(&self) -> Option<(String, u64)> {
+    /// the change stamp [`Self::exports_changed_since`] takes.
+    pub fn exporting_project(&self) -> Option<(ProjectKey, u64)> {
         let named = read_or_recover(&self.0);
         let key = named.open.as_ref()?;
         let folders = named.projects.get(key)?;
-        (!folders.export.is_empty()).then(|| (key.clone(), folders.export_changes))
+        (!folders.export.is_empty()).then(|| (key.clone(), folders.export_changed_at))
     }
 
-    /// The export folders of the project `key`, with their change count, when
+    /// The export folders of the project `key`, with their change stamp, when
     /// they changed after `seen` was read. An emptied list is no news, as in
     /// `LiveExportDirs::saved`: a render keeps the folders it has.
-    pub fn exports_changed_since(&self, key: &str, seen: u64) -> Option<(u64, Vec<PathBuf>)> {
+    pub fn exports_changed_since(
+        &self,
+        key: &ProjectKey,
+        seen: u64,
+    ) -> Option<(u64, Vec<PathBuf>)> {
         let named = read_or_recover(&self.0);
         let folders = named.projects.get(key)?;
-        (folders.export_changes != seen && !folders.export.is_empty())
-            .then(|| (folders.export_changes, folders.export.clone()))
+        (folders.export_changed_at != seen && !folders.export.is_empty())
+            .then(|| (folders.export_changed_at, folders.export.clone()))
     }
 }
 
@@ -196,8 +255,8 @@ pub(crate) fn export_dirs_to_search(app: &AppHandle) -> Vec<String> {
 }
 
 /// The page's one call, whenever the open project or its folders on this PC
-/// change: `project` names it for this run (`null`: none is open). Not async,
-/// so calls take effect in the order they were made.
+/// change: `project` names it ([`ProjectKey`]; `null`: none is open). Not
+/// async, so calls take effect in the order they were made.
 #[tauri::command]
 pub fn set_project_folders(
     folders: State<'_, ProjectFolders>,
@@ -217,6 +276,26 @@ pub fn set_project_folders(
             opened.refused,
         ));
     }
+}
+
+/// The page's call once a project's first save gave it a file, or its file
+/// was renamed: its render rows and the recovery file name it `to` instead of
+/// `from`, so they still follow its folders when it is opened again. Not for
+/// a copy saved elsewhere, whose original keeps the rows queued from it.
+/// Safe before or after the [`set_project_folders`] that names it `to`.
+#[tauri::command]
+pub async fn rename_project(
+    render: State<'_, RenderManager>,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    let rows = render.rename_project(&ProjectKey::of(&from), &ProjectKey::of(&to));
+    if rows > 0 {
+        native::log_markdown(&crate::messages::settings::project_renders_follow(
+            rows, &to,
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -300,6 +379,40 @@ mod tests {
         assert_eq!(opened.refused, 3);
         assert_eq!(folders.of_open(|f| &f.capture), paths(&["ok"]));
         assert!(folders.of_open(|f| &f.export).is_empty());
+    }
+
+    /// A first save, or a switch to `.dodstudio`: the folders go with the new
+    /// name, whichever of the page's two calls lands first, and nothing keeps
+    /// the old one's.
+    #[test]
+    fn a_renamed_project_keeps_its_folders_under_its_new_name_only() {
+        let (id, file) = (ProjectKey::of("an-id"), ProjectKey::of("D:/p/a.dodstudio"));
+        let known = |f: &ProjectFolders| f.of_all(|p| &p.capture);
+        for told_first in [true, false] {
+            let folders = ProjectFolders::default();
+            folders.open("an-id", &[full("one")], &[full("clips")]);
+            if told_first {
+                folders.open("D:/p/a.dodstudio", &[full("one")], &[full("clips")]);
+            }
+            folders.rename(&id, &file);
+            assert_eq!(folders.renamed(&id), Some(file.clone()));
+            assert_eq!(
+                folders.exporting_project().map(|(key, _)| key),
+                Some(file.clone())
+            );
+            folders.open("d:\\P\\A.dodstudio", &[full("two")], &[full("clips")]);
+            assert_eq!(known(&folders), paths(&["two"]));
+        }
+    }
+
+    /// The old name is free again: a project saved there later is its own.
+    #[test]
+    fn a_project_opened_under_a_given_up_name_is_not_the_renamed_one() {
+        let folders = ProjectFolders::default();
+        let (old, new) = (ProjectKey::of("a.json"), ProjectKey::of("a.dodstudio"));
+        folders.rename(&old, &new);
+        folders.open("a.json", &[], &[]);
+        assert_eq!(folders.renamed(&old), None);
     }
 
     #[test]

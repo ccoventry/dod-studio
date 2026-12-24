@@ -9,6 +9,7 @@ vi.mock('./ipc_bridge.js', () => ({
   diagnoseCaptureOutputPaths: vi.fn(),
   logFrontendEvent: vi.fn(),
   setProjectFolders: vi.fn(async () => {}),
+  renameProject: vi.fn(async () => {}),
 }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./capture_output_status.js', () => ({ createCaptureOutputStatus: () => ({ decorateRow() {}, refresh() {} }) }));

@@ -2,9 +2,9 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), setProjectFolders: vi.fn(async () => {}) }));
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), setProjectFolders: vi.fn(async () => {}), renameProject: vi.fn(async () => {}) }));
 
-const { sendProjectFolders, resetProjectFolders } = await import('./project_folders.js');
+const { sendProjectFolders, sendProjectRename, resetProjectFolders } = await import('./project_folders.js');
 const ipc = await import('./ipc_bridge.js');
 
 const block = { folders: { pc: { destinations: ['E:/own'], exports: [] } } };
@@ -35,5 +35,17 @@ describe('sendProjectFolders', () => {
     expect(vi.mocked(ipc.logFrontendEvent).mock.calls[0][0]).toContain('gone');
     sendProjectFolders('a', block, 'pc');
     expect(ipc.setProjectFolders).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('sendProjectRename', () => {
+  it('logs a failure, naming the file', async () => {
+    vi.mocked(ipc.renameProject).mockRejectedValueOnce(new Error('gone'));
+    sendProjectRename('an-id', 'D:/p/new.dodstudio');
+    await vi.waitFor(() => expect(ipc.logFrontendEvent).toHaveBeenCalled());
+    expect(ipc.renameProject).toHaveBeenCalledWith('an-id', 'D:/p/new.dodstudio');
+    const [line] = vi.mocked(ipc.logFrontendEvent).mock.calls[0];
+    expect(line).toContain('D:/p/new.dodstudio');
+    expect(line).toContain('gone');
   });
 });

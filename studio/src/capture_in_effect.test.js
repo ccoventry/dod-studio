@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(),
   setProjectFolders: vi.fn(async () => {}),
+  renameProject: vi.fn(async () => {}),
   keepProjectSettingsSnapshot: vi.fn(),
   getAppVersion: vi.fn(async () => '0.12.0'),
 }));

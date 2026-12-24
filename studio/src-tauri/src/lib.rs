@@ -513,6 +513,7 @@ pub fn run() {
             project_convert::convert_project_file,
             project_settings_snapshot::keep_project_settings_snapshot,
             project_folders::set_project_folders,
+            project_folders::rename_project,
         ])
         .build(tauri::generate_context!());
     // A release build has no console, so a panic here would leave no trace:

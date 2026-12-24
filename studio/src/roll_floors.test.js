@@ -7,6 +7,7 @@ vi.mock('./ipc_bridge.js', () => ({
   getRollFloors: vi.fn(async () => null),
   logFrontendEvent: vi.fn(),
   setProjectFolders: vi.fn(async () => {}),
+  renameProject: vi.fn(async () => {}),
 }));
 
 const FIELDS = {

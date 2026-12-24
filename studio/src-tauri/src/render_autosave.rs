@@ -6,6 +6,7 @@
 // `render_manager`, which owns the job list these functions read and write.
 
 use super::{RenderJobRuntime, RenderJobView, RenderManager, history_for, take_rate};
+use crate::project_folders::ProjectKey;
 use crate::render_export_dirs::{JobExportDirs, LiveExportDirs};
 use crate::render_live_ffmpeg::path_for_setting;
 use lock_recover::lock_or_recover;
@@ -212,6 +213,42 @@ pub(super) fn drop_cancelled_from_autosave_to(
     }
 }
 
+/// The project `from` is named `to` now: every entry of its says so, in the
+/// session the file was written from, or in the file itself while its batch
+/// has not been recovered. Nothing is written when no entry is of `from`. The
+/// caller holds the jobs lock, as every writer of the file does.
+fn rename_project_in_autosave_to(
+    path: &Path,
+    render_session: &Arc<Mutex<Option<RenderSessionData>>>,
+    from: &ProjectKey,
+    to: &ProjectKey,
+) {
+    let mut guard = lock_or_recover(render_session);
+    let mut on_disk = None;
+    if guard.is_none() {
+        on_disk = read_autosave(path);
+    }
+    let Some(session) = guard.as_mut().or(on_disk.as_mut()) else {
+        return;
+    };
+    let mut renamed = false;
+    for job in &mut session.jobs {
+        if job.export_project.as_deref().map(ProjectKey::of).as_ref() == Some(from) {
+            job.export_project = Some(to.as_str().to_string());
+            renamed = true;
+        }
+    }
+    if renamed {
+        save_autosave_to(path, session);
+    }
+}
+
+/// The recovery file at `path`; `None` when there is none, or none this
+/// build reads.
+fn read_autosave(path: &Path) -> Option<RenderSessionData> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
 /// The autosave's entry for the row rendering `clip`, found by take folder
 /// and stream rather than by job id: a scan merges into the list (#772), so
 /// an id is not the row's place in the autosave. A recovered stub saved
@@ -250,6 +287,33 @@ pub(super) fn save_autosave_to(path: &Path, session: &RenderSessionData) {
 }
 
 impl RenderManager {
+    /// The project `from` is named `to` now (`project_folders::rename_project`):
+    /// its folders, its rows and the recovery file. Returns how many rows.
+    pub(crate) fn rename_project(&self, from: &ProjectKey, to: &ProjectKey) -> usize {
+        self.rename_project_in(&autosave_path(), from, to)
+    }
+
+    pub(super) fn rename_project_in(
+        &self,
+        path: &Path,
+        from: &ProjectKey,
+        to: &ProjectKey,
+    ) -> usize {
+        if from == to {
+            return 0;
+        }
+        // Before the jobs lock: a scan that merges from here on renames its
+        // own rows (`follow_project`), and one that merged before is below.
+        self.project_folders.rename(from, to);
+        let mut jobs = lock_or_recover(&self.jobs);
+        let rows = jobs
+            .iter_mut()
+            .map(|j| usize::from(j.export_dirs.follow_rename(&self.project_folders)))
+            .sum();
+        rename_project_in_autosave_to(path, &self.render_session, from, to);
+        rows
+    }
+
     /// Reads the recovery file and installs its batch. The file stays: the
     /// batch is still unfinished, so closing Studio before Start offers it
     /// again, and the end of the batch removes it (#1690).
@@ -272,9 +336,7 @@ impl RenderManager {
         if self.holds_batch() {
             return None;
         }
-        let json = std::fs::read_to_string(path).ok()?;
-        let session: RenderSessionData = serde_json::from_str(&json).ok()?;
-        recovery_summary(session)
+        recovery_summary(read_autosave(path)?)
     }
 }
 

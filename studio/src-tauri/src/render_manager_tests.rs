@@ -9,6 +9,7 @@ const HANDOFF: StartBy = StartBy::Handoff {
     cancels_seen: None,
 };
 use super::*;
+use crate::project_folders::ProjectKey;
 use native::hlcr::autosave::{RenderJob as AutosaveJob, RenderJobStatus as AutosaveJobStatus};
 use native::hlcr::scanner::ClipType;
 
@@ -206,6 +207,134 @@ fn each_projects_rows_render_to_its_own_folders_and_recover_there() {
         saved_dirs,
         vec![Some(vec![own("a-new")]), Some(vec![own("b")])]
     );
+}
+
+/// A `Queued` row for the take `Z:/new-take-<name>`, scanned while the open
+/// project of `manager` has `exports` as its export folders.
+fn queue_take(manager: &RenderManager, path: &Path, name: &str, exports: &[String]) {
+    let source = ExportSource::now(&manager.export_dirs, &manager.project_folders);
+    let take = format!("Z:/new-take-{name}");
+    queue_take_from(manager, path, &take, JobExportDirs::new(exports, source));
+}
+
+/// The same for the take in `take_folder`, to render to `export_dirs`.
+fn queue_take_from(
+    manager: &RenderManager,
+    path: &Path,
+    take_folder: &str,
+    export_dirs: JobExportDirs,
+) {
+    let settings = NewJobSettings {
+        codec: RenderCodec::from_str_id("prores"),
+        custom_codec_args: String::new(),
+        fps: 60,
+        export_dirs,
+    };
+    manager
+        .merge_into_list(
+            path,
+            vec![new_take(take_folder)],
+            &HashSet::new(),
+            &crate::take_leaving::scan_window(),
+            &settings,
+            &RenderConfig::default(),
+        )
+        .expect("merged");
+}
+
+/// A manager with an empty list, and where its recovery file goes.
+fn empty_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let dir = crate::test_support::Scratch::new(tag);
+    let path = dir.path().join(".render_autosave.json");
+    (RenderManager::new(), dir, path)
+}
+
+/// One pass of the scheduler over the export folders: the lists it logs.
+fn move_dirs(manager: &RenderManager, path: &Path) -> Vec<Vec<PathBuf>> {
+    manager
+        .handles()
+        .move_export_dirs(path, &RenderConfig::default())
+}
+
+/// #1361 re-check: a project first saved in this window is named by an id
+/// until then. Its renders, those queued before a crash included, follow its
+/// folders once its file is opened again, however the path is spelled.
+#[test]
+fn a_new_projects_renders_follow_its_file_after_a_crash() {
+    let (manager, dir, path) = empty_manager("rm_1361_first_save");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let dir_of = |name: &str| vec![PathBuf::from(own(name))];
+    let (id, file) = ("0b5e-new", "D:/movies/New.dodstudio");
+    let projects = manager.project_folders();
+    projects.open(id, &[], &[own("full-drive")]);
+    // A scan that began before the save ends after it.
+    let walking = ExportSource::now(&manager.export_dirs, &projects);
+    queue_take(&manager, &path, "before", &[own("full-drive")]);
+    projects.open(file, &[], &[own("full-drive")]);
+    let rows = manager.rename_project_in(&path, &ProjectKey::of(id), &ProjectKey::of(file));
+    assert_eq!(rows, 1);
+    let late = JobExportDirs::new(&[own("full-drive")], walking);
+    queue_take_from(&manager, &path, "Z:/new-take-late", late);
+    queue_take(&manager, &path, "after", &[own("full-drive")]);
+
+    let after_crash = RenderManager::new();
+    after_crash
+        .recover_from(&path, &settings())
+        .expect("recovers");
+    let spelled = "d:\\movies\\new.dodstudio";
+    for manager in [manager, after_crash] {
+        let projects = manager.project_folders();
+        projects.close();
+        projects.open(spelled, &[], &[own("full-drive")]);
+        assert_eq!(move_dirs(&manager, &path), Vec::<Vec<PathBuf>>::new());
+        projects.open(spelled, &[], &[own("roomy")]);
+        assert_eq!(move_dirs(&manager, &path), vec![dir_of("roomy")]);
+        assert_eq!(row_dirs(&manager), vec![dir_of("roomy"); 3]);
+    }
+}
+
+/// The same for a `.json` project switched to `.dodstudio` before its batch
+/// from before a crash is recovered: the file on disk takes the new name.
+#[test]
+fn a_renamed_project_is_followed_by_a_batch_not_recovered_yet() {
+    let (queued, dir, path) = empty_manager("rm_1361_switch");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let (json, switched) = ("D:/p/a.json", "D:/p/a.dodstudio");
+    queued.project_folders().open(json, &[], &[own("a")]);
+    queue_take(&queued, &path, "a", &[own("a")]);
+
+    let manager = RenderManager::new();
+    let projects = manager.project_folders();
+    projects.open(json, &[], &[own("a")]);
+    projects.open(switched, &[], &[own("a")]);
+    let rows = manager.rename_project_in(&path, &ProjectKey::of(json), &ProjectKey::of(switched));
+    assert_eq!(rows, 0, "none is in the list yet");
+    manager.recover_from(&path, &settings()).expect("recovers");
+    projects.open(switched, &[], &[own("moved")]);
+    move_dirs(&manager, &path);
+    assert_eq!(
+        row_dirs(&manager),
+        vec![vec![PathBuf::from(own("moved"))]],
+        "it follows the switched project"
+    );
+}
+
+/// "Save a copy" makes another project: the clips queued from the original
+/// stay its own, and opening it again moves none queued from the copy.
+#[test]
+fn a_copys_renders_stay_with_the_copy_when_the_original_is_opened_again() {
+    let (manager, dir, path) = empty_manager("rm_1361_copy");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let dir_of = |name: &str| vec![PathBuf::from(own(name))];
+    let projects = manager.project_folders();
+    projects.open("D:/p/a.dodstudio", &[], &[own("a")]);
+    queue_take(&manager, &path, "of-a", &[own("a")]);
+    projects.open("D:/p/a copy.dodstudio", &[], &[own("a")]);
+    queue_take(&manager, &path, "of-copy", &[own("a")]);
+
+    projects.open("D:/p/a.dodstudio", &[], &[own("a-new")]);
+    move_dirs(&manager, &path);
+    assert_eq!(row_dirs(&manager), vec![dir_of("a-new"), dir_of("a")]);
 }
 
 /// "Resumable renders" off (#1451): the cleanup before a batch makes room

@@ -314,6 +314,7 @@ export function createProjectSession({
       if (!written) return false;
       const { filePath, raised } = written;
       currentSessionPath = filePath;
+      projectSettings.savedTo(filePath);
       // A mark that landed during the write isn't in the file.
       hasUnsavedChanges = changeCount !== changesInThisSave;
       fileCount += 1;
@@ -586,6 +587,7 @@ export function createProjectSession({
     const renamed = await offerConvert(path);
     if (!renamed) return;
     currentSessionPath = renamed;
+    projectSettings.renamedTo(renamed);
     updateSessionFileIndicator();
     onProjectRenamed(path, renamed);
     if (hasUnsavedChanges) await saveProjectSession();

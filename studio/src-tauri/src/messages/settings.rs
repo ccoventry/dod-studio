@@ -136,6 +136,12 @@ pub fn project_folders_taken(captures: usize, exports: usize, refused: usize) ->
     )
 }
 
+/// Renders queued from a project took the name it has now, its file (#1085).
+pub fn project_renders_follow(rows: usize, project: &str) -> String {
+    let renders = if rows == 1 { "render" } else { "renders" };
+    format!("📁 **Project** — {rows} {renders} in the list now follow the folders of {project}")
+}
+
 // ── The settings snapshot older projects start from (project_settings_snapshot.rs, #1085) ──
 
 /// Why a file or a candidate can't be used as the snapshot.

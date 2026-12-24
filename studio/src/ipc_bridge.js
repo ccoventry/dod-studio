@@ -77,12 +77,23 @@ export async function keepProjectSettingsSnapshot(snapshot, moment) {
 }
 
 /** The open project's own capture and export folders on this PC (#1085,
- *  project_folders.js); `project` names it for this run, null when none is
- *  open. Rejects when the backend couldn't be told; the caller logs it. */
+ *  project_folders.js); `project` names it (its file, or an id until it has
+ *  one), null when none is open. Rejects when the backend couldn't be told; the caller logs it. */
 export async function setProjectFolders(project, captureFolders, exportFolders) {
   return invoke("set_project_folders", { project, captureFolders, exportFolders })
     .catch((err) => {
       console.error("IPC Execution Error (set_project_folders):", err);
+      throw err;
+    });
+}
+
+/** The open project, named `from` to the backend until now, is the file `to`:
+ *  its first save, or a rename (#1085, project_folders.js). Rejects when the
+ *  backend couldn't be told; the caller logs it. */
+export async function renameProject(from, to) {
+  return invoke("rename_project", { from, to })
+    .catch((err) => {
+      console.error("IPC Execution Error (rename_project):", err);
       throw err;
     });
 }

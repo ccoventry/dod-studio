@@ -367,6 +367,10 @@ impl RenderManager {
         summary.cancels = self.cancels.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
+        for job in guard.iter_mut() {
+            // For a scan that was running as its project was renamed.
+            job.export_dirs.follow_rename(&self.project_folders);
+        }
         if !guard.is_empty() {
             write_autosave_to(autosave, &self.render_session, &guard, config);
         }
