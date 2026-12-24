@@ -1270,6 +1270,160 @@ fn a_recovered_batch_scanned_before_its_start_is_still_offered() {
     );
 }
 
+/// A fresh manager beside the recovery file an earlier run left when it
+/// crashed mid-batch: `a` rendered, `b` still to render. Nothing recovered.
+fn crashed_run_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let (manager, dir, path) = fresh_manager(tag);
+    let crashed = session(vec![
+        autosave_job("a", AutosaveJobStatus::Completed, true),
+        autosave_job("b", AutosaveJobStatus::Pending, true),
+    ]);
+    std::fs::write(&path, serde_json::to_string(&crashed).unwrap()).unwrap();
+    (manager, dir, path)
+}
+
+/// What the next start offers, as (pending, completed).
+fn offered_counts(path: &Path) -> Option<(usize, usize)> {
+    next_start_offer(path).map(|o| (o.pending_count, o.completed_count))
+}
+
+#[test]
+fn a_scan_with_no_batch_leaves_an_earlier_runs_recovery_file_as_it_was() {
+    // Before #2356 the scan replaced a crashed batch's file with its own
+    // rows, so that batch was never offered.
+    let (manager, _dir, path) = crashed_run_manager("rm_2356_crashed_then_scan");
+    let before = std::fs::read_to_string(&path).unwrap();
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    assert!(
+        !saved(&path)
+            .jobs
+            .iter()
+            .any(|j| j.take_folder.ends_with("new-take-c")),
+        "the scanned row is no part of the crashed batch"
+    );
+    assert_eq!(offered_counts(&path), Some((1, 1)));
+}
+
+#[test]
+fn cancelling_a_scans_only_row_keeps_an_earlier_runs_recovery_file() {
+    // A scan before the start-up prompt showed, then a Cancel of its row:
+    // the crashed batch's file isn't this process's to delete (#2356).
+    let (manager, _dir, path) = crashed_run_manager("rm_2356_crashed_scan_cancel");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    let (cancelled, _) = manager.cancel_rows_to(&path, |j| j.clip.take_folder.ends_with('c'));
+    assert_eq!(cancelled, 1);
+    assert_eq!(offered_counts(&path), Some((1, 1)));
+}
+
+#[test]
+fn removing_a_scans_only_row_keeps_an_earlier_runs_recovery_file() {
+    // As above with Remove, which empties the list: `remove_render_job`'s
+    // own steps.
+    let (manager, _dir, path) = crashed_run_manager("rm_2356_crashed_scan_remove");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        assert_eq!(
+            manager.remove_rows(&mut jobs, |j| j.clip.take_folder.ends_with('c')),
+            1
+        );
+    }
+    settle_batch_state_to(&manager, &path);
+    assert!(lock_or_recover(&manager.jobs).is_empty());
+    assert!(lock_or_recover(&manager.last_config).is_none());
+    assert_eq!(offered_counts(&path), Some((1, 1)));
+}
+
+#[test]
+fn removing_a_held_batchs_last_row_still_removes_its_file() {
+    // The other side of the two tests above: the file of a batch this
+    // process holds goes when its rows do.
+    let (manager, _dir, path) = recovered_manager("rm_2356_recovered_remove_all");
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        manager.remove_rows(&mut jobs, |_| true);
+    }
+    settle_batch_state_to(&manager, &path);
+    assert!(!path.exists());
+    assert!(lock_or_recover(&manager.render_session).is_none());
+}
+
+#[test]
+fn a_scan_while_a_start_checks_ffmpeg_writes_no_file_if_that_start_is_refused() {
+    // The claim holds the run before the FFmpeg check commits it. A scan
+    // then isn't into a running batch: had it written the file, the refused
+    // Start would leave a batch that never ran to be offered (#2356).
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_during_check");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    let StartClaim::Run(..) = manager.claim_start(false).expect("claims") else {
+        unreachable!("a plain Start never hands off");
+    };
+    merge_take(&manager, &path, "Z:/new-take-d").expect("merged");
+    assert!(!path.exists(), "the Start may still be refused");
+    assert_eq!(manager.release_start(), None);
+    assert!(!path.exists());
+    assert_eq!(offered_counts(&path), None);
+}
+
+#[test]
+fn a_scan_while_a_start_checks_ffmpeg_is_in_the_file_once_that_start_commits() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_during_check_commit");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    let StartClaim::Run(config, _) = manager.claim_start(false).expect("claims") else {
+        unreachable!("a plain Start never hands off");
+    };
+    merge_take(&manager, &path, "Z:/new-take-d").expect("merged");
+    assert_eq!(manager.commit_start(), None);
+    manager.write_start_autosave_to(&path, &config);
+    let on_disk = saved(&path);
+    assert_eq!(
+        status_of(&on_disk, "new-take-c"),
+        AutosaveJobStatus::Pending
+    );
+    assert_eq!(
+        status_of(&on_disk, "new-take-d"),
+        AutosaveJobStatus::Pending
+    );
+}
+
+#[test]
+fn a_recovery_puts_back_its_rows_and_its_session_in_one_jobs_lock() {
+    // A scan beside Recover (render_pane.js lets one run) takes the jobs
+    // lock and reads the session: it must never find the recovered rows
+    // without their session, or it leaves them out of the file (#2356).
+    // With the session lock held here, a recovery stops at it; by then it
+    // must hold the jobs lock, not have put the rows back without it.
+    let dir = crate::test_support::Scratch::new("rm_2356_recover_one_lock");
+    let path = dir.path().join(".render_autosave.json");
+    let saved_batch = session(vec![autosave_job("a", AutosaveJobStatus::Pending, true)]);
+    std::fs::write(&path, serde_json::to_string(&saved_batch).unwrap()).unwrap();
+    let manager = RenderManager::new();
+    std::thread::scope(|scope| {
+        let session_held = lock_or_recover(&manager.render_session);
+        let recovering = scope.spawn(|| manager.recover_from(&path, &settings()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match manager.jobs.try_lock() {
+                Err(std::sync::TryLockError::WouldBlock) => break,
+                Ok(jobs) => assert!(
+                    jobs.is_empty(),
+                    "the recovered rows are in the list while their session isn't held"
+                ),
+                Err(std::sync::TryLockError::Poisoned(_)) => panic!("jobs lock poisoned"),
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recovery never took the jobs lock"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        drop(session_held);
+        assert_eq!(recovering.join().unwrap().unwrap().len(), 1);
+    });
+    assert!(lock_or_recover(&manager.render_session).is_some());
+}
+
 #[test]
 fn a_handoff_while_clear_queue_stops_the_batch_is_refused_with_a_message() {
     let (manager, _dir, path) = recovered_manager("rm_1881_handoff_clearing");

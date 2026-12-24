@@ -634,8 +634,15 @@ impl RenderManager {
                 *lock_or_recover(&self.recovery_gap) = Some(gap);
             }
         }
-        *lock_or_recover(&self.jobs) = jobs;
-        *lock_or_recover(&self.render_session) = Some(session);
+        // The list and the session together, in one jobs lock (jobs, then
+        // session, as every writer of the file takes them): a scan merged
+        // between the two would see the recovered rows with no session and
+        // leave them out of the file (#2356).
+        {
+            let mut held = lock_or_recover(&self.jobs);
+            *held = jobs;
+            *lock_or_recover(&self.render_session) = Some(session);
+        }
         self.views()
     }
 
@@ -1691,7 +1698,10 @@ fn settle_batch_state(state: &RenderManager) {
 
 /// [`settle_batch_state`] with the recovery file at `autosave`. The empty
 /// check and the resets share one jobs lock, so a scan merging rows in can't
-/// land between them and lose its config and file (#1905 review).
+/// land between them and lose its config and file (#1905 review). The file
+/// goes only with a batch this process holds: with no session it is an
+/// earlier run's crashed batch, still to be offered at the next start
+/// (#2356).
 fn settle_batch_state_to(state: &RenderManager, autosave: &Path) {
     let jobs = lock_or_recover(&state.jobs);
     if !jobs.is_empty() {
@@ -1702,8 +1712,10 @@ fn settle_batch_state_to(state: &RenderManager, autosave: &Path) {
     }
     *lock_or_recover(&state.last_config) = None;
     *lock_or_recover(&state.recovery_gap) = None;
-    let _ = std::fs::remove_file(autosave);
-    *lock_or_recover(&state.render_session) = None;
+    let mut session = lock_or_recover(&state.render_session);
+    if session.take().is_some() {
+        let _ = std::fs::remove_file(autosave);
+    }
 }
 
 /// Deletes one row outright — unlike Cancel, there's no Reset back from this.

@@ -111,17 +111,15 @@ fn store_session(
 /// Queued row is left to render, removed (with the session) when none is, as
 /// the end of a batch does. The batch's own settings come from the session
 /// the file was written from. Without one no batch is held (a scan's rows
-/// that were never started, #2356) and no file is made for them.
+/// that were never started, #2356): no file is made for them, and one on
+/// disk is left as it is. It isn't this process's, as every path that drops
+/// the session removes the file with it, so it is an earlier run's crashed
+/// batch whose recovery prompt hasn't been answered yet.
 pub(super) fn sync_idle_autosave_to(
     path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     jobs: &[RenderJobRuntime],
 ) {
-    if !jobs.iter().any(|j| j.status == "Queued") {
-        let _ = std::fs::remove_file(path);
-        *lock_or_recover(render_session) = None;
-        return;
-    }
     let head = match lock_or_recover(render_session).as_ref() {
         Some(s) => RenderSessionData {
             jobs: Vec::new(),
@@ -129,6 +127,11 @@ pub(super) fn sync_idle_autosave_to(
         },
         None => return,
     };
+    if !jobs.iter().any(|j| j.status == "Queued") {
+        let _ = std::fs::remove_file(path);
+        *lock_or_recover(render_session) = None;
+        return;
+    }
     store_session(path, render_session, session_of_rows(head, jobs));
 }
 
