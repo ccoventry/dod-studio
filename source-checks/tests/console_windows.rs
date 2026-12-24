@@ -15,7 +15,10 @@
 //! window (`creation_flags(0)`, `CREATE_BREAKAWAY_FROM_JOB` alone) and a flag
 //! on another command don't count. A windowed program (HLAE, OBS, Explorer)
 //! needs no flag and is named in [`WINDOWED`] by the text of its
-//! `Command::new(` argument, with the reason.
+//! `Command::new(` argument, with the reason. It is not a proof: rebinding
+//! the name to a command that isn't the spawn, a value that clears the bit
+//! (`creation_flags(f & !CREATE_NO_WINDOW)`) and a flag set inside a closure
+//! passed in the chain all pass the check.
 
 mod source_tree;
 
@@ -186,22 +189,70 @@ fn flag_calls(code: &[char], from: usize, to: usize) -> Vec<FlagCall> {
     out
 }
 
-/// The name before `.` ahead of `at` (`cmd` for `cmd.creation_flags(`),
-/// empty when the call is chained on an expression.
+/// The name at the head of the chain ahead of `at`: `cmd` for
+/// `cmd.creation_flags(` and for `cmd.args([..]).creation_flags(`. Empty
+/// when the chain starts with anything but a plain name (`Command::new(..)`,
+/// `make()`, `a.b` after `::`).
 fn receiver(code: &[char], at: usize) -> String {
-    let mut i = at;
-    while i > 0 && code[i - 1].is_whitespace() {
-        i -= 1;
-    }
+    let before_space = |mut i: usize| {
+        while i > 0 && code[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        i
+    };
+    let mut i = before_space(at);
     if i == 0 || code[i - 1] != '.' {
         return String::new();
     }
-    let end = i - 1;
-    let mut start = end;
-    while start > 0 && ident_char(code, start - 1) {
-        start -= 1;
+    loop {
+        // One link of the chain, read backwards: its `(..)` and `[..]`, then
+        // its name.
+        i = before_space(i - 1);
+        let mut called = false;
+        while i > 0 && matches!(code[i - 1], ')' | ']') {
+            let Some(open) = opening(code, i - 1) else {
+                return String::new();
+            };
+            called = true;
+            i = before_space(open);
+        }
+        let end = i;
+        while i > 0 && ident_char(code, i - 1) {
+            i -= 1;
+        }
+        if i == end {
+            return String::new();
+        }
+        let start = i;
+        i = before_space(i);
+        if i > 0 && code[i - 1] == '.' {
+            continue;
+        }
+        let after_path = i > 0 && code[i - 1] == ':';
+        return if called || after_path {
+            String::new()
+        } else {
+            code[start..end].iter().collect()
+        };
     }
-    code[start..end].iter().collect()
+}
+
+/// The `(` (or `[`, `{`) that opens the bracket closing at `close`.
+fn opening(code: &[char], close: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for i in (0..=close).rev() {
+        match code[i] {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The name a spawn's statement binds, for `let [mut] NAME = ..Command::new(`.
@@ -315,6 +366,18 @@ fn offenders(rel: &str, src: &str, used: &mut [bool]) -> Vec<String> {
     out
 }
 
+/// Each [`WINDOWED`] entry that no unflagged spawn met (`used` is false).
+fn unused_entries(used: &[bool]) -> Vec<String> {
+    WINDOWED
+        .iter()
+        .zip(used)
+        .filter(|(_, used)| !**used)
+        .map(|((file, program, _), _)| {
+            format!("{file}: WINDOWED names `{program}`, which no unflagged spawn starts")
+        })
+        .collect()
+}
+
 #[test]
 fn console_programs_start_with_no_window() {
     let mut used = vec![false; WINDOWED.len()];
@@ -322,11 +385,7 @@ fn console_programs_start_with_no_window() {
         .iter()
         .flat_map(|path| offenders(&relative(path), &read(path), &mut used))
         .collect();
-    found.extend(WINDOWED.iter().zip(&used).filter(|(_, used)| !**used).map(
-        |((file, program, _), _)| {
-            format!("{file}: WINDOWED names `{program}`, which no unflagged spawn starts")
-        },
-    ));
+    found.extend(unused_entries(&used));
     assert!(
         found.is_empty(),
         "start a console program with creation_flags(sys::CREATE_NO_WINDOW) (or \
@@ -373,6 +432,12 @@ fn a_spawn_that_sets_the_flag_is_let_through() {
     let nested = "fn a() {\n    #[cfg(windows)]\n    let mut ps = Command::new(\"powershell\");\n    \
                   #[cfg(windows)]\n    {\n        ps.creation_flags(0x0800_0000 | OTHER);\n    }\n}\n";
     assert!(lines(X, nested).is_empty());
+    let after_args = "fn a() {\n    let mut cmd = Command::new(\"x\");\n    \
+                      cmd.args([\"a\", \"b\"]).creation_flags(CREATE_NO_WINDOW);\n}\n";
+    assert!(lines(X, after_args).is_empty());
+    let split = "fn a() {\n    let mut cmd = Command::new(\"x\");\n    cmd.args([\"a\", \"b\"])\n        \
+                 .creation_flags(CREATE_NO_WINDOW);\n}\n";
+    assert!(lines(X, split).is_empty());
 }
 
 #[test]
@@ -398,6 +463,9 @@ fn a_flag_on_another_command_does_not_count() {
     let past_the_block = "fn a() {\n    {\n        let mut cmd = Command::new(\"cmd\");\n        \
                           cmd.output();\n    }\n    cmd.creation_flags(CREATE_NO_WINDOW);\n}\n";
     assert_eq!(lines(X, past_the_block), vec![3]);
+    let no_binding = "fn a() {\n    Command::new(\"reg\").output();\n    \
+                      make().creation_flags(CREATE_NO_WINDOW);\n}\n";
+    assert_eq!(lines(X, no_binding), vec![2]);
 }
 
 #[test]
@@ -434,6 +502,21 @@ fn a_listed_program_is_named_by_its_argument() {
         vec![format!("{rel}:2 starts `\"cmd\"` with no flag")]
     );
     assert!(!used.iter().any(|used| *used));
+}
+
+#[test]
+fn a_listed_program_no_spawn_starts_is_reported() {
+    assert!(unused_entries(&vec![true; WINDOWED.len()]).is_empty());
+    let mut used = vec![true; WINDOWED.len()];
+    used[1] = false;
+    assert_eq!(
+        unused_entries(&used),
+        vec![
+            "studio/src-tauri/src/obs_manager.rs: WINDOWED names `&obs_exe_path`, which no \
+             unflagged spawn starts"
+                .to_string()
+        ]
+    );
 }
 
 #[test]
