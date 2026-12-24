@@ -418,9 +418,10 @@ fn a_press_during_the_lockout_is_taken_but_does_nothing() {
 
 #[test]
 fn only_the_keys_that_answer_or_move_wait_out_the_lockout() {
-    // #1744: Y, M, N, R, B and Space are taken but do nothing; X, the
-    // speed keys, S and E act.
-    let waits = b"ymnrb ".map(i32::from);
+    // #1744: Y, M, N, R, B, Space and the demo keys (#1601) are taken but
+    // do nothing; X, the speed keys, S and E act.
+    let mut waits: Vec<i32> = b"ymnrb ".map(i32::from).to_vec();
+    waits.extend([KEY_PAGE_DOWN, KEY_PAGE_UP]);
     let acts = [
         (i32::from(b'x'), Action::Xray),
         (KEY_UP_ARROW, Action::Faster),
@@ -428,7 +429,7 @@ fn only_the_keys_that_answer_or_move_wait_out_the_lockout() {
         (i32::from(b's'), Action::Stop),
         (i32::from(b'e'), Action::Form),
     ];
-    for key in waits {
+    for &key in &waits {
         let (swallow, action, held) = decide(true, key, KeyMode::Lockout, 0);
         assert!(swallow && action.is_none() && held != 0, "key {key}");
     }
@@ -512,6 +513,64 @@ fn up_and_down_change_the_speed_while_live_and_in_the_lockout() {
     );
     assert_eq!(virtual_key(KEY_UP_ARROW), Some(0x26));
     assert_eq!(virtual_key(KEY_DOWN_ARROW), Some(0x28));
+}
+
+#[test]
+fn page_down_and_up_move_by_demo_while_live() {
+    let bit = 1 << (KEYS_LIST.len() + 2 + SPEED_KEYS.len());
+    assert_eq!(
+        decide(true, KEY_PAGE_DOWN, KeyMode::Live, 0),
+        (true, Some(Action::NextDemo), bit)
+    );
+    assert_eq!(
+        decide(true, KEY_PAGE_UP, KeyMode::Live, 0),
+        (true, Some(Action::PreviousDemo), bit << 1)
+    );
+    // Their binds with no review highlight on.
+    assert_eq!(
+        decide(true, KEY_PAGE_DOWN, KeyMode::Off, 0),
+        (false, None, 0)
+    );
+    assert_eq!(virtual_key(KEY_PAGE_UP), Some(0x21));
+    assert_eq!(virtual_key(KEY_PAGE_DOWN), Some(0x22));
+}
+
+#[test]
+fn the_demo_keys_are_greyed_in_a_review_of_one_demo() {
+    let mut panel = Panel {
+        keys: true,
+        mode: KeyMode::Live,
+        ..Panel::default()
+    };
+    assert!(!panel.key_live(Action::NextDemo));
+    assert!(!panel.key_live(Action::PreviousDemo));
+    panel.several_demos = true;
+    assert!(panel.key_live(Action::NextDemo));
+    assert!(panel.key_live(Action::PreviousDemo));
+}
+
+#[test]
+fn the_key_line_lists_the_demo_keys() {
+    assert!(
+        LAST_LINE
+            .iter()
+            .any(|(key, word, action)| *key == "PgUp/PgDn"
+                && *word == "demo"
+                && *action == Some(Action::NextDemo))
+    );
+}
+
+#[test]
+fn a_key_line_too_wide_for_the_screen_goes_on_two_rows() {
+    // Three keys, 10 apart: 100 + 10 + 50 + 10 + 50 = 220 fits in 220.
+    assert_eq!(key_rows(&[100, 50, 50], 10, 220), vec![3]);
+    // At 200 the last key moves to a row of its own.
+    assert_eq!(key_rows(&[100, 50, 50], 10, 200), vec![2, 1]);
+    // A key wider than the screen still gets a row; none, no rows.
+    assert_eq!(key_rows(&[300, 50], 10, 200), vec![1, 1]);
+    assert_eq!(key_rows(&[], 10, 200), Vec::<usize>::new());
+    // The gap only counts between keys, not before a row's first.
+    assert_eq!(key_rows(&[100, 100, 100], 10, 210), vec![2, 1]);
 }
 
 #[test]

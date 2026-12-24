@@ -468,9 +468,7 @@ fn read_map(build: &Build) {
     if level.is_empty() {
         return;
     }
-    let level_hash = level.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
+    let level_hash = analysis::fnv1a::fnv1a32(&[level]);
     // Only built when something changed: most frames allocate nothing.
     let map = || crate::map_text::short_name(&String::from_utf8_lossy(level)).to_string();
     if READ_LEVEL.swap(level_hash, Ordering::Relaxed) != level_hash {

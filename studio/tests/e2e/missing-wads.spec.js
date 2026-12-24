@@ -54,7 +54,8 @@ test('the banner lists the WAD a map needs and Get WADs clears it', async ({ pag
   });
   await page.evaluate(() => window.__banner(['C:/d/k4.dem']));
   const row = page.locator('.map-warning-row[data-map="dod_anjou_a5"]');
-  await expect(row).toContainText('needs anjou2.wad, 1 demo');
+  await expect(row).toContainText('needs anjou2.wad');
+  await expect(row).toContainText('k4.dem');
   await row.getByRole('button', { name: 'Get WADs' }).click();
   await expect(page.locator('#wad-download-line')).toHaveText('Getting anjou2.wad…');
   await page.evaluate(() => window.__finishWads());

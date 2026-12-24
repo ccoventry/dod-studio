@@ -16,12 +16,34 @@
   <button class="nav-tab-btn active" data-nav="workspace">Studio</button>
   <input id="demo-search-input" />
   <span id="scan-status">Status: Ready</span>
+  <div id="queue-attention-bar" class="queue-attention-bar" hidden>
+    <span id="queue-attention-text"></span><button id="queue-attention-review-btn">Review &amp; fix</button>
+  </div>
+  <!-- Open from the start, and let clicks through to the queue below it: these tests drive both. -->
+  <div id="queue-attention-modal" class="modal" style="display: flex; align-items: flex-end; pointer-events: none;">
+    <div class="modal-content queue-attention-window" style="pointer-events: auto;">
+      <div class="queue-attention-body">
+        <div id="map-warning-banner" hidden></div>
+        <div id="queue-attention-rows"></div>
+        <p id="queue-attention-clear" hidden>Nothing needs attention.</p>
+      </div>
+      <button id="queue-attention-close-btn">Close</button>
+    </div>
+  </div>
+  <input type="checkbox" id="master-select-all-cb" />
+  <button id="clear-selected-btn" disabled>Clear Selected</button>
+  <select id="master-group-by-select">
+    <option value="none">None</option>
+    <option value="map">Map</option>
+  </select>
   <table id="master-demo-table"><tbody id="master-demo-table-body"></tbody></table>
 
   <script type="module">
     import { initMasterPane, renderMasterList } from '/src/master_pane.js';
     import { createQueueMatchGroups } from '/src/queue_match_groups.js';
     import { createDemoGroups } from '/src/demo_groups.js';
+    import { createQueueGroupBy } from '/src/queue_group_by.js';
+    import { createQueueAttention } from '/src/queue_attention.js';
     import { startDemoContextMenu } from '/src/demo_context_menu.js';
 
     const names = ['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem'];
@@ -34,16 +56,22 @@
     let dirty = 0;
     initMasterPane();
     let selectedIdx = null;
+    // The app's own select does not redraw the queue (queue_state.js draws
+    // only Highlight Details); `__redrawOnSelect = false` makes this harness do the same.
+    window.__redrawOnSelect = true;
     const render = () => renderMasterList(demos, selectedIdx, (d, i) => {
       selectedIdx = i;
       window.__selected = d?.name;
-      render();
+      if (window.__redrawOnSelect) render();
     });
-    const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => { dirty += 1; }, renderQueue: render });
+    const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => { dirty += 1; }, renderQueue: render, isQuiet: () => window.__quiet === true });
+    createQueueAttention({ getDemos: () => demos, groups });
     const { regroup } = createQueueMatchGroups({ getDemos: () => demos, renderQueue: render, onGrouped: groups.offer });
+    createQueueGroupBy({ getDemos: () => demos, renderQueue: render, regroupMatches: (opts) => regroup(opts) });
     startDemoContextMenu({ startReview: () => {}, demoGroupActions: groups.menuActions });
     render();
     window.__demos = demos;
+    window.__render = render;
     window.__regroup = () => regroup();
     window.__groups = groups;
     window.__dirty = () => dirty;

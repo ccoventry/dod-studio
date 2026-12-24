@@ -223,10 +223,13 @@
             </div>
             <!-- missing_demos.js: how many demos are missing, and Look again (#1964). -->
             <div id="missing-demos-line" class="missing-demos-line" hidden></div>
-            <!-- Populated by map_warnings.js when a scanned demo needs a map
-                 that is missing or is a different build than it was recorded
-                 on. Stays hidden when the library is complete. -->
-            <div id="map-warning-banner" hidden></div>
+            <!-- The needs-attention bar (#2065), filled by queue_attention.js;
+                 hidden while nothing needs attention. Review & fix opens the
+                 window at the end of this page. -->
+            <div id="queue-attention-bar" class="queue-attention-bar" hidden>
+              <span id="queue-attention-text" class="queue-attention-bar-text"></span>
+              <button id="queue-attention-review-btn" class="primary-btn queue-attention-review-btn" data-str="QUEUE_ATTENTION.BAR_BUTTON" data-str-title="QUEUE_ATTENTION.BAR_BUTTON_TITLE">Review &amp; fix</button>
+            </div>
             <!-- map_warnings.js: which queued demos play on an old map build
                  from Studio's map builds (#1547). -->
             <div id="map-builds-note" class="map-builds-note" hidden></div>
@@ -282,6 +285,11 @@
                 <p id="preview-progress-text" class="status-indicator"></p>
               </div>
               <div id="preview-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            </div>
+            <!-- Watch in Game and Test Capture's steps: watch_in_game.js (#2113). -->
+            <div id="watch-progress" class="preview-progress" role="status" hidden>
+              <p id="watch-progress-text" class="status-indicator"></p>
+              <div id="watch-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
             </div>
             <div id="detail-streaks-container">
               <p class="placeholder-text" style="color: var(--text-muted);" data-str="HIGHLIGHTS.EMPTY_SELECT_DEMO">Select a demo in the Master List to view its killstreak details.</p>
@@ -668,15 +676,8 @@
                   <label for="config-auto-clear-logs" data-str="CAPTURE_CONFIG.AUTO_CLEAR_LOGS_LABEL">Auto-clear Logs</label>
                 </div>
                 <div class="control-group">
-                  <input type="checkbox" id="config-auto-clear-previews" />
-                  <label for="config-auto-clear-previews" data-str="CAPTURE_CONFIG.AUTO_CLEAR_PREVIEWS_LABEL">Auto-clear Previews</label>
-                </div>
-                <div class="control-group">
                   <input type="checkbox" id="config-auto-clear-temp-demos" checked />
                   <label for="config-auto-clear-temp-demos" data-str="CAPTURE_CONFIG.AUTO_CLEAR_TEMP_DEMOS_LABEL">Auto-clear Temp Demos</label>
-                </div>
-                <div class="control-group">
-                  <button id="open-clear-previews-btn" data-str="CAPTURE_CONFIG.CLEAR_PREVIEWS_BUTTON">Clear Previews...</button>
                 </div>
               </div>
               <div class="input-row">
@@ -2140,7 +2141,6 @@
         </p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="process-modal-force-relaunch-btn" class="primary-btn" data-str="PROCESS_DETECTOR_MODAL.FORCE_RELAUNCH_BUTTON">Force Relaunch</button>
-          <button id="process-modal-copy-command-btn" data-str="PROCESS_DETECTOR_MODAL.COPY_VIEW_COMMAND_BUTTON">Copy View Command</button>
           <button id="process-modal-cancel-btn" data-str="PROCESS_DETECTOR_MODAL.CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
@@ -2310,37 +2310,22 @@
       </div>
     </div>
 
-    <!-- Clear Previews — audits <hl>/dod for orphaned *_preview.dem bookmark
-         previews (identified by their hidden .dodstudio_preview sidecar) and
-         lets the user purge them. -->
-    <div id="clear-previews-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 640px; padding: 20px;">
-        <div class="panel-header flex-between">
-          <h2 data-str="CLEAR_PREVIEWS_MODAL.TITLE">Clear Previews</h2>
-          <button id="clear-previews-select-all-btn" data-str="CLEAR_PREVIEWS_MODAL.SELECT_ALL_BUTTON">Select All</button>
+    <!-- Review & fix (#2065): every demo that needs something, grouped by
+         issue; filled by queue_attention.js. The maps part is map_warnings.js's:
+         populated when a scanned demo needs a map that is missing or is a
+         different build than it was recorded on, hidden when the library is
+         complete. -->
+    <div id="queue-attention-modal" class="modal" style="display: none;">
+      <div class="modal-content find-by-player queue-attention-window" style="max-width: 980px; padding: 20px;">
+        <h2 data-str="QUEUE_ATTENTION.TITLE">Needs attention</h2>
+        <p class="status-text" data-str="QUEUE_ATTENTION.INTRO"></p>
+        <div class="queue-attention-body">
+          <div id="map-warning-banner" hidden></div>
+          <div id="queue-attention-rows"></div>
+          <p id="queue-attention-clear" class="status-text" hidden data-str="QUEUE_ATTENTION.ALL_CLEAR"></p>
         </div>
-        <p id="clear-previews-status" class="status-text" data-str="CLEAR_PREVIEWS_MODAL.SCANNING_STATUS">Scanning for orphaned preview demos...</p>
-        <div class="table-wrapper" style="max-height: 360px;">
-          <table id="clear-previews-table">
-            <thead>
-              <tr>
-                <th></th>
-                <th data-str="CLEAR_PREVIEWS_MODAL.TABLE_HEADER_FILE">File</th>
-                <th data-str="CLEAR_PREVIEWS_MODAL.TABLE_HEADER_SIZE">Size</th>
-                <th data-str="CLEAR_PREVIEWS_MODAL.TABLE_HEADER_MODIFIED">Modified</th>
-              </tr>
-            </thead>
-            <tbody id="clear-previews-body">
-              <tr>
-                <td colspan="4" class="table-empty" data-str="CLEAR_PREVIEWS_MODAL.SCANNING_ROW">Scanning...</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div id="clear-previews-footer" style="padding: 4px 8px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border-color);" data-str="CLEAR_PREVIEWS_MODAL.FOOTER_DEFAULT">Found: 0 | Reclaimable: 0.00 GB</div>
-        <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
-          <button id="clear-previews-delete-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="CLEAR_PREVIEWS_MODAL.DELETE_SELECTED_BUTTON">Delete Selected</button>
-          <button id="clear-previews-close-btn" data-str="CLEAR_PREVIEWS_MODAL.CLOSE_BUTTON">Close</button>
+        <div class="find-by-player-actions find-by-player-footer">
+          <button id="queue-attention-close-btn" data-str="QUEUE_ATTENTION.CLOSE">Close</button>
         </div>
       </div>
     </div>
@@ -2372,6 +2357,7 @@
           <span id="find-by-player-status" class="status-text"></span>
         </div>
         <div id="find-by-player-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+        <p id="find-by-player-match-legend" class="status-text find-by-player-match-legend" hidden data-str="FIND_BY_PLAYER.MATCH_LEGEND"></p>
         <div class="table-wrapper find-by-player-table-wrap">
           <table id="find-by-player-table">
             <thead>
@@ -2383,6 +2369,7 @@
                 <th data-str="FIND_BY_PLAYER.HEADER_AS">Their name</th>
                 <th data-str="FIND_BY_PLAYER.HEADER_FILE">File</th>
                 <th data-str="FIND_BY_PLAYER.HEADER_IN_PROJECT">In project</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_MATCH" data-str-title="FIND_BY_PLAYER.MATCH_TITLE">Same match</th>
               </tr>
             </thead>
             <tbody id="find-by-player-body"></tbody>
@@ -2541,6 +2528,12 @@
           <h3 data-str="REPORT.VERSIONS_LABEL">Always included</h3>
           <ul id="report-versions" class="report-versions"></ul>
           <p class="report-privacy" data-str="REPORT.PRIVACY"></p>
+          <!-- Whether Studio asks to report a crash it finds (crash_notice.js). -->
+          <fieldset class="report-choice" id="report-crash-prompt">
+            <legend data-str="REPORT.CRASH_PROMPT_LABEL">After a crash</legend>
+            <label><input type="radio" name="report-crash-prompt" value="ask" checked /> <span data-str="REPORT.CRASH_PROMPT_ASK">Ask me to report it</span></label>
+            <label><input type="radio" name="report-crash-prompt" value="off" /> <span data-str="REPORT.CRASH_PROMPT_OFF">Don't ask</span></label>
+          </fieldset>
           <div id="report-progress" class="report-progress" hidden>
             <div class="progress-bar-container"><div class="progress-bar-fill"></div></div>
             <p id="report-progress-text" class="status-text"></p>

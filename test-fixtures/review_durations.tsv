@@ -1,0 +1,21 @@
+# The in-game Review box's Duration and Highlight Details' Dur. column, one
+# table for both sides (#1601): a range's first and last kill times in the
+# recording (as the scan's f32 times reach Studio), then the text both write.
+# Read by goldsrc-hooks/src/review_header.rs (the box, through the queue
+# field native/src/review_queue.rs writes) and studio/src/highlight_time.test.js
+# (Dur.). The rows marked * give another text when the times are cut to
+# 3 decimals, as the queue once wrote them.
+# first	last	text
+768.99755859375	776.447998046875	7.5 s	*
+682.05712890625	708.6073608398438	26.6 s	*
+1354.080810546875	1407.4306640625	53.3 s	*
+606.69189453125	652.54150390625	45.8 s	*
+0.01806020736694336	42.86801528930664	42.8 s	*
+515.5148315429688	526.2647094726562	10.7 s	*
+1232.494384765625	1279.8438720703125	47.3 s	*
+100	103.25	3.3 s
+500.2	502.8	2.6 s
+10	69.96	1 min 0 s
+12.5	137.9	2 min 5 s
+0	3725	1 h 2 min 5 s
+42	42	0.0 s

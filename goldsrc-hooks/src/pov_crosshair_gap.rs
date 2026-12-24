@@ -30,7 +30,7 @@
 //! while a POV demo plays with `ds_hud_crosshair_follow_dynamic 1`, and [`gap`]
 //! only runs in the demo's own view (`g_iUser1` 0). Off by default: stock
 //! playback keeps the resting gap, and a moving crosshair changes the
-//! demo's look (CLAUDE.md, "Stock look by default"; #1823). At `1` the stock
+//! demo's look (docs/hook_setting_rules.md, "Stock look by default"; #1823). At `1` the stock
 //! `cl_dynamic_xhair` still decides, read by the game's function as before:
 //! `0` holds the gap fixed.
 
