@@ -51,9 +51,12 @@ describe('confirmCutOffDemos (#1983)', () => {
 
   it('never says the game plays none of it or that its clips come out empty', () => {
     const offers = [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.CUT_OFF_PREVIEW_MESSAGE, R.CUT_OFF_DETAIL];
-    const details = [R.CUT_OFF_TITLE, R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
-    for (const text of [...offers, ...details]) expect(text).not.toMatch(/none of it|can't play|no frames|always/);
-    for (const text of details) expect(text).toMatch(/playdemo/);
+    const details = [R.cutOffTitle('6:50'), R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
+    for (const text of [...offers, ...details]) {
+      expect(text).not.toMatch(/none of it|can't play|no frames|always/);
+      // Words for someone who doesn't know the file format or the console.
+      expect(text).not.toMatch(/directory|viewdemo|playdemo/);
+    }
   });
 
   it('Start anyway goes ahead with nothing repaired, and logs the answer', async () => {
@@ -62,7 +65,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(out.go).toBe(true);
     expect(out.repaired.size).toBe(0);
     expect(repair).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith('[repair] before a capture batch: cut_match.dem was cut off before its end (plays up to the cut, playdemo refuses it); went ahead anyway');
+    expect(log).toHaveBeenCalledWith('[repair] before a capture batch: cut_match.dem was cut off before its end (plays up to the cut); went ahead anyway');
   });
 
   it('Repair first repairs each one, with a progress step before each, then goes ahead with the repaired copies', async () => {
@@ -74,7 +77,7 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(repair.mock.calls.map(([d]) => d.path)).toEqual([CUT, CUT2]);
     expect(onRepair.mock.calls).toEqual([[0, 2], [1, 2]]);
     expect([...out.repaired]).toEqual([[CUT, copy]]);
-    expect(log).toHaveBeenCalledWith('[repair] before a capture batch: cut_match.dem, cut_two.dem were cut off before their end (plays up to the cut, playdemo refuses them); repairing first');
+    expect(log).toHaveBeenCalledWith('[repair] before a capture batch: cut_match.dem, cut_two.dem were cut off before their end (plays up to the cut); repairing first');
     expect(log).toHaveBeenCalledWith('[repair] before a capture batch: not repaired, captured as it is, up to the cut: cut_two.dem');
     expect(log).toHaveBeenCalledWith(R.cutOffRepairsEndedLog(false, 1, 2, durationTextMs(1500)));
     expect(R.cutOffRepairsEndedLog(false, 1, 2, '2 s')).toBe('[repair] before a capture batch: repaired 1 of 2 cut-off demos in 2 s; going on with the checks');
@@ -261,13 +264,10 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(log.mock.calls.some(([l]) => l.includes('1 of 3 cut-off demos repaired (0 in the queue)'))).toBe(true);
   });
 
-  it('says the stock game plays a cut-off demo only as the first after the game starts, and Studio at any time', () => {
-    for (const text of [R.CUT_OFF_TITLE, R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off')]) {
-      expect(text).toContain('Studio plays it up to');
-      expect(text).toContain('at any time');
-      expect(text).toContain("Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing)");
-      expect(text).toContain("the console's playdemo refuses it. Repairing it fixes both.");
-    }
+  it('says it in the same words in every place that names the damage', () => {
+    const words = "Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.";
+    for (const text of [R.cutOffTitle('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')]) expect(text).toBe(words);
+    expect(R.queueButtonTitleCutOff('6:50').startsWith(words)).toBe(true);
   });
 
   it('does not list a Repair & Split that threw as split: nothing was split', async () => {

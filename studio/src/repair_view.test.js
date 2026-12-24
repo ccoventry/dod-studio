@@ -7,8 +7,8 @@ describe('breaksAtCell', () => {
 
   it('tells a file cut off before its end apart from a gap (#1983)', () => {
     const cut = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true }, size);
-    expect(cut.text).toBe('6:50, cut off (20 B unread, no directory)');
-    expect(cut.title).toBe(STRINGS.REPAIR.CUT_OFF_TITLE);
+    expect(cut.text).toBe('6:50, cut off (20 B unread)');
+    expect(cut.title).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
     const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false, cut_at_hole: false }, size);
     expect(gap.text).toBe('0:39 (300 B unread)');
     expect(gap.title).toBe(STRINGS.REPAIR.BREAKS_TITLE);

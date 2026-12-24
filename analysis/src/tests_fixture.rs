@@ -375,8 +375,14 @@ mod damaged {
         };
         assert_eq!(
             cut.summary(),
-            "Damaged demo: cut off at 6:50 and its directory is missing: it plays up to there, but the console's playdemo refuses it until it is repaired."
+            "Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console."
         );
+        // As a build before the reason was shortened saved it in the cache.
+        let saved = DemoDamage {
+            reason: format!("{} and its directory is missing", cut.reason),
+            ..cut
+        };
+        assert!(saved.is_cut_off());
     }
 
     /// The demo #811 was seen on: an HLTV recording whose server crashed a

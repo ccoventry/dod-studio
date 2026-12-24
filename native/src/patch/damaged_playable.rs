@@ -65,10 +65,11 @@ fn passed_line(
     strict: TrimError,
 ) -> Result<String, TrimError> {
     let (read_up_to, count) = judge(info, bytes, limit).unwrap_or(Err(strict))?;
-    Ok(if analysis::repair::lost_directory(bytes) {
-        messages::cut_off_demo_plays_to_cut(name, read_up_to)
-    } else {
-        messages::damaged_demo_plays(name, read_up_to, count, limit)
+    Ok(match &info.damage {
+        Some(damage) if analysis::repair::lost_directory(bytes) => {
+            messages::cut_off_demo_plays_to_cut(name, damage.read_up_to_clock())
+        }
+        _ => messages::damaged_demo_plays(name, read_up_to, count, limit),
     })
 }
 
@@ -126,7 +127,7 @@ mod tests {
             line,
             messages::cut_off_demo_plays_to_cut(
                 "cut.dem",
-                read(cut).damage.unwrap().read_up_to_text()
+                read(cut).damage.unwrap().read_up_to_clock()
             )
         );
         assert!(!line.contains("plays as it is"), "{line}");

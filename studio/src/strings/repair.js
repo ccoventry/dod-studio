@@ -1,23 +1,18 @@
 // strings/repair.js: the app's text for splitting and repairing demo files.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
-// What Highlight Details' damage line adds once it knows what Repair offers.
-// Where a demo cut off before its end plays (#1983): Studio's viewdemo
-// plays it up to the cut at any point in a session; the stock game's (no
-// hook: its Load Demo window, viewdemo) only as the session's first demo,
-// since Core.dll keeps the last demo's directory count (the hook's
-// demo_directory_reset, docs/goldsrc_hw_dll_survey.md §14.2). `where` is
-// 'there' or 'here'.
-const cutOffWhere = (where) => `Studio plays it up to ${where} at any time. Without DoD Studio, the game's Load Demo window plays it only as the first demo after the game starts (a later one loads nothing), and the console's playdemo refuses it. Repairing it fixes both.`;
+// A demo cut off before its end (#1983), in the owner's words, the same
+// everywhere Studio says it. Why the console refuses one, and what else the
+// stock game does with it: docs/goldsrc_hw_dll_survey.md §14.2.
+const cutOffDamage = (clock) => `cut off at ${clock}. It plays up to there. Repair it if it won't open from the game's console.`;
+export const cutOffDemo = (clock) => `Damaged demo: ${cutOffDamage(clock)}`;
 
+// What Highlight Details' damage line adds once it knows what Repair offers.
 const DETAIL_OFFER = {
   offered: ' Repair to see them.',
   cannot: " Repair can't fix this damage.",
   split: ' Its repair is already split next to it.',
   running: ' Repairing...',
-  // A file cut off before its end (#1983): see cutOffWhere. Repair is
-  // offered, not promised: it can still fail.
-  cut_off: ` The file was cut off there and lost its directory: ${cutOffWhere('there')}`,
 };
 
 // The offer before a batch or a preview (#1983), in the owner's words: Studio
@@ -91,8 +86,8 @@ export const REPAIR_STRINGS = {
     BREAKS_TITLE: 'Where the first gap starts, in time since the recording started. Everything after it is unreadable until repaired.',
     breaksAt: (clock, rest) => `${clock} (${rest} unread)`,
     // A file cut off before its end (#1983): told apart from a gap.
-    cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread, no directory)`,
-    CUT_OFF_TITLE: `The file was cut off here, before its end, and lost its directory: ${cutOffWhere('here')} Repair tries to write a new directory after the last whole frame.`,
+    cutOffAt: (clock, rest) => `${clock}, cut off (${rest} unread)`,
+    cutOffTitle: cutOffDemo,
     scanning: (done, total, demo) => `Checking demos: ${done} of ${total}${demo ? ` (${demo})` : ''}`,
     found: (n) => (n === 0 ? 'No damaged demo here.' : `${n} damaged demo${n === 1 ? '' : 's'}.`),
     cancelledFound: (n) => `Cancelled: ${n} damaged demo${n === 1 ? '' : 's'} found before it stopped.`,
@@ -126,7 +121,7 @@ export const REPAIR_STRINGS = {
     // The Master Queue's row button (queue_repair.js).
     QUEUE_BUTTON: 'Damaged · Repair',
     queueButtonTitle: (clock) => `This demo is damaged at ${clock} on the playback clock: it plays, and its highlights cover it, up to there. Repair cuts the damage out and swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
-    queueButtonTitleCutOff: (clock) => `This demo was cut off at ${clock} on the playback clock and lost its directory: ${cutOffWhere('there')} Repair tries to write a new directory after its last whole frame and, if it can, swaps in the repaired copy (saved next to it as <name>_repaired.dem), keeping the highlights' marks, notes and status.`,
+    queueButtonTitleCutOff: (clock) => `${cutOffDemo(clock)} If Repair can fix it, the repaired copy (saved next to it as <name>_repaired.dem) takes its place in the queue, keeping the highlights' marks, notes and status.`,
     // Before a batch or a preview (cut_off_demos.js, #1983): an offer to
     // repair first, never a refusal.
     cutOffBatchTitle: (count) => `${count} demo${count === 1 ? ' was' : 's were'} cut off before ${count === 1 ? 'its' : 'their'} end`,
@@ -140,7 +135,7 @@ export const REPAIR_STRINGS = {
     // `answer`: 'repair', 'anyway', or false for Cancel.
     cutOffAskedLog: (preview, names, answer) => {
       const one = names.length === 1;
-      return `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${names.join(', ')} ${one ? 'was' : 'were'} cut off before ${one ? 'its' : 'their'} end (plays up to the cut, playdemo refuses ${one ? 'it' : 'them'}); ${CUT_OFF_ANSWER[answer] || 'not started'}`;
+      return `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: ${names.join(', ')} ${one ? 'was' : 'were'} cut off before ${one ? 'its' : 'their'} end (plays up to the cut); ${CUT_OFF_ANSWER[answer] || 'not started'}`;
     },
     cutOffRepairsEndedLog: (preview, repaired, total, elapsed) => `[repair] before ${CUT_OFF_BEFORE[preview ? 'preview' : 'batch']}: repaired ${repaired} of ${total} cut-off demo${total === 1 ? '' : 's'} in ${elapsed}; going on with the checks`,
     // The Capture footer's Cancel during Repair first (cancelCutOffRepairs).
@@ -191,8 +186,9 @@ export const REPAIR_STRINGS = {
     // `offer` is what the Repair buttons offer: 'offered', 'cannot' (no gap to
     // cut out), 'split' (its repair is already split next to it), 'running'
     // (a repair of it is under way) or 'none'.
-    detailDamaged: (clock, offer) => `Damaged at ${clock}: highlights after this aren't listed.${DETAIL_OFFER[offer] || ''}`,
-    detailPartDamaged: (number, count, name, clock, offer) => `Part ${number}/${count} (${name}) is damaged at ${clock}: highlights after this aren't listed.${DETAIL_OFFER[offer] || ''}`,
+    // Nothing follows a cut, so a cut-off demo's line has no highlights to miss.
+    detailDamaged: (clock, offer) => offer === 'cut_off' ? cutOffDemo(clock) : `Damaged at ${clock}: highlights after this aren't listed.${DETAIL_OFFER[offer] || ''}`,
+    detailPartDamaged: (number, count, name, clock, offer) => offer === 'cut_off' ? `Part ${number}/${count} (${name}) is damaged: ${cutOffDamage(clock)}` : `Part ${number}/${count} (${name}) is damaged at ${clock}: highlights after this aren't listed.${DETAIL_OFFER[offer] || ''}`,
     detailAfterRoll: (count, seconds, repairFirst) => `${count} highlight${count === 1 ? ' ends' : 's end'} within ${seconds} s of the damage: a capture runs that long past its last kill (Stop Trail + Post-roll) and can stop short.${repairFirst ? ' Repair first.' : ''}`,
     // The game's damaged-demo notice (#1373, damaged_demo_toast.js).
     gameDamaged: (name, clock) => (clock

@@ -32,13 +32,13 @@ pub fn damaged_demo_plays(
 }
 
 /// A demo cut off before its end that a batch was started with anyway
-/// (#1983): it has no directory, which the batch's `viewdemo` plays without,
-/// up to the cut; only the console's `playdemo` refuses it.
-pub fn cut_off_demo_plays_to_cut(demo: impl Display, read_up_to: impl Display) -> String {
+/// (#1983), in the words Studio uses for one everywhere: `cut_at` is where, on
+/// the playback clock.
+pub fn cut_off_demo_plays_to_cut(demo: impl Display, cut_at: impl Display) -> String {
     format!(
-        "⚠️ **Cut-off demo** — `{demo}` was cut off before its end ({read_up_to}) and has no directory. \
-         The batch plays it up to the cut; a clip past it has nothing to capture. \
-         The console's playdemo refuses it until it is repaired."
+        "⚠️ **Damaged demo** — `{demo}`: cut off at {cut_at}. It plays up to there. \
+         Repair it if it won't open from the game's console. \
+         A clip past the cut has nothing to capture."
     )
 }
 
@@ -70,10 +70,11 @@ mod tests {
 
     #[test]
     fn a_cut_off_demos_line_says_it_plays_up_to_the_cut() {
-        let line = cut_off_demo_plays_to_cut("a.dem", "read up to 6:50");
-        assert!(line.contains("`a.dem` was cut off before its end (read up to 6:50)"));
-        assert!(line.contains("plays it up to the cut"));
-        assert!(line.contains("playdemo refuses it"));
-        assert!(!line.contains("none of it"));
+        assert_eq!(
+            cut_off_demo_plays_to_cut("a.dem", "6:50"),
+            "⚠️ **Damaged demo** — `a.dem`: cut off at 6:50. It plays up to there. \
+             Repair it if it won't open from the game's console. \
+             A clip past the cut has nothing to capture."
+        );
     }
 }
