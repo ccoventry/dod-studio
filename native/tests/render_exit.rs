@@ -16,12 +16,36 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+/// FFmpeg from `DODSTUDIO_TEST_FFMPEG`, the variable every FFmpeg test reads
+/// (#2019), else its old name `DOD_FFMPEG`, with a warning. The crate's own
+/// tests read it through `test_support`, which a test binary can't reach.
 fn real_ffmpeg() -> PathBuf {
-    let ffmpeg = PathBuf::from(
-        std::env::var("DOD_FFMPEG").expect("DOD_FFMPEG must name ffmpeg.exe for this test"),
-    );
+    let ffmpeg = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
+        .or_else(|| {
+            let old = std::env::var_os("DOD_FFMPEG");
+            if old.is_some() {
+                warn_old_test_ffmpeg_name();
+            }
+            old
+        })
+        .map(PathBuf::from)
+        .expect("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path");
     assert!(ffmpeg.is_file(), "no FFmpeg at {}", ffmpeg.display());
     ffmpeg
+}
+
+/// Says once per test run that `DOD_FFMPEG` is the old name. It writes to
+/// stderr itself: the test harness captures `eprintln!`, so that line would
+/// show only when a test failed.
+fn warn_old_test_ffmpeg_name() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        // A warning that can't be written changes no test's result.
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            b"DOD_FFMPEG is the old name for DODSTUDIO_TEST_FFMPEG: set DODSTUDIO_TEST_FFMPEG instead\n",
+        );
+    });
 }
 
 /// A take of `frames` 640x360 BMP frames with a sound.wav, made by FFmpeg.
@@ -57,7 +81,7 @@ fn files_in(dir: &Path) -> Vec<String> {
 /// (so the scheduler records no failed attempt), and leaves no file; and a
 /// job started after that does nothing.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs an FFmpeg with libx264: DOD_FFMPEG set to ffmpeg.exe's path; writes about 600 frames under DOD_RENDER_TEST_DIR, else the temp folder, on a drive above Studio's Keep free margin"]
+#[ignore = "needs an FFmpeg with libx264: DODSTUDIO_TEST_FFMPEG set to ffmpeg.exe's path; writes about 600 frames under DOD_RENDER_TEST_DIR, else the temp folder, on a drive above Studio's Keep free margin"]
 async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
     let ffmpeg = real_ffmpeg();
     // DOD_RENDER_TEST_DIR: a folder on a drive with room, when the Windows
