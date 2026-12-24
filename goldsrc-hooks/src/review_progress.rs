@@ -59,7 +59,8 @@ pub(crate) struct DemoPlace {
 }
 
 /// Each highlight's [`DemoPlace`], in queue order. A demo whose highlights
-/// come back later in the queue (an HLTV review played one player at a time)
+/// come back later in the queue (only a hand-written queue: Studio writes
+/// each demo's highlights together, `buildReviewQueue`)
 /// counts once, at its first appearance, and its highlights are counted
 /// across the whole queue.
 pub(crate) fn demo_places(queue: &[Highlight]) -> Vec<DemoPlace> {
@@ -153,9 +154,9 @@ pub(crate) fn place_spans(p: &Progress) -> Vec<Span> {
     spans
 }
 
-/// The box's second line, drawn quieter: `215 of 3,241 overall, 3,026 left
-/// to answer`; in a review of one demo, where the first line already says
-/// the place overall, only what is left.
+/// The box's second line, in the first line's two tones (#1601): `215 of
+/// 3,241 overall, 3,026 left to answer`; in a review of one demo, where the
+/// first line already says the place overall, only what is left.
 pub(crate) fn overall_line(p: &Progress) -> Line {
     Line::of(overall_spans(p, LEFT))
 }
@@ -164,15 +165,48 @@ pub(crate) fn overall_line(p: &Progress) -> Line {
 fn overall_spans(p: &Progress, left_word: &str) -> Vec<Span> {
     let mut spans = Vec::new();
     if !p.one_demo() {
-        spans.push(span(grouped(p.overall), Tone::Quiet));
-        spans.push(span(OF, Tone::Quiet));
-        spans.push(span(grouped(p.total), Tone::Quiet));
-        spans.push(span(OVERALL, Tone::Quiet));
+        place_of(&mut spans, p.overall, p.total);
+        spans.push(span(OVERALL, Tone::Label));
         spans.push(span(GROUP_SEP, Tone::Quiet));
     }
-    spans.push(span(grouped(p.left), Tone::Quiet));
-    spans.push(span(left_word, Tone::Quiet));
+    spans.push(span(grouped(p.left), Tone::Value));
+    spans.push(span(left_word, Tone::Label));
     spans
+}
+
+/// Where the next demo starts (#1601): the first highlight of the demo
+/// numbered one after `at`'s in [`demo_places`], or `None` in the last. The
+/// highlights between are skipped unanswered, as Next skips one. "Demo" is
+/// the box's `Demo 2 of 3`, so the keys and the box agree: "this is the last
+/// demo" is said where the box says the last. Studio writes each demo's
+/// highlights together (`buildReviewQueue`), so the next demo's first
+/// highlight is the first after `at`'s demo; only a hand-written queue can
+/// bring a demo back later, and there it counts once, as on the box.
+pub(crate) fn next_demo_start(places: &[DemoPlace], at: usize) -> Option<usize> {
+    let demo = places.get(at)?.demo;
+    places.iter().position(|p| p.demo == demo + 1)
+}
+
+/// Where the previous demo starts (#1601): the first highlight of the demo
+/// numbered one before `at`'s in [`demo_places`], or `None` in the first.
+pub(crate) fn previous_demo_start(places: &[DemoPlace], at: usize) -> Option<usize> {
+    let demo = places.get(at)?.demo.checked_sub(1)?;
+    places.iter().position(|p| p.demo == demo)
+}
+
+/// How many highlights a jump from `at` to `to` leaves behind unanswered
+/// (#1601): the one being left and those between, never the one it lands
+/// on, whichever way it goes.
+pub(crate) fn passed_over(queue: &[Highlight], at: usize, to: usize) -> usize {
+    let rows = if to >= at {
+        queue.get(at..to)
+    } else {
+        queue.get(to + 1..=at)
+    };
+    rows.unwrap_or_default()
+        .iter()
+        .filter(|h| h.verdict.is_none())
+        .count()
 }
 
 /// The words of `spans`, joined.
@@ -215,6 +249,7 @@ mod tests {
                 note: String::new(),
                 spectate: None,
                 details: Vec::new(),
+                kill_seconds: Vec::new(),
             })
             .collect()
     }
@@ -276,7 +311,23 @@ mod tests {
             text(&overall_line(&p).spans),
             "3 of 4 overall, 3 left to answer"
         );
-        assert!(overall_line(&p).spans.iter().all(|s| s.tone == Tone::Quiet));
+        // The first line's two tones: numbers white, words orange (#1601).
+        assert_eq!(
+            overall_line(&p)
+                .spans
+                .iter()
+                .map(|s| s.tone)
+                .collect::<Vec<_>>(),
+            [
+                Tone::Value,
+                Tone::Label,
+                Tone::Value,
+                Tone::Label,
+                Tone::Quiet,
+                Tone::Value,
+                Tone::Label
+            ]
+        );
         assert_eq!(
             tab_heading(&p),
             "Demo 2 of 3, highlight 2 of 2 | 3 of 4 overall, 3 left"
@@ -289,6 +340,8 @@ mod tests {
         let p = progress(&q, 1);
         assert_eq!(text(&place_spans(&p)), "Highlight 2 of 5");
         assert_eq!(text(&overall_line(&p).spans), "5 left to answer");
+        let tones: Vec<Tone> = overall_line(&p).spans.iter().map(|s| s.tone).collect();
+        assert_eq!(tones, [Tone::Value, Tone::Label]);
         assert_eq!(tab_heading(&p), "Highlight 2 of 5 | 5 left");
     }
 
@@ -337,6 +390,56 @@ mod tests {
             "Demo 426 of 426, highlight 999 of 999 | 29,043 of 29,043 overall, 29,043 left"
         );
         assert!(heading.len() <= 85, "{heading}");
+    }
+
+    #[test]
+    fn next_demo_goes_to_the_first_highlight_of_the_next_demo() {
+        let p = demo_places(&queue(&["a", "a", "a", "b", "b", "c"]));
+        assert_eq!(next_demo_start(&p, 0), Some(3));
+        assert_eq!(next_demo_start(&p, 2), Some(3));
+        assert_eq!(next_demo_start(&p, 4), Some(5));
+        assert_eq!(next_demo_start(&p, 5), None);
+        assert_eq!(next_demo_start(&p, 6), None);
+    }
+
+    #[test]
+    fn previous_demo_goes_to_the_first_highlight_of_the_demo_before() {
+        let p = demo_places(&queue(&["a", "a", "a", "b", "b", "c"]));
+        assert_eq!(previous_demo_start(&p, 4), Some(0));
+        assert_eq!(previous_demo_start(&p, 3), Some(0));
+        assert_eq!(previous_demo_start(&p, 5), Some(3));
+        assert_eq!(previous_demo_start(&p, 2), None);
+        assert_eq!(previous_demo_start(&p, 0), None);
+        assert_eq!(previous_demo_start(&p, 9), None);
+    }
+
+    #[test]
+    fn a_demo_played_again_later_is_the_demo_the_box_names() {
+        // A hand-written queue: a, then b, then a again. The box calls the
+        // last two "Demo 1 of 2", so the keys treat them as demo 1 too:
+        // from "Demo 2 of 2" there is no next demo.
+        let p = demo_places(&queue(&["a", "a", "b", "a", "a"]));
+        assert_eq!(next_demo_start(&p, 0), Some(2));
+        assert_eq!(next_demo_start(&p, 2), None);
+        assert_eq!(next_demo_start(&p, 4), Some(2));
+        assert_eq!(previous_demo_start(&p, 2), Some(0));
+        assert_eq!(previous_demo_start(&p, 4), None);
+    }
+
+    #[test]
+    fn a_jump_passes_over_the_one_it_leaves_never_the_one_it_lands_on() {
+        let mut q = queue(&["a", "a", "a", "b", "b"]);
+        // Forward from 1 to 3: 1 and 2 are left behind.
+        assert_eq!(passed_over(&q, 1, 3), 2);
+        // Back from 4 to 0: 4 (being left) down to 1; 0 is where it lands.
+        assert_eq!(passed_over(&q, 4, 0), 4);
+        // Answered ones don't count, whichever way.
+        q[4].verdict = Some(Verdict::Yes);
+        q[1].verdict = Some(Verdict::No);
+        assert_eq!(passed_over(&q, 4, 0), 2);
+        assert_eq!(passed_over(&q, 0, 3), 2);
+        assert_eq!(passed_over(&q, 2, 2), 0);
+        assert_eq!(passed_over(&q, 9, 0), 0);
     }
 
     #[test]

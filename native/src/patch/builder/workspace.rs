@@ -2,7 +2,7 @@
 //! channel-based patch worker.
 
 use super::*;
-use crate::sys::mklink::link_junction;
+use crate::sys::folder_link::link_junction;
 
 pub struct WorkspaceGuard {
     pub session_junction: std::path::PathBuf,
@@ -69,8 +69,8 @@ impl Drop for WorkspaceGuard {
 /// folder (`<capture_dir>/<session_id>`, made if missing), so a block's
 /// `mirv_movie_filename _route_<N>/...` lands on that drive. A junction left
 /// from an earlier batch is replaced. Errors only when a capture directory's
-/// path can't be made absolute; a junction that fails to link shows up as a
-/// take that never arrives.
+/// path can't be made absolute; a junction that fails to link is logged
+/// (#1915), since its drive's takes won't arrive.
 pub(super) fn make_route_junctions(
     config: &PatcherConfig,
     drives: &std::collections::HashSet<usize>,
@@ -93,7 +93,9 @@ pub(super) fn make_route_junctions(
             let junction_path = hl_exe_parent.join(format!("_route_{}", drive_idx));
             let _ = std::fs::remove_dir(&junction_path);
 
-            let _ = link_junction(&junction_path, &session_dir);
+            if let Err(e) = link_junction(&junction_path, &session_dir) {
+                crate::log_markdown(&e.line(&junction_path, &session_dir));
+            }
         }
     }
     Ok(())
@@ -301,9 +303,3 @@ pub fn spawn_patch_batch(
         handle: Some(handle),
     }
 }
-
-// ── Preview-only patcher ──────────────────────────────────────────────────────
-// Builds minimal PatchJobs that inject ONLY svc_director STUFFTEXT events into
-// a copy of the original demo — no capture commands, no chaining, no CFG files.
-// One output demo per source demo, saved as "<stem>_preview.dem" next to the
-// original (or inside `output_dir` if configured).

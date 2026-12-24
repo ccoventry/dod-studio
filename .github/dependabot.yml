@@ -4,14 +4,18 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # The composite actions hold SHA pins too; "/" alone may not reach them.
+    directories: ["/", "/.github/actions/*"]
     # Every PR targets dev (CLAUDE.md); main only takes dev releases.
     target-branch: dev
     schedule:
       interval: monthly
-    # This action's tag is the Rust version CI pins on purpose (ci.yml), and
-    # it has a tag for a Rust that doesn't exist: the first update PR (#1961)
-    # asked for 1.120.0 when 1.100.1 was the newest. Moved by hand.
+    # Pinned by a commit of its `master` branch, with the Rust version in each
+    # job's `toolchain:` input (#2165). Its other branches (`stable` and one
+    # per Rust version) are deleted and remade on every update, so their
+    # commits drop off every branch. Its refs are Rust versions, including one
+    # that doesn't exist: the first update PR (#1961) asked for 1.120.0 when
+    # 1.100.1 was the newest. Moved by hand.
     ignore:
       - dependency-name: dtolnay/rust-toolchain
     # One PR for all action bumps instead of one per action.
