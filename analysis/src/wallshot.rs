@@ -1,28 +1,33 @@
 //! Which kills were shot through a wall or another solid object (#621), told
-//! from the bullet holes the server sent on the kill's own frame.
+//! from the bullet holes the server sent with the shot.
 //!
 //! When a bullet goes through something and carries on, the server sends a
 //! `TE_GUNSHOTDECAL` for each surface after the first one it hit, with the
 //! entity that surface belongs to (0 is the world). A victim hit directly is
-//! that first surface and gets no hole of their own at the front. A victim
-//! hit through a wall gives two holes on the kill's frame, both on the line
-//! from the killer:
+//! that first surface. A victim hit through a wall gives two holes in the
+//! shot's packet, both on the line from the killer:
 //!
-//! - one on the victim, where the bullet went in;
+//! - one on the victim;
 //! - one on the wall's far side, between the killer and that hole.
 //!
 //! Both are asked for. Holes around a kill are common and mean nothing by
 //! themselves: a shot that missed into cover, a shot of the same burst a
 //! tenth of a second before, or the bullet leaving the victim and marking the
-//! wall behind them. Only the killing bullet marks its frame in this order.
+//! wall behind them.
+//!
+//! The kill's `DeathMsg` is usually in the shot's own packet, but it is
+//! reliable and the holes are not, so it can come one packet later. Holes up
+//! to [`SHOT_LEAD`] old count, each packet's by themselves.
 //!
 //! `true` is evidence; `false` is only "not shown". A demo that lacks a
 //! player's position, or whose recording dropped the holes, cannot say.
 //! `docs/highlight_finding.md` has the measurements.
 
+use crate::time::GameTime;
 use crate::{AnalyzerEvent, AnalyzerState};
 use dem::types::{EngineMessage, TempEntity};
 use dod::UserMessage;
+use std::time::Duration;
 
 /// How far sideways a hole may be from the killer-victim line, in world
 /// units. The killing bullet's holes measured under 10 off it, the only other
@@ -37,6 +42,11 @@ const LINE_HEIGHT: f32 = 48.0;
 /// off is the bullet reaching the wall behind them.
 const BODY_REACH: f32 = 48.0;
 
+/// How long before its `DeathMsg` a kill's holes can come. A late `DeathMsg`
+/// measured 6 to 18 ms behind its shot (14 of 222 kills), the nearest hole of
+/// another shot 37 ms, and the fastest gun fires a round every 50 ms or so.
+const SHOT_LEAD: Duration = Duration::from_millis(25);
+
 /// One `TE_GUNSHOTDECAL`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Hole {
@@ -44,6 +54,13 @@ struct Hole {
     /// The entity it is on: 0 is the world, 1 to the server's player limit a
     /// player, above that a door, a breakable or another brush entity.
     entity: u16,
+}
+
+/// One packet's holes and when it came.
+#[derive(Debug)]
+struct Packet {
+    at: GameTime,
+    holes: Vec<Hole>,
 }
 
 /// A kill on the current frame, waiting for the frame's holes: a frame can
@@ -59,7 +76,8 @@ struct FrameKill {
 #[derive(Debug, Default)]
 pub(crate) struct WallshotTracker {
     max_players: u16,
-    holes: Vec<Hole>,
+    /// The packets with holes from the last [`SHOT_LEAD`], oldest first.
+    packets: Vec<Packet>,
     kills: Vec<FrameKill>,
 }
 
@@ -97,7 +115,7 @@ fn is_between(point: [f32; 3], from: [f32; 3], to: [f32; 3]) -> bool {
     along > 0.0 && along < 1.0 && sideways <= LINE_REACH && height.abs() <= LINE_HEIGHT
 }
 
-/// Whether one frame's `holes` show a bullet from `killer` that went through
+/// Whether one packet's `holes` show a bullet from `killer` that went through
 /// something solid before it reached the victim.
 fn went_through_a_wall(
     holes: &[Hole],
@@ -118,24 +136,44 @@ fn went_through_a_wall(
         })
 }
 
-/// Judges the finished frame's kills and forgets its holes.
+/// Judges the finished frame's kills.
 fn settle_frame(state: &mut AnalyzerState) {
-    let holes = std::mem::take(&mut state.wallshots.holes);
     for kill in std::mem::take(&mut state.wallshots.kills) {
         let Some(position) = state.kill_positions.get_mut(kill.index) else {
             continue;
         };
-        if position.weapon.is_projectile() {
+        if !position.weapon.fires_bullets() {
             continue;
         }
         if let Some((killer, victim)) = position.killer_origin.zip(position.victim_origin) {
-            position.wallshot = went_through_a_wall(
-                &holes,
-                state.wallshots.max_players,
-                killer,
-                victim,
-                kill.victim_entity,
-            );
+            let oldest = position.time.real_offset.saturating_sub(SHOT_LEAD);
+            let WallshotTracker {
+                max_players,
+                packets,
+                ..
+            } = &state.wallshots;
+            position.wallshot = packets
+                .iter()
+                .filter(|packet| packet.at.real_offset >= oldest)
+                .any(|packet| {
+                    let holes = &packet.holes;
+                    went_through_a_wall(holes, *max_players, killer, victim, kill.victim_entity)
+                });
+        }
+    }
+}
+
+/// Adds a hole to the packet that came at `now`, and drops the packets too
+/// old for a kill from now on.
+fn note_hole(packets: &mut Vec<Packet>, now: &GameTime, hole: Hole) {
+    match packets.last_mut() {
+        Some(packet) if packet.at.frame_index == now.frame_index => packet.holes.push(hole),
+        _ => {
+            packets.retain(|packet| packet.at.real_offset + SHOT_LEAD >= now.real_offset);
+            packets.push(Packet {
+                at: now.clone(),
+                holes: vec![hole],
+            });
         }
     }
 }
@@ -149,8 +187,10 @@ pub fn use_wallshot_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             state.wallshots.max_players = u16::from(info.max_players);
         }
         AnalyzerEvent::EngineMessage(EngineMessage::SvcTempEntity(temp)) => {
-            if let TempEntity::TeGunshotDecal(payload) = &temp.entity {
-                state.wallshots.holes.extend(hole_from(payload));
+            if let TempEntity::TeGunshotDecal(payload) = &temp.entity
+                && let Some(hole) = hole_from(payload)
+            {
+                note_hole(&mut state.wallshots.packets, &state.current_time, hole);
             }
         }
         AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death))
