@@ -48,7 +48,8 @@ pub struct KeptSnapshot {
 enum Configuration {
     /// The player's own.
     Theirs,
-    /// A new PC's: `AppSettings::snapshot_waits_for_project`.
+    /// A new PC's, or a reset one's from the next start on:
+    /// `AppSettings::snapshot_waits_for_project`.
     NewPc,
     /// Standing in for a settings.json that couldn't be read (#1820).
     Reset,
@@ -157,8 +158,8 @@ pub fn keep_snapshot_in(dir: &Path, candidate: Value) -> Result<KeptSnapshot, St
 
 /// [`keep_snapshot_in`], but with none taken while Configuration holds a new
 /// install's settings, which would then be every older project's for good:
-/// - when settings.json couldn't be read at this start (#1820). The next
-///   start with a readable file takes it;
+/// - when settings.json couldn't be read at this start (#1820). At the next
+///   one Configuration holds what this run saved, and counts as a new PC's;
 /// - at the start of a new PC, `Ok(None)`: it is taken when the first older
 ///   project opens, from Configuration as it is by then.
 ///

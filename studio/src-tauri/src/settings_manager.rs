@@ -359,7 +359,8 @@ pub struct AppSettings {
     /// file of its own too, which wins over this field (`pc_id.rs`, #1530).
     #[serde(default)]
     pub pc_id: String,
-    /// This PC started with no settings file, so what older projects start
+    /// This PC started with no settings file, or one that couldn't be read
+    /// (#1820), so what older projects start
     /// from (`project_settings_snapshot.rs`) waits for the first of them to
     /// open: at the first starts Configuration holds a new install's
     /// defaults. The frontend doesn't carry it; `save_settings` does.

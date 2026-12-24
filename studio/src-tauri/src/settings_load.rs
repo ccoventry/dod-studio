@@ -51,9 +51,10 @@ pub(crate) fn fresh_install() -> AppSettings {
 }
 
 /// A fresh install's settings, standing in for a file that exists but
-/// couldn't be read: the toast at start-up says so.
+/// couldn't be read: the toast at start-up says so. Once saved they read back
+/// as anyone's, so what older projects start from waits as on a new PC.
 pub(crate) fn fresh_after_unreadable() -> AppSettings {
-    let mut settings = AppSettings::default();
+    let mut settings = fresh_install();
     settings.kept.mark_reset();
     settings
 }

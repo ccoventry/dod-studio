@@ -130,6 +130,20 @@ fn only_a_pc_without_a_settings_file_waits_with_the_snapshot() {
     assert!(!old.snapshot_waits_for_project);
 }
 
+/// The defaults that stand in for a file that couldn't be read are nobody's
+/// either: once saved, the next start still waits with the snapshot.
+#[test]
+fn a_pc_whose_settings_file_was_unreadable_waits_with_the_snapshot() {
+    let dir = crate::test_support::Scratch::new("settings_unreadable_snapshot");
+    let path = dir.path().join("settings.json");
+    let mut standing_in = crate::settings_load::fresh_after_unreadable();
+    standing_in.save_to(&path, "0.0.0-test").expect("saves");
+    let crate::settings_load::Loaded::Read(next) = crate::settings_load::read_file(&path) else {
+        panic!("the saved file reads");
+    };
+    assert!(next.snapshot_waits_for_project);
+}
+
 /// Open Recent's list survives a save, and a file from before it has none (#935).
 #[test]
 fn recent_projects_roundtrip_and_default() {
