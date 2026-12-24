@@ -290,20 +290,48 @@ pub fn progress_advanced(last: &mut (Option<String>, Option<String>), line: &str
     true
 }
 
-/// Whether a pass whose progress last advanced at `last_advance` has been
-/// quiet for longer than `limit` at `now`.
-pub fn stalled(last_advance: Instant, now: Instant, limit: Duration) -> bool {
-    now.saturating_duration_since(last_advance) > limit
-}
-
 /// How long one turn of the watch loop may take before it is read as the
 /// PC having slept rather than as FFmpeg being quiet; the loop turns every
 /// 16 ms.
 const PAUSE_TURN: Duration = Duration::from_secs(30);
 
-/// Whether the time between two turns of the watch loop says the PC slept.
-pub fn paused(previous_turn: Instant, now: Instant) -> bool {
-    now.saturating_duration_since(previous_turn) > PAUSE_TURN
+/// Judges from the watch loop's turns whether a pass has gone quiet. The
+/// caller passes every time in, so its rules are tested without a child or a
+/// real wait (#1953).
+struct StallWatch {
+    /// The longest quiet allowed; `None` allows any.
+    limit: Option<Duration>,
+    /// When the report last moved. `None` until FFmpeg's first progress
+    /// block: it prints none until every mapped stream has produced a frame,
+    /// which a late-starting sound track can delay for minutes of healthy
+    /// decoding (#1682).
+    last_advance: Option<Instant>,
+    last_turn: Instant,
+}
+
+impl StallWatch {
+    fn new(limit: Option<Duration>, started: Instant) -> Self {
+        Self {
+            limit,
+            last_advance: None,
+            last_turn: started,
+        }
+    }
+
+    /// Takes the loop's turn at `now`; `advanced` is whether the report moved
+    /// since the turn before. Returns the limit once the report, having
+    /// begun, has been quiet for longer than it.
+    fn turn(&mut self, now: Instant, advanced: bool) -> Option<Duration> {
+        let since_last_turn = now.saturating_duration_since(self.last_turn);
+        self.last_turn = now;
+        // After a pause (the PC slept, or Studio was frozen), FFmpeg's quiet
+        // says nothing about FFmpeg.
+        if advanced || (self.last_advance.is_some() && since_last_turn > PAUSE_TURN) {
+            self.last_advance = Some(now);
+        }
+        let quiet = now.saturating_duration_since(self.last_advance?);
+        self.limit.filter(|limit| quiet > *limit)
+    }
 }
 
 /// [`run_ffmpeg_watched`] that also stops FFmpeg when its `-progress` report,
@@ -340,11 +368,7 @@ pub async fn run_ffmpeg_stall_watched(
     let stdout = tokio::spawn(read_lines(child.stdout.take(), line_tx));
     let stderr = tokio::spawn(read_all(child.stderr.take()));
     let started = Instant::now();
-    // None until FFmpeg's first progress block: it prints none until every
-    // mapped stream has produced a frame, which a late-starting sound track
-    // can delay for minutes of healthy decoding (#1682).
-    let mut last_advance: Option<Instant> = None;
-    let mut last_turn = started;
+    let mut watch = StallWatch::new(stall, started);
     let mut last_seen = (None, None);
     let mut out = String::new();
     let mut take_lines = |out: &mut String| -> bool {
@@ -358,15 +382,8 @@ pub async fn run_ffmpeg_stall_watched(
         advanced
     };
     let status = loop {
-        let now = Instant::now();
-        if take_lines(&mut out) {
-            last_advance = Some(now);
-        } else if paused(last_turn, now) {
-            // The PC slept (or Studio was frozen): FFmpeg's quiet then says
-            // nothing about FFmpeg.
-            last_advance = last_advance.map(|_| now);
-        }
-        last_turn = now;
+        let advanced = take_lines(&mut out);
+        let stalled = watch.turn(Instant::now(), advanced);
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill().await;
             return Err(cancelled_error());
@@ -375,9 +392,7 @@ pub async fn run_ffmpeg_stall_watched(
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_timed_out(timeout.as_secs()));
         }
-        if let (Some(limit), Some(advanced)) = (stall, last_advance)
-            && stalled(advanced, Instant::now(), limit)
-        {
+        if let Some(limit) = stalled {
             let _ = child.kill().await;
             return Err(crate::messages::take_frames_stalled(limit.as_secs()));
         }
@@ -738,23 +753,92 @@ mod tests {
         assert!(progress_advanced(&mut last, "frame=11"));
     }
 
-    #[test]
-    fn a_long_gap_between_turns_is_a_pause() {
-        let t = Instant::now();
-        assert!(!paused(t, t + Duration::from_millis(16)));
-        assert!(paused(t, t + Duration::from_secs(31)));
+    /// Feeds a stall watch one turn a second for `secs` seconds, with the
+    /// report moving at the seconds `moves` says, and returns the second it
+    /// first called the pass quiet.
+    fn quiet_at(limit_secs: u64, secs: u64, moves: impl Fn(u64) -> bool) -> Option<u64> {
+        let started = Instant::now();
+        let limit = Duration::from_secs(limit_secs);
+        let mut watch = StallWatch::new(Some(limit), started);
+        (1..=secs).find(|&s| {
+            let quiet = watch.turn(started + Duration::from_secs(s), moves(s));
+            assert!(quiet.is_none_or(|l| l == limit));
+            quiet.is_some()
+        })
     }
 
     #[test]
-    fn stalled_after_the_limit() {
-        let t = Instant::now();
-        let limit = Duration::from_secs(300);
-        assert!(!stalled(t, t + Duration::from_secs(299), limit));
-        assert!(stalled(t, t + Duration::from_secs(301), limit));
+    fn a_report_that_stops_moving_is_quiet_once_past_the_limit() {
+        // Last moved at 10 s: 300 s of quiet is still allowed, 301 s is not.
+        assert_eq!(quiet_at(300, 1000, |s| s <= 10), Some(311));
+    }
+
+    /// Each move starts the wait again, however long the pass runs against
+    /// the limit.
+    #[test]
+    fn a_report_that_keeps_moving_is_never_quiet() {
+        assert_eq!(quiet_at(4, 10_000, |s| s % 4 == 0), None);
+    }
+
+    /// Nothing is judged before the first progress block, which FFmpeg holds
+    /// back until every stream has a frame; from there the limit counts.
+    #[test]
+    fn a_late_first_line_is_not_a_stall() {
+        assert_eq!(quiet_at(2, 10_000, |_| false), None);
+        assert_eq!(quiet_at(2, 10_000, |s| s == 600), Some(603));
+    }
+
+    #[test]
+    fn a_long_gap_between_turns_is_a_pause_not_a_stall() {
+        let started = Instant::now();
+        let at = |secs| started + Duration::from_secs(secs);
+        let limit = Duration::from_secs(40);
+        let mut watch = StallWatch::new(Some(limit), started);
+        assert_eq!(watch.turn(at(1), true), None);
+        // The PC slept an hour: the quiet counts from the waking.
+        assert_eq!(watch.turn(at(3600), false), None);
+        assert_eq!(watch.turn(at(3620), false), None);
+        assert_eq!(watch.turn(at(3640), false), None);
+        assert_eq!(watch.turn(at(3641), false), Some(limit));
+        // A gap no longer than the pause turn is the pass's own quiet.
+        let mut watch = StallWatch::new(Some(limit), started);
+        assert_eq!(watch.turn(at(1), true), None);
+        assert_eq!(watch.turn(at(31), false), None);
+        assert_eq!(watch.turn(at(42), false), Some(limit));
+    }
+
+    #[test]
+    fn a_pause_before_the_first_line_starts_no_wait() {
+        let started = Instant::now();
+        let limit = Duration::from_secs(2);
+        let mut watch = StallWatch::new(Some(limit), started);
+        for secs in [3600, 3610, 3620] {
+            assert_eq!(
+                watch.turn(started + Duration::from_secs(secs), false),
+                None,
+                "{secs}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_watch_with_no_limit_is_never_quiet() {
+        let started = Instant::now();
+        let mut watch = StallWatch::new(None, started);
+        assert_eq!(watch.turn(started, true), None);
+        // Turn by turn for an hour, longer than any limit Studio sets.
+        for turn in 1..=180 {
+            let now = started + Duration::from_secs(20 * turn);
+            assert_eq!(watch.turn(now, false), None);
+        }
     }
 
     /// A child that reports once and then goes quiet is stopped by the stall
-    /// watch long before the total limit.
+    /// watch long before the total limit: the loop hands the watch what the
+    /// child printed and acts on its answer. What is quiet and what isn't is
+    /// tested on the watch alone, above: a real child that must *not* be
+    /// stopped can always be slower than a limit short enough for a test
+    /// (#1953).
     #[cfg(windows)]
     #[tokio::test]
     async fn a_quiet_child_is_stopped_as_stalled() {
@@ -781,42 +865,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err, crate::messages::take_frames_stalled(2));
         assert!(started.elapsed() < Duration::from_secs(55));
-    }
-
-    /// A child whose progress keeps moving is never stopped, however long it
-    /// runs against the stall limit (the reset of the stall clock).
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn a_child_that_keeps_moving_is_not_stalled() {
-        let script = "1..10 | ForEach-Object { Write-Output \"frame=$_\"; [Console]::Out.Flush(); Start-Sleep -Milliseconds 500 }";
-        let run = run_stall_child(script, 4).await.unwrap();
-        assert!(run.success);
-    }
-
-    /// Nothing is judged before the first progress block, which FFmpeg holds
-    /// back until every stream has a frame.
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn a_late_first_line_is_not_a_stall() {
-        let script = "Start-Sleep -Seconds 4; Write-Output 'frame=1'";
-        let run = run_stall_child(script, 2).await.unwrap();
-        assert!(run.success);
-    }
-
-    #[cfg(windows)]
-    async fn run_stall_child(script: &str, stall_secs: u64) -> Result<FfmpegRun, String> {
-        let args: Vec<String> = ["-NoProfile", "-Command", script]
-            .map(String::from)
-            .to_vec();
-        run_ffmpeg_stall_watched(
-            Path::new("powershell.exe"),
-            &args,
-            &AtomicBool::new(false),
-            Duration::from_secs(120),
-            Some(Duration::from_secs(stall_secs)),
-            |_| {},
-        )
-        .await
     }
 
     /// A frame check's FFmpeg ends with Studio (#1496): while it runs, it is
