@@ -25,8 +25,11 @@ pub fn too_long_commands(commands: &[String]) -> Vec<String> {
 /// Extracted so it can be asked ahead of a capture as well as during one. The
 /// app's own additions override whatever the game's configs set — `capture_fps`
 /// beats a `mirv_movie_fps` in `movie.cfg` — or fill in what nothing states,
-/// like the decal pin and sound export, and a user is entitled to know that
-/// before it happens rather than by noticing the result.
+/// like sound export, and a user is entitled to know that before it happens
+/// rather than by noticing the result. The decal pin is the exception: it is left out when Initial Commands state an `r_decals`
+/// the pipeline reads, and when a config the game runs at start-up states
+/// one it is that config's value, sent again after the demo loads (see
+/// `decal_pin`, #2057).
 pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     let mut out = config.init_commands.clone();
     out.push("sys_autodir".to_string());
@@ -85,35 +88,73 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // The sweep is sized to that same number, so there is only one number here
     // and `r_decals` is where the engine reads it, at the same precedence
     // `ring_limit` itself resolves (see that function): Initial Commands, then
-    // an executed config, then the app's own default. When either of the first
-    // two states it (in a Seek Between Clips batch, a config an Initial Command
-    // `exec`s included, #1975), that line is already the pin: appending a
-    // second one here would either silently overrule what Initial Commands asked for, or
-    // be a no-op duplicate of what the config already set. Only the true
-    // "nothing anywhere states it" case needs one appended, to replace the
-    // engine's own uncontrolled standing value with a known one.
+    // an executed config, then the app's own default. When Initial Commands
+    // state it (in a Seek Between Clips batch, a config an Initial Command
+    // `exec`s included, #1975), that line is already the pin: it runs after
+    // the demo has loaded, like this list, so appending a second one here
+    // would only overrule what Initial Commands asked for.
     //
-    // Not at the maximum, though. r_decals is clamped to MAX_RENDER_DECALS, so a
-    // sweep that size turns a full revolution whatever the cvar happens to be —
-    // any smaller ring simply gets swept several times over. Pinning then buys
-    // nothing and costs the precondition the rest of this design works around:
-    // that nothing else may touch r_decals.
-    out.extend(decal_pin(config));
+    // A config the game runs at start-up is different: loading a demo sets
+    // `r_decals` to `mp_decals` (measured on both builds, #2057's review:
+    // `r_decals 300` at the menu, 4000 in the capture with `mp_decals 4000`),
+    // so its value is gone before the first clip. Its readable value is sent
+    // again here, after the demo loads, so the ring the flush is sized to is
+    // the one the game uses. With nothing stating it anywhere, the app's own
+    // default replaces the game's uncontrolled standing value.
+    //
+    // The default is not pinned at the maximum, though. r_decals is clamped to
+    // MAX_RENDER_DECALS, so a sweep that size turns a full revolution whatever
+    // the cvar happens to be — any smaller ring simply gets swept several times
+    // over. Pinning then buys nothing and costs the precondition the rest of
+    // this design works around: that nothing else may touch r_decals.
+    out.extend(decal_pin(config).map(DecalPin::command));
 
     out
 }
 
-/// The `r_decals` command [`final_init_commands`] adds for the decal flush, if
-/// it adds one (its comment says when).
-fn decal_pin(config: &PatcherConfig) -> Option<String> {
-    if !config.decal_flush
-        || super::ring_limit_stated_by_init(config).is_some()
-        || super::ring_limit_from_game_config(config).is_some()
-    {
+/// The `r_decals` pin [`final_init_commands`] adds for the decal flush, if it
+/// adds one (its comment says when): none with Flush Decals off or when
+/// Initial Commands state a value, otherwise [`decal_pin_after_configs`].
+/// [`DecalPin::command`] is the command sent. Reads the (cached) config scan.
+/// Never writes a file.
+pub(super) fn decal_pin(config: &PatcherConfig) -> Option<DecalPin> {
+    if !config.decal_flush || super::ring_limit_stated_by_init(config).is_some() {
         return None;
     }
+    decal_pin_after_configs(config)
+}
+
+/// Where the `r_decals` value [`decal_pin`] sends comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DecalPin {
+    /// A config the game runs at start-up states this readable value
+    /// (`ring_limit_from_game_config`), sent again after the demo loads
+    /// because loading one sets `r_decals` to `mp_decals` (#2057).
+    ConfigsValue(u32),
+    /// No config states a readable value: Studio's own default ring.
+    StudiosDefault(u32),
+}
+
+impl DecalPin {
+    /// The console command that sends this ring.
+    pub(super) fn command(self) -> String {
+        let (Self::ConfigsValue(ring) | Self::StudiosDefault(ring)) = self;
+        format!("r_decals {ring}")
+    }
+}
+
+/// The `r_decals` [`decal_pin`] sends when Initial Commands state none,
+/// whether or not Flush Decals is on: a start-up config's readable value
+/// (0 and the ceiling included, since the game would otherwise use
+/// `mp_decals` instead), else Studio's default unless that is 0 or the
+/// ceiling (`final_init_commands` says why), else none. Reads the (cached)
+/// config scan. Never writes a file.
+pub(super) fn decal_pin_after_configs(config: &PatcherConfig) -> Option<DecalPin> {
+    if let Some(ring) = super::ring_limit_from_game_config(config) {
+        return Some(DecalPin::ConfigsValue(ring));
+    }
     let ring = config.decal_ring_limit.min(MAX_RENDER_DECALS);
-    (ring > 0 && ring < MAX_RENDER_DECALS).then(|| format!("r_decals {ring}"))
+    (ring > 0 && ring < MAX_RENDER_DECALS).then_some(DecalPin::StudiosDefault(ring))
 }
 
 /// Fits `jobs`, planned for a Seek Between Clips batch, to a batch that
@@ -135,7 +176,11 @@ pub fn fit_jobs_to_patched_batch(jobs: &mut [PatchJob], config: &PatcherConfig) 
             .unwrap_or_else(|| before_spec_lock(job))
     });
     // Last of Studio's own, before the spec lock.
-    add_to_each(jobs, decal_pin(config), before_spec_lock);
+    add_to_each(
+        jobs,
+        decal_pin(config).map(DecalPin::command),
+        before_spec_lock,
+    );
     super::sound_export::log_again_for_patched(config);
 }
 
@@ -219,6 +264,140 @@ mod tests {
         );
     }
 
+    /// A game whose `config.cfg` runs `exec movie.cfg`, holding `movie_cfg`,
+    /// with Flush Decals on, a default ring of 128 and `init_commands`.
+    fn game_with_movie_cfg(
+        tag: &str,
+        movie_cfg: &str,
+        init_commands: &[&str],
+    ) -> (crate::test_support::Scratch, PatcherConfig) {
+        let (root, exe) = fake_game(tag, "exec movie.cfg\n", Some(movie_cfg));
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            decal_ring_limit: 128,
+            decal_flush: true,
+            init_commands: init_commands.iter().map(|c| c.to_string()).collect(),
+            ..PatcherConfig::default()
+        };
+        (root, config)
+    }
+
+    /// The `r_decals` lines in `commands`, in order.
+    fn r_decals_lines(commands: &[String]) -> Vec<&str> {
+        commands
+            .iter()
+            .map(String::as_str)
+            .filter(|c| c.split_whitespace().next() == Some("r_decals"))
+            .collect()
+    }
+
+    #[test]
+    fn a_readable_start_up_configs_r_decals_is_sent_again_after_the_demo_loads() {
+        // #2057: loading a demo sets r_decals to mp_decals, so the config's
+        // 300 only holds if the list run after the demo loads sends it, after
+        // the user's own lines like Studio's default would be.
+        for seeking in [false, true] {
+            let tag = format!("resend_ring_{seeking}");
+            let (_root, mut config) = game_with_movie_cfg(&tag, "r_decals 300\n", &["echo hi"]);
+            config.hook_runs_batch = seeking;
+
+            let commands = final_init_commands(&config);
+
+            assert_eq!(
+                r_decals_lines(&commands),
+                ["r_decals 300"],
+                "seeking {seeking}"
+            );
+            let at = commands
+                .iter()
+                .position(|c| c == "r_decals 300")
+                .expect("sent");
+            assert!(
+                at >= config.init_commands.len(),
+                "after the user's lines: {commands:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_patched_job_carries_the_configs_r_decals_where_studios_default_would_go() {
+        let (_root, config) = game_with_movie_cfg("resend_ring_patched", "r_decals 300\n", &[]);
+        let mut jobs = vec![job(final_init_commands(&config))];
+
+        fit_jobs_to_patched_batch(&mut jobs, &config);
+
+        assert_eq!(r_decals_lines(&jobs[0].init_commands), ["r_decals 300"]);
+    }
+
+    #[test]
+    fn a_configs_r_decals_zero_is_sent_again_too() {
+        // Without it the demo's mp_decals would put decals back that the
+        // config switched off and the flush, sized to 0, never clears.
+        let (_root, config) = game_with_movie_cfg("resend_ring_zero", "r_decals \"0\"\n", &[]);
+
+        assert_eq!(
+            r_decals_lines(&final_init_commands(&config)),
+            ["r_decals 0"]
+        );
+    }
+
+    #[test]
+    fn a_configs_r_decals_past_the_ceiling_is_sent_as_the_ceiling() {
+        let (_root, config) = game_with_movie_cfg("resend_ring_ceiling", "r_decals 99999\n", &[]);
+
+        assert_eq!(
+            r_decals_lines(&final_init_commands(&config)),
+            [format!("r_decals {MAX_RENDER_DECALS}")]
+        );
+    }
+
+    #[test]
+    fn an_unreadable_configs_r_decals_still_gets_studios_own() {
+        let (_root, config) = game_with_movie_cfg("resend_ring_unreadable", "r_decals -1\n", &[]);
+
+        assert_eq!(
+            decal_pin_after_configs(&config),
+            Some(DecalPin::StudiosDefault(128))
+        );
+        assert_eq!(
+            r_decals_lines(&final_init_commands(&config)),
+            ["r_decals 128"]
+        );
+    }
+
+    #[test]
+    fn initial_commands_that_state_r_decals_get_no_resend_of_the_configs() {
+        let (_root, config) =
+            game_with_movie_cfg("resend_ring_init", "r_decals 300\n", &["r_decals 64"]);
+
+        assert_eq!(
+            r_decals_lines(&final_init_commands(&config)),
+            ["r_decals 64"]
+        );
+    }
+
+    #[test]
+    fn with_flush_decals_off_nothing_is_sent_for_the_configs_r_decals() {
+        let (_root, mut config) = game_with_movie_cfg("resend_ring_off", "r_decals 300\n", &[]);
+        config.decal_flush = false;
+
+        assert!(r_decals_lines(&final_init_commands(&config)).is_empty());
+    }
+
+    #[test]
+    fn a_job_that_already_has_the_pin_is_left_alone() {
+        let config = PatcherConfig {
+            decal_ring_limit: 128,
+            decal_flush: true,
+            hook_runs_batch: false,
+            ..PatcherConfig::default()
+        };
+        let mut jobs = vec![job(final_init_commands(&config))];
+        let before = jobs[0].init_commands.clone();
+        fit_jobs_to_patched_batch(&mut jobs, &config);
+        assert_eq!(jobs[0].init_commands, before);
+    }
+
     #[test]
     fn sound_export_is_turned_on_when_nothing_states_it() {
         // #2300: HLAE leaves it at 0, and then no take gets a sound.wav.
@@ -274,20 +453,6 @@ mod tests {
         assert!(final_init_commands(&config).contains(&on), "patched");
         config.hook_runs_batch = true;
         assert!(!final_init_commands(&config).contains(&on), "seeking");
-    }
-
-    #[test]
-    fn a_job_that_already_has_the_pin_is_left_alone() {
-        let config = PatcherConfig {
-            decal_ring_limit: 128,
-            decal_flush: true,
-            hook_runs_batch: false,
-            ..PatcherConfig::default()
-        };
-        let mut jobs = vec![job(final_init_commands(&config))];
-        let before = jobs[0].init_commands.clone();
-        fit_jobs_to_patched_batch(&mut jobs, &config);
-        assert_eq!(jobs[0].init_commands, before);
     }
 
     #[test]
