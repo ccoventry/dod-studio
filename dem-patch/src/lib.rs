@@ -659,6 +659,25 @@ mod test {
             assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(478), 599), None);
         }
 
+        /// A recording that never finished, copied until it stopped at a
+        /// frame's end: the strict parse read its zeros as empty frames to the
+        /// end of the file (#2059).
+        #[test]
+        fn the_strict_parse_of_an_unfinished_demo_stops_at_its_zeros() {
+            let mut unfinished = fixture();
+            let directory = u32::from_le_bytes(unfinished[540..544].try_into().unwrap());
+            unfinished.truncate(directory as usize);
+            unfinished[540..544].fill(0);
+            let whole = open_demo_from_bytes(&unfinished).unwrap();
+            assert_eq!(frame_counts(&whole), frame_counts(&tolerant(&unfinished).0));
+
+            // Whole empty frames of zeros, which all parse.
+            let mut padded = unfinished.clone();
+            padded.resize(unfinished.len() + 20 * 477, 0);
+            let read = open_demo_from_bytes(&padded).unwrap();
+            assert_eq!(frame_counts(&read), frame_counts(&whole));
+        }
+
         #[test]
         fn a_file_cut_mid_frame_reads_up_to_the_cut() {
             let bytes = fixture();

@@ -599,13 +599,27 @@ pub fn parse_directory<'a>(
 ///
 /// This parser reconstructs the missing details from frame data so they can be organized into
 /// individual directory entries.
+///
+/// The frames end at a frame header of nine zero bytes ([`is_zero_frame_header`]):
+/// a copy stopped there, and its zeros would read as empty frames to the end of
+/// the file (#2059).
 pub fn parse_fallback_directory<'a>(
     frames_start: &'a [u8],
     file_start: &'a [u8],
     netmsg_parse_mode: MessageDataParseMode,
     aux: AuxRefCell,
 ) -> Result<'a, Directory> {
-    let parser = |i| parse_frame(i, netmsg_parse_mode, aux.clone());
+    let parser = |i| {
+        if is_zero_frame_header(i) {
+            // An `Error`, which ends `many0`; `nom_fail`'s `Failure` would
+            // refuse the frames before it too.
+            return Err(nom::Err::Error(nom::error::Error::new(
+                i,
+                nom::error::ErrorKind::Verify,
+            )));
+        }
+        parse_frame(i, netmsg_parse_mode, aux.clone())
+    };
 
     let loading_entry_start = frames_start;
 
