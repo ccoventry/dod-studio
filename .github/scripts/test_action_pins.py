@@ -131,7 +131,7 @@ class OneRustTests(unittest.TestCase):
                 runs = "\n".join(run_scripts(body))
                 with self.subTest(file=path.name, job=job):
                     self.assertNotRegex(runs, r"cargo \+|rustup (default|override)")
-                    if re.search(r"\bcargo (?!install\b)|\btauri build\b", runs) or "tauri-apps/tauri-action@" in body:
+                    if re.search(r"\bcargo (?!install\b)|\btauri (?:-- )?build\b", runs) or "tauri-apps/tauri-action@" in body:
                         checked += 1
                         self.assertIn("uses: dtolnay/rust-toolchain@", body)
         self.assertGreater(checked, 5)
