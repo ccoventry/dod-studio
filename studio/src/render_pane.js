@@ -517,10 +517,12 @@ function hasExportDir() {
   return (exportDirsSource?.() || []).some(Boolean);
 }
 
-/** Re-checks the Render tab's buttons, for a change made elsewhere (an export
- *  folder added or removed in Configuration). */
-export function refreshRenderButtons() {
+/** Redraws what the Render tab shows of the export folders, its buttons and
+ *  the free space, for a change made elsewhere: a folder added or removed in
+ *  Configuration, or a project with its own opened or closed (#1085). */
+export function refreshExportFolders() {
   syncSelectionControls();
+  refreshExportPoolFree(exportDirsSource);
 }
 
 function syncSelectionControls() {
@@ -596,15 +598,20 @@ function initErrorLogModal() {
 
 // ── JIT multi-drive export pool ──────────────────────────────────────────────
 
+// Counts the free-space checks, so a slow answer about other folders is dropped.
+let poolFreeCheck = 0;
+
 async function refreshExportPoolFree(getExportDirs) {
   const dirs = getExportDirs ? getExportDirs() : [];
   const freeEl = document.querySelector('#render-export-pool-free');
   const footerFreeEl = document.querySelector('#render-footer-pool-free');
+  const check = ++poolFreeCheck;
   if (dirs.length === 0) {
     if (freeEl) freeEl.textContent = STRINGS.RENDER.EXPORT_POOL_FREE_DEFAULT;
     if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.RENDER_POOL_FREE_DEFAULT;
   } else {
     const gb = await getExportPoolFreeGb(dirs);
+    if (check !== poolFreeCheck) return;
     if (freeEl) freeEl.textContent = STRINGS.RENDER.exportPoolFreeGb(gb.toFixed(1));
     if (footerFreeEl) footerFreeEl.textContent = STRINGS.RENDER.exportPoolFreeFooter(gb.toFixed(1));
   }
