@@ -23,6 +23,7 @@ mod combine_manager;
 mod config_checks_cmd;
 mod copy_progress;
 mod crash_maps_manager;
+mod crash_notice_cmd;
 mod damaged_demo_notices;
 mod dem_open_with;
 mod demo_cache_cmd;
@@ -59,6 +60,7 @@ mod obs_test_manager;
 mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
+mod panic_log;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -111,10 +113,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{
-    delete_orphaned_previews, launch_demo_preview, scan_orphaned_previews,
-    send_preview_to_running_game,
-};
+use demo_preview::{launch_demo_preview, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -133,6 +132,9 @@ use settings_manager::SettingsManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, so a panic anywhere below leaves a line in the activity log.
+    panic_log::install();
+
     // A project or demo Windows asked this copy to open (#528). When this
     // exe is already running, that copy opens it instead and this one exits
     // before anything else starts.
@@ -140,15 +142,20 @@ pub fn run() {
         std::env::args_os(),
         &std::env::current_dir().unwrap_or_default(),
     );
+    // The pipe is taken, or the files handed over, before anything else
+    // starts: copies started together (one per file Explorer opens) then end
+    // up in one window (#2051).
+    let pending_open_files = open_files::PendingOpenFiles::new(&launch_files);
     #[cfg(windows)]
-    let open_pipe = open_files::own_pipe_name();
-    #[cfg(windows)]
-    if let Some(pipe) = &open_pipe
-        && !launch_files.is_empty()
-        && open_files::forward_to_running(pipe, &launch_files)
+    let open_files_app = match open_files::own_pipe_name()
+        .map(|pipe| open_files::claim_or_forward(&pipe, &launch_files))
     {
-        return;
-    }
+        Some(open_files::Launch::Forwarded) => return,
+        Some(open_files::Launch::Serving(server) | open_files::Launch::Alone(server)) => {
+            Some(server.serve_into(pending_open_files.clone()))
+        }
+        None => None,
+    };
 
     // Before the builder, not in `.setup()`: `SettingsManager::new()` below is
     // a `.manage(..)` argument, so it is constructed -- and reads settings.json
@@ -216,7 +223,7 @@ pub fn run() {
         .manage(hd_manager::HdManager::default())
         .manage(blender_manager::BlenderManager::default())
         .manage(updater_manager::UpdaterState::default())
-        .manage(open_files::PendingOpenFiles::new(&launch_files))
+        .manage(pending_open_files)
         .setup(move |app| {
             // Dev/debug builds find the repo-root `localizations/` folder via
             // analysis::translate_key's own walk-up-from-exe search, since the
@@ -269,20 +276,13 @@ pub fn run() {
             // ...and to say a demo it plays is damaged, for a toast with
             // Repair (#1373).
             damaged_demo_notices::serve_damage_notices(app.handle().clone());
-            // Files a later double-click hands this copy (#528): queued, then
-            // the page is told and the window comes to the front.
+            // Files a later double-click hands this copy (#528) are queued
+            // from the start; from here on the page is told too and the
+            // window comes to the front.
             #[cfg(windows)]
-            if let Some(pipe) = open_pipe.clone() {
-                use tauri::Emitter;
-                let handle = app.handle().clone();
-                open_files::serve(pipe, move |files| {
-                    handle.state::<open_files::PendingOpenFiles>().push(&files);
-                    let _ = handle.emit(open_files::OPEN_FILES_EVENT, ());
-                    if let Some(window) = handle.get_webview_window("main") {
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
-                    }
-                });
+            if let Some(slot) = &open_files_app {
+                // Only this setup fills it, once.
+                let _ = slot.set(app.handle().clone());
             }
             Ok(())
         })
@@ -343,8 +343,6 @@ pub fn run() {
             review_manager::game_review_finished,
             review_library::review_library_get,
             review_library::review_library_update,
-            scan_orphaned_previews,
-            delete_orphaned_previews,
             capture_batch_cmd::cancel_capture_batch,
             scan_cmd::scan_directory,
             scan_cmd::estimate_rescan,
@@ -396,6 +394,7 @@ pub fn run() {
             project_session_cmd::default_projects_dir,
             project_session_cmd::locate_missing_demos,
             project_session_cmd::match_demo_files,
+            project_session_cmd::follow_relocated_demos,
             project_session_cmd::changed_demos,
             scan_cmd::system_memory_bytes,
             audit_cmd::run_demo_audit,
@@ -423,11 +422,13 @@ pub fn run() {
             audit_cmd::list_fixed_drives,
             audit_cmd::cancel_audit,
             crash_maps_manager::crash_map_warnings,
-            crash_maps_manager::forget_crash_map,
             report_cmd::report_files,
             report_cmd::report_check_files,
             report_cmd::report_versions,
             report_cmd::save_problem_report,
+            crash_notice_cmd::crash_notices,
+            crash_notice_cmd::dismiss_crash_notice,
+            crash_notice_cmd::set_crash_prompt,
             packet_limit_manager::engine_packet_entity_limit,
             menu_scale_manager::menu_scale_status,
             menu_scale_manager::set_menu_scale,

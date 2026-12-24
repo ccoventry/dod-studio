@@ -74,6 +74,10 @@ const NO_LOG_NEEDED: &[NoLog] = &[
         "read-only report of the game's configs and the roll floors; changes nothing",
     ),
     lookup(
+        "studio/src-tauri/src/crash_maps_manager.rs",
+        "read-only lookup of the crashes remembered on the picked demos' maps",
+    ),
+    lookup(
         "studio/src-tauri/src/dir_browser.rs",
         "read-only folder listings and demo header reads for the file picker",
     ),
@@ -109,10 +113,11 @@ const NO_LOG_NEEDED: &[NoLog] = &[
     ),
     logs_in(
         "studio/src-tauri/src/project_session_cmd.rs",
-        "saves and loads one small session file (project_session.js logs both); the missing and changed demo searches log in project_demos.js",
+        "saves and loads one small session file (project_session.js logs both); the missing and changed demo searches log in project_demos.js, and the relocated demos' cache entries in native moved_demos (#1973)",
         &[
             "studio/src/project_session.js",
             "studio/src/project_demos.js",
+            "native/src/moved_demos.rs",
         ],
     ),
     logs_in(

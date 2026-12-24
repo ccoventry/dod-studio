@@ -206,8 +206,13 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     last.unwrap_or(count.saturating_sub(1))
 }
 
-/// The maps of a parsed demo.
+/// The maps of a parsed demo: none for a demo whose directory lists no
+/// entries, which the strict parse accepts from a zero-filled directory
+/// (#2059's file shape; #2148).
 pub fn segments(demo: &Demo) -> Vec<MapSegment> {
+    let Some(first) = demo.directory.entries.first() else {
+        return Vec::new();
+    };
     let starts = starts(demo);
     let header_map = header_map(&demo.header.map_name.0);
     let last = last_playback_entry(demo.directory.entries.iter().map(|e| e.type_));
@@ -245,7 +250,7 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
             };
             let end = end_of(i);
             let frames = if i == 0 {
-                demo.directory.entries[0].frames.len() + if end.0 >= 1 { end.1 } else { 0 }
+                first.frames.len() + if end.0 >= 1 { end.1 } else { 0 }
             } else {
                 end.1.saturating_sub(fi)
             };
@@ -446,7 +451,7 @@ pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, St
         Some(segs) => Ok(segs),
         None => {
             let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-            Ok(segments(&demo))
+            found_segments(&demo)
         }
     }
 }
@@ -469,10 +474,11 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
     let header_map = header_map(bytes.get(16..276)?);
     let header_crc = i32_at(536)? as u32;
     let directory = usize::try_from(i32_at(540)?).ok()?;
-    let count = usize::try_from(i32_at(directory)?).ok()?;
-    if count == 0 || count > 1024 {
+    let count = i32_at(directory)?;
+    if !(1..=crate::patch::MAX_DIR_ENTRIES).contains(&count) {
         return None;
     }
+    let count = usize::try_from(count).ok()?;
     let mut needle = vec![SVC_SERVERINFO];
     needle.extend_from_slice(&protocol.to_le_bytes());
     let mut entries: Vec<Vec<QuickFrame>> = Vec::with_capacity(count);
@@ -610,7 +616,18 @@ pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> 
     let bytes =
         std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-    Ok(segments(&demo))
+    found_segments(&demo)
+}
+
+/// [`segments`], or an error for a demo whose directory lists no entries:
+/// its signons still mark it as multi-map (the scan reads the bytes, not the
+/// directory), so "no maps" would read as a split with nothing in it
+/// (#2148).
+fn found_segments(demo: &Demo) -> Result<Vec<MapSegment>, String> {
+    if demo.directory.entries.is_empty() {
+        return Err(crate::messages::demo_split::demo_directory_is_empty());
+    }
+    Ok(segments(demo))
 }
 
 /// One demo a split wrote.
@@ -734,7 +751,7 @@ pub fn split_file_cancellable(
         })
     })
     .map_err(|e| read_error(&bytes, e))?;
-    let segs = segments(&demo);
+    let segs = found_segments(&demo)?;
     let keep: Vec<usize> = match keep {
         Keep::These(k) => k.to_vec(),
         Keep::AtLeast(min) => keep_at_least(&segs, min),

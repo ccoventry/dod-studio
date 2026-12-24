@@ -157,18 +157,22 @@ fn bin_messages_match_their_original_inline_text() {
         "  m                        installed 000000ab (1.2 MB)"
     );
     assert_eq!(
-        preview_roster_row(2, 4, 3, "x"),
-        "      2    4 kills in  3 streaks   x"
-    );
-    assert_eq!(
-        preview_batch_complete(1, 2),
-        "\nBatch Complete\n  Processed: 1  |  Skipped: 2"
-    );
-    assert_eq!(
         cli_selected_streak(3, 1.0, 2.5),
         "Selected Streak: 3 kills starting at 1.00s, ending at 2.50s"
     );
     assert_eq!(cli_error("boom"), "Error: boom");
+}
+
+#[test]
+fn cli_invalid_lifespans_says_life_for_one_and_lives_for_more() {
+    assert_eq!(
+        cli_invalid_lifespans("a.dem", 1),
+        "Warning: a.dem: 1 life left out of the lifespans (each death is stamped before its spawn)"
+    );
+    assert_eq!(
+        cli_invalid_lifespans("a.dem", 2),
+        "Warning: a.dem: 2 lives left out of the lifespans (each death is stamped before its spawn)"
+    );
 }
 
 #[test]
@@ -407,6 +411,14 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
         "p is served by process 2, not the game (1); not read"
     );
     assert_eq!(
+        game_remote::pipe_wrong_server("p", 1, 2),
+        "p is served by process 2, not the game (1); let go of it unused"
+    );
+    assert_eq!(
+        game_remote::pipe_unknown_server("p"),
+        "Windows didn't say which process serves p; let go of it unused"
+    );
+    assert_eq!(
         game_remote::could_not_write_to_pipe("p", "e"),
         "could not write to p: e"
     );
@@ -618,5 +630,17 @@ fn round_two_text_keeps_its_wording() {
     assert_eq!(
         render::skip_not_with_separate_audio(),
         "Skip (keep original) isn't available for a take with its own separate audio track \u{2014} pick a codec to render it."
+    );
+}
+
+#[test]
+fn old_previews_removed_counts_copies() {
+    assert_eq!(
+        old_previews_removed(1, "C:/Games/Half-Life"),
+        "🧹 **Cleanup** — removed 1 old Launch Preview copy from `C:/Games/Half-Life`"
+    );
+    assert_eq!(
+        old_previews_removed(3, "d"),
+        "🧹 **Cleanup** — removed 3 old Launch Preview copies from `d`"
     );
 }

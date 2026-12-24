@@ -303,9 +303,3 @@ pub fn spawn_patch_batch(
         handle: Some(handle),
     }
 }
-
-// ── Preview-only patcher ──────────────────────────────────────────────────────
-// Builds minimal PatchJobs that inject ONLY svc_director STUFFTEXT events into
-// a copy of the original demo — no capture commands, no chaining, no CFG files.
-// One output demo per source demo, saved as "<stem>_preview.dem" next to the
-// original (or inside `output_dir` if configured).

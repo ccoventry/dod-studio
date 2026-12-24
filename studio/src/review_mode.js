@@ -120,14 +120,16 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
         answers += 1;
         onChanged();
       } else {
-        console.warn('[review] answer for a highlight no longer in the queue:', e);
+        // The user gave this answer and it went nowhere: say so in the log
+        // (#2252).
+        logFrontendEvent(STRINGS.REVIEW.answerNotInQueueLog(e));
       }
     } else if (e.kind === 'edit') {
       // The game's kill range and note form (#1139): the row's Kill Range
       // and Notes, its mark untouched; onChanged saves it to the review
       // library too.
       if (applyReviewEdit(getDemos(), e)) onChanged();
-      else console.warn('[review] kill range and note for a highlight no longer in the queue:', e);
+      else logFrontendEvent(STRINGS.REVIEW.editNotInQueueLog(e));
     } else if (e.kind === 'ended' && running) {
       running = false;
       if (e.reason === LOAD_TIMEOUT_REASON) {
