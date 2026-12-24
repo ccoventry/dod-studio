@@ -3,6 +3,7 @@
 // (`dem_open_with.rs`, #528). Each function returns the text only; the caller
 // still writes it to the log.
 
+use native::utils::plural::counted;
 use std::fmt::Display;
 
 /// The Open With entries are registry-only, so other platforms have none.
@@ -38,7 +39,8 @@ pub fn open_with_changed(enabled: bool, exe: impl Display) -> String {
 /// anything, however long it runs (#2079's review).
 pub fn files_arriving(files: usize) -> String {
     format!(
-        "Open from Explorer: other copies are handing files over, {files} file(s) in the first request"
+        "Open from Explorer: other copies are handing files over, {} in the first request",
+        counted(files, "file", "files")
     )
 }
 
@@ -51,7 +53,10 @@ pub fn files_handed_over(files: usize, copies: usize) -> String {
     } else {
         format!("{copies} other copies")
     };
-    format!("Open from Explorer: {files} file(s) handed over by {by}")
+    format!(
+        "Open from Explorer: {} handed over by {by}",
+        counted(files, "file", "files")
+    )
 }
 
 /// Why a handover failed: every pipe instance stayed busy for `waited_secs`.
@@ -156,11 +161,11 @@ mod tests {
     fn open_from_explorer_text_names_the_count_and_the_error() {
         assert_eq!(
             files_handed_over(1, 1),
-            "Open from Explorer: 1 file(s) handed over by another copy"
+            "Open from Explorer: 1 file handed over by another copy"
         );
         assert_eq!(
             files_handed_over(14, 14),
-            "Open from Explorer: 14 file(s) handed over by 14 other copies"
+            "Open from Explorer: 14 files handed over by 14 other copies"
         );
         let refused = first_pipe_refused(handover_timed_out(10.02), 5);
         assert!(refused.contains("busy for 10.0 s"), "{refused}");
@@ -170,7 +175,7 @@ mod tests {
         assert!(silent_client_dropped(2).contains("nothing for 2 s"));
         let cut = cut_request_dropped(11, 2);
         assert!(cut.contains("part of a request (11 bytes"), "{cut}");
-        assert!(files_arriving(3).contains("3 file(s) in the first request"));
+        assert!(files_arriving(3).contains("3 files in the first request"));
         assert!(server_thread_failed("no memory").contains("(no memory)"));
         assert!(log_thread_failed("no memory").contains("(no memory)"));
         assert!(pipe_create_failed(6).contains("error 6"));

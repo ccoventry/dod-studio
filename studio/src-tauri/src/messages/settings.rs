@@ -62,8 +62,10 @@ pub fn windows_drive_keep_free(bytes: u64) -> String {
 /// written back until changed (#1580).
 pub fn values_kept_unread(paths: &[&str]) -> String {
     format!(
-        "[settings] {} saved value(s) can't be read by this version (a newer version's, or a damaged file) and show the default; they stay in the file until changed: {}",
-        paths.len(),
+        "[settings] {} can't be read by this version (a newer version's, or a damaged file) and {} the default; {} in the file until changed: {}",
+        native::utils::plural::counted(paths.len(), "saved value", "saved values"),
+        native::utils::plural::plural(paths.len(), "shows", "show"),
+        native::utils::plural::plural(paths.len(), "it stays", "they stay"),
         paths.join(", ")
     )
 }

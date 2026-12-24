@@ -5,6 +5,8 @@
 
 use std::fmt::{Debug, Display};
 
+use crate::utils::plural::{counted, plural};
+
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A job's reservation on an export drive was given back.
@@ -96,7 +98,10 @@ pub fn exit_renders_stopped(
     took: std::time::Duration,
 ) -> String {
     format!(
-        "[exit] DoD Studio is closing: stopped {renders} running render(s) and {combines} combine(s) and removed {removed} unfinished file(s) in {} ms",
+        "[exit] DoD Studio is closing: stopped {renders} running {} and {} and removed {} in {} ms",
+        plural(renders, "render", "renders"),
+        counted(combines, "combine", "combines"),
+        counted(removed, "unfinished file", "unfinished files"),
         took.as_millis()
     )
 }
@@ -132,7 +137,8 @@ pub fn segments_started(
 /// The segments a stopped render finished, which this one keeps.
 pub fn segments_reused(ranges: &str, count: usize, total: usize) -> String {
     format!(
-        "; reusing segment(s) {ranges} ({count} of {total}) finished by a render that was stopped"
+        "; reusing {} {ranges} ({count} of {total}) finished by a render that was stopped",
+        plural(count, "segment", "segments")
     )
 }
 
@@ -165,7 +171,10 @@ pub fn segment_short(
 
 /// A segmented render that ended without its clip removed its segments.
 pub fn segments_removed(job_id: impl Display, removed: usize, why: &str) -> String {
-    format!("[render] job {job_id}: removed {removed} finished segment(s): {why}")
+    format!(
+        "[render] job {job_id}: removed {}: {why}",
+        counted(removed, "finished segment", "finished segments")
+    )
 }
 
 /// Whose segments a sweep removed, for [`leftover_segments_removed`].
@@ -241,8 +250,9 @@ pub fn segments_at_once_speed(fps: f64, speed: f64, count: usize) -> String {
     let fps = format!("{fps:.1}");
     let fps = fps.strip_suffix(".0").unwrap_or(&fps);
     format!(
-        "{fps} fps ({}x), {count} segments at once",
-        three_significant(speed)
+        "{fps} fps ({}x), {count} {} at once",
+        three_significant(speed),
+        plural(count, "segment", "segments")
     )
 }
 
@@ -260,7 +270,10 @@ pub fn segments_at_once(job_id: impl Display, count: usize, left: usize) -> Stri
 /// (#1698); they are rendered again later.
 pub fn segments_given_back(job_id: impl Display, count: usize) -> String {
     format!(
-        "[render] job {job_id}: stopped {count} extra segment(s) to give their runners back (a render queued, a lower cap or a capture recording); they render again later"
+        "[render] job {job_id}: stopped {} to give {} back (a render queued, a lower cap or a capture recording); {} again later",
+        counted(count, "extra segment", "extra segments"),
+        plural(count, "its runner", "their runners"),
+        plural(count, "it renders", "they render")
     )
 }
 

@@ -6,6 +6,8 @@
 
 use std::fmt::Display;
 
+use crate::utils::plural::{counted, plural};
+
 /// A build checksum as the 8 hex digits the library files are named by.
 pub fn build(checksum: u32) -> String {
     format!("{checksum:08x}")
@@ -74,13 +76,17 @@ pub fn not_in_library(map: &str, checksum: u32) -> String {
 
 pub fn game_running(count: usize) -> String {
     format!(
-        "- Map builds: {count} map build(s) not put in place, because a game is running or starting: a game keeps the first build of a map it loads until it closes"
+        "- Map builds: {} not put in place, because a game is running or starting: a game keeps the first build of a map it loads until it closes",
+        counted(count, "map build", "map builds")
     )
 }
 
 pub fn open_game_keeps_its_maps(count: usize) -> String {
     format!(
-        "- Map builds: {count} demo(s) won't play on their own build, because they play in the open game, which keeps the builds it has loaded"
+        "- Map builds: {} won't play on {} own build, because {} in the open game, which keeps the builds it has loaded",
+        counted(count, "demo", "demos"),
+        plural(count, "its", "their"),
+        plural(count, "it plays", "they play")
     )
 }
 
@@ -129,7 +135,10 @@ pub fn part_sweep_skipped(addon: impl Display) -> String {
 }
 
 pub fn library_parts_swept(count: usize, library: impl Display) -> String {
-    format!("- Map builds: removed {count} unfinished add(s) from {library}")
+    format!(
+        "- Map builds: removed {} from {library}",
+        counted(count, "unfinished add", "unfinished adds")
+    )
 }
 
 pub fn library_file_wrong(map: &str, file: impl Display) -> String {
@@ -139,7 +148,10 @@ pub fn library_file_wrong(map: &str, file: impl Display) -> String {
 }
 
 pub fn parts_swept(count: usize, addon: impl Display) -> String {
-    format!("- Map builds: removed {count} unfinished copy(ies) from {addon}\\maps")
+    format!(
+        "- Map builds: removed {} from {addon}\\maps",
+        counted(count, "unfinished copy", "unfinished copies")
+    )
 }
 
 pub fn open_game_demos(map: &str, demos: &[String]) -> String {
@@ -172,18 +184,23 @@ pub fn record_unwritable(path: impl Display, err: impl Display) -> String {
 
 pub fn leftovers_found(count: usize, root: impl Display) -> String {
     format!(
-        "- Map builds: {count} build(s) left in place in {root} by an earlier session; removed once no game runs"
+        "- Map builds: {} left in place in {root} by an earlier session; removed once no game runs",
+        counted(count, "build", "builds")
     )
 }
 
 pub fn left_at_exit(count: usize) -> String {
     format!(
-        "- Map builds: DoD Studio is closing with {count} launch(es) of map builds in place while a game runs; the next start removes them once no game runs"
+        "- Map builds: DoD Studio is closing with {} of map builds in place while a game runs; the next start removes them once no game runs",
+        counted(count, "launch", "launches")
     )
 }
 
 pub fn released_at_exit(count: usize) -> String {
-    format!("- Map builds: DoD Studio is closing; removed {count} map build(s) it had in place")
+    format!(
+        "- Map builds: DoD Studio is closing; removed {} it had in place",
+        counted(count, "map build", "map builds")
+    )
 }
 
 pub fn left_out(demo: impl Display, map: &str, wanted: u32, playing: Option<u32>) -> String {
@@ -198,7 +215,10 @@ pub fn left_out(demo: impl Display, map: &str, wanted: u32, playing: Option<u32>
 }
 
 pub fn launch_places(count: usize, maps: impl Display) -> String {
-    format!("- Map builds: this game plays {count} map(s) on a build from Studio's library: {maps}")
+    format!(
+        "- Map builds: this game plays {} on a build from Studio's library: {maps}",
+        counted(count, "map", "maps")
+    )
 }
 
 // ── Shown to the user (toasts, the batch's warnings) ───────────────────────

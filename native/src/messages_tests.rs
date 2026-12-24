@@ -150,7 +150,7 @@ fn bin_messages_match_their_original_inline_text() {
     assert_eq!(cfgs_value_from_init(3), "3 (init)");
     assert_eq!(
         maps_to_fetch_row("dod_anzio", 0x801b771f, 1, "u"),
-        "  dod_anzio                build 801b771f, 1 demo(s)  u"
+        "  dod_anzio                build 801b771f, 1 demo  u"
     );
     assert_eq!(
         maps_installed("m", 0xab, 1.25, ""),
@@ -264,7 +264,7 @@ fn native_log_lines_match_their_original_inline_text() {
     );
     assert_eq!(
         agr_sound_placed(2, 3),
-        "🦴 **AGR sound** — 2 of 3 `.agr` file(s) have their sound beside them as a \
+        "🦴 **AGR sound** — 2 of 3 `.agr` files have their sound beside them as a \
              `.wav` of the same name."
     );
     assert_eq!(
@@ -358,7 +358,7 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     );
     assert_eq!(
         demo_split::map_read_back_as_other_maps(2, "dod_anzio", 0),
-        "map 2 (dod_anzio) read back as 0 map(s); nothing more was written"
+        "map 2 (dod_anzio) read back as 0 maps; nothing more was written"
     );
     assert_eq!(player_origins::parse_failed("x"), "parse: x");
     assert_eq!(
@@ -404,7 +404,7 @@ fn native_error_catalog_keeps_the_wording_it_replaced() {
     );
     assert_eq!(
         game_remote::cvar_answer_wrong_count("p", "end 9", 3),
-        "p sent 3 cvar(s) but its end line says \"end 9\""
+        "p sent 3 cvars but its end line says \"end 9\""
     );
     assert_eq!(
         game_remote::cvar_pipe_wrong_server("p", 1, 2),

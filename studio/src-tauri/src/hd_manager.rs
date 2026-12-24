@@ -459,7 +459,7 @@ mod log_tests {
             elapsed_secs: 90,
             log_path: "hd/build_all.log".into(),
         });
-        assert!(build_end_log(&done).starts_with("[hd] build done: 3 step(s) in 90 s"));
+        assert!(build_end_log(&done).starts_with("[hd] build done: 3 steps in 90 s"));
         assert_eq!(
             build_end_log(&Err("cancelled".into())),
             "[hd] build stopped: cancelled"
@@ -469,9 +469,6 @@ mod log_tests {
             fetched: vec!["a".into(), "b".into()],
             already_there: false,
         });
-        assert_eq!(
-            setup_end_log(&fetched),
-            "[hd] tool download done: 2 file(s)"
-        );
+        assert_eq!(setup_end_log(&fetched), "[hd] tool download done: 2 files");
     }
 }

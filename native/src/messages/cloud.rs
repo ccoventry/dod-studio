@@ -25,10 +25,10 @@ pub fn streaming_drive_line(met: &DriveMet) -> String {
         "; the two differ, so this version of Google Drive may have changed"
     };
     format!(
-        "[cloud] {} counts as Google Drive's streaming drive ({driver}, volume FAT32 1983-1116: {}{disagree}); {} file(s) left unread",
+        "[cloud] {} counts as Google Drive's streaming drive ({driver}, volume FAT32 1983-1116: {}{disagree}); {} left unread",
         met.drive,
         yes_no(met.signs.streaming_identity),
-        met.files,
+        crate::utils::plural::counted(met.files, "file", "files"),
     )
 }
 
@@ -51,11 +51,11 @@ mod tests {
         };
         assert_eq!(
             line(Some("googledrivefs32452"), true),
-            "[cloud] I: counts as Google Drive's streaming drive (its driver googledrivefs32452: yes, volume FAT32 1983-1116: yes); 3 file(s) left unread"
+            "[cloud] I: counts as Google Drive's streaming drive (its driver googledrivefs32452: yes, volume FAT32 1983-1116: yes); 3 files left unread"
         );
         assert_eq!(
             line(None, true),
-            "[cloud] I: counts as Google Drive's streaming drive (its driver: no, volume FAT32 1983-1116: yes; the two differ, so this version of Google Drive may have changed); 3 file(s) left unread"
+            "[cloud] I: counts as Google Drive's streaming drive (its driver: no, volume FAT32 1983-1116: yes; the two differ, so this version of Google Drive may have changed); 3 files left unread"
         );
         assert!(line(Some("googledrivefs40001"), false).contains("1983-1116: no; the two differ"));
     }

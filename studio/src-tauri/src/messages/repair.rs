@@ -1,6 +1,8 @@
 //! Activity-log lines and errors of the damaged-demo repair (#15):
 //! `demo_repair_manager.rs`.
 
+use native::utils::plural::{counted, plural};
+
 pub fn cannot_read(path: &str, err: std::io::Error) -> String {
     format!("{path}: cannot read the file: {err}")
 }
@@ -12,7 +14,10 @@ pub fn damaged_scan_started(folder: &str, recursive: bool) -> String {
 
 pub fn damaged_scan_ended(found: usize, took: &str, cancelled: bool) -> String {
     let how = if cancelled { "cancelled" } else { "done" };
-    format!("[repair] damaged-demo search {how} in {took}: {found} damaged demo(s) found")
+    format!(
+        "[repair] damaged-demo search {how} in {took}: {found} damaged {} found",
+        plural(found, "demo", "demos")
+    )
 }
 
 /// The check for demos cut off before their end (#1983), once it has read
@@ -25,7 +30,10 @@ pub fn cut_off_check_ended(checked: usize, found: usize, unreadable: usize, took
         format!(", {unreadable} could not be read")
     };
     format!(
-        "[repair] checked whether {checked} demo(s) were cut off before their end in {took}: {found} cut off{unread}"
+        "[repair] checked whether {} {} cut off before {} end in {took}: {found} cut off{unread}",
+        counted(checked, "demo", "demos"),
+        plural(checked, "was", "were"),
+        plural(checked, "its", "their")
     )
 }
 
@@ -53,7 +61,10 @@ pub fn repair_done(
         String::new()
     } else {
         let seconds_lost = report.seconds_lost();
-        format!(", {holes} gap(s) cut out, {seconds_lost:.0} s of recording lost")
+        format!(
+            ", {} cut out, {seconds_lost:.0} s of recording lost",
+            counted(holes, "gap", "gaps")
+        )
     };
     let ends = match (report.ends_at_last_hole, holes) {
         (false, _) => "",
@@ -116,7 +127,7 @@ mod tests {
         };
         assert_eq!(
             repair_done("a.dem", "a_repaired.dem", &report, "3 s"),
-            "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost"
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gaps cut out, 42 s of recording lost"
         );
     }
 
@@ -124,7 +135,7 @@ mod tests {
     fn the_cut_off_check_says_how_many_it_could_not_read_only_when_some() {
         assert_eq!(
             cut_off_check_ended(3, 1, 0, "5 ms"),
-            "[repair] checked whether 3 demo(s) were cut off before their end in 5 ms: 1 cut off"
+            "[repair] checked whether 3 demos were cut off before their end in 5 ms: 1 cut off"
         );
         assert!(cut_off_check_ended(3, 1, 2, "5 ms").ends_with(", 2 could not be read"));
     }
@@ -147,7 +158,7 @@ mod tests {
         };
         assert_eq!(
             repair_done("a.dem", "a_repaired.dem", &two_gaps, "3 s"),
-            "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost; the recording breaks and never resumes, so the repair ends there"
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gaps cut out, 42 s of recording lost; the recording breaks and never resumes, so the repair ends there"
         );
     }
 }

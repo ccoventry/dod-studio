@@ -3,6 +3,8 @@
 
 use std::fmt::Display;
 
+use crate::utils::plural::{counted, plural};
+
 /// A file a search found that does not start like a demo.
 pub const NOT_A_DEMO: &str = "not a demo (it does not start with HLDEMO)";
 
@@ -24,7 +26,10 @@ pub fn started_line(folders: usize, query_is_steam_id: bool) -> String {
     } else {
         "a name"
     };
-    format!("[find by player] searching {folders} folder(s) for {by}")
+    format!(
+        "[find by player] searching {} for {by}",
+        counted(folders, "folder", "folders")
+    )
 }
 
 /// What a search found and how long it took.
@@ -35,24 +40,24 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
         "done"
     };
     let mut line = format!(
-        "[find by player] {how} in {} ms: {} demo file(s) found, {} copies skipped, {} from the cache, {} read, {} match(es)",
+        "[find by player] {how} in {} ms: {} found, {} skipped, {} from the cache, {} read, {}",
         outcome.elapsed_ms,
-        outcome.demos_found,
-        outcome.copies_skipped,
+        counted(outcome.demos_found, "demo file", "demo files"),
+        counted(outcome.copies_skipped, "copy", "copies"),
         outcome.from_cache,
         outcome.read_now,
-        outcome.matches.len(),
+        counted(outcome.matches.len(), "match", "matches"),
     );
     if outcome.starts_read > 0 {
         line.push_str(&format!(
-            ", {} start(s) read for the new grouping",
-            outcome.starts_read
+            ", {} read for the new grouping",
+            counted(outcome.starts_read, "start", "starts")
         ));
     }
     if outcome.starts_unread > 0 {
         line.push_str(&format!(
-            ", {} start(s) could not be read, tried again next search",
-            outcome.starts_unread
+            ", {} could not be read, tried again next search",
+            counted(outcome.starts_unread, "start", "starts")
         ));
         if let Some(error) = &outcome.first_start_error {
             line.push_str(&format!(" (first: {error})"));
@@ -61,7 +66,8 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
     let other_lengths: usize = outcome.matches.iter().map(|m| m.other_lengths.len()).sum();
     if other_lengths > 0 {
         line.push_str(&format!(
-            ", {other_lengths} other length(s) of a listed recording folded into its row"
+            ", {other_lengths} other {} of a listed recording folded into its row",
+            plural(other_lengths, "length", "lengths")
         ));
     }
     let same_matches = outcome
@@ -72,13 +78,14 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
         .len();
     if same_matches > 0 {
         line.push_str(&format!(
-            ", {same_matches} match(es) with more than one recording listed together"
+            ", {} with more than one recording listed together",
+            counted(same_matches, "match", "matches")
         ));
     }
     if outcome.in_cloud > 0 {
         line.push_str(&format!(
-            ", {} demo file(s) left in the cloud",
-            outcome.in_cloud
+            ", {} left in the cloud",
+            counted(outcome.in_cloud, "demo file", "demo files")
         ));
     }
     if outcome.unreadable > 0 {
@@ -90,7 +97,8 @@ pub fn ended_line(outcome: &crate::player_search::SearchOutcome) -> String {
     }
     if !outcome.folders_not_found.is_empty() {
         line.push_str(&format!(
-            ", folder(s) not found or could not be opened: {}",
+            ", {} not found or could not be opened: {}",
+            plural(outcome.folders_not_found.len(), "folder", "folders"),
             outcome.folders_not_found.join(", ")
         ));
     }
@@ -114,8 +122,7 @@ mod tests {
         };
 
         assert!(
-            ended_line(&outcome)
-                .ends_with(r", folder(s) not found or could not be opened: H:\demos")
+            ended_line(&outcome).ends_with(r", folder not found or could not be opened: H:\demos")
         );
     }
 
@@ -151,7 +158,7 @@ mod tests {
 
         assert!(
             ended_line(&outcome)
-                .contains(", 2 match(es) with more than one recording listed together"),
+                .contains(", 2 matches with more than one recording listed together"),
             "{}",
             ended_line(&outcome)
         );

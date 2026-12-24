@@ -3,6 +3,7 @@
 // closed (`batch_catch_up.rs`, `catch_up_takes.rs`). Each function returns the
 // line only; the caller still writes it to the log (#237).
 
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 // ── catch_up_takes.rs ────────────────────────────────────────────────────
@@ -48,28 +49,40 @@ pub fn cut_short_because(
 /// Studio closed (#1489).
 pub fn moved_takes_found(session: impl Display, count: usize) -> String {
     format!(
-        "[batch-catch-up] session {session}: {count} take(s) were not where the manifest said; found them on another capture drive of the batch"
+        "[batch-catch-up] session {session}: {} not where the manifest said; found {} on another capture drive of the batch",
+        plural(count, "1 take was", &format!("{count} takes were")),
+        plural(count, "it", "them")
     )
 }
 
 /// What a session that ran while Studio was closed left on disk.
 pub fn session_ran_while_closed(session: impl Display, captured: usize, total: usize) -> String {
     format!(
-        "[batch-catch-up] session {session} ran while Studio was closed: {captured}/{total} takes on disk"
+        "[batch-catch-up] session {session} ran while Studio was closed: {captured}/{total} {} on disk",
+        plural(total, "take", "takes")
     )
 }
 
 /// Running games that cannot be capturing a batch.
 pub fn games_without_hlae(count: usize) -> String {
     format!(
-        "[batch-catch-up] {count} running game(s) have no HLAE in them, so they can't be capturing a batch: not waiting for them"
+        "[batch-catch-up] {}, so {} capturing a batch: not waiting for {}",
+        plural(
+            count,
+            "1 running game has no HLAE in it",
+            &format!("{count} running games have no HLAE in them")
+        ),
+        plural(count, "it can't be", "they can't be"),
+        plural(count, "it", "them")
     )
 }
 
 /// Batches to check once the game closes.
 pub fn checking_batches_once_game_closes(count: usize) -> String {
     format!(
-        "[batch-catch-up] {count} batch(es) ran while Studio was closed; checking their takes once the game closes"
+        "[batch-catch-up] {} ran while Studio was closed; checking {} takes once the game closes",
+        counted(count, "batch", "batches"),
+        plural(count, "its", "their")
     )
 }
 
@@ -106,11 +119,11 @@ mod tests {
         );
         assert_eq!(
             games_without_hlae(2),
-            "[batch-catch-up] 2 running game(s) have no HLAE in them, so they can't be capturing a batch: not waiting for them"
+            "[batch-catch-up] 2 running games have no HLAE in them, so they can't be capturing a batch: not waiting for them"
         );
         assert_eq!(
             checking_batches_once_game_closes(1),
-            "[batch-catch-up] 1 batch(es) ran while Studio was closed; checking their takes once the game closes"
+            "[batch-catch-up] 1 batch ran while Studio was closed; checking its takes once the game closes"
         );
         assert_eq!(
             could_not_tell_window_checked("gone"),

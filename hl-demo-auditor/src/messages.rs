@@ -88,7 +88,8 @@ pub fn refusal(reason: &Refusal) -> String {
 }
 
 pub fn repair_totals(demos: usize, repaired: usize, not_damaged: usize, failed: usize) -> String {
-    format!("{demos} demos: {repaired} repaired, {not_damaged} not damaged, {failed} not repaired")
+    let word = if demos == 1 { "demo" } else { "demos" };
+    format!("{demos} {word}: {repaired} repaired, {not_damaged} not damaged, {failed} not repaired")
 }
 
 pub fn no_such_path(path: &str) -> String {

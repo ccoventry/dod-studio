@@ -2,6 +2,7 @@
 // Activity-log lines of the demo scan and the demo cache (`scan_manager.rs`,
 // `demo_cache_cmd.rs`) (#237).
 
+use native::utils::plural::counted;
 use std::fmt::Display;
 
 /// Scan paths that no longer exist, comma-separated in `paths`.
@@ -31,13 +32,17 @@ pub fn rescan_estimate_line(
     ms: u128,
 ) -> String {
     format!(
-        "[scan] Rescan estimate for {demos} demo(s): {cached} cached, {upgradable} upgradable, {to_parse} to parse, in {ms} ms"
+        "[scan] Rescan estimate for {}: {cached} cached, {upgradable} upgradable, {to_parse} to parse, in {ms} ms",
+        counted(demos, "demo", "demos")
     )
 }
 
 /// The rescan estimate stopped because a scan started.
 pub fn rescan_estimate_stopped_line(demos: usize, ms: u128) -> String {
-    format!("[scan] Rescan estimate for {demos} demo(s) stopped after {ms} ms: a scan started")
+    format!(
+        "[scan] Rescan estimate for {} stopped after {ms} ms: a scan started",
+        counted(demos, "demo", "demos")
+    )
 }
 
 /// The error an estimate that was stopped hands back; nobody is waiting for it.
@@ -50,7 +55,7 @@ pub fn skipped_demo(file: impl Display, reason: impl Display) -> String {
 }
 
 pub fn cache_demos_started(count: usize) -> String {
-    format!("Cache demos: {count} demo(s)")
+    format!("Cache demos: {}", counted(count, "demo", "demos"))
 }
 
 /// The cache run's closing line.
@@ -93,13 +98,13 @@ mod tests {
         assert_eq!(skipped_demo("d.dem", "bad"), "[scan] Skipped d.dem: bad");
         assert_eq!(
             rescan_estimate_line(5, (1, 2, 2), 40),
-            "[scan] Rescan estimate for 5 demo(s): 1 cached, 2 upgradable, 2 to parse, in 40 ms"
+            "[scan] Rescan estimate for 5 demos: 1 cached, 2 upgradable, 2 to parse, in 40 ms"
         );
         assert_eq!(
             rescan_estimate_stopped_line(5, 9),
-            "[scan] Rescan estimate for 5 demo(s) stopped after 9 ms: a scan started"
+            "[scan] Rescan estimate for 5 demos stopped after 9 ms: a scan started"
         );
-        assert_eq!(cache_demos_started(3), "Cache demos: 3 demo(s)");
+        assert_eq!(cache_demos_started(3), "Cache demos: 3 demos");
         assert_eq!(
             cache_demos_done(3, 3, 1, 1, 0, true),
             "Cache demos: 3 of 3 done (1 upgraded, 1 already cached, 0 failed), stopped"
