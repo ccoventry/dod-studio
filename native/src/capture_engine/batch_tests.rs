@@ -309,9 +309,9 @@ fn cancel_while_the_start_waits_on_obs_is_a_cancel() {
     // Cancel is pressed as OBS first answers "still recording": the start's
     // wait for OBS's last recording asks that first (`ObsSession::start`),
     // after the batch sent Launching, and reads the flag before it asks
-    // again. A press 500 ms after the start raced the folder links and the
-    // demo copy on a slow runner, whose own cancel check then ended the
-    // batch before Launching (#2139).
+    // again. A press on a timer races the folder links and the demo copy on
+    // a slow runner, whose own cancel check then ends the batch before
+    // Launching (#2139).
     let press = Arc::clone(&run.cancel);
     let obs = serve(move |kind, _| match kind {
         "GetRecordStatus" => {
