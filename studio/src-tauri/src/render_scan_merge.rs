@@ -31,8 +31,8 @@ pub(super) struct ScannedTake {
     pub clip: ClipData,
     pub history: Vec<HistoryEntry>,
     /// `last_finished_output` of `history`: the newest finished render of
-    /// this stream whose file is still there, started once the take was
-    /// recorded (#2365).
+    /// this stream whose file is still there, a render of this take as it
+    /// is now (`take_recorded`, #2365).
     pub finished_output: Option<(String, Option<u64>)>,
     /// The rate the take records it was captured at, if it does.
     pub take_fps: Option<u32>,
@@ -779,6 +779,7 @@ mod tests {
             output_path: video.to_string_lossy().into_owned(),
             output_size_bytes: Some(4),
             error: None,
+            take_recorded_unix_ms: None,
         };
         let staged = |started_unix_ms: u64| {
             let meta = SessionMeta {

@@ -166,6 +166,15 @@ pub struct RenderAttempt {
     /// The first line of the error, for a failed attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// When the take it rendered was recorded, as its files told at the
+    /// render's start (`take_recorded::recorded_unix_ms`, #2365): the attempt
+    /// counts for a take only while the take's files still tell that time.
+    /// Absent in attempts older builds wrote, and when the files told none.
+    /// Not a `FORMAT` bump: an older build ignores the field, and drops it
+    /// only from a file it rewrites, which leaves that attempt to the
+    /// start-time check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_recorded_unix_ms: Option<u64>,
 }
 
 /// Writes a take's capture settings into its block folder.
@@ -320,9 +329,14 @@ fn update_history(
     }
 }
 
-/// Records an attempt as it starts (outcome `Started`).
+/// Records an attempt as it starts (outcome `Started`), with the time its
+/// take was recorded (`take_recorded_unix_ms`) when the attempt has none.
 pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::io::Result<()> {
-    update_history(take_folder, |renders| renders.push(attempt.clone()))
+    let mut attempt = attempt.clone();
+    if attempt.take_recorded_unix_ms.is_none() {
+        attempt.take_recorded_unix_ms = super::take_recorded::recorded_unix_ms(take_folder);
+    }
+    update_history(take_folder, |renders| renders.push(attempt))
 }
 
 /// Records how the attempt that started at `started_unix_ms` on `stream`
@@ -528,6 +542,7 @@ mod tests {
             output_path: String::new(),
             output_size_bytes: None,
             error: None,
+            take_recorded_unix_ms: None,
         }
     }
 
@@ -583,6 +598,38 @@ mod tests {
         );
         let old: RenderOutcome = serde_json::from_str("\"interrupted\"").unwrap();
         assert_eq!(old, RenderOutcome::Started);
+    }
+
+    /// #2365: a render stores the time its take was recorded as it starts.
+    /// An attempt an older build wrote, without it, still reads (as `None`),
+    /// an attempt without one is written as before, and a field this build
+    /// doesn't know is passed over, as an older build passes over this one.
+    #[test]
+    fn a_render_stores_its_takes_recorded_time_and_older_attempts_still_read() {
+        let (_root, _block, take) =
+            block_with_take("recorded_time", "session_x", "dodstudio_chain_01_b0");
+        std::fs::create_dir_all(take.join("all")).expect("stream");
+        let frame = take.join("all").join("00000.bmp");
+        std::fs::write(&frame, b"frame").expect("frame");
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_234_000);
+        filetime::set_file_mtime(&frame, filetime::FileTime::from_system_time(at)).unwrap();
+        record_render_start(&take, &attempt_at(2_000_000, "all")).expect("start");
+        assert_eq!(
+            read_history(&take)[0].take_recorded_unix_ms,
+            Some(1_234_000)
+        );
+
+        let old = r#"{"started_unix_ms":5,"stream":"all","codec":"prores","fps":120,
+            "outcome":"finished","output_path":"D:/out/a.mov"}"#;
+        let read: RenderAttempt = serde_json::from_str(old).expect("an older attempt");
+        assert_eq!(read.take_recorded_unix_ms, None);
+        let written = serde_json::to_string(&read).unwrap();
+        assert!(!written.contains("take_recorded_unix_ms"), "{written}");
+
+        let newer = r#"{"started_unix_ms":5,"stream":"all","codec":"prores","fps":120,
+            "outcome":"finished","take_recorded_unix_ms":4,"from_a_newer_build":1}"#;
+        let read: RenderAttempt = serde_json::from_str(newer).expect("a newer attempt");
+        assert_eq!(read.take_recorded_unix_ms, Some(4));
     }
 
     /// A take captured before the file existed gets one, in its block folder,

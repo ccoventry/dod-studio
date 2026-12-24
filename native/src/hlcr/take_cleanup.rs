@@ -12,12 +12,14 @@
 //! that finished (#438's history in `dodstudio_take.json`), and that render's
 //! file must still be on disk. A failed, cancelled, interrupted or
 //! never-rendered take, or one whose clip file has since gone, is never
-//! touched: the take would be the only copy left. Only renders that started
-//! once the take was recorded count (`take_recorded`, #2365), so a new
-//! recording at a cleaned-up take's path never reads as its render. Nor is an OBS take that is
-//! not the whole clip (`obs::take_state::PartialTake`: a late start, a failed
-//! stop, a recording Studio never saw stop, or a state file that can't be
-//! read, #2110), however its render went: only the user deletes that one.
+//! touched: the take would be the only copy left. Only renders of the take
+//! as it is now count (`take_recorded`, #2365: the take's recorded time each
+//! render stored, or for an older build's render its start), so a new
+//! recording or another take at a cleaned-up take's path never reads as its
+//! render. Nor is an OBS take that is not the whole clip
+//! (`obs::take_state::PartialTake`: a late start, a failed stop, a recording
+//! Studio never saw stop, or a state file that can't be read, #2110),
+//! however its render went: only the user deletes that one.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};

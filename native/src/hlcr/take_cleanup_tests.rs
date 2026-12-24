@@ -12,6 +12,7 @@ fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> 
         output_path: output.to_string(),
         output_size_bytes: None,
         error: None,
+        take_recorded_unix_ms: None,
     }
 }
 
@@ -372,6 +373,62 @@ fn a_new_take_given_a_freed_number_is_not_finished_by_the_old_takes_render() {
         kept_after_finish(&new, a_file),
         Some(KeptAfterFinish::Unfinished)
     );
+}
+
+fn attempt_of_take_at(started: u64, take_recorded: u64, output: &str) -> RenderAttempt {
+    RenderAttempt {
+        take_recorded_unix_ms: Some(take_recorded),
+        ..attempt("all", started, RenderOutcome::Finished, output)
+    }
+}
+
+/// #2365 (review finding 1): on a network share whose clock runs ahead of
+/// the PC's, a take's files can read later than its own render's start. The
+/// render stored the take's time as it started, which still matches, so it
+/// counts.
+#[test]
+fn a_render_started_before_its_takes_file_time_counts_by_its_stored_time() {
+    let capture = Scratch::new("take_cleanup_stored_time_skewed");
+    let folder = capture.join("X");
+    let out = rendered(&capture, "X_take0000_all_ab12.mp4");
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = vec![attempt_of_take_at(1_999_000, 2_000_000, &out)];
+    std::fs::create_dir_all(&folder).unwrap();
+    take_meta::write(&folder, &meta).unwrap();
+    let take = folder.join("take0000");
+    take_recorded_at(&take, 2_000_000);
+
+    assert_eq!(found_in(&capture), vec![take.clone()]);
+    assert_eq!(kept_after_finish(&take, a_file), None);
+}
+
+/// #2365 (review finding 2): a different, older take moved by hand into the
+/// folder of a rendered and cleaned-up take (its record kept in app data)
+/// tells another recorded time than the render stored, so it is not
+/// finished by it. A copy of the take that was rendered tells the same time,
+/// so it still is.
+#[test]
+fn another_take_moved_where_a_cleaned_up_one_was_is_not_finished_by_its_render() {
+    let capture = Scratch::new("take_cleanup_moved_in_take");
+    let store = Scratch::new("take_cleanup_moved_in_store");
+    crate::hlcr::take_record::use_store_for_test(store.path());
+    let folder = capture.join("X");
+    let out = rendered(&capture, "X_take0000_all_ab12.mp4");
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = vec![attempt_of_take_at(1_000_000, 900_000, &out)];
+    crate::hlcr::take_record::keep(&folder, &meta).unwrap();
+    let take = folder.join("take0000");
+    take_recorded_at(&take, 500_000);
+
+    assert!(found_in(&capture).is_empty(), "never rendered");
+    assert_eq!(
+        kept_after_finish(&take, a_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+
+    recorded_at(&take, 900_000);
+    assert_eq!(found_in(&capture), vec![take.clone()], "the rendered take");
+    assert_eq!(kept_after_finish(&take, a_file), None);
 }
 
 /// #2365: a take copied in Explorer keeps its files' modified times, so a

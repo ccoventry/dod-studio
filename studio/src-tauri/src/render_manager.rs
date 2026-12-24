@@ -178,10 +178,10 @@ pub(crate) fn history_for(take_folder: &str) -> Vec<HistoryEntry> {
 /// The newest finished render of this job's stream whose file is still
 /// there (#438): `(output_path, size)`. A scan stages such a job as Finished
 /// rather than Queued (#70), so Start Render Batch renders only what has no
-/// render yet; Retry queues it again. Only a render that started once the
-/// take was recorded (`recorded_unix_ms`, `take_recorded`) counts, so a new
-/// recording where a cleaned-up take was is never staged as rendered
-/// (#2365).
+/// render yet; Retry queues it again. Only a render of the take recorded at
+/// `recorded_unix_ms` counts (`take_recorded::may_be_its_render`), so a new
+/// recording or another take where a cleaned-up take was is never staged as
+/// rendered (#2365).
 fn last_finished_output(
     history: &[HistoryEntry],
     stream: &str,
@@ -1119,6 +1119,8 @@ fn spawn_scheduler(
                                 output_path: String::new(),
                                 output_size_bytes: None,
                                 error: None,
+                                // Filled in by `record_render_start` (#2365).
+                                take_recorded_unix_ms: None,
                             };
                             job.begin_attempt(attempt.started_unix_ms);
                             // #1442: the tag the project finds this video by.
