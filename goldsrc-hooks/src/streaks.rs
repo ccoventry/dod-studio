@@ -95,8 +95,8 @@ impl Streak {
         })
     }
 
-    /// From the first kill to the last, as the Highlights page's Dur. column
-    /// shows it.
+    /// From the first kill to the last, as the Highlights page's card shows
+    /// it.
     pub fn duration_text(&self) -> String {
         gap_text(self.last_kill - self.first_kill)
     }
@@ -740,7 +740,7 @@ mod tests {
     }
 
     /// The in-game tab's Details and Dur. columns match the Highlights page's
-    /// on the table Studio and `CaptureStreak::update_visuals` are tested on
+    /// card on the table Studio and `CaptureStreak::update_visuals` are tested on
     /// (#2203). Each case's kills are chosen by its indexes as
     /// `update_visuals` chooses them. The tab lists a streak's kills by time
     /// and the page keeps them as given, so a case with kills out of time

@@ -44,8 +44,8 @@ export function handTickTitle(same, streak) {
 const slotNotes = new WeakMap();
 
 /** Remembers the note the row was drawn with (the slot's first content). */
-export function rememberSameNote(tr, html) {
-  const slot = tr.querySelector('.same-highlight-slot');
+export function rememberSameNote(card, html) {
+  const slot = card.querySelector('.same-highlight-slot');
   if (slot) slotNotes.set(slot, html);
 }
 
@@ -60,15 +60,15 @@ export function rowDim(skipped, repeat) {
  * Redraws everything a row draws from the same-highlight lookups, after a
  * typed note changed which copy is kept or flagged: the note in its slot,
  * the dim of a repeat, and the checkbox's tooltip. Only these pieces, not
- * the row, so the note being typed keeps its focus, caret and size. Returns
+ * the card, so the note being typed keeps its focus, caret and size. Returns
  * true when the note changed (its "Use on both" button is a new one for the
  * caller to wire; the header's Select All box is the caller's too).
  */
-export function redrawSameRow(tr, { streak, same, isShown, skipped }) {
-  const slot = tr.querySelector('.same-highlight-slot');
+export function redrawSameRow(card, { streak, same, isShown, skipped }) {
+  const slot = card.querySelector('.same-highlight-slot');
   if (!slot) return false;
-  tr.style.opacity = rowDim(skipped, same.repeatOf(streak));
-  const box = tr.querySelector('.streak-select-cb');
+  card.style.opacity = rowDim(skipped, same.repeatOf(streak));
+  const box = card.querySelector('.streak-select-cb');
   if (box && !box.disabled) {
     const title = handTickTitle(same, streak);
     if (title) box.title = title;
@@ -97,8 +97,8 @@ export function demoLabels(path, otherPath) {
  * `stillInQueue(streak)`: false once a rescan or project load replaced the
  * highlight, when Undo would change rows nobody sees (#1590).
  */
-export function wireUseOnBoth(tr, { streak, demo, conflict, onChanged, stillInQueue = () => true }) {
-  const button = tr.querySelector('.same-highlight-use-btn');
+export function wireUseOnBoth(card, { streak, demo, conflict, onChanged, stillInQueue = () => true }) {
+  const button = card.querySelector('.same-highlight-use-btn');
   if (!button || !conflict) return;
   button.addEventListener('click', () => {
     const before = applyAnswerToOtherCopy(streak, conflict.other);

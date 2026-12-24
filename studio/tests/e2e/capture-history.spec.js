@@ -7,7 +7,7 @@ async function gotoHarness(page) {
   await page.waitForFunction(() => window.__harnessReady === true);
 }
 
-const toggles = (page) => page.locator('#detail-streaks-table .capture-history-toggle');
+const toggles = (page) => page.locator('#detail-streaks-list .capture-history-toggle');
 const lines = (page) => page.locator('.capture-history-line');
 
 test.describe('Highlight Details capture history', () => {

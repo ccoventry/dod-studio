@@ -10,8 +10,8 @@ async function gotoHarness(page) {
   await page.waitForFunction(() => window.__harnessReady === true);
 }
 
-const rows = (page) => page.locator('#detail-streaks-table tbody tr');
-const badges = (page) => page.locator('#detail-streaks-table .same-highlight-badge');
+const rows = (page) => page.locator('#detail-streaks-list .highlight-card');
+const badges = (page) => page.locator('#detail-streaks-list .same-highlight-badge');
 const headerCb = (page) => page.locator('#detail-select-all-cb');
 const selected = (page, i) => page.evaluate((d) => window.__demos[d].streaks.map((s) => s.selected), i);
 const PIECE = '3v3-round2-tensions-allies_dod_tensions.dem';
@@ -47,7 +47,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     await expect(badges(page)).toHaveCount(0);
   });
 
-  test('a long demo name is cut in its middle to fit the Kills column, its end always in view (#1963)', async ({ page }) => {
+  test('a long demo name is cut in its middle to fit the card, its end always in view (#1963)', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => {
       const long = `C:\\stock\\dod\\${'a-very-long-tournament-name-'.repeat(6)}`;
@@ -56,20 +56,20 @@ test.describe('Same highlight in a Split Maps piece', () => {
       window.__demos[1].streaks[1].curation = 'Skip';
       window.__show(0);
     });
-    const names = page.locator('#detail-streaks-table .same-highlight-name');
+    const names = page.locator('#detail-streaks-list .same-highlight-name');
     await expect(names).toHaveCount(3);
     for (const name of await names.all()) {
-      const { cell, end, cut, lines } = await name.evaluate((el) => {
+      const { card, end, cut, lines } = await name.evaluate((el) => {
         const [start, last] = el.children;
         return {
-          cell: el.closest('td').getBoundingClientRect().right,
+          card: el.closest('.highlight-card').getBoundingClientRect().right,
           end: last.getBoundingClientRect().right,
           cut: start.scrollWidth > start.clientWidth,
           lines: el.getBoundingClientRect().height / last.getBoundingClientRect().height,
         };
       });
       expect(cut).toBe(true);
-      expect(end).toBeLessThanOrEqual(cell);
+      expect(end).toBeLessThanOrEqual(card);
       expect(lines).toBeLessThan(1.5);
     }
   });
@@ -79,7 +79,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     // Nothing to tick, so the header box stays unticked: click, not check().
     await headerCb(page).click();
     expect(await selected(page, 0)).toEqual([false, false, false]);
-    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await page.locator('#detail-streaks-list .streak-select-cb').first().check();
     expect(await selected(page, 0)).toEqual([true, false, false]);
     await page.evaluate(() => window.__show(1));
     await headerCb(page).check();
@@ -88,7 +88,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
 
   test('the header box unticks a demo whose only tick is a repeat\'s', async ({ page }) => {
     await gotoHarness(page);
-    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await page.locator('#detail-streaks-list .streak-select-cb').first().check();
     await page.evaluate(() => window.__show(0));
     await expect(headerCb(page)).toBeChecked();
     await headerCb(page).click();
@@ -128,7 +128,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
 
   test('a repeat ticked by hand is reviewed', async ({ page }) => {
     await gotoHarness(page);
-    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await page.locator('#detail-streaks-list .streak-select-cb').first().check();
     await page.evaluate(() => { window.__checked = [window.__demos[0].path, window.__demos[1].path]; });
     const sent = await review(page);
     expect(sent.filter((h) => h.startsWith(`${ORIGINAL}:`))).toHaveLength(1);
@@ -137,16 +137,16 @@ test.describe('Same highlight in a Split Maps piece', () => {
     await gotoHarness(page);
     await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; });
     await page.evaluate(() => window.__show(0));
-    const flag = page.locator('#detail-streaks-table .same-highlight-conflict');
+    const flag = page.locator('#detail-streaks-list .same-highlight-conflict');
     await expect(flag).toHaveCount(1);
     const colours = await flag.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(document.querySelector('.same-highlight-badge:not(.same-highlight-conflict)')).color]);
     expect(colours[0]).not.toBe(colours[1]);
-    // The flag and its button share one line in the narrow Kills column.
-    const line = page.locator('#detail-streaks-table .same-highlight-conflict-line');
+    // The flag and its button share one line on the card.
+    const line = page.locator('#detail-streaks-list .same-highlight-conflict-line');
     const box = await line.boundingBox();
     const lineHeight = await flag.evaluate((el) => el.getBoundingClientRect().height);
     expect(box.height).toBeLessThan(lineHeight * 2.5);
-    await page.locator('#detail-streaks-table .same-highlight-use-btn').click();
+    await page.locator('#detail-streaks-list .same-highlight-use-btn').click();
     const piece = await page.evaluate(() => window.__demos[1].streaks[1]);
     expect(piece.curation).toBe('Keep');
     expect(piece.notes).toBe('three K98');
@@ -174,7 +174,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     // The piece says Skip with no note; the original says Keep with "three K98".
     await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; });
     await page.evaluate(() => window.__show(1));
-    await page.locator('#detail-streaks-table .same-highlight-use-btn').click();
+    await page.locator('#detail-streaks-list .same-highlight-use-btn').click();
     let [original, piece] = await page.evaluate(() => [window.__demos[0].streaks[1], window.__demos[1].streaks[1]]);
     expect(original).toMatchObject({ curation: 'Skip', notes: 'three K98' });
     expect(piece).toMatchObject({ curation: 'Skip', notes: 'three K98' });
@@ -183,7 +183,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     expect(original).toMatchObject({ curation: 'Keep', notes: 'three K98' });
     expect(piece.curation).toBe('Skip');
     expect(piece.notes).toBeUndefined();
-    await expect(page.locator('#detail-streaks-table .same-highlight-conflict')).toHaveCount(1);
+    await expect(page.locator('#detail-streaks-list .same-highlight-conflict')).toHaveCount(1);
     expect(await page.evaluate(() => window.__dirty)).toBe(2);
   });
 
@@ -193,7 +193,7 @@ test.describe('Same highlight in a Split Maps piece', () => {
     await page.evaluate(() => window.__show(1));
     await headerCb(page).click();
     expect(await selected(page, 1)).toEqual([false, true, true]);
-    const first = page.locator('#detail-streaks-table .streak-select-cb').first();
+    const first = page.locator('#detail-streaks-list .streak-select-cb').first();
     await expect(first).toBeEnabled();
     await first.check();
     expect(await selected(page, 1)).toEqual([true, true, true]);
@@ -201,9 +201,9 @@ test.describe('Same highlight in a Split Maps piece', () => {
 });
 
 test.describe('Same highlight: a typed note (#1590)', () => {
-  const table = (page) => page.locator('#detail-streaks-table');
-  const flag = (page) => table(page).locator('.same-highlight-conflict');
-  const noteBox = (page, i) => table(page).locator('.streak-notes-input').nth(i);
+  const list = (page) => page.locator('#detail-streaks-list');
+  const flag = (page) => list(page).locator('.same-highlight-conflict');
+  const noteBox = (page, i) => list(page).locator('.streak-notes-input').nth(i);
 
   test('flags the row while typing key by key, keeps focus, and shows the answer again once the note is gone', async ({ page }) => {
     await gotoHarness(page);
@@ -229,7 +229,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await note.click();
     await note.fill('two K98');
     await expect(flag(page)).toHaveCount(1);
-    await table(page).locator('.same-highlight-use-btn').click();
+    await list(page).locator('.same-highlight-use-btn').click();
     expect(await page.evaluate(() => window.__demos[0].streaks[1].notes)).toContain('two K98');
     await expect(flag(page)).toHaveCount(0);
   });
@@ -242,7 +242,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     await note.pressSequentially('two', { delay: 30 });
     await expect(flag(page)).toHaveCount(1);
     // A real click: its mouse-down blurs the note, which refreshes the row.
-    await table(page).locator('.same-highlight-use-btn').click();
+    await list(page).locator('.same-highlight-use-btn').click();
     expect(await page.evaluate(() => window.__demos[1].streaks[1].curation)).toBe('Keep');
   });
 
@@ -255,7 +255,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
       window.__demos[1].streaks[2].selected = true;
       window.__show(1);
     });
-    const row = table(page).locator('tbody tr').nth(1);
+    const row = list(page).locator('.highlight-card').nth(1);
     await expect(row).toHaveCSS('opacity', '0.6');
     await expect(row.locator('.streak-select-cb')).toHaveAttribute('title', /Select All/);
     const header = page.locator('#detail-select-all-cb');
@@ -268,22 +268,21 @@ test.describe('Same highlight: a typed note (#1590)', () => {
     expect(await header.evaluate((el) => el.indeterminate)).toBe(true);
   });
 
-  test('an empty slot takes no room, so the part chip stays on the line of the kill count', async ({ page }) => {
+  test('an empty slot takes no room on the card', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => window.__show(0));
-    const slots = table(page).locator('.same-highlight-slot');
+    const slots = list(page).locator('.same-highlight-slot');
     await expect(slots.first()).toHaveCSS('display', 'block');
     await page.evaluate(() => { document.querySelector('.same-highlight-slot').innerHTML = ''; });
     await expect(slots.first()).toHaveCSS('display', 'none');
   });
 
   // Both copies Keep with one note, so the kept row's slot is empty; one
-  // more character on it brings a flag from nothing. The cells' lefts and
-  // widths and the box being typed in must stay put at any table width,
-  // tight or roomy. The row may grow (the flag wraps in a narrow column):
-  // the box is top-aligned so it does not move with it.
-  for (const width of [1200, 1500, 1900, 2400]) {
-    test(`the first flag typed into a note does not move the columns or the box at ${width} px`, async ({ page }) => {
+  // more character on it brings a flag from nothing. The card's parts and the
+  // box being typed in must stay put at any width, tight or roomy: the flag
+  // shows under them, so only the card's bottom moves.
+  for (const width of [400, 700, 1200, 2400]) {
+    test(`the first flag typed into a note does not move the card's parts or the box at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width: width + 100, height: 900 });
       await gotoHarness(page);
       await page.evaluate((w) => {
@@ -292,10 +291,13 @@ test.describe('Same highlight: a typed note (#1590)', () => {
         window.__show(1);
       }, width);
       const measure = () => page.evaluate(() => {
-        const tr = document.querySelectorAll('#detail-streaks-table tbody tr')[1];
-        const box = tr.querySelector('.streak-notes-input').getBoundingClientRect();
+        const card = document.querySelectorAll('#detail-streaks-list .highlight-card')[1];
+        const box = card.querySelector('.streak-notes-input').getBoundingClientRect();
         return {
-          cells: [...tr.querySelectorAll('td')].map((td) => [Math.round(td.getBoundingClientRect().left), Math.round(td.getBoundingClientRect().width)]),
+          parts: ['.highlight-pick', '.streak-kills', '.highlight-main', '.highlight-try', '.highlight-state', '.highlight-fields'].map((part) => {
+            const r = card.querySelector(part).getBoundingClientRect();
+            return [part, Math.round(r.left), Math.round(r.top), Math.round(r.width)];
+          }),
           box: [Math.round(box.left), Math.round(box.top), Math.round(box.width)],
         };
       });
@@ -311,7 +313,7 @@ test.describe('Same highlight: a typed note (#1590)', () => {
   test('a Skip row stays dimmed while a note is typed on it', async ({ page }) => {
     await gotoHarness(page);
     await page.evaluate(() => { window.__demos[1].streaks[1].curation = 'Skip'; window.__show(1); });
-    const row = table(page).locator('tbody tr').nth(1);
+    const row = list(page).locator('.highlight-card').nth(1);
     await expect(row).toHaveCSS('opacity', '0.5');
     await noteBox(page, 1).click();
     await noteBox(page, 1).pressSequentially('why', { delay: 30 });

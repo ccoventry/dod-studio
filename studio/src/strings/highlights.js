@@ -52,7 +52,7 @@ export const HIGHLIGHTS_STRINGS = {
   // ── Highlight Details (detail_pane.js) + Advanced Diagnostics ───────────
   HIGHLIGHTS: {
     // #441: the name the finished file gets.
-    COL_CLIP_NAME: 'Clip Name',
+    CLIP_NAME_LABEL: 'Clip Name',
     CLIP_NAME_INPUT_TITLE: 'The finished file is named after this. The grey name is the automatic one, from the template in Configuration > Render Output. Type your own to use it instead; clear it to go back.',
     // The Studio sub-tabs (#117): pick the highlights, render the takes, set up.
     SUBTAB_HIGHLIGHTS: 'Highlights',
@@ -72,51 +72,31 @@ export const HIGHLIGHTS_STRINGS = {
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
     EMPTY_NO_STREAKS: 'No highlights detected in this demo.',
-    COL_ROW_NUM: 'Row #',
-    COL_SEL: 'Sel',
-    COL_KILL_RANGE: 'Kill Range',
-    COL_KILLS: 'Kills',
-    // #1132: chips in the Kills cell for what was going on at the flags (flag_tags.js).
-    FLAG_TAG_LABELS: {
-      while_capping: 'Capping',
-      flag_defence: 'Flag defence',
-      cleared_flag: 'Cleared the flag',
-    },
-    FLAG_TAG_TITLES: {
-      while_capping: 'The player was standing in a flag\'s capture area, capping it, at this kill. The demo only says this for the player who recorded it.',
-      flag_defence: 'The victim was standing in a flag\'s capture area, capping it, at this kill. The demo only says this when the victim recorded it.',
-      cleared_flag: 'This kill stopped a timed capture: one of the cappers died and the capture bar went away within about a second. Told from the timing, so once in a while a kill elsewhere gets it.',
-    },
-    flagTagCount: (label, count) => `${label} ×${count}`,
-    COL_HEADSHOTS: 'HS',
-    COL_HEADSHOTS_TITLE: 'Headshots among the kills in the Kill Range, from the helmet that flies off in the demo. A + ? means some kills could not be told: two kills on one frame, a British victim, whose helmet may not pop, or in an HLTV demo any kill with no helmet seen, since HLTV demos lose about half of them. A dash: scan the demo again.',
+    // The bar over the cards.
+    SELECT_ALL_LABEL: 'Select All',
+    // The card's own fields.
+    rowNumber: (n) => `#${n}`,
+    KILLS_UNIT: 'K',
+    killsTitle: (n) => `${counted(n, 'kill', 'kills')} in the Kill Range`,
+    KILL_RANGE_LABEL: 'Kill Range',
+    KILL_RANGE_FIRST: 'First kill',
+    KILL_RANGE_LAST: 'Last kill',
     // #247: an HLTV demo lists every player's highlights; a capture follows that player.
-    COL_PLAYER: 'Player',
-    COL_PLAYER_TITLE: 'Whose highlight. An HLTV demo lists every player\'s, and its capture keeps the camera on that player.',
+    PLAYER_TITLE: 'Whose highlight. An HLTV demo lists every player\'s, and its capture keeps the camera on that player.',
     PLAYER_FILTER_LABEL: 'Player:',
     PLAYER_FILTER_TITLE: 'Show one player\'s highlights. An HLTV demo lists everyone\'s; the pick carries over to the next HLTV demo that has the same name.',
     playerFilterAll: (n) => `All players (${n})`,
     playerFilterOption: (name, n) => `${name} (${n})`,
-    COL_TIME: 'Time',
-    COL_DUR: 'Dur.',
-    // The narrow layout stacks Time and Dur. (and Player, in an HLTV demo) in one column (#46).
-    COL_STACK: 'Time · Dur.',
-    COL_STACK_PLAYER: 'Player / Time · Dur.',
-    // The stacked cell's second line, and its player line's tooltip (the name
-    // is cut to fit, so the tooltip carries the name and the weapon chain).
-    stackedWhen: (time, dur) => `${time} · ${dur}`,
-    stackedPlayerTitle: (player, chain) => (chain ? `${player} — ${chain}` : player),
     // #44: an editorial mark, separate from Status.
-    COL_REVIEW: 'Review',
-    COL_REVIEW_TITLE: 'Your call on each highlight: Keep, Maybe (look again later), or Skip. Skip unticks the row and locks it out of every capture batch.',
-    CURATION_UNREVIEWED: '–',
+    REVIEW_LABEL: 'Review',
+    REVIEW_TITLE: 'Your call on each highlight: Keep, Maybe (look again later), or Skip. Skip unticks the highlight and locks it out of every capture batch.',
+    CURATION_UNREVIEWED: 'Not reviewed',
     CURATION_KEEP: 'Keep',
     CURATION_MAYBE: 'Maybe',
     CURATION_SKIP: 'Skip',
-    SKIPPED_CB_TITLE: 'Marked Skip in the Review column, so it can\'t be captured. Set Review back to use it.',
-    COL_STATUS: 'Status',
-    COL_NOTES: 'Notes',
-    COL_DETAILS: 'Details',
+    SKIPPED_CB_TITLE: 'Marked Skip, so it can\'t be captured. Set Review back to use it.',
+    STATUS_LABEL: 'Status',
+    NOTES_LABEL: 'Notes',
     NOTES_PLACEHOLDER: 'Add note...',
     KR_RESET_TITLE: 'Reset to full range',
     fallbackKillCount: (count) => counted(count, 'kill', 'kills'),
@@ -277,7 +257,7 @@ export const HIGHLIGHTS_STRINGS = {
   },
   CLIP_NAME: {
     TEMPLATE_LABEL: 'Clip Name Template:',
-    TEMPLATE_TITLE: 'How each highlight\'s automatic clip name is built. The finished file is named after it. A name typed on a Highlight Details row wins over this.',
+    TEMPLATE_TITLE: 'How each highlight\'s automatic clip name is built. The finished file is named after it. A name typed on a Highlight Details card wins over this.',
     RESET_BUTTON: 'Default',
     RESET_TITLE: 'Go back to the default template.',
     MISSING_VALUE: 'unknown',

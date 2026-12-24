@@ -30,7 +30,7 @@ test.describe('Highlight Details header checkbox', () => {
 
   test('with one row already ticked, ticking all still marks it unsaved', async ({ page }) => {
     await gotoHarness(page);
-    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await page.locator('#detail-streaks-list .streak-select-cb').first().check();
     expect(await dirtyCount(page)).toBe(1);
     await headerCb(page).check();
     expect(await selected(page)).toEqual([true, true]);

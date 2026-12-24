@@ -1,6 +1,6 @@
 // clip_name.js
 // A highlight's clip name (#441): built from a user-set template, or typed on
-// its Highlight Details row, and used to name the finished file. Pure, so it
+// its Highlight Details card, and used to name the finished file. Pure, so it
 // can be tested on its own.
 //
 // Template syntax: literal text plus `{placeholder}`, `{placeholder:lower}`

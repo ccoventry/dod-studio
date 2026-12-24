@@ -1,5 +1,5 @@
 // Watch in Game and Test Capture (#2113), driven against
-// tests/e2e/watch-in-game.html: each Highlight Details row gets two Try
+// tests/e2e/watch-in-game.html: each Highlight Details card gets two Try
 // buttons. The mocked watch_in_game plays the backend's watch_progress steps,
 // and the mocked start_capture_batch plays a Test Capture's batch and the
 // test_capture_takes_verified the backend sends for its session.
@@ -40,19 +40,17 @@ const invocations = (page, cmd) => page.evaluate(
   (c) => window.__mockInvocations.filter((i) => i.cmd === c).map((i) => i.args),
   cmd,
 );
-const watchButtons = (page) => page.locator('#detail-streaks-table .streak-watch-btn');
-const testButtons = (page) => page.locator('#detail-streaks-table .streak-test-capture-btn');
+const watchButtons = (page) => page.locator('#detail-streaks-list .streak-watch-btn');
+const testButtons = (page) => page.locator('#detail-streaks-list .streak-test-capture-btn');
 
-test('each highlight row has Watch in Game and Test Capture buttons under Try', async ({ page }) => {
+test('each highlight card has a Watch in Game and a Test Capture button', async ({ page }) => {
   await gotoHarness(page);
-  await expect(page.locator('#detail-streaks-table th.col-try')).toHaveText('Try');
   await expect(watchButtons(page)).toHaveCount(2);
   await expect(testButtons(page)).toHaveCount(2);
   await expect(watchButtons(page).first()).toHaveAttribute('title', /Watch in Game.*the demo pauses: the play button on the demo bar, or dem_pause 0 in the console, plays on/s);
   await expect(testButtons(page).first()).toHaveAttribute('title', /Test Capture: captures 1 s/);
-  // The Notes column still takes the room it had.
-  const notes = await page.locator('#detail-streaks-table th.col-notes').evaluate((el) => el.getBoundingClientRect().width);
-  expect(notes).toBeGreaterThan(200);
+  await expect(watchButtons(page).first()).toContainText('Watch in Game');
+  await expect(testButtons(page).first()).toContainText('Test Capture');
 });
 
 test('Watch in Game sends the clicked highlight as a capture would plan it and follows it to the pre-roll', async ({ page }) => {
@@ -200,7 +198,7 @@ test.describe('in the app shell', () => {
 
   test('a Test Capture leaves Last Batch and the highlight status alone', async ({ page }) => {
     await bootShell(page);
-    const status = page.locator('#detail-streaks-table .streak-status-select').first();
+    const status = page.locator('#detail-streaks-list .streak-status-select').first();
     const before = await status.inputValue();
     await testButtons(page).first().click();
     await expect(page.locator('#watch-progress-text')).toHaveText(/^Test Capture landed: /);
@@ -210,7 +208,7 @@ test.describe('in the app shell', () => {
 
   test('Start Capture Batch waits while a Watch in Game is starting', async ({ page }) => {
     await bootShell(page);
-    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await page.locator('#detail-streaks-list .streak-select-cb').first().check();
     await expect(page.locator('#start-capture-btn')).toBeEnabled();
     await watchButtons(page).first().click();
     await expect(watchButtons(page).first()).toBeDisabled();
@@ -221,7 +219,7 @@ test.describe('in the app shell', () => {
 
   test("Watch in Game is refused while Start Capture Batch's checks run", async ({ page }) => {
     await bootShell(page);
-    await page.locator('#detail-streaks-table .streak-select-cb').first().check();
+    await page.locator('#detail-streaks-list .streak-select-cb').first().check();
     await expect(page.locator('#start-capture-btn')).toBeEnabled();
     // From here the disk check never answers: Start stays in its checks.
     await page.evaluate(() => Object.assign(window.__mockInvokeHandlers, {

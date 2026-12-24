@@ -1,0 +1,43 @@
+// strings/highlight_tags.js: the app's text for the tags on a highlight's card (highlight_tags.js).
+// Part of the STRINGS catalog that ../strings.js assembles (#604).
+
+const SIZE_WORDS = { 2: 'double', 3: 'triple' };
+const NUMBER_WORDS = { 2: 'two', 3: 'three' };
+const numberWord = (n) => NUMBER_WORDS[n] || String(n);
+const multiKillName = (n) => (SIZE_WORDS[n] ? `${SIZE_WORDS[n]} kill` : `${n}K in one shot`);
+const sentenceCase = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export const HIGHLIGHT_TAGS_STRINGS = {
+  HIGHLIGHT_TAGS: {
+    LIST_LABEL: 'Tags',
+    counted: (label, count) => `${label} ×${count}`,
+    multiKill: (n) => sentenceCase(multiKillName(n)),
+    multiKillTitle: (n) => `One bullet (or one rocket) killed ${numberWord(n)} players: the demo has their deaths at the same moment. For rifles, sniper rifles and rocket launchers; automatic weapons don't get it, because they can fire twice almost at once.`,
+    grenadeMultiKill: (n) => (SIZE_WORDS[n] ? `Grenade ${SIZE_WORDS[n]}` : `Grenade ${n}K`),
+    grenadeMultiKillTitle: (n) => `One grenade killed ${numberWord(n)} players.`,
+    fast: (n) => `Fast ${n}K`,
+    fastTitle: (n, seconds) => `${n} kills in quick succession, each at most ${seconds} s after the one before, with any weapon.`,
+    headshots: (n) => `${n} HS`,
+    headshotsTitle: (unknown) => 'Headshots among the kills in the Kill Range, told from the helmet that flies off in the demo.'
+      + (unknown > 0
+        ? ` For ${unknown} more of the kills the demo can't say: two kills on one frame, a British victim, whose helmet may not pop, or in an HLTV demo any kill with no helmet seen, since HLTV demos lose about half of them.`
+        : ''),
+    GRENADE: 'Grenade',
+    GRENADE_TITLE: 'A kill with a grenade.',
+    MELEE: 'Melee',
+    MELEE_TITLE: 'A kill with a knife, spade, bayonet or rifle butt.',
+    PISTOL: 'Pistol',
+    PISTOL_TITLE: 'A kill with a pistol.',
+    // #1132: what was going on at the flags (flag_tags.js).
+    FLAG_LABELS: {
+      while_capping: 'Capping',
+      flag_defence: 'Flag defence',
+      cleared_flag: 'Cleared the flag',
+    },
+    FLAG_TITLES: {
+      while_capping: 'The player was standing in a flag\'s capture area, capping it, at this kill. The demo only says this for the player who recorded it.',
+      flag_defence: 'The victim was standing in a flag\'s capture area, capping it, at this kill. The demo only says this when the victim recorded it.',
+      cleared_flag: 'This kill stopped a timed capture: one of the cappers died and the capture bar went away within about a second. Told from the timing, so once in a while a kill elsewhere gets it.',
+    },
+  },
+};

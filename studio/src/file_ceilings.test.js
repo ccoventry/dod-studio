@@ -25,7 +25,7 @@ const CEILINGS = {
   'overviews_pane.js': 1150,
   'analyzer_report.js': 1160, // +10: the tab buttons' wiring, which Studio and the web analyzer each had, and what the two hand the report (#238)
   'analyzer_browser.js': 868, // lowered from 900 to its size (843) plus 3% (#2172)
-  'detail_pane.js': 809, // +12: Launch Preview offers Repair first for a demo cut off before its end and previews the repaired copy, its import and the check, its logic in cut_off_demos.js (#1983); +3: the Try column's import, heading and cell, Watch in Game and Test Capture (#2113), the cell and its wiring in watch_in_game_cell.js; +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
+  'detail_pane.js': 705, // lowered from 809 to its size (684) plus 3%: a highlight's card is built in highlight_card.js (part of #621)
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
   'ipc_bridge.js': 2382,

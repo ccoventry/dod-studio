@@ -225,7 +225,7 @@ test('a scan that finds one half split by reconnects asks to group it, and the g
   // Its highlights in one list, each naming its part.
   // The Setup window covers the page in this boot: clicks go by event.
   await groupRow.dispatchEvent('click');
-  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveText(['part 1/2', 'part 2/2']);
+  await expect(page.locator('#detail-streaks-list .group-part-chip')).toHaveText(['part 1/2', 'part 2/2']);
   // Opened, the parts show under it with their badges.
   await groupRow.locator('.demo-group-toggle').dispatchEvent('click');
   await expect(page.locator('#master-demo-table-body .demo-group-badge')).toHaveText(['Part 1/2', 'Part 2/2']);
@@ -260,7 +260,7 @@ async function groupedHalf(page) {
   await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
   // The Setup window covers the page in this boot: clicks go by event.
   await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('click');
-  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(2);
+  await expect(page.locator('#detail-streaks-list .group-part-chip')).toHaveCount(2);
 }
 
 /** Which parts' highlights are ticked, from the queue's own demos. */
@@ -269,7 +269,7 @@ const tickedParts = (page) => page.evaluate(async () => (await import('/src/mast
 
 test('in a group, a row ticks its own part and Select All ticks every part (#1646)', async ({ page }) => {
   await groupedHalf(page);
-  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await page.locator('#detail-streaks-list .highlight-card').nth(1).locator('.streak-select-cb').dispatchEvent('click');
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p2.dem']);
   await page.locator('#detail-select-all-cb').dispatchEvent('click');
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem', 'h1_p2.dem']);
@@ -279,8 +279,8 @@ test('Ungroup redraws Highlight Details at once, and Select All then ticks only 
   await groupedHalf(page);
   await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('contextmenu', { clientX: 50, clientY: 50 });
   await page.locator('.context-menu .context-menu-item', { hasText: 'Ungroup this half' }).dispatchEvent('click');
-  await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(0);
-  await expect(page.locator('#detail-streaks-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('#detail-streaks-list .group-part-chip')).toHaveCount(0);
+  await expect(page.locator('#detail-streaks-list .highlight-card')).toHaveCount(1);
   await expect(page.locator('#detail-demo-title')).toHaveText('Highlight Details: h1_p1.dem');
   await page.locator('#detail-select-all-cb').dispatchEvent('click');
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
@@ -299,7 +299,7 @@ test('Launch Preview on a group plays the part with the ticked highlight and say
     document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
     document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
   });
-  await page.locator('#detail-streaks-table tbody tr').nth(1).locator('.streak-select-cb').dispatchEvent('click');
+  await page.locator('#detail-streaks-list .highlight-card').nth(1).locator('.streak-select-cb').dispatchEvent('click');
   await page.locator('#btn-launch-preview').dispatchEvent('click');
   await expect(page.locator('#toast-container')).toContainText('Previewing h1_p2.dem, one part of the group.');
   const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')
