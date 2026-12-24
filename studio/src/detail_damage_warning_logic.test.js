@@ -88,7 +88,7 @@ describe("the damage line's Repair words (#1974)", () => {
     // True for a file only cut off at its end (no more of it plays) and for
     // a repair that fails a check (nothing is saved).
     expect(R.HINT).not.toMatch(/more of it plays/);
-    expect(R.HINT).toContain('Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can't be read, the repair ends there, and a repair that fails a check is not saved.');
+    expect(R.HINT).toContain('Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can\'t be read, the repair ends there, and a repair that fails a check is not saved.');
   });
 });
 
