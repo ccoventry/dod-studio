@@ -488,7 +488,19 @@ impl Analysis {
         process_event(&mut state, &AnalyzerEvent::Finalization);
 
         let mut info = DemoInfo::from(&demo);
-        info.damage = damage.map(|d| DemoDamage::new(&demo, d));
+        // A file cut off before its end has lost its directory: `viewdemo`
+        // plays it up to the cut, `playdemo` refuses it (#1983). Cut partway through a frame, its damage
+        // says so (a gap before the cut keeps its own reason); cut right
+        // after a whole frame, it reads to its end and is damaged where its
+        // frames stop all the same.
+        let cut_off = repair::lost_directory(value);
+        info.damage = match damage {
+            Some(d) if cut_off && demo_info::ends_at_the_file_end(&d.reason) => {
+                Some(DemoDamage::new(&demo, d).of_a_cut_off_file())
+            }
+            Some(d) => Some(DemoDamage::new(&demo, d)),
+            None => cut_off.then(|| DemoDamage::cut_off(&demo, repair::frames_end(value))),
+        };
         release_frames(demo);
         Ok(Analysis::new(info, state))
     }
