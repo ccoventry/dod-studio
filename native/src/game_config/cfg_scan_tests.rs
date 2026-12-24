@@ -481,6 +481,66 @@ fn rereads_of_an_unreadable_config_count_toward_the_read_limit() {
     assert!(scan.effective("fps_max").is_none(), "{:?}", scan.settings);
 }
 
+/// The settings cap counts different lines: one config exec'd over and over
+/// does not fill it before `config.cfg`, and its copies do not pile up.
+#[test]
+fn a_config_execd_many_times_does_not_fill_the_settings_cap() {
+    let dir = scratch("settings_cap_reruns");
+    let movie: String = (0..300)
+        .map(|n| format!("movie_cvar{n} \"{n}\"\n"))
+        .collect();
+    std::fs::write(dir.join("movie.cfg"), movie).unwrap();
+    std::fs::write(dir.join("autoexec.cfg"), "exec movie.cfg\n".repeat(30)).unwrap();
+    std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.effective("r_decals").unwrap().value, "300");
+    assert_eq!(scan.settings.len(), 301);
+
+    let mut walk = Walk::default();
+    let mut out = CfgScan::default();
+    read_config(
+        &dir.join("autoexec.cfg"),
+        &[dir.to_path_buf()],
+        &mut walk,
+        &mut out,
+        true,
+    );
+    assert!(
+        out.settings.len() < 2 * MAX_SETTINGS,
+        "{}",
+        out.settings.len()
+    );
+    assert_eq!(walk.origins.len(), out.settings.len());
+}
+
+/// A large config exec'd over and over stops at the parse budget, not at
+/// the read limit.
+#[test]
+fn rereads_of_a_large_config_stop_at_the_parse_budget() {
+    let dir = scratch("parse_budget_reruns");
+    // One long line of spaces: as large as a file may be, quick to parse.
+    let big = " ".repeat(MAX_FILE_BYTES as usize - 1024);
+    std::fs::write(dir.join("big.cfg"), big).unwrap();
+    std::fs::write(dir.join("autoexec.cfg"), "exec big.cfg\n".repeat(MAX_READS)).unwrap();
+
+    let mut walk = Walk::default();
+    let mut out = CfgScan::default();
+    read_config(
+        &dir.join("autoexec.cfg"),
+        &[dir.to_path_buf()],
+        &mut walk,
+        &mut out,
+        true,
+    );
+    assert!(walk.parsed <= MAX_PARSED_BYTES, "{}", walk.parsed);
+    assert!(
+        walk.parsed > MAX_PARSED_BYTES - MAX_FILE_BYTES,
+        "{}",
+        walk.parsed
+    );
+}
+
 fn init(commands: &[&str]) -> Vec<String> {
     commands.iter().map(|c| c.to_string()).collect()
 }
@@ -1558,6 +1618,29 @@ fn an_initial_exec_follows_the_files_it_execs_in_turn_from_any_folder() {
         .map(|s| (s.cvar.as_str(), s.value.as_str()))
         .collect();
     assert_eq!(set, [("fps_max", "100"), ("hud_deathnotice_time", "12")]);
+}
+
+/// A file an Initial Command's config execs twice lists its line once, at
+/// its last place.
+#[test]
+fn an_initial_exec_lists_a_line_read_twice_once() {
+    let root = install(
+        "initial_exec_twice",
+        &[
+            ("dod/movie.cfg", "exec a.cfg\nfps_max 1\nexec a.cfg\n"),
+            ("dod/a.cfg", "r_decals \"5\"\n"),
+        ],
+    );
+    let followed = follow_initial_exec(&root.join("dod"), "exec movie.cfg").unwrap();
+    let rows: Vec<(String, usize)> = followed
+        .settings
+        .iter()
+        .map(|s| (s.file_name(), s.line))
+        .collect();
+    assert_eq!(
+        rows,
+        [("movie.cfg".to_string(), 2), ("a.cfg".to_string(), 1)]
+    );
 }
 
 #[test]

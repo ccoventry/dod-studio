@@ -51,14 +51,18 @@ const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg"];
 /// Bounds on following `exec` chains, so a config that execs itself — or a
 /// folder of hundreds — cannot turn a scan into a hang. `MAX_FILES` bounds
 /// the different files reached; `MAX_READS` bounds every read, a config
-/// exec'd again included, so a few files exec'd over and over stop there and
-/// not at `MAX_FILES`.
+/// exec'd again included, so many tiny reads stop there and not at
+/// `MAX_FILES`. `MAX_PARSED_BYTES` bounds the text parsed in one scan, so a
+/// large config exec'd over and over stops there: a read that would go past
+/// it is not made. It is the most text the file bound alone lets in.
 const MAX_DEPTH: usize = 8;
 const MAX_FILES: usize = 64;
 const MAX_READS: usize = 512;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_PARSED_BYTES: u64 = MAX_FILES as u64 * MAX_FILE_BYTES;
 /// A full `config.cfg` is a couple of hundred assignments. This is a ceiling on
-/// something pathological, not a working limit.
+/// something pathological, not a working limit. It counts different lines, so
+/// a config read again never fills it.
 const MAX_SETTINGS: usize = 4096;
 
 use super::console_line::{
@@ -1218,26 +1222,32 @@ struct Walk {
     visited: HashSet<PathBuf>,
     /// Every read, a repeat and a file that would not read included.
     reads: usize,
+    /// Bytes of text parsed, a repeat included, against `MAX_PARSED_BYTES`.
+    parsed: u64,
     /// Where each of the scan's `settings` is written: file, line and the
     /// command's place on the line.
     origins: Vec<(PathBuf, usize, usize)>,
+    /// The different `origins`, which `MAX_SETTINGS` counts.
+    lines: HashSet<(PathBuf, usize, usize)>,
 }
 
 impl Walk {
     /// Keeps only the last copy of each line a config read twice set, so it
     /// is listed once, at the place it counts. The last setting of every
-    /// cvar is a last copy, so the value that applies does not change.
-    fn keep_last_copies(&self, out: &mut CfgScan) {
+    /// cvar is a last copy, so the value that applies does not change. It
+    /// also runs mid-walk, so copies never pile up: running it early keeps
+    /// the same rows.
+    fn keep_last_copies(&mut self, out: &mut CfgScan) {
         let mut seen = HashSet::new();
-        let mut kept: Vec<CvarSetting> = std::mem::take(&mut out.settings)
-            .into_iter()
-            .zip(&self.origins)
-            .rev()
-            .filter(|(_, origin)| seen.insert(*origin))
-            .map(|(setting, _)| setting)
-            .collect();
+        let mut kept: Vec<(CvarSetting, (PathBuf, usize, usize))> =
+            std::mem::take(&mut out.settings)
+                .into_iter()
+                .zip(std::mem::take(&mut self.origins))
+                .rev()
+                .filter(|(_, origin)| seen.insert(origin.clone()))
+                .collect();
         kept.reverse();
-        out.settings = kept;
+        (out.settings, self.origins) = kept.into_iter().unzip();
     }
 }
 
@@ -1262,12 +1272,14 @@ fn read_config(
     }
     walk.visited.insert(key.clone());
     walk.reads += 1;
-    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > MAX_FILE_BYTES || walk.parsed + size > MAX_PARSED_BYTES {
         return;
     }
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
+    walk.parsed += text.len() as u64;
     if new_file {
         out.files_read += 1;
     }
@@ -1308,9 +1320,7 @@ fn read_config(
             // user actually has — most people's configs do not mention
             // `r_decals` at all, and the ones that surprise you are the ones
             // nobody thought to watch for.
-            if out.settings.len() >= MAX_SETTINGS {
-                continue;
-            }
+            //
             // Exactly a name and one argument, split as the console splits
             // (a quoted `con_color "255 155 50"` is one value). No argument
             // is a command (`+mlook`, `stopsound`), and more than one is a
@@ -1320,6 +1330,14 @@ fn read_config(
             let Some((cvar, value)) = assignment(&command) else {
                 continue;
             };
+            // A line read again always counts, at its new place.
+            let origin = (key.clone(), index + 1, place);
+            if !walk.lines.contains(&origin) {
+                if walk.lines.len() >= MAX_SETTINGS {
+                    continue;
+                }
+                walk.lines.insert(origin.clone());
+            }
             out.settings.push(CvarSetting {
                 cvar,
                 value,
@@ -1327,7 +1345,10 @@ fn read_config(
                 line: index + 1,
                 auto_executed,
             });
-            walk.origins.push((key.clone(), index + 1, place));
+            walk.origins.push(origin);
+            if walk.origins.len() >= 2 * MAX_SETTINGS {
+                walk.keep_last_copies(out);
+            }
         }
     }
     walk.chain.pop();
