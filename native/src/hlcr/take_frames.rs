@@ -828,7 +828,11 @@ mod tests {
         let started = Instant::now();
         let mut watch = StallWatch::new(None, started);
         assert_eq!(watch.turn(started, true), None);
-        assert_eq!(watch.turn(started + Duration::from_secs(20), false), None);
+        // Turn by turn for an hour, longer than any limit Studio sets.
+        for turn in 1..=180 {
+            let now = started + Duration::from_secs(20 * turn);
+            assert_eq!(watch.turn(now, false), None);
+        }
     }
 
     /// A child that reports once and then goes quiet is stopped by the stall
