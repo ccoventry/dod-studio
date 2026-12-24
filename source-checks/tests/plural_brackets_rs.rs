@@ -22,10 +22,16 @@ mod source_tree;
 use source_tree::{read, relative, tracked_files};
 
 /// `(file, reason)` pairs whose bracketed plurals are deliberate. Keep it short.
-const ALLOWED: &[(&str, &str)] = &[(
-    "native/src/hd/preview.rs",
-    "quotes the lines goldsrc-hooks/tools/hd/compare.py prints, which it parses",
-)];
+const ALLOWED: &[(&str, &str)] = &[
+    (
+        "native/src/hd/misses.rs",
+        "its test keeps an older hook build's `miss(es)`/`texture(s)` line, which Studio still reads from logs written before an update",
+    ),
+    (
+        "native/src/hd/preview.rs",
+        "quotes the lines goldsrc-hooks/tools/hd/compare.py prints, which it parses",
+    ),
+];
 
 /// The crates whose strings reach the user.
 const ROOTS: &[&str] = &[

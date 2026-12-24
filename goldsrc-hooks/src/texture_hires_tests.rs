@@ -971,3 +971,13 @@ fn status_reports_before_any_load() {
         assert!(status().contains("0 of 0"));
     }
 }
+
+/// #2302: `ds_debug_status`'s misses part says "of them" only about more
+/// than one texture.
+#[test]
+fn the_misses_bracket_says_of_them_only_for_more_than_one() {
+    assert_eq!(on_purpose_part(1, 1), "on purpose");
+    assert_eq!(on_purpose_part(1, 0), "not on purpose");
+    assert_eq!(on_purpose_part(3, 1), "1 of them on purpose");
+    assert_eq!(on_purpose_part(0, 0), "0 of them on purpose");
+}

@@ -3998,10 +3998,10 @@ pub fn status() -> String {
                 .filter(|(w, ..)| *w == Miss::OnPurpose)
                 .count();
             format!(
-                "; {} kept {} original ({} of them on purpose) -- {MISSES_NAME} lists {} by map",
+                "; {} kept {} original ({}) -- {MISSES_NAME} lists {} by map",
                 counted(m.entries.len(), "texture", "textures"),
                 plural(m.entries.len(), "its", "their"),
-                on_purpose,
+                on_purpose_part(m.entries.len(), on_purpose),
                 plural(m.entries.len(), "it", "them")
             )
         })
@@ -4035,6 +4035,16 @@ pub fn status() -> String {
             "off"
         }
     )
+}
+
+/// The bracket of `status()`'s misses part (#2302): one texture was kept "on
+/// purpose" or "not on purpose"; for more, "3 of them on purpose".
+fn on_purpose_part(kept: usize, on_purpose: usize) -> String {
+    match (kept, on_purpose) {
+        (1, 1) => "on purpose".to_string(),
+        (1, _) => "not on purpose".to_string(),
+        _ => format!("{on_purpose} of them on purpose"),
+    }
 }
 
 /// Whether the hook has seen any texture load this session -- gates whether

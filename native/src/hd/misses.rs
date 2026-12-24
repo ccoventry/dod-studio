@@ -398,6 +398,46 @@ ds_debug_hd_misses: 5 misses this session, 4 different textures (style \"plain\"
         assert!(latest(&dir.join("nowhere")).is_none());
     }
 
+    /// A hook built before #2302 wrote `miss(es)` and `texture(s)`, and Studio
+    /// still reads such a log until the game writes a new list after an
+    /// update.
+    #[test]
+    fn a_list_from_an_older_hook_build_still_parses() {
+        let log = "[22:05:57.463] [dodstudio_goldsrc_hooks] texture_hires: ds_debug_hd_misses --\n\
+                   ds_debug_hd_misses: 5 miss(es) this session, 4 different texture(s) (style \"plain\"). A texture several maps use is listed under each of them.\n\
+                   == dod_anzio: 1 (0 on purpose, 0 shared with other maps) ==\n\
+                   -- HD file is for a different version of the texture (1):\n\
+                   \x20 world  bido_wall1  128x128, built from other pixels (2 loads)\n\n";
+        let report = parse_last(log).unwrap();
+        assert_eq!(report.textures, Some(4));
+        assert_eq!(report.style.as_deref(), Some("plain"));
+        let entry = &report.maps[0].groups[0].entries[0];
+        assert_eq!(entry.name, "bido_wall1");
+        assert_eq!(entry.loads, 2);
+    }
+
+    /// The new hook's singular: "1 miss", "1 different texture", and a
+    /// detail that counts one replacement.
+    #[test]
+    fn a_one_texture_list_parses() {
+        let log = "[10:00:00.000] [dodstudio_goldsrc_hooks] texture_hires: ds_debug_hd_misses --\n\
+                   ds_debug_hd_misses: 1 miss this session, 1 different texture (style \"plain\"). A texture several maps use is listed under each of them.\n\
+                   == dod_anzio: 1 (0 on purpose, 0 shared with other maps) ==\n\
+                   -- HD file is for a different version of the texture (1):\n\
+                   \x20 world  bido_wall1  128x128, 1 replacement named \"bido_wall1\" exists, none for this content (needs bido_wall1_0a1b2c3d.tga)\n\n";
+        let report = parse_last(log).unwrap();
+        assert_eq!(report.textures, Some(1));
+        assert!(report.summary.starts_with("1 miss this session"));
+        let entries = &report.maps[0].groups[0].entries;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].loads, 1);
+        assert!(
+            entries[0]
+                .detail
+                .starts_with("128x128, 1 replacement named")
+        );
+    }
+
     /// The text read here is the hook's; it can't be imported (a cdylib), so
     /// its source is read instead, and a change there fails here.
     #[test]
