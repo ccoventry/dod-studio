@@ -456,7 +456,7 @@
                   <select id="config-capture-codec" data-str-title="CAPTURE_CONFIG.CAPTURE_CODEC_TITLE">
                     <option value="utvideo" data-str="CAPTURE_CONFIG.CODEC_UTVIDEO">Ut Video (fastest, recommended)</option>
                     <option value="ffv1" data-str="CAPTURE_CONFIG.CODEC_FFV1">FFV1 (smaller, slower)</option>
-                    <option value="x264_lossless" data-str="CAPTURE_CONFIG.CODEC_X264_LOSSLESS">x264 lossless (smallest, slowest)</option>
+                    <option value="x264_lossless" data-str="CAPTURE_CONFIG.CODEC_X264_LOSSLESS">x264 lossless (slowest)</option>
                     <option value="rawvideo" data-str="CAPTURE_CONFIG.CODEC_RAWVIDEO">Uncompressed (no CPU cost, huge)</option>
                   </select>
                   <p class="setting-hint" data-str="CAPTURE_CONFIG.CAPTURE_CODEC_UNVERIFIED_HINT">
@@ -2154,7 +2154,7 @@
          tracked work. Enumerates what would be lost and offers to save
          first. -->
     <div id="clear-all-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="clear-all-title" aria-describedby="clear-all-summary clear-all-target" style="max-width: 480px; padding: 20px;">
         <h2 id="clear-all-title" data-str="CLEAR_ALL_MODAL.TITLE_DEFAULT">Clear All Demos</h2>
         <p id="clear-all-summary"></p>
         <p id="clear-all-target"></p>
@@ -2170,7 +2170,7 @@
          Capture Studio project state (main.js's onCloseRequested handler).
          Same three-button shape as #clear-all-modal above. -->
     <div id="unsaved-changes-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 480px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="unsaved-changes-title" aria-describedby="unsaved-changes-summary unsaved-changes-target" style="max-width: 480px; padding: 20px;">
         <h2 id="unsaved-changes-title" data-str="UNSAVED_CHANGES_MODAL.TITLE">Unsaved Changes</h2>
         <p id="unsaved-changes-summary" data-str="UNSAVED_CHANGES_MODAL.MESSAGE">DoD Studio has unsaved changes. Save your session before closing?</p>
         <p id="unsaved-changes-target"></p>
@@ -2207,7 +2207,7 @@
          delete-confirmation call sites that don't need Clear All's
          Save-First escalation above. See issue #43. -->
     <div id="themed-confirm-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 420px; padding: 20px;">
+      <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="themed-confirm-title" aria-describedby="themed-confirm-message" style="max-width: 420px; padding: 20px;">
         <h2 id="themed-confirm-title" data-str="THEMED_CONFIRM_MODAL.TITLE_DEFAULT">Confirm</h2>
         <p id="themed-confirm-message" style="white-space: pre-line;"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">

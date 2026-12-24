@@ -4,9 +4,11 @@
 //!
 //!     cargo run --release -p native --example copy_scan_dump -- <out.json> <folder or demo>...
 //!
-//! Reads the analyzer cache where it has the demo, and writes nothing but
-//! `<out.json>`. A folder's own demos only, not its subfolders'; a
-//! byte-identical copy (same file key) is left out, as a scan leaves it out.
+//! Reads the analyzer cache of test builds and examples, in the temp folder
+//! (`native::analyzer_cache_root`, #2030), not Studio's: the first run analyses
+//! every demo and saves it there, a later one reads it back. A folder's own
+//! demos only, not its subfolders'; a byte-identical copy (same file key) is
+//! left out, as a scan leaves it out.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

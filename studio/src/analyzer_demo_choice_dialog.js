@@ -7,6 +7,7 @@
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { isThemedConfirmOpen } from './themed_confirm.js';
+import { keepTabInside } from './dialog_focus.js';
 import { demTargetNames } from './analyzer_demo_choice.js';
 
 const S = () => STRINGS.OPENED_FILES.analyzerChoice;
@@ -77,18 +78,6 @@ function createDemoList({ message, list }, onPick) {
 /** The focusable controls inside the dialog, in Tab order. */
 const focusables = (dialog) => [...dialog.list.children, dialog.studio, dialog.cancel];
 
-/** Tab stays inside the dialog: it wraps from the last control to the first and back. */
-function trapTab(e, dialog) {
-  const items = focusables(dialog);
-  const last = items.length - 1;
-  const at = items.indexOf(document.activeElement);
-  // Focus outside the dialog (at -1) is brought back in, to the first control or the last.
-  const leaving = e.shiftKey ? at <= 0 : at === -1 || at === last;
-  if (!leaving) return;
-  e.preventDefault?.();
-  items[e.shiftKey ? last : 0].focus();
-}
-
 /** Whether a dialog drawn above this one is open (styles.css, #analyzer-choice-modal):
  *  a confirm box, or the unsaved-changes prompt of a Studio being closed. */
 function isDialogAbove() {
@@ -150,7 +139,7 @@ export function askAnalyzerDemo(demos) {
         e.stopPropagation?.();
         close({ kind: 'cancel' });
       } else if (e.key === 'Tab') {
-        trapTab(e, dialog);
+        keepTabInside(e, focusables(dialog));
       } else if (isPress(e)) {
         keepPressInside(e, dialog);
       }

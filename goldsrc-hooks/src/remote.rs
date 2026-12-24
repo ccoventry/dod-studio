@@ -290,13 +290,16 @@ pub fn poll() {
     let Some(receiver) = queue.as_ref() else {
         return;
     };
+    // Lines run this frame are only queued: a stop among them hasn't ended
+    // the review when the next one is read (#2129).
+    let mut frame = crate::review_lock::StudioLines::default();
     for _ in 0..PER_FRAME {
         let Ok(command) = receiver.try_recv() else {
             return;
         };
         // Launch Preview or a seek during a review (#880): refused here, so
         // Studio hears about it, not only the console.
-        if crate::review_lock::refuse_from_studio(&command) {
+        if crate::review_lock::refuse_from_studio(&mut frame, &command) {
             continue;
         }
         #[cfg(target_arch = "x86")]
