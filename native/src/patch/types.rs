@@ -188,7 +188,9 @@ pub struct CaptureStreak {
 impl CaptureStreak {
     /// Rebuilds `timeline_string`, `duration_string`, `kill_count`, `start_tick`,
     /// and `end_tick` from `kills[start_index..=end_index]`. Must be called after
-    /// any mutation of `start_index` or `end_index`.
+    /// any mutation of `start_index` or `end_index`. Studio's
+    /// `updateStreakVisuals` (`studio/src/streak_visuals.js`) does the same:
+    /// both are tested on `test-fixtures/streak_visuals.json` (#2173).
     pub fn update_visuals(&mut self) {
         if self.kills.is_empty() {
             return;
@@ -207,7 +209,9 @@ impl CaptureStreak {
 
         let mut parts: Vec<String> = Vec::with_capacity(slice.len());
         for (i, (_, abs_time, weapon)) in slice.iter().enumerate() {
-            let weapon_clean = weapon.trim_start_matches("Weapon::").to_string();
+            // A kill with no weapon name reads "Unknown", never a blank
+            // between two commas (#2173), cleaned as the in-game tab does (#2203).
+            let weapon_clean = analysis::weapon_label(weapon).to_string();
             if i == 0 {
                 parts.push(weapon_clean);
             } else {
@@ -647,7 +651,6 @@ pub struct PatcherConfig {
     /// resolved file actually exists, so its absence never breaks a capture.
     pub goldsrc_hooks_dll_path: Option<String>,
     pub auto_clear_logs: bool,
-    pub auto_clear_previews: bool,
     pub auto_clear_temp_demos: bool,
     /// Clear accumulated wall decals ahead of every recorded clip, so the
     /// second and later takes cut from one demo don't start dirty. Runs as a
@@ -1014,7 +1017,6 @@ impl Default for PatcherConfig {
             ffmpeg_override_path: None,
             goldsrc_hooks_dll_path: None,
             auto_clear_logs: false,
-            auto_clear_previews: false,
             auto_clear_temp_demos: false,
             decal_flush: default_decal_flush(),
             decal_ring_limit: default_decal_ring_limit(),
@@ -1055,3 +1057,7 @@ mod capture_codec_tests;
 #[cfg(test)]
 #[path = "types_launch_args_tests.rs"]
 mod launch_args_tests;
+
+#[cfg(test)]
+#[path = "types_visuals_tests.rs"]
+mod visuals_tests;
