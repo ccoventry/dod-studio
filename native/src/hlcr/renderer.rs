@@ -1005,23 +1005,6 @@ async fn copy_source_video(job: &RenderJob, output_folder: &Path, naming: &Outpu
     }
 }
 
-/// Opaque wake-lock guard for a render batch's duration. Wrapped so
-/// `studio/src-tauri` never needs `keepawake` as a direct
-/// dependency — `native` already depends on it (see
-/// `capture_engine.rs::CaptureCleanupGuard`'s own wake lock, the
-/// capture-side equivalent of this).
-pub struct RenderWakeLock(#[allow(dead_code)] keepawake::KeepAwake);
-
-pub fn hold_render_wake_lock() -> Option<RenderWakeLock> {
-    keepawake::Builder::default()
-        .display(false)
-        .idle(true)
-        .sleep(true)
-        .create()
-        .ok()
-        .map(RenderWakeLock)
-}
-
 /// Copies `src` to `dst` in chunks, checking `cancel` between reads.
 ///
 /// The "Skip" render path's only work is this copy, and a plain
