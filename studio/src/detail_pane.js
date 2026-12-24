@@ -285,7 +285,7 @@ window.addEventListener("DOMContentLoaded", () => {
         showToast(STRINGS.REPAIR.CUT_OFF_PREVIEW_LOST, 'error');
         return;
       }
-      lastPreviewDemo = previewDemo = toPreview;
+      previewDemo = toPreview;
       const highlights = allPreviewableStreaks(previewDemo);
       // A demo with no camera data plays as a frozen view (#920).
       if (!(await confirmNoCameraData([previewDemo], { preview: true }))) return;

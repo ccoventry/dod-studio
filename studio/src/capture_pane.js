@@ -1317,7 +1317,9 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
           stopWith(line);
           return;
         }
-        picked = leaveOutDemosWithNoMap(tickedOf(state), { named: ticked });
+        const tickedNow = tickedOf(state);
+        if (!tickedNow.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        picked = leaveOutDemosWithNoMap(tickedNow, { named: ticked });
         if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
         pickedPaths = picked.map((d) => d.path);
       }
