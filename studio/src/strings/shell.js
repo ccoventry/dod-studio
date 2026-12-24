@@ -306,7 +306,7 @@ export const SHELL_STRINGS = {
       picked: (n) => `Open from Explorer: one of ${n} demos was picked for the Demo Analyzer`,
       studio: (n, { setting, queue }) => `Open from Explorer: ${n} demos opened in Studio's queue; "${setting}" is now ${queue}`,
       studioNotQueued: (n, { setting, queue }) => `Open from Explorer: a scan is running, so ${n} demos were not added; "${setting}" is now ${queue}`,
-      lateCopy: (n, kind) => `Open from Explorer: ${n} demo(s) that came while the question was up were not opened (${kind === 'pick' ? 'a demo was picked' : 'it was cancelled'})`,
+      lateCopy: (n, kind) => `Open from Explorer: ${n} demo(s) that came too late for the question were not opened (${kind === 'pick' ? 'a demo was picked' : 'it was cancelled'})`,
       cancelled: (n) => `Open from Explorer: cancelled, none of the ${n} demos opened`,
     },
     // "Open all in Studio instead" while a scan keeps the demos out of the queue.

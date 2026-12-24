@@ -97,12 +97,26 @@ function isDialogAbove() {
   return Boolean(unsaved) && unsaved.style.display !== 'none';
 }
 
+const isPress = (e) => e.key === 'Enter' || e.key === ' ';
+
+function stopKey(e) {
+  e.preventDefault?.();
+  e.stopPropagation?.();
+}
+
 /** With a dialog above, this one's keys do nothing: Enter and Space pressed
  *  for the one above don't press the button focus was left on here. */
 function yieldKey(e, dialog) {
-  if ((e.key !== 'Enter' && e.key !== ' ') || !focusables(dialog).includes(document.activeElement)) return;
-  e.preventDefault?.();
-  e.stopPropagation?.();
+  if (isPress(e) && focusables(dialog).includes(document.activeElement)) stopKey(e);
+}
+
+/** Enter or Space with the focus still in the window beneath (a dialog that
+ *  was above has closed) presses nothing there: the first demo gets the focus. */
+function keepPressInside(e, dialog) {
+  const items = focusables(dialog);
+  if (items.includes(document.activeElement)) return;
+  stopKey(e);
+  items[0].focus();
 }
 
 /**
@@ -137,6 +151,8 @@ export function askAnalyzerDemo(demos) {
         close({ kind: 'cancel' });
       } else if (e.key === 'Tab') {
         trapTab(e, dialog);
+      } else if (isPress(e)) {
+        keepPressInside(e, dialog);
       }
     }
     finish = close;

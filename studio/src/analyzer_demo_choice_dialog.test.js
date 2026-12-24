@@ -148,9 +148,28 @@ describe('askAnalyzerDemo', () => {
     });
   });
 
+  it('Enter with focus left in the window beneath presses nothing there and goes to the first demo', () => {
+    askAnalyzerDemo(['a.dem', 'b.dem']);
+    const modal = document.body.children[0];
+    fakeElement('button').focus();
+    const enter = { key: 'Enter', preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    keys[0](enter);
+    expect(enter.preventDefault).toHaveBeenCalled();
+    expect(document.activeElement).toBe(list(modal).children[0]);
+    const again = { key: 'Enter', preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    keys[0](again);
+    expect(again.preventDefault).not.toHaveBeenCalled();
+    expect(modal.removed).toBe(false);
+  });
+
   it('is drawn over every window but the unsaved-changes prompt and the confirm box', () => {
     const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
-    const level = (sel) => Number(css.match(new RegExp(`(?:^|\\n)${sel} \\{[^}]*z-index: (\\d+);`))[1]);
+    // One rule each: a second one later in the file would win over the first.
+    const level = (sel) => {
+      const rules = [...css.matchAll(new RegExp(`(?:^|\\n)${sel} \\{[^}]*z-index: (\\d+);`, 'g'))];
+      expect(rules, sel).toHaveLength(1);
+      return Number(rules[0][1]);
+    };
     const order = ['\\.modal', '#movie-copy-modal', '#analyzer-choice-modal', '#unsaved-changes-modal', '#themed-confirm-modal'].map(level);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(new Set(order).size).toBe(order.length);
