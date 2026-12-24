@@ -33,7 +33,7 @@ export const VEGAS_SCRIPTS_STRINGS = {
     STATE_MISSING: 'Not installed',
     STATE_MISSING_TITLE: "Not in VEGAS's script menu.",
     STATE_IN_CLOUD: 'Online only',
-    STATE_IN_CLOUD_TITLE: "The copy in VEGAS's script menu is online-only on your cloud drive, so Studio didn't download it to compare. Tick it and Install to put this version's there.",
+    STATE_IN_CLOUD_TITLE: "This copy is on your cloud drive and not on this PC, so Studio didn't download it to compare. Install puts this version's there; on a streaming drive (Google Drive) the row keeps saying Online only.",
     // A copy under an earlier name, which VEGAS lists as a script of its own.
     oldCopy: (name) => `Old copy: ${name}`,
     OLD_COPY_TITLE: 'A copy of this script under an earlier name. VEGAS lists it as a separate script and runs that old version when you pick it.',

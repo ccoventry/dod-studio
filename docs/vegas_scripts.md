@@ -18,7 +18,7 @@ Every script's name starts `[DoD Studio] `, so they sit together in VEGAS's Tool
 1. Render tab > **Add Scripts to VEGAS…** (next to **Find Moved Videos**). The window lists every script, each with a tick box and the state of its copy in your `Documents\Vegas Script Menu` folder (your real Documents folder, so a OneDrive-redirected one works):
    - **Installed**: the copy there is this version's.
    - **Out of date**: the copy there isn't this version's. An older DoD Studio put it there, or it was changed by hand. VEGAS keeps running that copy until you install this one over it.
-   - **Online only**: the copy there is on a cloud drive and not on this PC (OneDrive's Free up space, for example), so Studio doesn't download it to compare. Tick it and Install if you want this version's there.
+   - **Online only**: the copy there is on a cloud drive and not on this PC (OneDrive's Free up space, for example), so Studio doesn't download it to compare. Install puts this version's there; on a streaming drive (Google Drive for desktop) every file counts as online-only, so the row keeps saying Online only after an install.
    - **Not installed**: no copy there.
 2. Tick the scripts you want (**Select all** ticks every one). The window starts with the out-of-date ones ticked, and any script that is there only under an earlier name, or every script the first time.
 3. Click **Install**. Studio copies the ticked scripts (and their menu icons, when a script has one) into the folder, making it if it isn't there, and replaces the copies of those scripts there. Nothing else in the folder is touched: not your own scripts, and not the scripts you left unticked.
