@@ -15,8 +15,8 @@ export const REPORT_PATH = '/api/1/envelope/';
 /**
  * Room for a crash dump and every log compressed (four at most, cut to 8 MB
  * each). Well under Sentry's 40 MB because the relay holds the report in memory
- * (128 MB, shared by the requests running at once), and so that no report takes
- * more than a third of the day's cap.
+ * (128 MB, shared by the requests running at once). No higher than SENDER_CAP's
+ * bytes, or a report between the two would be told to wait for ever.
  */
 export const MAX_REPORT_BYTES = 10 * 1024 * 1024;
 
@@ -88,9 +88,11 @@ async function takeFromCaps(request, env, bytes) {
       // One object for every sender, so the day's total is one count.
       const waitSeconds = await env.REPORT_CAPS.getByName('all').take(sender, bytes);
       return waitSeconds > 0 ? refuse(429, 'too_many_reports', retryAfter(waitSeconds)) : null;
-    } catch {
+    } catch (error) {
       // Cloudflare restarts these objects now and then, and a second call finds
-      // the new one, so one failure means nothing yet.
+      // the new one, so one failure means nothing yet. An overloaded one is the
+      // same object still, and a second call only adds to its queue.
+      if (error?.overloaded) break;
     }
   }
   // Without a count nothing would protect the quota, so the report waits.

@@ -1,19 +1,20 @@
 // Tests for src/relay.mjs. Run with: node --test "relay/tests/*.test.mjs"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { DAY_CAP, SENDER_CAP } from '../src/caps.mjs';
 import { MAX_REPORT_BYTES, REPORT_PATH, handleRequest } from '../src/relay.mjs';
 import { EVENT_ID, attachmentItem, envelope, eventItem } from './report.mjs';
 
 const KEY = '0123456789abcdef0123456789abcdef';
 const RELAY = 'https://dod-studio-relay.example.workers.dev';
 
-/** The relay's settings, with a caps object that fails `failures` times, then answers `waitSeconds`. */
-function environment({ waitSeconds = 0, failures = 0, dsn = `https://${KEY}@o12.ingest.us.sentry.io/345` } = {}) {
+/** The relay's settings, with a caps object that throws `error` `failures` times, then answers `waitSeconds`. */
+function environment({ waitSeconds = 0, failures = 0, error = new Error('restarted'), dsn = `https://${KEY}@o12.ingest.us.sentry.io/345` } = {}) {
   const taken = [];
   const getByName = (name) => ({
     take: async (sender, bytes) => {
       taken.push({ name, sender, bytes });
-      if (taken.length <= failures) throw new Error('the object restarted');
+      if (taken.length <= failures) throw error;
       return waitSeconds;
     },
   });
@@ -126,6 +127,17 @@ test('a report over a cap is refused with the wait, and never read', async () =>
 test('when the caps cannot be counted the report waits', async () => {
   const { status, error, retryAfter } = await refusal(post(), environment({ failures: 2 }));
   assert.deepEqual({ status, error, retryAfter }, { status: 503, error: 'caps_unavailable', retryAfter: '60' });
+});
+
+test('an overloaded caps object is asked once', async () => {
+  const env = environment({ failures: 1, error: Object.assign(new Error('busy'), { overloaded: true }) });
+  assert.equal((await refusal(post(), env)).status, 503);
+  assert.equal(env.taken.length, 1);
+});
+
+test('the largest report fits its sender cap, and a sender cap fits the day three times', () => {
+  assert.ok(MAX_REPORT_BYTES <= SENDER_CAP.bytes);
+  assert.ok(SENDER_CAP.bytes * 3 <= DAY_CAP.bytes);
 });
 
 test('one failed count is tried again', async () => {

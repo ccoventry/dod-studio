@@ -36,8 +36,9 @@ export class BadEnvelope extends Error {
 
 /**
  * Checks that `bytes` is one event with its attachments, and at most a note of
- * lost reports besides, and returns the event's ID. Reads the header lines only, never a payload, so a
- * large report stays inside the free plan's 10 ms of CPU. Throws BadEnvelope.
+ * lost reports besides, and returns the event's ID. Reads the header lines
+ * only, never a payload, so a large report stays inside the free plan's 10 ms
+ * of CPU. Throws BadEnvelope.
  */
 export function checkEnvelope(bytes) {
   const envelope = readHeader(bytes, 0);
