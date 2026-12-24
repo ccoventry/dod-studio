@@ -1,7 +1,8 @@
 //! The one way `native` and Studio's backend pick the singular or the plural
 //! word for a count (#2302): text says "1 take" and "2 takes", never
-//! "take(s)". The frontend's twin is `studio/src/plural.js`; both forms are
-//! passed in, so an irregular word ("copy", "copies") needs nothing more.
+//! "take(s)". The frontend's twin is `studio/src/plural.js` (added by #2322);
+//! both forms are passed in, so an irregular word ("copy", "copies") needs
+//! nothing more.
 //! `source-checks/tests/plural_brackets_rs.rs` keeps "(s)" out of the text.
 //!
 //! The count is anything the message prints (`impl Display`), so a message
