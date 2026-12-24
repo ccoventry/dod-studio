@@ -3,8 +3,8 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ demoRepairable: vi.fn(), logFrontendEvent: vi.fn() }));
 
 const {
-  createRepairableCheck, isUnrepairableDamage, mapsToSplit, noteRepairResult, offersRepair, repairMaps, splitDamageReason,
-  REPAIRABLE_KEEP_MS,
+  createRepairableCheck, isUnrepairableDamage, mapsToSplit, noteRepairFailed, noteRepairResult, offersRepair, repairMaps, repairTry,
+  splitDamageReason, REPAIRABLE_KEEP_MS,
 } = await import('./repair_status.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -208,5 +208,44 @@ describe('noteRepairResult', () => {
     noteRepairResult(DAMAGED.path, { verdict: 'refused' }, status);
     noteRepairResult(DAMAGED.path, { verdict: 'cancelled' }, status);
     expect(status.last(DAMAGED.path)).toBeNull();
+  });
+});
+
+// What a repair came to, for Highlight Details in place of the offer (#1974).
+describe('what the last repair of a demo came to', () => {
+  const saved = (over = {}) => ({ verdict: 'repaired', written: 'C:\\demos\\a_repaired.dem', holes: [{}], ends_at_last_hole: false, ...over });
+
+  it('is nothing until a repair is tried', () => {
+    expect(checker().status.lastTry(DAMAGED.path)).toBeNull();
+  });
+
+  it('keeps a saved repair, with whether it ends at a break the recording never resumes after', () => {
+    expect(repairTry(saved())).toEqual({ verdict: 'repaired', name: 'a_repaired.dem', gaps: 1, endsEarly: false });
+    expect(repairTry(saved({ holes: [], ends_at_last_hole: true }))).toEqual({ verdict: 'repaired', name: 'a_repaired.dem', gaps: 0, endsEarly: true });
+  });
+
+  it('keeps a refused repair with its reasons', () => {
+    const { status } = checker();
+    noteRepairResult(DAMAGED.path, { verdict: 'refused', reasons: ['3 entity counts disagree'] }, status);
+    expect(status.lastTry(DAMAGED.path)).toEqual({ verdict: 'refused', reasons: ['3 entity counts disagree'] });
+  });
+
+  it('keeps a repair that threw as failed, with its error', () => {
+    const { status } = checker();
+    noteRepairFailed(DAMAGED.path, 'the demo start does not read', status);
+    expect(status.lastTry(DAMAGED.path)).toEqual({ verdict: 'failed', error: 'the demo start does not read' });
+  });
+
+  it('a cancelled repair leaves what an earlier one came to', () => {
+    const { status } = checker();
+    noteRepairFailed(DAMAGED.path, 'locked', status);
+    noteRepairResult(DAMAGED.path, { verdict: 'cancelled' }, status);
+    expect(status.lastTry(DAMAGED.path).verdict).toBe('failed');
+  });
+
+  it('finds the path under either slash and any case', () => {
+    const { status } = checker();
+    noteRepairResult('C:/Demos/A.dem', saved(), status);
+    expect(status.lastTry('c:\\demos\\a.dem')?.verdict).toBe('repaired');
   });
 });

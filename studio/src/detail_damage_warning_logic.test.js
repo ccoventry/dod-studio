@@ -7,14 +7,66 @@ const damage = (secs) => ({ read_up_to_secs: secs });
 describe('tellsToRepairFirst', () => {
   it('tells to repair first only for a gap, whose repair brings back what follows it, not for a cut-off file (#1983)', () => {
     expect(tellsToRepairFirst('offered')).toBe(true);
-    for (const offer of ['cut_off', 'cannot', 'split', 'running', 'none']) expect(tellsToRepairFirst(offer)).toBe(false);
+    for (const offer of ['checking', 'cut_off', 'cannot', 'split', 'running', 'none']) expect(tellsToRepairFirst(offer)).toBe(false);
+  });
+
+  it('does not tell to repair first once a repair was tried (#1974)', () => {
+    expect(tellsToRepairFirst('offered', { verdict: 'failed', error: 'x' })).toBe(false);
   });
 
   it("words a cut-off file's damage line as one that plays up to the cut (#1983)", () => {
     expect(STRINGS.REPAIR.detailDamaged('6:50', 'cut_off')).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
-    expect(STRINGS.REPAIR.detailPartDamaged(1, 2, 'a.dem', '6:50', 'cut_off')).toBe("Part 1/2 (a.dem) is damaged: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
+    expect(STRINGS.REPAIR.detailPartDamaged({ number: 1, count: 2, name: 'a.dem' }, '6:50', 'cut_off')).toBe("Part 1/2 (a.dem) is damaged: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
   });
 });
+// What the damage line says of Repair (#1974): no promise, nothing before the
+// check answers, and what a repair came to once one was tried.
+describe("the damage line's Repair words (#1974)", () => {
+  const R = STRINGS.REPAIR;
+  const line = "Damaged at 5:00: highlights after this aren't listed.";
+
+  it('offers Repair without promising it brings the highlights back', () => {
+    expect(R.detailDamaged('5:00', 'offered')).toBe(`${line} Repair may recover some of them.`);
+    expect(R.detailPartDamaged({ number: 2, count: 2, name: 'b.dem' }, '5:00', 'offered')).toBe("Part 2/2 (b.dem) is damaged at 5:00: highlights after this aren't listed. Repair may recover some of them.");
+  });
+
+  it('says nothing of Repair until the check answers', () => {
+    expect(R.detailDamaged('5:00', 'checking')).toBe(line);
+  });
+
+  it('says a refused or failed repair could not fix it, in place of the offer', () => {
+    expect(R.detailDamaged('5:00', 'offered', { verdict: 'refused', reasons: ['3 entity counts disagree'] }))
+      .toBe(`${line} Repair couldn't fix it: the repaired copy failed a check (3 entity counts disagree), so nothing was saved.`);
+    expect(R.detailDamaged('5:00', 'offered', { verdict: 'failed', error: 'the demo start does not read' }))
+      .toBe(`${line} Repair failed: the demo start does not read`);
+  });
+
+  it('says a saved repair that ends at the break recovered nothing after it', () => {
+    const tried = { verdict: 'repaired', name: 'a_repaired.dem', gaps: 0, endsEarly: true };
+    expect(R.detailDamaged('5:00', 'offered', tried))
+      .toBe(`${line} Repair saved a_repaired.dem, but the recording never resumes after this, so nothing after it could be recovered.`);
+    expect(R.detailDamaged('5:00', 'offered', { ...tried, gaps: 2 })).toMatch(/gets some of them back, then the recording stops for good/);
+    expect(R.detailDamaged('5:00', 'offered', { ...tried, endsEarly: false })).toBe(`${line} Its repair is saved next to it as a_repaired.dem.`);
+  });
+
+  it('keeps the running, split and cannot words over what a try came to', () => {
+    const tried = { verdict: 'failed', error: 'x' };
+    expect(R.detailDamaged('5:00', 'running', tried)).toBe(`${line} Repairing...`);
+    expect(R.detailDamaged('5:00', 'cannot', tried)).toBe(`${line} Repair can't fix this damage.`);
+  });
+
+  it('adds what a try came to after the cut-off words', () => {
+    expect(R.detailDamaged('6:50', 'cut_off', { verdict: 'failed', error: 'x' })).toBe(`${R.detailDamaged('6:50', 'cut_off')} Repair failed: x`);
+  });
+
+  it("no Damaged Demos hint or Repair tooltip promises the whole demo plays", () => {
+    for (const text of [R.HINT, R.queueButtonTitle('5:00'), R.ANALYZER_BUTTON_TITLE]) {
+      expect(text).not.toMatch(/plays to the end|to see them/);
+    }
+    expect(R.queueButtonTitle('5:00')).toContain('If Repair can fix it');
+  });
+});
+
 // A highlight whose last kill is at `end` on the playback clock.
 const streak = (end) => ({ viewdemo_times: [end - 3, end], start_index: 0, end_index: 1, kills: [[0, 0], [0, 0]] });
 

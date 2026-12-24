@@ -14,7 +14,10 @@
 //
 // The text follows what the Repair buttons offer: a demo whose damage the
 // repair cannot cut out, or whose repair is already split next to it, is not
-// told to repair.
+// told to repair. Until the repair check answers it says nothing of Repair,
+// and once a repair of the demo was tried it says what that came to in
+// place of the offer (#1974): a repair can end at a break the recording
+// never resumes after, or fail, and only trying finds that out.
 
 import { damagedRepairHint } from './queue_repair_hint.js';
 import { damagedParts, afterRollsHittingDamage, captureTail, secondsText, tellsToRepairFirst } from './detail_damage_warning_logic.js';
@@ -64,14 +67,14 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
       note.className = 'detail-damage-afterroll';
       const near = afterRollsHittingDamage(demo, tail, (streak) => isVisible(demo, streak));
       // Both texts follow the hint's answer (its check runs when it is built).
-      const say = (offer) => {
+      const say = (offer, tried = null) => {
         const name = demo.name || fileNameOf(demo.path || '');
         text.textContent = numbers
-          ? R.detailPartDamaged(numbers[index], count, name, clock, offer)
-          : R.detailDamaged(clock, offer);
-        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer)) : '';
+          ? R.detailPartDamaged({ number: numbers[index], count, name }, clock, offer, tried)
+          : R.detailDamaged(clock, offer, tried);
+        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer, tried)) : '';
       };
-      say('offered');
+      say('checking');
       const hint = damagedRepairHint(demo, getHandlers(), { repairLabel: R.DETAIL_REPAIR_BUTTON, onOffer: say });
       if (hint) line.append(hint);
       else say('none');
