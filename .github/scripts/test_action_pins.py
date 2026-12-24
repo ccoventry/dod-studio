@@ -123,6 +123,7 @@ class OneRustTests(unittest.TestCase):
 
     def test_a_job_that_runs_cargo_installs_the_pinned_rust(self):
         # Without the step it would get whatever Rust the runner image has.
+        # `cargo audit` and `cargo install` don't build this repo's code.
         checked = 0
         for path in FILES:
             text = without_comments(path.read_text(encoding="utf-8"))
@@ -131,7 +132,7 @@ class OneRustTests(unittest.TestCase):
                 runs = "\n".join(run_scripts(body))
                 with self.subTest(file=path.name, job=job):
                     self.assertNotRegex(runs, r"cargo \+|rustup (default|override)")
-                    if re.search(r"\bcargo (?!install\b)|\btauri (?:-- )?build\b", runs) or "tauri-apps/tauri-action@" in body:
+                    if re.search(r"\bcargo (?!install\b|audit\b)|\btauri (?:-- )?build\b", runs) or "tauri-apps/tauri-action@" in body:
                         checked += 1
                         self.assertIn("uses: dtolnay/rust-toolchain@", body)
         self.assertGreater(checked, 5)
