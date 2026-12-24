@@ -188,12 +188,21 @@ fn prev_is_ident(b: &[char], i: usize) -> bool {
     }
 }
 
-/// Non-test lines of a file: the lines before the first top-level
-/// `#[cfg(test)] mod` (inline test modules sit at the end), and none at all for a
-/// file that is itself a test module (`tests.rs`, `*_tests.rs`, anything under
-/// a `tests/` folder). The same counting rule `docs/coding_standards.md` gives
-/// for the 1,000-line prompt.
+/// Non-test lines of a file: the lines before the first top-level inline
+/// `#[cfg(test)] mod x {` (inline test modules sit at the end), and none at all
+/// for a file that is itself a test module (`tests.rs`, `*_tests.rs`, anything
+/// under a `tests/` folder). An out-of-line `#[cfg(test)] mod x;` ends nothing,
+/// since its tests are in another file (#2247: `dod/src/lib.rs` declares one at
+/// its top); only its own lines go uncounted. The same counting rule
+/// `docs/coding_standards.md` gives for the 1,000-line prompt.
 pub fn non_test_lines(path: &Path, src: &str) -> usize {
+    non_test_line_numbers(path, src).len()
+}
+
+/// The 0-based numbers of the lines [`non_test_lines`] counts, so a check can
+/// read the non-test text itself (`engine_builds.rs`): a `mod tests;` near the
+/// top means the counted lines are no longer the file's first N.
+pub fn non_test_line_numbers(path: &Path, src: &str) -> Vec<usize> {
     let rel = relative(path);
     let file = rel.rsplit('/').next().unwrap_or(&rel);
     if file == "tests.rs"
@@ -201,24 +210,40 @@ pub fn non_test_lines(path: &Path, src: &str) -> usize {
         || rel.contains("/tests/")
         || rel.contains("/examples/")
     {
-        return 0;
+        return Vec::new();
     }
     let lines: Vec<&str> = src.lines().collect();
-    let mut count = 0;
-    for (at, line) in lines.iter().enumerate() {
-        // Only a test module ends the count: a `#[cfg(test)]` static or fn
-        // in the middle of a file (#1720's `QUEUE_TEST_LOCK`) must not hide
-        // every line after it from the ceilings. Attributes between the cfg
-        // and the `mod` (`#[path = "x_tests.rs"]`) are skipped.
-        if line.trim_end() == "#[cfg(test)]" {
-            let item = lines[at + 1..].iter().find(|l| !l.starts_with("#["));
-            if item.is_some_and(|l| l.starts_with("mod ")) {
-                break;
+    let mut counted = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        // Only an inline test module ends the count: a `#[cfg(test)]` static
+        // or fn in the middle of a file (#1720's `QUEUE_TEST_LOCK`) must not
+        // hide every line after it from the ceilings, and neither may a
+        // `mod tests;`, which drops only its own lines. Attributes between the
+        // cfg and the `mod` (`#[path = "x_tests.rs"]`) are skipped.
+        if lines[at].trim_end() == "#[cfg(test)]" {
+            let item = (at + 1..lines.len()).find(|&i| !lines[i].starts_with("#["));
+            if let Some(item) = item.filter(|&i| lines[i].starts_with("mod ")) {
+                if opens_inline(&lines[item..]) {
+                    break;
+                }
+                at = item + 1;
+                continue;
             }
         }
-        count += 1;
+        counted.push(at);
+        at += 1;
     }
-    count
+    counted
+}
+
+/// Whether the `mod` item that starts `item` is inline: its `{` comes before
+/// any `;`, on its own line or a later one (`mod tests` with the brace below).
+fn opens_inline(item: &[&str]) -> bool {
+    item.iter()
+        .flat_map(|line| line.chars())
+        .find(|&c| c == '{' || c == ';')
+        == Some('{')
 }
 
 /// Where test code may live, as the failure message tells an author.

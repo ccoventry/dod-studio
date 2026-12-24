@@ -7,8 +7,9 @@
 //! move the code that belongs to another area into a module of its own.
 //!
 //! Lines count non-test code, the rule the standard gives for the 1,000-line
-//! prompt: everything before the file's first top-level `#[cfg(test)]`, and
-//! nothing for `tests.rs` / `*_tests.rs` files. Each ceiling is the size on the
+//! prompt: everything before the file's first top-level inline
+//! `#[cfg(test)] mod x {`, less the lines of any `#[cfg(test)] mod x;` (#2247),
+//! and nothing for `tests.rs` / `*_tests.rs` files. Each ceiling is the size on the
 //! day it was set plus about 3%.
 //!
 //! Ceilings come down as well as up (#2172): one more than about 5% above its
@@ -19,7 +20,9 @@
 
 mod source_tree;
 
-use source_tree::{non_test_lines, read, relative, rust_files, workspace_root};
+use source_tree::{
+    non_test_line_numbers, non_test_lines, read, relative, rust_files, workspace_root,
+};
 
 /// The size prompt of `docs/coding_standards.md` section 1, in non-test lines.
 const PROMPT_LINES: usize = 1000;
@@ -105,12 +108,19 @@ const CEILINGS: &[(&str, usize)] = &[
     // into DemoPlayer.dll's interface (the x86 `player` module) to
     // `demo_seek/player.rs`. Then to its size (1028) plus 3% by the room rule (#2172).
     ("goldsrc-hooks/src/demo_seek.rs", 1059),
+    // The demo parsers (`dod`). Added by #2247 at its size (2001) plus 3%:
+    // the user-message parsers, all after its `mod tests;` at the top, which
+    // hid them from the count. One job, the demo's message formats.
+    ("dod/src/lib.rs", 2061),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app.
     ("native/src/messages.rs", 2237),
-    ("native/src/decals/decal_probe.rs", 1763),
+    // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
+    // its `mod tests;` (`CameraView` and the camera pose lookups) went
+    // uncounted until the count stopped ending at an out-of-line test module.
+    ("native/src/decals/decal_probe.rs", 1957),
     ("native/src/obs/client.rs", 1271),
     ("native/src/hlcr/renderer.rs", 1199),
     ("native/src/maps/bsp.rs", 1139),
@@ -233,4 +243,63 @@ fn a_cfg_test_item_in_the_middle_of_a_file_does_not_end_the_count() {
     ]
     .join("\n");
     assert_eq!(non_test_lines(&path, &src), 4);
+}
+
+#[test]
+fn an_out_of_line_test_module_does_not_end_the_count() {
+    let path = workspace_root().join("dod/src/example.rs");
+    let mut src = vec!["#[cfg(test)]", "mod tests;"];
+    src.extend(["fn code() {}"; 10]);
+    let src = src.join("\n");
+    assert_eq!(non_test_lines(&path, &src), 10);
+    assert_eq!(
+        non_test_line_numbers(&path, &src),
+        (2..12).collect::<Vec<_>>()
+    );
+
+    let with_path = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "#[path = \"x_tests.rs\"]",
+        "mod tests;",
+        "fn b() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &with_path), 2);
+    assert_eq!(non_test_line_numbers(&path, &with_path), vec![0, 4]);
+}
+
+#[test]
+fn an_inline_test_module_still_ends_the_count() {
+    let path = workspace_root().join("dod/src/example.rs");
+    let at_end = [
+        "fn a() {}",
+        "fn b() {}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &at_end), 2);
+    let brace_below = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod tests",
+        "{",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &brace_below), 1);
+    let both = [
+        "#[cfg(test)]",
+        "mod helpers;",
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &both), 1);
 }
