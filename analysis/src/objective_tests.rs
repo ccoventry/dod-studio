@@ -257,6 +257,7 @@ fn kill(state: &mut AnalyzerState, killer: Option<&str>, victim: &str) {
         distance: None,
         headshot: Default::default(),
         capture_area: Default::default(),
+        wallshot: false,
     };
     state.kill_positions.push(kill);
 }

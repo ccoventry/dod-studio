@@ -52,6 +52,7 @@ mod time;
 mod travel;
 #[cfg(not(target_arch = "wasm32"))]
 mod utf16;
+mod wallshot;
 mod weapon_names;
 mod wire_index;
 
@@ -75,6 +76,7 @@ use crate::{
     scoreboard::{TeamScores, use_scoreboard_updates, use_team_score_updates},
     segment::{use_segment_boundary, use_signon_maps},
     time::{GameTime, use_timing_updates},
+    wallshot::use_wallshot_updates,
 };
 use dem::types::{
     Demo, EngineMessage, Frame, FrameData, MessageData, MessageDataParseMode, NetMessage,
@@ -204,6 +206,9 @@ pub struct AnalyzerState {
     /// Working state for `KillPosition::headshot`; never serialized.
     #[serde(skip)]
     headshots: headshot::HeadshotTracker,
+    /// Working state for `KillPosition::wallshot`; never serialized.
+    #[serde(skip)]
+    wallshots: wallshot::WallshotTracker,
     /// Flag layout, ownership, captures and capture attempts (#192).
     #[serde(default)]
     pub objectives: Objectives,
@@ -317,6 +322,8 @@ fn run_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     use_timing_updates(state, event);
     use_player_updates(state, event);
     use_position_updates(state, event);
+    // After positions: it judges the kill they pushed.
+    use_wallshot_updates(state, event);
     with_mortality_detection(state, event);
     use_scoreboard_updates(state, event);
     use_kill_streak_updates(state, event);

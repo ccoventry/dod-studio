@@ -267,6 +267,7 @@ mod tests {
             distance: None,
             headshot: Headshot::Unknown,
             capture_area: Default::default(),
+            wallshot: false,
         }
     }
 

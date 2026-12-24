@@ -139,6 +139,11 @@ pub struct KillPosition {
     /// Defaulted (all unknown) in an entry cached before it existed.
     #[serde(default)]
     pub capture_area: crate::capture_area::KillAreaTags,
+    /// The killing bullet went through a wall or another solid object first
+    /// (#621). `false` when it did not or the demo cannot show it, and in an
+    /// entry cached before it existed.
+    #[serde(default)]
+    pub wallshot: bool,
 }
 
 pub(crate) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -265,6 +270,7 @@ pub fn use_position_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                     .map(|(a, b)| distance(a, b)),
                 headshot: Default::default(),
                 capture_area: Default::default(),
+                wallshot: false,
             };
             state.kill_positions.push(kill);
         }

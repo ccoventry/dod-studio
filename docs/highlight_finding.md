@@ -16,7 +16,8 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   death, at a round reset and at a change of slot; a grenade or rocket kill just after a respawn joins
   the life it was thrown in (#1091, #1591; rockets sharing the grenade bounds is the open #1620).
 - **Highlights:** `analysis/src/highlights.rs` makes one highlight per life with kills, with a
-  headshot mark (#1128) and flag tags (#1132). A POV demo lists its recorder's, an HLTV demo
+  headshot mark (#1128) and flag tags (#1132). Each kill also says whether the
+  bullet went through a wall first ("Wallshots", below). A POV demo lists its recorder's, an HLTV demo
   everyone's (#247's D18). `native::patch::scanner::capture_streaks` turns them into the Highlights
   page's rows.
 - **Picking:** the owner reviews the rows and marks each Keep, Maybe or Skip. Nothing ranks or tags
@@ -49,6 +50,38 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   with a mean gap at or under the median for that count, are kept more often (3 kills: 25% fast, 11%
   slow; 6 or more: 90% and 55%). 100 Keeps (39%) are 1-2 kill lives; the owner's notes on them name
   a lucky first bullet, a headshot, a prefire, a wall shot, a flick, a noscope or a knife.
+
+## Wallshots (#621)
+
+`KillPosition::wallshot` (`analysis/src/wallshot.rs`): the killing bullet went through a wall or
+another solid object before it reached the victim. Nothing on the Highlights page shows it yet.
+
+**What a demo holds.** The server sends a `TE_GUNSHOTDECAL` for each surface a bullet reaches after the
+first one it hit, with that surface's entity (0 is the world), in the packet of the shot. So a kill in
+the open marks at most the victim's far side and what is behind them. A kill through a wall marks the
+wall's far side and the victim's near side.
+
+**The rule.** On the kill's own frame, a hole on the victim within 48 units of where they stand, and a
+hole on something that is not a player between the killer and that hole, at most 24 units off the line.
+
+**Measured 2026-12-24** on three POV demos: `ci_fixture` (a test account against bots),
+`dodstudio_benchmark_anzio` and a full `dod_armory_b6` match, both recorded by the owner. They hold 212
+gun kills where both players' places are known (for some killers only from the shot's own event, which
+the analyzer does not read):
+
+- 26 holes on the kills' own frames lay between the two players: 25 of them less than 10 units off the
+  line and one 130 off, so another player's bullet is not mistaken for the killing one.
+- 21 kills had a wall's hole there, and all 21 also had the hole on the victim's near side.
+- The first rule tried (any hole near the line within 0.15 s, #449) adds 12 more kills. Their holes are
+  on other frames, so another shot made them.
+
+**Not measured yet:** HLTV demos, how many real wallshots the rule misses, and any kill looked at in
+game. #449's in-game check (26 kills in 4 HLTV demos: 7 through a wall, 10 not, 9 unclear) was of the
+0.15 s rule.
+
+**What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never
+placed, and holes a recording lost, read as `false` too. A bullet that clips the edge of cover in front
+of a victim in plain sight is `true`.
 
 ## Alternatives checked
 

@@ -383,6 +383,7 @@ mod tests {
             distance: None,
             headshot: Default::default(),
             capture_area: Default::default(),
+            wallshot: false,
         });
         let death = DeathMsg {
             killer_client_index: killer,
