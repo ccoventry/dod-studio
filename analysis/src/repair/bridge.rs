@@ -11,12 +11,21 @@
 
 use super::frame_walk::{
     DEMO_HEADER_SIZE, DIRECTORY_OFFSET_POS, MIN_RUN_FRAMES, NEXT_SECTION, Run, entry0_end,
-    frame_end, frame_starts, frame_time, frame_type, frames_end, walk,
+    frame_end, frame_starts, frame_time, frame_type, frames_end, stopped_copy_end, walk,
 };
 
 /// A walk that stops this close to the end of the frames has reached it: a
 /// recording cut off mid-frame by the game closing is not a hole.
-pub(crate) const END_SLACK_BYTES: usize = 64;
+const END_SLACK_BYTES: usize = 64;
+
+/// Whether a walk of `bytes` that stopped at `cut` read its frames to their
+/// end, `end` ([`frames_end`]). Never for a copy that stopped at full size
+/// (#2059): the zeros after its frames, and the directory they took, need the
+/// repair however close to a frame's end the copy stopped.
+pub(crate) fn walk_reached_end(bytes: &[u8], cut: usize, end: usize) -> bool {
+    cut >= end.saturating_sub(END_SLACK_BYTES) && stopped_copy_end(bytes).is_none()
+}
+
 /// Guard against a pathological file turning the search into an endless one.
 const MAX_HOLES: usize = 64;
 /// A segment trimmed back further than this many frames is given up on.
@@ -104,7 +113,7 @@ pub(crate) fn bridge(bytes: &[u8], mut hooks: BridgeHooks) -> Result<Bridged, Br
         }
         (hooks.progress)(pos as f32 / end as f32);
         let (starts, cut) = frame_starts(bytes, pos, end);
-        let reached_end = cut >= end.saturating_sub(END_SLACK_BYTES);
+        let reached_end = walk_reached_end(bytes, cut, end);
         if hole == 0 && reached_end {
             return Ok(Bridged::default());
         }

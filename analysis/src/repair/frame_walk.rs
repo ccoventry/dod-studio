@@ -191,23 +191,33 @@ pub(crate) fn frame_starts(bytes: &[u8], start: usize, end: usize) -> (Vec<usize
     (starts, pos)
 }
 
+/// Where the header says the directory is, 0 in a recording that never
+/// finished.
+fn directory_offset(bytes: &[u8]) -> Option<usize> {
+    u32_at(bytes, DIRECTORY_OFFSET_POS).map(|offset| offset as usize)
+}
+
+/// Where the zeros start in a copy that stopped after the file was given its
+/// full size, its directory (if the recording had finished) among them
+/// (#2059). `None` for any other file.
+pub(crate) fn stopped_copy_end(bytes: &[u8]) -> Option<usize> {
+    dem::demo_parser::zeros_from_a_stopped_copy(bytes, directory_offset(bytes)?)
+        .map(|zeros_from| zeros_from.max(DEMO_HEADER_SIZE))
+}
+
 /// Where the frames end: at the directory when the header names one inside
 /// the file, else at the end of the file (an unfinalised demo, or a directory
-/// lost with the end of the file). A copy that stopped after the file was
-/// given its full size has zeros from where it stopped to the end, its
-/// directory among them (#2059): its frames end where the zeros start, as if
-/// the file had been cut off there, as the analyzer's tolerant parse reads
-/// it. Otherwise the frame the copy stopped in keeps its header and reads
-/// with a body of zeros, which the repair took for a join.
+/// lost with the end of the file). The frames of a copy that stopped at full
+/// size end where its zeros start ([`stopped_copy_end`]), as if the file had
+/// been cut off there, as the analyzer's tolerant parse reads it. Otherwise
+/// the frame the copy stopped in keeps its header and reads with a body of
+/// zeros, which the repair took for a join (#2059).
 pub(crate) fn frames_end(bytes: &[u8]) -> usize {
-    match u32_at(bytes, DIRECTORY_OFFSET_POS) {
-        Some(dir) if dir as usize > DEMO_HEADER_SIZE && dir as usize <= bytes.len() => {
-            let dir = dir as usize;
-            dem::demo_parser::zeros_from_a_stopped_copy(bytes, dir)
-                .map_or(dir, |zeros_from| zeros_from.max(DEMO_HEADER_SIZE))
-        }
-        _ => bytes.len(),
-    }
+    stopped_copy_end(bytes)
+        .or_else(|| {
+            directory_offset(bytes).filter(|&at| at > DEMO_HEADER_SIZE && at <= bytes.len())
+        })
+        .unwrap_or(bytes.len())
 }
 
 /// End of the signon (directory entry 0). It finishes on a `NextSection`

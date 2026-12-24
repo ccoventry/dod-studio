@@ -203,7 +203,7 @@ fn pov_stats() {
 
 /// #811: a damaged copy of the fixture is analysed up to the break, and says
 /// where that is. Built here, so CI runs it.
-mod damaged {
+pub(crate) mod damaged {
     use super::*;
 
     fn total_kills(analysis: &Analysis) -> usize {
@@ -291,13 +291,41 @@ mod damaged {
         assert_eq!(back.demo_info.damage, damaged.demo_info.damage);
     }
 
-    /// The fixture's first `keep` bytes, then zeros to its full size: a copy
-    /// that stopped after Windows gave the file its full size, its directory
-    /// among the zeros.
-    fn padded(bytes: &[u8], keep: usize) -> Vec<u8> {
+    /// The first `keep` of `bytes`, then zeros to its full size: a copy that
+    /// stopped after Windows gave the file its full size, its directory among
+    /// the zeros.
+    pub(crate) fn padded(bytes: &[u8], keep: usize) -> Vec<u8> {
         let mut padded = bytes[..keep].to_vec();
         padded.resize(bytes.len(), 0);
         padded
+    }
+
+    /// `bytes` cut at `keep`, with and without zeros to its full size, read
+    /// the same.
+    fn assert_reads_as_the_same_cut(bytes: &[u8], keep: usize) {
+        let damaged = Analysis::try_from_bytes(&padded(bytes, keep))
+            .unwrap_or_else(|e| panic!("{keep}: {e}"));
+        // Recording that ends in zero bytes can't be told from the padding:
+        // the cut is where the last non-zero byte ends.
+        let end = bytes[..keep].iter().rposition(|&b| b != 0).unwrap() + 1;
+        let cut = Analysis::try_from_bytes(&bytes[..end]).unwrap();
+        assert_eq!(damaged.demo_info.damage, cut.demo_info.damage, "{keep}");
+        // The whole state, maps compared by key whatever their order.
+        assert_eq!(
+            serde_json::to_value(&damaged).unwrap(),
+            serde_json::to_value(&cut).unwrap(),
+            "{keep}"
+        );
+    }
+
+    /// The fixture as a recording that never finished: header offset 0, no
+    /// directory after its frames.
+    pub(crate) fn unfinished() -> Vec<u8> {
+        let mut bytes = fixture();
+        let directory = dod::le::u32_at(&bytes, 540).unwrap() as usize;
+        bytes.truncate(directory);
+        bytes[540..544].fill(0);
+        bytes
     }
 
     /// The zeros read as an empty directory, and the analysis was empty
@@ -311,19 +339,17 @@ mod damaged {
         let named = 2_406_312;
         let points = (0..24).map(|k| bytes.len() / 5 + k * (bytes.len() * 3 / 5) / 24);
         for keep in std::iter::once(named).chain(points) {
-            let damaged = Analysis::try_from_bytes(&padded(&bytes, keep))
-                .unwrap_or_else(|e| panic!("{keep}: {e}"));
-            // Recording that ends in zero bytes can't be told from the
-            // padding: the cut is where the last non-zero byte ends.
-            let end = bytes[..keep].iter().rposition(|&b| b != 0).unwrap() + 1;
-            let cut = Analysis::try_from_bytes(&bytes[..end]).unwrap();
-            assert_eq!(damaged.demo_info.damage, cut.demo_info.damage, "{keep}");
-            // The whole state, maps compared by key whatever their order.
-            assert_eq!(
-                serde_json::to_value(&damaged).unwrap(),
-                serde_json::to_value(&cut).unwrap(),
-                "{keep}"
-            );
+            assert_reads_as_the_same_cut(&bytes, keep);
+        }
+    }
+
+    /// A recording that never finished has no directory for the zeros to hold,
+    /// and they are told by their number instead (#2059).
+    #[test]
+    fn an_unfinished_demo_cut_off_at_full_size_reads_as_the_same_cut() {
+        let bytes = unfinished();
+        for k in 0..6 {
+            assert_reads_as_the_same_cut(&bytes, bytes.len() / 5 + k * bytes.len() / 8);
         }
     }
 

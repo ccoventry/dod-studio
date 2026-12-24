@@ -638,6 +638,27 @@ mod test {
             );
         }
 
+        /// With no directory (offset 0) a file may end in the zeros of an
+        /// empty frame, 477 bytes at most; one more and a copy stopped there
+        /// (#2059).
+        #[test]
+        fn zeros_with_no_directory_are_a_stopped_copy_past_an_empty_frame() {
+            use crate::demo_parser::zeros_from_a_stopped_copy;
+            let ending_in_zeros = |zeros: usize| [vec![1u8; 600], vec![0; zeros]].concat();
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(0), 0), None);
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(477), 0), None);
+            assert_eq!(
+                zeros_from_a_stopped_copy(&ending_in_zeros(478), 0),
+                Some(600)
+            );
+            // A directory among the zeros needs no such margin.
+            assert_eq!(
+                zeros_from_a_stopped_copy(&ending_in_zeros(8), 602),
+                Some(600)
+            );
+            assert_eq!(zeros_from_a_stopped_copy(&ending_in_zeros(478), 599), None);
+        }
+
         #[test]
         fn a_file_cut_mid_frame_reads_up_to_the_cut() {
             let bytes = fixture();

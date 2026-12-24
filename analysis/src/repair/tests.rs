@@ -299,6 +299,36 @@ fn a_copy_cut_off_at_full_size_repairs_to_its_last_whole_frame() {
     );
 }
 
+/// Such a copy repairs wherever it stopped, of a finished recording and of one
+/// that never finished. Of the unfinished one, the frame the copy stopped in
+/// read with zeros for its rest, which the repair took for a join it could
+/// not place a snapshot at (`JoinWithoutSnapshot`); and a stop within 64 bytes
+/// of a frame's end passed for a demo with nothing to repair (#2059).
+#[test]
+fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
+    let (finished, unfinished) = (
+        crate::tests_fixture::fixture(),
+        crate::tests_fixture::damaged::unfinished(),
+    );
+    for (name, whole) in [("finished", &finished), ("unfinished", &unfinished)] {
+        for percent in (20..=80).step_by(6) {
+            let keep = whole.len() * percent / 100;
+            let copy = crate::tests_fixture::damaged::padded(whole, keep);
+            let at = format!("{name}, {percent}%");
+            let outcome = repair(&copy).unwrap_or_else(|e| panic!("{at}: {e}"));
+            let (bytes, report) = match outcome {
+                RepairOutcome::Repaired { bytes, report } => (bytes, report),
+                RepairOutcome::NotDamaged => panic!("{at}: nothing to repair"),
+                RepairOutcome::Refused { reasons, .. } => panic!("{at}: {reasons:?}"),
+            };
+            assert!(report.ends_at_last_hole, "{at}: {report:?}");
+            assert!(report.joins.is_empty(), "{at}: {report:?}");
+            assert!(report.percent_kept() > 99.0, "{at}: {report:?}");
+            assert_eq!(find_first_hole(&bytes), None, "{at}");
+        }
+    }
+}
+
 /// Damage right where playback starts, behind an intact signon. The signon's
 /// last frames sit next to the hole, and their times spread over the map's
 /// loading (17 to 22.7 s in the fixture): judged as edge frames, three were
@@ -496,7 +526,7 @@ fn a_cut_off_demo_whose_first_frames_are_stamped_below_zero_repairs() {
     let end = frame_walk::frames_end(&whole);
     let (starts, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, end);
     // A network frame past two thirds, cut 100 bytes in: more than
-    // `END_SLACK_BYTES` left after the last whole frame.
+    // `bridge::END_SLACK_BYTES` left after the last whole frame.
     let at = *starts
         .iter()
         .find(|&&s| s > whole.len() * 2 / 3 && matches!(whole[s], 0 | 1))

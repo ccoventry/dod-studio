@@ -260,8 +260,11 @@ fn directory_headers(file_start: &[u8], offset: i32) -> Option<Vec<DirectoryEntr
 
 /// Where a copy that stopped after Windows gave the file its full size
 /// stopped: the start of the zeros that run to the end of `file`, when they
-/// hold its directory, at `directory_offset` (#2059). `None` for any other
-/// file: a real directory starts with a count of 1 or more.
+/// hold its directory, at `directory_offset` (#2059). A `directory_offset` of
+/// 0 is a recording that never finished, with no directory to go by: its
+/// zeros count when there are more of them than an empty frame has
+/// ([`EMPTY_NETWORK_FRAME_LEN`]). `None` for any other file: a real directory
+/// starts with a count of 1 or more.
 pub fn zeros_from_a_stopped_copy(file: &[u8], directory_offset: usize) -> Option<usize> {
     if directory_offset >= file.len() {
         return None;
@@ -270,13 +273,24 @@ pub fn zeros_from_a_stopped_copy(file: &[u8], directory_offset: usize) -> Option
         .iter()
         .rposition(|&b| b != 0)
         .map_or(0, |last| last + 1);
-    (zeros_from <= directory_offset).then_some(zeros_from)
+    let stopped = if directory_offset == 0 {
+        file.len() - zeros_from > EMPTY_NETWORK_FRAME_LEN
+    } else {
+        zeros_from <= directory_offset
+    };
+    stopped.then_some(zeros_from)
 }
 
 /// The bytes of a frame header: type, time, ordinal.
 const FRAME_HEADER_LEN: usize = 9;
 
 /// [`ParseDamage::reason`] for a frame header that is all zeros.
+/// The bytes of a network frame with no messages: its header, the 464-byte
+/// `demo_info` and sequence info, and the message length. Even a recording
+/// whose last frame is one of zeros throughout ends in no more zeros than
+/// this.
+const EMPTY_NETWORK_FRAME_LEN: usize = FRAME_HEADER_LEN + 464 + 4;
+
 pub const ZEROS_REASON: &str = "the file holds zeros where the recording should go on, as a copy that stopped before its end leaves it";
 
 /// Whether `i` starts with a frame header of nine zero bytes. Such a header
