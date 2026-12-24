@@ -72,6 +72,21 @@ describe('split status rows', () => {
     expect(rows[1].bar).toBe(60);
   });
 
+  it('a failed map\'s bar stays where it stopped, from its event or the outcome', () => {
+    let rows = startRows([0, 1]);
+    rows = applyProgress(rows, ev('checking', 0, 0.7));
+    rows = applyProgress(rows, ev('checking', 1, 0.6));
+    rows = applyProgress(rows, ev('failed', 0, 1, { error: 'read back as 2 map(s)' }));
+    expect(rows[0]).toMatchObject({ stage: 'failed', bar: 70 });
+    rows = applyOutcome(rows, {
+      written: [],
+      failed: [{ index: 0, map: 'dod_anzio', error: 'a' }, { index: 1, map: 'dod_flash', error: 'b' }],
+      cancelled: false,
+    });
+    expect(rows[0]).toMatchObject({ stage: 'failed', bar: 70 });
+    expect(rows[1]).toMatchObject({ stage: 'failed', bar: 60 });
+  });
+
   it('the outcome fills in what the events missed', () => {
     let rows = startRows([0, 1]);
     rows = applyOutcome(rows, {

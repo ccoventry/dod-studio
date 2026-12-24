@@ -40,9 +40,9 @@ export function applyProgress(rows, p) {
   const pct = p.stage === 'checking'
     ? pctOf(((p.map_fraction ?? 0.5) - 0.5) * 2)
     : FINAL_STAGES.has(p.stage) ? 100 : 0;
-  // A cancelled map's bar stays where it stopped: a full one reads as written.
-  const bar = p.stage === 'cancelled' ? row.bar
-    : FINAL_STAGES.has(p.stage) ? 100 : pctOf(p.map_fraction);
+  // A failed or cancelled map's bar stays where it stopped: a full one reads
+  // as written.
+  const bar = p.stage === 'failed' || p.stage === 'cancelled' ? row.bar : pctOf(p.map_fraction);
   next[p.index] = { stage: p.stage, pct, bar, file: p.file ?? row.file, error: p.error ?? row.error };
   return next;
 }
@@ -58,7 +58,7 @@ export function applyOutcome(rows, outcome) {
     if (next[w.index]) next[w.index] = { ...next[w.index], stage: 'finished', pct: 100, bar: 100, file: w };
   }
   for (const f of outcome?.failed ?? []) {
-    if (next[f.index]) next[f.index] = { ...next[f.index], stage: 'failed', pct: 100, bar: 100, error: f.error };
+    if (next[f.index]) next[f.index] = { ...next[f.index], stage: 'failed', error: f.error };
   }
   for (const [i, row] of Object.entries(next)) {
     if (FINAL_STAGES.has(row.stage)) continue;
