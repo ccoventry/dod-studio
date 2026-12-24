@@ -2074,6 +2074,47 @@ fn a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder() {
     assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Completed);
 }
 
+// ── A row removed while a batch runs (#2248) ─────────────────────────────────
+
+/// Remove on the row whose folder ends in `folder_end`, as
+/// `remove_render_job`, `remove_render_jobs` and Delete Take's rows do it:
+/// the rows go under the jobs lock, then the batch state settles.
+fn remove(manager: &RenderManager, path: &Path, folder_end: char) {
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        let removed = manager.remove_rows(&mut jobs, |j| j.clip.take_folder.ends_with(folder_end));
+        assert_eq!(removed, 1);
+    }
+    settle_batch_state_to(manager, path);
+}
+
+#[test]
+fn a_waiting_row_removed_during_a_batch_is_not_offered_after_a_crash() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_remove_queued");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    remove(&manager, &path, 'c');
+    assert!(!has_entry(&saved(&path), "c"));
+    let offer = next_start_offer(&path).expect("b is still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (1, 1));
+}
+
+/// A Finished row removed mid-batch is not listed back as rendered either,
+/// as the file written with no batch running leaves it out.
+#[test]
+fn a_finished_row_removed_during_a_batch_leaves_the_file_too() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_remove_finished");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    remove(&manager, &path, 'a');
+    let on_disk = saved(&path);
+    assert!(!has_entry(&on_disk, "a"));
+    assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+    assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Pending);
+    let offer = next_start_offer(&path).expect("b and c are still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (2, 0));
+}
+
 // ── A clip a running batch rendered before its hand-off arrived (#2024) ──────
 
 /// Render While Capturing queues a clip while a batch runs; the batch renders
