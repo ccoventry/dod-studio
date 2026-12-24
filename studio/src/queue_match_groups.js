@@ -10,7 +10,7 @@
 // can be tested on their own.
 
 import { listen } from '@tauri-apps/api/event';
-import { queueMatchGroups, queueMatchGroupsCancel } from './ipc_bridge.js';
+import { followRelocatedDemos, queueMatchGroups, queueMatchGroupsCancel } from './ipc_bridge.js';
 import { groupingStepView, placed, queueProgress } from './queue_progress.js';
 import { STRINGS } from './strings.js';
 
@@ -20,12 +20,12 @@ import { STRINGS } from './strings.js';
  * would move every number. Instead a match keeps the number it had, as
  * long as it still holds a demo that had it and no other match took that
  * number first; new matches get the next unused numbers in the backend's
- * date order.
+ * date order. A number in `reserved` is never given to a new match.
  *
  * `previous`: path -> number from the last run. `matches`: the backend's
  * `MatchSummary` list. Returns backend number -> session number.
  */
-export function stableNumbers(previous, matches) {
+export function stableNumbers(previous, matches, reserved = new Set()) {
   const used = new Set();
   const out = new Map();
   // Each match's claim on an old number: the number most of its demos had.
@@ -52,7 +52,7 @@ export function stableNumbers(previous, matches) {
   let next = 1;
   for (const m of matches) {
     if (out.has(m.number)) continue;
-    while (used.has(next)) next += 1;
+    while (used.has(next) || reserved.has(next)) next += 1;
     out.set(m.number, next);
     used.add(next);
   }
@@ -158,6 +158,7 @@ export function matchesInQueue() {
  * otherwise it is a job of its own, unless something else has the line,
  * and the line it found comes back when it's done. `onGrouped(grouping)` is
  * handed each answer, for the split halves it carries (demo_groups.js, #1646).
+ * `followRelocated(moves)` is for demos pointed at a new file (#1973).
  */
 export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDefault = () => false, onGrouped = () => {} }) {
   let previous = new Map();
@@ -170,6 +171,15 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (running && place) progress.show(place.job, placed(place, groupingStepView(event.payload)));
   }).catch((err) => console.error('Failed to register match_group_progress listener:', err));
 
+  /** path -> number of the queued demos that have one and weren't `grouped`:
+   *  their file is missing, or they were pointed at it while the grouping
+   *  ran. They keep it for the next one (#1973). */
+  function heldNumbers(grouped = new Set()) {
+    return new Map(getDemos()
+      .filter((d) => !grouped.has(d.path) && previous.has(d.path))
+      .map((d) => [d.path, previous.get(d.path)]));
+  }
+
   async function regroup({ parseMissing = parseMissingByDefault(), within = null } = {}) {
     if (running) {
       queued = { parseMissing: parseMissing || queued?.parseMissing || false };
@@ -178,7 +188,7 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     const demos = getDemos().filter((d) => !d.missing);
     if (!demos.length) {
       currentMatches = [];
-      previous = new Map();
+      previous = heldNumbers();
       // Nothing left to group: a question about demos now gone goes too.
       onGrouped({ demos: [], matches: [], split_halves: [] });
       return;
@@ -191,9 +201,14 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (place) progress.show(place.job, placed(place, { ...groupingStepView(null), indeterminate: !within }));
     try {
       const grouping = await queueMatchGroups(demos.map((d) => d.path), parseMissing);
-      const numbers = stableNumbers(previous, grouping.matches || []);
+      // Taken now, not when asked: a demo can be pointed at its file meanwhile.
+      const held = heldNumbers(new Set((grouping.demos || []).map((d) => d.path)));
+      const numbers = stableNumbers(previous, grouping.matches || [], new Set(held.values()));
       currentMatches = applyGrouping(getDemos(), grouping, numbers);
-      previous = new Map(getDemos().filter((d) => d.match_info).map((d) => [d.path, d.match_info.match]));
+      previous = new Map([
+        ...held,
+        ...getDemos().filter((d) => d.match_info).map((d) => [d.path, d.match_info.match]),
+      ]);
       renderQueue();
       onGrouped(grouping);
     } catch {
@@ -210,8 +225,32 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     }
   }
 
+  /**
+   * Demos pointed at another file of the same recording (#1973): their
+   * analyzer cache entries follow them (`moves`, `[{ from, to, file_key }]`)
+   * and the queue is grouped again, so their match and half come back
+   * without a scan. The grouping reads the cache by path, so it waits for
+   * an entry to follow: with none, it would take the match away from a
+   * relocated demo that has one. Grouped by match, a regroup reads the
+   * demos the cache lacks, so it runs then whatever followed. Each match
+   * number goes with its demos to their new paths first, so `stableNumbers`
+   * keeps it.
+   */
+  async function followRelocated(moves) {
+    if (moves.length === 0) return;
+    // Before the wait, so a grouping that ends meanwhile finds them.
+    moves.forEach(({ from, to }) => {
+      if (!previous.has(from)) return;
+      previous.set(to, previous.get(from));
+      previous.delete(from);
+    });
+    const followed = await followRelocatedDemos(moves);
+    if (followed || parseMissingByDefault()) await regroup();
+  }
+
   return {
     regroup,
+    followRelocated,
     cancel: () => queueMatchGroupsCancel().catch(() => {}), // best-effort cancel: the job ends or fails by itself, nothing to add
   };
 }
