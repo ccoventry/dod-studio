@@ -4,7 +4,8 @@ use super::*;
 use crate::Analysis;
 use crate::entity_replay::tests::full;
 use crate::position::tests::{at, death, snapshot, state_with};
-use dem::types::SvcTempEntity;
+use crate::travel::tests::server_info;
+use dem::types::{Frame, FrameData, SvcTempEntity};
 use dod::{DeathMsg, Team, Weapon};
 
 const MAX_PLAYERS: u16 = 12;
@@ -19,7 +20,7 @@ fn hole(x: f32, y: f32, z: f32, entity: u16) -> Hole {
     }
 }
 
-/// The bullet's way into the victim, on the side facing the killer.
+/// The bullet's hole on the victim.
 fn into_the_victim() -> Hole {
     hole(985.0, 2.0, 15.0, VICTIM)
 }
@@ -71,6 +72,41 @@ fn a_bullet_through_another_player_only_is_not_one() {
 }
 
 #[test]
+fn a_hole_on_another_player_is_not_the_victims() {
+    let beside_the_victim = hole(985.0, 2.0, 15.0, 4);
+    assert!(!judged(&[beside_the_victim, hole(400.0, 3.0, 20.0, 0)]));
+}
+
+#[test]
+fn the_last_player_slot_is_a_player_and_the_next_entity_is_not() {
+    let at = |entity| hole(400.0, 3.0, 20.0, entity);
+    assert!(!judged(&[into_the_victim(), at(MAX_PLAYERS)]));
+    assert!(judged(&[into_the_victim(), at(MAX_PLAYERS + 1)]));
+}
+
+#[test]
+fn the_wall_may_be_as_far_off_the_line_as_the_limits_say() {
+    let on_the_ground = hole(985.0, 0.0, 0.0, VICTIM);
+    let wall = |y, z| judged(&[on_the_ground, hole(400.0, y, z, 0)]);
+    assert!(wall(LINE_REACH - 1.0, 0.0) && wall(1.0 - LINE_REACH, 0.0));
+    assert!(!wall(LINE_REACH + 1.0, 0.0) && !wall(-1.0 - LINE_REACH, 0.0));
+    assert!(wall(0.0, LINE_HEIGHT - 1.0) && wall(0.0, 1.0 - LINE_HEIGHT));
+    assert!(!wall(0.0, LINE_HEIGHT + 1.0) && !wall(0.0, -1.0 - LINE_HEIGHT));
+}
+
+#[test]
+fn the_victims_hole_may_be_as_far_from_them_as_the_limit_says() {
+    let body = |off: f32| {
+        judged(&[
+            hole(1000.0 - off, 0.0, 0.0, VICTIM),
+            hole(400.0, 0.0, 0.0, 0),
+        ])
+    };
+    assert!(body(BODY_REACH - 1.0) && body(1.0 - BODY_REACH));
+    assert!(!body(BODY_REACH + 1.0) && !body(-1.0 - BODY_REACH));
+}
+
+#[test]
 fn a_payload_reads_as_eighths_of_a_unit() {
     let mut payload = Vec::new();
     for coord in [-2291i16, 12259, -1985] {
@@ -85,72 +121,189 @@ fn a_payload_reads_as_eighths_of_a_unit() {
     assert_eq!(hole_from(&payload[..6]), None);
 }
 
-fn send_hole(state: &mut AnalyzerState, hole: Hole) {
+fn hole_message(hole: Hole) -> EngineMessage {
     let mut payload = Vec::new();
     for coord in hole.at {
         payload.extend(((coord * 8.0) as i16).to_le_bytes());
     }
     payload.extend((hole.entity as i16).to_le_bytes());
     payload.push(58);
-    let message = EngineMessage::SvcTempEntity(SvcTempEntity {
+    EngineMessage::SvcTempEntity(SvcTempEntity {
         entity_type: 109,
         entity: TempEntity::TeGunshotDecal(payload),
-    });
-    use_wallshot_updates(state, &AnalyzerEvent::EngineMessage(&message));
+    })
 }
 
-fn kill_with(state: &mut AnalyzerState, weapon: Weapon) {
-    death(state, 1, VICTIM as u8, weapon.clone());
+fn send_hole(state: &mut AnalyzerState, hole: Hole) {
+    use_wallshot_updates(state, &AnalyzerEvent::EngineMessage(&hole_message(hole)));
+}
+
+fn send_both_holes(state: &mut AnalyzerState) {
+    send_hole(state, into_the_victim());
+    send_hole(state, hole(400.0, 0.0, 20.0, 0));
+}
+
+fn kill_with(state: &mut AnalyzerState, victim: u8, weapon: Weapon) {
+    death(state, 1, victim, weapon.clone());
     let message = UserMessage::DeathMsg(DeathMsg {
         killer_client_index: 1,
-        victim_client_index: VICTIM as u8,
+        victim_client_index: victim,
         weapon,
     });
     use_wallshot_updates(state, &AnalyzerEvent::UserMessage(message));
 }
 
-/// Both players standing where the constants say, on a 12-player server.
+/// Starts the frame `ms` after the last one.
+fn next_frame(state: &mut AnalyzerState, ms: u64) {
+    state.current_time.real_offset += Duration::from_millis(ms);
+    state.current_time.frame_index += 1;
+    let frame = Frame {
+        time: 0.0,
+        frame: 0,
+        frame_data: FrameData::DemoStart,
+    };
+    use_wallshot_updates(state, &AnalyzerEvent::Frame(&frame));
+}
+
+fn wallshots(state: &AnalyzerState) -> Vec<bool> {
+    state.kill_positions.iter().map(|k| k.wallshot).collect()
+}
+
+const OTHER_VICTIM: u16 = 5;
+
+/// The killer (entity 1), the victim and another player, on a server with
+/// [`MAX_PLAYERS`] slots.
 fn standing() -> AnalyzerState {
-    let mut state = state_with(&[(0, "killer", Team::Allies), (6, "victim", Team::Axis)]);
-    state.wallshots.max_players = MAX_PLAYERS;
+    let mut state = state_with(&[
+        (0, "killer", Team::Allies),
+        (OTHER_VICTIM as u8 - 1, "other", Team::Axis),
+        (VICTIM as u8 - 1, "victim", Team::Axis),
+    ]);
+    let info = server_info(MAX_PLAYERS as u8);
+    use_wallshot_updates(&mut state, &AnalyzerEvent::EngineMessage(&info));
     let origin = |p: [f32; 3]| at(p[0], p[1], p[2]);
-    snapshot(
-        &mut state,
-        1,
-        full(&[(1, origin(KILLER_AT)), (VICTIM, origin(VICTIM_AT))]),
-    );
+    let players = [
+        (1, origin(KILLER_AT)),
+        (OTHER_VICTIM, origin([0.0, 500.0, 0.0])),
+        (VICTIM, origin(VICTIM_AT)),
+    ];
+    snapshot(&mut state, 1, full(&players));
     state
 }
 
 #[test]
-fn holes_after_the_death_message_count_on_the_same_frame() {
+fn holes_count_on_either_side_of_the_death_message() {
     let mut state = standing();
-    kill_with(&mut state, Weapon::K98);
-    send_hole(&mut state, into_the_victim());
-    send_hole(&mut state, hole(400.0, 0.0, 20.0, 0));
-    settle_frame(&mut state);
-    assert!(state.kill_positions[0].wallshot);
+    send_both_holes(&mut state);
+    kill_with(&mut state, VICTIM as u8, Weapon::K98);
+    next_frame(&mut state, 100);
+    kill_with(&mut state, VICTIM as u8, Weapon::K98);
+    send_both_holes(&mut state);
+    next_frame(&mut state, 100);
+    assert_eq!(wallshots(&state), [true, true]);
+}
+
+#[test]
+fn a_death_message_one_packet_late_still_finds_its_holes() {
+    let mut state = standing();
+    send_both_holes(&mut state);
+    next_frame(&mut state, 12);
+    kill_with(&mut state, VICTIM as u8, Weapon::Garand);
+    next_frame(&mut state, 12);
+    assert_eq!(wallshots(&state), [true]);
 }
 
 #[test]
 fn an_earlier_shot_of_the_burst_does_not_count() {
     let mut state = standing();
-    send_hole(&mut state, into_the_victim());
-    send_hole(&mut state, hole(400.0, 0.0, 20.0, 0));
-    settle_frame(&mut state);
-    kill_with(&mut state, Weapon::Bar);
-    settle_frame(&mut state);
-    assert!(!state.kill_positions[0].wallshot);
+    send_both_holes(&mut state);
+    next_frame(&mut state, 50);
+    kill_with(&mut state, VICTIM as u8, Weapon::Mg42);
+    // The kill's own shot marked only the wall behind the victim.
+    send_hole(&mut state, hole(1200.0, 0.0, 15.0, 0));
+    next_frame(&mut state, 50);
+    assert_eq!(wallshots(&state), [false]);
 }
 
 #[test]
-fn a_grenade_is_never_one() {
+fn two_packets_holes_are_never_put_together() {
     let mut state = standing();
-    kill_with(&mut state, Weapon::Mk2Grenade);
-    send_hole(&mut state, into_the_victim());
     send_hole(&mut state, hole(400.0, 0.0, 20.0, 0));
+    next_frame(&mut state, 12);
+    send_hole(&mut state, into_the_victim());
+    kill_with(&mut state, VICTIM as u8, Weapon::Bar);
+    next_frame(&mut state, 12);
+    assert_eq!(wallshots(&state), [false]);
+}
+
+#[test]
+fn each_kill_on_a_frame_is_judged_for_itself() {
+    for wallshot_first in [true, false] {
+        let mut state = standing();
+        let mut victims = [VICTIM as u8, OTHER_VICTIM as u8];
+        if !wallshot_first {
+            victims.reverse();
+        }
+        for victim in victims {
+            kill_with(&mut state, victim, Weapon::K98);
+        }
+        send_both_holes(&mut state);
+        next_frame(&mut state, 12);
+        assert_eq!(wallshots(&state), [wallshot_first, !wallshot_first]);
+    }
+}
+
+#[test]
+fn a_death_with_no_victim_does_not_take_the_kill_before_it() {
+    let mut state = standing();
+    kill_with(&mut state, OTHER_VICTIM as u8, Weapon::K98);
+    kill_with(&mut state, 0, Weapon::K98);
+    send_both_holes(&mut state);
+    next_frame(&mut state, 12);
+    assert_eq!(state.wallshots.kills.len(), 0);
+    assert_eq!(wallshots(&state), [false]);
+}
+
+#[test]
+fn a_kill_on_the_demos_last_frame_is_judged_after_a_map_change_too() {
+    for map_changed in [false, true] {
+        let mut state = standing();
+        kill_with(&mut state, VICTIM as u8, Weapon::K98);
+        send_both_holes(&mut state);
+        state.map_changed = map_changed;
+        crate::run_analyzers(&mut state, &AnalyzerEvent::Finalization);
+        assert_eq!(wallshots(&state), [true]);
+    }
+}
+
+#[test]
+fn a_replayed_stretchs_holes_do_not_count() {
+    let mut state = standing();
+    kill_with(&mut state, VICTIM as u8, Weapon::K98);
+    state.replaying = true;
+    for hole in [into_the_victim(), hole(400.0, 0.0, 20.0, 0)] {
+        let message = hole_message(hole);
+        crate::run_analyzers(&mut state, &AnalyzerEvent::EngineMessage(&message));
+    }
     settle_frame(&mut state);
-    assert!(!state.kill_positions[0].wallshot);
+    assert_eq!(wallshots(&state), [false]);
+}
+
+#[test]
+fn a_weapon_that_fires_no_bullet_never_makes_one() {
+    for weapon in [
+        Weapon::Mk2Grenade,
+        Weapon::Bazooka,
+        Weapon::Mortar,
+        Weapon::Kabar,
+        Weapon::K98Bayonet,
+    ] {
+        let mut state = standing();
+        send_both_holes(&mut state);
+        kill_with(&mut state, VICTIM as u8, weapon.clone());
+        next_frame(&mut state, 12);
+        assert_eq!(wallshots(&state), [false], "{weapon:?}");
+    }
 }
 
 /// The killer, victim and weapon of every wallshot in a demo of `test-fixtures/`.

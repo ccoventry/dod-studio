@@ -57,27 +57,32 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
 another solid object before it reached the victim. Nothing on the Highlights page shows it yet.
 
 **What a demo holds.** The server sends a `TE_GUNSHOTDECAL` for each surface a bullet reaches after the
-first one it hit, with that surface's entity (0 is the world), in the packet of the shot. So a kill in
-the open marks at most the victim's far side and what is behind them. A kill through a wall marks the
-wall's far side and the victim's near side.
+first one it hit, with that surface's entity (0 is the world), in the packet of the shot. A kill in the
+open can mark the victim, where the bullet left them, and what is behind them. A kill through a wall
+marks the wall's far side and the victim.
 
-**The rule.** On the kill's own frame, a hole on the victim within 48 units of where they stand, and a
-hole on something that is not a player between the killer and that hole, at most 24 units off the line.
+**The rule.** In one packet, the kill's own or one at most 25 ms before it: a hole on the victim within
+48 units of where they stand, and a hole on something that is not a player between the killer and that
+hole, at most 24 units off the line. The `DeathMsg` is reliable and the holes are not, so it can come one
+packet after its shot (14 of 222 kills in the `dod_armory_b6` match, 6 to 18 ms late).
 
 **Measured 2026-12-24** on three POV demos: `ci_fixture` (a test account against bots),
-`dodstudio_benchmark_anzio` and a full `dod_armory_b6` match, both recorded by the owner. They hold 212
-gun kills where both players' places are known (for some killers only from the shot's own event, which
-the analyzer does not read):
+`dodstudio_benchmark_anzio` and a full `dod_armory_b6` match, both recorded by the owner. A side script
+that also takes the killer's place from the shot's own event placed both players in 212 gun kills:
 
 - 26 holes on the kills' own frames lay between the two players: 25 of them less than 10 units off the
   line and one 130 off, so another player's bullet is not mistaken for the killing one.
-- 21 kills had a wall's hole there, and all 21 also had the hole on the victim's near side.
+- 21 kills had a wall's hole there, and all 21 also had a hole on the victim.
 - The first rule tried (any hole near the line within 0.15 s, #449) adds 12 more kills. Their holes are
-  on other frames, so another shot made them.
+  at least 37 ms from the kill, so another shot made them.
 
-**Not measured yet:** HLTV demos, how many real wallshots the rule misses, and any kill looked at in
-game. #449's in-game check (26 kills in 4 HLTV demos: 7 through a wall, 10 not, 9 unclear) was of the
-0.15 s rule.
+The analyzer marks 12 of those 21. For 8 it never knew where the killer stood (a POV demo places other
+players only while the recorder could see them), and 1 is a warm-up kill it drops. The recorder's own
+kills all had both players placed.
+
+**Not measured yet:** HLTV demos, other recorders' demos, how many real wallshots the rule misses, and
+any kill looked at in game. #449's in-game check (26 kills in 4 HLTV demos: 7 through a wall, 10 not, 9
+unclear) was of the 0.15 s rule.
 
 **What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never
 placed, and holes a recording lost, read as `false` too. A bullet that clips the edge of cover in front
