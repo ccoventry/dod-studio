@@ -235,20 +235,30 @@ fn takes_side_by_side_started_together_end_their_own_attempts() {
     assert_eq!(read_history(&takes[1])[0].outcome, RenderOutcome::Cancelled);
 }
 
-/// Saved before #2316, with no take's name: in a folder holding only one
-/// take, every attempt is still that take's, as before.
+/// Saved before #2316, with no take's name, under a clip name: in a
+/// folder holding only one take, its rows still show every attempt, as
+/// before, but cleanup counts none of them, as the take beside it that
+/// rendered it may since have been deleted or moved.
 #[test]
-fn an_unnamed_attempt_beside_one_take_is_still_its_own() {
+fn an_unnamed_attempt_beside_one_take_shows_but_is_not_counted() {
     let (_root, block, take) = block_with_take("unnamed_one", "session_x", "chain_01_b0");
     let mut meta = SessionMeta::new("session_x", 120);
     meta.renders = vec![RenderAttempt {
         outcome: RenderOutcome::Finished,
-        output_path: "D:/out/clip.mov".to_string(),
+        output_path: "D:/out/m00cat 3k.mov".to_string(),
         ..attempt_at(10, "all")
     }];
     write(&block, &meta).expect("write");
-    assert_eq!(read_history(&take).len(), 1);
+    let rows = read_history(&take);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, RenderOutcome::Finished);
     assert_eq!(read_history(&block).len(), 1);
+    let history = read_take_history(&take);
+    assert!(history.counted.is_empty(), "only the take there today");
+    assert_eq!(history.uncertain, rows);
+    let own_file = read_take_history(&block);
+    assert_eq!(own_file.counted.len(), 1, "the file is the block's own");
+    assert!(own_file.uncertain.is_empty());
 }
 
 /// Saved before #2316 into a folder shared by several takes: an attempt
@@ -299,7 +309,7 @@ fn an_unnamed_render_stays_its_takes_once_that_take_is_gone() {
         "take0000 never rendered"
     );
     let history = read_take_history(&takes[0]);
-    assert!(history.unclaimed.is_empty(), "named for take0001");
+    assert!(history.uncertain.is_empty(), "named for take0001");
 }
 
 /// A build before #2316 rewriting the file drops every take's name; each
@@ -397,36 +407,119 @@ fn the_folder_holding_the_file_reads_every_attempt() {
     assert_eq!(read_history(&folder).len(), 2);
 }
 
-/// A video name names a take only by a whole word, `take` and digits or
-/// the take's own name, and the folder holding the take, which Studio's
-/// default name starts with, never counts.
+/// A video names a take only as Studio's default name does,
+/// `<parent>_<take>_...`, `parent` being the folder holding the take; a
+/// take's number anywhere else is no take's, and the folder holding the
+/// take, named like one, never counts.
 #[test]
-fn a_video_names_a_take_only_by_the_whole_word() {
-    let named = |path: &str| takes_named(path, "movies", "take0001");
-    assert_eq!(named("D:/o/movies_take0001_all_ab.mp4"), ["take0001"]);
-    assert_eq!(named("D:/o/MOVIES-TAKE0001-sound.mov"), ["take0001"]);
-    assert_eq!(named("D:/o/movies_take00010_all_ab.mp4"), ["take00010"]);
+fn a_video_names_a_take_only_by_studios_default_name() {
+    let take = |t: &str| VideoNames::Take(t.to_string());
+    let named = |path: &str| video_names(path, "movies", "take0001");
+    assert_eq!(named("D:/o/movies_take0001_all_ab.mp4"), take("take0001"));
+    assert_eq!(named("D:/o/MOVIES_TAKE0001_all_ab.mp4"), take("take0001"));
     assert_eq!(
-        named("D:/o/movies_takeover_all_ab.mp4"),
-        Vec::<String>::new()
+        named("D:\\o\\movies_take0001_hud_ab (1).mp4"),
+        take("take0001")
     );
-    assert!(named("D:/take0001/clip.mp4").is_empty());
-    assert!(named("").is_empty());
+    assert_eq!(named("D:/o/movies_take00010_all_ab.mp4"), take("take00010"));
+    assert_eq!(named("D:/o/movies_take0000_all_ab.mp4"), take("take0000"));
+    assert_eq!(named("D:/o/movies_takeover_all_ab.mp4"), VideoNames::NoTake);
+    assert_eq!(named("D:/take0001/m00cat 3k.mp4"), VideoNames::NoTake);
+    assert_eq!(named(""), VideoNames::NoTake);
+    // A take's number anywhere else: a hand copy, a clip name, or Studio's
+    // default name for a take in another folder.
+    assert_eq!(named("D:/o/MOVIES-TAKE0001-sound.mov"), VideoNames::Unsure);
     assert_eq!(
-        named("D:/o/movies_take0001_take0002_all.mp4"),
-        ["take0001", "take0002"]
+        named("D:/o/movies_take0001 - Copy_all_ab.mp4"),
+        VideoNames::Unsure
+    );
+    assert_eq!(named("D:/o/clips_take0001_all_ab.mp4"), VideoNames::Unsure);
+    assert_eq!(named("D:/o/m00cat take0001.mp4"), VideoNames::Unsure);
+    // A take folder named by hand, and a copy beside the take it copies.
+    assert_eq!(
+        video_names(
+            "D:/o/movies_take0001 - Copy_all_ab.mp4",
+            "movies",
+            "take0001 - Copy"
+        ),
+        take("take0001 - copy")
+    );
+    assert_eq!(
+        video_names(
+            "D:/o/movies_take0001_all_ab.mp4",
+            "movies",
+            "take0001 - Copy"
+        ),
+        take("take0001")
     );
     // The folder holding the take, named like one.
-    let in_take0000 = |path: &str| takes_named(path, "take0000", "take0001");
+    let in_take0000 = |path: &str| video_names(path, "take0000", "take0001");
     assert_eq!(
         in_take0000("D:/o/take0000_take0001_all_ab.mp4"),
-        ["take0001"]
+        take("take0001")
     );
     assert_eq!(
-        takes_named("D:/o/TAKE0000_take0000_all_ab.mp4", "take0000", "take0000"),
-        ["take0000"]
+        video_names("D:/o/TAKE0000_take0000_all_ab.mp4", "take0000", "take0000"),
+        take("take0000")
     );
-    assert!(in_take0000("D:/o/clip take0000.mp4").is_empty());
+    assert_eq!(in_take0000("D:/o/clip take0000.mp4"), VideoNames::NoTake);
+}
+
+/// #2316: a take two folders below the record, in a folder of its own
+/// (`movies/clips/take0000`, recorded by hand), beside a take of the same
+/// name next to the record (`movies/take0000`): a render saved without a
+/// take's name and named for `movies/take0000` is that take's, never the
+/// other's.
+#[test]
+fn a_take_two_folders_down_never_reads_a_same_named_takes_render() {
+    let root = Scratch::new("take_meta_two_down");
+    let folder = root.join("movies");
+    let near = folder.join("take0000");
+    let far = folder.join("clips").join("take0000");
+    for take in [&near, &far] {
+        std::fs::create_dir_all(take).expect("take dirs");
+    }
+    let mut meta = SessionMeta::new(String::new(), 0);
+    meta.renders = vec![RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        output_path: "D:/out/movies_take0000_all_ab12.mp4".to_string(),
+        ..attempt_at(10, "all")
+    }];
+    write(&folder, &meta).expect("write");
+
+    assert_eq!(read_take_history(&near).counted.len(), 1);
+    assert!(read_history(&far).is_empty(), "never rendered");
+    let far_history = read_take_history(&far);
+    assert!(far_history.counted.is_empty());
+    assert_eq!(far_history.uncertain.len(), 1, "may be its own");
+}
+
+/// #2316: takes side by side one folder below the record
+/// (`movies/clips/take0000`, `movies/clips/take0001`) share the record
+/// as much as takes right beside it: a render saved without a take's name
+/// under a clip name is neither's.
+#[test]
+fn takes_side_by_side_below_the_records_folder_share_it_too() {
+    let root = Scratch::new("take_meta_side_below");
+    let folder = root.join("movies");
+    let takes: Vec<PathBuf> = (0..2)
+        .map(|i| folder.join("clips").join(format!("take000{i}")))
+        .collect();
+    for take in &takes {
+        std::fs::create_dir_all(take).expect("take dirs");
+    }
+    let mut meta = SessionMeta::new(String::new(), 0);
+    meta.renders = vec![RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        output_path: "D:/out/m00cat 3k.mp4".to_string(),
+        ..attempt_at(10, "all")
+    }];
+    write(&folder, &meta).expect("write");
+
+    for take in &takes {
+        assert!(read_history(take).is_empty(), "{}", take.display());
+        assert_eq!(read_take_history(take).uncertain.len(), 1);
+    }
 }
 
 /// A started attempt is written as `started`, and one an older build

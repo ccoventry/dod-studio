@@ -314,32 +314,49 @@ pub fn read_history(take_folder: &Path) -> Vec<RenderAttempt> {
     read_take_history(take_folder).own
 }
 
-/// A take's render history, and the attempts beside it no take can be
-/// told to own (#2316).
+/// A take's render history, split for automatic take cleanup (#2316).
 #[derive(Debug, Default, PartialEq)]
 pub struct TakeHistory {
-    /// This take's attempts, oldest first: what `read_history` reads.
+    /// This take's attempts, oldest first: what `read_history` reads, and
+    /// what its rows show.
     pub own: Vec<RenderAttempt>,
-    /// Attempts in a file above the take, saved without a take's name, that
-    /// no take owns: one beside other takes whose video names no take (or
-    /// that has no video, as a failed, cancelled or cut-off attempt never
-    /// does), or one whose video names several. Any of them may be this
-    /// take's, so automatic take cleanup keeps the take while one is newer
-    /// than its last finished render; the history shown leaves them out.
-    pub unclaimed: Vec<RenderAttempt>,
+    /// `own` without the attempts it holds only because the take is the
+    /// only one beside the record today (`Claim::OnlyTakeHere`): what
+    /// automatic take cleanup counts a take finished by. Such an attempt
+    /// may be the render of a take beside it that was since deleted or
+    /// moved, so a take is cleaned only on a render saved under its name,
+    /// one whose video Studio named for it, or one in its own file.
+    pub counted: Vec<RenderAttempt>,
+    /// Attempts that may be this take's but can't be told to be: the ones
+    /// `own` holds only because the take is the only one there, and the
+    /// ones no take owns (`Claim::Unclaimed`). Automatic take cleanup keeps
+    /// the take while one of them is as new as its last counted attempt or
+    /// newer, as it may be a later Retry of it.
+    pub uncertain: Vec<RenderAttempt>,
 }
 
-/// `read_history`, with the attempts beside it no take owns.
+/// `read_history`, split for automatic take cleanup.
 pub fn read_take_history(take_folder: &Path) -> TakeHistory {
     let Some((dir, meta)) = read_located(take_folder) else {
         return TakeHistory::default();
     };
     let take = TakeInRecord::of(take_folder, &dir);
-    let (own, others): (Vec<_>, Vec<_>) = meta.renders.into_iter().partition(|a| take.owns(a));
-    TakeHistory {
-        own,
-        unclaimed: others.into_iter().filter(|a| take.unclaimed(a)).collect(),
+    let mut history = TakeHistory::default();
+    for attempt in meta.renders {
+        match take.claim(&attempt) {
+            Claim::Sure => {
+                history.counted.push(attempt.clone());
+                history.own.push(attempt);
+            }
+            Claim::OnlyTakeHere => {
+                history.uncertain.push(attempt.clone());
+                history.own.push(attempt);
+            }
+            Claim::Unclaimed => history.uncertain.push(attempt),
+            Claim::Another => {}
+        }
     }
+    history
 }
 
 /// Where one take stands in a record above it (#2316). Takes HLAE recorded
@@ -364,6 +381,25 @@ enum TakeInRecord {
         /// take beside this one, as listed now.
         shared: bool,
     },
+}
+
+/// Whose an attempt in a take's record is, as that take sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    /// This take's for sure: in its own file, saved under its name, or
+    /// with a video Studio named for it.
+    Sure,
+    /// This take's only because it is the only take beside the record
+    /// today: saved without a take's name, with a video naming no take or
+    /// no video. A take beside it then may have been deleted or moved, so
+    /// its rows show the attempt and cleanup never counts it.
+    OnlyTakeHere,
+    /// No take's: beside other takes with a video naming no take or no
+    /// video, or a video naming a take in a way Studio's default name
+    /// doesn't (`VideoNames::Unsure`).
+    Unclaimed,
+    /// Another take's.
+    Another,
 }
 
 impl TakeInRecord {
@@ -408,17 +444,22 @@ impl TakeInRecord {
         }
     }
 
-    /// Whether `attempt` is this take's. An attempt saved with a take's name
-    /// is that take's. One saved without (written before #2316, or by an
-    /// older build rewriting the file) goes by its video's name, which
-    /// Studio's default name makes `<folder>_take0001_all_<hash>`: one that
-    /// names a take (`takes_named`) is that take's and never another's,
-    /// whatever the folder holds today, since the take it names may have
-    /// been deleted or moved; one that names none, or has no video, is the
-    /// take's only when it is the only take there; one that names several
-    /// is no take's. So a take never rendered never reads as rendered by
-    /// another's render.
+    /// Whether `attempt` is this take's, for its rows (`Claim`).
     fn owns(&self, attempt: &RenderAttempt) -> bool {
+        matches!(self.claim(attempt), Claim::Sure | Claim::OnlyTakeHere)
+    }
+
+    /// Whose `attempt` is. One saved with a take's name is that take's.
+    /// One saved without (written before #2316, or by an older build
+    /// rewriting the file) goes by its video's name, which Studio's default
+    /// name makes `<folder>_take0001_all_<hash>`: one that names a take
+    /// that way is that take's and never another's, whatever the folder
+    /// holds today, since the take it names may have been deleted or moved;
+    /// one that names a take any other way is no take's; one that names
+    /// none, or has no video, is the take's only while it is the only take
+    /// there, and cleanup never counts it. So a take never rendered never
+    /// reads as rendered by another's render.
+    fn claim(&self, attempt: &RenderAttempt) -> Claim {
         let Self::Below {
             path,
             name,
@@ -426,36 +467,21 @@ impl TakeInRecord {
             shared,
         } = self
         else {
-            return true;
+            return Claim::Sure;
         };
+        let mine = |yes: bool| if yes { Claim::Sure } else { Claim::Another };
         if let Some(take) = &attempt.take {
-            return super::take_record::same_folder(Path::new(take), Path::new(path));
+            return mine(super::take_record::same_folder(
+                Path::new(take),
+                Path::new(path),
+            ));
         }
-        match takes_named(&attempt.output_path, parent, name).as_slice() {
-            [] => !shared,
-            [one] => one.eq_ignore_ascii_case(name),
-            _ => false,
+        match video_names(&attempt.output_path, parent, name) {
+            VideoNames::Take(take) => mine(take.eq_ignore_ascii_case(name)),
+            VideoNames::Unsure => Claim::Unclaimed,
+            VideoNames::NoTake if *shared => Claim::Unclaimed,
+            VideoNames::NoTake => Claim::OnlyTakeHere,
         }
-    }
-
-    /// Whether `attempt`, not this take's, is no take's either
-    /// (`TakeHistory::unclaimed`).
-    fn unclaimed(&self, attempt: &RenderAttempt) -> bool {
-        let Self::Below {
-            name,
-            parent,
-            shared,
-            ..
-        } = self
-        else {
-            return false;
-        };
-        attempt.take.is_none()
-            && match takes_named(&attempt.output_path, parent, name).len() {
-                0 => *shared,
-                1 => false,
-                _ => true,
-            }
     }
 }
 
@@ -473,50 +499,70 @@ fn holds_another_take(dir: &Path, own: &str) -> bool {
     })
 }
 
-/// The takes a video's file name names, lowercased, once each: its words
-/// (split at anything but a letter or digit) that are `take` and digits, or
-/// `own`, the take's own folder name. Studio's default name starts with
-/// `parent`, the folder holding the take, which can itself be named like a
-/// take (`take0000/take0001` gives `take0000_take0001_all_<hash>`): that
-/// start is left out, and when the name doesn't start with it, `parent`'s
-/// words are.
-fn takes_named(output_path: &str, parent: &str, own: &str) -> Vec<String> {
+/// What a video's file name says about the take it was rendered from.
+#[derive(Debug, PartialEq, Eq)]
+enum VideoNames {
+    /// Studio's default name for a take: `<parent>_<take>_...`, `parent`
+    /// being the folder holding the take. The take's name, lowercased.
+    Take(String),
+    /// A take's number (`take` and digits) anywhere else: a take renamed or
+    /// copied by hand (`take0001 - Copy`), or one in another folder below
+    /// the record, may be the one, so it is no take's.
+    Unsure,
+    /// No take's number: a clip name, or no video.
+    NoTake,
+}
+
+/// What a video's file name says about its take (`VideoNames`). Case is
+/// ignored. The folder holding the take can itself be named like a take
+/// (`take0000/take0001` gives `take0000_take0001_all_<hash>`): Studio's
+/// default name is read past it, and when the name doesn't start with it,
+/// its words don't count.
+fn video_names(output_path: &str, parent: &str, own: &str) -> VideoNames {
     let file_name = output_path
         .rsplit(['/', '\\'])
         .next()
-        .unwrap_or(output_path);
+        .unwrap_or(output_path)
+        .to_ascii_lowercase();
+    let parent = parent.to_ascii_lowercase();
+    let own = own.to_ascii_lowercase();
     let words = |s: &str| -> Vec<String> {
         s.split(|c: char| !c.is_ascii_alphanumeric())
             .filter(|w| !w.is_empty())
-            .map(str::to_ascii_lowercase)
+            .map(str::to_string)
             .collect()
     };
-    let prefix = format!("{parent}_");
-    let starts_with_parent = !parent.is_empty()
-        && file_name
-            .get(..prefix.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(&prefix));
-    let (rest, left_out) = if starts_with_parent {
-        (&file_name[prefix.len()..], Vec::new())
-    } else {
-        (file_name, words(parent))
+    let after_parent = (!parent.is_empty())
+        .then(|| file_name.strip_prefix(&format!("{parent}_")))
+        .flatten();
+    let (rest, left_out) = match after_parent {
+        Some(rest) => {
+            if rest.starts_with(&format!("{own}_")) {
+                return VideoNames::Take(own);
+            }
+            if let Some((first, _)) = rest.split_once('_')
+                && is_take_number(first)
+            {
+                return VideoNames::Take(first.to_string());
+            }
+            (rest, Vec::new())
+        }
+        None => (file_name.as_str(), words(&parent)),
     };
-    let mut takes: Vec<String> = words(rest)
-        .into_iter()
-        .filter(|w| is_take_word(w, own) && !left_out.contains(w))
-        .collect();
-    takes.sort();
-    takes.dedup();
-    takes
+    if words(rest)
+        .iter()
+        .any(|w| is_take_number(w) && !left_out.contains(w))
+    {
+        VideoNames::Unsure
+    } else {
+        VideoNames::NoTake
+    }
 }
 
-/// Whether one word of a video's name names a take: `take` and digits, as
-/// HLAE numbers them, or the take's own folder name.
-fn is_take_word(word: &str, own: &str) -> bool {
-    word.eq_ignore_ascii_case(own)
-        || word
-            .strip_prefix("take")
-            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+/// Whether a word is `take` and digits, as HLAE numbers takes.
+fn is_take_number(word: &str) -> bool {
+    word.strip_prefix("take")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Applies `change` to a take's history and saves it. Best-effort, like
