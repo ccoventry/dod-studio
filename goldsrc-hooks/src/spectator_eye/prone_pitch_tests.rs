@@ -31,7 +31,10 @@ fn lying_still(index: u32, pitch: f32, getting_down: bool) -> Snapshot {
 }
 
 /// A frame drawn exactly on a snapshot's interpolated time, with the
-/// pitch the engine would draw there.
+/// pitch the engine would draw there: `ex_interp` after the snapshot
+/// arrived. A crawl's first zeroed snapshot first seen on such a frame has
+/// the draw time already past the last pitch sent, so its line starts at
+/// the draw time (#1922); [`frame_arriving`] sees it as it arrives.
 fn frame_at(newest: Snapshot, drawn: f32) -> Frame {
     Frame {
         time: f64::from(newest.msg_time) + INTERP,
@@ -42,6 +45,15 @@ fn frame_at(newest: Snapshot, drawn: f32) -> Frame {
         drawn,
         drawn_origin: [0.0; 3],
         clock_offset: None,
+    }
+}
+
+/// The frame on which a snapshot arrives, drawn `ex_interp` behind it,
+/// with the pitch the engine would draw there.
+fn frame_arriving(newest: Snapshot, drawn: f32) -> Frame {
+    Frame {
+        time: f64::from(newest.msg_time),
+        ..frame_at(newest, drawn)
     }
 }
 
@@ -62,12 +74,14 @@ fn with_the_end_known_a_crawl_turns_toward_the_pitch_it_ends_on() {
     let mut last = None;
     for i in 1..=5 {
         // Half-way through the crawl, on the clock, at the fifth.
-        let mut frame = frame_at(snapshot(i, 0.0, true), 0.0);
+        let newest = snapshot(i, 0.0, true);
+        // The first seen as it arrives, as the engine first sees it.
+        let mut frame = if i == 1 {
+            frame_arriving(newest, 0.0)
+        } else {
+            frame_at(newest, 0.0)
+        };
         frame.resume = Some(end);
-        if i == 1 {
-            // Seen first as it arrives, drawn `ex_interp` behind it.
-            frame.time -= INTERP;
-        }
         last = hold.body_pitch(&frame);
     }
     let expected = (wrap(LOOKING_DOWN) + up) / 2.0;
@@ -208,10 +222,9 @@ fn at_a_crawl_s_first_snapshot_the_engine_s_drawn_pitch_says_how_far_along_it_is
     let real = snapshot(0, LOOKING_DOWN, true);
     hold.body_pitch(&frame_at(real, LOOKING_DOWN));
     let zeroed = snapshot(1, 0.0, true);
-    // Seen first as it arrives, drawn `ex_interp` behind it.
-    let mut arrives = frame_at(zeroed, LOOKING_DOWN);
+    // Seen first as it arrives, as the engine first sees it.
+    let mut arrives = frame_arriving(zeroed, LOOKING_DOWN);
     arrives.resume = Some(resume_at(10, 1.0));
-    arrives.time -= INTERP;
     hold.body_pitch(&arrives);
     // By the clock three quarters of the way to the zeroed snapshot, but
     // the engine has only drawn a quarter of the way: the camera keeps
@@ -1014,9 +1027,11 @@ fn started_late(snapshots: u32) -> f64 {
 
 #[test]
 fn a_short_ex_interp_starts_a_crawl_without_a_step() {
-    // `ex_interp` shorter than a message interval (the engine's floor is
+    // `ex_interp` under about a message interval (the engine's floor is
     // 1000 / `cl_updaterate` ms): the draw time passes each newest entry,
-    // which the engine holds, before the next arrives. Without the start at
+    // which the engine holds, before the next arrives, and has already
+    // passed the last pitch sent when the crawl's first zeroed snapshot is
+    // seen. Without the start at
     // the draw time the camera stepped where a crawl started, 2.7 times the
     // slope in one frame at 0.02 and 6.0 at 0, while holding at the newest
     // entry as the engine does staircases the whole crawl. History entries
@@ -1060,4 +1075,48 @@ fn a_short_ex_interp_starts_a_crawl_from_a_level_look_without_a_step() {
         let last = scene.check(&format!("ex_interp {interp}"), slope, started_late(10));
         assert!((last - 3.0).abs() < 1e-4, "{interp}: {last}");
     }
+}
+
+#[test]
+fn at_the_stock_ex_interp_a_crawl_starts_from_the_real_snapshot_s_entry() {
+    // Entries 0.017 s before their messages, as on real demos: at
+    // `ex_interp 0.1` the crawl's first zeroed snapshot arrives with the
+    // draw time well short of the last pitch sent, so the line starts at
+    // its message and, between the two, the camera turns from the real
+    // snapshot's history entry by the pitch the engine draws, as it did
+    // before #1922. Starting it at the message instead held the camera for
+    // three frames and then turned it at the full slope.
+    let gap = 0.017;
+    let scene = line_pause_hold(|_| 0.017);
+    let entry = |i: u32| f64::from((100.0 + f64::from(i) * MESSAGES - gap) as f32);
+    let (real, zeroed) = (entry(0), entry(1));
+    let looking_down = wrap(LOOKING_DOWN);
+    // The first zeroed snapshot's own pitch: its line, from the real one's
+    // message to the end's, read at its history entry.
+    let line_from = f64::from(100.0_f32);
+    let line_to = f64::from((100.0 + 10.0 * MESSAGES) as f32);
+    let along = ((zeroed - line_from) / (line_to - line_from)) as f32;
+    let at_zeroed = looking_down + (1.0 - looking_down) * along;
+    let mut between = 0;
+    let mut turned_before_its_message = false;
+    for (time, pitch) in scene.play() {
+        let at = time - INTERP;
+        if at <= real || at >= zeroed {
+            continue;
+        }
+        between += 1;
+        // The pitch the engine draws there and, by the same fraction, the
+        // camera's.
+        let fraction = ((at - real) / (zeroed - real)) as f32;
+        let expected = looking_down + (at_zeroed - looking_down) * fraction;
+        assert!(
+            (pitch - expected).abs() < 1e-4,
+            "{at:.4}: {pitch} vs {expected}"
+        );
+        if at < line_from && pitch - looking_down > 1e-3 {
+            turned_before_its_message = true;
+        }
+    }
+    assert!(between >= 5, "{between} frames between the two");
+    assert!(turned_before_its_message);
 }

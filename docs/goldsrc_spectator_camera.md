@@ -612,18 +612,21 @@ time, the camera stepped by the line's slope times that gap on the one
 frame it passed from one pair to the next (#1895: PRE `wsod25_grp2_h1_hltv`,
 player 3 at 8:18.5, 0.20 degrees in a 6 ms frame where a crawl went on
 after a pause, 3.6 times the line's slope, and a 0.11 degree step back
-against it). With `ex_interp` shorter than a message interval (the
+against it). With `ex_interp` under about a message interval (the
 engine's floor is 1000 / `cl_updaterate` ms) the draw time passes each
 newest entry before the next arrives, and the engine holds that entry
-meanwhile. Mid-crawl the line is read on past it; a line that only starts
-once the draw time has passed the last pitch sent starts at the draw time,
-from the pitch the camera is still showing, and turns that much faster
-(#1922: in the harness the camera otherwise stepped 2.7 times the line's
-slope in one 6 ms frame at `ex_interp 0.02` and 6.0 times at 0 where a crawl
-started; holding at the newest entry, as the engine does, steps on every
-snapshot of the crawl instead). A drawn pitch that the clock's pair doesn't hold
-but the pair before or after does is taken as drawn from that pair: the
-engine's draw time runs up to a snapshot from the estimate (by the clock
+meanwhile. Mid-crawl the line is read on past it. When the draw time has
+already passed the last pitch sent as the crawl's first zeroed snapshot is
+seen, the line starts at the draw time, from the pitch the camera is still
+showing, and turns that much faster (#1922: in the harness the camera
+otherwise stepped 2.7 times the line's slope in one 6 ms frame at
+`ex_interp 0.02` and 6.0 times at 0 where a crawl started; holding at the
+newest entry, as the engine does, steps on every snapshot of the crawl
+instead). Otherwise, as at the stock 0.1, the line starts at the message and
+the camera turns from the last real snapshot's history entry, as before. A
+drawn pitch that the clock's pair doesn't hold but the pair before or
+after does is taken as drawn from that pair: the engine's draw time runs
+up to a snapshot from the estimate (by the clock
 alone the camera dipped 0.8 degrees for two frames at a crawl's start on
 PRE, and 1.5 degrees for a frame each time a crawl's 0 flickered in at 100
 updates a second on POST). A frame with no zeroed snapshot around it keeps
