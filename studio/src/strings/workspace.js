@@ -124,6 +124,10 @@ export const WORKSPACE_STRINGS = {
       + 'Its highlights and captures use the first map only; the maps after it are left out. '
       + 'Click to split it: each map of a minute or more becomes a demo of its own in the queue, in place of this one. The file itself is kept.',
     MULTI_MAP_ALREADY_SPLIT: 'Already split',
+    // Beside "Already split" on a queued demo (#1735): its maps were split
+    // next to it, but the demo is still queued in their place.
+    MULTI_MAP_ADD_PIECES: 'Add its maps',
+    multiMapAddPiecesTitle: (files) => `Put the maps already split next to this demo (${files.join(', ')}) in its place in the queue, keeping the highlights' marks, notes and status. Nothing is split again.`,
     multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${maps.join(', ')}), already split next to it: `
       + `${files.join(', ')}. This row uses the first map only.`,
     MULTI_MAP_SPLITTING: 'This demo is being split.',
@@ -383,8 +387,14 @@ export const WORKSPACE_STRINGS = {
     queueSplitDoneLine: (elapsed) => `Done in ${elapsed}: split 1 demo`,
     // The scan of the maps was cancelled or failed: the demo's row stays
     // (queue_swap.js, #1735).
-    queueSplitKept: (name) => `${name} stays in the queue: its maps were saved next to it, but their scan did not finish. Split it again to add them.`,
-    queueSplitKeptLog: (name) => `[split] queue: ${name} kept in the queue, the scan of its maps was cancelled or failed`,
+    queueSplitKept: (name) => `${name} stays in the queue: its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
+    queueSplitKeptLog: (name, elapsed) => `[split] queue: ${name} kept in the queue after ${elapsed}, the scan of its maps was cancelled or failed`,
+    // Add its maps: a row whose maps are already split next to it puts
+    // those files in its place, without splitting again (queue_split.js).
+    queueAddPiecesHead: (name) => `Adding the maps of ${name}`,
+    queueAddPiecesDoneLine: (elapsed) => `Done in ${elapsed}: added the maps of 1 demo`,
+    queueAddPiecesStartLog: (name, count) => `[split] queue: adding the ${count} map${count === 1 ? '' : 's'} already split next to ${name}`,
+    queueAddPiecesEndLog: (name, elapsed) => `[split] queue: ${name} swapped for its maps in ${elapsed}`,
     // #217: the activity log's lines when picks are in demos with several
     // maps: one per demo naming what is captured and what is left out, or
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.

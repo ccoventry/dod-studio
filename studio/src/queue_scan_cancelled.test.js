@@ -70,4 +70,23 @@ describe('scanFor', () => {
     h.scans[0].resolve({ demos: [scanned('a.dem')], unchanged: 0, copies: [], cancelled: false });
     expect(await run).toMatchObject({ ok: true, cancelled: false });
   });
+
+  it('reports the demos it put in as new rows, not the ones it rescanned, and tells onAdded as soon as they are in', async () => {
+    const demos = [scanned('queued.dem')];
+    const { scanFor } = createQueueScan({
+      getDemos: () => demos, setSelectedDemoIdx: vi.fn(), getSelectedDemoIdx: () => null,
+      selectDemoAndRenderDetail: vi.fn(), updateDemoFooter: vi.fn(), markProjectDirty: vi.fn(),
+      readScanWorkers: () => 1, offerIdenticalCopies: vi.fn(), persistAppSettings: vi.fn(),
+    });
+    const onAdded = vi.fn();
+    const run = scanFor(['C:/demos'], { onAdded });
+    await tick();
+    h.scans[0].resolve({ demos: [scanned('queued.dem'), scanned('new.dem')], unchanged: 0, copies: [], cancelled: true });
+    expect(await run).toMatchObject({ cancelled: true, added: ['C:/demos/new.dem'] });
+    expect(onAdded).toHaveBeenCalledWith(['C:/demos/new.dem']);
+  });
+
+  it('reports nothing added for no paths', async () => {
+    expect(await make().scanFor([])).toMatchObject({ ok: false, added: [] });
+  });
 });

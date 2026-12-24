@@ -22,6 +22,7 @@ import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
+import { piecesNextTo } from './split_status.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -39,7 +40,8 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   const progress = queueProgress();
 
   // The pieces are in the queue now: put the original's highlight work on
-  // them, and say what didn't carry, in the activity log.
+  // them, and say what didn't carry, in the activity log. `original` is the
+  // row that came out (queue_swap.js), whose work is the latest.
   function carryWork(original, written) {
     const pieces = written
       .map((w) => {
@@ -99,23 +101,58 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       unlisten();
     }
     showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))), 'success', 6000);
-    let swapped = false;
+    return swapPieces(demo, written, job, nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`), {
+      doneLine: STRINGS.MAIN.queueSplitDoneLine,
+    });
+  }
+
+  // The pieces `written` scanned in, in `demo`'s place, on `job`'s line
+  // (`within` the scan's share of it), and the work carried from the row
+  // that came out. Ends the line with `doneLine(elapsed)` and logs
+  // `endLog(name, elapsed)` when given, or, when the row was kept
+  // (queue_swap.js), ends it with a line, toast and log line saying so, also
+  // when the scan threw. Resolves whether the pieces took its place.
+  async function swapPieces(demo, written, job, within, { doneLine, endLog = null }) {
+    const name = fileNameOf(demo.path);
+    let from = null;
     try {
-      swapped = await swapInScanned({ getDemos, removeDemo, scan }, demo, written.map((w) => w.path), {
-        pickedFiles: true,
-        within: nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`),
-      });
-      if (swapped) carryWork(demo, written);
+      from = await swapInScanned({ getDemos, removeDemo, scan }, demo, written.map((w) => w.path), { pickedFiles: true, within });
+      if (from) carryWork(from, written);
     } finally {
-      progress.end(job, swapped
-        ? STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job)))
-        : STRINGS.MAIN.queueSplitKept(name));
+      const elapsed = durationTextMs(progress.ms(job));
+      if (from) {
+        progress.end(job, doneLine(elapsed));
+        if (endLog) logFrontendEvent(endLog(name, elapsed));
+      } else {
+        progress.end(job, STRINGS.MAIN.queueSplitKept(name));
+        showToast(STRINGS.MAIN.queueSplitKept(name), 'warning', 10000);
+        logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name, elapsed));
+      }
     }
-    if (!swapped) {
-      showToast(STRINGS.MAIN.queueSplitKept(name), 'warning', 10000);
-      logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name));
+    return Boolean(from);
+  }
+
+  // Add its maps (#1735): `files`, the pieces split_status.js found split
+  // next to `demo` (its own, or its repair's), go in its place as a split's
+  // would, the work carried, nothing written again. A Cancel Scan during a
+  // split or a Repair & Split leaves the row with its pieces on disk, and
+  // splitting again would write a second set ("name (2).dem").
+  async function addSplitPieces(demo, files) {
+    if (splitting.has(demo.path) || !files?.length) return false;
+    splitting.add(demo.path);
+    try {
+      const name = fileNameOf(demo.path);
+      const line = STRINGS.MAIN.queueAddPiecesHead(name);
+      const job = progress.begin({ text: line });
+      logFrontendEvent(STRINGS.MAIN.queueAddPiecesStartLog(name, files.length));
+      return await swapPieces(demo, piecesNextTo(demo.path, files), job,
+        nest({ job, range: [0, 100] }, [0, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`), {
+          doneLine: STRINGS.MAIN.queueAddPiecesDoneLine,
+          endLog: STRINGS.MAIN.queueAddPiecesEndLog,
+        });
+    } finally {
+      splitting.delete(demo.path);
     }
-    return swapped;
   }
 
   // Start Capture Batch's demo check: missing or changed demos (#21), as
@@ -130,7 +167,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     return ready;
   }
 
-  return { splitQueuedDemo, captureDemosReady };
+  return { splitQueuedDemo, addSplitPieces, captureDemosReady };
 }
 
 /** Past this many multi-map demos in one batch, the log counts them in one

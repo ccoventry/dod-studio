@@ -70,9 +70,9 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
 
   // The original file is kept; its row goes once the repaired demo is in,
   // and its highlights' work moves to it. Resolves to the repaired demo's
-  // queue entry (true when its scan did not add it: the original's row
-  // stays when that scan was cancelled or failed), or false when it was not
-  // repaired.
+  // queue entry, true when the original's row stayed (the scan was
+  // cancelled or failed: the repair is saved, but not in the queue), or
+  // false when it was not repaired.
   async function repairQueuedDemo(demo, { update } = {}) {
     const name = fileNameOf(demo.path);
     const line = R.queueHead(name);
@@ -105,17 +105,37 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
       return false;
     }
     showToast(repairResultText(result), 'success', 6000);
-    let swapped = false;
+    return swapRepair(demo, result.written, job, nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_ADDING}`), R.queueDoneLine);
+  }
+
+  // The repaired demo at `copy` scanned in, in `demo`'s place, on `job`'s
+  // line (`within` the scan's share of it), and the work carried from the
+  // row that came out (queue_swap.js). Resolves as repairQueuedDemo does:
+  // the copy's queue entry, or true when the original's row was kept (never
+  // an older row of the copy's: nothing was swapped).
+  async function swapRepair(demo, copy, job, within, doneLine) {
+    let from = null;
     try {
-      swapped = await swapInScanned({ getDemos, removeDemo, scan }, demo, [result.written], {
-        pickedFiles: true,
-        within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_ADDING}`),
-      });
-      if (swapped) carryWork(demo, [{ path: result.written, index: 0 }], (r) => repairCarryReport(demo, r, result.written));
+      from = await swapInScanned({ getDemos, removeDemo, scan }, demo, [copy], { pickedFiles: true, within });
+      if (from) carryWork(from, [{ path: copy, index: 0 }], (r) => repairCarryReport(from, r, copy));
     } finally {
-      endSwap(job, name, swapped, R.queueDoneLine(durationTextMs(progress.ms(job))));
+      endSwap(job, fileNameOf(demo.path), Boolean(from), doneLine, R.queueKept);
     }
-    return getDemos().find((d) => samePath(d.path, result.written)) || true;
+    return (from && getDemos().find((d) => samePath(d.path, copy))) || true;
+  }
+
+  // Add its repair (#1735): `copy`, the repair already saved next to `demo`
+  // (repaired_copy.js), goes in its place as a repair's would, the work
+  // carried, nothing repaired again. A Cancel Scan during a repair leaves
+  // the row with its repair on disk, and Repair would write a second one
+  // (`_repaired-2.dem`). Resolves as repairQueuedDemo does, so Repair first
+  // (#1983) can wait on it as on the row's Repair.
+  async function addQueuedRepair(demo, copy) {
+    const name = fileNameOf(demo.path);
+    const line = R.queueAddRepairHead(name);
+    const job = progress.begin({ text: line });
+    logFrontendEvent(R.queueAddRepairStartLog(name));
+    return swapRepair(demo, copy, job, nest({ job, range: [0, 100] }, [0, 100], `${line}: ${R.QUEUE_ADDING}`), R.queueAddRepairDoneLine);
   }
 
   // Repair & Split for a demo both damaged and multi-map: the repair, then a
@@ -147,36 +167,46 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
       return false;
     }
     showToast(R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path))), 'success', 6000);
-    let swapped = false;
+    let from = null;
     try {
-      swapped = await swapInScanned({ getDemos, removeDemo, scan }, demo, written.map((w) => w.path), {
+      from = await swapInScanned({ getDemos, removeDemo, scan }, demo, written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_REPAIR_SPLIT_ADDING}`),
       });
-      if (swapped) carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
+      if (from) carryWork(from, written, (r) => carryReport(from, r, written.map((w) => w.path)));
     } finally {
-      endSwap(job, name, swapped, R.queueRepairSplitDoneLine(durationTextMs(progress.ms(job)), written.length));
+      endSwap(job, name, Boolean(from), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length), R.queueRepairSplitKept);
     }
-    return swapped;
+    return Boolean(from);
   }
 
-  // The queue line's end once the new demos' scan is over: `doneLine`, or,
-  // when the original's row was kept (queue_swap.js), a line, toast and log
-  // line saying so.
-  function endSwap(job, name, swapped, doneLine) {
+  // The queue line's end once the new demos' scan is over: `doneLine(elapsed)`,
+  // or, when the original's row was kept (queue_swap.js), a line, toast and
+  // log line saying so, the line and toast `kept(name)`, which says which
+  // button on the row adds what was saved.
+  function endSwap(job, name, swapped, doneLine, kept) {
     const elapsed = durationTextMs(progress.ms(job));
     if (swapped) {
-      progress.end(job, doneLine);
+      progress.end(job, doneLine(elapsed));
       logFrontendEvent(R.queueEndLog(name, elapsed));
       return;
     }
-    progress.end(job, R.queueKept(name));
-    showToast(R.queueKept(name), 'warning', 10000);
+    progress.end(job, kept(name));
+    showToast(kept(name), 'warning', 10000);
     logFrontendEvent(R.queueKeptLog(name, elapsed));
   }
 
   // Repair first, before a batch or a preview, as the row's repair job (#1983).
   setCutOffRepair((demo, update) => repairQueuedDemo(demo, { update }));
 
-  return { repairQueuedDemo, repairAndSplitQueuedDemo };
+  // What a damaged row's buttons run (queue_repair_hint.js), shared by the
+  // queue row and Highlight Details' warning: Repair, Repair & Split and Add
+  // its repair, each `(demo, update)` (Add its repair's `(demo, copy)`).
+  const rowHandlers = {
+    repair: (demo, update) => repairQueuedDemo(demo, { update }),
+    repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
+    addRepair: (demo, copy) => addQueuedRepair(demo, copy),
+  };
+
+  return { repairQueuedDemo, repairAndSplitQueuedDemo, addQueuedRepair, rowHandlers };
 }

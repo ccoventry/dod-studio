@@ -183,11 +183,11 @@ export function createQueueScan({
   }
 
   // triggerAutoScan's whole result: `ok`, `cancelled` when Cancel stopped
-  // it, and `addedNothingCancelled`, set when Cancel stopped it before it
+  // it, `addedNothingCancelled`, set when Cancel stopped it before it
   // added anything (e.g. while it was still listing a whole drive's
-  // folders, #843).
+  // folders, #843), and `added` (runScan).
   function scanFor(pathsToScan, options = {}) {
-    if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, cancelled: false, addedNothingCancelled: false });
+    if (!pathsToScan || pathsToScan.length === 0) return Promise.resolve({ ok: false, cancelled: false, addedNothingCancelled: false, added: [] });
     const within = options?.within ?? null;
     if (scansInFlight > 0 && within) {
       progress.show(within.job, placed(nest(within, SCAN_STEPS.looking), {
@@ -208,9 +208,14 @@ export function createQueueScan({
   }
 
   // `onScanId(id)` tells the caller which scan it is waiting for, so it can
-  // tell that scan's progress events from any other's.
-  async function runScan(pathsToScan, { pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null } = {}) {
-    const failed = { ok: false, cancelled: false, addedNothingCancelled: false, copies: [], pickedFiles };
+  // tell that scan's progress events from any other's. `added` in the
+  // result is the paths of the demos this scan put in as new rows (not the
+  // ones it rescanned), and `onAdded(added)` hears them as soon as they are
+  // in, so a caller whose wait rejects later still knows them (queue_swap.js).
+  async function runScan(pathsToScan, { pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, onAdded = null } = {}) {
+    const addedDemos = [];
+    const addedPaths = () => addedDemos.map((d) => d.path);
+    const failed = { ok: false, cancelled: false, addedNothingCancelled: false, copies: [], pickedFiles, added: [] };
     cancelling = false;
 
     const addFilesBtn = document.querySelector('#add-files-btn');
@@ -279,7 +284,6 @@ export function createQueueScan({
       // "Add Demo Files" click to report hundreds of demos.)
       const indexByPath = new Map(getDemos().map((d, i) => [d.path, i]));
       const rescans = [];
-      const addedDemos = [];
       newlyScanned.forEach((demo) => {
         const existingIdx = indexByPath.get(demo.path);
         if (existingIdx !== undefined) {
@@ -298,6 +302,7 @@ export function createQueueScan({
           addedDemos.push(demo);
         }
       });
+      if (addedDemos.length > 0) onAdded?.(addedPaths());
       logFrontendEvent(scanEndLogLine({
         cancelled,
         ms: Date.now() - startedAt,
@@ -374,7 +379,7 @@ export function createQueueScan({
       }
       const { offered, orphaned } = splitByQueuedOriginal(copies);
       if (orphaned.length > 0) logFrontendEvent(STRINGS.COVERED_DEMOS.identicalLeftOutLog(orphaned.length, fileNameOf(orphaned[0].demo.path), fileNameOf(orphaned[0].sameAs.path)));
-      return { ok: true, cancelled, addedNothingCancelled, copies: offered, pickedFiles };
+      return { ok: true, cancelled, addedNothingCancelled, copies: offered, pickedFiles, added: addedPaths() };
     } catch (err) {
       console.error("Error scanning directories:", err);
       logFrontendEvent(scanFailedLogLine(Date.now() - startedAt, err));
@@ -384,7 +389,7 @@ export function createQueueScan({
       // else replaces it when the scan fails, so the queue is drawn again as
       // it was (or its empty state).
       restoreQueueTable();
-      return failed;
+      return { ...failed, added: addedPaths() };
     } finally {
       if (addFilesBtn) addFilesBtn.disabled = false;
       if (addFolderBtn) addFolderBtn.disabled = false;

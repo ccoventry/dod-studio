@@ -46,6 +46,29 @@ describe('damagedRepairHint', () => {
   });
 });
 
+describe('damagedRepairHint, Add its repair (#1735)', () => {
+  const COPY = 'C:/demos/kept_repaired.dem';
+  const keptDemo = { path: 'C:/demos/kept.dem', damage: { read_up_to_secs: 410.2 }, signon_maps: ['dod_anzio'] };
+  const copyOf = (answer) => ({ last: () => answer, check: vi.fn(() => Promise.resolve(answer)) });
+
+  it('offers Add its repair when a repair is saved next to the demo, naming it', () => {
+    const el = damagedRepairHint(keptDemo, { repair: vi.fn(), addRepair: vi.fn() }, { status, repairable: repairable(false), copy: copyOf(COPY) });
+    const add = el.children.find((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON);
+    expect(add.hidden).toBe(false);
+    expect(add.title).toBe(R.queueAddRepairTitle('kept_repaired.dem'));
+  });
+
+  it('hides it when no repair is saved there, and leaves it out when no handler is wired', async () => {
+    const copy = copyOf(null);
+    const el = damagedRepairHint(keptDemo, { repair: vi.fn(), addRepair: vi.fn() }, { status, repairable: repairable(false), copy });
+    await Promise.resolve();
+    expect(copy.check).toHaveBeenCalledWith('C:/demos/kept.dem');
+    expect(el.children.find((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON).hidden).toBe(true);
+    const unwired = damagedRepairHint(keptDemo, { repair: vi.fn() }, { status, repairable: repairable(false), copy: copyOf(COPY) });
+    expect(unwired.children.some((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON)).toBe(false);
+  });
+});
+
 describe('startRepair, Repair all over the row job runner (#2065 on #1983)', () => {
   it("gives each handler answer's JOB outcome", async () => {
     expect(await startRepair({ path: 'C:/d/a.dem' }, async () => true)).toBe(JOB.DONE);

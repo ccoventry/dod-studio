@@ -10,6 +10,7 @@
 
 import { demoSplitStatus } from './ipc_bridge.js';
 import { createCachedCheck } from './cached_check.js';
+import { fileNameOf } from './path_display.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
 
 /** How long an answer is reused before the folder is looked at again. */
@@ -37,4 +38,26 @@ export const splitStatus = createSplitStatusCheck({
 /** Whether `status` (native's answer, or null when unknown) says split. */
 export function isAlreadySplit(status) {
   return status?.split === true;
+}
+
+/** The full path of `name`, a file next to the demo at `demoPath`, with the
+ *  demo's own separator. */
+export function pathNextTo(demoPath, name) {
+  const path = String(demoPath || '');
+  return path.slice(0, path.length - fileNameOf(path).length) + name;
+}
+
+/**
+ * The pieces `files` (an answer's file names, split next to the demo at
+ * `demoPath`) as a split's Written list, `[{ path, index }]`: `index` the
+ * map's place in the demo from Split Maps' `_split<N>_` name, which tells
+ * split_carry.js which piece holds the first map's highlights. A piece named
+ * the way splits did before `_split<N>` has no index, and split_carry.js then
+ * goes by the map's name. Pure.
+ */
+export function piecesNextTo(demoPath, files) {
+  return (files || []).map((name) => {
+    const n = /_split(\d+)_[^\\/]*\.dem$/i.exec(name);
+    return { path: pathNextTo(demoPath, name), index: n ? Number(n[1]) - 1 : undefined };
+  });
 }

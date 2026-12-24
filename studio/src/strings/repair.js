@@ -204,7 +204,15 @@ export const REPAIR_STRINGS = {
     queueEndLog: (name, elapsed) => `[repair] queue: ${name} swapped for its repair in ${elapsed}`,
     // The scan of the repaired demo (or its maps) was cancelled or failed:
     // the original's row stays (queue_swap.js, #1735).
-    queueKept: (name) => `${name} stays in the queue: its repair was saved next to it, but the scan of it did not finish. Repair it again to add it.`,
+    queueKept: (name) => `${name} stays in the queue: its repair was saved next to it, but the scan of it did not finish. Press Add its repair on its row to add it.`,
+    queueRepairSplitKept: (name) => `${name} stays in the queue: its repair and its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
+    // Add its repair: a row whose repair is already saved next to it puts
+    // that file in its place, without repairing again (queue_repair.js).
+    QUEUE_ADD_REPAIR_BUTTON: 'Add its repair',
+    queueAddRepairTitle: (file) => `Put the repair already saved next to this demo (${file}) in its place in the queue, keeping the highlights' marks, notes and status. Nothing is repaired again.`,
+    queueAddRepairHead: (name) => `Adding the repair of ${name}`,
+    queueAddRepairDoneLine: (elapsed) => `Done in ${elapsed}: added the repair of 1 demo`,
+    queueAddRepairStartLog: (name) => `[repair] queue: adding the repair already saved next to ${name}`,
     queueKeptLog: (name, elapsed) => `[repair] queue: ${name} kept in the queue after ${elapsed}, the scan of its repair was cancelled or failed`,
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',

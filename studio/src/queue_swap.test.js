@@ -13,6 +13,14 @@ vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./cut_off_demos.js', () => ({ setCutOffRepair: vi.fn() }));
 vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn() }));
 vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
+// The carry itself is split_carry.js's (its own tests): here, which row it
+// reads and which pieces it is given.
+vi.mock('./split_carry.js', () => ({
+  matchSplitHighlights: vi.fn(() => ({ carried: [], uncarried: [] })),
+  applyCarriedWork: vi.fn(() => ({})),
+  carryReport: vi.fn(() => ({ log: [], toast: null })),
+}));
+vi.mock('./repair_carry.js', () => ({ repairCarryReport: vi.fn(() => ({ log: [], toast: null })) }));
 vi.mock('./queue_progress.js', () => ({
   SPLIT_SHARE: 70,
   nest: vi.fn(() => ({})),
@@ -25,26 +33,40 @@ const { createQueueSplit } = await import('./queue_split.js');
 const { createQueueRepair } = await import('./queue_repair.js');
 const { logFrontendEvent, splitDemoAuto, repairDemo } = await import('./ipc_bridge.js');
 const { repairThenSplit } = await import('./repair_split.js');
+const { matchSplitHighlights } = await import('./split_carry.js');
 const { showToast } = await import('./toast.js');
 const { STRINGS } = await import('./strings.js');
 const { durationTextMs } = await import('./time_format.js');
 
 const demo = (name) => ({ path: `C:/demos/${name}`, name, streaks: [] });
 
-/** A queue whose scan puts `adds` (demos) in, then resolves `result`; it
- *  records whether `original` was still queued when the scan ran. */
-function queueWith(demos, { adds = [], result = { ok: true, cancelled: false }, original = null } = {}) {
+/**
+ * A queue whose scan, like queue_scan.js's, puts `adds` (demos) in, tells
+ * `onAdded` the paths it put in as new rows, then resolves `result` with
+ * `added` (or, with `throws`, rejects after adding). `before(q)` runs at the
+ * start of the scan's turn, for what another scan did meanwhile. It records
+ * whether `original` was still queued when the scan ran.
+ */
+function queueWith(demos, { adds = [], result = { ok: true, cancelled: false }, original = null, before = null, throws = null } = {}) {
   const q = { demos: [...demos], heldDuringScan: null };
   q.getDemos = () => q.demos;
   q.removeDemo = vi.fn((d) => { q.demos = q.demos.filter((x) => x !== d); });
-  q.scan = vi.fn(async () => {
+  q.scan = vi.fn(async (paths, opts = {}) => {
+    before?.(q);
     q.heldDuringScan = original ? q.demos.includes(original) : null;
+    const added = [];
     adds.forEach((d) => {
       const i = q.demos.findIndex((x) => x.path === d.path);
-      if (i === -1) q.demos.push(d);
-      else q.demos[i] = d; // a rescan puts a new object in the same row
+      if (i === -1) {
+        q.demos.push(d);
+        added.push(d.path);
+      } else {
+        q.demos[i] = d; // a rescan puts a new object in the same row
+      }
     });
-    return result;
+    if (added.length > 0) opts.onAdded?.(added);
+    if (throws) throw throws;
+    return { ...result, added };
   });
   return q;
 }
@@ -59,22 +81,22 @@ describe('swapInScanned', () => {
 
   it('keeps the original row in the queue while the scan runs, and takes it out once its demos are in', async () => {
     const q = queueWith([original], { adds: [piece1, piece2], original });
-    expect(await swapInScanned(q, original, paths, { pickedFiles: true })).toBe(true);
+    expect(await swapInScanned(q, original, paths, { pickedFiles: true })).toBe(original);
     expect(q.heldDuringScan).toBe(true);
-    expect(q.scan).toHaveBeenCalledWith(paths, { pickedFiles: true });
+    expect(q.scan).toHaveBeenCalledWith(paths, expect.objectContaining({ pickedFiles: true }));
     expect(q.demos).toEqual([piece1, piece2]);
   });
 
   it('keeps the original when Cancel stopped the scan before it added anything', async () => {
     const q = queueWith([original], { result: { ok: true, cancelled: true, addedNothingCancelled: true } });
-    expect(await swapInScanned(q, original, paths)).toBe(false);
+    expect(await swapInScanned(q, original, paths)).toBeNull();
     expect(q.demos).toEqual([original]);
     expect(q.removeDemo).not.toHaveBeenCalled();
   });
 
   it('takes the demos a cancelled scan added back out, and keeps the original', async () => {
     const q = queueWith([original], { adds: [piece1], result: { ok: true, cancelled: true, addedNothingCancelled: false } });
-    expect(await swapInScanned(q, original, paths)).toBe(false);
+    expect(await swapInScanned(q, original, paths)).toBeNull();
     expect(q.demos).toEqual([original]);
   });
 
@@ -82,13 +104,26 @@ describe('swapInScanned', () => {
     const other = demo('other.dem');
     const queuedPiece = { ...piece1 };
     const q = queueWith([other, queuedPiece, original], { adds: [piece1, piece2], result: { ok: true, cancelled: true } });
-    expect(await swapInScanned(q, original, paths)).toBe(false);
+    expect(await swapInScanned(q, original, paths)).toBeNull();
     expect(q.demos).toEqual([other, piece1, original]);
   });
 
-  it('keeps the original when the scan failed', async () => {
-    const q = queueWith([original], { result: { ok: false, cancelled: false } });
-    expect(await swapInScanned(q, original, paths)).toBe(false);
+  it('leaves in a piece another scan added while this one waited its turn, and its work', async () => {
+    // An Add Folder ahead in the chain lists the new piece 1 and adds it;
+    // the user marks a highlight on it; then Cancel stops this scan, which
+    // added piece 2 only.
+    const marked = { ...piece1, streaks: [{ notes: 'keep me' }] };
+    const q = queueWith([original], {
+      adds: [piece2], result: { ok: true, cancelled: true },
+      before: (queue) => { queue.demos.push(marked); },
+    });
+    expect(await swapInScanned(q, original, paths)).toBeNull();
+    expect(q.demos).toEqual([original, marked]);
+  });
+
+  it('keeps the original when the scan failed, and takes out what it added first', async () => {
+    const q = queueWith([original], { adds: [piece1], result: { ok: false, cancelled: false } });
+    expect(await swapInScanned(q, original, paths)).toBeNull();
     expect(q.demos).toEqual([original]);
   });
 
@@ -98,12 +133,28 @@ describe('swapInScanned', () => {
     await expect(swapInScanned(q, original, paths)).rejects.toThrow('boom');
     expect(q.demos).toEqual([original]);
   });
+
+  it('takes the pieces back out when the scan rejects after adding them, and rejects', async () => {
+    const q = queueWith([original], { adds: [piece1], throws: new Error('copies question failed') });
+    await expect(swapInScanned(q, original, paths)).rejects.toThrow('copies question failed');
+    expect(q.demos).toEqual([original]);
+  });
+
+  it('takes out the row at the original\'s path when another scan rescanned it into a new object meanwhile', async () => {
+    const rescanned = { ...original, streaks: [{ notes: 'rescanned' }] };
+    const q = queueWith([original], {
+      adds: [piece1, piece2],
+      before: (queue) => { queue.demos[0] = rescanned; },
+    });
+    expect(await swapInScanned(q, original, paths)).toBe(rescanned);
+    expect(q.demos).toEqual([piece1, piece2]);
+  });
 });
 
 describe('Split Maps from the queue', () => {
   const original = demo('two_maps.dem');
-  const piece1 = demo('two_maps_1_dod_anzio.dem');
-  const piece2 = demo('two_maps_2_dod_flash.dem');
+  const piece1 = demo('two_maps_split1_anzio.dem');
+  const piece2 = demo('two_maps_split2_flash.dem');
   const written = [{ path: piece1.path, index: 0 }, { path: piece2.path, index: 1 }];
 
   function split(q) {
@@ -121,13 +172,66 @@ describe('Split Maps from the queue', () => {
     expect(q.demos).toEqual([piece1, piece2]);
   });
 
-  it('keeps the demo when Cancel Scan stops the scan of its maps, and says so', async () => {
+  it('keeps the demo when Cancel Scan stops the scan of its maps, and says so, with how long it took', async () => {
     splitDemoAuto.mockResolvedValueOnce(written);
     const q = queueWith([original], { adds: [piece1], result: { ok: true, cancelled: true } });
     expect(await split(q).splitQueuedDemo(original)).toBe(false);
     expect(q.demos).toEqual([original]);
     expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueSplitKept('two_maps.dem'), 'warning', 10000);
-    expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSplitKeptLog('two_maps.dem'));
+    expect(STRINGS.MAIN.queueSplitKept('two_maps.dem')).toContain('Add its maps');
+    expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSplitKeptLog('two_maps.dem', durationTextMs(0)));
+    expect(STRINGS.MAIN.queueSplitKeptLog('two_maps.dem', '2.0 s')).toContain('after 2.0 s');
+  });
+
+  it('says the demo stays when the scan of its maps rejects, and takes the pieces back out', async () => {
+    splitDemoAuto.mockResolvedValueOnce(written);
+    const q = queueWith([original], { adds: [piece1], throws: new Error('boom') });
+    await expect(split(q).splitQueuedDemo(original)).rejects.toThrow('boom');
+    expect(q.demos).toEqual([original]);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueSplitKept('two_maps.dem'), 'warning', 10000);
+    expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueSplitKeptLog('two_maps.dem', durationTextMs(0)));
+  });
+
+  it('carries the work from the row at its path when a rescan replaced it while the scan waited', async () => {
+    splitDemoAuto.mockResolvedValueOnce(written);
+    const rescanned = { ...original, streaks: [{ notes: 'latest' }] };
+    const q = queueWith([original], { adds: [piece1, piece2], before: (queue) => { queue.demos[0] = rescanned; } });
+    expect(await split(q).splitQueuedDemo(original)).toBe(true);
+    expect(q.demos).toEqual([piece1, piece2]);
+    expect(matchSplitHighlights).toHaveBeenCalledWith(rescanned, expect.any(Array));
+  });
+
+  it('Add its maps after a kept split puts the pieces already on disk in, carries the work, and writes nothing again', async () => {
+    splitDemoAuto.mockResolvedValueOnce(written);
+    const kept = queueWith([original], { adds: [piece1], result: { ok: true, cancelled: true } });
+    const queueSplit = split(kept);
+    expect(await queueSplit.splitQueuedDemo(original)).toBe(false);
+    expect(kept.demos).toEqual([original]);
+
+    // The same queue; its next scan finishes.
+    kept.scan.mockImplementationOnce(async (paths, opts = {}) => {
+      kept.demos.push(piece1, piece2);
+      opts.onAdded?.([piece1.path, piece2.path]);
+      return { ok: true, cancelled: false, added: [piece1.path, piece2.path] };
+    });
+    matchSplitHighlights.mockClear();
+    expect(await queueSplit.addSplitPieces(original, ['two_maps_split1_anzio.dem', 'two_maps_split2_flash.dem'])).toBe(true);
+    expect(splitDemoAuto).toHaveBeenCalledTimes(1);
+    expect(kept.scan).toHaveBeenLastCalledWith([piece1.path, piece2.path], expect.objectContaining({ pickedFiles: true }));
+    expect(kept.demos).toEqual([piece1, piece2]);
+    const [from, pieces] = matchSplitHighlights.mock.calls[0];
+    expect(from).toBe(original);
+    expect(pieces.map((p) => [p.path, p.splitIndex])).toEqual([[piece1.path, 0], [piece2.path, 1]]);
+    expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueAddPiecesStartLog('two_maps.dem', 2));
+    expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.MAIN.queueAddPiecesEndLog('two_maps.dem', durationTextMs(0)));
+  });
+
+  it('Add its maps keeps the demo again when its scan is cancelled', async () => {
+    const q = queueWith([original], { adds: [piece1], result: { ok: true, cancelled: true } });
+    expect(await split(q).addSplitPieces(original, ['two_maps_split1_anzio.dem', 'two_maps_split2_flash.dem'])).toBe(false);
+    expect(q.demos).toEqual([original]);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.MAIN.queueSplitKept('two_maps.dem'), 'warning', 10000);
+    expect(splitDemoAuto).not.toHaveBeenCalled();
   });
 });
 
@@ -157,14 +261,46 @@ describe('Repair and Repair & Split from the queue', () => {
     expect(await repair(q).repairQueuedDemo(original)).toBe(true);
     expect(q.demos).toEqual([original]);
     expect(showToast).toHaveBeenCalledWith(STRINGS.REPAIR.queueKept('damaged.dem'), 'warning', 10000);
+    expect(STRINGS.REPAIR.queueKept('damaged.dem')).toContain('Add its repair');
     expect(logFrontendEvent.mock.calls.map((c) => c[0])).toContain(STRINGS.REPAIR.queueKeptLog('damaged.dem', durationTextMs(0)));
   });
 
-  it('keeps the demo when Cancel Scan stops the scan of its Repair & Split pieces', async () => {
-    const piece = demo('damaged_repaired_1_dod_anzio.dem');
+  it('resolves true, not the older row, when a cancelled repair\'s copy was queued before', async () => {
+    // A folder scan queues <name>_repaired.dem next to its original.
+    const queuedCopy = { ...repaired };
+    repairDemo.mockResolvedValueOnce({ verdict: 'repaired', written: repaired.path, holes: [], percent_kept: 99.5 });
+    const q = queueWith([original, queuedCopy], { result: { ok: true, cancelled: true } });
+    expect(await repair(q).repairQueuedDemo(original)).toBe(true);
+    expect(q.demos).toEqual([original, queuedCopy]);
+  });
+
+  it('Add its repair puts the repair already on disk in, carries the work from the row, and repairs nothing again', async () => {
+    const q = queueWith([original], { adds: [repaired], original });
+    expect(await repair(q).addQueuedRepair(original, repaired.path)).toBe(repaired);
+    expect(repairDemo).not.toHaveBeenCalled();
+    expect(q.scan).toHaveBeenCalledWith([repaired.path], expect.objectContaining({ pickedFiles: true }));
+    expect(q.demos).toEqual([repaired]);
+    const [from, pieces] = matchSplitHighlights.mock.calls[0];
+    expect(from).toBe(original);
+    expect(pieces.map((p) => [p.path, p.splitIndex])).toEqual([[repaired.path, 0]]);
+    expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.REPAIR.queueAddRepairStartLog('damaged.dem'));
+    expect(logFrontendEvent).toHaveBeenCalledWith(STRINGS.REPAIR.queueEndLog('damaged.dem', durationTextMs(0)));
+  });
+
+  it('Add its repair keeps the demo again when its scan is cancelled, and resolves true', async () => {
+    const q = queueWith([original], { adds: [repaired], result: { ok: true, cancelled: true } });
+    expect(await repair(q).addQueuedRepair(original, repaired.path)).toBe(true);
+    expect(q.demos).toEqual([original]);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.REPAIR.queueKept('damaged.dem'), 'warning', 10000);
+  });
+
+  it('keeps the demo when Cancel Scan stops the scan of its Repair & Split pieces, pointing to Add its maps', async () => {
+    const piece = demo('damaged_repaired_split1_anzio.dem');
     repairThenSplit.mockResolvedValueOnce({ result: { holes: [1] }, written: [{ path: piece.path, index: 0 }] });
     const q = queueWith([original], { adds: [piece], result: { ok: true, cancelled: true } });
     expect(await repair(q).repairAndSplitQueuedDemo(original)).toBe(false);
     expect(q.demos).toEqual([original]);
+    expect(showToast).toHaveBeenCalledWith(STRINGS.REPAIR.queueRepairSplitKept('damaged.dem'), 'warning', 10000);
+    expect(STRINGS.REPAIR.queueRepairSplitKept('damaged.dem')).toContain('Add its maps');
   });
 });

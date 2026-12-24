@@ -74,11 +74,13 @@ const pickedCount = (demo) => (demo?.streaks || []).filter((s) => s.selected ===
 /**
  * What Repair first left out of a batch (#1983): for each demo of `before`
  * (the picked demos before it) with picked highlights, the demo now in
- * `after` (the queue read again) under its own path or, when `repaired` maps
- * it to a copy, the copy's. `[{ name, missing, count }]`: `missing` when
- * neither is in the queue (a copy whose scan failed or was cancelled, a
- * repair whose scan or carry threw), else `count` picked highlights fewer
- * than before (work that did not carry). Only the demos `repaired` holds are
+ * `after` (the queue read again): its copy's, when `repaired` maps it to
+ * one, else its own. `[{ name, missing, count }]`: `missing` when it was
+ * repaired but its copy is not in the queue (the copy's scan failed or was
+ * cancelled, or the repair's scan or carry threw: the original's row stays
+ * then, #1735, still cut off, so the batch does not start on it, as a
+ * Launch Preview does not), or neither is there; else `count` picked
+ * highlights fewer than before (work that did not carry). Only the demos `repaired` holds are
  * compared: the queue stays editable while Repair first runs, and a pick
  * taken off another demo meanwhile is the user's, not the repair's. Empty
  * when nothing was lost. Pure.
@@ -90,8 +92,7 @@ export function picksLostByRepair(before, after, repaired) {
     const had = pickedCount(demo);
     if (had === 0) continue;
     const copy = repaired?.get(demo.path);
-    const now = (after || []).find((d) => samePath(d.path, demo.path))
-      || (copy && (after || []).find((d) => samePath(d.path, copy.path)));
+    const now = copy && (after || []).find((d) => samePath(d.path, copy.path));
     const name = fileNameOf(demo.path);
     if (!now) lost.push({ name, missing: true, count: had });
     else if (pickedCount(now) < had) lost.push({ name, missing: false, count: had - pickedCount(now) });
@@ -155,9 +156,10 @@ function waitOnRowJob(run, job) {
  *  on, not started again; when that is a Repair & Split, the demo is now its
  *  pieces and is listed in `split`. Resolves to `{ repaired, split,
  *  cancelled }`: `repaired` a Map from each repaired path to the queue entry
- *  of its repaired copy (null when the scan did not add it, or threw: a
- *  repair throws only after it wrote the copy and took the original's row
- *  out); the ones not repaired are logged and played as they are. */
+ *  of its repaired copy (null when it is not in the queue: its scan was
+ *  cancelled or failed, or the job threw after it wrote the copy, and the
+ *  original's row stays, still cut off, queue_swap.js); the ones not
+ *  repaired are logged and played as they are. */
 async function repairEach(found, demos, { preview, repair, log, onRepair, now, endedSince }) {
   const R = STRINGS.REPAIR;
   const started = now();
@@ -224,7 +226,8 @@ async function repairEach(found, demos, { preview, repair, log, onRepair, now, e
  * so the picks are the user's to check, and this is logged);
  * `repaired` maps each path repaired to the queue entry of its repaired
  * copy, which the queue holds in its place now (null when the copy is not
- * in it); `tried` true when Repair first ran, so the queue may have changed.
+ * in it and the original's row stayed); `tried` true when Repair first ran,
+ * so the queue may have changed.
  * Every answer is logged.
  */
 export async function confirmCutOffDemos(paths, { preview = false, demos, onRepair = () => {}, find = demosWithoutDirectory, confirm = themedConfirm, log = logFrontendEvent, repair = repairQueued, now = () => Date.now(), jobsEnded = repairJobsEnded, endedSince = repairEndedSince } = {}) {

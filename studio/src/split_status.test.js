@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ demoSplitStatus: vi.fn() }));
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 
-const { createSplitStatusCheck, isAlreadySplit, RECHECK_AFTER_MS } = await import('./split_status.js');
+const { createSplitStatusCheck, isAlreadySplit, RECHECK_AFTER_MS, pathNextTo, piecesNextTo } = await import('./split_status.js');
 
 const SPLIT = { split: true, files: ['a_split1_armory.dem', 'a_split2_anzio.dem'] };
 const NOT_SPLIT = { split: false, files: [] };
@@ -71,5 +71,24 @@ describe('isAlreadySplit', () => {
     expect(isAlreadySplit(NOT_SPLIT)).toBe(false);
     expect(isAlreadySplit({ split: false, files: ['a_split1_armory.dem'] })).toBe(false);
     expect(isAlreadySplit(null)).toBe(false);
+  });
+});
+
+describe('piecesNextTo (#1735, Add its maps)', () => {
+  it("gives each piece's full path with the demo's separator and its map's place from the _split<N>_ name", () => {
+    expect(piecesNextTo('C:\\demos\\a.dem', ['a_split1_armory.dem', 'a_split3_anzio.dem'])).toEqual([
+      { path: 'C:\\demos\\a_split1_armory.dem', index: 0 },
+      { path: 'C:\\demos\\a_split3_anzio.dem', index: 2 },
+    ]);
+    expect(piecesNextTo('C:/demos/a.dem', ['a_repaired_split2_anzio.dem'])).toEqual([{ path: 'C:/demos/a_repaired_split2_anzio.dem', index: 1 }]);
+  });
+
+  it('leaves the index out for a piece named the way splits did before _split<N>', () => {
+    expect(piecesNextTo('C:/demos/a.dem', ['a_dod_armory.dem'])).toEqual([{ path: 'C:/demos/a_dod_armory.dem', index: undefined }]);
+    expect(piecesNextTo('C:/demos/a.dem', null)).toEqual([]);
+  });
+
+  it('puts a name next to a demo', () => {
+    expect(pathNextTo('D:\\x\\m.dem', 'm_repaired.dem')).toBe('D:\\x\\m_repaired.dem');
   });
 });
