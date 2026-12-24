@@ -9,10 +9,16 @@ workflow files as text (no YAML package needed).
 """
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from test_workflow_limits import jobs, without_comments  # noqa: E402
+
 GITHUB = Path(__file__).resolve().parent.parent
+REPO = GITHUB.parent
 FILES = sorted((GITHUB / "workflows").glob("*.yml")) + sorted((GITHUB / "actions").glob("*/action.yml"))
 
 # `uses: owner/repo@<40 hex> # <what it is>`, the release workflows' form.
@@ -82,7 +88,7 @@ class PinTests(unittest.TestCase):
 
     def test_rust_toolchain_always_names_its_toolchain(self):
         # Master's action requires `toolchain:`; naming it in every use also
-        # keeps a job meant for the pinned 1.98.1 from getting another Rust.
+        # keeps a job from getting another Rust than the pinned one.
         for path in FILES:
             lines = path.read_text(encoding="utf-8").split("\n")
             for i, line in enumerate(lines):
@@ -95,6 +101,59 @@ class PinTests(unittest.TestCase):
                     step.append(nxt)
                 with self.subTest(file=path.name, line=i + 1):
                     self.assertRegex("\n".join(step), r"(?m)^\s+toolchain: \S+$")
+
+
+def rust_versions():
+    """{version: the files that install it}, from every `toolchain:` line."""
+    versions = {}
+    for path in FILES:
+        for v in re.findall(r"(?m)^\s+toolchain: (\S+)$", path.read_text(encoding="utf-8")):
+            versions.setdefault(v, set()).add(path.name)
+    return versions
+
+
+class OneRustTests(unittest.TestCase):
+    """What ships is built by the compiler its tests ran on (#2158): CI, the web
+    analyzer and the releases move to a new Rust together or not at all."""
+
+    def test_every_toolchain_line_names_one_pinned_rust(self):
+        versions = rust_versions()
+        self.assertEqual(len(versions), 1, versions)
+        self.assertRegex(next(iter(versions)), r"^\d+\.\d+\.\d+$")
+
+    def test_a_job_that_runs_cargo_installs_the_pinned_rust(self):
+        # Without the step it would get whatever Rust the runner image has.
+        # `cargo audit` and `cargo install` don't build this repo's code.
+        checked = 0
+        for path in FILES:
+            text = without_comments(path.read_text(encoding="utf-8"))
+            # A composite action is one list of steps, so it counts as one job.
+            for job, body in (jobs(text) if "\njobs:\n" in text else {"steps": text}).items():
+                runs = "\n".join(run_scripts(body))
+                with self.subTest(file=path.name, job=job):
+                    self.assertNotRegex(runs, r"cargo \+|rustup (default|override)")
+                    if re.search(r"\bcargo (?!install\b|audit\b)|\btauri (?:-- )?build\b", runs) or "tauri-apps/tauri-action@" in body:
+                        checked += 1
+                        self.assertIn("uses: dtolnay/rust-toolchain@", body)
+        self.assertGreater(checked, 5)
+
+    def test_the_commands_people_copy_name_the_same_rust(self):
+        # A bump that misses one leaves someone formatting or linting with the
+        # old Rust, and CI red on code their own check passed.
+        # These files aren't in ci_changes.py's list for this job: a bump changes
+        # a workflow, which runs everything, and a docs-only PR stays free of it
+        # (the push to dev still checks it).
+        pinned = next(iter(rust_versions()))
+        docs = [p for p in (REPO / "docs").rglob("*.md") if "archive" not in p.parts]
+        kit = (REPO / "tools" / "agent-kit").glob("*.md")
+        named = re.compile(r"rustup (?:run|toolchain install) (\d\S+)|one pinned version \(([\d.]+)\)")
+        found = 0
+        for path in [REPO / "CLAUDE.md", *docs, *kit, *FILES]:
+            for m in named.finditer(path.read_text(encoding="utf-8")):
+                found += 1
+                with self.subTest(file=path.name, text=m.group(0)):
+                    self.assertEqual(m.group(1) or m.group(2), pinned)
+        self.assertGreater(found, 5)
 
 
 class DependabotTests(unittest.TestCase):
