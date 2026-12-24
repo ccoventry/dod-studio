@@ -4,6 +4,10 @@
 //!     cargo run --release -p native --example find_multi_map -- <folder>... [--check]
 //!
 //! `--check` also fully parses each one found and compares the map lists.
+//!
+//! It looks in the analyzer cache of test builds and examples, in the temp
+//! folder (`native::analyzer_cache_root`, #2030), not Studio's: a demo that isn't
+//! there, and that no earlier look for maps remembers, is read from its file.
 
 use std::sync::atomic::AtomicBool;
 
