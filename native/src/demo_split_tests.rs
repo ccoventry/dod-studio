@@ -386,27 +386,35 @@ fn split_names_match_the_table_the_studio_matches_pieces_by() {
     }
 }
 
-/// `ci_fixture.dem` with its directory count zeroed, as a zero-filled
-/// directory reads (#2059's file shape, #2148).
+/// `ci_fixture.dem` with its directory count zeroed and every frame whole
+/// (#2148).
 fn with_empty_directory(mut bytes: Vec<u8>) -> Vec<u8> {
     let directory = usize::try_from(dod::le::i32_at(&bytes, 540).unwrap()).unwrap();
     bytes[directory..directory + 4].copy_from_slice(&0i32.to_le_bytes());
     bytes
 }
 
-/// The strict parse accepts such a directory and gives a demo with no
-/// entries: its maps are none rather than a read of an entry that isn't
-/// there.
+/// A copy that stopped after Windows gave the file its full size (#2059): the
+/// directory is among the zeros, but the recording itself breaks where they
+/// start, so the split says where and points at the repair.
 #[test]
-fn a_demo_whose_directory_lists_nothing_has_no_maps() {
-    let demo = dem::open_demo_from_bytes(&with_empty_directory(ci_fixture()))
-        .expect("the strict parse accepts a count of 0");
-    assert!(demo.directory.entries.is_empty());
-    assert!(segments(&demo).is_empty());
+fn the_maps_of_a_copy_that_stopped_at_full_size_ask_for_a_repair() {
+    let mut bytes = ci_fixture();
+    let stopped = bytes.len() * 2 / 3;
+    bytes[stopped..].fill(0);
+    assert!(quick_segments(&bytes).is_none());
+    let hole = analysis::repair::find_first_hole(&bytes).expect("a break to repair");
+    let asks_for_repair =
+        crate::messages::repair::split_needs_repair(&analysis::integrity::clock(hole.after_secs));
+    let dir = crate::test_support::Scratch::new("split_stopped_copy_maps");
+    let demo = dir.path().join("stopped.dem");
+    std::fs::write(&demo, &bytes).unwrap();
+    assert_eq!(quick_demo_segments(&demo).unwrap_err(), asks_for_repair);
+    assert_eq!(demo_segments(&demo).unwrap_err(), asks_for_repair);
 }
 
-/// The quick walk refuses a count of 0, and the full parse it falls back to
-/// says why the maps can't be found instead of listing none.
+/// The quick walk and the full parse it falls back to both refuse a count of
+/// 0, and the error says in plain words why the maps can't be found.
 #[test]
 fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
     let bytes = with_empty_directory(ci_fixture());
