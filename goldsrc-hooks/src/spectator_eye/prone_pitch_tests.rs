@@ -64,6 +64,10 @@ fn with_the_end_known_a_crawl_turns_toward_the_pitch_it_ends_on() {
         // Half-way through the crawl, on the clock, at the fifth.
         let mut frame = frame_at(snapshot(i, 0.0, true), 0.0);
         frame.resume = Some(end);
+        if i == 1 {
+            // Seen first as it arrives, drawn `ex_interp` behind it.
+            frame.time -= INTERP;
+        }
         last = hold.body_pitch(&frame);
     }
     let expected = (wrap(LOOKING_DOWN) + up) / 2.0;
@@ -204,6 +208,11 @@ fn at_a_crawl_s_first_snapshot_the_engine_s_drawn_pitch_says_how_far_along_it_is
     let real = snapshot(0, LOOKING_DOWN, true);
     hold.body_pitch(&frame_at(real, LOOKING_DOWN));
     let zeroed = snapshot(1, 0.0, true);
+    // Seen first as it arrives, drawn `ex_interp` behind it.
+    let mut arrives = frame_at(zeroed, LOOKING_DOWN);
+    arrives.resume = Some(resume_at(10, 1.0));
+    arrives.time -= INTERP;
+    hold.body_pitch(&arrives);
     // By the clock three quarters of the way to the zeroed snapshot, but
     // the engine has only drawn a quarter of the way: the camera keeps
     // the pitch the engine was leaving, not a dip toward level.
@@ -767,9 +776,12 @@ fn an_end_given_a_little_late_is_replaced_once_it_has_passed() {
 
 /// Messages 0.033 s apart, as in `wsod25_grp2_h1_hltv`.
 const MESSAGES: f64 = 0.033;
+/// A [`Scene`]'s frames are this far apart.
+const FRAME: f64 = 0.006;
 
 /// A stretch of snapshots drawn every 6 ms the engine's way: between the
-/// history entries either side of the draw time, by the pitches sent.
+/// history entries either side of the draw time, by the pitches sent, and
+/// held at the newest once the draw time has passed it.
 struct Scene {
     /// How long before its message snapshot `i`'s history entry is.
     gap: fn(u32) -> f64,
@@ -780,6 +792,8 @@ struct Scene {
     /// the newest.
     end: fn(u32) -> Option<u32>,
     count: u32,
+    /// `ex_interp`: how far behind the clock it is drawn.
+    interp: f64,
 }
 
 impl Scene {
@@ -806,12 +820,12 @@ impl Scene {
         let mut hold = PronePitch::new();
         let mut shown = Vec::new();
         let mut time = message(0);
-        while time < message(self.count - 1) + INTERP {
+        while time < message(self.count - 1) + self.interp.max(MESSAGES) {
             let newest = snapshots
                 .iter()
                 .rposition(|s| f64::from(s.msg_time) <= time)
                 .unwrap();
-            let at = time - INTERP;
+            let at = time - self.interp;
             let history = &snapshots[..=newest];
             let after = history
                 .iter()
@@ -833,10 +847,11 @@ impl Scene {
                 time,
                 resume,
                 drawn,
+                interp: self.interp,
                 ..frame_at(snapshots[newest], drawn)
             };
             shown.push((time, hold.body_pitch(&frame).unwrap_or(drawn)));
-            time += 0.006;
+            time += FRAME;
         }
         shown
     }
@@ -887,6 +902,7 @@ fn line_pause_hold(gap: fn(u32) -> f64) -> Scene {
         },
         end: |i| (i < 10).then_some(10),
         count: 14,
+        interp: INTERP,
     }
 }
 
@@ -934,6 +950,7 @@ fn a_new_line_after_the_pause_starts_without_a_step() {
             _ => None,
         },
         count: 24,
+        interp: INTERP,
     };
     let steeper = slope_of(LOOKING_DOWN, 1.0, 10).max(slope_of(1.0, 3.0, 9));
     let last = scene.check("new line", steeper, over_the_end(0.017));
@@ -955,6 +972,7 @@ fn a_crawl_ending_on_a_level_look_has_no_step() {
             },
             end: |i| (i < 10).then_some(10),
             count: 14,
+            interp: INTERP,
         };
         let slope = slope_of(LOOKING_DOWN, 0.0, 10);
         let last = scene.check(&format!("ends level, gap {gap}"), slope, over_the_end(gap));
@@ -974,6 +992,7 @@ fn a_crawl_starting_from_a_level_look_has_no_step() {
             },
             end: |i| (i < 10).then_some(10),
             count: 14,
+            interp: INTERP,
         };
         let slope = slope_of(0.0, 3.0, 10);
         let last = scene.check(
@@ -982,5 +1001,63 @@ fn a_crawl_starting_from_a_level_look_has_no_step() {
             over_the_end(gap),
         );
         assert!((last - 3.0).abs() < 1e-4, "{gap}: {last}");
+    }
+}
+
+/// How much steeper than its slope a line can turn where it starts at the
+/// draw time: up to a message and a frame after the last pitch sent, of a
+/// line `snapshots` messages long (#1922).
+fn started_late(snapshots: u32) -> f64 {
+    let line = f64::from(snapshots) * MESSAGES;
+    line / (line - MESSAGES - FRAME)
+}
+
+#[test]
+fn a_short_ex_interp_starts_a_crawl_without_a_step() {
+    // `ex_interp` shorter than a message interval (the engine's floor is
+    // 1000 / `cl_updaterate` ms): the draw time passes each newest entry,
+    // which the engine holds, before the next arrives. Without the start at
+    // the draw time the camera stepped where a crawl started, 2.7 times the
+    // slope in one frame at 0.02 and 6.0 at 0, while holding at the newest
+    // entry as the engine does staircases the whole crawl. History entries
+    // on their messages here: with them early, the end's own step is #1921.
+    let slope = slope_of(LOOKING_DOWN, 1.0, 10);
+    for interp in [0.033, 0.02, 0.01, 0.0] {
+        let scene = Scene {
+            interp,
+            ..line_pause_hold(|_| 0.0)
+        };
+        let last = scene.check(&format!("ex_interp {interp}"), slope, started_late(10));
+        assert!((last - 1.0).abs() < 1e-4, "{interp}: {last}");
+    }
+    // At 0 the end is drawn as it arrives, so entries early show the start
+    // alone.
+    let early = Scene {
+        interp: 0.0,
+        ..line_pause_hold(|_| 0.017)
+    };
+    early.check("entries early, ex_interp 0", slope, started_late(10));
+}
+
+#[test]
+fn a_short_ex_interp_starts_a_crawl_from_a_level_look_without_a_step() {
+    // The pair across the start is sent alike (0 and 0), and the first
+    // zeroed snapshot's line reads the 0 sent there: still filled in, so the
+    // camera follows the line on past it.
+    let slope = slope_of(0.0, 3.0, 10);
+    for interp in [0.033, 0.02, 0.01, 0.0] {
+        let scene = Scene {
+            gap: |_| 0.0,
+            sent: |i| match i {
+                0 => (0.0, true),
+                i if i >= 10 => (3.0, true),
+                _ => (0.0, false),
+            },
+            end: |i| (i < 10).then_some(10),
+            count: 14,
+            interp,
+        };
+        let last = scene.check(&format!("ex_interp {interp}"), slope, started_late(10));
+        assert!((last - 3.0).abs() < 1e-4, "{interp}: {last}");
     }
 }

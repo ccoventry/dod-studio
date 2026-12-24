@@ -69,9 +69,16 @@
 //! so the pair on either side of a run picks up where the line is: read at
 //! its message time (up to 0.041 s later) the camera stepped by the line's
 //! slope over that gap on the frame a crawl resumed after a pause or ended
-//! (#1895). Where no zeroed snapshot is involved the drawn pitch
-//! is left exactly as the engine made it, so a misjudged draw time can only
-//! shift when a fill-in starts and ends, never move the camera otherwise.
+//! (#1895). With `ex_interp` shorter than a message interval the draw time
+//! passes each newest entry before the next arrives, and the engine holds
+//! that entry meanwhile: a line is read on past it, but one that only starts
+//! once the draw time has passed the last pitch sent starts at the draw
+//! time, from that pitch the camera is still showing, so the camera turns a
+//! little faster than the line would from the message instead of stepping
+//! by the time already gone (#1922). Where no zeroed snapshot is involved
+//! the drawn pitch is left exactly as the engine made it, so a misjudged
+//! draw time can only shift when a fill-in starts and ends, never move the
+//! camera otherwise.
 
 /// Snapshots kept at most: a POV demo forced to HLTV (`dem_forcehltv 1`)
 /// updates its players about 100 times a second, and `ex_interp` can be
@@ -198,8 +205,12 @@ struct Kept {
 }
 
 impl Kept {
+    /// Whether the camera puts a pitch of its own here: sent as 0, on a line
+    /// that is not level all along. Its pitch at this entry can still be the
+    /// 0 sent: a crawl from a level look whose line starts at the draw time
+    /// (#1922).
     fn filled_in(&self) -> bool {
-        self.shown != self.sent
+        self.line.is_some_and(|line| line.leaves_level())
     }
 }
 
@@ -223,6 +234,13 @@ struct Run {
 }
 
 impl Run {
+    /// Whether the line reads anything but the 0 its snapshots were sent
+    /// with.
+    fn leaves_level(&self) -> bool {
+        self.from.is_some_and(|(_, pitch)| pitch != 0.0)
+            || self.to.is_some_and(|to| wrap(to.pitch) != 0.0)
+    }
+
     /// The pitch at `time`: on the way from `from` to `to`, by time; held at
     /// `from` without an end; the end's with nothing before it (the camera
     /// came onto him mid-crawl); `None` with neither.
@@ -323,8 +341,8 @@ impl PronePitch {
             frame.drawn_origin,
             frame.clock_offset,
         );
-        self.note(frame.newest, frame.resume);
         let at = frame.time - frame.interp;
+        self.note(frame.newest, frame.resume, at);
         self.forget_before(at);
         self.shown_at(at, frame.drawn)
     }
@@ -405,7 +423,7 @@ impl PronePitch {
 
     /// Keeps a snapshot not seen before. A clock that goes back (only a new
     /// load does that) starts the history again.
-    fn note(&mut self, snapshot: Snapshot, resume: Option<Resume>) {
+    fn note(&mut self, snapshot: Snapshot, resume: Option<Resume>, at: f64) {
         let time = f64::from(snapshot.time);
         match self.newest() {
             Some(newest) if newest.time == time => return,
@@ -425,8 +443,14 @@ impl PronePitch {
             // An end not after this snapshot has already arrived.
             let resume = resume.filter(|end| end.time > msg_time);
             let run = match self.run {
+                // The engine holds its newest entry once the draw time `at`
+                // has passed it, so with the draw time already past the last
+                // pitch sent the camera is still showing that pitch: the line
+                // starts from it there, not back at its message, where the
+                // camera would step by the slope over the time gone (6 times
+                // the slope in one frame at `ex_interp 0`, #1922).
                 None => Run {
-                    from: self.held,
+                    from: self.held.map(|(sent_at, pitch)| (sent_at.max(at), pitch)),
                     to: resume,
                 },
                 // The end came into view part way, or the one the line had
@@ -549,18 +573,30 @@ impl PronePitch {
             // are 0.01 s apart where the messages are 0.033).
             return line.at(at);
         }
-        let fraction = if step.abs() > SENT_STEP {
-            ((drawn - older.sent) / step).clamp(0.0, 1.0)
+        // Where the engine draws between the two, on the history's clock:
+        // by its drawn pitch where they were sent with different pitches;
+        // by the draw time where sent alike (across a line's restart, or a
+        // filled-in one and a real one), the clock their filled-in pitches
+        // are read at (#1895).
+        let engine_at = if step.abs() > SENT_STEP {
+            let along = ((drawn - older.sent) / step).clamp(0.0, 1.0);
+            older.time + f64::from(along) * (newer.time - older.time)
         } else {
-            // Two sent alike across a line's restart, or a filled-in one
-            // and a real one: by the draw time between the two, on the
-            // history's clock their filled-in pitches are read at (#1895).
-            let span = newer.time - older.time;
-            if span > 0.0 {
-                (((at - older.time) / span) as f32).clamp(0.0, 1.0)
-            } else {
-                1.0
-            }
+            at
+        };
+        // The camera turns from the older one, or from where the newer
+        // one's line starts if that is later: a line started at the draw
+        // time, past the last pitch sent, has the camera showing that pitch
+        // until then (#1922).
+        let start = newer
+            .line
+            .and_then(|line| line.from)
+            .map_or(older.time, |(from, _)| from.max(older.time));
+        let span = newer.time - start;
+        let fraction = if span > 0.0 {
+            (((engine_at - start) / span) as f32).clamp(0.0, 1.0)
+        } else {
+            1.0
         };
         Some(older.shown + (newer.shown - older.shown) * fraction)
     }
