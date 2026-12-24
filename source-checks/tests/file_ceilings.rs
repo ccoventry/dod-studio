@@ -114,7 +114,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/messages.rs", 2237),
     ("native/src/decals/decal_probe.rs", 1763),
     ("native/src/obs/client.rs", 1271),
-    ("native/src/hlcr/renderer.rs", 1199),
+    // Raised to 1201 by #2300: a take with no sound passes the input checks
+    // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
+    ("native/src/hlcr/renderer.rs", 1201),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
