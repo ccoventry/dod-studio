@@ -73,7 +73,8 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  They are heard on `win` in the capture phase, before any pane's own key
  *  handler, and go no further: the Studio tab's queue and the Demo
  *  Analyzer's list listen for the same keys, and would also move their
- *  selection, load a demo, or take the click that closes the menu (#2060).
+ *  selection, load a demo, or take the click that closes the menu, and Left
+ *  and Right would fold and unfold the Demo Analyzer's tree (#2060).
  *  Up and Down move through the open level's items, skipping greyed ones;
  *  Right or Enter on a submenu's row opens it, Left or Esc in a submenu goes
  *  back to its row, and Esc elsewhere closes the menu. Enter on any other
@@ -86,8 +87,9 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  does nothing, a submenu's opens it, and a letter no item starts does
  *  nothing. A letter typed into a text field stays the field's.
  *  A dialog that comes up over a menu left open (a session opened from
- *  Explorer while File is open) closes it at the first key, which then goes
- *  on to the dialog. The focus is not put back, and a focus left on a menu's
+ *  Explorer while File is open, the window's X) closes it at the first key,
+ *  any key at all, since Space would press the focused item too; the key
+ *  then goes on to the dialog. The focus is not put back, and a focus left on a menu's
  *  button or item lets go, so neither Enter nor Space can open the menu
  *  again or click a control behind the dialog; `dialogOpen` is for tests, as
  *  in startAltMenuKeys.
@@ -95,7 +97,7 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  `menu` is the open menu as the keys see it: `rows()` gives the open
  *  level's rows (a submenu's, while one is open from the keys), or null when
  *  no menu is open; `labelOf(row)` reads a row's label; `close()` closes the
- *  menu and puts the focus back after the keys worked it;
+ *  menu and puts the focus back after the keys worked it (focusAfterPick);
  *  `closeForDialog()` closes it and leaves the focus where it is;
  *  `openSubmenu(row)` opens a submenu's row and says whether it did;
  *  `leaveSubmenu()` closes an open submenu and says whether there was one;
@@ -174,11 +176,12 @@ function openMenuKey({ e, rows, doc, menu }) {
  *  goes back to where it was before the keys first worked the menu, as Windows
  *  menus do, rather than staying on the hidden item. Where that place can't
  *  take the focus (the page itself, the usual case), the item lets go of it.
- *  An item that moved the focus itself (one that opened a dialog) keeps it,
- *  as does a menu the mouse opened and the keys never worked (`back` null). */
+ *  With a menu the mouse opened and the keys never worked (`back` null) the
+ *  item just lets go. An item that moved the focus itself (one that opened a
+ *  dialog) keeps it. */
 export function focusAfterPick({ doc, panel, back }) {
-  if (!back || !panel.contains(doc.activeElement)) return;
-  back.focus?.();
+  if (!panel.contains(doc.activeElement)) return;
+  back?.focus?.();
   if (panel.contains(doc.activeElement)) doc.activeElement.blur?.();
 }
 
@@ -305,6 +308,13 @@ export function initAppMenu() {
     });
   });
 
+  /** Closes the open menu by a key, the focus going to `back`. */
+  function closeByKey(back) {
+    const panel = openPanel();
+    closeAll();
+    if (panel) focusAfterPick({ doc: document, panel, back });
+  }
+
   document.addEventListener('click', () => closeAll());
   startOpenMenuKeys({
     win: window,
@@ -312,12 +322,7 @@ export function initAppMenu() {
     menu: {
       rows: openRows,
       labelOf: (row) => row.querySelector(':scope > .menu-label')?.textContent ?? '',
-      close: () => {
-        const back = focusBeforeKeys;
-        const panel = openPanel();
-        closeAll();
-        if (panel) focusAfterPick({ doc: document, panel, back });
-      },
+      close: () => closeByKey(focusBeforeKeys),
       closeForDialog: closeAll,
       openSubmenu,
       leaveSubmenu,

@@ -193,6 +193,20 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     }
   });
 
+  it('a dialog that comes up over an open menu gets the key, Esc and Space too, and the menu closes', () => {
+    for (const k of ['ArrowDown', 'Enter', 'Escape', ' ']) {
+      const { win, items, menu, list } = menuPage({ dialogOpen: () => true });
+      const event = key('keydown', { key: k });
+      win.dispatchEvent(event);
+      expect(menu.closeForDialog).toHaveBeenCalled();
+      expect(menu.close).not.toHaveBeenCalled();
+      expect(menu.leaveSubmenu).not.toHaveBeenCalled();
+      expect(items[1].focus).not.toHaveBeenCalled();
+      expect(event.defaultPrevented).toBe(false);
+      expect(list).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("a dialog's first key leaves a focus outside the menus alone", () => {
     const active = { closest: () => null, blur: vi.fn() };
     const { win, menu } = menuPage({ activeElement: active, dialogOpen: () => true });
@@ -294,6 +308,13 @@ describe("a submenu's keys (#2060)", () => {
     expect(enter.defaultPrevented).toBe(true);
   });
 
+  it('Left and Right on an item with no submenu move nothing and reach no list behind the menu', () => {
+    const { win, items, list } = menuPage();
+    for (const k of ['ArrowLeft', 'ArrowRight']) win.dispatchEvent(key('keydown', { key: k }));
+    for (const item of items) expect(item.focus).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('Right on an item with no submenu does nothing', () => {
     const { win, menu, items } = menuPage();
     win.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
@@ -336,12 +357,16 @@ describe('focusAfterPick (#2060)', () => {
     expect(item.blur).toHaveBeenCalled();
   });
 
-  it('an item that moved the focus itself, or a menu the mouse opened, keeps it where it is', () => {
+  it('an item that moved the focus itself keeps it where it is', () => {
     const back = { focus: vi.fn() };
     focusAfterPick({ doc: { activeElement: { dialog: true } }, panel: { contains: () => false }, back });
     expect(back.focus).not.toHaveBeenCalled();
-    const item = {};
-    expect(() => focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back: null })).not.toThrow();
+  });
+
+  it('a menu the mouse opened leaves no focus on its hidden item', () => {
+    const item = { blur: vi.fn() };
+    focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back: null });
+    expect(item.blur).toHaveBeenCalled();
   });
 });
 

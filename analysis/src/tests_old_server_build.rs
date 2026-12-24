@@ -30,7 +30,7 @@ fn old_build_demos() -> Vec<std::path::PathBuf> {
 /// Each demo parses, analyses to a map, players and kills, and its frames
 /// write back unchanged (the old-build block is kept, not dropped).
 #[test]
-#[ignore]
+#[ignore = "needs old-server-build demos, not ours to commit: DOD_OLD_BUILD_DEMOS"]
 fn old_server_build_demos_parse_analyse_and_round_trip() {
     for path in old_build_demos() {
         let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
