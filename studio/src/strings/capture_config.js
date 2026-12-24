@@ -172,10 +172,10 @@ export const CAPTURE_CONFIG_STRINGS = {
     // deliberately described as such — how each one behaves while competing
     // with the game for cores during a live capture is not measured.
     CAPTURE_CODEC_TITLE:
-        'All lossless: the render pass always re-encodes, so a lossy capture would cost quality for nothing. Ut Video is the only one built for real-time and is the safe default. The others are smaller per frame but heavier to encode, and the capture slows down if the encoder cannot keep up.',
+        'All lossless: the render pass always re-encodes, so a lossy capture would cost quality for nothing. Ut Video is the only one built for real-time and is the safe default. FFV1 is smaller per frame and x264 lossless is about the size of FFV1, but both are heavier to encode, and the capture slows down if the encoder cannot keep up.',
     CODEC_UTVIDEO: 'Ut Video (fastest, recommended)',
     CODEC_FFV1: 'FFV1 (smaller, slower)',
-    CODEC_X264_LOSSLESS: 'x264 lossless (smallest, slowest)',
+    CODEC_X264_LOSSLESS: 'x264 lossless (slowest)',
     CODEC_RAWVIDEO: 'Uncompressed (no CPU cost, huge)',
     // The tooltip above already hedges this, but a hover-only warning is easy
     // to miss — put it where it stays visible regardless of which option is
