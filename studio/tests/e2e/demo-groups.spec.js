@@ -242,6 +242,9 @@ test('the arrow keys step through an open group and past it (review B1)', async 
   await gotoHarness(page);
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
   await openGroups(page);
+  // The harness keeps the Needs attention window open; the queue's arrows wait
+  // while any window is.
+  await page.locator('#queue-attention-modal').evaluate((el) => { el.style.display = 'none'; });
   await row(page, 'h1_p2.dem').click();
   await page.keyboard.press('ArrowDown');
   await expect.poll(() => page.evaluate(() => window.__selected)).toBe('h1_p3.dem');
