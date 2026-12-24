@@ -13,16 +13,28 @@ export function toastLogLine(message, type = 'info') {
 // no fault to the user in the moment before the window goes (#2012). Each
 // such toast is still logged.
 let closing = false;
+// Bumped by each setClosing(true), so a close's still-open timer can tell
+// whether another close, restart or install has set the flag since its own
+// (#2012).
+let closingGen = 0;
 
 /** Whether Studio is closing: set once every close prompt has been answered
  *  (close_guard.js) or a restart or install is under way (updater_pane.js),
- *  and cleared if that fails and Studio stays open (#2012). */
+ *  and cleared if that fails and Studio stays open, or by close_guard.js's
+ *  still-open timer when the window is still there well after its destroy
+ *  rejected (#2012). */
 export function setClosing(on) {
   closing = !!on;
+  if (closing) closingGen += 1;
 }
 
 export function isClosing() {
   return closing;
+}
+
+/** Which setClosing(true) the flag was last set by (#2012). */
+export function closingGeneration() {
+  return closingGen;
 }
 
 /** The message each toast on screen was shown with: a sticky toast's

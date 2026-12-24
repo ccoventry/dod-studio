@@ -12,13 +12,14 @@ import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
-import { setClosing, showToast } from './toast.js';
+import { closingGeneration, setClosing, showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
 // How long after a rejected destroy the window must still be there to count
 // as not closed: well past the 1.5 s a rejected destroy's window was seen to
 // take to go (#2012), so a slow teardown never flashes the toast.
 const STILL_OPEN_AFTER_DESTROY_MS = 10000;
+const CLOSE_FAILED_TOAST_MS = 6000;
 
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
@@ -54,6 +55,7 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     // so its errors show again.
     clearTimeout(stillOpenTimer);
     setClosing(true);
+    const generation = closingGeneration();
     try {
       await persistAppSettings();
     } catch (err) {
@@ -68,10 +70,13 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       // rejection keeps the flag and is logged as a close-time error.
       // Telling the two apart by outcome, not by the error's text: if this
       // page still runs after the grace period, the window stayed, so the
-      // flag clears and the failure shows (#2012).
+      // flag clears and the failure shows (#2012). The timer leaves the flag
+      // alone if another close, restart or install has set it since.
+      clearTimeout(stillOpenTimer);
       stillOpenTimer = setTimeout(() => {
+        if (closingGeneration() !== generation) return;
         setClosing(false);
-        showToast(STRINGS.CLOSE_FAILED(err?.message ?? err), 'error', 6000);
+        showToast(STRINGS.CLOSE_FAILED(err?.message ?? err), 'error', CLOSE_FAILED_TOAST_MS);
       }, STILL_OPEN_AFTER_DESTROY_MS);
       throw err;
     }
