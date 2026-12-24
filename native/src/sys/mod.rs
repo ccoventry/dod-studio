@@ -75,6 +75,8 @@ pub mod process;
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub mod recycle_bin;
+/// Whether a drive's Recycle Bin takes a file, or Windows deletes it (#872).
+pub mod recycle_bin_check;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;
 pub mod steam;
