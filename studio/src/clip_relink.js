@@ -4,9 +4,11 @@
 // project's rendered videos by the DoD Studio tag on each (in the file, its
 // NTFS stream, or size + fingerprint) in the render export folders, and
 // points the project at their new place. When some are still not found, the
-// toast offers a folder to look in. The scan and its activity-log lines are
-// the backend's (`relink_rendered_clips`); this runs it, shows its progress
-// and writes what it found into the project's record.
+// toast offers a folder to look in, and the list of them (#1866): where each
+// was last, and a tick to forget the ones deleted on purpose. The scan and
+// its activity-log lines are the backend's (`relink_rendered_clips`); this
+// runs it, shows its progress and writes what it found into the project's
+// record.
 
 import { listen } from '@tauri-apps/api/event';
 import { relinkRenderedClips, cancelRelinkRenderedClips, logFrontendEvent } from './ipc_bridge.js';
@@ -15,9 +17,11 @@ import { showToast } from './toast.js';
 import { toastReadMs } from './toast_time.js';
 import { STRINGS } from './strings.js';
 import { showBar, hideBar } from './progress_view.js';
-import { projectRenderedVideos } from './take_renders.js';
+import { projectRenderedVideos, forgetRender } from './take_renders.js';
+import { askMovedDemos } from './moved_demos_dialog.js';
 import {
   clipsToFind, applyRelinkReport, relinkProgressView, relinkAppliedLine, relinkResultSummary,
+  videosNotFound, notFoundEntry, notFoundDrives,
 } from './clip_relink_logic.js';
 
 /** How long the result toast stays when it offers a folder to look in. */
@@ -56,6 +60,7 @@ const defaultIo = {
   }),
   log: logFrontendEvent,
   toast: showToast,
+  ask: askMovedDemos,
   progress: createRelinkProgress(),
 };
 
@@ -63,11 +68,12 @@ const defaultIo = {
  * @param {object} app  `getTakeIndex()` the open project's take index,
  *   `markDirty()` to mark the project unsaved, `onBusy(busy)` told when a
  *   scan starts and ends (the button greys out for a scan the toast started
- *   too). `io` swaps the backend, the dialog, the log, the toasts and the bar
- *   out in tests.
+ *   too). `io` swaps the backend, the dialogs, the log, the toasts and the
+ *   bar out in tests.
  * @returns {{ run: (extraFolder?: string|null) => Promise<object|null>,
- *   pickAndRun: () => Promise<object|null> }}  each resolves to
- *   `applyRelinkReport`'s counts, or null when nothing ran.
+ *   pickAndRun: () => Promise<object|null>, cancel: () => void }}  `run` and
+ *   `pickAndRun` resolve to `applyRelinkReport`'s counts, or null when
+ *   nothing ran.
  */
 export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, io = defaultIo }) {
   let busy = false;
@@ -104,7 +110,7 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
       const counts = applyRelinkReport(takeIndex, videos, report);
       io.log(relinkAppliedLine(counts, videos.length));
       if (counts.changed > 0) markDirty();
-      showResult(relinkResultSummary(counts, videos.length, report));
+      showResult(relinkResultSummary(counts, videos.length, report), videosNotFound(videos, report), takeIndex);
       return counts;
     } finally {
       if (typeof unlisten === 'function') unlisten();
@@ -114,16 +120,52 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
     }
   }
 
-  /** The result toast; with videos still not found, it offers a folder. */
-  function showResult(summary) {
+  /** The result toast; with videos still not found (`missing`, videos of
+   *  `takeIndex`), it offers their list and a folder. */
+  function showResult(summary, missing, takeIndex) {
     const text = STRINGS.RENDER.findMovedDone(summary);
     if (summary.cancelled || summary.notFound === 0) {
       io.toast(text, summary.cancelled ? 'info' : 'success');
       return;
     }
     io.toast(text, 'info', Math.max(PICK_TOAST_MS, toastReadMs(text)), {
-      action: { label: STRINGS.RENDER.FIND_MOVED_PICK_ACTION, onClick: () => { pickAndRun(); } },
+      actions: [
+        {
+          label: STRINGS.RENDER.FIND_MOVED_SHOW_ACTION,
+          onClick: () => showNotFound(missing, takeIndex)
+            .catch((err) => console.error('The list of videos still not found failed:', err)),
+        },
+        { label: STRINGS.RENDER.FIND_MOVED_PICK_ACTION, onClick: () => { pickAndRun(); } },
+      ],
     });
+  }
+
+  /**
+   * Lists `missing` (videos of `takeIndex` the last scan didn't find), none
+   * ticked, and forgets the ticked ones (`forgetRender`), marking the project
+   * unsaved. Resolves to how many were forgotten; none when the list was
+   * closed, or another project opened meanwhile.
+   */
+  async function showNotFound(missing, takeIndex) {
+    if (getTakeIndex() !== takeIndex || missing.length === 0) return 0;
+    const R = STRINGS.RENDER;
+    const chosen = await io.ask(missing.map(notFoundEntry), {
+      title: R.FIND_MOVED_MISSING_TITLE,
+      message: R.findMovedMissingMessage(missing.length, notFoundDrives(missing)),
+      cancelLabel: R.FIND_MOVED_MISSING_CLOSE,
+      useLabel: R.findMovedForgetLabel,
+      tickedAtStart: false,
+    });
+    // Another project opened while the list was up: these are not its videos.
+    if (getTakeIndex() !== takeIndex) return 0;
+    const forgot = (chosen || [])
+      .filter((i) => missing[i] && forgetRender(takeIndex, missing[i].takeKey, missing[i])).length;
+    io.log(R.findMovedForgetLog(forgot, missing.length));
+    if (forgot > 0) {
+      markDirty();
+      io.toast(R.findMovedForgotten(forgot), 'success');
+    }
+    return forgot;
   }
 
   /** Asks for a folder, then scans it with the export folders. */

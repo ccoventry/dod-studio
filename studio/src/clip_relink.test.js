@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { recordRender, rendersOf } from './take_renders.js';
+import { recordRender, rendersOf, projectRenderedVideos } from './take_renders.js';
 import { createClipRelink } from './clip_relink.js';
 
 const KEY = 's/b0';
@@ -26,6 +26,7 @@ function setUp({ report, relinkError = null, folder = 'E:/sorted' } = {}) {
     cancel: vi.fn(async () => {}),
     log: vi.fn(),
     toast: vi.fn(),
+    ask: vi.fn(async () => []),
     progress: { show: vi.fn(), hide: vi.fn() },
   };
   const markDirty = vi.fn();
@@ -73,10 +74,55 @@ describe('Find Moved Videos', () => {
     const [text, kind, , options] = io.toast.mock.calls[0];
     expect(text).toBe('No moved videos found. 1 of 2 still not found.');
     expect(kind).toBe('info');
-    expect(options.action.label).toBe('Look in a folder…');
+    expect(options.actions.map((a) => a.label)).toEqual(['Show them…', 'Look in a folder…']);
     await relink.pickAndRun();
     expect(io.pickFolder).toHaveBeenCalled();
     expect(io.relink).toHaveBeenLastCalledWith(expect.any(Array), 'E:/sorted');
+  });
+
+  it('lists the videos still not found, none ticked, with where each was last (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, markDirty, relink } = setUp({ report });
+    await relink.run();
+    markDirty.mockClear();
+    const show = io.toast.mock.calls[0][3].actions[0];
+    expect(await show.onClick()).toBe(0);
+    const [entries, options] = io.ask.mock.calls[0];
+    expect(entries).toEqual([{ primary: 'clip_2.mov', secondary: 'last in D:/exports', title: 'D:/exports/clip_2.mov' }]);
+    expect(options).toMatchObject({ title: 'Videos still not found', cancelLabel: 'Close', tickedAtStart: false });
+    expect(options.message).toContain('it was last on D:.');
+    expect(options.useLabel(1, 1)).toBe('Forget it');
+    expect(markDirty).not.toHaveBeenCalled();
+    expect(io.log).toHaveBeenLastCalledWith('[clip-relink] still-not-found list closed: forgot 0 of 1 video(s)');
+  });
+
+  it('forgets the ticked ones: unsaved, said, and the next scan no longer looks for them (#1866)', async () => {
+    const report = { clips: [{ path: null, found_by: 'missing' }, { path: null, found_by: 'missing' }], search_complete: true };
+    const { index, io, markDirty, relink } = setUp({ report });
+    await relink.run();
+    io.ask.mockResolvedValueOnce([1]);
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(1);
+    expect(markDirty).toHaveBeenCalledTimes(1);
+    expect(io.toast).toHaveBeenLastCalledWith(
+      'Forgot 1 video: Find Moved Videos and Export Project to VEGAS leave it out. Save the project to keep this.', 'success',
+    );
+    expect(rendersOf(index, KEY)).toHaveLength(2);
+    expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1]);
+    io.relink.mockResolvedValueOnce({ clips: [{ path: null, found_by: 'missing' }], search_complete: true });
+    await relink.run();
+    expect(io.relink.mock.calls[1][0].map((c) => c.started_unix_ms)).toEqual([1]);
+    expect(io.toast.mock.calls.at(-1)[0]).toBe('No moved videos found. 1 of 1 still not found.');
+  });
+
+  it('forgets nothing when another project opened while the list was up (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { index, io, markDirty, relink, swap } = setUp({ report });
+    await relink.run();
+    markDirty.mockClear();
+    io.ask.mockImplementationOnce(async () => { swap({}); return [0]; });
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(0);
+    expect(markDirty).not.toHaveBeenCalled();
+    expect(projectRenderedVideos(index)).toHaveLength(2);
   });
 
   it('leaves the advice about files in the cloud up long enough to read', async () => {

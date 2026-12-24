@@ -6,7 +6,7 @@
 // Same pattern as take_record.js (#439): the project file's `takeIndex` stays
 // `take_key -> uid[]`, and the renders live in a sibling `takeRenders` key,
 // `take_key -> [{ started_unix_ms, stream, codec, custom_codec_args?, fps,
-// output_path, output_size_bytes?, content_hash?, moved_from? }]`, oldest first: one entry per finished
+// output_path, output_size_bytes?, content_hash?, moved_from?, forgotten? }]`, oldest first: one entry per finished
 // render, in the shape of the take folder's own history (#438), so the render
 // history's line builder reads both. Older builds ignore the key (and drop it
 // when they save). In memory the map rides on the take index as a
@@ -101,6 +101,22 @@ export function relocateRender(takeIndex, takeKey, render, found) {
   return changed;
 }
 
+/**
+ * Forgets a recorded render whose video was deleted on purpose (#1866):
+ * marks it `forgotten`, so `projectRenderedVideos` leaves it out and Find
+ * Moved Videos and the project's VEGAS export stop counting it. The entry
+ * stays, so the take folder's history (`recordTakeFolderRenders`) doesn't
+ * add it back; older builds keep the field as it is. `render` is matched by
+ * start and stream, as in `relocateRender`. Returns true when the record
+ * changed.
+ */
+export function forgetRender(takeIndex, takeKey, render) {
+  const known = rendersOf(takeIndex, takeKey).find((entry) => sameRender(entry, render));
+  if (!known || known.forgotten === true) return false;
+  known.forgotten = true;
+  return true;
+}
+
 /** Records every finished render in a take folder's history (#438). Returns
  *  how many were new to the project. */
 export function recordTakeFolderRenders(takeIndex, takeKey, history) {
@@ -137,7 +153,8 @@ export function rendersToSave(takeIndex) {
  * Every video recorded for the project, in movie order: takes by when they
  * were captured (a take with no recorded time ordered by the time in its folder's
  * name, one with neither last, then by key), each take's renders
- * oldest first. Each is `{ takeKey, uids, ...render }`. Pure: whether a file
+ * oldest first, the forgotten ones (`forgetRender`) left out. Each is
+ * `{ takeKey, uids, ...render }`. Pure: whether a file
  * is still there is the caller's question (`locateRenderedVideos`). The list
  * a whole-project VEGAS export starts from (#1264 part 2).
  */
@@ -153,6 +170,7 @@ export function projectRenderedVideos(takeIndex) {
     return a.localeCompare(b);
   });
   return keys.flatMap((takeKey) => rendersOf(takeIndex, takeKey)
+    .filter((render) => render.forgotten !== true)
     .map((render) => ({ takeKey, uids: takeIndex[takeKey], ...render })));
 }
 

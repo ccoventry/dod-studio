@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { recordRender, rendersOf, projectRenderedVideos } from './take_renders.js';
 import {
   clipsToFind, applyRelinkReport, relinkProgressView, relinkAppliedLine, relinkResultSummary,
+  videosNotFound, notFoundEntry, notFoundDrives,
 } from './clip_relink_logic.js';
 import { STRINGS } from './strings.js';
 
@@ -118,5 +119,52 @@ describe('the result toast', () => {
   it('says a cancelled scan stopped, with what it found', () => {
     const summary = relinkResultSummary({ moved: 1, notFound: 4, superseded: 0 }, 5, { cancelled: true });
     expect(STRINGS.RENDER.findMovedDone(summary)).toBe('Stopped. Found 1 moved video and pointed the project at it.');
+  });
+});
+
+describe('the videos still not found (#1866)', () => {
+  const video = (path) => ({ takeKey: KEY, started_unix_ms: 1, stream: 'all', output_path: path });
+
+  it('are the ones the report found nowhere, not a render a later one replaced', () => {
+    const videos = projectRenderedVideos(project());
+    const missing = videosNotFound(videos, {
+      clips: [
+        { path: null, found_by: 'superseded' },
+        { path: null, found_by: 'missing' },
+        { path: 'D:/exports/clip_3.mov', found_by: 'in_place' },
+      ],
+    });
+    expect(missing.map((v) => v.started_unix_ms)).toEqual([2]);
+    expect(videosNotFound(videos, { clips: [] })).toHaveLength(3);
+  });
+
+  it('each shows its name, the folder it was last in with its drive, and the full path on hover', () => {
+    const path = 'E:\\Movies\\Frags of the Week 2026\\week 12\\renders\\final cut\\dyelife_row11.mov';
+    expect(notFoundEntry(video(path))).toEqual({
+      primary: 'dyelife_row11.mov',
+      secondary: 'last in E:\\…\\week 12\\renders\\final cut',
+      title: path,
+    });
+  });
+
+  it('counts the drives they were last on, most first', () => {
+    const drives = notFoundDrives([
+      video('D:\\a\\1.mov'), video('e:\\b\\2.mov'), video('E:\\c\\3.mov'),
+      video('\\\\nas\\media\\4.mov'), video('relative.mov'),
+    ]);
+    expect(drives).toEqual([
+      { drive: 'E:', count: 2 }, { drive: 'D:', count: 1 }, { drive: '\\\\nas\\media', count: 1 },
+    ]);
+  });
+
+  it('the list says where they were last and what to do', () => {
+    const R = STRINGS.RENDER;
+    expect(R.findMovedMissingMessage(3, [{ drive: 'E:', count: 2 }, { drive: 'D:', count: 1 }])).toBe(
+      'These 3 videos rendered for the project were not found; they were last on E: (2), D: (1). If a drive is unplugged, plug it in and use Find Moved Videos again. Tick the ones you deleted on purpose and forget them, so the project stops counting them as missing.',
+    );
+    expect(R.findMovedMissingMessage(1, [{ drive: 'E:', count: 1 }])).toMatch(/^This video rendered for the project was not found; it was last on E:\. /);
+    expect(R.findMovedMissingMessage(1, [])).toMatch(/^This video rendered for the project was not found\. If/);
+    expect([R.findMovedForgetLabel(0, 3), R.findMovedForgetLabel(2, 3), R.findMovedForgetLabel(3, 3), R.findMovedForgetLabel(1, 1)])
+      .toEqual(['Forget ticked', 'Forget 2 of 3', 'Forget all 3', 'Forget it']);
   });
 });

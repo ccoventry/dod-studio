@@ -91,6 +91,22 @@ export const RENDER_STRINGS = {
     FIND_MOVED_PICK_ACTION: 'Look in a folder…',
     FIND_MOVED_PICK_TITLE: 'Folder to look for the videos in',
     findMovedFailed: (err) => `Couldn't look for the project's videos: ${err}`,
+    // #1866: the videos still not found, to see why, and to forget the ones deleted on purpose.
+    FIND_MOVED_SHOW_ACTION: 'Show them…',
+    FIND_MOVED_MISSING_TITLE: 'Videos still not found',
+    findMovedMissingMessage: (n, drives) => {
+      const where = drives.map(({ drive, count }) => (drives.length === 1 ? drive : `${drive} (${count})`)).join(', ');
+      const last = where ? `; ${n === 1 ? 'it was' : 'they were'} last on ${where}` : '';
+      return `${n === 1 ? 'This video' : `These ${n} videos`} rendered for the project ${n === 1 ? 'was' : 'were'} not found${last}. If a drive is unplugged, plug it in and use Find Moved Videos again. Tick the ones you deleted on purpose and forget them, so the project stops counting them as missing.`;
+    },
+    findMovedLastIn: (folder) => `last in ${folder}`,
+    findMovedForgetLabel: (ticked, total) => {
+      if (ticked < total) return ticked === 0 ? 'Forget ticked' : `Forget ${ticked} of ${total}`;
+      return total === 1 ? 'Forget it' : `Forget all ${total}`;
+    },
+    FIND_MOVED_MISSING_CLOSE: 'Close',
+    findMovedForgotten: (n) => `Forgot ${n} video${n === 1 ? '' : 's'}: Find Moved Videos and Export Project to VEGAS leave ${n === 1 ? 'it' : 'them'} out. Save the project to keep this.`,
+    findMovedForgetLog: (forgot, listed) => `[clip-relink] still-not-found list closed: forgot ${forgot} of ${listed} video(s)`,
     // #429, #1514: the nameplate and relink scripts into VEGAS's script menu.
     VEGAS_SCRIPT_BUTTON: 'Add Scripts to VEGAS',
     VEGAS_SCRIPT_TITLE: 'Copy the VEGAS scripts (nameplates, and relinking moved clips) into Documents\\Vegas Script Menu (made if it is not there), replacing older copies of them. Then in VEGAS Pro use Tools > Scripting > Rescan Script Menu Folder.',
