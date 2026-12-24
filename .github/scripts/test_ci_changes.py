@@ -60,7 +60,11 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(on(["studio/src/agr_rate.js"]), {"frontend", "rust", "web_python"})
 
     def test_tauri_backend_is_rust_not_frontend(self):
-        self.assertEqual(on(["studio/src-tauri/src/lib.rs", "studio/src-tauri/tauri.conf.json"]), {"rust"})
+        self.assertEqual(on(["studio/src-tauri/src/lib.rs", "studio/src-tauri/capabilities/default.json"]), {"rust"})
+
+    def test_tauri_conf_runs_e2e_too(self):
+        # The e2e suite serves the app shell with its content security policy (#2157).
+        self.assertEqual(on(["studio/src-tauri/tauri.conf.json"]), {"rust", "frontend"})
 
     def test_native_runs_rust_and_hooks_only_for_the_files_hook_tests_read(self):
         self.assertEqual(on(["native/src/capture_engine.rs"]), {"rust"})

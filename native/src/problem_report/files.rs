@@ -10,8 +10,10 @@ use serde::Serialize;
 pub const LOG_DAYS: i64 = 2;
 
 /// A text log longer than this goes in as its last this-many bytes, at a line
-/// start, with a note saying so. A day of the hook's debug logging has reached
-/// 102 MB; an ordinary day is 2-14 MB, and the end is where a problem is.
+/// start, with a note saying so. Before the hook log's daily cap (#2164) a day
+/// of its debug logging reached 102 MB; a day now stops at 50 MB, past which
+/// only the crash, session and map lines go in, up to 60 MB. An ordinary day
+/// is 2-14 MB, and the end is where a problem is.
 pub const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
 const ACTIVITY_PREFIX: &str = "activity_";
@@ -21,6 +23,20 @@ const HOOK_SUFFIX: &str = ".log";
 const DUMP_SUFFIX: &str = ".dmp";
 /// The hook's own freeze dumps (`hang_<date>_<time>_<pid>.dmp`, hang.rs).
 const HANG_DUMP_PREFIX: &str = "hang_";
+/// The hook's own crash dumps (`crash_<date>_<time>_<pid>.dmp`, crash_dump.rs).
+const CRASH_DUMP_PREFIX: &str = "crash_";
+
+/// Windows' own dump of the game, `hl.exe.<pid>.dmp`, written where a PC
+/// has Windows Error Reporting's local dumps turned on. Any other program's
+/// Windows dump a report offers is Studio's.
+pub(super) const GAME_WINDOWS_DUMP_PREFIX: &str = "hl.exe.";
+
+/// Windows' dump of a crash the hook also dumped comes a moment after the
+/// hook's (about 2.4 s on the 25th Anniversary build, #2145's in-game test),
+/// or before it when the hook's writer ran out of time. With the same
+/// process id, one this close in time is that crash's second copy; the
+/// window only guards against a process id used again later.
+const SAME_CRASH_SECS: u64 = 60;
 
 /// What a file in a report is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -116,14 +132,22 @@ fn log_date(name: &str) -> Option<(ReportFileKind, NaiveDate)> {
         .map(|d| (kind, d))
 }
 
-/// Whether `name` is a crash dump of one of `programs`, or a hook freeze dump.
-fn is_dump_of(name: &str, programs: &[String]) -> bool {
+/// Whether `name` is a crash dump of one of `programs`, or, in the hook's
+/// own dumps folder (`in_hook_dir`), a hook freeze or crash dump. Windows'
+/// `CrashDumps` folder holds every program's dumps, so a `crash_` or
+/// `hang_` name there is someone else's.
+pub(super) fn is_dump_of(name: &str, programs: &[String], in_hook_dir: bool) -> bool {
     let lower = name.to_ascii_lowercase();
     if !lower.ends_with(DUMP_SUFFIX) {
         return false;
     }
-    lower.starts_with(HANG_DUMP_PREFIX)
+    (in_hook_dir && (lower.starts_with(HANG_DUMP_PREFIX) || lower.starts_with(CRASH_DUMP_PREFIX)))
         || programs.iter().any(|p| lower.starts_with(&format!("{p}.")))
+}
+
+/// Whether `dir` is the hook's own dumps folder, `<logs>\dumps`.
+pub(super) fn is_hook_dump_dir(sources: &ReportSources, dir: &Path) -> bool {
+    dir == sources.logs_dir.join("dumps")
 }
 
 fn report_file(path: PathBuf, kind: ReportFileKind) -> Option<ReportFile> {
@@ -179,19 +203,84 @@ fn recent_logs(logs_dir: &Path, today: NaiveDate) -> Vec<ReportFile> {
     logs.into_iter().map(|(_, _, f)| f).collect()
 }
 
-/// The newest crash dump in `sources`' dump folders, by modified time.
+/// The newest crash dump in `sources`' dump folders, by modified time,
+/// leaving out Windows' copy of a crash the hook dumped.
 fn newest_dump(sources: &ReportSources) -> Option<ReportFile> {
+    let crashes = hook_crashes(sources);
     sources
         .dump_dirs
         .iter()
-        .flat_map(|dir| entries(dir))
-        .filter(|path| {
+        .flat_map(|dir| entries(dir).map(move |path| (is_hook_dump_dir(sources, dir), path)))
+        .filter(|(in_hook_dir, path)| {
             path.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| is_dump_of(n, &sources.dump_programs))
+                .is_some_and(|n| is_dump_of(n, &sources.dump_programs, *in_hook_dir))
         })
-        .filter_map(|path| report_file(path, ReportFileKind::CrashDump))
+        .filter_map(|(in_hook_dir, path)| {
+            report_file(path, ReportFileKind::CrashDump).map(|f| (in_hook_dir, f))
+        })
+        .filter(|(in_hook_dir, f)| {
+            *in_hook_dir || !is_windows_copy(&f.name, f.modified_unix_secs, &crashes)
+        })
+        .map(|(_, f)| f)
         .max_by_key(|f| f.modified_unix_secs)
+}
+
+/// One of the hook's crash dumps: the game's process id from its name and
+/// when it was written (Unix seconds).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct HookCrash {
+    pub(super) pid: u32,
+    pub(super) at: u64,
+}
+
+/// Every crash dump in the hook's dumps folder, old ones too: Windows' copy
+/// of a crash can be new while the hook's dump of it was seen before.
+pub(super) fn hook_crashes(sources: &ReportSources) -> Vec<HookCrash> {
+    sources
+        .dump_dirs
+        .iter()
+        .filter(|dir| is_hook_dump_dir(sources, dir))
+        .flat_map(|dir| entries(dir))
+        .filter_map(|path| {
+            let pid = hook_crash_pid(path.file_name()?.to_str()?)?;
+            let at = report_file(path, ReportFileKind::CrashDump)?.modified_unix_secs;
+            Some(HookCrash { pid, at })
+        })
+        .collect()
+}
+
+/// The process id in a hook crash dump's name, `crash_<date>_<time>_<pid>.dmp`,
+/// or `None` for any other name.
+fn hook_crash_pid(name: &str) -> Option<u32> {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower
+        .strip_prefix(CRASH_DUMP_PREFIX)?
+        .strip_suffix(DUMP_SUFFIX)?;
+    stem.rsplit('_').next()?.parse().ok()
+}
+
+/// The process id in Windows' dump of the game, `hl.exe.<pid>.dmp`, or
+/// `None` for any other name.
+fn windows_dump_pid(name: &str) -> Option<u32> {
+    let lower = name.to_ascii_lowercase();
+    lower
+        .strip_prefix(GAME_WINDOWS_DUMP_PREFIX)?
+        .strip_suffix(DUMP_SUFFIX)?
+        .parse()
+        .ok()
+}
+
+/// Whether Windows' dump `name`, written at `at` (Unix seconds), is the
+/// second copy of a crash in `crashes`: the same process, within
+/// [`SAME_CRASH_SECS`] either way. The hook's dump is the one to offer: its
+/// log line names the fault, and it is the size the report expects.
+pub(super) fn is_windows_copy(name: &str, at: u64, crashes: &[HookCrash]) -> bool {
+    windows_dump_pid(name).is_some_and(|pid| {
+        crashes
+            .iter()
+            .any(|c| c.pid == pid && c.at.abs_diff(at) <= SAME_CRASH_SECS)
+    })
 }
 
 /// Every file a report on `today` can attach: the last [`LOG_DAYS`] days'
@@ -217,7 +306,13 @@ fn is_offered(sources: &ReportSources, path: &Path, today: NaiveDate) -> Option<
         return (date >= oldest && date <= today).then_some(kind);
     }
     let in_dump_dir = sources.dump_dirs.iter().any(|d| d == parent);
-    (in_dump_dir && is_dump_of(name, &sources.dump_programs)).then_some(ReportFileKind::CrashDump)
+    (in_dump_dir
+        && is_dump_of(
+            name,
+            &sources.dump_programs,
+            is_hook_dump_dir(sources, parent),
+        ))
+    .then_some(ReportFileKind::CrashDump)
 }
 
 /// The files a dialog showed, checked again just before a save.
@@ -358,9 +453,114 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_freeze_dump_counts_as_a_crash_dump() {
-        assert!(is_dump_of("hang_20261128_024953_28116.dmp", &[]));
-        assert!(!is_dump_of("hang_notes.txt", &[]));
+    fn a_hook_freeze_or_crash_dump_counts_as_a_crash_dump() {
+        assert!(is_dump_of("hang_20261128_024953_28116.dmp", &[], true));
+        assert!(is_dump_of("crash_20261220_090507_42.dmp", &[], true));
+        assert!(!is_dump_of("hang_notes.txt", &[], true));
+    }
+
+    #[test]
+    fn a_hook_style_name_in_windows_crash_dumps_is_another_programs() {
+        assert!(!is_dump_of("crash_20261220_090507_42.dmp", &[], false));
+        assert!(!is_dump_of("hang_20261128_024953_28116.dmp", &[], false));
+        assert!(is_dump_of("hl.exe.5328.dmp", &["hl.exe".into()], false));
+    }
+
+    #[test]
+    fn a_crash_dump_name_is_offered_only_from_the_hooks_own_folder() {
+        let logs = Scratch::new("report_files_hook_dumps");
+        let hook_dumps = logs.path().join("dumps");
+        let windows = Scratch::new("report_files_windows_dumps");
+        std::fs::create_dir_all(&hook_dumps).unwrap();
+        let ours = hook_dumps.join("crash_20261220_090507_42.dmp");
+        let theirs = windows.path().join("crash_20261220_100000_7.dmp");
+        std::fs::write(&ours, "MDMP").unwrap();
+        std::fs::write(&theirs, "MDMP").unwrap();
+        // Another program's, and newer, so a scan that took it would pick it.
+        let now = std::time::SystemTime::now();
+        filetime::set_file_mtime(
+            &ours,
+            filetime::FileTime::from_system_time(now - std::time::Duration::from_secs(100)),
+        )
+        .unwrap();
+        let sources = ReportSources {
+            logs_dir: logs.path().to_path_buf(),
+            dump_dirs: vec![windows.path().to_path_buf(), hook_dumps.clone()],
+            dump_programs: vec!["hl.exe".into()],
+        };
+        let files = list_report_files(&sources, day(2026, 12, 20));
+        assert_eq!(names(&files), ["crash_20261220_090507_42.dmp"]);
+        let checked = check_report_files(&sources, &[ours, theirs], day(2026, 12, 20));
+        assert_eq!(names(&checked.files), ["crash_20261220_090507_42.dmp"]);
+        assert_eq!(checked.missing, ["crash_20261220_100000_7.dmp"]);
+    }
+
+    #[test]
+    fn windows_copy_of_a_hooked_crash_gives_way_to_the_hooks_dump() {
+        let logs = Scratch::new("report_files_windows_copy");
+        let hook_dumps = logs.path().join("dumps");
+        let windows = Scratch::new("report_files_windows_copy_wer");
+        std::fs::create_dir_all(&hook_dumps).unwrap();
+        let ours = hook_dumps.join("crash_20261222_110400_42.dmp");
+        let copy = windows.path().join("hl.exe.42.dmp");
+        std::fs::write(&ours, "MDMP").unwrap();
+        std::fs::write(&copy, "MDMP").unwrap();
+        let now = std::time::SystemTime::now();
+        let at = |secs_ago: u64| {
+            filetime::FileTime::from_system_time(now - std::time::Duration::from_secs(secs_ago))
+        };
+        // Windows writes its copy a moment after the hook's dump.
+        filetime::set_file_mtime(&ours, at(10)).unwrap();
+        filetime::set_file_mtime(&copy, at(8)).unwrap();
+        let sources = ReportSources {
+            logs_dir: logs.path().to_path_buf(),
+            dump_dirs: vec![windows.path().to_path_buf(), hook_dumps.clone()],
+            dump_programs: vec!["hl.exe".into()],
+        };
+        let files = list_report_files(&sources, day(2026, 12, 22));
+        assert_eq!(names(&files), ["crash_20261222_110400_42.dmp"]);
+    }
+
+    #[test]
+    fn a_windows_dump_of_the_same_process_near_the_hooks_is_its_copy() {
+        let crashes = [HookCrash { pid: 42, at: 1_000 }];
+        assert!(is_windows_copy("hl.exe.42.dmp", 1_002, &crashes));
+        assert!(is_windows_copy("HL.EXE.42.dmp", 1_002, &crashes));
+    }
+
+    #[test]
+    fn a_windows_dump_written_before_the_hooks_is_still_its_copy() {
+        // The hook's writer can finish after Windows' when it ran out of time.
+        let crashes = [HookCrash { pid: 42, at: 1_000 }];
+        assert!(is_windows_copy("hl.exe.42.dmp", 995, &crashes));
+    }
+
+    #[test]
+    fn a_windows_dump_of_another_process_is_another_crash() {
+        let crashes = [HookCrash { pid: 42, at: 1_000 }];
+        assert!(!is_windows_copy("hl.exe.43.dmp", 1_002, &crashes));
+    }
+
+    #[test]
+    fn a_windows_dump_long_before_or_after_the_hooks_is_another_crash() {
+        let crashes = [HookCrash { pid: 42, at: 1_000 }];
+        assert!(is_windows_copy("hl.exe.42.dmp", 1_060, &crashes));
+        assert!(!is_windows_copy("hl.exe.42.dmp", 1_061, &crashes));
+        assert!(!is_windows_copy("hl.exe.42.dmp", 939, &crashes));
+    }
+
+    #[test]
+    fn only_a_game_dump_can_be_a_copy() {
+        let crashes = [HookCrash { pid: 42, at: 1_000 }];
+        assert!(!is_windows_copy("dod-studio.exe.42.dmp", 1_002, &crashes));
+        assert!(!is_windows_copy("hl.exe.42.dmp", 1_002, &[]));
+    }
+
+    #[test]
+    fn a_hook_crash_dumps_name_gives_its_process_id() {
+        assert_eq!(hook_crash_pid("crash_20261222_110400_42.dmp"), Some(42));
+        assert_eq!(hook_crash_pid("hang_20261222_110400_42.dmp"), None);
+        assert_eq!(hook_crash_pid("crash_notes.dmp"), None);
     }
 
     #[test]

@@ -17,6 +17,26 @@ fn the_url_is_the_wad_beside_the_game_folders_files() {
     );
 }
 
+/// [`fetch_wad_from`] for `name` on a local plain-http mirror, which
+/// `wad_url` refuses (#2162).
+fn fetch_from_local_mirror(
+    name: &str,
+    addon: &Path,
+    sources: &WadSources,
+    control: Control<'_>,
+) -> Result<WadOutcome, FetchWadError> {
+    let url = format!("{}{name}", sources.mirror);
+    fetch_wad_from(url, name, addon, &sources.installs, control, &mut |_| {})
+}
+
+#[test]
+fn a_mirror_that_is_not_https_is_refused() {
+    assert_eq!(
+        wad_url("http://x/dod/", "a.wad"),
+        Err(FetchWadError::MirrorNotHttps)
+    );
+}
+
 /// A mirror that answers every request with a 200 and a web page.
 fn page_mirror() -> String {
     use std::io::{Read, Write};
@@ -49,14 +69,8 @@ fn a_mirror_page_that_is_not_a_wad_falls_back_to_another_installs_copy() {
         mirror: page_mirror(),
         installs: vec![other.clone()],
     };
-    let outcome = fetch_wad(
-        "x.wad",
-        &addon,
-        &sources,
-        Control::uncancellable(),
-        &mut |_| {},
-    )
-    .unwrap();
+    let outcome =
+        fetch_from_local_mirror("x.wad", &addon, &sources, Control::uncancellable()).unwrap();
     assert_eq!(
         outcome.source,
         WadSource::Copy(other.join("dod").join("x.wad"))
@@ -305,14 +319,8 @@ fn a_mirror_that_stalls_is_given_up_and_another_installs_copy_is_used() {
         installs: vec![other.clone()],
     };
     let started = std::time::Instant::now();
-    let outcome = fetch_wad(
-        "x.wad",
-        &addon,
-        &sources,
-        short_stall(&|| false),
-        &mut |_| {},
-    )
-    .unwrap();
+    let outcome =
+        fetch_from_local_mirror("x.wad", &addon, &sources, short_stall(&|| false)).unwrap();
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(
         outcome.source,
@@ -329,14 +337,8 @@ fn a_mirror_that_stalls_and_no_install_has_it_says_it_stalled() {
         mirror: stalled_mirror(),
         installs: vec![],
     };
-    let err = fetch_wad(
-        "x.wad",
-        &addon,
-        &sources,
-        short_stall(&|| false),
-        &mut |_| {},
-    )
-    .unwrap_err();
+    let err =
+        fetch_from_local_mirror("x.wad", &addon, &sources, short_stall(&|| false)).unwrap_err();
     assert!(matches!(err, FetchWadError::NotFound { .. }), "{err:?}");
     assert!(err.to_string().contains("sent nothing"), "{err}");
     assert!(!addon.join("x.wad").exists());
@@ -350,8 +352,13 @@ fn a_cancel_mid_stall_stops_without_trying_the_installs_or_writing() {
     std::fs::create_dir_all(other.join("dod")).unwrap();
     std::fs::write(other.join("dod").join("x.wad"), wad(b"good")).unwrap();
     let addon = dir.join("dod_addon");
+    // An https mirror, as `wad_url` asks (#2162), whose server never answers
+    // the TLS hello, so the fetch stalls before any reply.
+    let silent = crate::test_support::http_server::serve(crate::test_support::http_server::hold);
     let sources = WadSources {
-        mirror: stalled_mirror(),
+        mirror: silent
+            .replace("http://", "https://")
+            .replace("/file.bin", "/dod/"),
         installs: vec![other],
     };
     let cancel = std::sync::Arc::new(AtomicBool::new(false));

@@ -624,9 +624,11 @@ mod tests {
     /// Both NVENC choices' arguments run in a real FFmpeg on an NVIDIA GPU
     /// (#1853). Ignored: CI has no GPU.
     #[test]
-    #[ignore = "needs an NVIDIA GPU and DODSTUDIO_TEST_FFMPEG"]
+    #[ignore = "needs an NVIDIA GPU and an FFmpeg with h264_nvenc and hevc_nvenc: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
     fn each_nvenc_choice_renders_in_a_real_ffmpeg() {
-        let ffmpeg = crate::test_support::test_ffmpeg().expect("FFmpeg runs");
+        let ffmpeg = crate::test_support::test_ffmpeg().expect(
+            "no FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path, or put ffmpeg on PATH",
+        );
         let dir = crate::test_support::Scratch::new("nvenc_constqp");
         for (codec, tag) in [
             (RenderCodec::NvencH264, "avc1"),
