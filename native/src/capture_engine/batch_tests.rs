@@ -5,7 +5,7 @@
 )]
 //! `spawn_capture_engine` from the outside, up to the launch: the events a
 //! batch sends and what it leaves on disk when it stops before the game
-//! starts. Windows only, since the batch links its folders with `mklink /J`.
+//! starts. Windows only, since the batch links its folders with junctions.
 //!
 //! Every batch here stops before `Launcher::spawn`: none of them may start
 //! HLAE or the game. The config's HLAE and game paths point at files that

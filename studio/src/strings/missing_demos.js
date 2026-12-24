@@ -95,6 +95,7 @@ export const MISSING_DEMOS_STRINGS = {
     OTHERS_SKIPPED_OPENING: 'a project is opening',
     relocatedLog: (used, gone, ms) => `[project] pointed ${used} demo(s) at the files found, ${gone} no longer usable, in ${ms} ms`,
     locateLog: (name, outcome) => `[project] Locate ${name}: ${outcome}`,
+    followFailedLog: (err) => `[project] relocated demos' match and half not worked out again: ${err}`,
     SEARCH_FAILED_LOG: '[project] the search for moved demos failed; no row was changed',
   },
 };
