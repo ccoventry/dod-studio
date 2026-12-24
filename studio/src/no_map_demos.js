@@ -26,14 +26,18 @@ export function isDamagedWithNoMap(demo) {
  * highlights) less the ones the game can't load. When it leaves any out and
  * some demos remain, it names them in a warning toast, which toast.js logs
  * (#878); with none left the caller's refusal is the message, and as that
- * names no demo, it names them in the activity log instead.
+ * names no demo, it names them in the activity log instead. `named`: the
+ * demos of an earlier pass, whose left-out ones are not named again (the
+ * queue is read again after Repair first, #1983).
  * @returns {object[]} the demos the batch captures, in `picked`'s order.
  */
-export function leaveOutDemosWithNoMap(picked, { toast = showToast, log = logFrontendEvent } = {}) {
+export function leaveOutDemosWithNoMap(picked, { toast = showToast, log = logFrontendEvent, named = [] } = {}) {
   const noMap = (picked || []).filter(isDamagedWithNoMap);
   if (!noMap.length) return picked || [];
   const kept = picked.filter((d) => !noMap.includes(d));
-  const line = STRINGS.NO_MAP_DEMOS.leftOut(noMap.map((d) => d.name || d.path));
+  const unnamed = noMap.filter((d) => !named.some((n) => n.path === d.path));
+  if (!unnamed.length) return kept;
+  const line = STRINGS.NO_MAP_DEMOS.leftOut(unnamed.map((d) => d.name || d.path));
   if (kept.length) toast(line, 'warning', 12000);
   else log(line);
   return kept;
