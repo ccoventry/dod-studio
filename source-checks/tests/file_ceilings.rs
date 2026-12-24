@@ -110,8 +110,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
-    // catalog for every `native` area, so it grows with the app.
-    ("native/src/messages.rs", 2237),
+    // catalog for every `native` area, so it grows with the app. Raised from
+    // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
+    ("native/src/messages.rs", 2300),
     ("native/src/decals/decal_probe.rs", 1763),
     ("native/src/obs/client.rs", 1271),
     ("native/src/hlcr/renderer.rs", 1199),
