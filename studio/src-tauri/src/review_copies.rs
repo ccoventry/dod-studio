@@ -335,6 +335,7 @@ mod tests {
             note: String::new(),
             spectate: None,
             kills: Vec::new(),
+            kill_seconds: Vec::new(),
         }
     }
 
