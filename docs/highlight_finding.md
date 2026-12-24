@@ -68,18 +68,18 @@ not, so it can come one packet after its shot (14 of 222 kills in the `dod_armor
 
 **Measured 2026-12-24** on three POV demos: `ci_fixture` (a test account against bots),
 `dodstudio_benchmark_anzio` and a full `dod_armory_b6` match, both recorded by the owner. A side script
-that also takes the killer's place from the shot's own event placed both players in 212 gun kills:
+that also takes the killer's place from the shot's own event placed both players in 215 gun kills:
 
-- 26 holes on the kills' own frames lay between the two players: 25 of them less than 10 units off the
-  line and one 130 off, so another player's bullet is not mistaken for the killing one.
+- 25 holes on the kills' own frames lay between the two players, all less than 10 units off the line. No
+  other player's bullet left one there, so it is not mistaken for the killing one.
 - 21 kills had a wall's hole there, and all 21 also had a hole on the victim.
 - The first rule tried (any hole near the line within 0.15 s, #449) adds 12 more kills. Their holes are
   37 to 133 ms before or after the kill, so other shots made them. Only one is near enough for the packet
   before the kill's to count, and it has no hole on the victim.
 
 The analyzer marks 12 of those 21. For 8 it never knew where the killer stood (a POV demo places other
-players only while the recorder could see them), and 1 is a warm-up kill it drops. The recorder's own
-kills all had both players placed.
+players only while the recorder could see them), and 1 is a warm-up kill it drops. The recorder's own 31
+gun kills all had both players placed.
 
 **Not measured yet:** HLTV demos, other recorders' demos, how many real wallshots the rule misses, and
 any kill looked at in game. #449's in-game check (26 kills in 4 HLTV demos: 7 through a wall, 10 not, 9
