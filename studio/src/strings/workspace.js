@@ -343,7 +343,7 @@ export const WORKSPACE_STRINGS = {
     OUTDATED_DEMOS_NOT_NOW: 'Not now',
     // What a rescan did with the highlights' work (rescan_carry.js).
     rescanCarryToast: (kept, total) => kept === total
-      ? `Rescan kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
+      ? `Rescan kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
       : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the new scan; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
     rescanCarryLog: (kept, total, demos) => `[rescan] kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')} across ${counted(demos, 'demo', 'demos')}`,
     rescanDemoLog: (name) => `[rescan] ${name}:`,
@@ -359,7 +359,7 @@ export const WORKSPACE_STRINGS = {
     queueSplitDone: (name, names) => `Split ${name} into ${names.length} demo${names.length === 1 ? '' : 's'}: ${names.join(', ')}`,
     // What happened to the original's highlight work (split_carry.js).
     splitCarryToast: (name, kept, total) => kept === total
-      ? `${name}: kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
+      ? `${name}: kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
       : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the split demos; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
     splitCarryLog: (name, kept, total, pieces) => `[split] ${name} -> ${pieces.join(', ')}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     splitNarrowedLog: (time, player, piece) => `[split]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,

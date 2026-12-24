@@ -175,7 +175,7 @@ export const REPAIR_STRINGS = {
     queueFailed: (name, err) => `Could not repair ${name}: ${err}`,
     queueNotSaved: (name, why) => `${name} was not repaired: ${why}`,
     carryToast: (name, kept, total) => kept === total
-      ? `${name}: kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
+      ? `${name}: kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
       : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the repaired demo; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
     carryLog: (name, kept, total, repaired) => `[repair] ${name} -> ${repaired}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     narrowedLog: (time, player, piece) => `[repair]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
