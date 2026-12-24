@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 /// Same shape as `capture_manager`'s `PATCH_CONCURRENCY`, for
 /// `scan_directory_impl`'s Phase 2 --
 /// each file's parse is independent (no shared mutable state between demos;
-/// `native::warm_analyzer_cache` writes to a per-demo-path cache file, not a
-/// single shared one, so concurrent writes for different demos don't
-/// collide), so it is bounded with a fixed worker pool the same way. See #195.
+/// the analyzer cache is a file per demo path, not a single shared one, so
+/// concurrent writes for different demos don't collide), so it is bounded
+/// with a fixed worker pool the same way. See #195.
 ///
 /// Two, not four, and deliberately lower than `PATCH_CONCURRENCY`: a parse
 /// holds a whole `Analysis` in memory, which measures roughly 14x the demo's
@@ -1039,14 +1039,12 @@ pub async fn scan_directory_impl(
                                 plain_scan_failure(file, reason),
                             ));
                         }
+                        // The scan's analysis is already cached:
+                        // `scan_demo_for_highlights_with_analysis` reads it
+                        // through `run_analyzer_cached`, which saves a parse
+                        // under the stamp the file had before it was read
+                        // (#1971).
                         let serialized = scanned.ok().map(|(highlights, analysis)| {
-                            // Pre-warm the analyzer cache with the Analysis
-                            // this scan already computed, so opening this
-                            // demo in the Demo Analyzer afterward hits the
-                            // cache path instead of re-parsing.
-                            // Best-effort/silent, and safe under concurrency:
-                            // keyed per demo path, not one shared cache.
-                            native::warm_analyzer_cache(file, &analysis);
                             serialized_demo(
                                 file,
                                 file_name.clone(),

@@ -303,7 +303,13 @@ impl Played {
         let mut analysis = analysis::Analysis::default();
         analysis.demo_info.peak_packet_entities = Some(count);
         let info = analysis::cache::FileInfo::of(&self.demo).unwrap();
-        analysis::cache::store(&self.folders.analyzer, &self.demo, &info, &analysis).unwrap();
+        analysis::cache::store(
+            &self.folders.analyzer,
+            &self.demo,
+            &analysis::cache::DemoRead::now(&self.demo, &info).unwrap(),
+            &analysis,
+        )
+        .unwrap();
     }
 
     /// Cuts the demo off halfway: damaged, its first half readable.
