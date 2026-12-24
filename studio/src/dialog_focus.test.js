@@ -88,7 +88,7 @@ globalThis.window = {
   removeEventListener: (type, fn) => { windowListeners = windowListeners.filter(([t, f]) => t !== type || f !== fn); },
 };
 // styles.css draws a themed confirm over the unsaved-changes prompt.
-globalThis.getComputedStyle = (el) => ({ zIndex: el === confirmModal ? '1100' : '1070' });
+globalThis.getComputedStyle = (el) => ({ zIndex: el.zIndex ?? (el === confirmModal ? '1100' : '1070') });
 const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
 initThemedConfirm();
@@ -259,6 +259,15 @@ describe('Tab while a dialog is open', () => {
     themedConfirm('Delete 3 takes?');
     cancel.fire('click');
     expect(tab()).toBe(false);
+  });
+});
+
+describe('Tab with a dialog drawn over these that keeps its own', () => {
+  it.each([['1200', false], ['1000', true]])('at z-index %s: taken by this one is %s', (zIndex, taken) => {
+    themedConfirm('Delete 3 takes?');
+    const over = Object.assign(fakeElement(), { zIndex });
+    document.activeElement = Object.assign(fakeElement(), { closest: () => over });
+    expect(key('keydown', 'Tab')).toBe(taken);
   });
 });
 

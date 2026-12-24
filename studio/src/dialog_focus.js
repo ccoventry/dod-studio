@@ -82,8 +82,11 @@ export function keepTabInside(e, items) {
 function trapTab(e) {
   if (e.key !== 'Tab') return;
   const { modal } = topDialog();
-  const items = [...modal.querySelectorAll('button:not(:disabled)')].filter(isShown);
   const active = document.activeElement;
+  // A dialog drawn over these that keeps its own Tab (keepTabInside).
+  const holder = active?.closest?.('.modal');
+  if (holder && holder !== modal && drawnAt(holder) > drawnAt(modal)) return;
+  const items = [...modal.querySelectorAll('button:not(:disabled)')].filter(isShown);
   // On the box or in a list long enough to scroll, both ahead of the buttons:
   // the browser's own next stop is inside the dialog.
   if (items.length && !e.shiftKey && modal.contains(active) && !items.includes(active)) return;

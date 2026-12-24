@@ -54,6 +54,21 @@ describe('the question before tracked demos are removed', () => {
     expect(await asked).toBe('save-first');
   });
 
+  it('does not answer the next question when a save ends after its own was cancelled', async () => {
+    let saved;
+    saveProjectSession.mockReturnValueOnce(new Promise((resolve) => { saved = resolve; }));
+    const first = ask();
+    const saving = elements['#clear-all-save-first-btn'].click();
+    elements['#clear-all-cancel-btn'].click();
+    expect(await first).toBe(false);
+    const second = ask();
+    saved(true);
+    await saving;
+    expect(modal.style.display).toBe('flex');
+    elements['#clear-all-cancel-btn'].click();
+    expect(await second).toBe(false);
+  });
+
   it('answers No to a question that another one replaces', async () => {
     const first = ask();
     const second = ask();

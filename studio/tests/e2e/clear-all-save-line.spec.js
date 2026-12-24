@@ -41,3 +41,17 @@ test('the keyboard stays in the prompt, and goes back to the button that opened 
   await expect(page.locator('#opener')).toBeFocused();
   expect(await page.evaluate(() => window.__pressed)).toEqual({ opener: 1, behind: 0 });
 });
+
+test('the prompt is drawn over the window that asked it', async ({ page }) => {
+  // As the Needs attention window: open, and declared after the prompt.
+  await page.evaluate(() => {
+    const over = document.createElement('div');
+    over.id = 'queue-attention-modal';
+    over.className = 'modal';
+    over.style.display = 'flex';
+    document.body.append(over);
+    window.__ask();
+  });
+  await page.locator('#clear-all-cancel-btn').click();
+  expect(await page.evaluate(() => window.__answer)).toBe(false);
+});

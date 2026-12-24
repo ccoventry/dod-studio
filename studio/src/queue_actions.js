@@ -126,8 +126,10 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       // removed) — the point is that everything at risk is still
       // recoverable from the saved file afterward, whether this is a
       // single tracked delete, Clear Selected, or Clear All.
+      const asked = pendingConfirmResolve;
       const saved = await saveProjectSession();
       if (!saved) return; // leave the modal open — nothing was lost yet
+      if (pendingConfirmResolve !== asked) return; // cancelled while it saved
       answerTrackedClear('save-first');
     });
   }

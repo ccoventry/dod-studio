@@ -1661,6 +1661,12 @@ button.danger-btn {
   z-index: 1070;
 }
 
+/* The question before tracked demos leave the queue. The Needs attention
+   window asks it too, and is declared after it. */
+#clear-all-modal {
+  z-index: 1055;
+}
+
 /* The list of moved demos (moved_demos_dialog.js): under every other dialog,
    so one that opens without waiting, like closing Studio's, is never behind it. */
 #moved-demos-modal {
