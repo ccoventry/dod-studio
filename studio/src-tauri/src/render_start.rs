@@ -498,8 +498,7 @@ impl RenderManager {
             drop_cancelled_from_autosave_to(path, &self.render_session, jobs);
             return;
         }
-        let config = lock_or_recover(&self.last_config).clone();
-        sync_idle_autosave_to(path, &self.render_session, jobs, config.as_ref());
+        sync_idle_autosave_to(path, &self.render_session, jobs);
     }
 
     /// Cancels the rows `pick` picks (`cancel_row`: a Queued one becomes

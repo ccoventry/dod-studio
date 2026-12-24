@@ -1176,6 +1176,15 @@ fn new_take(folder: &str) -> ScannedTake {
 }
 
 fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSummary, String> {
+    merge_take(manager, path, "Z:/new-take-c")
+}
+
+/// A scan that finds the take at `folder`, as `queue_render_batch` merges it.
+fn merge_take(
+    manager: &RenderManager,
+    path: &Path,
+    folder: &str,
+) -> Result<ScanMergeSummary, String> {
     let settings = NewJobSettings {
         codec: RenderCodec::from_str_id("prores"),
         custom_codec_args: String::new(),
@@ -1184,13 +1193,81 @@ fn merge_new_take(manager: &RenderManager, path: &Path) -> Result<ScanMergeSumma
     manager
         .merge_into_list(
             path,
-            vec![new_take("Z:/new-take-c")],
+            vec![new_take(folder)],
             &HashSet::new(),
             &crate::take_leaving::scan_window(),
             &settings,
             &RenderConfig::default(),
         )
         .map(|(summary, _)| summary)
+}
+
+// ── A scan with no batch writes no recovery file (#2356) ─────────────────────
+
+/// A fresh manager with a recovery file path in a fresh folder, nothing on it.
+fn fresh_manager(tag: &str) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let dir = crate::test_support::Scratch::new(tag);
+    let path = dir.path().join(".render_autosave.json");
+    (RenderManager::new(), dir, path)
+}
+
+/// A scan merged in, and the config the scan command keeps for the next Start.
+fn scan_as_the_command_does(manager: &RenderManager, path: &Path, folder: &str) {
+    merge_take(manager, path, folder).expect("merged");
+    *lock_or_recover(&manager.last_config) = Some(RenderConfig::default());
+}
+
+#[test]
+fn closing_after_a_scan_with_no_batch_offers_no_recovery() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_only");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    assert!(
+        !path.exists(),
+        "no batch ran, so there is nothing to recover"
+    );
+    assert!(lock_or_recover(&manager.render_session).is_none());
+    assert!(RenderManager::new().recovery_offer_in(&path).is_none());
+}
+
+#[test]
+fn a_row_removed_after_a_scan_with_no_batch_makes_no_recovery_file() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_then_remove");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-d");
+    lock_or_recover(&manager.jobs).retain(|j| !j.clip.take_folder.ends_with('d'));
+    manager.sync_idle_autosave_to(&path);
+    assert!(!path.exists(), "a Queued row left by a scan is no batch");
+}
+
+#[test]
+fn a_scan_during_a_batch_puts_its_new_row_in_the_recovery_file() {
+    let (manager, _dir, path) = fresh_manager("rm_2356_scan_while_rendering");
+    scan_as_the_command_does(&manager, &path, "Z:/new-take-c");
+    start(&manager, &path).expect("starts");
+    merge_take(&manager, &path, "Z:/new-take-d").expect("merged");
+    let on_disk = saved(&path);
+    assert_eq!(
+        status_of(&on_disk, "new-take-c"),
+        AutosaveJobStatus::Pending
+    );
+    assert_eq!(
+        status_of(&on_disk, "new-take-d"),
+        AutosaveJobStatus::Pending
+    );
+}
+
+#[test]
+fn a_recovered_batch_scanned_before_its_start_is_still_offered() {
+    let (manager, _dir, path) = recovered_manager("rm_2356_recovered_then_scan");
+    merge_new_take(&manager, &path).expect("merged");
+    let offer = RenderManager::new()
+        .recovery_offer_in(&path)
+        .expect("the recovered batch is still offered");
+    assert_eq!((offer.pending_count, offer.completed_count), (2, 1));
+    assert_eq!(
+        status_of(&saved(&path), "new-take-c"),
+        AutosaveJobStatus::Pending
+    );
 }
 
 #[test]

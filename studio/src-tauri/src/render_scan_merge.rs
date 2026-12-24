@@ -363,7 +363,13 @@ impl RenderManager {
         summary.cancels = self.cancels.load(Ordering::SeqCst);
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
-        if !guard.is_empty() {
+        // The recovery file describes a batch: one running, or one a
+        // recovery put back and not yet started (#1690). A scan with neither
+        // writes none, or closing Studio after it offered an interrupted
+        // batch that never ran (#2356); Start writes it when one begins.
+        let holds_recoverable_batch = self.is_rendering.load(Ordering::SeqCst)
+            || lock_or_recover(&self.render_session).is_some();
+        if !guard.is_empty() && holds_recoverable_batch {
             write_autosave_to(autosave, &self.render_session, &guard, config);
         }
         let empty = guard.is_empty();

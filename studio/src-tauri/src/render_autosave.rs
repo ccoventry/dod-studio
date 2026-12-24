@@ -110,13 +110,12 @@ fn store_session(
 /// Brings the file in line with `jobs` while no batch runs: rewritten when a
 /// Queued row is left to render, removed (with the session) when none is, as
 /// the end of a batch does. The batch's own settings come from the session
-/// the file was written from, else from `fallback`. Without either there is
-/// nothing to describe the batch with and the file is left alone.
+/// the file was written from. Without one no batch is held (a scan's rows
+/// that were never started, #2356) and no file is made for them.
 pub(super) fn sync_idle_autosave_to(
     path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     jobs: &[RenderJobRuntime],
-    fallback: Option<&RenderConfig>,
 ) {
     if !jobs.iter().any(|j| j.status == "Queued") {
         let _ = std::fs::remove_file(path);
@@ -128,16 +127,7 @@ pub(super) fn sync_idle_autosave_to(
             jobs: Vec::new(),
             ..s.clone()
         },
-        None => match fallback {
-            Some(c) => RenderSessionData {
-                source_folder: c.source_folder.clone(),
-                fps: c.fps,
-                target_codec: c.target_codec.to_str_id().to_string(),
-                target_custom_codec_args: c.custom_codec_args.clone(),
-                jobs: Vec::new(),
-            },
-            None => return,
-        },
+        None => return,
     };
     store_session(path, render_session, session_of_rows(head, jobs));
 }
@@ -277,9 +267,10 @@ pub struct RenderAutosaveSummary {
 }
 
 /// What the recovery prompt offers, or `None` when every job had finished:
-/// a scan writes the autosave too, so a scan after a batch ended (or one
-/// whose takes were all rendered before) leaves a file with nothing left to
-/// render, and the prompt said "didn't finish cleanly" over "Pending: 0".
+/// a scan into a recovered batch (and any scan of an older build, #2356)
+/// writes the autosave too, so one whose takes were all rendered before
+/// leaves a file with nothing left to render, and the prompt said "didn't
+/// finish cleanly" over "Pending: 0".
 fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary> {
     let pending_count = session
         .jobs
