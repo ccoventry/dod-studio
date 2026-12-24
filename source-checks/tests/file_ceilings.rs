@@ -105,12 +105,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // into DemoPlayer.dll's interface (the x86 `player` module) to
     // `demo_seek/player.rs`. Then to its size (1028) plus 3% by the room rule (#2172).
     ("goldsrc-hooks/src/demo_seek.rs", 1059),
-    // `native`. cfg_scan.rs raised from 1300 to 1364 (1324 plus 3%) by the
+    // `native`. cfg_scan.rs raised from 1300 to 1411 (1370 plus 3%) by the
     // userconfig.cfg fix (part of #2273): `ENTRY_POINTS`' doc comment says why
     // that file is followed through an `exec`, not run at start, and why the
     // list is in run order; `read_config` stops loops per `exec` chain, so a
-    // config exec'd twice is read at both places.
-    ("native/src/game_config/cfg_scan.rs", 1364),
+    // config exec'd twice is read at both places, and its `Walk` keeps one
+    // copy of each line read twice and bounds files and reads apart.
+    ("native/src/game_config/cfg_scan.rs", 1411),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app.
     ("native/src/messages.rs", 2237),
