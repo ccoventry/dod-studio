@@ -1066,6 +1066,42 @@ fn a_cut_off_batch_on_a_drive_that_is_away_keeps_its_log() {
     assert!(p.exists());
 }
 
+/// That batch is the one Undo is about, and it waits: an older one is not
+/// undone in its place.
+#[test]
+fn no_older_batch_is_undone_while_a_cut_off_ones_drive_is_away() {
+    let dir = Scratch::new("consolidate_cut_away_older");
+    let folders = Folders::new(&dir);
+    let (old_home, old_at) = (dir.join("old.dem"), dir.join("older").join("old.dem"));
+    std::fs::create_dir_all(dir.join("older")).unwrap();
+    std::fs::write(&old_at, b"old").unwrap();
+    let from = dir.join("a.dem");
+    std::fs::write(&from, b"another").unwrap();
+    let older = ConsolidateLog {
+        created_unix_secs: 1,
+        destination: text(&dir.join("older")),
+        moves: vec![moved(&old_home, &old_at)],
+        ..ConsolidateLog::default()
+    };
+    let cut_off = ConsolidateLog {
+        created_unix_secs: 2,
+        destination: text(&dir.join("all")),
+        volume: crate::sys::volume::serial_of(dir.path()).map(|serial| !serial),
+        moves: vec![moved(&from, &dir.join("all").join("a.dem"))],
+        undoing: true,
+        ..ConsolidateLog::default()
+    };
+    for log in [&older, &cut_off] {
+        let p = log::new_log_path(&folders.logs, log.created_unix_secs).unwrap();
+        log::save(&p, log).unwrap();
+    }
+    assert_eq!(undoable(&folders.logs).unwrap().created_unix_secs, 2);
+    let no = AtomicBool::new(false);
+    let refused = undo_last(folders.places(), &no, &mut |_| {}).unwrap_err();
+    assert!(refused.contains("isn't there"), "{refused}");
+    assert!(old_at.exists() && !old_home.exists());
+}
+
 /// Deleting the folder is not its drive going away: nothing is left to undo,
 /// and an older batch can be.
 #[cfg(windows)]

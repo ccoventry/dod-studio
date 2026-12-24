@@ -224,13 +224,19 @@ fn read_all(path: &Path) -> std::io::Result<Option<ConsolidateLog>> {
     Ok(Some(log))
 }
 
-/// The log at `path`, a cut-off one with only the moves left to undo.
+/// The log at `path`, a cut-off one with only the moves left to undo, or
+/// with all of them while its drive is away.
 ///
 /// # Errors
 /// As [`read_all`].
 fn read(path: &Path) -> std::io::Result<Option<ConsolidateLog>> {
     let mut log = read_all(path)?;
-    if let Some(log) = log.as_mut().filter(|l| l.running || l.undoing) {
+    // With its drive away, another file at a demo's old place would read as
+    // the demo back home, and an older batch be undone in this one's place.
+    if let Some(log) = log
+        .as_mut()
+        .filter(|l| (l.running || l.undoing) && l.destination_now() != Destination::Away)
+    {
         log.moves = log.moves.iter().flat_map(still_out).collect();
     }
     Ok(log)
