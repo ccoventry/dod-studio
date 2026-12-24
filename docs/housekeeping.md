@@ -93,7 +93,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 | Measure | How |
 |---|---|
 | Functions over Clippy's `cognitive_complexity` threshold | `rustup run 1.98.1 cargo clippy --workspace --all-targets -- -A clippy::all -W clippy::cognitive_complexity`. Report two numbers: all, and outside `examples/`. |
-| Files over the size prompt | Rust files over about 1,000 non-test lines (lines before the file's first top-level `#[cfg(test)]`, skipping `tests.rs` and `*_tests.rs`, the rule `source-checks/tests/source_tree`'s `non_test_lines` uses) and JS files in `studio/src` over 600. Also list any ceiling raised since the last pass in `file_ceilings.rs`, `file_ceilings.test.js` or `main.js`'s `BUDGET`. |
+| Files over the size prompt | Rust files over about 1,000 non-test lines (all lines less each top-level test module's own, under `#[cfg(test)]` or `#[cfg(all(test, ..))]`: an inline `mod x {` through its closing `}` and a `mod x;` its declaration, wherever it sits; skipping `tests.rs` and `*_tests.rs`; the rule `source-checks/tests/source_tree`'s `non_test_lines` uses) and JS files in `studio/src` over 600. Also list any ceiling raised since the last pass in `file_ceilings.rs`, `file_ceilings.test.js` or `main.js`'s `BUDGET`. |
 | `String` errors in `native` | grep `, String>` in `native/src/**/*.rs`, non-test lines (#1382). |
 | `let _ =` with no comment that isn't a send, emit or cleanup of our own file | No script in the repo yet (pass 3 used a one-off script with this rule): grep `let _ =` in `*.rs` outside tests, drop sends, emits and removals of our own files, and count the rest with no comment on or above the line (coding standards, section 5). |
 | ESLint `max-params` warnings | `npm run lint` in `studio/`. |
