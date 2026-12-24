@@ -68,6 +68,36 @@ pub fn for_each(mut visit: impl FnMut(&[u8], &mut CmdFunction)) -> bool {
     true
 }
 
+/// The `flags` bit the client's `pfnAddCommand` gives every command it adds.
+/// While a demo is recorded in live play, the engine writes a command that
+/// has it into the recording by name, once its handler returns (read in both
+/// builds: pre-Anniversary `hw.dll+0x285f2`, Anniversary `+0x1b6065`).
+const HUD_COMMAND_FLAG: i32 = 1;
+
+/// Keeps `name`, a command of ours that `function` handles, out of demos
+/// recorded in live play (#1878): every later playback with the hook loaded
+/// would run it again. False when the engine's list has no such command (the
+/// list isn't there yet, or the name was already another module's).
+pub fn keep_out_of_recordings(name: &str, function: ConsoleCommandFn) -> bool {
+    let mut found = false;
+    for_each(|listed, entry| {
+        if listed.eq_ignore_ascii_case(name.as_bytes()) {
+            found |= clear_hud_flag(entry, function);
+        }
+    });
+    found
+}
+
+/// Clears `entry`'s [`HUD_COMMAND_FLAG`] when `function` is its handler; a
+/// node of anyone else's is left as it is.
+fn clear_hud_flag(entry: &mut CmdFunction, function: ConsoleCommandFn) -> bool {
+    let ours = entry.function.map(|f| f as usize) == Some(function as usize);
+    if ours {
+        entry.flags &= !HUD_COMMAND_FLAG;
+    }
+    ours
+}
+
 /// Points `entry` at `wrapper`, keeping its handler in `real`, once per
 /// `real`: a slot that already holds a handler means `wrapper` is in the
 /// node's chain, and it stays there, so callers can re-run this every poll.
@@ -201,6 +231,22 @@ mod tests {
 
     fn run(node: &CmdFunction) {
         unsafe { (node.function.unwrap())() };
+    }
+
+    #[test]
+    fn only_our_own_commands_lose_the_flag_that_records_them() {
+        // Another flag, to see that it stays.
+        const OTHER_FLAG: i32 = 2;
+        let mut node = CmdFunction {
+            next: std::ptr::null_mut(),
+            name: c"ds_debug_status".as_ptr(),
+            function: Some(wrapper_a),
+            flags: HUD_COMMAND_FLAG | OTHER_FLAG,
+        };
+        assert!(!clear_hud_flag(&mut node, wrapper_b));
+        assert_eq!(node.flags, HUD_COMMAND_FLAG | OTHER_FLAG);
+        assert!(clear_hud_flag(&mut node, wrapper_a));
+        assert_eq!(node.flags, OTHER_FLAG);
     }
 
     fn wrap_a(node: &mut CmdFunction) -> bool {
