@@ -89,6 +89,14 @@ class NamedHangTests(unittest.TestCase):
         self.assertEqual(found[0][3], crash_report.HANG_TEST_WHERE)
         self.assertIn("not a bug", known(found[0][3], found[0][5]))
 
+    def test_a_freeze_skips_a_dprintf_buffer_word_for_its_caller(self):
+        lines = [START, HANG,
+                 HOOK + "HANG:   [esp+0x010] hw.dll+0x53b8e2",
+                 HOOK + "HANG:   [esp+0x020] hw.dll+0x1234",
+                 HANG_END]
+        found = log_crashes(lines, "2026-12-08", 8)
+        self.assertEqual(found[0][3], "hw.dll+0x1234")
+
     def test_a_block_with_no_names_reads_as_before(self):
         found = log_crashes([START, HANG, HANG_END], "2026-11-28", 8)
         self.assertEqual(found[0][3], "ntdll.dll+0x788ac")
@@ -160,10 +168,38 @@ class MainReportTests(unittest.TestCase):
     def test_a_ucrtbase_crash_called_from_hw_dll_is_reported_not_a_traceback(self):
         crashes = log_crashes(UCRT_BLOCK, "2026-12-07", 8)
         text = self.run_main(crashes, {})
-        self.assertIn("ucrtbase.dll+0x61cc6  x1  (access violation (0xc0000005), reading 0x25)", text)
+        self.assertIn("ucrtbase.dll (#1851)  x1  "
+                      "(access violation (0xc0000005), reading 0x25)", text)
+        self.assertIn("stopped inside ucrtbase.dll+0x61cc6", text)
         self.assertIn("#1851", text)
         self.assertIn("25th Anniversary engine", text)
         self.assertIn("call stack runs through: hw.dll <- ucrtbase.dll <- ntdll.dll", text)
+
+    def test_the_1851_crash_at_two_ucrtbase_offsets_is_one_group_with_its_note(self):
+        # Only a DPrintf-buffer word of ours on the stack: a Windows update must not split it (#1997).
+        moved = [UCRT_BLOCK[0].replace("+0x61cc6", "+0x62a10")] + UCRT_BLOCK[1:]
+        text = self.run_main(log_crashes(UCRT_BLOCK, "2026-12-07", 8) + log_crashes(moved, "2026-12-08", 8), {})
+        self.assertIn("ucrtbase.dll (#1851)  x2", text)
+        self.assertIn("hltv_print_fix", text)
+        self.assertNotIn("ucrtbase.dll+0x61cc6  x", text)
+        self.assertNotIn("ucrtbase.dll+0x62a10  x", text)
+
+    def test_a_windows_crash_with_no_frame_of_ours_and_no_note_groups_by_the_module(self):
+        crashes = []
+        for offset in ("0x1000", "0x2000"):
+            crashes += log_crashes([
+                H + f" access violation (0xc0000005) at ntdll.dll+{offset} (0x77001000) -- reading 0x12345678",
+                H + "   [esp+0x004] kernel32.dll+0x921a6",
+            ], "2026-12-07", 8)
+        self.assertIn("ntdll.dll (no frame of ours on the stack)  x2", self.run_main(crashes, {}))
+
+    def test_a_crash_in_the_c_runtime_groups_by_our_frame(self):
+        crashes = log_crashes([
+            H + " access violation (0xc0000005) at vcruntime140.dll+0x1234 (0x76591234) -- reading 0x12345678",
+            H + "   [esp+0x010] hw.dll+0x5678",
+        ], "2026-12-07", 8)
+        self.assertEqual(crash_report.crash_group(crashes[0][3], crashes[0][5], crashes[0][6]), "hw.dll+0x5678")
+        self.assertIn("hw.dll+0x5678 (first word of ours on the stack)  x1", self.run_main(crashes, {}))
 
     def test_a_crash_at_an_address_in_no_module_is_listed(self):
         found = log_crashes([NO_MODULE], "2026-11-06", 8)
@@ -174,6 +210,59 @@ class MainReportTests(unittest.TestCase):
     def test_a_crash_in_a_module_with_a_hyphen_is_listed(self):
         found = log_crashes([HYPHEN_MODULE], "2026-11-06", 8)
         self.assertEqual([c[3] for c in found], ["my-mod.dll+0x10"])
+
+    def test_a_crash_inside_a_windows_dll_groups_by_its_first_frame_in_our_modules(self):
+        # The same crash before and after a Windows update moved ucrtbase.dll's offsets (#1997).
+        crashes = []
+        for offset in ("0x61cc6", "0x62a10"):
+            crashes += log_crashes([
+                H + f" access violation (0xc0000005) at ucrtbase.dll+{offset} (0x76591cc6) -- reading 0x12345678",
+                H + "   [esp+0x004] ntdll.dll+0x921a6",
+                H + "   [esp+0x010] hw.dll+0x1234",
+            ], "2026-12-07", 8)
+        text = self.run_main(crashes, {})
+        self.assertIn("hw.dll+0x1234 (first word of ours on the stack)  x2", text)
+        self.assertNotIn("ucrtbase.dll+0x61cc6  x", text)
+
+    def test_a_crash_grouped_by_our_frame_still_says_which_windows_dll_it_stopped_in(self):
+        crashes = log_crashes([
+            H + " access violation (0xc0000005) at ucrtbase.dll+0x61cc6 (0x76591cc6) -- reading 0x12345678",
+            H + "   [esp+0x010] hw.dll+0x1234",
+        ], "2026-12-07", 8)
+        self.assertIn("stopped inside ucrtbase.dll+0x61cc6", self.run_main(crashes, {}))
+
+    def test_the_1851_crash_stays_one_group_whatever_data_words_the_stack_scan_read(self):
+        # On a real machine three of six #1851 crashes held a stray word of ours
+        # (hw.dll outside its DPrintf buffer, nvgpucomp32.dll) and split into groups (#1997).
+        crashes = log_crashes(UCRT_BLOCK, "2026-12-07", 8)
+        for word in ("hw.dll+0x1bba05", "hw.dll+0x242401", "nvgpucomp32.dll+0xcc5c68"):
+            block = UCRT_BLOCK[:4] + [H + f"   [esp+0x030] {word}"] + UCRT_BLOCK[4:]
+            crashes += log_crashes(block, "2026-12-08", 8)
+        text = self.run_main(crashes, {})
+        self.assertIn("ucrtbase.dll (#1851)  x4", text)
+        self.assertNotIn("first word of ours on the stack", text)
+        self.assertIn("hltv_print_fix", text)
+
+    def test_a_crash_in_our_own_module_groups_where_it_stopped(self):
+        crashes = log_crashes([
+            H + " access violation (0xc0000005) at client.dll+0x2c59b (0x1902c59b) -- reading 0x0",
+            H + "   [esp+0x010] hw.dll+0x1234",
+        ], "2026-12-07", 8)
+        text = self.run_main(crashes, {})
+        self.assertIn("client.dll+0x2c59b  x1", text)
+        self.assertNotIn("stopped inside", text)
+        self.assertNotIn("first word of ours on the stack", text)
+
+    def test_a_crash_and_a_freeze_at_one_frame_of_ours_are_two_groups(self):
+        crashes = log_crashes([
+            H + " access violation (0xc0000005) at ntdll.dll+0x44d2b (0x77c44d2b) -- reading 0x25",
+            H + "   [esp+0x010] hw.dll+0x4444",
+        ], "2026-12-07", 8)
+        date, time, demo, _, _, detail, frames, before, level, session = crashes[0]
+        freeze = (date, time, demo, "hw.dll+0x4444", "freeze: no frame for 20.2 s", detail, frames, before, level, session)
+        text = self.run_main(crashes + [freeze], {})
+        self.assertEqual(text.count("hw.dll+0x4444 (first word of ours on the stack)  x1"), 1)
+        self.assertEqual(text.count("hw.dll+0x4444  x1  (freeze: no frame for 20.2 s"), 1)
 
     def test_a_crash_with_a_dump_names_the_dump(self):
         dumped = UCRT_BLOCK + [H + "   dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp (31.4 MB)"]

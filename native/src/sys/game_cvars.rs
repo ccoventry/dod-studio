@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use super::game_pipe::{NotTheGame, check_server, server_pid};
+
 /// The game's cvars pipe. Must match `goldsrc-hooks`'
 /// `cvar_list::cvars_pipe_name` to the character.
 pub fn cvars_pipe_name(pid: u32) -> String {
@@ -139,10 +141,11 @@ fn read_cvars_from(
     };
     // Any process can make a pipe of that name first; only the game's own
     // answer is read.
-    match server_pid(&pipe) {
-        Some(server) if server == pid => {}
-        Some(server) => return Err(CvarAskError::WrongServer(name, pid, server)),
-        None => return Err(CvarAskError::UnknownServer(name)),
+    if let Err(why) = check_server(pid, server_pid(&pipe)) {
+        return Err(match why {
+            NotTheGame::Other(server) => CvarAskError::WrongServer(name, pid, server),
+            NotTheGame::Unknown => CvarAskError::UnknownServer(name),
+        });
     }
     let bytes = read_bounded(pipe, &name, ANSWER_TIMEOUT)?;
     parse_answer(&name, &String::from_utf8_lossy(&bytes))
@@ -262,25 +265,6 @@ fn read_up_to(mut source: impl std::io::Read, most: usize, stop: &AtomicBool) ->
             Err(e) => return ReadOutcome::Failed(e.to_string()),
         }
     }
-}
-
-/// The pid of the process serving the pipe, when Windows can say.
-#[cfg(windows)]
-fn server_pid(pipe: &std::fs::File) -> Option<u32> {
-    use std::os::windows::io::AsRawHandle;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetNamedPipeServerProcessId(pipe: *mut std::ffi::c_void, pid: *mut u32) -> i32;
-    }
-    let mut pid = 0u32;
-    // SAFETY: `pipe` owns the handle; only `pid` is written.
-    let ok = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) };
-    (ok != 0).then_some(pid)
-}
-
-#[cfg(not(windows))]
-fn server_pid(_pipe: &std::fs::File) -> Option<u32> {
-    None
 }
 
 /// Cancels the blocking read `reader` is in, if any.
