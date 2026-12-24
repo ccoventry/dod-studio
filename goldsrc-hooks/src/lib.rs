@@ -172,6 +172,7 @@
 //!   `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the session.
 //! - `spectator_stuck_pitch`: an HLTV demo's first-person view no longer stays
 //!   level after a POV demo that ended with its recorder dead (issue #1958),
+//!   and no demo's pitch goes wild after a jump past its end (issue #1970),
 //!   with `ds_spec_fix_stuck_pitch` (on by default, a fault fix).
 //! - `demo_list_folders`: the `ds_ui_demo_list_folders` cvar -- the Load
 //!   Demo window lists folders (and `../`) as well as demos, and opens them,

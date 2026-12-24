@@ -890,9 +890,12 @@ is set to 0, what it is in a game that has played no POV demo. The exception is
 the director's second target while a chase camera is up: it is told from a
 leftover by `CHudSpectator`'s own copy (`this+0x1b28`), taken out in the other
 cameras and put back on the way into chase. A noted clock that would ease the
-pitch is moved back to 2 s before the client's. No code is patched. A POV demo
-played as POV and live play are never touched (so a POV demo's pitch is still
-wrong past its end, #1970); a POV demo under `dem_forcehltv 1` counts as HLTV. A view
+pitch is moved back to 2 s before the client's. No code is patched. In a POV
+demo played as POV `g_iUser3` is the recorder's own and is never written, but a
+noted clock ahead of the client's is moved back the same way (#1970): the
+recorder's own mortar is always noted at or before the clock, so only a jump
+past the demo's end, or a load that noted a later clock, puts it ahead. Live
+play is never touched; a POV demo under `dem_forcehltv 1` counts as HLTV. A view
 with nothing left over is not written to, so it looks the same at `0` and `1`.
 
 `goldsrc-hooks/tools/verify_stuck_pitch_offsets.py` checks the patterns the
