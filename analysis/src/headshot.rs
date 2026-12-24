@@ -462,7 +462,7 @@ mod tests {
     /// `solifotw-*.dem` and `wsod25_*.dem` POV demos. Fails when it finds none.
     /// `cargo test -p analysis --release -- --ignored --nocapture helmet_pop`.
     #[test]
-    #[ignore]
+    #[ignore = "reads the solifotw and wsod25 POV demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
     fn the_helmet_pop_agrees_with_the_red_screen_on_real_demos() {
         let folder = std::env::var_os("DOD_ANALYSIS_DEMOS")
             .map(std::path::PathBuf::from)

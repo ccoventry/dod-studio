@@ -22,6 +22,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 50
     steps:
       - name: Checkout dev
         uses: actions/checkout@v7
@@ -35,6 +36,20 @@ jobs:
         id: commit
         shell: bash
         run: echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # X.Y.Z only, before anything is built or the old experimental-latest is
+      # deleted. The stamp appends `-<run number>`, so a blank or `v0.11.0`
+      # input passed every later check and failed only inside tauri-action,
+      # after the delete, leaving the channel with no release (#2189).
+      - name: Check the version input
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version '${RELEASE_VERSION}' is not X.Y.Z (digits only, no leading 'v')"
+            exit 1
+          fi
 
       # The release body: the `Release note:` lines of the PRs merged since
       # the latest stable vX.Y.Z tag, grouped New / Fixed / Changed, then every
@@ -73,21 +88,24 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `dev`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going.
+      # commit has no CI of its own). It waits while a run is still going, at
+      # most 25 minutes: the wait plus the slowest build (23 min) stays under
+      # the job's 50-minute limit, so the limit never fires mid-release after
+      # experimental-latest is deleted (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.commit.outputs.SHA }}
-        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev
+        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev --timeout 25
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           targets: i686-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> target"
 
@@ -133,14 +151,21 @@ jobs:
         env:
           RELEASE_VERSION: ${{ github.event.inputs.version }}
         run: |
-          EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
+          # Exported, because node reads it from its environment: a plain shell
+          # variable reached node as undefined, and JSON.stringify then dropped
+          # the version from both files (#2189).
+          export EXPERIMENTAL_VERSION="${RELEASE_VERSION}-${GITHUB_RUN_NUMBER}"
           node -e "
             const fs = require('fs');
             const version = process.env.EXPERIMENTAL_VERSION;
+            if (!version) throw new Error('EXPERIMENTAL_VERSION is not set');
             for (const path of ['studio/src-tauri/tauri.conf.json', 'studio/package.json']) {
               const json = JSON.parse(fs.readFileSync(path, 'utf8'));
               json.version = version;
               fs.writeFileSync(path, JSON.stringify(json, null, 2) + '\n');
+              // Read back, so a stamp that didn't land fails here, not in the app.
+              const stamped = JSON.parse(fs.readFileSync(path, 'utf8')).version;
+              if (stamped !== version) throw new Error(path + ' has version ' + stamped + ', not ' + version);
             }
           "
           # tauri.conf.json's version is a display/manifest value only — Rust
@@ -148,6 +173,8 @@ jobs:
           # which is what tauri-action actually uses for bundle filenames and
           # the published latest.json, so it needs the same stamp.
           sed -i "s/^version = \".*\"/version = \"${EXPERIMENTAL_VERSION}\"/" studio/src-tauri/Cargo.toml
+          grep -qxF "version = \"${EXPERIMENTAL_VERSION}\"" studio/src-tauri/Cargo.toml \
+            || { echo "::error::studio/src-tauri/Cargo.toml lacks version ${EXPERIMENTAL_VERSION}"; exit 1; }
           echo "EXPERIMENTAL_VERSION=${EXPERIMENTAL_VERSION}" >> "$GITHUB_OUTPUT"
 
       # As late as possible: the CI check, the hook DLL and the frontend install

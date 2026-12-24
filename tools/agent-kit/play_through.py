@@ -45,8 +45,11 @@ LAUNCH_ARGS = "-dodstudio_start_behind +ds_capture_run_in_background 1 +ds_captu
 STAMP = re.compile(r"\[demo\s+(\d+(?:\.\d+)?)\]")
 # The engine looks for the next demo when one ends: on a clean end that line is all it prints.
 NEXT_DEMO = "No demos listed with startdemos"
-END_LINE = re.compile(r"Host_EndGame[^\r\n]*|Host_Error[^\r\n]*|End of demo[^\r\n]*|" + NEXT_DEMO)
-END_WAIT = r"Host_EndGame|Host_Error|End of demo|CRASH:|" + NEXT_DEMO
+# The engine's own end lines carry a colon ("Host_EndGame: End of demo."). The bare names also
+# appear in the hook's start-up line ("demo_damage: watching Host_EndGame (+0x...) and
+# Host_Error (+0x...)"), which game_probe's waitfor sees in the hook log at once (#2069, #1979).
+END_LINE = re.compile(r"Host_EndGame:[^\r\n]*|Host_Error:[^\r\n]*|End of demo[^\r\n]*|" + NEXT_DEMO)
+END_WAIT = r"Host_EndGame:|Host_Error:|End of demo|CRASH:|" + NEXT_DEMO
 KNOWN_BAD = ["Fatal Error", "svc_bad", "without model", "aaatrigger"]
 JUMP_FORWARD_S = 8.0
 JUMP_BACK_S = 1.0

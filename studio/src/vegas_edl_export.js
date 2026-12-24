@@ -3,9 +3,8 @@
 // renders as an EDL (`vegas_edl.js`) that VEGAS Pro imports, and beside it
 // the clip manifest (`clip_manifest.js`, #429) the nameplate script reads.
 
-import { save } from '@tauri-apps/plugin-dialog';
 import { combinePlan, writeTextFile, logFrontendEvent } from './ipc_bridge.js';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickSaveFile } from './pick_path.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
@@ -66,10 +65,10 @@ async function exportEdl(jobs, ffmpegPath, project) {
     showToast(STRINGS.RENDER.exportEdlNone(skipped), 'info');
     return;
   }
-  const path = await whileDialogOpens(() => save({
+  const path = await pickSaveFile({
     defaultPath: edlDefaultPath(clips),
     filters: [EDL_SAVE_FILTER, { name: 'All files', extensions: ['*'] }],
-  })).catch((err) => {
+  }).catch((err) => {
     console.error('Save dialog failed:', err);
     return null;
   });

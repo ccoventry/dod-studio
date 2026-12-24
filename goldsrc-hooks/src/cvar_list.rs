@@ -225,8 +225,26 @@ pub fn start() {
     }
     #[cfg(target_arch = "x86")]
     {
-        let serving = std::thread::spawn(move || server::serve(receiver));
-        std::thread::spawn(move || server::watch(serving));
+        let serving = match crate::threads::spawn("ds_cvars_pipe", move || server::serve(receiver))
+        {
+            Ok(serving) => serving,
+            Err(e) => {
+                unsafe {
+                    crate::debug::report(&format!(
+                        "cvars: the pipe thread did not start ({e}); Studio lists values from the config files"
+                    ))
+                };
+                return;
+            }
+        };
+        let watching = crate::threads::spawn("ds_cvars_watch", move || server::watch(serving));
+        if let Err(e) = watching {
+            unsafe {
+                crate::debug::report(&format!(
+                    "cvars: the watch thread did not start ({e}); a client that stops reading is not cut off"
+                ))
+            };
+        }
     }
     #[cfg(not(target_arch = "x86"))]
     drop(receiver);

@@ -974,7 +974,7 @@ mod tests {
     /// DOD_PROTOCOL47_DEMOS=<folder> cargo test -p native --release --lib -- --ignored --nocapture real_protocol_47
     /// ```
     #[test]
-    #[ignore]
+    #[ignore = "needs protocol-47 demos, not ours to commit: DOD_PROTOCOL47_DEMOS"]
     fn real_protocol_47_demos_convert_parse_and_analyse_the_same() {
         let folder = std::env::var_os("DOD_PROTOCOL47_DEMOS")
             .map(PathBuf::from)

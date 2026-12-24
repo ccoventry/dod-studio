@@ -217,9 +217,7 @@ fn current_level() -> Option<Level> {
     if !name[..name_len].eq_ignore_ascii_case(level) {
         return None;
     }
-    let hash = level.iter().fold(0x811c_9dc5_u32, |h, &b| {
-        (h ^ b as u32).wrapping_mul(0x0100_0193)
-    });
+    let hash = analysis::fnv1a::fnv1a32(&[level]);
     Some(Level {
         hash,
         name: String::from_utf8_lossy(level).into_owned(),

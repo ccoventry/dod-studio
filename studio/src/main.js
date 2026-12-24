@@ -3,7 +3,7 @@ import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_brid
 import { createQueueSplit } from './queue_split.js';
 import { renderMasterList, initMasterPane, setRepairDemoHandlers, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
-import { resetMapWarnings } from './map_warnings.js';
+import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
@@ -14,7 +14,9 @@ import { createBatchCatchUp, isBatchStillRunningInGame, isCatchUpPending } from 
 import { initRenderUI, checkRenderRecoveryOnStartup, finishedRenderOutputs } from './render_pane.js';
 import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
+import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
+import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
 import { initAuditorTabs } from './auditor_tabs.js';
@@ -40,6 +42,7 @@ import { initOsNotifications, updateNotificationSettings } from './os_notificati
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
 import { startProblemReport } from './report_problem.js';
+import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
 import { initClipNameSettings, getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
@@ -120,7 +123,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     renderList: (demos, idx, onSelect) => renderMasterList(demos, idx, onSelect),
     renderDetail: (demo, idx) => renderDetailView(demo, idx),
     clearChecked: clearCheckedPaths,
-    resetMapWarnings,
+    resetMapWarnings, keepMapWarningsFor,
     updateFooter: (demos) => updateDemoFooter(demos),
     markDirty: () => markProjectDirty(),
     // Match and half per demo (#685), from the analyzer cache; declared
@@ -278,7 +281,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // present. Not awaited: a background check shouldn't block startup.
   initUpdater(settings, persistAppSettings, batchGuard);
   startWhatsNew();
-  startProblemReport();
+  startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
 
@@ -295,7 +298,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath, offerOthers: (moved) => offerOthers(moved),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
@@ -451,6 +454,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     projectPath: projectSession.currentPath(),
   }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
@@ -486,6 +490,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   // "After a clip is finished" (#644): the setting, and the backend's reports.
   initTakeCleanup({ onSettingsChange: persistAppSettings });
+  startLastBatchDeletes(); // Last Batch hears the takes Studio deletes (#2272)
   // "Render while capturing" (#861): queues each take as the batch records it.
   initRenderWhileCapturing({ onSettingsChange: persistAppSettings });
 
