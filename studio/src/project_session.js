@@ -30,7 +30,7 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
-import { focusDialogBox } from './dialog_focus.js';
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
 import { closeMovedDemosDialog } from './moved_demos_dialog.js';
@@ -614,28 +614,28 @@ export function createProjectSession({
     if (unsavedChangesModal) {
       fillUnsavedPrompt({ closing, projectPath: currentSessionPath, needsCopy: !canSaveOver(openedFile) });
       unsavedChangesModal.style.display = 'flex';
-      focusDialogBox(unsavedChangesModal);
     }
-    return new Promise(resolve => { pendingUnsavedChangesResolve = resolve; });
+    // Before the focus moves, which runs the left field's change handler.
+    const answer = new Promise(resolve => { pendingUnsavedChangesResolve = resolve; });
+    takeDialogFocus(unsavedChangesModal);
+    return answer;
+  }
+
+  function closeUnsavedPrompt(outcome) {
+    unsavedChangesModal.style.display = 'none';
+    const resolve = pendingUnsavedChangesResolve;
+    pendingUnsavedChangesResolve = null;
+    returnDialogFocus(unsavedChangesModal);
+    resolve?.(outcome);
   }
 
   if (unsavedChangesModal) {
-    document.querySelector('#unsaved-changes-cancel-btn')?.addEventListener('click', () => {
-      unsavedChangesModal.style.display = 'none';
-      pendingUnsavedChangesResolve?.(false);
-      pendingUnsavedChangesResolve = null;
-    });
-    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', () => {
-      unsavedChangesModal.style.display = 'none';
-      pendingUnsavedChangesResolve?.('discard');
-      pendingUnsavedChangesResolve = null;
-    });
+    document.querySelector('#unsaved-changes-cancel-btn')?.addEventListener('click', () => closeUnsavedPrompt(false));
+    document.querySelector('#unsaved-changes-discard-btn')?.addEventListener('click', () => closeUnsavedPrompt('discard'));
     document.querySelector('#unsaved-changes-save-btn')?.addEventListener('click', async () => {
       const saved = await saveProjectSession();
       if (!saved) return; // Save-As cancelled/failed — leave the modal open
-      unsavedChangesModal.style.display = 'none';
-      pendingUnsavedChangesResolve?.('save');
-      pendingUnsavedChangesResolve = null;
+      closeUnsavedPrompt('save');
     });
   }
 

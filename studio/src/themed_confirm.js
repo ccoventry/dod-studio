@@ -5,7 +5,7 @@
 // for the richer tracked-delete case (with a Save-First escalation), this
 // generalizes the same "ask, await the answer" Promise shape for the plain
 // case that just needs a themed Confirm/Cancel. See issue #43.
-import { focusDialogBox } from './dialog_focus.js';
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { STRINGS } from './strings.js';
 
 let pendingResolve = null;
@@ -44,8 +44,10 @@ export function initThemedConfirm() {
 
 function resolveAndClose(result) {
   if (modal) modal.style.display = 'none';
-  pendingResolve?.(result);
+  const resolve = pendingResolve;
   pendingResolve = null;
+  returnDialogFocus(modal);
+  resolve?.(result);
 }
 
 /**
@@ -123,9 +125,11 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
     cancelBtn.style.display = hideCancel ? 'none' : '';
   }
   if (modal) modal.style.display = 'flex';
-  if (focusConfirm) okBtn?.focus();
-  else focusDialogBox(modal);
-  return new Promise((resolve) => { pendingResolve = resolve; });
+  // Before the focus moves: the field it leaves runs its change handler then,
+  // which must find this dialog open, and may ask a question of its own.
+  const answer = new Promise((resolve) => { pendingResolve = resolve; });
+  takeDialogFocus(modal, focusConfirm ? okBtn : null);
+  return answer;
 }
 
 /** Rewrites the open dialog's message, for a line worked out after it

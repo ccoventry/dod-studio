@@ -1,6 +1,8 @@
 // A dialog that opens takes the keyboard off the page beneath it, so Enter
-// can't press the button that opened it a second time.
+// can't press the button that opened it a second time, keeps Tab while it is
+// open and gives the focus back as it closes.
 
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
@@ -18,45 +20,99 @@ vi.mock('./master_pane.js', () => ({ clearCheckedPaths: () => {} }));
 vi.mock('./nav.js', () => ({ switchNavTab: () => {} }));
 vi.mock('./teams_pane.js', () => ({ refreshTeamsPane: () => {} }));
 
-/** An element that takes the focus as a page's does: only when shown, and a
- *  box only once it has a tabIndex. */
-function fakeElement({ box = null, focusable = true } = {}) {
+/** An element that takes the focus as a page's does, only when shown and, for
+ *  a dialog's box, only once it has a tabIndex. The element it leaves hears
+ *  `change` first when it holds an edit (`edited`). */
+function fakeElement({ box = null, controls = [], focusable = true } = {}) {
+  const listeners = {};
   const el = {
     style: { display: '' },
     classList: { toggle: () => {} },
-    addEventListener: () => {},
+    isConnected: true,
+    parent: null,
+    addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
+    fire: (type) => (listeners[type] || []).forEach((fn) => fn({ target: el })),
     after: () => {},
     replaceChildren: () => {},
     append: () => {},
     querySelector: (sel) => (sel === '.modal-content' ? box : null),
+    querySelectorAll: () => controls,
+    contains: (other) => other === el || other === box || controls.includes(other),
+    getClientRects: () => (el.style.display === 'none' || el.parent?.style.display === 'none' ? [] : [{}]),
     focus: () => {
-      if (focusable || el.tabIndex !== undefined) document.activeElement = el;
+      if (!focusable && el.tabIndex === undefined) return;
+      const left = document.activeElement;
+      document.activeElement = el;
+      if (left?.edited) {
+        left.edited = false;
+        left.fire('change');
+      }
     },
   };
+  for (const inside of [box, ...controls]) if (inside) inside.parent = el;
   return el;
 }
 
 const confirmBox = fakeElement({ focusable: false });
 const unsavedBox = fakeElement({ focusable: false });
+const ok = fakeElement();
+const cancel = fakeElement();
+const save = fakeElement();
+const discard = fakeElement();
+const cancelClose = fakeElement();
+const confirmModal = fakeElement({ box: confirmBox, controls: [ok, cancel] });
+const unsavedModal = fakeElement({ box: unsavedBox, controls: [save, discard, cancelClose] });
 const els = {
-  '#themed-confirm-modal': fakeElement({ box: confirmBox }),
+  '#themed-confirm-modal': confirmModal,
   '#themed-confirm-title': fakeElement(),
   '#themed-confirm-message': fakeElement(),
-  '#themed-confirm-ok-btn': fakeElement(),
-  '#themed-confirm-cancel-btn': fakeElement(),
-  '#unsaved-changes-modal': fakeElement({ box: unsavedBox }),
+  '#themed-confirm-ok-btn': ok,
+  '#themed-confirm-cancel-btn': cancel,
+  '#unsaved-changes-modal': unsavedModal,
+  '#unsaved-changes-save-btn': save,
+  '#unsaved-changes-discard-btn': discard,
+  '#unsaved-changes-cancel-btn': cancelClose,
 };
 globalThis.document = {
   activeElement: null,
+  body: fakeElement(),
   querySelector: (sel) => els[sel] || null,
   createElement: () => fakeElement(),
 };
-const { initThemedConfirm, themedConfirm } = await import('./themed_confirm.js');
+// The window's own listeners, as `[type, fn]`; adding one twice keeps one.
+let windowListeners = [];
+globalThis.window = {
+  addEventListener: (type, fn) => {
+    if (!windowListeners.some(([t, f]) => t === type && f === fn)) windowListeners.push([type, fn]);
+  },
+  removeEventListener: (type, fn) => { windowListeners = windowListeners.filter(([t, f]) => t !== type || f !== fn); },
+};
+// styles.css draws a themed confirm over the unsaved-changes prompt.
+globalThis.getComputedStyle = (el) => ({ zIndex: el === confirmModal ? '1100' : '1070' });
+const { initThemedConfirm, isThemedConfirmOpen, themedConfirm } = await import('./themed_confirm.js');
 const { createProjectSession } = await import('./project_session.js');
 initThemedConfirm();
+const session = createProjectSession({ getDemos: () => [] });
+
+/** A key event as it reaches the window's listeners; tells whether one of
+ *  them kept the page and the browser from it. */
+function key(type, name, extra = {}) {
+  let swallowed = false;
+  const e = { type, key: name, shiftKey: false, repeat: false, stopPropagation: () => {}, preventDefault: () => { swallowed = true; }, ...extra };
+  for (const [t, fn] of [...windowListeners]) if (t === type) fn(e);
+  return swallowed;
+}
 
 const pageButton = fakeElement();
-beforeEach(() => pageButton.focus());
+beforeEach(() => {
+  // Whatever the last test left open.
+  cancel.fire('click');
+  cancelClose.fire('click');
+  key('keyup', 'Enter');
+  pageButton.style.display = '';
+  pageButton.isConnected = true;
+  pageButton.focus();
+});
 
 describe('the keyboard focus when a dialog opens', () => {
   it('goes to a confirm box itself, not to one of its buttons', () => {
@@ -68,11 +124,153 @@ describe('the keyboard focus when a dialog opens', () => {
 
   it('goes to the confirm button where Enter may pick it', () => {
     themedConfirm('Rescan them now?', { focusConfirm: true });
-    expect(document.activeElement).toBe(els['#themed-confirm-ok-btn']);
+    expect(document.activeElement).toBe(ok);
   });
 
   it('goes to the unsaved-changes prompt', () => {
-    createProjectSession({ getDemos: () => [] }).requestUnsavedChangesConfirmation({ closing: true });
+    session.requestUnsavedChangesConfirmation({ closing: true });
     expect(document.activeElement).toBe(unsavedBox);
+  });
+
+  it('stays with a confirm drawn over the unsaved-changes prompt that opens', () => {
+    themedConfirm('Delete 3 takes?');
+    session.requestUnsavedChangesConfirmation({ closing: true });
+    expect(document.activeElement).toBe(confirmBox);
+    cancel.fire('click');
+    expect(document.activeElement).toBe(unsavedBox);
+    cancelClose.fire('click');
+    expect(document.activeElement).toBe(pageButton);
+  });
+
+  it('leaves a field whose change handler finds the dialog open and can answer it', async () => {
+    for (const [open, isOpen, answer] of [
+      [() => themedConfirm('Close?'), isThemedConfirmOpen, cancel],
+      [() => session.requestUnsavedChangesConfirmation(), () => unsavedModal.style.display === 'flex', cancelClose],
+    ]) {
+      const field = fakeElement();
+      field.edited = true;
+      const seen = [];
+      field.addEventListener('change', () => {
+        seen.push(isOpen());
+        answer.fire('click');
+      });
+      field.focus();
+      expect(await open()).toBe(false);
+      expect(seen).toEqual([true]);
+    }
+  });
+});
+
+describe('the keyboard focus when a dialog closes', () => {
+  it('goes back to the control that had it', async () => {
+    const answer = themedConfirm('Delete 3 takes?');
+    ok.focus();
+    ok.fire('click');
+    expect(await answer).toBe(true);
+    expect(document.activeElement).toBe(pageButton);
+    for (const button of [cancelClose, discard]) {
+      session.requestUnsavedChangesConfirmation();
+      button.focus();
+      button.fire('click');
+      expect(document.activeElement).toBe(pageButton);
+    }
+  });
+
+  it('goes back past a question that replaced another', () => {
+    themedConfirm('Delete 3 takes?');
+    ok.focus();
+    themedConfirm('Rescan them now?');
+    cancel.fire('click');
+    expect(document.activeElement).toBe(pageButton);
+  });
+
+  it('goes back to the prompt button that opened a question over it', () => {
+    session.requestUnsavedChangesConfirmation();
+    save.focus();
+    themedConfirm('Save a copy instead?');
+    cancel.fire('click');
+    expect(document.activeElement).toBe(save);
+  });
+
+  it('is not sent to a control that has gone or is hidden', () => {
+    for (const hide of [() => { pageButton.isConnected = false; }, () => { pageButton.style.display = 'none'; }]) {
+      themedConfirm('Remove the demo?');
+      hide();
+      cancel.fire('click');
+      expect(document.activeElement).toBe(confirmBox);
+      pageButton.isConnected = true;
+      pageButton.style.display = '';
+      pageButton.focus();
+    }
+  });
+
+  it('is left alone where something else has taken it', () => {
+    themedConfirm('Remove the demo?');
+    const other = fakeElement();
+    other.focus();
+    cancel.fire('click');
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("a held Enter's repeats press nothing until it is let go", () => {
+    themedConfirm('Delete 3 takes?');
+    cancel.focus();
+    cancel.fire('click');
+    expect(key('keydown', 'Enter', { repeat: true })).toBe(true);
+    expect(key('keydown', 'ArrowDown', { repeat: true })).toBe(false);
+    expect(key('keydown', 'Enter', { repeat: true })).toBe(true);
+    key('keyup', 'Enter');
+    expect(key('keydown', 'Enter')).toBe(false);
+    expect(windowListeners).toEqual([]);
+  });
+});
+
+describe('Tab while a dialog is open', () => {
+  const tab = (shiftKey = false) => key('keydown', 'Tab', { shiftKey });
+
+  it('goes round the controls, both ways', () => {
+    themedConfirm('Delete 3 takes?');
+    cancel.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(ok);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(cancel);
+    // Between two of them the browser moves it.
+    expect(tab(true)).toBe(false);
+  });
+
+  it('goes from the box to the last control backwards, and on by itself forwards', () => {
+    session.requestUnsavedChangesConfirmation();
+    expect(tab()).toBe(false);
+    expect(tab(true)).toBe(true);
+    expect(document.activeElement).toBe(cancelClose);
+  });
+
+  it('comes back in from the page, and passes over a hidden button', () => {
+    themedConfirm('One of each was added.', { hideCancel: true });
+    pageButton.focus();
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(ok);
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(ok);
+  });
+
+  it('is the page\'s again once the dialog has closed', () => {
+    themedConfirm('Delete 3 takes?');
+    cancel.fire('click');
+    expect(tab()).toBe(false);
+  });
+});
+
+describe('what a screen reader is told', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+
+  it.each(['themed-confirm-modal', 'unsaved-changes-modal'])('#%s is a dialog named by its title and described by its message', (id) => {
+    const box = html.split(`<div id="${id}"`)[1].match(/<div class="modal-content"[^>]*>/)[0];
+    expect(box).toContain('role="dialog"');
+    expect(box).toContain('aria-modal="true"');
+    const ids = [...box.matchAll(/aria-(?:labelledby|describedby)="([^"]+)"/g)].flatMap((m) => m[1].split(' '));
+    expect(ids.length).toBeGreaterThan(1);
+    for (const named of ids) expect(html).toContain(`id="${named}"`);
   });
 });
