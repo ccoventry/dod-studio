@@ -253,6 +253,17 @@ class MainReportTests(unittest.TestCase):
         self.assertNotIn("stopped inside", text)
         self.assertNotIn("first word of ours on the stack", text)
 
+    def test_a_crash_and_a_freeze_at_one_frame_of_ours_are_two_groups(self):
+        crashes = log_crashes([
+            H + " access violation (0xc0000005) at ntdll.dll+0x44d2b (0x77c44d2b) -- reading 0x25",
+            H + "   [esp+0x010] hw.dll+0x4444",
+        ], "2026-12-07", 8)
+        date, time, demo, _, _, detail, frames, before, level, session = crashes[0]
+        freeze = (date, time, demo, "hw.dll+0x4444", "freeze: no frame for 20.2 s", detail, frames, before, level, session)
+        text = self.run_main(crashes + [freeze], {})
+        self.assertEqual(text.count("hw.dll+0x4444 (first word of ours on the stack)  x1"), 1)
+        self.assertEqual(text.count("hw.dll+0x4444  x1  (freeze: no frame for 20.2 s"), 1)
+
     def test_a_crash_with_a_dump_names_the_dump(self):
         dumped = UCRT_BLOCK + [H + "   dump D:\\logs\\dumps\\crash_20261220_090507_42.dmp (31.4 MB)"]
         found = log_crashes(dumped, "2026-12-20", 8)

@@ -8,9 +8,9 @@ install's qconsole.log for the engine's own fatal errors. Groups crashes by
 where they happened (`module+offset`, which is the same every run), newest
 first, with what was happening just before, and marks the ones already known.
 A crash inside one of Windows' own modules (the C runtime's included) is
-grouped by its first frame outside them instead, since their offsets move with
-every update; where it stopped is still printed with it. With no such frame on
-the stack it is grouped by the module and its known note's issue, if any.
+grouped by the module and its known note's issue when it has one, else by its
+first frame outside them, else by the module alone, since their offsets move
+with every update; where it stopped is still printed with it.
 
 usage: python crash_report.py [--game DIR] [--context N] [--all]
   --game     the Half-Life folder DoD Studio launches, for qconsole.log (else
@@ -402,17 +402,19 @@ def main():
     by_where = collections.defaultdict(list)
     for c in crashes:
         # A freeze's place is already its first frame outside Windows (log_crashes).
-        by_where[c[3] if c[4].startswith("freeze: ") else crash_group(c[3], c[5], c[6])].append(c)
+        # A crash and a freeze at one place are two things, so each has its own group.
+        froze = c[4].startswith("freeze: ")
+        by_where[c[3] if froze else crash_group(c[3], c[5], c[6]), froze].append(c)
     groups = sorted(by_where.items(), key=lambda kv: max((c[0], c[1]) for c in kv[1]), reverse=True)
 
     print(f"== Crashes and freezes recorded by the hook DLL ({LOGS}) ==")
     if not groups:
         print("none")
-    for where, occ in groups:
+    for (where, froze), occ in groups:
         occ.sort(key=lambda c: (c[0], c[1]), reverse=True)
         first = occ[0]
         # The stack is a scan, not an unwind, so a group taken from it may be a data word (#1997).
-        from_stack = not first[4].startswith("freeze: ") and where != first[3] and where in first[6]
+        from_stack = not froze and where != first[3] and where in first[6]
         label = " (first word of ours on the stack)" if from_stack else ""
         print(f"\n{where}{label}  x{len(occ)}  ({first[4]}{', ' + first[5] if first[5] else ''})")
         # Where it stopped, not the group: a note can name a Windows module's crash (#1851).
