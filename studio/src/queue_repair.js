@@ -1,6 +1,7 @@
 // queue_repair.js
-// Repairing a Master Demo Queue demo damaged partway (#15). Such a demo plays,
-// and its scan covers it, up to its first gap; its row's buttons
+// Repairing a Master Demo Queue demo damaged partway (#15). One with a gap
+// plays, and its scan covers it, up to that gap; one cut off before its end
+// has lost its directory, which the console's playdemo needs (#1983). Its row's buttons
 // (queue_repair_hint.js) run these. Repair saves <name>_repaired.dem next to it
 // (demo_repair_manager.rs), swaps the repaired demo into the queue in its
 // place, scans it, and carries the highlights' work over by their kills, as a
@@ -17,6 +18,7 @@ import { noteRepairResult } from './repair_status.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
+import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
@@ -66,26 +68,27 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
-  // Runs `job()` as a Repair of `demo`, which can't be removed meanwhile
-  // (#2137); resolves what `job` resolves.
+  // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
+  // can't be removed meanwhile (#2137); resolves what `job` resolves.
   async function asRepairJob(demo, job) {
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);
     try {
-      return await job();
+      return await job(startedOn);
     } finally {
       endJob();
     }
   }
 
   // The original file is kept; its row goes, and its highlights' work moves
-  // to the repaired demo. Resolves whether it was repaired.
+  // to the repaired demo. Resolves to the repaired demo's queue entry (true
+  // when its scan did not add it), or false when it was not repaired.
   function repairQueuedDemo(demo, { update } = {}) {
-    return asRepairJob(demo, () => repairOne(demo, update));
+    return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
   }
 
-  async function repairOne(demo, update) {
+  async function repairOne(demo, update, startedOn) {
     const name = fileNameOf(demo.path);
     const line = R.queueHead(name);
     const job = progress.begin({ text: line });
@@ -129,7 +132,7 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
       progress.end(job, R.queueDoneLine(elapsed));
       logFrontendEvent(R.queueEndLog(name, elapsed));
     }
-    return true;
+    return getDemos().find((d) => samePath(d.path, result.written)) || true;
   }
 
   // Repair & Split for a demo both damaged and multi-map: the repair, then a
@@ -178,6 +181,9 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     }
     return true;
   }
+
+  // Repair first, before a batch or a preview, as the row's repair job (#1983).
+  setCutOffRepair((demo, update) => repairQueuedDemo(demo, { update }));
 
   return { repairQueuedDemo, repairAndSplitQueuedDemo };
 }

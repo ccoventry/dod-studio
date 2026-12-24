@@ -16,6 +16,7 @@ vi.mock('./queue_progress.js', () => ({
 
 const { createQueueRepair } = await import('./queue_repair.js');
 const { repairDemo } = await import('./ipc_bridge.js');
+const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
 const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
 
@@ -51,6 +52,24 @@ describe('repairing a queued demo', () => {
     job.fail(new Error('test'));
     expect(await repair).toBe(false);
     expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  it("shows the progress of the repair of the file it started on, and of no other", async () => {
+    const job = held();
+    repairDemo.mockReturnValueOnce(job.promise);
+    const update = vi.fn();
+    const repair = queueRepair().repairQueuedDemo(damaged, { update });
+    await vi.waitFor(() => expect(repairDemo).toHaveBeenCalled());
+    const [name, onEvent] = listen.mock.calls[0];
+    expect(name).toBe('repair_progress');
+    update.mockClear();
+    const progress = { phase: 'searching', fraction: 0.5 };
+    onEvent({ payload: { path: 'C:/demos/other.dem', progress } });
+    expect(update).not.toHaveBeenCalled();
+    onEvent({ payload: { path: damaged.path, progress } });
+    expect(update).toHaveBeenCalledWith(progress);
+    job.fail(new Error('test'));
+    await repair;
   });
 
   it('keeps the demo from being removed while its Repair & Split runs, and lets it go once that ends', async () => {

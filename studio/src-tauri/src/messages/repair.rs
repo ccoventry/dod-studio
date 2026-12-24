@@ -15,6 +15,26 @@ pub fn damaged_scan_ended(found: usize, took: &str, cancelled: bool) -> String {
     format!("[repair] damaged-demo search {how} in {took}: {found} damaged demo(s) found")
 }
 
+/// The check for demos cut off before their end (#1983), once it has read
+/// every directory. The paths found are the frontend's to name; the ones it
+/// could not read are logged one by one before this.
+pub fn cut_off_check_ended(checked: usize, found: usize, unreadable: usize, took: &str) -> String {
+    let unread = if unreadable == 0 {
+        String::new()
+    } else {
+        format!(", {unreadable} could not be read")
+    };
+    format!(
+        "[repair] checked whether {checked} demo(s) were cut off before their end in {took}: {found} cut off{unread}"
+    )
+}
+
+/// A demo the check for a cut-off end could not read: no answer
+/// either way.
+pub fn cut_off_check_unreadable(path: &str, err: &str) -> String {
+    format!("[repair] {path}: could not be read to check whether it was cut off: {err}")
+}
+
 pub fn repair_started(path: &str) -> String {
     format!("[repair] started: {path}")
 }
@@ -98,6 +118,15 @@ mod tests {
             repair_done("a.dem", "a_repaired.dem", &report, "3 s"),
             "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost"
         );
+    }
+
+    #[test]
+    fn the_cut_off_check_says_how_many_it_could_not_read_only_when_some() {
+        assert_eq!(
+            cut_off_check_ended(3, 1, 0, "5 ms"),
+            "[repair] checked whether 3 demo(s) were cut off before their end in 5 ms: 1 cut off"
+        );
+        assert!(cut_off_check_ended(3, 1, 2, "5 ms").ends_with(", 2 could not be read"));
     }
 
     #[test]
