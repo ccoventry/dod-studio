@@ -33,7 +33,7 @@ const CEILINGS = {
   'strings/capture_config.js': 1014,
   'overview_draw.js': 908,
   'master_pane.js': 892,
-  'project_session.js': 693, // +7: a project's own settings opened, saved and cleared with it, the one-time summary's line and the install offer, their logic in project_settings.js and project_install_offer.js (#1085)
+  'project_session.js': 698, // +5: the count of opens, apart from saves, that the install question asks by (#1085); +7: a project's own settings opened, saved and cleared with it, the one-time summary's line and the install offer, their logic in project_settings.js and project_install_offer.js (#1085)
 };
 
 /** A file's line count as these ceilings measure it (a trailing newline counts one more). */

@@ -111,6 +111,9 @@ export function createProjectSession({
   // Counts the saves, loads and new sessions, so noteSaved can tell that the
   // file it noted is still the one the project was last the same as.
   let fileCount = 0;
+  // Counts the opens and new sessions alone, so a question an open asks can
+  // tell that its project is still the one open, whatever saved it meanwhile.
+  let openCount = 0;
   // "Opening the project…", then the search for its missing demos, on the
   // queue's line (#958).
   const openProgress = createProjectOpenProgress();
@@ -485,6 +488,7 @@ export function createProjectSession({
       currentSessionPath = selected;
       hasUnsavedChanges = false;
       fileCount += 1;
+      openCount += 1;
       updateSessionFileIndicator();
       if (!quiet) onProjectFile(selected);
       // Load Session is reachable from any tab (#122) — jump to Studio
@@ -561,11 +565,11 @@ export function createProjectSession({
     // Nor once another project was opened while this one's questions were up:
     // the switch would point that one's saves at this file.
     if (!quiet && currentSessionPath === selected) {
-      const opened = fileCount;
+      const opened = openCount;
       await switchToDodstudio(selected);
       // Last: a switch may ask to close a running game. Only for the project
       // these questions were about, here and once it is answered.
-      const stillOpen = () => fileCount === opened;
+      const stillOpen = () => openCount === opened;
       if (stillOpen()) {
         await offerProjectInstall({ path: currentSessionPath, settings: projectSettings, markDirty: markProjectDirty, stillOpen })
           .catch((err) => logFrontendEvent(projectFailedLine('offer the install of', currentSessionPath, err)));
@@ -616,6 +620,7 @@ export function createProjectSession({
     refreshTeamsPane();
     hasUnsavedChanges = false;
     fileCount += 1;
+    openCount += 1;
     updateSessionFileIndicator();
     if (quiet) return;
     logFrontendEvent(NEW_SESSION_LINE);

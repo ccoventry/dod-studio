@@ -25,6 +25,8 @@ vi.mock('./ipc_bridge.js', () => ({
   }),
 }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+vi.mock('./themed_confirm.js', () => ({ themedConfirm: vi.fn(async () => true) }));
+vi.mock('./install_picker.js', () => ({ installText: (install) => install.name, switchInstall: vi.fn(async () => true) }));
 vi.mock('./pick_path.js', () => ({ pickPath: vi.fn() }));
 vi.mock('./dialog_wait.js', () => ({ whileDialogOpens: (open) => open() }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: () => {} }));
@@ -43,6 +45,8 @@ const snapshots = await import('./project_settings_snapshot.js');
 const settings = await import('./project_settings.js');
 const ipc = await import('./ipc_bridge.js');
 const { showToast } = await import('./toast.js');
+const { themedConfirm } = await import('./themed_confirm.js');
+const { switchInstall } = await import('./install_picker.js');
 
 const PATH = 'D:/p/movie.dodstudio';
 const PRE = 'D:/Steam/steamapps/common/Half-Life - PRE-Anniversary for Movies/hl.exe';
@@ -59,7 +63,7 @@ function projectText(extra = {}) {
   return JSON.stringify({ version: '0.12.0', demos: [{ path: 'C:/demos/a.dem', name: 'a.dem', streaks: [] }], ...extra });
 }
 
-function openSession(text) {
+function openSession(text, app = {}) {
   let demos = [];
   const session = createProjectSession({
     getDemos: () => demos,
@@ -70,6 +74,7 @@ function openSession(text) {
     getProjectTeams: () => null,
     setProjectTeams: () => {},
     checkMissingDemos: async () => {},
+    ...app,
   });
   ipc.readProjectFile.mockResolvedValue(text);
   return session;
@@ -233,6 +238,45 @@ describe('a project with its own settings', () => {
     await session.newSession();
     expect(settings.effectiveSetting('resolution_width', 1920)).toBe(1920);
     expect(settings.withProjectLaunchSize(null)).toBe(null);
+  });
+});
+
+describe('the "made with" question', () => {
+  const POST = 'D:/Steam/steamapps/common/Half-Life - POST-Anniversary for Movies/hl.exe';
+  const madeWithPost = projectText({ schema: 3, settings: { install: { madeWith: { name: 'POST', hlExe: POST } } } });
+
+  beforeEach(() => {
+    vi.mocked(ipc.findInstalls).mockResolvedValue([{ name: 'POST', hl_exe: POST }]);
+    vi.mocked(themedConfirm).mockClear();
+    vi.mocked(switchInstall).mockClear();
+  });
+
+  it('is asked, and Switch works, though the switch to .dodstudio saved the project', async () => {
+    const session = openSession(madeWithPost, {
+      offerConvert: async () => { session.markProjectDirty(); return 'D:/p/renamed.dodstudio'; },
+    });
+    await session.openProject(PATH);
+    expect(ipc.writeProjectFile).toHaveBeenCalled();
+    expect(switchInstall).toHaveBeenCalledWith(POST);
+  });
+
+  it('is answered for the project it was about: a save meanwhile keeps it, New Session drops it', async () => {
+    let session;
+    vi.mocked(themedConfirm).mockImplementationOnce(async () => {
+      session.markProjectDirty();
+      await session.saveProjectSession();
+      return true;
+    });
+    session = openSession(madeWithPost);
+    await session.openProject(PATH);
+    expect(switchInstall).toHaveBeenCalledTimes(1);
+
+    vi.mocked(themedConfirm).mockImplementationOnce(async () => {
+      await session.newSession({ quiet: true });
+      return true;
+    });
+    await session.openProject(PATH);
+    expect(switchInstall).toHaveBeenCalledTimes(1);
   });
 });
 
