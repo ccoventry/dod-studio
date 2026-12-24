@@ -275,6 +275,7 @@ impl ObsSession {
                 recording: true,
                 started_late_ms: Some(late_ms),
                 salvaged: false,
+                cut_by_batch_end: false,
             },
         );
         log_markdown(&crate::messages::obs_started_late(
@@ -349,6 +350,7 @@ impl ObsSession {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                cut_by_batch_end: false,
             },
         );
         self.active = Some(dest);
@@ -392,6 +394,7 @@ impl ObsSession {
             recording: false,
             started_late_ms: self.active_late_ms.take(),
             salvaged: false,
+            cut_by_batch_end: false,
         };
         let seconds = self
             .active_since
@@ -1035,6 +1038,7 @@ mod tests {
                 recording: true,
                 started_late_ms: Some(120),
                 salvaged: false,
+                cut_by_batch_end: false,
             })
         );
         // The stop ends the recording and keeps the late start.
@@ -1046,6 +1050,7 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(120),
                 salvaged: false,
+                cut_by_batch_end: false,
             })
         );
 
@@ -1060,6 +1065,7 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                cut_by_batch_end: false,
             },
         );
         let _obs = stops_cleanly(&mut session, &dest);
@@ -1097,6 +1103,7 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(80),
                 salvaged: true,
+                cut_by_batch_end: false,
             })
         );
 
@@ -1147,6 +1154,7 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                cut_by_batch_end: false,
             },
         );
         let seen = Arc::new(Mutex::new(None));
@@ -1174,6 +1182,7 @@ mod tests {
                 recording: false,
                 started_late_ms: None,
                 salvaged: true,
+                cut_by_batch_end: false,
             }),
             "once it failed"
         );
