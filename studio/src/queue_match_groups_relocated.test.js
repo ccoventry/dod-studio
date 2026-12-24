@@ -86,4 +86,43 @@ describe('followRelocated', () => {
     ]);
     expect([a.match_info.match, b.match_info.match]).toEqual([1, 2]);
   });
+
+  it('demos relocated one after another keep their match numbers', async () => {
+    // Three demos, each alone in a match. Their folder moves: one is pointed
+    // at its new file, and the others only after the queue was grouped again.
+    const names = ['a.dem', 'b.dem', 'c.dem'];
+    const demos = names.map((name) => ({ path: `C:/old/${name}`, file_key: `k-${name}` }));
+    const byPath = (order) => (paths) => {
+      const here = order.filter((name) => paths.some((p) => p.endsWith(name)));
+      return {
+        demos: paths.map((path) => ({ path, match_number: here.indexOf(path.replace(/^.*\//, '')) + 1, half: 1 })),
+        matches: here.map((name, i) => ({ number: i + 1, halves: [{ demos: paths.filter((p) => p.endsWith(name)) }] })),
+        split_halves: [],
+      };
+    };
+    const groups = createQueueMatchGroups({ getDemos: () => demos, renderQueue: vi.fn() });
+    h.grouping = byPath(names);
+    await groups.regroup();
+    const numbers = () => demos.map((d) => d.match_info?.match);
+    expect(numbers()).toEqual([1, 2, 3]);
+
+    // Dated the other way round from here on, so a lost number would show.
+    h.grouping = byPath(['c.dem', 'b.dem', 'a.dem']);
+    demos.forEach((d) => { d.missing = true; });
+    const locate = (d) => {
+      const from = d.path;
+      d.path = from.replace('C:/old', 'E:/new');
+      d.missing = false;
+      return { from, to: d.path, file_key: d.file_key };
+    };
+    await groups.followRelocated([locate(demos[0])]);
+    // A new match meanwhile takes none of the missing demos' numbers.
+    const added = { path: 'E:/new/d.dem', file_key: 'k-d' };
+    demos.push(added);
+    h.grouping = byPath(['d.dem', 'c.dem', 'b.dem', 'a.dem']);
+    await groups.regroup();
+    expect(added.match_info.match).toBe(4);
+    await groups.followRelocated([locate(demos[1]), locate(demos[2])]);
+    expect(numbers()).toEqual([1, 2, 3, 4]);
+  });
 });

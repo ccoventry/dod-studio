@@ -20,12 +20,12 @@ import { STRINGS } from './strings.js';
  * would move every number. Instead a match keeps the number it had, as
  * long as it still holds a demo that had it and no other match took that
  * number first; new matches get the next unused numbers in the backend's
- * date order.
+ * date order. A number in `reserved` is never given to a new match.
  *
  * `previous`: path -> number from the last run. `matches`: the backend's
  * `MatchSummary` list. Returns backend number -> session number.
  */
-export function stableNumbers(previous, matches) {
+export function stableNumbers(previous, matches, reserved = new Set()) {
   const used = new Set();
   const out = new Map();
   // Each match's claim on an old number: the number most of its demos had.
@@ -52,7 +52,7 @@ export function stableNumbers(previous, matches) {
   let next = 1;
   for (const m of matches) {
     if (out.has(m.number)) continue;
-    while (used.has(next)) next += 1;
+    while (used.has(next) || reserved.has(next)) next += 1;
     out.set(m.number, next);
     used.add(next);
   }
@@ -171,15 +171,25 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (running && place) progress.show(place.job, placed(place, groupingStepView(event.payload)));
   }).catch((err) => console.error('Failed to register match_group_progress listener:', err));
 
+  /** path -> number of the queued demos whose file is missing. */
+  function missingNumbers() {
+    return new Map(getDemos()
+      .filter((d) => d.missing && previous.has(d.path))
+      .map((d) => [d.path, previous.get(d.path)]));
+  }
+
   async function regroup({ parseMissing = parseMissingByDefault(), within = null } = {}) {
     if (running) {
       queued = { parseMissing: parseMissing || queued?.parseMissing || false };
       return;
     }
     const demos = getDemos().filter((d) => !d.missing);
+    // A queued demo whose file is missing isn't grouped, but keeps its number
+    // for when it's pointed at its file (#1973).
+    const missing = missingNumbers();
     if (!demos.length) {
       currentMatches = [];
-      previous = new Map();
+      previous = missing;
       // Nothing left to group: a question about demos now gone goes too.
       onGrouped({ demos: [], matches: [], split_halves: [] });
       return;
@@ -192,9 +202,12 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
     if (place) progress.show(place.job, placed(place, { ...groupingStepView(null), indeterminate: !within }));
     try {
       const grouping = await queueMatchGroups(demos.map((d) => d.path), parseMissing);
-      const numbers = stableNumbers(previous, grouping.matches || []);
+      const numbers = stableNumbers(previous, grouping.matches || [], new Set(missing.values()));
       currentMatches = applyGrouping(getDemos(), grouping, numbers);
-      previous = new Map(getDemos().filter((d) => d.match_info).map((d) => [d.path, d.match_info.match]));
+      previous = new Map([
+        ...missingNumbers(),
+        ...getDemos().filter((d) => d.match_info).map((d) => [d.path, d.match_info.match]),
+      ]);
       renderQueue();
       onGrouped(grouping);
     } catch {
