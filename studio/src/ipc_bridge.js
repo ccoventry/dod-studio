@@ -241,6 +241,20 @@ export async function matchDemoFiles(files) {
     });
 }
 
+/** Moves the analyzer cache entries of demos the queue now reads from
+ *  another file of the same recording, `[{ from, to, file_key }]` (#1973).
+ *  Resolves how many have an entry at their new path, or `null` when it
+ *  failed, which the activity log says with its error: the demos are then
+ *  read again when next grouped or scanned. */
+export async function followRelocatedDemos(demos) {
+  return invoke("follow_relocated_demos", { demos })
+    .catch((err) => {
+      console.error("IPC Execution Error (follow_relocated_demos):", err);
+      logFrontendEvent(STRINGS.MISSING_DEMOS.followFailedLog(err));
+      return null;
+    });
+}
+
 // Total RAM for the scan worker hint (#246). Quiet on failure: the hint just
 // leaves out the "this PC has" half.
 export async function systemMemoryBytes() {
