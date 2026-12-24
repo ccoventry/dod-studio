@@ -6,6 +6,7 @@ import { STRINGS } from './strings.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
+import { setMenuItemLabel } from './app_menu.js';
 import { isClosing, setClosing, showToast } from './toast.js';
 
 function currentChannel() {
@@ -35,12 +36,12 @@ function setFooterButtonState(updateAvailable, version = null) {
   const btn = document.querySelector('#update-check-btn');
   if (!btn) return;
   if (updateAvailable) {
-    btn.textContent = STRINGS.FOOTER.UPDATE_AVAILABLE_BUTTON;
+    setMenuItemLabel(btn, STRINGS.FOOTER.UPDATE_AVAILABLE_BUTTON);
     btn.title = STRINGS.FOOTER.UPDATE_AVAILABLE_TITLE;
     btn.style.color = 'var(--ok-update)';
     btn.style.borderColor = 'var(--ok-update)';
   } else {
-    btn.textContent = STRINGS.FOOTER.CHECK_UPDATES_BUTTON;
+    setMenuItemLabel(btn, STRINGS.FOOTER.CHECK_UPDATES_BUTTON);
     btn.title = STRINGS.FOOTER.CHECK_UPDATES_TITLE;
     btn.style.color = '';
     btn.style.borderColor = '';
