@@ -72,6 +72,10 @@ pub fn for_each(mut visit: impl FnMut(&[u8], &mut CmdFunction)) -> bool {
 /// While a demo is recorded in live play, the engine writes a command that
 /// has it into the recording by name, once its handler returns (read in both
 /// builds: pre-Anniversary `hw.dll+0x285f2`, Anniversary `+0x1b6065`).
+///
+/// A command without it may stay listed once `client.dll` is unloaded, which is
+/// safe for ours: handlers and names (leaked on purpose) live as long as the
+/// hook DLL, which is never unloaded.
 const HUD_COMMAND_FLAG: i32 = 1;
 
 /// Keeps `name`, a command of ours that `function` handles, out of demos
