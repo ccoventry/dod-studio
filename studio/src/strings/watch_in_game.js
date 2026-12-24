@@ -28,6 +28,7 @@ export const WATCH_IN_GAME_STRINGS = {
     BUSY: 'A Watch in Game or Test Capture is still starting.',
     CAPTURE_WAITS_FOR_TRY: 'Capture not started: a Watch in Game or Test Capture is still starting. Start again once it plays or lands.',
     CAPTURE_RUNNING: 'Watch in Game and Test Capture wait for the capture batch to end.',
+    DEMOS_MOVING: 'The Demo Auditor is moving demos. Try again once it has finished.',
     STILL_RUNNING_IN_GAME: 'A batch from before Studio restarted is still capturing in the game: wait for it to end.',
     // Each step, from the click to the clip's pre-roll.
     STEP_PLANNING: 'Watch in Game: planning the highlight as a capture…',

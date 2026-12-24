@@ -726,6 +726,26 @@ fn remember_differing(cache: &mut KeyCache, copy: &Path, keep: &Path) {
     }
 }
 
+/// [`remember_differing`] for copies another job found different (Consolidate,
+/// #872), each `(copy, kept)` with where the two are now, into the cache at
+/// `cache_file`.
+pub(crate) fn remember_all_differing<'a>(
+    pairs: impl Iterator<Item = (&'a Path, &'a Path)>,
+    cache_file: &Path,
+) {
+    let mut pairs = pairs.peekable();
+    if pairs.peek().is_none() {
+        return;
+    }
+    let mut cache = KeyCache::load(cache_file);
+    for (copy, keep) in pairs {
+        remember_differing(&mut cache, copy, keep);
+    }
+    // The next audit lists them as copies again and the check finds it again:
+    // nothing is lost but that.
+    let _ = cache.save(cache_file);
+}
+
 /// `path`'s whole-file hash into `cache`, unless it changes while read.
 fn remember_contents_of(cache: &mut KeyCache, path: &Path) {
     use hl_demo_auditor::{content_hashes, stamp};

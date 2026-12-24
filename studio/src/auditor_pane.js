@@ -21,7 +21,8 @@ import { BYTES_PER_MB } from './byte_size.js';
 /// Demo Auditor › Duplicates (#844). `getDemos` is the project's queue:
 /// copies in it are kept first and never start ticked. `relocateMoved(pairs)`
 /// points queued demos at the files Consolidate moved (#872), and `isHeld`
-/// says a capture batch is running or about to, when it moves none.
+/// says a capture batch is running or about to, when it moves none. Returns
+/// Consolidate's isMovingDemos, moveKind, onMovingChange and stopMoving.
 /// `onSettingsChange` saves the app settings when "Show demos backed up in
 /// archives" changes (#929).
 export function initAuditorPane({ getDemos = () => [], relocateMoved = () => 0, isHeld = () => false, onSettingsChange = () => {} } = {}) {
@@ -585,5 +586,6 @@ export function initAuditorPane({ getDemos = () => [], relocateMoved = () => 0, 
       if (tbody) tbody.innerHTML = `<tr><td colspan="5" class="table-empty">${STRINGS.AUDITOR.CONSOLIDATED_ROW}</td></tr>`;
     },
   });
-  return { isMovingDemos: consolidate.isMovingDemos };
+  const { isMovingDemos, moveKind, onMovingChange, stopMoving } = consolidate;
+  return { isMovingDemos, moveKind, onMovingChange, stopMoving };
 }

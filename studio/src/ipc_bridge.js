@@ -1371,7 +1371,17 @@ export async function consolidateUndo() {
   return invoke("consolidate_undo")
     .catch((err) => {
       console.error("IPC Execution Error (consolidate_undo):", err);
-      showToast(STRINGS.IPC.consolidateFailed(err), 'error');
+      showToast(STRINGS.IPC.consolidateUndoFailed(err), 'error');
+      throw err;
+    });
+}
+
+/** Where each of `paths` really is, in the same order. No toast: without it
+ *  the queue's rows are matched by their paths as written. */
+export async function consolidateRealPaths(paths) {
+  return invoke("consolidate_real_paths", { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (consolidate_real_paths):", err);
       throw err;
     });
 }

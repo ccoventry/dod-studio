@@ -2,10 +2,11 @@
 //! `native::demo_consolidate`. Every command runs off the main thread; a
 //! move between drives copies 100+ GB, with byte progress and Cancel.
 
+use crate::audit_manager::{key_cache_file, remember_all_differing};
 use crate::messages::consolidate as msg;
 use native::demo_consolidate::{self, Outcome, Places, Plan, Progress, Request, UndoableBatch};
 use native::patch::protocol47_files::record::RECORD_FOLDER;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
@@ -90,6 +91,30 @@ fn without_zip_entries(mut request: Request) -> Request {
     request
 }
 
+/// The copies the run found to be different demos, remembered with the demo
+/// each was compared with, so the next audit lists them apart (#888).
+fn remember_different(outcome: &Outcome, cache_file: &Path) {
+    let pairs = outcome.recycle_failed.iter().filter_map(|f| {
+        let kept = f.kept_at.as_deref().filter(|_| f.not_a_copy)?;
+        Some((Path::new(&f.path), Path::new(kept)))
+    });
+    remember_all_differing(pairs, cache_file);
+}
+
+/// Where each demo really is, links and mapped drives followed, as an audit
+/// writes its path: a queue row can name a moved demo by another path. In the
+/// order asked. One that has moved is resolved by the folder it was in.
+#[tauri::command]
+pub async fn consolidate_real_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
+        paths
+            .iter()
+            .map(|p| demo_consolidate::real_path(p))
+            .collect()
+    }))
+    .await
+}
+
 /// What Consolidate would do, for the preview. Reads the disk only.
 #[tauri::command]
 pub async fn consolidate_plan(request: Request) -> Result<Plan, String> {
@@ -111,9 +136,13 @@ pub async fn consolidate_run(
     exclusive(state.inner(), move |cancel| {
         let mut emit = emitter(app_handle);
         native::log_markdown(&msg::start_log(&request));
-        logged(msg::MOVED, |places| {
+        let result = logged(msg::MOVED, |places| {
             demo_consolidate::run(&request, places, cancel, &mut emit)
-        })
+        });
+        if let Ok(outcome) = &result {
+            remember_different(outcome, &key_cache_file());
+        }
+        result
     })
     .await
 }
@@ -160,6 +189,40 @@ mod tests {
             game_folder: false,
             keep: keep.to_string(),
         }
+    }
+
+    #[test]
+    fn a_copy_found_different_is_not_grouped_by_the_next_audit() {
+        use hl_demo_auditor::{KeyCache, find_duplicates_cached};
+        use native::demo_consolidate::Failure;
+        let dir = crate::test_support::Scratch::new("consolidate_different");
+        let write = |name: &str, middle: u8| {
+            // The same first and last 64 KiB: only the middle differs.
+            let mut bytes = vec![7u8; 300_000];
+            bytes[150_000] = middle;
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let files = vec![write("kept.dem", 1), write("other.dem", 2)];
+        let cache_file = dir.path().join("keys.json");
+        let groups = |cache: &mut KeyCache| {
+            find_duplicates_cached(files.clone(), &AtomicBool::new(false), &None, cache)
+                .groups
+                .len()
+        };
+        assert_eq!(groups(&mut KeyCache::load(&cache_file)), 1);
+        let outcome = Outcome {
+            recycle_failed: vec![Failure {
+                path: files[1].to_string_lossy().into_owned(),
+                error: String::new(),
+                not_a_copy: true,
+                kept_at: Some(files[0].to_string_lossy().into_owned()),
+            }],
+            ..Outcome::default()
+        };
+        remember_different(&outcome, &cache_file);
+        assert_eq!(groups(&mut KeyCache::load(&cache_file)), 0);
     }
 
     #[test]

@@ -424,6 +424,7 @@ pub fn run() {
             audit_cmd::list_fixed_drives,
             audit_cmd::cancel_audit,
             consolidate_manager::consolidate_plan,
+            consolidate_manager::consolidate_real_paths,
             consolidate_manager::consolidate_run,
             consolidate_manager::consolidate_undo,
             consolidate_manager::consolidate_undoable,

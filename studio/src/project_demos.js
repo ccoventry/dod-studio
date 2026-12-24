@@ -15,6 +15,7 @@ import { toastReadMs } from './toast_time.js';
 import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { queueProgress } from './queue_progress.js';
+import { realPathsFor, followMovedRows } from './moved_queue_rows.js';
 import { movedDemoEntry } from './moved_demos_dialog.js';
 
 /**
@@ -518,15 +519,13 @@ export function createProjectDemos({
   }
 
   // The Demo Auditor's Consolidate (and its Undo) moved demos (#872): each
-  // queued one follows its file. A row on a recycled copy stays as it is, and
-  // shows as missing, when another row has the demo kept in its place.
-  // Returns how many queue rows moved.
-  function relocateMovedDemos(pairs) {
-    const moves = [];
-    for (const { from, to } of pairs ?? []) {
-      const demo = getDemos().find((d) => samePath(d.path, from));
-      if (demo && !rowUsing(to, demo)) moves.push(relocateDemo(demo, to));
-    }
+  // queued one follows its file (moved_queue_rows.js). A row on a recycled copy
+  // stays as it is, and shows as missing, when another row has the demo kept
+  // in its place. Resolves to how many queue rows moved.
+  async function relocateMovedDemos(pairs) {
+    if (!pairs?.length || getDemos().length === 0) return 0;
+    const realPaths = await realPathsFor(getDemos(), pairs);
+    const moves = followMovedRows(getDemos(), pairs, realPaths, relocateDemo);
     if (moves.length > 0) refreshQueue(true);
     followMoves(moves);
     return moves.length;

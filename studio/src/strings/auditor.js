@@ -122,7 +122,8 @@ export const AUDITOR_STRINGS = {
     CONSOLIDATE_NEEDS_DEST: 'Choose the folder to move the demos into.',
     CONSOLIDATE_PLANNING: 'Working out what moves…',
     consolidatePlanFailed: (e) => `Can't consolidate: ${e}`,
-    consolidatePreview: (p, size) => {
+    consolidateUndoFailed: (e) => `Can't undo: ${e}`,
+    consolidatePreview: (p, size, different = 0) => {
       const parts = [`Move ${p.moves.length} demo${p.moves.length === 1 ? '' : 's'} (${size}) into ${p.destination}`];
       if (p.recycle.length) {
         const n = p.recycle.length;
@@ -131,16 +132,24 @@ export const AUDITOR_STRINGS = {
       if (p.renamed) parts.push(`rename ${p.renamed}`);
       let text = parts.join(', ') + '.';
       if (p.kept_originals) text += ` ${p.kept_originals} kept protocol-47 original${p.kept_originals === 1 ? ' moves' : 's move'} with ${p.kept_originals === 1 ? 'its' : 'their'} converted demo${p.kept_originals === 1 ? '' : 's'}.`;
+      return text + AUDITOR_STRINGS.AUDITOR.consolidateStaying(p, different);
+    },
+    // What the preview says stays where it is, and why. `different` counts
+    // the rows marked "Not an exact copy", which are never sent.
+    consolidateStaying: (p, different) => {
+      let text = '';
       if (p.already_there) text += ` ${p.already_there} already there.`;
       const inGame = p.stay_in_game_folders + p.copies_in_game_folders;
       if (inGame) text += ` ${inGame} in game folders left where they are.`;
       if (p.stay_online_only) text += ` ${p.stay_online_only} stored only in the cloud left there.`;
       if (p.copies_of_staying) text += ` ${p.copies_of_staying} cop${p.copies_of_staying === 1 ? 'y' : 'ies'} not recycled, because the demo kept stays where it is.`;
       if (p.converted_copies) text += ` ${p.converted_copies} cop${p.converted_copies === 1 ? 'y' : 'ies'} not recycled, because ${p.converted_copies === 1 ? 'it was' : 'they were'} converted from protocol 47 and the original is kept beside ${p.converted_copies === 1 ? 'it' : 'them'}.`;
+      if (p.copies_without_bin) text += ` ${p.copies_without_bin} cop${p.copies_without_bin === 1 ? 'y' : 'ies'} not recycled, because ${p.copies_without_bin === 1 ? 'its' : 'their'} drive has no Recycle Bin and Windows would delete ${p.copies_without_bin === 1 ? 'it' : 'them'} for good.`;
+      if (different) text += ` ${different} marked “Not an exact copy” left where ${different === 1 ? 'it is' : 'they are'}.`;
       return text;
     },
-    NOTHING_TO_CONSOLIDATE: 'Nothing to move: every demo is already there, in a game folder or stored only in the cloud.',
-    CONSOLIDATE_HELD: 'A capture batch is running and plays the demos where they are. Move them once it has finished.',
+    NOTHING_TO_CONSOLIDATE: 'Nothing to move or recycle.',
+    CONSOLIDATE_HELD: 'A capture batch, Watch in Game or Test Capture is running and plays the demos where they are. Move them once it has finished.',
     consolidateNoSpace: (need, free) => `Not enough space: the demos copied from other drives need ${need} and ${free} is free.`,
     CONSOLIDATE_CONFIRM_TITLE: 'Consolidate Demos',
     CONSOLIDATE_CONFIRM_FOOTER: 'Undo puts the moved demos back. Copies in the Recycle Bin can be restored from there. Other project files that list a moved demo will ask you to locate it.',
@@ -153,7 +162,7 @@ export const AUDITOR_STRINGS = {
       let text = `Moved ${o.moved.length} demo${o.moved.length === 1 ? '' : 's'}`;
       if (o.recycled.length) text += `, recycled ${o.recycled.length} cop${o.recycled.length === 1 ? 'y' : 'ies'}`;
       text += '.';
-      if (o.cancelled) text += ' Cancelled: the rest stayed where they were, and no copies were recycled.';
+      if (o.cancelled) text += ` Cancelled: the rest stayed where they were${o.recycled.length ? '' : ', and no copies were recycled'}.`;
       const notCopies = o.recycle_failed.filter((f) => f.not_a_copy).length;
       if (notCopies) text += ` ${notCopies} cop${notCopies === 1 ? 'y was' : 'ies were'} kept: not an exact copy of the demo kept.`;
       const failed = o.failed.length + o.recycle_failed.length - notCopies;
@@ -166,8 +175,23 @@ export const AUDITOR_STRINGS = {
       + (o.failed.length ? ` ${o.failed.length} could not be put back.` : '')
       + (queued ? ` ${queued} in this project's queue updated.` : ''),
     consolidateFailedToast: (n, first) => `${n} demo${n === 1 ? ' was' : 's were'} not moved or recycled. ${first}`,
+    undoFailedToast: (n, first) => `${n} demo${n === 1 ? '' : 's'} could not be put back. ${first}`,
     CONSOLIDATE_UNDO_CONFIRM: 'Put the demos from the last Consolidate back where they were?',
     CONSOLIDATED_ROW: 'Demos moved. Run the audit again to check the folder.',
+  },
+  // ── Closing Studio while Consolidate or its Undo runs (consolidate_close_prompt.js, #872) ──
+  CONSOLIDATE_CLOSE: {
+    TITLE: 'Demos are being moved',
+    message: (kind) => (kind === 'undo'
+      ? 'Demos are being put back where they were. Closing stops it after the demo it is on; Undo again to put back the rest.'
+      : 'Demos are being moved into one folder. Closing stops it after the demo it is on; the ones moved stay moved, and Undo can put them back.'),
+    CLOSE_BUTTON: 'Stop and close',
+    KEEP_OPEN_BUTTON: 'Keep Studio open',
+    STOPPING_MESSAGE: 'Stopping after this demo… Studio closes as soon as it is done.',
+    STILL_STOPPING_MESSAGE: 'Still stopping after this demo (a slow or busy drive?). Close anyway? No demo is lost and Undo still works, but this project won’t know where the moved demos are until you locate them.',
+    CLOSE_ANYWAY_BUTTON: 'Close anyway',
+    closeLogLine: (closed) => `Close asked while Consolidate moved demos: ${closed ? 'stopping it, then closing' : 'kept Studio open'}`,
+    closeStopLogLine: (anyway) => `Consolidate took over 10 s to stop: ${anyway ? 'closed anyway' : 'it ended, then Studio closed'}`,
   },
   // #441: clip names, their template and its checks.
   // ── demo_rename_ui.js: the Demo Auditor's renamer (#469) ─────────────────

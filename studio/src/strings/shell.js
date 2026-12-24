@@ -139,6 +139,7 @@ export const SHELL_STRINGS = {
     deletionFailed: (err) => `Deletion failed: ${err}`,
     cancelAuditError: (err) => `Cancel audit error: ${err}`,
     consolidateFailed: (err) => `Moving the demos failed: ${err}`,
+    consolidateUndoFailed: (err) => `Putting the demos back failed: ${err}`,
     folderOpenFailed: (err) => `Could not open folder: ${err}`,
     logFileOpenFailed: (err) => `Could not open the log file: ${err}`,
     updateCheckFailed: (err) => `Update check failed: ${err}`,
@@ -168,6 +169,8 @@ export const SHELL_STRINGS = {
     READY_TITLE: 'The update has downloaded. Click, then Restart to Apply.',
     RESTART_AFTER_BATCH: 'Restart after the batch',
     RESTART_AFTER_BATCH_TITLE: 'The update has downloaded. A capture batch is running, so it waits for the batch to end.',
+    RESTART_AFTER_MOVE: 'Restart after the move',
+    RESTART_AFTER_MOVE_TITLE: 'The update has downloaded. The Demo Auditor is moving demos, so it waits for that to end.',
   },
   // ── About modal (issue #122) ─────────────────────────────────────────────
   ABOUT_MODAL: {
@@ -218,6 +221,10 @@ export const SHELL_STRINGS = {
     RESTART_AFTER_BATCH_BUTTON: 'Restart after the batch',
     RESTART_AFTER_BATCH_TITLE: 'A capture batch is running: restarting now would stop Studio watching it.',
     INSTALL_AFTER_BATCH_TITLE: 'A capture batch is running: installing closes DoD Studio, so this waits for the batch to end.',
+    RESTART_AFTER_MOVE_BUTTON: 'Restart after the move',
+    RESTART_AFTER_MOVE_TITLE: 'The Demo Auditor is moving demos: restarting now would cut that short.',
+    INSTALL_AFTER_MOVE_TITLE: 'The Demo Auditor is moving demos: installing closes DoD Studio, so this waits for that to end.',
+    MOVE_REFUSED_TOAST: 'The Demo Auditor is moving demos. Try again once it has finished.',
     CLOSE_BUTTON: 'Close',
     STATUS_CHECKING: 'Checking for updates…',
     STATUS_UP_TO_DATE: 'Up to date.',

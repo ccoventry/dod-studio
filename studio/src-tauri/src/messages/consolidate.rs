@@ -12,13 +12,18 @@ pub const PUT_BACK: &str = "put back";
 
 pub const UNDO_START_LOG: &str = "[consolidate] undoing the last Consolidate";
 
+/// `1 demo`, `2 demos`.
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// The line when a run starts: what was asked for.
 pub fn start_log(request: &Request) -> String {
     format!(
-        "[consolidate] started: {} demo(s) to have in {}, {} copies to recycle",
-        request.keep.len(),
+        "[consolidate] started: {} to have in {}, {} to recycle",
+        count(request.keep.len(), "demo", "demos"),
         request.destination,
-        request.recycle.len()
+        count(request.recycle.len(), "copy", "copies")
     )
 }
 
@@ -36,16 +41,21 @@ pub fn end_logs(what: &str, result: &Result<Outcome, String>, secs: f64) -> Vec<
         "done"
     };
     let mut line = format!(
-        "[consolidate] {ended} after {time}: {what} {} demo(s)",
-        outcome.moved.len()
+        "[consolidate] {ended} after {time}: {what} {}",
+        count(outcome.moved.len(), "demo", "demos")
     );
     let originals: usize = outcome.moved.iter().map(|m| m.kept.len()).sum();
     if originals > 0 {
-        line.push_str(&format!(" and {originals} kept protocol-47 original(s)"));
+        let originals = count(
+            originals,
+            "kept protocol-47 original",
+            "kept protocol-47 originals",
+        );
+        line.push_str(&format!(" and {originals}"));
     }
     line.push_str(&format!(
-        ", {} copies recycled, {} failed",
-        outcome.recycled.len(),
+        ", {} recycled, {} failed",
+        count(outcome.recycled.len(), "copy", "copies"),
         outcome.failed.len() + outcome.recycle_failed.len()
     ));
     if let Some(log) = &outcome.log {
@@ -87,6 +97,7 @@ mod tests {
                     path: format!("p{n}"),
                     error: format!("Not moved: p{n}"),
                     not_a_copy: false,
+                    kept_at: None,
                 })
                 .collect(),
             log: Some("logs/1.json".into()),
@@ -95,7 +106,7 @@ mod tests {
         let lines = end_logs(MOVED, &Ok(outcome), 2.0);
         assert!(
             lines[0].ends_with(
-                "moved 1 demo(s) and 1 kept protocol-47 original(s), 1 copies recycled, \
+                "moved 1 demo and 1 kept protocol-47 original, 1 copy recycled, \
                  12 failed, undo log logs/1.json"
             ),
             "{lines:?}"
@@ -105,5 +116,10 @@ mod tests {
         assert_eq!(lines[11], "[consolidate] and 2 more failed");
         let refused = end_logs(MOVED, &Err("no room".into()), 0.0);
         assert!(refused[0].ends_with(": no room"), "{refused:?}");
+        let none = end_logs(PUT_BACK, &Ok(Outcome::default()), 0.0);
+        assert!(
+            none[0].ends_with("put back 0 demos, 0 copies recycled, 0 failed"),
+            "{none:?}"
+        );
     }
 }

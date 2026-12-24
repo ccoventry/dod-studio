@@ -6,12 +6,13 @@ import { pickPath } from './pick_path.js';
 import { listen } from '@tauri-apps/api/event';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
+import { isTryBusy } from './watch_in_game_logic.js';
 import { STRINGS } from './strings.js';
 import {
   consolidatePlan, consolidateRun, consolidateUndo, consolidateUndoable, consolidateCancel,
 } from './ipc_bridge.js';
 import {
-  consolidateRequest, hasDemos, planView, consolidateProgressView, recycledFollowPairs, movedFiles,
+  consolidateRequest, hasDemos, planView, markedDifferent, consolidateProgressView, recycledFollowPairs, movedFiles,
 } from './audit_consolidate.js';
 
 /**
@@ -20,7 +21,7 @@ import {
  *   isBusy() an audit or delete is running, isHeld() a capture batch is
  *   running or about to (it plays the demos where they are), setBusy(on) lock
  *   the pane's other controls, showProgress(view) / hideProgress() / setStatus(text),
- *   relocateMoved(pairs) → how many queue rows followed their demo,
+ *   relocateMoved(pairs) → resolves to how many queue rows followed their demo,
  *   markNotCopies(paths) the copies found to differ from their kept demo,
  *   and onMoved() the results are stale now.
  */
@@ -39,7 +40,10 @@ export function createAuditConsolidate({
   const undoBtn = document.querySelector('#audit-consolidate-undo');
   const layoutRadios = () => [...document.querySelectorAll('input[name="audit-consolidate-layout"]')];
 
-  let working = null; // 'run' | 'undo' while one runs
+  // While a run or its Undo moves demos: `{ kind: 'run' | 'undo', done }`,
+  // `done` resolving once it has ended and the queue has followed.
+  let working = null;
+  const movingListeners = [];
   let ready = false;
   let undoable = null;
   let planSeq = 0;
@@ -92,7 +96,7 @@ export function createAuditConsolidate({
     try {
       const plan = await consolidatePlan(request());
       if (seq !== planSeq) return;
-      const view = planView(plan);
+      const view = planView(plan, markedDifferent(groups));
       ready = view.ready;
       setPreview(view.text);
       if (startBtn) startBtn.dataset.moves = String(plan.moves.length);
@@ -145,38 +149,46 @@ export function createAuditConsolidate({
   gameCb?.addEventListener('change', () => refreshPreview());
   layoutRadios().forEach((r) => r.addEventListener('change', () => refreshPreview()));
 
-  function reportFailures(outcome) {
+  function reportFailures(kind, outcome) {
     const failed = [...(outcome.failed ?? []), ...(outcome.recycle_failed ?? [])];
-    if (failed.length) showToast(STRINGS.AUDITOR.consolidateFailedToast(failed.length, failed[0].error), 'error', 12000);
+    const text = kind === 'undo' ? STRINGS.AUDITOR.undoFailedToast : STRINGS.AUDITOR.consolidateFailedToast;
+    if (failed.length) showToast(text(failed.length, failed[0].error), 'error', 12000);
   }
 
-  /// While a capture batch runs or starts: says why nothing moves, and
+  function setWorking(next) {
+    working = next;
+    movingListeners.forEach((listener) => listener(!!working));
+  }
+
+  /// While a capture batch, Watch in Game or Test Capture runs or starts: says why nothing moves, and
   /// returns true for the caller to stop.
   function refuseDuringBatch() {
-    if (!isHeld()) return false;
+    if (!isHeld() && !isTryBusy()) return false;
     showToast(STRINGS.AUDITOR.CONSOLIDATE_HELD, 'info');
     return true;
   }
 
   async function runJob(kind, job, status, followPairs = () => []) {
-    working = kind;
+    let ended;
+    setWorking({ kind, done: new Promise((resolve) => { ended = resolve; }) });
     setBusy(true);
     refreshButtons();
     showProgress(consolidateProgressView({ step: kind === 'undo' ? 'undoing' : 'moving' }));
     try {
       const outcome = await job();
-      const queued = relocateMoved([...movedFiles(outcome), ...followPairs(outcome)]);
+      const queued = await relocateMoved([...movedFiles(outcome), ...followPairs(outcome)]);
       setStatus(status(outcome, queued));
-      reportFailures(outcome);
+      reportFailures(kind, outcome);
       // A copy with other bytes is a different demo: marked, as the delete does.
       const notCopies = (outcome.recycle_failed ?? []).filter((f) => f.not_a_copy).map((f) => f.path);
       if (notCopies.length) markNotCopies(notCopies);
       if ((outcome.moved?.length ?? 0) + (outcome.recycled?.length ?? 0) > 0) onMoved();
     } catch (e) {
       // ipc_bridge toasts the error.
-      setStatus(STRINGS.AUDITOR.consolidatePlanFailed(e));
+      setStatus(kind === 'undo' ? STRINGS.AUDITOR.consolidateUndoFailed(e) : STRINGS.AUDITOR.consolidatePlanFailed(e));
     } finally {
-      working = null;
+      setWorking(null);
+      ended();
       hideProgress();
       setBusy(false);
       await refreshUndoable();
@@ -223,7 +235,18 @@ export function createAuditConsolidate({
       else refreshButtons();
     },
     refreshButtons,
-    /// Whether demos are being moved now, by a run or its Undo.
+    /// Whether demos are being moved now, by a run or its Undo, and which.
     isMovingDemos: () => !!working,
+    moveKind: () => working?.kind ?? null,
+    /// Calls `listener(moving)` each time a run or an Undo starts or ends.
+    onMovingChange: (listener) => { movingListeners.push(listener); },
+    /// Stops a run or an Undo after the demo it is on; resolves once it has
+    /// ended and the queue has followed.
+    stopMoving: async () => {
+      if (!working) return;
+      const { done } = working;
+      await consolidateCancel().catch(() => {}); // logged by ipc_bridge
+      await done;
+    },
   };
 }

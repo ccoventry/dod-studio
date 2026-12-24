@@ -423,6 +423,33 @@ test('Consolidate can be cancelled while it moves', async ({ page }) => {
   );
 });
 
+test('closing Studio while demos move stops the move and waits for it', async ({ page }) => {
+  await loadHarness(page, { picked: 'H:\\All' });
+  await openConsolidate(page);
+  await page.click('#audit-consolidate-browse');
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.consolidate_run = () => new Promise((resolve) => { window.__finishRun = resolve; });
+    window.__moving = [];
+    window.__demoMoves.onMovingChange((on) => window.__moving.push(on));
+  });
+  await page.click('#audit-consolidate-start');
+  await confirm(page);
+  await expect(page.locator('#audit-consolidate-cancel')).toBeEnabled();
+  expect(await page.evaluate(() => window.__demoMoves.moveKind())).toBe('run');
+  // What the close prompt's "Stop and close" does.
+  await page.evaluate(() => { window.__stopped = false; window.__demoMoves.stopMoving().then(() => { window.__stopped = true; }); });
+  await expect.poll(async () => (await calls(page, 'consolidate_cancel')).length).toBe(1);
+  expect(await page.evaluate(() => window.__stopped)).toBe(false);
+  await page.evaluate(() => window.__finishRun({
+    moved: [{ from: 'D:\\a.dem', to: 'H:\\All\\a.dem' }], failed: [], recycled: [], recycle_failed: [], cancelled: true, log: 'x.json',
+  }));
+  await expect.poll(() => page.evaluate(() => window.__stopped)).toBe(true);
+  // By then the queue has followed.
+  expect(await page.evaluate(() => window.__relocated)).toHaveLength(1);
+  expect(await page.evaluate(() => window.__moving)).toEqual([true, false]);
+  expect(await page.evaluate(() => window.__demoMoves.moveKind())).toBeNull();
+});
+
 test('Consolidate does not start when the copies do not fit', async ({ page }) => {
   await loadHarness(page, { picked: 'H:\\All' });
   await openConsolidate(page, { plan: { ...PLAN, enough_space: false, free_bytes: 1048576 } });

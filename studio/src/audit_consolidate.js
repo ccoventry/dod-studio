@@ -36,13 +36,20 @@ export function consolidateRequest({ groups, singles, roots, destination, layout
   };
 }
 
+/// How many rows are marked "Not an exact copy" and so left out of the
+/// request: the preview counts them, or they'd stay behind unexplained.
+export function markedDifferent(groups) {
+  return (groups ?? []).reduce((n, g) => n + (g.files ?? []).filter((f) => isNotCopy(g, f.path)).length, 0);
+}
+
 /// Whether there is anything for Consolidate to work on.
 export function hasDemos(groups, singles) {
   return (groups?.length ?? 0) + (singles?.length ?? 0) > 0;
 }
 
-/// The preview line for a plan, and whether Move Demos can start.
-export function planView(plan) {
+/// The preview line for a plan, and whether Move Demos can start. `different`
+/// is markedDifferent's count.
+export function planView(plan, different = 0) {
   if (!plan) return { text: '', ready: false };
   if (!plan.enough_space) {
     return {
@@ -51,9 +58,9 @@ export function planView(plan) {
     };
   }
   if (plan.moves.length === 0 && plan.recycle.length === 0) {
-    return { text: STRINGS.AUDITOR.NOTHING_TO_CONSOLIDATE, ready: false };
+    return { text: STRINGS.AUDITOR.NOTHING_TO_CONSOLIDATE + STRINGS.AUDITOR.consolidateStaying(plan, different), ready: false };
   }
-  return { text: STRINGS.AUDITOR.consolidatePreview(plan, wastedSizeText(plan.move_bytes)), ready: true };
+  return { text: STRINGS.AUDITOR.consolidatePreview(plan, wastedSizeText(plan.move_bytes), different), ready: true };
 }
 
 /// `consolidate_progress` → the bar's width and the step line. Moves are

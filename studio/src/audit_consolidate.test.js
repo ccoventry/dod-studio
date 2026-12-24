@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   consolidateRequest, hasDemos, planView, consolidateProgressView, singlesAfterDelete,
-  recycledFollowPairs, movedFiles,
+  recycledFollowPairs, movedFiles, markedDifferent,
 } from './audit_consolidate.js';
 import { STRINGS } from './strings.js';
 
@@ -92,6 +92,29 @@ describe('audit_consolidate (#872)', () => {
     expect(text).toContain('1 stored only in the cloud left there.');
     expect(text).toContain('1 copy not recycled, because the demo kept stays where it is.');
     expect(text).toContain('3 copies not recycled, because they were converted from protocol 47 and the original is kept beside them.');
+  });
+
+  it('counts the rows marked different, and copies Windows would delete for good', () => {
+    const marked = [{ ...GROUPS[0], notCopies: ['F:\\dl\\m.dem'] }, GROUPS[1]];
+    expect(markedDifferent(marked)).toBe(1);
+    expect(markedDifferent(GROUPS)).toBe(0);
+    const { text } = planView(plan({ copies_without_bin: 2 }), markedDifferent(marked));
+    expect(text).toContain('2 copies not recycled, because their drive has no Recycle Bin and Windows would delete them for good.');
+    expect(text).toContain('1 marked “Not an exact copy” left where it is.');
+    // Said too when nothing else is left to do.
+    const nothing = planView(plan({ moves: [], recycle: [], copies_without_bin: 1 }));
+    expect(nothing).toEqual({
+      text: 'Nothing to move or recycle. 1 copy not recycled, because its drive has no Recycle Bin and Windows would delete it for good.',
+      ready: false,
+    });
+  });
+
+  it('says how far a cancelled run got, and that an Undo put nothing back', () => {
+    const outcome = (over) => ({ moved: [{}], failed: [], recycled: [], recycle_failed: [], cancelled: true, ...over });
+    expect(STRINGS.AUDITOR.consolidatedStatus(outcome(), 0)).toContain('and no copies were recycled.');
+    expect(STRINGS.AUDITOR.consolidatedStatus(outcome({ recycled: ['a'] }), 0))
+      .toBe('Moved 1 demo, recycled 1 copy. Cancelled: the rest stayed where they were.');
+    expect(STRINGS.AUDITOR.undoFailedToast(1, 'why')).toBe('1 demo could not be put back. why');
   });
 
   it('lists the kept originals that moved with their demos', () => {

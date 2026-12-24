@@ -63,7 +63,7 @@
     initThemedConfirm();
     window.__relocated = [];
     window.__settingsSaves = 0;
-    initAuditorPane({
+    window.__demoMoves = initAuditorPane({
       getDemos: () => window.__queue,
       relocateMoved: (pairs) => { window.__relocated.push(...pairs); return pairs.length; },
       onSettingsChange: () => { window.__settingsSaves += 1; },
