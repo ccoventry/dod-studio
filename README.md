@@ -23,26 +23,29 @@ download `DoD.Studio_<version>_x64-setup.exe` and run it. Windows 10 or 11, 64-b
 
 ### If Windows warns you
 
-DoD Studio isn't code-signed: a signing certificate costs money, and this is a
-free project. So Windows can't tell who made it, and may say so:
+DoD Studio isn't code-signed, so Windows can't tell who made it and may warn
+you. Only go past a warning if your installer came from this project's
+[Releases page](https://github.com/ccoventry/dod-studio/releases).
 
-- **"Windows protected your PC"** when you run the installer: click
-  **More info**, then **Run anyway**. Windows shows this for a program it
-  doesn't know yet, not because it found something in it.
-- **Smart App Control** (Windows 11, when it is on) can block DoD Studio with no
-  way to allow one program. Turning it off lowers the protection for every
-  program on the PC, so that choice is yours; the
+- **"Windows protected your PC"** when you run the installer: Windows shows
+  this for a program it doesn't recognize. If yours came from that page, click
+  **More info**, then **Run anyway**. If not, delete it and download it there.
+- **Smart App Control** (Windows 11, when it is on) can block DoD Studio, with
+  no way to allow just one program. Turning it off lowers the protection for
+  every program on the PC, so that choice is yours. The
   [web analyzer](https://ccoventry.github.io/dod-studio/) works either way.
-- **Your antivirus** may warn about `dodstudio_goldsrc_hooks.dll`, or move it to
-  quarantine. DoD Studio loads that file into the game to change how demos play
-  back, and loading a DLL into another program is also what some malware does.
-  Restore it only if your copy of DoD Studio came from the
-  [Releases page](https://github.com/ccoventry/dod-studio/releases).
+- **Your antivirus** may warn about `dodstudio_goldsrc_hooks.dll`, or move it
+  to quarantine. DoD Studio loads that file into the game to change how demos
+  play back, and some malware loads DLLs the same way. If you're not sure,
+  leave it there: you lose the in-game features, and the block on joining
+  servers. Take a warning about any other file seriously.
 
-Only run an installer you got from that page. To check yours, compare its
-SHA-256 with the one the page lists beside the file (in PowerShell:
-`Get-FileHash <file>`). Updates DoD Studio installs itself are checked for you:
-each one carries the project's own signature, and Studio refuses one without it.
+To check a download, compare its SHA-256 with the one under **Assets** on the
+Releases page. In PowerShell:
+`Get-FileHash "$HOME\Downloads\DoD.Studio_<version>_x64-setup.exe"`.
+Capital or small letters don't matter; if anything else differs, don't run it.
+When DoD Studio updates itself it checks the project's own signature on the
+download, and refuses one without it.
 
 ## What you need
 
