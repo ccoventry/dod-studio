@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{Scratch, ci_fixture, ci_fixture_with_an_empty_directory};
+use crate::test_support::{Scratch, ci_fixture, ci_fixture_with_an_empty_directory, two_map_demo};
 
 #[test]
 fn a_damaged_demo_split_points_at_the_repair() {
@@ -315,4 +315,26 @@ fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
     let err = quick_demo_segments(&demo).unwrap_err();
     assert_eq!(err, crate::messages::demo_split::demo_directory_is_empty());
     assert_eq!(demo_segments(&demo).unwrap_err(), err);
+}
+
+/// Each map of a two-map demo is cut out with its own frames and the few the
+/// layout adds, and the first map's list is made for those alone: a copy of
+/// the whole demo cut down afterwards would keep room for the other map's.
+#[test]
+fn a_map_cut_out_copies_only_its_own_frames() {
+    let demo = dem::open_demo_from_bytes(&two_map_demo()).unwrap();
+    let maps = segments(&demo);
+    assert_eq!(maps.len(), 2);
+    let frames = |d: &Demo| -> usize { d.directory.entries.iter().map(|e| e.frames.len()).sum() };
+    let part = |i: usize| extract(&demo, i, &|_| None).unwrap();
+
+    let first = part(0);
+    // The end of its playback section.
+    assert_eq!(frames(&first), maps[0].frames + 1);
+    let playback = &first.directory.entries[1].frames;
+    assert_eq!(playback.capacity(), playback.len());
+
+    // The ends of both sections and the playback's start, less the one end
+    // the source has after its last map.
+    assert_eq!(frames(&part(1)), maps[1].frames + 2);
 }

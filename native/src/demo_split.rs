@@ -31,8 +31,8 @@
 //! `maps/<name>.bsp` strings where they belong) without parsing the demo.
 
 use dem::types::{
-    Demo, DirectoryEntry, EngineMessage, Frame, FrameData, MessageData, NetMessage,
-    NetworkMessageType,
+    Demo, Directory, DirectoryEntry, EngineMessage, Frame, FrameData, Header, MessageData,
+    NetMessage, NetworkMessageType,
 };
 
 /// `svc_serverinfo`.
@@ -280,21 +280,49 @@ fn next_section(time: f32, frame: i32) -> Frame {
     }
 }
 
-/// `template` (entry 0 or 1 of the source) holding `frames`. The playback
-/// entry's length is its last frame's time; the loading entry keeps the
-/// source's (0 in a recording: its frames are on the server's clock).
-fn entry_like(template: &DirectoryEntry, frames: Vec<Frame>, playback: bool) -> DirectoryEntry {
-    let mut e = template.clone();
-    e.frame_count = frames.len() as i32;
-    if playback {
-        e.track_time = frames.last().map_or(0.0, |f| f.time);
+/// `template` (an entry of the source) holding `frames` in place of its own,
+/// which are never copied: they can be the whole demo's.
+fn entry_like(template: &DirectoryEntry, frames: Vec<Frame>) -> DirectoryEntry {
+    DirectoryEntry {
+        type_: template.type_,
+        description: template.description.clone(),
+        flags: template.flags,
+        cd_track: template.cd_track,
+        track_time: template.track_time,
+        frame_count: frames.len() as i32,
+        frame_offset: template.frame_offset,
+        file_length: template.file_length,
+        frames,
     }
-    e.frames = frames;
-    e
+}
+
+/// [`entry_like`] for the playback entry a map ends in, whose length is its
+/// last frame's time. The loading entry keeps the source's (0 in a
+/// recording: its frames are on the server's clock).
+fn playback_entry_like(template: &DirectoryEntry, frames: Vec<Frame>) -> DirectoryEntry {
+    let track_time = frames.last().map_or(0.0, |f| f.time);
+    DirectoryEntry {
+        track_time,
+        ..entry_like(template, frames)
+    }
+}
+
+/// A demo of `header` and `entries` whose frames came from `source`: it keeps
+/// what the writer needs to copy their bytes from the file `source` was
+/// parsed from.
+fn with_entries(source: &Demo, header: Header, entries: Vec<DirectoryEntry>) -> Demo {
+    Demo {
+        header,
+        directory: Directory { entries },
+        _aux: source._aux.clone(),
+    }
 }
 
 /// The demo holding only map `index` of `demo`, or `None` when there is no
-/// such map.
+/// such map. Only the frames it keeps are copied, never the whole of `demo`:
+/// a decoded demo takes several times its file's size in memory
+/// (`docs/demo_analyzer_load_performance.md`), and a split has others open
+/// beside it.
 ///
 /// The header's map checksum is the BSP's (`bsp::map_checksum`), a different
 /// number from the one in `SvcServerInfo`. A later map that is the header's
@@ -308,19 +336,20 @@ pub fn extract(
     let starts = starts(demo);
     let &(ei, fi) = starts.get(index)?;
     let playback = demo.directory.entries.get(1)?;
-    let mut out = demo.clone();
     if index == 0 {
         // The original, cut just before the second signon.
-        if let Some(&(next_e, next_f)) = starts.get(1) {
-            out.directory.entries.truncate(next_e + 1);
-            let e = &mut out.directory.entries[next_e];
-            e.frames.truncate(next_f);
-            let last = e.frames.last().map_or((0.0, 0), |f| (f.time, f.frame));
-            e.frames.push(next_section(last.0, last.1));
-            e.frame_count = e.frames.len() as i32;
-            e.track_time = last.0;
-        }
-        return Some(out);
+        let Some(&(next_e, next_f)) = starts.get(1) else {
+            return Some(demo.clone());
+        };
+        let cut = &demo.directory.entries[next_e];
+        let kept = &cut.frames[..next_f];
+        let last = kept.last().map_or((0.0, 0), |f| (f.time, f.frame));
+        let mut frames = Vec::with_capacity(kept.len() + 1);
+        frames.extend_from_slice(kept);
+        frames.push(next_section(last.0, last.1));
+        let mut entries = demo.directory.entries[..next_e].to_vec();
+        entries.push(playback_entry_like(cut, frames));
+        return Some(with_entries(demo, demo.header.clone(), entries));
     }
 
     let source = &demo.directory.entries[ei].frames;
@@ -384,19 +413,20 @@ pub fn extract(
 
     let info = server_info(&map_frames[0])?;
     let map = map_stem(&String::from_utf8_lossy(&info.map_file_name));
-    out.header.map_checksum = if map == header_map(&demo.header.map_name.0) {
+    let mut header = demo.header.clone();
+    header.map_checksum = if map == header_map(&demo.header.map_name.0) {
         demo.header.map_checksum
     } else {
         bsp_checksum(&map).unwrap_or(0)
     };
     let mut name = map.into_bytes();
     name.resize(demo.header.map_name.0.len().max(260), 0);
-    out.header.map_name.0 = name;
-    out.directory.entries = vec![
-        entry_like(&demo.directory.entries[0], loading, false),
-        entry_like(playback, frames, true),
+    header.map_name.0 = name;
+    let entries = vec![
+        entry_like(&demo.directory.entries[0], loading),
+        playback_entry_like(playback, frames),
     ];
-    Some(out)
+    Some(with_entries(demo, header, entries))
 }
 
 /// The file name for map `segment` of `demo_stem`:

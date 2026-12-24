@@ -135,6 +135,29 @@ pub(crate) fn ci_fixture_with_an_empty_directory() -> Vec<u8> {
     bytes
 }
 
+/// The bytes of a demo with two maps: `ci_fixture.dem` played twice in one
+/// recording, as a level change records it, so the second map's signon and
+/// frames follow the first map's in the playback entry.
+pub(crate) fn two_map_demo() -> Vec<u8> {
+    use dem::types::{Frame, FrameData};
+    let bytes = ci_fixture();
+    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
+    let section_end = |f: &Frame| matches!(f.frame_data, FrameData::NextSection);
+    let again: Vec<Frame> = demo.directory.entries[..2]
+        .iter()
+        .flat_map(|e| &e.frames)
+        .filter(|f| !section_end(f))
+        .cloned()
+        .collect();
+    let playback = &mut demo.directory.entries[1];
+    let end = playback.frames.iter().position(section_end).unwrap();
+    playback.frames.splice(end..end, again);
+    playback.frame_count = playback.frames.len() as i32;
+    demo.write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .unwrap()
+        .expect("not cancelled")
+}
+
 /// `ci_fixture.dem` with a second `entity_state_t` description in its last
 /// network frame, carrying `weapon_data_t`'s fields: a demo whose table for one
 /// struct changes mid-file. It parses, but every entity delta re-encoded with

@@ -1,6 +1,6 @@
 use super::*;
 use crate::demo_split::{header_protocol, quick_demo_segments, quick_maps};
-use crate::test_support::{Scratch, ci_fixture, ci_fixture_with_an_empty_directory};
+use crate::test_support::{Scratch, ci_fixture, ci_fixture_with_an_empty_directory, two_map_demo};
 
 /// Damage inside one network frame's messages, its header intact: the
 /// repair finds no hole in it, so Studio offers no Repair and leaves
@@ -246,36 +246,11 @@ fn splitting_a_demo_whose_directory_lists_nothing_fails_and_writes_nothing() {
     assert_eq!(files.len(), 1, "only the demo itself");
 }
 
-/// `ci_fixture.dem` played twice in one recording, as a level change records
-/// it: the second map's signon and frames follow the first map's in the
-/// playback entry.
-fn write_two_map_demo(path: &std::path::Path) {
-    let bytes = ci_fixture();
-    let mut demo = dem::open_demo_from_bytes(&bytes).unwrap();
-    let section_end =
-        |f: &dem::types::Frame| matches!(f.frame_data, dem::types::FrameData::NextSection);
-    let again: Vec<_> = demo.directory.entries[..2]
-        .iter()
-        .flat_map(|e| &e.frames)
-        .filter(|f| !section_end(f))
-        .cloned()
-        .collect();
-    let playback = &mut demo.directory.entries[1];
-    let end = playback.frames.iter().position(section_end).unwrap();
-    playback.frames.splice(end..end, again);
-    playback.frame_count = playback.frames.len() as i32;
-    let out = demo
-        .write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
-        .unwrap()
-        .expect("not cancelled");
-    std::fs::write(path, out).unwrap();
-}
-
 #[test]
 fn two_maps_of_one_demo_are_both_written_and_each_reads_back_alone() {
     let dir = Scratch::new("split_two_maps");
     let demo = dir.join("m.dem");
-    write_two_map_demo(&demo);
+    std::fs::write(&demo, two_map_demo()).unwrap();
     let maps = quick_demo_segments(&demo).unwrap();
     assert_eq!(maps.len(), 2);
     let mut events = Vec::new();
@@ -308,7 +283,7 @@ fn two_maps_of_one_demo_are_both_written_and_each_reads_back_alone() {
 fn a_cancel_while_the_second_map_is_checked_leaves_only_what_the_report_lists() {
     let dir = Scratch::new("split_two_maps_cancel");
     let demo = dir.join("m.dem");
-    write_two_map_demo(&demo);
+    std::fs::write(&demo, two_map_demo()).unwrap();
     // Cancel comes while map 2 is checked: map 1 may have been saved by then
     // or not, so the disk is held to what the report says.
     let stop = std::sync::atomic::AtomicBool::new(false);
