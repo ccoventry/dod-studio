@@ -17,8 +17,9 @@
 //!
 //! `--maps` folders hold `<map>.bsp`; `dod/maps`, `dod_downloads/maps` and
 //! `dod_addon/maps` beside the demo's own folder are searched too. `--clips`
-//! scores known answers: lines of `demo name,seconds on the demo player's
-//! clock,yes|no|?`. `--csv` writes every kill where any rule fired.
+//! scores known answers: lines of `demo name,seconds,yes|no|?`, the seconds on
+//! the demo player's clock, or `from-to` for a clip of several kills (a "yes"
+//! clip counts when the rule marks any kill in it). `--csv` writes every kill where any rule fired.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -285,17 +286,28 @@ struct Totals {
 
 struct Clip {
     demo: String,
-    secs: f32,
+    from: f32,
+    to: f32,
     answer: String,
+}
+
+impl Clip {
+    fn holds(&self, at: f32) -> bool {
+        at >= self.from - CLIP_REACH_SECS && at <= self.to + CLIP_REACH_SECS
+    }
 }
 
 fn read_clips(path: &str) -> Vec<Clip> {
     let text = std::fs::read_to_string(path).expect("the clips file");
     let line = |line: &str| {
         let mut cells = line.split(',').map(str::trim);
+        let demo = cells.next()?;
+        let secs = cells.next()?;
+        let (from, to) = secs.split_once('-').unwrap_or((secs, secs));
         Some(Clip {
-            demo: cells.next()?.trim_end_matches(".dem").to_lowercase(),
-            secs: cells.next()?.parse().ok()?,
+            demo: demo.trim_end_matches(".dem").to_lowercase(),
+            from: from.trim().parse().ok()?,
+            to: to.trim().parse().ok()?,
             answer: cells.next()?.to_lowercase(),
         })
     };
@@ -337,6 +349,21 @@ impl Run {
             let player = players.iter().find(|p| Some(&p.id) == id.as_ref());
             player.map_or("?".to_string(), |p| p.name.replace(',', " "))
         };
+        for clip in self.clips.iter().filter(|c| c.demo == stem) {
+            let kills = analysis.state.kill_positions.iter();
+            let kills = kills.filter(|k| clip.holds(k.time.viewdemo_offset.as_secs_f32()));
+            let marks: Vec<bool> = kills.map(|k| k.wallshot).collect();
+            let said = match marks.contains(&true) {
+                true => "yes",
+                false if marks.is_empty() => "no kill there",
+                false => "no",
+            };
+            *totals.clips.entry((clip.answer.clone(), said)).or_default() += 1;
+            println!(
+                "clip {stem} {}-{}: known {}, rule {said}",
+                clip.from, clip.to, clip.answer
+            );
+        }
         for kill in &analysis.state.kill_positions {
             if kill.killer.is_none() || !kill.weapon.fires_bullets() {
                 continue;
@@ -408,15 +435,7 @@ impl Run {
                 *totals.path.entry(format!("{path_sight:?}")).or_default() += 1;
             }
             let at = kill.time.viewdemo_offset.as_secs_f32();
-            let clip = self
-                .clips
-                .iter()
-                .filter(|c| c.demo == stem && (c.secs - at).abs() <= CLIP_REACH_SECS)
-                .min_by(|a, b| (a.secs - at).abs().total_cmp(&(b.secs - at).abs()));
-            if let Some(clip) = clip {
-                let said = if kill.wallshot { "yes" } else { "no" };
-                *totals.clips.entry((clip.answer.clone(), said)).or_default() += 1;
-            }
+            let clip = self.clips.iter().find(|c| c.demo == stem && c.holds(at));
             let hidden = sight.is_some_and(|(best, _)| best != Sight::Clear);
             if kill.wallshot || old || hidden || clip.is_some() {
                 self.csv += &format!(
