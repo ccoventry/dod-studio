@@ -30,6 +30,18 @@ singleton (its factory returns one static object), and `hw.dll` fetches it once
 order, 47 slots, in both builds, although the two DLLs are different compiles
 (138 KB and 48 KB). The field offsets used here are the same in both.
 
+## Three clocks
+
+A moment in a demo has three times, and only one of them is visible in the game:
+
+| Clock | What it is | Where it shows |
+| --- | --- | --- |
+| **The demo bar** (`m:ss:cc`, e.g. `15:13:67`; `cc` is hundredths) | Server time: the last `SvcTime` the player has read. The analyzer's `GameTime.viewdemo_offset`, and the clock `ds_demo_seek_to` jumps on. | The `viewdemo` bar; the only clock a person can see. |
+| File time | A frame header's `time`, from the recording's start. The two differ by the world time at the first frame: `monday-wsod25_r07_m1_h1_hltv` starts at world time 30.03, so bar = file + ~30 s. | Parsers and the `dem` crate. |
+| The hook log's `[demo N]` | Client time since launch, about file + 3 s, varying per run. | `goldsrc-hooks`' log. |
+
+Every time written for a person, in a PR body, a results file, a findings row or a test step, is the demo bar's `m:ss:cc`, never raw seconds (992.38 is written 16:32:38): nobody can see seconds anywhere in the game. A pasteable console line writes the same moment as `ds_demo_seek_to` reads it, `m:ss.cc`, `h:mm:ss` or seconds (`16:32.38` or `992.38`; the bar's own form is read as `h:mm:ss`, so `16:32:38` means 16 hours, or refused once the hundredths reach 60, as `15:13:67` is). `tools/agent-kit/demo_find.py` prints a kill's time on both clocks. Raw seconds in a report that names no clock are file time until shown otherwise.
+
 ## 1. `ConsoleCommand` (type 3) frames: kept, and run like `playdemo` runs them
 
 The scheduled-command mechanism depends on this, and it holds.
@@ -103,8 +115,8 @@ the bytes injected before it, grows each entry's length by what it injected,
 and moves the header's directory offset by the total. A frame walk of nine
 demos -- four preview demos with injected director events, two decal-flush
 outputs and three others -- found every entry's offset and length equal to the
-real segment boundaries. Studio's Launch Preview already opens
-patched demos with `+viewdemo`.
+real segment boundaries. Studio's Launch Preview sends `viewdemo` the
+original demo over the hook DLL's pipe (#434).
 
 ## 3. The camera: still DoD's client
 
@@ -386,7 +398,8 @@ by its full path (the hook's `review_load::viewdemo_line`, Studio's
 `native::preview_in_place`), with `ds_demo_other_drives 1` sent first.
 Studio knows a DLL can by the marker `demo_other_drives::FULL_PATH_MARKER`
 in the DLL file; for an older DLL a batch copies such a demo into `dod\`
-(`native::patch::source_copies`) and a preview is patched.
+(`native::patch::source_copies`) and a preview is refused, saying why
+(#2269).
 
 **Without it**, a demo on `D:\` needs a path under `dod\`, so Studio copies it
 there or patches a copy (above). Studio used to offer + Link Folder to Game, a

@@ -177,11 +177,11 @@ impl RepairReport {
         (self.bytes_kept as f64 / self.bytes_total as f64 * 100.0) as f32
     }
 
-    /// Seconds of recording lost to all holes.
+    /// Seconds of recording lost to all holes, 0 when there are none.
     pub fn seconds_lost(&self) -> f32 {
-        // A float sum starts from -0.0, which the activity log printed as
-        // "-0 s lost" for a repair with no gap (a file cut off, #1983).
-        self.holes.iter().map(|h| h.lost_secs).sum::<f32>() + 0.0
+        // Folds from +0.0, not `.sum()`: std's float sum starts from -0.0,
+        // which an empty report would return and log as "-0 s" (#2138).
+        self.holes.iter().fold(0.0, |total, h| total + h.lost_secs)
     }
 }
 

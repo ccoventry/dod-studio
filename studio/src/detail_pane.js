@@ -1,6 +1,7 @@
 import { switchNavTab } from './nav.js';
 import { openAnalyzerDemo } from './analyzer_pane.js';
 import { launchDemoPreview, checkEngineProcesses, killEngineProcesses, sendPreviewToRunningGame, takeCaptureStates, locateRenderedVideos, revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
+import { isRefusedPreview } from './preview_error.js';
 import { closeGameWithOtherSettings } from './running_game_guard.js';
 import { showToast } from './toast.js';
 import { ensureSteamReady } from './steam_guard.js';
@@ -8,7 +9,7 @@ import { isRangeModified as isKillRangeModified, setStatusByHand, restoreStatus,
 import { STRINGS } from './strings.js';
 import { automaticClipName } from './clip_name.js';
 import { getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
-import { previewIsStarting, watchPreviewCopies } from './copy_progress.js';
+import { previewIsStarting, toastPreviewCopies, watchPreviewCopies } from './copy_progress.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 import { confirmNoCameraData } from './camera_data.js';
 import { confirmCutOffDemos, cutOffStopLine, demoToPreview } from './cut_off_demos.js';
@@ -21,7 +22,6 @@ import { escapeHtml } from './html.js';
 import { playersOf, matchesPlayer } from './detail_player_filter.js';
 import { headshotsCell } from './headshots.js';
 import { flagTagChips } from './flag_tags.js';
-import { fileNameOf } from './path_display.js';
 import { sameHighlightNote } from './same_highlight_notes.js';
 import { leftForHandTick, handTickTitle, wireUseOnBoth, redrawSameRow, rememberSameNote, rowDim } from './same_highlight_rows.js';
 import { NO_SAME_HIGHLIGHTS } from './queue_same_highlights.js';
@@ -40,8 +40,6 @@ let currentDemoIdx = null;
 let currentParts = [];
 // demo_groups.js's `viewOf(demo)`: the group's view, or null.
 let currentViewOf = () => null;
-// The demo the last Launch Preview played: for a group, one of its parts.
-let lastPreviewDemo = null;
 
 /** Sets how Highlight Details finds a demo's group (demo_groups.js, #1646):
  *  `viewOf(demo)` returns demo_groups_logic.js's groupView, or null. */
@@ -99,22 +97,16 @@ export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getPro
 }
 
 // ── Running Process Guard (Half-Life Preview Detector) ────────────────────────
-// launch_demo_preview patches and immediately launches HLAE; doing that while
-// a prior hl.exe/hlae.exe is still alive corrupts the new session. When
-// checkEngineProcesses() reports a conflict, the launch is parked here until
-// the user resolves it via the modal (Force Relaunch / Copy View Command /
-// Cancel) instead of proceeding blind.
+// launch_demo_preview launches HLAE; doing that while a prior hl.exe/hlae.exe
+// is still alive corrupts the new session. When checkEngineProcesses()
+// reports a conflict, the launch is parked here until the user resolves it
+// via the modal (Force Relaunch / Cancel) instead of proceeding blind.
 //
 // `pendingLaunch.run` is a generic no-arg callback so this one shared modal
 // can park intents from other panes too (e.g. capture_pane.js's standalone
 // "Launch Game" button) without each caller needing its own
 // duplicate set of click listeners on the same modal buttons.
 let pendingLaunch = null;
-
-function demoStemFromPath(path) {
-  const base = fileNameOf(path) || '';
-  return base.replace(/\.dem$/i, '');
-}
 
 function showProcessDetectorModal() {
   const modal = document.querySelector('#process-detector-modal');
@@ -132,7 +124,7 @@ function hideProcessDetectorModal() {
  *  can reuse the same guarded-launch flow instead of duplicating it.
  *
  *  Pass `{ forBatch: true }` for a capture batch, which fails for a different
- *  reason and has nothing to copy a view command for. */
+ *  reason. */
 export function requestProcessGuardedLaunch(runFn, options = {}) {
   pendingLaunch = { run: runFn };
   applyProcessModalCopy(options.forBatch === true);
@@ -141,8 +133,7 @@ export function requestProcessGuardedLaunch(runFn, options = {}) {
 
 // The modal is shared, so its wording has to match whichever intent parked the
 // launch. A preview corrupts a session quietly; a batch is refused outright by
-// the engine, and only after every demo has already been patched. "Copy View
-// Command" has nothing to copy in the batch case.
+// the engine, and only after every demo has already been patched.
 function applyProcessModalCopy(forBatch) {
   const parts = [
     ['#process-modal-title', forBatch ? 'TITLE_BATCH' : 'TITLE'],
@@ -156,8 +147,6 @@ function applyProcessModalCopy(forBatch) {
     el.dataset.str = `PROCESS_DETECTOR_MODAL.${key}`;
     el.textContent = STRINGS.PROCESS_DETECTOR_MODAL[key];
   }
-  const copyBtn = document.querySelector('#process-modal-copy-command-btn');
-  if (copyBtn) copyBtn.style.display = forBatch ? 'none' : '';
 }
 
 /** Reflects current demo-load state onto the Launch Preview button —
@@ -229,8 +218,9 @@ window.addEventListener("DOMContentLoaded", () => {
     // made first: the line under the header shows its steps.
     const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
     try {
-      await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
+      const copies = await launchDemoPreview(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       showToast(STRINGS.HIGHLIGHTS.PREVIEW_LAUNCHING_TOAST, 'info');
+      toastPreviewCopies(copies);
       warnUnsupportedEngineBuild();
     } catch {
       // Already toasted by ipc_bridge.js.
@@ -241,20 +231,23 @@ window.addEventListener("DOMContentLoaded", () => {
 
   // The game is already open: if DoD Studio started it, its hook DLL takes
   // console commands, so the preview goes straight to it (#413). Resolves true
-  // when it did; false leaves the caller to show the "already running" prompt.
+  // when it did, or when the demo was refused (no relaunch plays it either,
+  // #2269); false leaves the caller to show the "already running" prompt.
   async function sendPreviewToOpenGame(hlaePath, hlPath, highlights) {
     const goldsrcHooksDllPath = document.querySelector('#goldsrc-hooks-dll-path-input')?.value?.trim() || null;
     const endPreviewWork = await watchPreviewCopies(updatePreviewButtonStates);
     try {
       const sent = await sendPreviewToRunningGame(hlaePath, hlPath, highlights, goldsrcHooksDllPath);
       if (sent) {
-        showToast(STRINGS.HIGHLIGHTS.sentToRunningGame(sent), 'success');
+        showToast(STRINGS.HIGHLIGHTS.sentToRunningGame(sent.command), 'success');
+        toastPreviewCopies(sent.copies);
         return true;
       }
       return false;
-    } catch {
-      // Already toasted by ipc_bridge.js; the prompt still offers a way on.
-      return false;
+    } catch (err) {
+      // Already toasted by ipc_bridge.js. A failed send still offers the
+      // prompt's way on; a refusal leaves the open game alone.
+      return isRefusedPreview(err);
     } finally {
       endPreviewWork();
     }
@@ -277,7 +270,6 @@ window.addEventListener("DOMContentLoaded", () => {
         logFrontendEvent(STRINGS.DEMO_GROUPS.previewPartLog(previewDemo.name || previewDemo.path, parts.length));
         showToast(STRINGS.DEMO_GROUPS.previewPartToast(previewDemo.name || previewDemo.path), 'info');
       }
-      lastPreviewDemo = previewDemo;
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
       const present = await currentEnsureDemoFiles([previewDemo]);
@@ -343,23 +335,6 @@ window.addEventListener("DOMContentLoaded", () => {
       pendingLaunch = null;
       hideProcessDetectorModal();
       await run();
-    });
-  }
-
-  const processModalCopyCommandBtn = document.querySelector('#process-modal-copy-command-btn');
-  if (processModalCopyCommandBtn) {
-    processModalCopyCommandBtn.addEventListener('click', async () => {
-      // The file the preview was built from: for a group, the part it played.
-      const stem = demoStemFromPath((lastPreviewDemo || currentDemo)?.path);
-      const viewCommand = `viewdemo ${stem}_preview`;
-      try {
-        await navigator.clipboard.writeText(viewCommand);
-        showToast(STRINGS.HIGHLIGHTS.copiedViewCommand(viewCommand), 'success');
-      } catch (err) {
-        console.error("Failed to copy view command to clipboard:", err);
-        showToast(STRINGS.HIGHLIGHTS.COPY_VIEW_COMMAND_FAILED, 'error');
-      }
-      hideProcessDetectorModal();
     });
   }
 

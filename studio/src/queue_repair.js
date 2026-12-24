@@ -18,6 +18,7 @@ import { noteRepairResult } from './repair_status.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
+import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
@@ -158,6 +159,9 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     }
     return true;
   }
+
+  // Repair first, before a batch or a preview, as the row's repair job (#1983).
+  setCutOffRepair((demo, update) => repairQueuedDemo(demo, { update }));
 
   return { repairQueuedDemo, repairAndSplitQueuedDemo };
 }

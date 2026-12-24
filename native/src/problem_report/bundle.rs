@@ -1,6 +1,7 @@
 //! Writes a problem report's `.zip` (#934): the report's text, and each
-//! picked file with the user name taken out ([`super::scrub`]) and a long
-//! log cut to its end.
+//! picked file with the user name taken out ([`super::scrub`]), the PC name
+//! and Steam sign-ins masked ([`super::mask`]), a log's password values
+//! blanked ([`super::secrets`]) and a long log cut to its end.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use zip::write::SimpleFileOptions;
 
 use super::files::{ReportFile, ReportFileKind};
 use super::identity::Identity;
-use super::{mask, scrub};
+use super::{mask, scrub, secrets};
 use crate::messages::problem_report as msg;
 
 /// The report's own text inside the zip.
@@ -106,10 +107,20 @@ fn read_kept(file: &ReportFile) -> std::io::Result<(Vec<u8>, u64)> {
     Ok((tail.split_off(line_start), left_out))
 }
 
-/// The text of a log as it goes in: the user name taken out, and a first
-/// line saying how much of the start was left out, when any was.
+/// The report's own text as it goes in: the user name taken out and the
+/// PC name and Steam sign-ins masked, as in a crash dump (#2156). Its
+/// password-like words are left alone: the user wrote it and reads it
+/// before saving.
+fn prepared_report_text(text: &str, identity: &Identity) -> String {
+    mask::mask_text(scrub::scrub_text(text, identity), identity)
+}
+
+/// The text of a log as it goes in: the user name taken out, a password's
+/// value blanked, the PC name and Steam sign-ins masked (#2156), and a
+/// first line saying how much of the start was left out, when any was.
 fn prepared_log(bytes: &[u8], left_out: u64, identity: &Identity) -> Vec<u8> {
-    let text = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
+    let scrubbed = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
+    let text = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
     if left_out == 0 {
         return text.into_bytes();
     }
@@ -225,7 +236,7 @@ fn write_zip_to(
         .sum();
     let mut done_bytes = 0u64;
 
-    let text = scrub::scrub_text(bundle.report_text, bundle.identity);
+    let text = prepared_report_text(bundle.report_text, bundle.identity);
     let now = zip_date(chrono::Local::now().timestamp());
     add_entry(
         &mut zip,
@@ -376,6 +387,44 @@ mod tests {
             "* [10:00] Saved %USERPROFILE%/Videos/a.mp4"
         );
         assert!(!partial_path(&dest).exists());
+    }
+
+    #[test]
+    fn a_log_loses_the_pc_name_the_steam_sign_in_and_a_password_value() {
+        let dir = Scratch::new("report_zip_identity");
+        let log = dir.path().join("dodstudio_goldsrc_hooks_20261220.log");
+        std::fs::write(
+            &log,
+            "[12:00:00] Opened \\\\GAMINGRIG7\\demos\\match.dem\n\
+             [12:00:01] Steam user fragmaster42 signed in\n\
+             [12:00:02] remote: Studio ran \"rcon_password hunter2\"\n",
+        )
+        .unwrap();
+        let files = [report_file(log, ReportFileKind::HookLog, None)];
+        let dest = dir.path().join("report.zip");
+        let identity = Identity {
+            computer_name: Some("GAMINGRIG7".to_string()),
+            steam_logins: vec!["fragmaster42".to_string()],
+            ..Identity::from_profile(PROFILE)
+        };
+        let bundle = ReportBundle {
+            report_text: "Sent from \\\\GAMINGRIG7\\share as user fragmaster42; password abc",
+            files: &files,
+            identity: &identity,
+        };
+        write_report_zip(&bundle, &dest, &mut |_| {}).unwrap();
+        assert_eq!(
+            String::from_utf8(entry(&dest, "logs/dodstudio_goldsrc_hooks_20261220.log")).unwrap(),
+            "[12:00:00] Opened \\\\xxxxxxxxxx\\demos\\match.dem\n\
+             [12:00:01] Steam user xxxxxxxxxxxx signed in\n\
+             [12:00:02] remote: Studio ran \"rcon_password <hidden>\"\n"
+        );
+        // The user's own words keep a password-like word's value: they
+        // read the text before saving it.
+        assert_eq!(
+            String::from_utf8(entry(&dest, "report.txt")).unwrap(),
+            "Sent from \\\\xxxxxxxxxx\\share as user xxxxxxxxxxxx; password abc"
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { getSettings, openActivityLog, builtinCommandProfiles } from './ipc_brid
 import { createQueueSplit } from './queue_split.js';
 import { renderMasterList, initMasterPane, setRepairDemoHandlers, setSameHighlights, removeQueuedDemo } from './master_pane.js';
 import { startDemoContextMenu } from './demo_context_menu.js';
-import { resetMapWarnings } from './map_warnings.js';
+import { resetMapWarnings, keepMapWarningsFor, renameMapWarningPath } from './map_warnings.js';
 import { initRollFloors } from './roll_floors.js';
 
 import { renderDetailView, initDetailPane, updateStreakVisuals } from './detail_pane.js';
@@ -16,6 +16,7 @@ import { initFinishClips } from './finish_clips.js';
 import { createObsCaptureTest } from './obs_capture_test.js';
 import { createWatchInGame } from './watch_in_game.js';
 import { initTakeCleanup } from './take_cleanup.js';
+import { startLastBatchDeletes } from './batch_results.js';
 import { initRenderWhileCapturing } from './render_while_capturing.js';
 import { initAuditorPane } from './auditor_pane.js';
 import { initAuditorTabs } from './auditor_tabs.js';
@@ -23,7 +24,6 @@ import { initSplitPane } from './split_pane.js';
 import { createRepairPane } from './repair_pane.js';
 import { createP47ConvertPane } from './p47_convert_pane.js';
 import { createQueueRepair } from './queue_repair.js';
-import { setCutOffRepair } from './cut_off_demos.js';
 import { initCombineClips } from './combine_clips.js';
 import { initDemoRenamePane } from './demo_rename_ui.js';
 import { initThemedConfirm } from './themed_confirm.js';
@@ -42,6 +42,7 @@ import { initOsNotifications, updateNotificationSettings } from './os_notificati
 import { initUpdater } from './updater_pane.js';
 import { startWhatsNew } from './whats_new.js';
 import { startProblemReport } from './report_problem.js';
+import { startCrashNotice } from './crash_notice.js';
 import { initAppMenu } from './app_menu.js';
 import { initClipNameSettings, getClipNameTemplate, refreshClipNamePreview } from './clip_name_ui.js';
 import { clipNamesForTakes, maxNameLength } from './clip_name.js';
@@ -122,7 +123,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     renderList: (demos, idx, onSelect) => renderMasterList(demos, idx, onSelect),
     renderDetail: (demo, idx) => renderDetailView(demo, idx),
     clearChecked: clearCheckedPaths,
-    resetMapWarnings,
+    resetMapWarnings, keepMapWarningsFor,
     updateFooter: (demos) => updateDemoFooter(demos),
     markDirty: () => markProjectDirty(),
     // Match and half per demo (#685), from the analyzer cache; declared
@@ -280,7 +281,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // present. Not awaited: a background check shouldn't block startup.
   initUpdater(settings, persistAppSettings, batchGuard);
   startWhatsNew();
-  startProblemReport();
+  startCrashNotice(startProblemReport());
   initAppMenu();
   if (pinnedListCleaned) persistAppSettings();
 
@@ -297,7 +298,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     refreshQueue: queue.refreshAfterRelocation,
     scan: (paths, opts) => triggerAutoScan(paths, opts),
     removeDemo: (demo) => queue.replace(queue.getDemos().filter((d) => d !== demo)),
-    renameDemoPath, offerOthers: (moved) => offerOthers(moved),
+    renameDemoPath: (from, to) => { renameDemoPath(from, to); renameMapWarningPath(from, to); }, offerOthers: (moved) => offerOthers(moved),
   });
   const { checkMissingDemos, pickedDemosPresent, useFoundCopies, offerIdenticalCopies, locateDemoByHand } = projectDemos;
   // Files that go or come back while Studio is open, and Look again (#1964): missing_demos.js.
@@ -332,7 +333,6 @@ window.addEventListener("DOMContentLoaded", async () => {
     repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
   };
   setRepairDemoHandlers(repairHandlers);
-  setCutOffRepair(repairHandlers.repair); // Repair first, before a batch or a preview, as the row's repair job (#1983)
   setDetailDamageWarning(createDetailDamageWarning({ getHandlers: () => repairHandlers, redraw: () => queue.redrawSelected() })); // Highlight Details' warning (#1668)
 
   // Configuration's paths, capture mode, OBS and HLAE FFmpeg: config_wiring.js.
@@ -490,6 +490,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   // "After a clip is finished" (#644): the setting, and the backend's reports.
   initTakeCleanup({ onSettingsChange: persistAppSettings });
+  startLastBatchDeletes(); // Last Batch hears the takes Studio deletes (#2272)
   // "Render while capturing" (#861): queues each take as the batch records it.
   initRenderWhileCapturing({ onSettingsChange: persistAppSettings });
 
