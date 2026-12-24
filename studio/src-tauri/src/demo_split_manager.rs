@@ -1,7 +1,7 @@
 //! The Demo Auditor's Split tab (#624): find the demos in a folder that
 //! recorded more than one map, list each one's maps, and write the chosen
-//! maps out as demos of their own. The work is `native::demo_split` and
-//! `native::demo_maps_scan`; this is the IPC around it.
+//! maps out as demos of their own. The work is `native::demo_split`,
+//! `native::demo_split_run` and `native::demo_maps_scan`; this is the IPC around it.
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
@@ -9,12 +9,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use native::demo_maps_scan::{DemoMaps, find_multi_map_demos};
-use native::demo_split::{
-    Keep, MapSegment, SplitProgress, Written, quick_demo_segments, split_file_cancellable,
+use native::demo_split::{MapSegment, quick_demo_segments};
+use native::demo_split_run::{
+    Keep, MapFailure, SplitProgress, SplitReport, Written, split_file_report, sweep_left_parts,
 };
 use native::demo_split_status::{SplitStatus, split_status};
+use native::patch::protocol47_files::record::named_part_files;
 use tauri::{AppHandle, Emitter};
 
+use crate::protocol47_convert_manager::record_dir;
 use crate::settings_manager::SettingsManager;
 
 #[derive(Default)]
@@ -24,10 +27,12 @@ pub struct DemoSplitManager {
     pub splits: std::sync::Mutex<std::collections::HashMap<String, Arc<AtomicBool>>>,
 }
 
-/// What Split Checked Maps wrote, and whether Cancel stopped it first.
+/// What Split Checked Maps wrote, the maps that failed (the others still
+/// run, #876), and whether Cancel stopped it first.
 #[derive(serde::Serialize)]
 pub struct SplitOutcome {
     pub written: Vec<Written>,
+    pub failed: Vec<MapFailure>,
     pub cancelled: bool,
 }
 
@@ -135,8 +140,13 @@ pub async fn split_demo_maps(
     let key = path.clone();
     let result = crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let stop = || cancel.load(Ordering::Relaxed);
-        split_events_cancellable(&app_handle, &path, Keep::These(&keep), &map_dirs, &stop)
-            .map(|(written, cancelled)| SplitOutcome { written, cancelled })
+        split_with_events(&app_handle, &path, Keep::These(&keep), &map_dirs, &stop).map(|r| {
+            SplitOutcome {
+                written: r.written,
+                failed: r.failed,
+                cancelled: r.cancelled,
+            }
+        })
     }))
     .await;
     lock_or_recover(&state.splits).remove(&key);
@@ -166,7 +176,15 @@ pub async fn split_demo_auto(
 ) -> Result<Vec<Written>, String> {
     let map_dirs = game_map_dirs(&settings);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        split_with_events(&app_handle, &path, Keep::AtLeast(min_seconds), &map_dirs)
+        split_with_events(
+            &app_handle,
+            &path,
+            Keep::AtLeast(min_seconds),
+            &map_dirs,
+            &|| false,
+        )
+        .and_then(|r| r.into_written())
+        .map(|(written, _)| written)
     }))
     .await
 }
@@ -186,47 +204,40 @@ fn game_map_dirs(settings: &SettingsManager) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Runs a split, emitting `split_progress` (the demo's path plus
-/// [`SplitProgress`]) at most every [`PROGRESS_EVERY_MS`], and always at a new
-/// stage or map, so a stage change is never dropped.
+/// Clears the part files earlier splits left in the demo's folder, then runs
+/// a split that `cancel` can stop, emitting `split_progress` (the
+/// demo's path plus [`SplitProgress`]) at most every [`PROGRESS_EVERY_MS`],
+/// and always when a map moves to a new stage, so a map's Finished or Failed
+/// is never dropped while others are checked beside it (#876).
 fn split_with_events(
     app_handle: &AppHandle,
     path: &str,
     keep: Keep,
     map_dirs: &[PathBuf],
-) -> Result<Vec<Written>, String> {
-    split_events_cancellable(app_handle, path, keep, map_dirs, &|| false).map(|(w, _)| w)
-}
-
-/// [`split_with_events`] that `cancel` can stop.
-fn split_events_cancellable(
-    app_handle: &AppHandle,
-    path: &str,
-    keep: Keep,
-    map_dirs: &[PathBuf],
-    cancel: &dyn Fn() -> bool,
-) -> Result<(Vec<Written>, bool), String> {
+    cancel: &(dyn Fn() -> bool + Sync),
+) -> Result<SplitReport, String> {
     let started = std::time::Instant::now();
     let what = match &keep {
         Keep::These(maps) => crate::messages::split::ticked_maps(maps.len()),
         Keep::AtLeast(secs) => crate::messages::split::maps_of_at_least(*secs),
     };
     native::log_markdown(&crate::messages::split::split_started(path, &what));
+    let named = named_part_files(&record_dir());
+    for part in sweep_left_parts(Path::new(path), &named, std::time::SystemTime::now()) {
+        native::log_markdown(&crate::messages::split::part_removed(part.display()));
+    }
     let last = AtomicU32::new(0);
-    let mut last_step = (String::new(), 0usize);
-    let result = split_file_cancellable(
+    let mut stages = StageChanges::default();
+    let result = split_file_report(
         Path::new(path),
         keep,
         map_dirs,
         &mut |p: SplitProgress| {
             let now = started.elapsed().as_millis() as u32;
-            let step = (p.stage.to_string(), p.part);
-            if step == last_step
-                && now.saturating_sub(last.load(Ordering::Relaxed)) < PROGRESS_EVERY_MS
-            {
+            let changed = stages.changed(p.part, p.stage);
+            if !changed && now.saturating_sub(last.load(Ordering::Relaxed)) < PROGRESS_EVERY_MS {
                 return;
             }
-            last_step = step;
             last.store(now, Ordering::Relaxed);
             let _ = app_handle.emit(
                 "split_progress",
@@ -241,4 +252,34 @@ fn split_events_cancellable(
         started.elapsed().as_secs_f64(),
     ));
     result
+}
+
+/// The stage each map (by its `part`; 0 is the read) was last sent at.
+#[derive(Default)]
+struct StageChanges(std::collections::HashMap<usize, &'static str>);
+
+impl StageChanges {
+    /// Whether map `part` is at a stage it wasn't last sent at; notes it.
+    fn changed(&mut self, part: usize, stage: &'static str) -> bool {
+        self.0.insert(part, stage) != Some(stage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_maps_stage_change_is_sent_even_between_others() {
+        let mut s = StageChanges::default();
+        assert!(s.changed(0, "reading"));
+        assert!(!s.changed(0, "reading"));
+        assert!(s.changed(1, "checking"));
+        assert!(s.changed(2, "checking"));
+        // Map 1's check goes on beside map 2's: only the clock lets it through.
+        assert!(!s.changed(1, "checking"));
+        assert!(s.changed(1, "finished"));
+        assert!(!s.changed(2, "checking"));
+        assert!(s.changed(2, "failed"));
+    }
 }

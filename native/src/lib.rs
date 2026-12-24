@@ -50,6 +50,8 @@ pub mod demo_cache;
 pub mod demo_maps_scan;
 /// Splitting a demo that recorded more than one map (#624).
 pub mod demo_split;
+/// Running a split: writing and checking each map, with its progress (#876).
+pub mod demo_split_run;
 /// Whether a demo's maps were already split next to it.
 pub mod demo_split_status;
 

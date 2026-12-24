@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use native::demo_split::Written;
+use native::demo_split_run::SplitReport;
 use native::utils::duration_text::duration_text;
 
 /// A multi-map scan starts.
@@ -38,6 +38,11 @@ pub fn split_started(demo: impl Display, what: &str) -> String {
     format!("[split] splitting {demo} ({what})")
 }
 
+/// A part file a split that was cut off left was removed.
+pub fn part_removed(part: impl Display) -> String {
+    format!("[split] removed a part file a split cut off left: {part}")
+}
+
 /// What a split was asked for: the ticked maps.
 pub fn ticked_maps(n: usize) -> String {
     format!("{n} map(s) ticked")
@@ -67,18 +72,33 @@ pub fn split_ended(
     )
 }
 
-/// The one line a split's result leaves: its end, or its failure.
-pub fn end_line(demo: &str, result: &Result<(Vec<Written>, bool), String>, secs: f64) -> String {
-    match result {
-        Ok((written, cancelled)) => split_ended(
-            demo,
-            written.len(),
-            written.iter().map(|w| w.size_bytes).sum(),
-            secs,
-            *cancelled,
-        ),
-        Err(e) => split_failed(demo, e),
+/// The one line a split's result leaves: its end, with each map that failed
+/// and why (the others still run, #876), or its failure when nothing came of
+/// it.
+pub fn end_line(demo: &str, result: &Result<SplitReport, String>, secs: f64) -> String {
+    let report = match result {
+        Ok(report) => report,
+        Err(e) => return split_failed(demo, e),
+    };
+    if report.written.is_empty() && !report.failed.is_empty() && !report.cancelled {
+        return split_failed(demo, report.errors());
     }
+    let mut line = split_ended(
+        demo,
+        report.written.len(),
+        report.written.iter().map(|w| w.size_bytes).sum(),
+        secs,
+        report.cancelled,
+    );
+    if !report.failed.is_empty() {
+        line.push_str(&maps_failed(report.failed.len(), &report.errors()));
+    }
+    line
+}
+
+/// Added to a split's end when some of its maps failed.
+fn maps_failed(maps: usize, errors: &str) -> String {
+    format!("; {maps} failed: {errors}")
 }
 
 /// A split of one demo failed.
@@ -89,6 +109,7 @@ pub fn split_failed(demo: impl Display, err: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use native::demo_split_run::{MapFailure, Written};
 
     #[test]
     fn the_scan_lines_say_where_how_many_and_how_long() {
@@ -131,18 +152,73 @@ mod tests {
         }
     }
 
+    fn failure(error: &str) -> MapFailure {
+        MapFailure {
+            index: 1,
+            map: "m".into(),
+            error: error.into(),
+        }
+    }
+
+    fn report(written: Vec<Written>, failed: Vec<MapFailure>, cancelled: bool) -> SplitReport {
+        SplitReport {
+            written,
+            failed,
+            cancelled,
+        }
+    }
+
     #[test]
     fn the_end_line_covers_done_cancelled_and_failed() {
-        let done = end_line("a.dem", &Ok((vec![piece(10), piece(5)], false)), 1.0);
+        let done = end_line(
+            "a.dem",
+            &Ok(report(vec![piece(10), piece(5)], vec![], false)),
+            1.0,
+        );
         assert!(
             done.contains("done in") && done.ends_with("2 piece(s) written, 15 bytes"),
             "{done}"
         );
-        let cut = end_line("a.dem", &Ok((vec![piece(10)], true)), 1.0);
+        let cut = end_line("a.dem", &Ok(report(vec![piece(10)], vec![], true)), 1.0);
         assert!(cut.contains("cancelled after"), "{cut}");
         assert_eq!(
             end_line("a.dem", &Err("boom".into()), 1.0),
             "[split] a.dem failed: boom"
+        );
+    }
+
+    /// One map failing doesn't stop the others, so the line that says the
+    /// split ended also says which map failed and why.
+    #[test]
+    fn the_end_line_names_each_map_that_failed() {
+        let some = end_line(
+            "a.dem",
+            &Ok(report(
+                vec![piece(10)],
+                vec![failure("boom"), failure("bang")],
+                false,
+            )),
+            1.0,
+        );
+        assert!(
+            some.contains("done in")
+                && some.ends_with("1 piece(s) written, 10 bytes; 2 failed: boom; bang"),
+            "{some}"
+        );
+        let none = end_line(
+            "a.dem",
+            &Ok(report(vec![], vec![failure("boom")], false)),
+            1.0,
+        );
+        assert_eq!(none, "[split] a.dem failed: boom");
+        let cut = end_line(
+            "a.dem",
+            &Ok(report(vec![], vec![failure("boom")], true)),
+            1.0,
+        );
+        assert!(
+            cut.contains("cancelled after") && cut.ends_with("; 1 failed: boom"),
+            "{cut}"
         );
     }
 }

@@ -1,18 +1,10 @@
 use super::*;
-
-fn ci_fixture() -> Vec<u8> {
-    std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../test-fixtures/ci_fixture.dem"
-    ))
-    .expect("test-fixtures/ci_fixture.dem")
-}
+use crate::test_support::{Scratch, ci_fixture, ci_fixture_with_an_empty_directory, two_map_demo};
 
 #[test]
 fn a_damaged_demo_split_points_at_the_repair() {
-    let dir = std::env::temp_dir().join(format!("dodstudio-split-damaged-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let demo = dir.join("damaged.dem");
+    let dir = Scratch::new("split_damaged");
+    let demo = dir.path().join("damaged.dem");
     let mut bytes = ci_fixture();
     let at = bytes.len() / 2;
     bytes[at..at + 300_000].fill(0xEE);
@@ -22,44 +14,6 @@ fn a_damaged_demo_split_points_at_the_repair() {
         err.contains("damaged") && err.contains("Repair it first"),
         "{err}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Damage inside one network frame's messages, its header intact: the
-/// repair finds no hole in it, so Studio offers no Repair and leaves
-/// Split on. The split's strict parse still stops at the damage; what it
-/// says must not send the user to Repair.
-#[test]
-fn a_demo_damaged_inside_a_frame_split_does_not_point_at_the_repair() {
-    let dir = std::env::temp_dir().join(format!(
-        "dodstudio-split-frame-damaged-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let demo = dir.join("damaged.dem");
-    let mut bytes = ci_fixture();
-    let parsed = dem::open_demo_from_bytes(&bytes).unwrap();
-    let spans: Vec<_> = parsed
-        .directory
-        .entries
-        .iter()
-        .flat_map(|e| &e.frames)
-        .filter_map(|f| match &f.frame_data {
-            FrameData::NetworkMessage(n) => n.1.source_span.clone(),
-            _ => None,
-        })
-        .filter(|span| span.len() > 64)
-        .collect();
-    bytes[spans[spans.len() / 2].clone()].fill(0xEE);
-    std::fs::write(&demo, &bytes).unwrap();
-    assert_eq!(analysis::repair::find_first_hole(&bytes), None);
-    let err = split_file_with_progress(&demo, Keep::AtLeast(60.0), &[], &mut |_| {})
-        .expect_err("the strict parse stops at the damage");
-    assert!(err.starts_with("could not read the demo"), "{err}");
-    assert!(!err.contains("Repair"), "{err}");
-    // The parser's reason, not its dump of every byte after the damage.
-    assert!(err.chars().count() < 300, "{err}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -305,60 +259,12 @@ fn every_piece_gets_its_place_in_the_name() {
 }
 
 #[test]
-fn a_split_keeps_the_maps_of_a_minute_or_more() {
-    let seg = |i: usize, start: f32, end: f32| MapSegment {
-        index: i,
-        map: "dod_lennon2".into(),
-        map_checksum: 0,
-        start_seconds: start,
-        end_seconds: end,
-        frames: 0,
-    };
-    // wsod25_grp3_h1_dyelife: 21:28 of lennon2, then 14 s of the next half.
-    assert_eq!(
-        keep_at_least(&[seg(0, -2.0, 1288.0), seg(1, 1288.0, 1302.0)], 60.0),
-        [0]
-    );
-    assert_eq!(
-        keep_at_least(
-            &[
-                seg(0, 0.0, 1200.0),
-                seg(1, 1200.0, 2400.0),
-                seg(2, 2400.0, 2410.0)
-            ],
-            60.0
-        ),
-        [0, 1]
-    );
-    // All short: keep them all rather than write nothing.
-    assert_eq!(
-        keep_at_least(&[seg(0, 0.0, 20.0), seg(1, 20.0, 30.0)], 60.0),
-        [0, 1]
-    );
-}
-
-#[test]
 fn the_header_protocol_is_read_without_parsing() {
     let mut h = b"HLDEMO\0\0".to_vec();
     h.extend(5i32.to_le_bytes());
     h.extend(48i32.to_le_bytes());
     assert_eq!(header_protocol(&h), Some(48));
     assert_eq!(header_protocol(b"nope"), None);
-}
-
-#[test]
-fn a_cancelled_split_writes_nothing_and_says_so() {
-    let dir = std::env::temp_dir().join(format!("demo_split_cancel_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let demo = dir.join("m.dem");
-    std::fs::write(&demo, ci_fixture()).unwrap();
-    let (written, cancelled) =
-        split_file_cancellable(&demo, Keep::These(&[0]), &[], &mut |_| {}, &|| true).unwrap();
-    assert!(cancelled);
-    assert!(written.is_empty());
-    let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
-    assert_eq!(left.len(), 1, "only the original");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The Studio's same-highlight matching (`studio/src/same_highlight.js`'s
@@ -386,20 +292,12 @@ fn split_names_match_the_table_the_studio_matches_pieces_by() {
     }
 }
 
-/// `ci_fixture.dem` with its directory count zeroed, as a zero-filled
-/// directory reads (#2059's file shape, #2148).
-fn with_empty_directory(mut bytes: Vec<u8>) -> Vec<u8> {
-    let directory = usize::try_from(dod::le::i32_at(&bytes, 540).unwrap()).unwrap();
-    bytes[directory..directory + 4].copy_from_slice(&0i32.to_le_bytes());
-    bytes
-}
-
 /// The strict parse accepts such a directory and gives a demo with no
 /// entries: its maps are none rather than a read of an entry that isn't
 /// there.
 #[test]
 fn a_demo_whose_directory_lists_nothing_has_no_maps() {
-    let demo = dem::open_demo_from_bytes(&with_empty_directory(ci_fixture()))
+    let demo = dem::open_demo_from_bytes(&ci_fixture_with_an_empty_directory())
         .expect("the strict parse accepts a count of 0");
     assert!(demo.directory.entries.is_empty());
     assert!(segments(&demo).is_empty());
@@ -409,9 +307,9 @@ fn a_demo_whose_directory_lists_nothing_has_no_maps() {
 /// says why the maps can't be found instead of listing none.
 #[test]
 fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
-    let bytes = with_empty_directory(ci_fixture());
+    let bytes = ci_fixture_with_an_empty_directory();
     assert!(quick_segments(&bytes).is_none());
-    let dir = crate::test_support::Scratch::new("split_empty_directory_maps");
+    let dir = Scratch::new("split_empty_directory_maps");
     let demo = dir.path().join("empty.dem");
     std::fs::write(&demo, &bytes).unwrap();
     let err = quick_demo_segments(&demo).unwrap_err();
@@ -419,16 +317,24 @@ fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
     assert_eq!(demo_segments(&demo).unwrap_err(), err);
 }
 
-/// Split now on such a demo fails with the reason and writes nothing, so the
-/// queue keeps the demo rather than counting an empty split as done.
+/// Each map of a two-map demo is cut out with its own frames and the few the
+/// layout adds, and the first map's list is made for those alone: a copy of
+/// the whole demo cut down afterwards would keep room for the other map's.
 #[test]
-fn splitting_a_demo_whose_directory_lists_nothing_fails_and_writes_nothing() {
-    let dir = crate::test_support::Scratch::new("split_empty_directory_split");
-    let demo = dir.path().join("empty.dem");
-    std::fs::write(&demo, with_empty_directory(ci_fixture())).unwrap();
-    let err = split_file_with_progress(&demo, Keep::AtLeast(60.0), &[], &mut |_| {})
-        .expect_err("nothing to split");
-    assert_eq!(err, crate::messages::demo_split::demo_directory_is_empty());
-    let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
-    assert_eq!(files.len(), 1, "only the demo itself");
+fn a_map_cut_out_copies_only_its_own_frames() {
+    let demo = dem::open_demo_from_bytes(&two_map_demo()).unwrap();
+    let maps = segments(&demo);
+    assert_eq!(maps.len(), 2);
+    let frames = |d: &Demo| -> usize { d.directory.entries.iter().map(|e| e.frames.len()).sum() };
+    let part = |i: usize| extract(&demo, i, &|_| None).unwrap();
+
+    let first = part(0);
+    // The end of its playback section.
+    assert_eq!(frames(&first), maps[0].frames + 1);
+    let playback = &first.directory.entries[1].frames;
+    assert_eq!(playback.capacity(), playback.len());
+
+    // The ends of both sections and the playback's start, less the one end
+    // the source has after its last map.
+    assert_eq!(frames(&part(1)), maps[1].frames + 2);
 }
