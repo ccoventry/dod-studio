@@ -22,8 +22,13 @@
 //!   a take that is wrong is wrong by seconds.
 //! - **Kills in the clip**: each kill's place in the video is its demo time
 //!   minus the recording's start, less what any sped-up stretch before it
-//!   saves (#831). One outside the video is a bad seek or a wrong recording
-//!   window.
+//!   saves (#831), plus the lead-in the video holds ahead of that start. One
+//!   outside the video is a bad seek or a wrong recording window.
+//!
+//! An OBS take's video starts before the recording window: OBS starts on the
+//! clip's `AUDIO_SYNC`, at the sound flush a second ahead of the record start,
+//! so a slow start can't miss the clip's first frame (#1109). The plan carries
+//! that lead-in (`lead_secs`, #2357) and the checks count it as video.
 //!
 //! A take captured before the plan was recorded, or whose demo's kills have
 //! no `viewdemo` times (a scan older than them), has none, and is reported as
@@ -52,6 +57,17 @@ pub struct TakePlan {
     /// time, and in every plan written before #831.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sped_up: Vec<SpedUp>,
+    /// Seconds of demo time the video holds before the recording's first
+    /// frame: OBS mode's lead-in from the clip's `AUDIO_SYNC` (#2357). 0 for
+    /// HLAE and AGR, which start on `START_RECORD`, and in every plan written
+    /// before it, so an older OBS take is still measured without one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lead_secs: f64,
+}
+
+/// Whether a lead-in is none, so a plan without one keeps its old file.
+fn is_zero(secs: &f64) -> bool {
+    *secs == 0.0
 }
 
 /// One stretch of a recording played faster than real time.
@@ -67,8 +83,9 @@ pub struct SpedUp {
 
 impl TakePlan {
     /// Where `demo_secs` (demo time from the recording's first frame) falls
-    /// in the video: less the time each sped-up stretch before it saves. A
-    /// stretch with a speed that isn't above 1 saves nothing.
+    /// in the video: after the lead-in, less the time each sped-up stretch
+    /// before it saves. A stretch with a speed that isn't above 1 saves
+    /// nothing.
     pub fn video_secs(&self, demo_secs: f64) -> f64 {
         let saved: f64 = self
             .sped_up
@@ -79,10 +96,10 @@ impl TakePlan {
                 played * (1.0 - 1.0 / s.speed)
             })
             .sum();
-        demo_secs - saved
+        self.lead_secs + demo_secs - saved
     }
 
-    /// The video's planned length in seconds.
+    /// The video's planned length in seconds, its lead-in included.
     pub fn video_length_secs(&self) -> f64 {
         self.video_secs(self.length_secs)
     }
@@ -114,6 +131,7 @@ pub fn plan_for_block(
         length_secs: stop - start,
         kill_offsets_secs,
         sped_up: Vec::new(),
+        lead_secs: 0.0,
     })
 }
 
@@ -168,6 +186,7 @@ mod tests {
             length_secs,
             kill_offsets_secs: kills.to_vec(),
             sped_up: Vec::new(),
+            lead_secs: 0.0,
         }
     }
 
@@ -323,6 +342,66 @@ mod tests {
     fn a_sped_up_plan_round_trips_through_json() {
         let text = serde_json::to_string(&ramped()).unwrap();
         assert_eq!(serde_json::from_str::<TakePlan>(&text).unwrap(), ramped());
+    }
+
+    /// #2357: a 10 s OBS plan whose video starts on `AUDIO_SYNC`, a second
+    /// before the recording's first frame, with kills at 2 s and 8 s.
+    fn obs_led_in() -> TakePlan {
+        TakePlan {
+            lead_secs: 1.0,
+            ..plan(10.0, &[2.0, 8.0])
+        }
+    }
+
+    #[test]
+    fn an_obs_take_holding_its_lead_in_is_its_planned_length() {
+        let p = obs_led_in();
+        assert!((p.video_length_secs() - 11.0).abs() < 1e-9);
+        assert_eq!(planned_frames(&p, 120.0), 1320);
+        assert_eq!(length_mismatch(&p, 120.0, 1320), None);
+        assert_eq!(length_mismatch(&p, 120.0, 1322), None);
+    }
+
+    #[test]
+    fn an_obs_take_cut_short_is_still_flagged() {
+        let m = length_mismatch(&obs_led_in(), 120.0, 900).unwrap();
+        assert_eq!((m.planned_frames, m.actual_frames), (1320, 900));
+    }
+
+    #[test]
+    fn the_lead_in_moves_each_kill_later_in_the_video() {
+        let p = obs_led_in();
+        assert!((p.video_secs(2.0) - 3.0).abs() < 1e-9);
+        assert!((p.video_secs(8.0) - 9.0).abs() < 1e-9);
+        assert!(kills_outside(&p, 11.0).is_empty());
+        // A video that stopped at the plan's 8.5 s mark of demo time (9.5 s
+        // of video) holds both kills; one stopped at 8.5 s of video doesn't.
+        assert!(kills_outside(&p, 9.5).is_empty());
+        assert_eq!(kills_outside(&p, 8.5), vec![9.0]);
+    }
+
+    #[test]
+    fn a_lead_in_and_a_sped_up_stretch_add_up() {
+        let p = TakePlan {
+            lead_secs: 1.0,
+            ..ramped()
+        };
+        assert!((p.video_length_secs() - 20.0).abs() < 1e-9);
+        assert!((p.video_secs(23.0) - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_plan_written_before_lead_ins_has_none_and_one_without_writes_none() {
+        let p: TakePlan =
+            serde_json::from_str(r#"{"length_secs":10.0,"kill_offsets_secs":[2.0]}"#).unwrap();
+        assert_eq!(p.lead_secs, 0.0);
+        let text = serde_json::to_string(&plan(10.0, &[2.0])).unwrap();
+        assert!(!text.contains("lead_secs"), "{text}");
+        let text = serde_json::to_string(&obs_led_in()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<TakePlan>(&text).unwrap(),
+            obs_led_in()
+        );
     }
 
     #[test]

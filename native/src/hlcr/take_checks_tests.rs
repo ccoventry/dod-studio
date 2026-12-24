@@ -214,6 +214,7 @@ fn plan(length_secs: f64, kills: &[f64]) -> TakePlan {
         length_secs,
         kill_offsets_secs: kills.to_vec(),
         sped_up: Vec::new(),
+        lead_secs: 0.0,
     }
 }
 
@@ -411,6 +412,7 @@ async fn checks_a_real_take_and_caches_the_result() {
         length_secs: 20.0,
         kill_offsets_secs: vec![2.0, 9.0],
         sped_up: Vec::new(),
+        lead_secs: 0.0,
     };
     let meta = take_meta::SessionMeta {
         plan: Some(plan),

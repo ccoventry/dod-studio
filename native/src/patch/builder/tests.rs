@@ -1517,6 +1517,58 @@ fn test_a_plan_is_the_window_the_hook_batch_records() {
     );
 }
 
+/// The seconds between the hook batch's `AUDIO_SYNC` echo and its
+/// `sys_record_start`: the lead-in an OBS recording holds (#2357).
+fn batch_lead_in_secs(jobs: &[PatchJob], streaks: &[CaptureStreak]) -> f64 {
+    let text = crate::patch::runtime_batch::batch_file(jobs, streaks, false).unwrap();
+    let at = |found: &dyn Fn(&str) -> bool| -> f64 {
+        text.lines()
+            .find(|l| found(l))
+            .and_then(|l| l.split('\t').nth(1))
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_else(|| panic!("not found in {text}"))
+    };
+    at(&|l| l.ends_with("sys_record_start")) - at(&|l| l.contains("AUDIO_SYNC - Tick"))
+}
+
+#[test]
+fn test_an_obs_plan_holds_the_lead_in_from_its_audio_sync() {
+    // OBS starts recording on AUDIO_SYNC, a second ahead of the record
+    // start, so the take's video is that much longer than the window and
+    // the plan says so; the length check called good takes a second long.
+    let mut config = mock_config();
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    let streaks = vec![scanned_streak()];
+    let (jobs, _) =
+        build_batch_queue(streaks.clone(), &config, &std::collections::HashMap::new()).unwrap();
+    let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
+    let lead = batch_lead_in_secs(&jobs, &streaks);
+    assert!((lead - 1.0).abs() < 0.01, "batch lead-in {lead}");
+    assert!(
+        (plan.lead_secs - lead).abs() < 0.002,
+        "plan {plan:?}, batch {lead}"
+    );
+    assert!((plan.video_length_secs() - (plan.length_secs + lead)).abs() < 0.002);
+}
+
+#[test]
+fn test_a_frame_sequence_plan_has_no_lead_in() {
+    // HLAE starts on START_RECORD: its video is the window, AUDIO_SYNC or not.
+    let mut config = mock_config();
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    let (jobs, _) = build_batch_queue(
+        vec![scanned_streak()],
+        &config,
+        &std::collections::HashMap::new(),
+    )
+    .unwrap();
+    let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
+    assert_eq!(plan.lead_secs, 0.0, "{plan:?}");
+}
+
 #[test]
 fn test_a_highlight_without_viewdemo_times_has_blocks_without_a_plan() {
     let config = mock_config();

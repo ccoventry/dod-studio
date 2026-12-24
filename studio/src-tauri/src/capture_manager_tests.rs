@@ -208,6 +208,7 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         length_secs: 12.5,
         kill_offsets_secs: vec![4.0, 9.0],
         sped_up: Vec::new(),
+        lead_secs: 0.0,
     };
     let manifest = CaptureManifest {
         session_id: "session_1".into(),
