@@ -332,7 +332,11 @@ fn scan_cap_log_line(cap: &ScanCap) -> String {
 
 /// The scan's step line while it lists folders, before any demo is parsed.
 fn listing_status_line(folders: u32, demos: u32) -> String {
-    format!("Looking for demos: {folders} folders read, {demos} demos found")
+    format!(
+        "Looking for demos: {} read, {} found",
+        native::utils::plural::counted(folders, "folder", "folders"),
+        native::utils::plural::counted(demos, "demo", "demos")
+    )
 }
 
 /// The scan's step line while it reads each listed demo's first 64 KB, to

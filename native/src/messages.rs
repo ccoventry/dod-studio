@@ -61,6 +61,8 @@ pub mod windows_drive;
 
 use std::fmt::Display;
 
+use crate::utils::plural::{counted, plural};
+
 // ── lib.rs (activity log) ───────────────────────────────────────────────
 
 /// First line of a redirected activity log, so a binary built with the test
@@ -549,7 +551,8 @@ pub fn take_frames_no_length(video: impl Display) -> String {
 /// Activity-log line: frames were made for a take's stream.
 pub fn take_frames_made(take: impl Display, stream: &str, frames: usize, secs: f64) -> String {
     format!(
-        "[take frames] made {frames} frame(s) of {stream} in {take} in {}",
+        "[take frames] made {} of {stream} in {take} in {}",
+        counted(frames, "frame", "frames"),
         crate::utils::duration_text::duration_text(secs)
     )
 }
@@ -582,7 +585,8 @@ pub fn late_launcher_watch_failed(err: impl Display) -> String {
 pub fn late_launcher_ended(pid: u32, games: usize, after_secs: f64) -> String {
     format!(
         "[launch] The cancelled WMI call started the launcher (PID {pid}) late, {after_secs:.1} s \
-         into the watch; ended it and {games} game(s) it had started"
+         into the watch; ended it and {} it had started",
+        counted(games, "game", "games")
     )
 }
 
@@ -679,7 +683,9 @@ pub fn rename_bad_name(name: &str) -> String {
 /// An Undo left renames it was refused for now, to try on the next Undo.
 pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
     format!(
-        "[Rename Demos] {count} rename(s) could not be undone for now and are tried again on the next Undo (log {log})"
+        "[Rename Demos] {} could not be undone for now and {} tried again on the next Undo (log {log})",
+        counted(count, "rename", "renames"),
+        plural(count, "is", "are")
     )
 }
 
@@ -687,7 +693,9 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
 /// up and the next Undo reaches the batch before.
 pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
     format!(
-        "[Rename Demos] {count} rename(s) still could not be undone and were given up; the next Undo reaches the batch before (log {log})"
+        "[Rename Demos] {} still could not be undone and {} given up; the next Undo reaches the batch before (log {log})",
+        counted(count, "rename", "renames"),
+        plural(count, "was", "were")
     )
 }
 
@@ -1029,7 +1037,10 @@ pub fn obs_connected(
 }
 
 pub fn obs_blocks_summary(recorded: usize, skipped: usize) -> String {
-    format!("🎥 **OBS capture** — {recorded} block(s) recorded, {skipped} skipped.")
+    format!(
+        "🎥 **OBS capture** — {} recorded, {skipped} skipped.",
+        counted(recorded, "block", "blocks")
+    )
 }
 
 pub fn obs_problem(problem: impl Display) -> String {
@@ -1184,7 +1195,11 @@ pub const CFGS_UNREFERENCED: &str =
     "\nConfigs present that nothing execs (they set nothing today):";
 
 pub fn cfgs_folder_and_count(dir: impl Display, files_read: impl Display) -> String {
-    format!("{}\n{} config file(s) executed\n", dir, files_read)
+    format!(
+        "{}\n{} executed\n",
+        dir,
+        counted(files_read, "config file", "config files")
+    )
 }
 
 /// One `cvar value file:line` row of the effective and overridden lists.
@@ -1198,7 +1213,10 @@ pub fn cfgs_setting_row(
 }
 
 pub fn cfgs_assignments_seen(count: usize) -> String {
-    format!("\n{} assignment(s) seen across those configs.", count)
+    format!(
+        "\n{} seen across those configs.",
+        counted(count, "assignment", "assignments")
+    )
 }
 
 pub fn cfgs_value_from_config(
@@ -1275,13 +1293,21 @@ pub fn maps_totals(
 
 pub fn maps_to_fetch_row(map: impl Display, build: u32, demos: usize, url: impl Display) -> String {
     format!(
-        "  {:<24} build {:08x}, {} demo(s)  {}",
-        map, build, demos, url
+        "  {:<24} build {:08x}, {}  {}",
+        map,
+        build,
+        counted(demos, "demo", "demos"),
+        url
     )
 }
 
 pub fn maps_to_fetch_row_unstated(map: impl Display, demos: usize, url: impl Display) -> String {
-    format!("  {:<24} build unstated, {} demo(s)  {}", map, demos, url)
+    format!(
+        "  {:<24} build unstated, {}  {}",
+        map,
+        counted(demos, "demo", "demos"),
+        url
+    )
 }
 
 pub fn maps_already_correct(map: impl Display) -> String {
@@ -1600,9 +1626,12 @@ pub fn decal_flush_summary(
     ring_limit: impl Display,
 ) -> String {
     format!(
-        "🧹 **Decal flush** on `{demo}`: stripped {wall_stripped} wall decals and {sprays_stripped} sprays outside {clips} clip(s); \
-         injected {injected} flush decals across {positions} of {positions_wanted} position(s) from {source}, in {bursts} burst(s); \
-         r_decals pinned to {ring_limit}."
+        "🧹 **Decal flush** on `{demo}`: stripped {wall_stripped} wall decals and {sprays_stripped} sprays outside {}; \
+         injected {injected} flush decals across {positions} of {} from {source}, in {}; \
+         r_decals pinned to {ring_limit}.",
+        counted(&clips, "clip", "clips"),
+        counted(&positions_wanted, "position", "positions"),
+        counted(&bursts, "burst", "bursts")
     )
 }
 
@@ -1631,8 +1660,9 @@ pub fn decal_flush_atlas_summary(
     available_note: &str,
 ) -> String {
     format!(
-        "🗺️ **Map coordinate store** for `{map}`: {known} coordinate(s) already known, {added} added by \
-         this demo, {total} now held{available_note}."
+        "🗺️ **Map coordinate store** for `{map}`: {} already known, {added} added by \
+         this demo, {total} now held{available_note}.",
+        counted(&known, "coordinate", "coordinates")
     )
 }
 
@@ -1653,10 +1683,12 @@ pub fn decal_flush_placed_from_geometry(
     camera_safe: impl Display,
 ) -> String {
     format!(
-        "🧱 **Placed from the map's own geometry** — {why}, so {candidates} point(s) were sampled off the \
+        "🧱 **Placed from the map's own geometry** — {why}, so {} {} sampled off the \
          map's world faces and {camera_safe} of those stayed clear of every in-clip camera. This source \
          owes nothing to where anyone shot or walked, which is what lets it cover a map the \
-         store has never seen."
+         store has never seen.",
+        counted(&candidates, "point", "points"),
+        plural(&candidates, "was", "were")
     )
 }
 
@@ -1685,9 +1717,17 @@ pub fn decal_flush_spots_close_to_camera(nearest: f32, preferred: f32) -> String
     )
 }
 
-pub fn decal_flush_may_be_on_camera(frames: impl Display, samples: impl Display) -> String {
+pub fn decal_flush_may_be_on_camera(
+    spots: impl Display,
+    frames: impl Display,
+    samples: impl Display,
+) -> String {
+    let (spots, fall) = (
+        plural(&spots, "spot", "spots"),
+        plural(&spots, "falls", "fall"),
+    );
     format!(
-        "⚠️ **Flush decals may be on camera** — the chosen spot(s) fall inside the camera cone \
+        "⚠️ **Flush decals may be on camera** — the chosen {spots} {fall} inside the camera cone \
          on {frames} of {samples} sampled in-clip frames. Review the takes."
     )
 }
@@ -1846,8 +1886,10 @@ pub fn demo_commands_past_end(
     first_command: impl std::fmt::Display,
 ) -> String {
     format!(
-        "⚠️ **{count} scheduled command(s) fell past the end of** `{demo}` ({frames} frames) **and were not written.** \
-         The highlights don't match this file. First: frame {first_tick} `{first_command}`."
+        "⚠️ **{} fell past the end of** `{demo}` ({frames} frames) **and {} not written.** \
+         The highlights don't match this file. First: frame {first_tick} `{first_command}`.",
+        counted(count, "scheduled command", "scheduled commands"),
+        plural(count, "was", "were")
     )
 }
 
@@ -1899,8 +1941,14 @@ pub fn agr_sound_move_failed(
 
 pub fn agr_sound_placed(placed: usize, agrs: usize) -> String {
     format!(
-        "🦴 **AGR sound** — {placed} of {agrs} `.agr` file(s) have their sound beside them as a \
-         `.wav` of the same name."
+        "🦴 **AGR sound** — {placed} of {agrs} `.agr` {} {} as a \
+         `.wav` of the same name.",
+        plural(agrs, "file", "files"),
+        plural(
+            placed,
+            "has its sound beside it",
+            "have their sound beside them"
+        )
     )
 }
 
@@ -2142,7 +2190,13 @@ pub fn room_plan(one_at_a_time: usize, waits: usize, takes_counted: usize) -> St
         )
     };
     format!(
-        "[render-while-capturing] Plan: the clips don't all fit the capture drives at once, so {one_at_a_time} clip(s) go to drives with room for them one at a time; {wait_note}. That is the best case, with renders one clip behind: when they fall further behind, the batch also holds until they catch up"
+        "[render-while-capturing] Plan: the clips don't all fit the capture drives at once, so {} to drives with room for {} one at a time; {wait_note}. That is the best case, with renders one clip behind: when they fall further behind, the batch also holds until they catch up",
+        plural(
+            one_at_a_time,
+            "1 clip goes",
+            &format!("{one_at_a_time} clips go")
+        ),
+        plural(one_at_a_time, "it", "them")
     )
 }
 
@@ -2150,7 +2204,12 @@ pub fn room_plan(one_at_a_time: usize, waits: usize, takes_counted: usize) -> St
 /// folder link of its own.
 pub fn live_routes_on(clips: usize) -> String {
     format!(
-        "[render-while-capturing] Each of the {clips} clip(s) is written through a folder link of its own beside the game. A clip starts out on the drive the plan gave it; Studio sends it to another capture drive only when it can't record there: it can never fit, it is short of room until the clip recording before it is rendered, the batch holds for its room, or that drive can't be read"
+        "[render-while-capturing] {} written through a folder link of its own beside the game. A clip starts out on the drive the plan gave it; Studio sends it to another capture drive only when it can't record there: it can never fit, it is short of room until the clip recording before it is rendered, the batch holds for its room, or that drive can't be read",
+        plural(
+            clips,
+            "The clip is",
+            &format!("Each of the {clips} clips is")
+        )
     )
 }
 

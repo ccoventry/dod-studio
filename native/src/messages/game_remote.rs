@@ -2,6 +2,8 @@
 
 use std::fmt::Display;
 
+use crate::utils::plural::counted;
+
 /// The command is blank.
 pub fn empty_command() -> String {
     "empty console command".to_string()
@@ -34,7 +36,10 @@ pub fn unexpected_cvar_answer(name: impl Display, first: &str) -> String {
 
 /// The game's cvar answer stopped before its `end` line.
 pub fn cvar_answer_cut_short(name: impl Display, got: usize) -> String {
-    format!("{name} stopped after {got} cvar(s), before its end line")
+    format!(
+        "{name} stopped after {}, before its end line",
+        counted(got, "cvar", "cvars")
+    )
 }
 
 /// The game took longer than Studio waits to send its cvars.
@@ -54,7 +59,10 @@ pub fn cvar_answer_too_long(name: impl Display, most: usize) -> String {
 
 /// The game's cvar answer counted a different number of cvars than it sent.
 pub fn cvar_answer_wrong_count(name: impl Display, said: &str, got: usize) -> String {
-    format!("{name} sent {got} cvar(s) but its end line says {said:?}")
+    format!(
+        "{name} sent {} but its end line says {said:?}",
+        counted(got, "cvar", "cvars")
+    )
 }
 
 /// A line of the game's cvar answer is not `name<TAB>flags<TAB>value`.

@@ -4,6 +4,7 @@
 // (#237). Each function returns the line only; the caller still writes it to
 // the log.
 
+use native::utils::plural::plural;
 use std::fmt::Display;
 
 /// A take moved to the Recycle Bin.
@@ -14,7 +15,10 @@ pub fn take_cleanup_recycled(take_folder: impl Display, size: &str, because: &st
 /// How many block folders went whole and how many records were kept (#1527).
 pub fn take_cleanup_folders_tidied(folders: usize, sessions: usize, records: usize) -> String {
     format!(
-        "[take-cleanup] Removed {folders} take folder(s) whole and {sessions} emptied session folder(s); kept {records} take record(s) in app data."
+        "[take-cleanup] Removed {folders} take {} whole and {sessions} emptied session {}; kept {records} take {} in app data.",
+        plural(folders, "folder", "folders"),
+        plural(sessions, "folder", "folders"),
+        plural(records, "record", "records")
     )
 }
 
@@ -104,7 +108,8 @@ pub fn take_cleanup_room_short(
 /// Making room stopped by the user part-way.
 pub fn take_cleanup_room_cancelled(job: impl Display, done: usize, total: usize) -> String {
     format!(
-        "[take-cleanup] Making room for {job} stopped: cancelled after {done} of {total} takes."
+        "[take-cleanup] Making room for {job} stopped: cancelled after {done} of {total} {}.",
+        plural(total, "take", "takes")
     )
 }
 
@@ -138,7 +143,7 @@ mod tests {
     fn take_cleanup_lines_match_their_original_inline_text() {
         assert_eq!(
             take_cleanup_folders_tidied(3, 0, 2),
-            "[take-cleanup] Removed 3 take folder(s) whole and 0 emptied session folder(s); kept 2 take record(s) in app data."
+            "[take-cleanup] Removed 3 take folders whole and 0 emptied session folders; kept 2 take records in app data."
         );
         assert_eq!(
             take_cleanup_recycled("D:/takes/a", "1.5 GB", "the render finished"),

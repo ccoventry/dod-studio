@@ -2,6 +2,7 @@
 // Activity-log and error lines of Watch in Game and Test Capture
 // (`watch_in_game.rs`, `test_capture.rs`, #2113).
 
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 /// A watch is refused while a capture batch runs: it would plan over the
@@ -52,7 +53,9 @@ pub fn game_started(took: std::time::Duration) -> String {
 /// The click, in the activity log.
 pub fn watch_started(demo: impl Display, kills: usize, recording_only: usize) -> String {
     format!(
-        "[watch] Watch in Game: {demo}, {kills} kill(s); planning as a capture, its recording lines left out ({recording_only} recording-only command(s) show nothing on screen)"
+        "[watch] Watch in Game: {demo}, {}; planning as a capture, its recording lines left out ({recording_only} recording-only {} nothing on screen)",
+        counted(kills, "kill", "kills"),
+        plural(recording_only, "command shows", "commands show")
     )
 }
 
@@ -144,7 +147,10 @@ pub fn game_closed(took: std::time::Duration) -> String {
 /// Lines an earlier batch left on the game's events pipe, dropped before a
 /// watch's batch is sent.
 pub fn backlog_dropped(count: usize) -> String {
-    format!("[watch] dropped {count} line(s) an earlier batch left on the game's events pipe")
+    format!(
+        "[watch] dropped {} an earlier batch left on the game's events pipe",
+        counted(count, "line", "lines")
+    )
 }
 
 /// A review in the game had not ended 2 s after its stop; the batch goes
@@ -170,7 +176,10 @@ pub fn failed(why: impl Display, took: std::time::Duration) -> String {
 
 /// Test Capture cleared the earlier test captures from a capture folder.
 pub fn earlier_test_captures_removed(count: usize, folder: impl Display) -> String {
-    format!("[test capture] removed {count} earlier test capture folder(s) from {folder}")
+    format!(
+        "[test capture] removed {count} earlier test capture {} from {folder}",
+        plural(count, "folder", "folders")
+    )
 }
 
 /// An earlier test capture could not be removed.

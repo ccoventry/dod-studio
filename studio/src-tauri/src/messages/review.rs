@@ -1,6 +1,7 @@
 // messages/review.rs
 // Activity-log and status lines of a review from the game (`review_manager.rs`) (#237).
 
+use native::utils::plural::{counted, plural};
 use std::fmt::Display;
 
 pub fn game_closed(pid: u32) -> String {
@@ -25,13 +26,17 @@ pub fn load_timed_out(demo: &str) -> String {
 }
 
 pub fn highlights_sent(count: impl Display, pid: u32, launched: bool) -> String {
-    format!("[review] {count} highlight(s) sent to game {pid} (launched: {launched})")
+    format!(
+        "[review] {} sent to game {pid} (launched: {launched})",
+        counted(count, "highlight", "highlights")
+    )
 }
 
 /// A review starts making the copies its demos play from (`review_copies`).
 pub fn checking_demos(demos: usize, engine: &str, limit: u32) -> String {
     format!(
-        "[review] checking {demos} demo(s) for the copies the game plays: trimmed over the {engine} engine's {limit} entities, converted if protocol 47"
+        "[review] checking {} for the copies the game plays: trimmed over the {engine} engine's {limit} entities, converted if protocol 47",
+        counted(demos, "demo", "demos")
     )
 }
 
@@ -51,8 +56,10 @@ pub fn demos_checked(
 ) -> String {
     let took = native::utils::duration_text::duration_text(took.as_secs_f64());
     format!(
-        "[review] {demos} demo(s) checked in {took}: {read} read through for their entities, {} known from an earlier read, {with_copy} play a copy",
-        demos.saturating_sub(read)
+        "[review] {} checked in {took}: {read} read through for their entities, {} known from an earlier read, {with_copy} {} a copy",
+        counted(demos, "demo", "demos"),
+        demos.saturating_sub(read),
+        plural(with_copy, "plays", "play")
     )
 }
 
@@ -83,20 +90,20 @@ mod tests {
         assert_eq!(answer_line("ended"), "[review] ended");
         assert_eq!(
             highlights_sent(2, 4, true),
-            "[review] 2 highlight(s) sent to game 4 (launched: true)"
+            "[review] 2 highlights sent to game 4 (launched: true)"
         );
         assert_eq!(
             checking_demos(3, "pre-Anniversary", 256),
-            "[review] checking 3 demo(s) for the copies the game plays: trimmed over the pre-Anniversary engine's 256 entities, converted if protocol 47"
+            "[review] checking 3 demos for the copies the game plays: trimmed over the pre-Anniversary engine's 256 entities, converted if protocol 47"
         );
         let took = std::time::Duration::from_millis(2500);
         assert!(
-            demos_checked(3, 2, 1, took).starts_with("[review] 3 demo(s) checked in "),
+            demos_checked(3, 2, 1, took).starts_with("[review] 3 demos checked in "),
             "{}",
             demos_checked(3, 2, 1, took)
         );
         assert!(demos_checked(3, 2, 1, took).ends_with(
-            ": 2 read through for their entities, 1 known from an earlier read, 1 play a copy"
+            ": 2 read through for their entities, 1 known from an earlier read, 1 plays a copy"
         ));
         assert!(not_sent("a.dem changed").ends_with(": a.dem changed"));
         assert!(not_started("a.dem can't play", took).ends_with(": a.dem can't play"));
