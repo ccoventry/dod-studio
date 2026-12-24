@@ -329,6 +329,56 @@ fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
     }
 }
 
+/// Where a frame past the middle of `whole` ends, in a byte other than 0: one
+/// ending in zeros can't be told from the zeros a stopped copy has after it.
+fn frame_end_past_half(whole: &[u8]) -> usize {
+    let end = frame_walk::frames_end(whole);
+    let (starts, _) = frame_walk::frame_starts(whole, frame_walk::DEMO_HEADER_SIZE, end);
+    *starts
+        .iter()
+        .find(|&&at| at > whole.len() / 2 && whole[at - 1] != 0)
+        .expect("a frame past half that ends in a byte other than 0")
+}
+
+/// A copy that stopped at full size is called cut off, as the plain cut is:
+/// partway through a frame, right at a frame's end, and with fewer zeros than
+/// an empty frame has after a recording that never finished, which has no
+/// directory to tell them by. Its notice says where it is cut off, not that
+/// "the rest (0 KB) does not parse" (#2059).
+#[test]
+fn a_copy_cut_off_at_full_size_is_called_cut_off() {
+    use crate::tests_fixture::damaged;
+    let (finished, unfinished) = (crate::tests_fixture::fixture(), damaged::unfinished());
+    let mut copies = Vec::new();
+    for (name, whole) in [("finished", &finished), ("unfinished", &unfinished)] {
+        let edge = frame_end_past_half(whole);
+        copies.push((format!("{name}, frame end"), damaged::padded(whole, edge)));
+        let inside = damaged::padded(whole, edge + 100);
+        copies.push((format!("{name}, partway"), inside));
+    }
+    let edge = frame_end_past_half(&unfinished);
+    for zeros in [9, 100, 477] {
+        let mut copy = unfinished[..edge].to_vec();
+        copy.resize(edge + zeros, 0);
+        copies.push((format!("unfinished, {zeros} zeros"), copy));
+    }
+    for (name, copy) in copies {
+        let read = crate::Analysis::try_from_bytes(&copy).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let damage = read
+            .demo_info
+            .damage
+            .unwrap_or_else(|| panic!("{name}: not damaged"));
+        assert!(damage.is_cut_off(), "{name}: {damage:?}");
+        let summary = damage.summary();
+        assert!(
+            summary.starts_with("Damaged demo: cut off at "),
+            "{name}: {summary}"
+        );
+        let hole = find_first_hole(&copy).unwrap_or_else(|| panic!("{name}: no hole"));
+        assert!(hole.cut_at_hole, "{name}: {hole:?}");
+    }
+}
+
 /// A copy that stopped right at a frame's end reads to its zeros with no
 /// frame broken, and is damaged there as the same plain cut is (#1983,
 /// #2059).
@@ -339,13 +389,7 @@ fn a_copy_that_stopped_at_a_frame_end_is_damaged_and_has_a_hole() {
         ("finished", crate::tests_fixture::fixture()),
         ("unfinished", damaged::unfinished()),
     ] {
-        let end = frame_walk::frames_end(&whole);
-        let (starts, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, end);
-        // A frame ending in zeros can't be told from the ones after it.
-        let keep = *starts
-            .iter()
-            .find(|&&at| at > whole.len() / 2 && whole[at - 1] != 0)
-            .expect("a frame past half that ends in a byte other than 0");
+        let keep = frame_end_past_half(&whole);
         let cut = crate::Analysis::try_from_bytes(&whole[..keep]).expect("reads");
         let damage = cut.demo_info.damage.expect(name);
         assert_eq!(

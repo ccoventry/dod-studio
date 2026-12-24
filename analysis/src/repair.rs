@@ -31,7 +31,7 @@ mod snapshot;
 mod view_range;
 
 pub use directory::{lost_directory, lost_directory_with};
-pub(crate) use frame_walk::frames_end;
+pub(crate) use frame_walk::{frames_end, only_zeros_from};
 pub use snapshot::JoinReport;
 
 use bridge::{BridgeError, BridgeHooks, Bridged};

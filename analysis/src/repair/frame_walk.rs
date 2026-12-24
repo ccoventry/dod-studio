@@ -140,12 +140,20 @@ pub(crate) fn frame_end(bytes: &[u8], at: usize, end: usize) -> Option<usize> {
     (next <= end).then_some(next)
 }
 
+/// Whether `bytes` holds nothing but zeros from `at` to its end: what a copy
+/// that stopped after the file was given its full size leaves (#2059).
+pub(crate) fn only_zeros_from(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at..)
+        .is_some_and(|rest| rest.iter().all(|&b| b == 0))
+}
+
 /// Whether the frame at `at` is one the file's end at `end` cut short: what
-/// is left is less than a frame header, or the header has a frame's type and
+/// is left is less than a frame header or only zeros, or the header has a frame's type and
 /// time and its body runs past `end`. A gap's rubble is not (#1983): its
 /// header does not read, or its body ends before `end`.
 pub(crate) fn cut_short_at(bytes: &[u8], at: usize, end: usize) -> bool {
-    if end.saturating_sub(at) < FRAME_HEADER_SIZE {
+    if end.saturating_sub(at) < FRAME_HEADER_SIZE || only_zeros_from(bytes, at) {
         return true;
     }
     let (Some(t), Some(_)) = (frame_type(bytes, at), frame_time(bytes, at)) else {
