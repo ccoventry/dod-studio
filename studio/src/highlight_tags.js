@@ -58,8 +58,9 @@ function killsInRange(streak) {
     .sort((a, b) => a.time - b.time);
 }
 
-/** An automatic's own next round is this close at most; nearer, and the demo
- *  may have reported one of two quick rounds a packet late. */
+/** How late the demo can report the second of two rounds fired at once
+ *  (ROUND_AFTER_KILL in analysis/src/recorder_shot.rs): another round this
+ *  near may have made half of a double. */
 const NEXT_ROUND_SECONDS = 0.1;
 
 /** Whether the demo shows a single round leaving the clip at this kill, with

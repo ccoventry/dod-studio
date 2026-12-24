@@ -15,8 +15,8 @@
 //! - **Which zoom.** `fov` in `svc_clientdata` is the server's own word (the
 //!   `Scope` message only says it changed, and drifts once one is missed). A
 //!   kill counts as zoomed when any frame from the fire key going down to the
-//!   kill was: at the press the server's word is a round trip old (a
-//!   quickscope), and by the kill a bolt rifle may have left its scope.
+//!   one after the kill was: at the press the server's word is a round trip
+//!   old (a quickscope), and by the kill a bolt rifle may have left its scope.
 
 use crate::entity_replay::{ClientDataReplay, EntityFields, field_f32};
 use crate::wire_index::wire_slot;
@@ -29,6 +29,10 @@ use std::collections::VecDeque;
 const IN_ATTACK: u16 = 1 << 0;
 /// How long before a kill its fire key press can be, in seconds.
 const PRESS_WINDOW: f32 = 0.6;
+/// How far before a kill its shot is looked for at least, in seconds: more
+/// than a round trip, for a press that isn't the one that fired (the key held
+/// through a bolt, or pressed again before the kill was reported).
+const LOOK_BACK: f32 = 0.15;
 /// How far before a kill the round that made it can be reported, in seconds.
 const ROUND_BEFORE_KILL: f32 = 0.05;
 /// How far after it, in seconds: the packet after next, on a slow server.
@@ -77,6 +81,16 @@ struct Round {
     at: f32,
     weapon: Weapon,
     count: u8,
+    left: u8,
+}
+
+impl Round {
+    /// Whether the gun was taken away rather than fired: over 153 POV demos a
+    /// drop of more than one was only ever that, at a round's end
+    /// (`goldsrc-hooks/src/pov_recorder_shots.rs`).
+    fn is_gun_taken(&self) -> bool {
+        self.count > 1 && self.left == 0
+    }
 }
 
 /// A recorder's kill waiting for the demo's end.
@@ -85,7 +99,11 @@ struct Pending {
     /// Its index in `kill_positions`.
     kill: usize,
     at: f32,
+    /// Where its shot is looked for from.
+    from: f32,
+    /// Set at the frame after the kill, once the kill's own packet is in.
     zoomed: Option<bool>,
+    settled: bool,
 }
 
 /// Working state behind `KillPosition::shot`. Never serialized.
@@ -111,6 +129,7 @@ impl ShotTracker {
             .current()
             .map(|Fov(fov)| *fov > 0.0 && *fov < ZOOMED_BELOW);
         self.zoom.push_back((at, zoomed));
+        self.settle();
         while self
             .zoom
             .front()
@@ -125,20 +144,32 @@ impl ShotTracker {
         self.held = held;
     }
 
-    /// Whether the recorder was zoomed at any frame from the press that made
-    /// a kill at `at` to the kill, or at the kill alone when there was no
-    /// press in time (a held trigger).
-    fn zoom_of_kill(&self, at: f32) -> Option<bool> {
-        let fired = self
+    /// The recorder killed `kill` at `at`.
+    fn killed(&mut self, kill: usize, at: f32) {
+        let pressed = self
             .pressed_at
-            .filter(|pressed| at - pressed <= PRESS_WINDOW)
-            .unwrap_or(at);
-        self.zoom
-            .iter()
-            .rev()
-            .filter(|(t, _)| (fired..=at).contains(t))
-            .filter_map(|(_, zoomed)| *zoomed)
-            .reduce(|a, b| a || b)
+            .filter(|pressed| at - pressed <= PRESS_WINDOW);
+        self.pending.push(Pending {
+            kill,
+            at,
+            from: pressed.unwrap_or(at).min(at - LOOK_BACK),
+            zoomed: None,
+            settled: false,
+        });
+    }
+
+    /// Settles the zoom of the kills since the last frame: whether any frame
+    /// from the shot on was zoomed, `None` when the demo hasn't said.
+    fn settle(&mut self) {
+        let zoom = &self.zoom;
+        for kill in self.pending.iter_mut().rev().take_while(|k| !k.settled) {
+            kill.zoomed = zoom
+                .iter()
+                .filter(|(t, _)| *t >= kill.from)
+                .filter_map(|(_, zoomed)| *zoomed)
+                .reduce(|a, b| a || b);
+            kill.settled = true;
+        }
     }
 
     fn cur_weapon(&mut self, at: f32, weapon: &Weapon, clip: u8) {
@@ -151,6 +182,7 @@ impl ShotTracker {
                 at,
                 weapon: weapon.clone(),
                 count: before - clip,
+                left: clip,
             });
         }
         self.clip = Some((weapon.clone(), clip));
@@ -168,14 +200,11 @@ impl ShotTracker {
         if round.count > 1 {
             return Some((0.0, 0.0));
         }
-        // A drop of more than one is no shot: over 153 POV demos it was only
-        // ever the gun being taken away, at a round's end
-        // (`goldsrc-hooks/src/pov_recorder_shots.rs`).
         let gap = |other: Option<&&Round>| {
             other.map_or(QUIET_CAP, |r| (r.at - round.at).abs().min(QUIET_CAP))
         };
-        let before = of_gun[..index].iter().rev().find(|r| r.count == 1);
-        let after = of_gun[index + 1..].iter().find(|r| r.count == 1);
+        let before = of_gun[..index].iter().rev().find(|r| !r.is_gun_taken());
+        let after = of_gun[index + 1..].iter().find(|r| !r.is_gun_taken());
         Some((gap(before), gap(after)))
     }
 }
@@ -221,15 +250,12 @@ pub fn use_recorder_shot_updates(state: &mut AnalyzerState, event: &AnalyzerEven
                 && death.victim_client_index != death.killer_client_index
                 && death.victim_client_index != 0;
             if by_recorder && let Some(kill) = state.kill_positions.len().checked_sub(1) {
-                let zoomed = state.shots.zoom_of_kill(now);
-                state.shots.pending.push(Pending {
-                    kill,
-                    at: now,
-                    zoomed,
-                });
+                state.shots.killed(kill, now);
             }
         }
         AnalyzerEvent::Finalization => {
+            // A kill in the demo's last packet.
+            state.shots.settle();
             for pending in std::mem::take(&mut state.shots.pending) {
                 let Some(kill) = state.kill_positions.get_mut(pending.kill) else {
                     continue;
@@ -307,29 +333,56 @@ mod tests {
     }
 
     #[test]
-    fn zoomed_anywhere_from_the_press_to_the_kill_is_zoomed() {
-        let zoomed_at = |frames: &[(f32, Option<bool>)], pressed_at, kill| {
-            ShotTracker {
+    fn two_rounds_reported_at_once_are_no_quiet() {
+        let shots = fired(Weapon::Bar, &[(1.0, 20), (9.0, 19), (9.5, 17)]);
+        assert_eq!(shots.quiet_around(9.0, &Weapon::Bar), Some((10.0, 0.5)));
+    }
+
+    #[test]
+    fn zoomed_anywhere_from_the_shot_to_the_frame_after_the_kill_is_zoomed() {
+        // A kill at 2.2, the fire key last pressed at `pressed_at`.
+        let zoomed = |frames: &[(f32, Option<bool>)], pressed_at| {
+            let mut shots = ShotTracker {
                 zoom: frames.iter().copied().collect(),
                 pressed_at,
                 ..Default::default()
-            }
-            .zoom_of_kill(kill)
+            };
+            shots.killed(0, 2.2);
+            shots.settle();
+            shots.pending[0].zoomed
         };
         let (no, yes) = (Some(false), Some(true));
-        // Scoped at the press, out of it by the kill; and the other way, a
-        // quickscope the server hadn't answered yet at the press.
-        let left = [(1.0, yes), (1.1, yes), (1.2, no)];
-        let quick = [(1.0, no), (1.1, no), (1.2, yes)];
-        assert_eq!(zoomed_at(&left, Some(1.1), 1.2), yes);
-        assert_eq!(zoomed_at(&quick, Some(1.1), 1.2), yes);
-        // A noscope soon after leaving the scope, before any press.
-        assert_eq!(zoomed_at(&left, Some(1.2), 1.2), no);
-        // No press in time: what they saw at the kill.
-        assert_eq!(zoomed_at(&left, Some(0.1), 1.2), no);
-        assert_eq!(zoomed_at(&left, None, 1.2), no);
-        assert_eq!(zoomed_at(&[(1.2, None)], None, 1.2), None);
-        assert_eq!(zoomed_at(&[], None, 1.2), None);
+        // Scoped at the press, out of it by the kill.
+        let left = [(1.8, yes), (1.9, no), (2.1, no), (2.2, no)];
+        assert_eq!(zoomed(&left, Some(1.8)), yes);
+        // Out of it well before the press: a noscope.
+        assert_eq!(zoomed(&left, Some(2.1)), no);
+        // A quickscope the server hadn't answered yet at the press, or not
+        // before the kill's own packet.
+        let quick = [(2.1, no), (2.2, yes)];
+        assert_eq!(zoomed(&quick, Some(2.1)), yes);
+        assert_eq!(zoomed(&[(2.2, no), (2.23, yes)], Some(2.1)), yes);
+        // The press is long past (held through the bolt), or came after the
+        // shot: the last moments before the kill still count.
+        let bolt = [(2.0, yes), (2.1, yes), (2.2, no)];
+        assert_eq!(zoomed(&bolt, Some(0.1)), yes);
+        assert_eq!(zoomed(&bolt, Some(2.2)), yes);
+        assert_eq!(zoomed(&bolt, None), yes);
+        assert_eq!(zoomed(&[(2.2, None)], None), None);
+        assert_eq!(zoomed(&[], None), None);
+    }
+
+    #[test]
+    fn a_kill_is_settled_once() {
+        let mut shots = ShotTracker::default();
+        shots.killed(0, 1.0);
+        shots.zoom.push_back((1.0, Some(false)));
+        shots.settle();
+        shots.zoom.push_back((1.1, Some(true)));
+        shots.killed(1, 1.1);
+        shots.settle();
+        let zoomed: Vec<_> = shots.pending.iter().map(|k| k.zoomed).collect();
+        assert_eq!(zoomed, [Some(false), Some(true)]);
     }
 
     #[test]
@@ -342,13 +395,21 @@ mod tests {
             let message = client_data(against, delta(fields));
             use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
             state.shots.frame(sequence as f32, 0);
-            state.shots.zoom_of_kill(sequence as f32)
+            state.shots.zoom.back().and_then(|(_, zoomed)| *zoomed)
         };
         assert_eq!(see(1, None, &[("fov", 90.0)]), Some(false));
         assert_eq!(see(2, Some(1), &[("fov", 20.0)]), Some(true));
         // Only what changed is sent.
         assert_eq!(see(3, Some(2), &[("origin[0]", 1.0)]), Some(true));
         assert_eq!(see(4, Some(3), &[("fov", 90.0)]), Some(false));
+        assert_eq!(see(5, Some(4), &[("fov", 20.0)]), Some(true));
+        // A new signon: nothing to be a delta against, so nothing known.
+        let signon = crate::travel::tests::server_info(32);
+        use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&signon));
+        state.shots.fov.begin_frame(6);
+        let stale = client_data(Some(5), delta(&[("origin[0]", 1.0)]));
+        use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&stale));
+        assert!(state.shots.fov.current().is_none());
     }
 
     #[test]
@@ -358,7 +419,10 @@ mod tests {
                 pov_player_index: Some(0),
                 ..Default::default()
             };
-            state.shots.hltv = hltv;
+            if hltv {
+                let message = EngineMessage::SvcHltv(dem::types::SvcHltv { mode: 0 });
+                use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+            }
             crate::position::tests::death(&mut state, 1, 2, Weapon::Springfield);
             for event in [
                 AnalyzerEvent::UserMessage(UserMessage::DeathMsg(dod::DeathMsg {
