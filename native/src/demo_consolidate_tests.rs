@@ -1,5 +1,5 @@
 use super::log::{BatchLog, ConsolidateLog, never_left};
-use super::moving::{COPY_CHUNK, copy_file, move_file, part_of};
+use super::moving::{COPY_CHUNK, copy_file, delete_original, move_file, part_of};
 use super::*;
 use crate::test_support::Scratch;
 
@@ -19,6 +19,8 @@ fn plan_about(
         &Disk {
             taken,
             about,
+            real: &|p| p.to_path_buf(),
+            bin_takes: &|_, _| true,
             free_bytes,
         },
     )
@@ -433,6 +435,11 @@ fn a_run_keeps_a_copy_that_differs_and_says_why() {
     assert!(outcome.recycled.is_empty());
     assert_eq!(outcome.recycle_failed.len(), 1);
     assert!(outcome.recycle_failed[0].not_a_copy);
+    // Studio remembers the two as different from where the kept one is now.
+    assert_eq!(
+        outcome.recycle_failed[0].kept_at,
+        Some(text(&dest.join("m.dem")))
+    );
     assert!(src.join("m_other.dem").exists());
     assert!(dest.join("m.dem").exists());
 }
@@ -527,7 +534,7 @@ fn a_cancelled_undo_keeps_what_it_did_not_reach() {
     let folders = Folders::new(&dir);
     let log = ConsolidateLog {
         created_unix_secs: 1,
-        destination: "x".into(),
+        destination: text(dir.path()),
         moves: vec![moved(Path::new("a"), Path::new("b"))],
         ..ConsolidateLog::default()
     };
@@ -601,7 +608,7 @@ fn a_batch_cut_off_before_a_demo_moved_is_cleared_up() {
     let folders = Folders::new(&dir);
     let (from, to) = (dir.join("a.dem"), dir.join("a2.dem"));
     std::fs::write(&from, b"a").unwrap();
-    let log = BatchLog::start(&folders.logs, 5, "x").unwrap();
+    let log = BatchLog::start(&folders.logs, 5, &text(dir.path())).unwrap();
     log.about_to_move(&moved(&from, &to)).unwrap();
     std::fs::write(part_of(&to), b"half").unwrap();
     drop(log);
@@ -625,6 +632,7 @@ fn an_undo_cut_off_is_carried_on_by_the_next() {
     std::fs::write(dest.join("out.dem"), b"2").unwrap();
     let mut log = ConsolidateLog {
         created_unix_secs: 1,
+        destination: text(&dest),
         moves: ["back.dem", "out.dem"]
             .map(|n| moved(&src.join(n), &dest.join(n)))
             .to_vec(),
@@ -773,60 +781,90 @@ fn a_converted_demo_stays_beside_its_online_only_original() {
     assert_eq!(plan.stay_online_only, 2);
 }
 
+/// A demo converted in place (#1553), its original beside it and the convert
+/// record that names both.
+struct ConvertedPair {
+    demo_at: PathBuf,
+    kept_at: PathBuf,
+    dest: PathBuf,
+    record: PathBuf,
+    size: u64,
+}
+
+impl ConvertedPair {
+    fn new(dir: &Scratch, folders: &Folders) -> Self {
+        use crate::patch::protocol47::tests_support::as_protocol_47;
+        use crate::patch::protocol47_files::record::{
+            BatchFile, ConvertBatch, ConvertEntry, EntryState,
+        };
+        use crate::patch::protocol47_files::swap::hash_text;
+        let (src, dest) = (dir.join("src"), dir.join("all"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::create_dir_all(&folders.records).unwrap();
+        let converted = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        ))
+        .unwrap();
+        let (demo_at, kept_at) = (src.join("m.dem"), src.join("m_p47.dem"));
+        std::fs::write(&demo_at, &converted).unwrap();
+        std::fs::write(&kept_at, as_protocol_47(&converted)).unwrap();
+        let record = BatchFile {
+            path: folders.records.join("convert_1_000.json"),
+            batch: ConvertBatch {
+                created_unix_secs: 1,
+                entries: vec![ConvertEntry {
+                    path: demo_at.clone(),
+                    kept: kept_at.clone(),
+                    size_bytes: converted.len() as u64,
+                    hash: hash_text(&converted),
+                    twin: None,
+                    part: None,
+                    aside: None,
+                    volume: crate::sys::volume::serial_of(&src),
+                    state: EntryState::Converted,
+                }],
+            },
+        };
+        record::save(&record).unwrap();
+        Self {
+            demo_at,
+            kept_at,
+            dest,
+            record: record.path,
+            size: converted.len() as u64,
+        }
+    }
+
+    fn on_record(&self) -> (PathBuf, PathBuf) {
+        let entry = record::read(&self.record).unwrap().batch.entries.remove(0);
+        (entry.path, entry.kept)
+    }
+
+    fn request(&self) -> Request {
+        Request {
+            destination: text(&self.dest),
+            keep: vec![
+                demo(&text(&self.demo_at), self.size),
+                demo(&text(&self.kept_at), self.size),
+            ],
+            ..Request::default()
+        }
+    }
+}
+
 /// A demo converted in place (#1553) moves with the original kept beside it,
 /// under the name that ties them, and the convert record follows both ways.
 #[test]
 fn a_converted_pair_moves_whole_and_its_record_follows() {
-    use crate::patch::protocol47::tests_support::as_protocol_47;
-    use crate::patch::protocol47_files::record::{
-        BatchFile, ConvertBatch, ConvertEntry, EntryState,
-    };
-    use crate::patch::protocol47_files::swap::hash_text;
     let dir = Scratch::new("consolidate_p47");
     let folders = Folders::new(&dir);
-    let (src, dest) = (dir.join("src"), dir.join("all"));
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::create_dir_all(&dest).unwrap();
-    std::fs::create_dir_all(&folders.records).unwrap();
-    let converted = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../test-fixtures/ci_fixture.dem"
-    ))
-    .unwrap();
-    let (demo_at, kept_at) = (src.join("m.dem"), src.join("m_p47.dem"));
-    std::fs::write(&demo_at, &converted).unwrap();
-    std::fs::write(&kept_at, as_protocol_47(&converted)).unwrap();
+    let pair = ConvertedPair::new(&dir, &folders);
+    let (demo_at, kept_at, dest) = (&pair.demo_at, &pair.kept_at, &pair.dest);
     // The destination has an unrelated m.dem, so the pair is numbered.
     std::fs::write(dest.join("m.dem"), b"another").unwrap();
-    let record = BatchFile {
-        path: folders.records.join("convert_1_000.json"),
-        batch: ConvertBatch {
-            created_unix_secs: 1,
-            entries: vec![ConvertEntry {
-                path: demo_at.clone(),
-                kept: kept_at.clone(),
-                size_bytes: converted.len() as u64,
-                hash: hash_text(&converted),
-                twin: None,
-                part: None,
-                aside: None,
-                volume: crate::sys::volume::serial_of(&src),
-                state: EntryState::Converted,
-            }],
-        },
-    };
-    record::save(&record).unwrap();
-    let on_record = || {
-        let entry = record::read(&record.path).unwrap().batch.entries.remove(0);
-        (entry.path, entry.kept)
-    };
-
-    let size = converted.len() as u64;
-    let req = Request {
-        destination: text(&dest),
-        keep: vec![demo(&text(&demo_at), size), demo(&text(&kept_at), size)],
-        ..Request::default()
-    };
+    let req = pair.request();
     let no = AtomicBool::new(false);
     let outcome = run(&req, folders.places(), &no, &mut |_| {}).unwrap();
     assert!(outcome.failed.is_empty(), "{outcome:?}");
@@ -835,18 +873,18 @@ fn a_converted_pair_moves_whole_and_its_record_follows() {
     assert!(new_demo.exists() && new_kept.exists());
     assert!(!demo_at.exists() && !kept_at.exists());
     assert_eq!(kept::converted_partner(&new_kept), Some(new_demo.clone()));
-    assert_eq!(on_record(), (new_demo.clone(), new_kept));
+    assert_eq!(pair.on_record(), (new_demo.clone(), new_kept));
 
     let undone = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
     assert!(undone.failed.is_empty(), "{undone:?}");
     assert!(demo_at.exists() && kept_at.exists() && !new_demo.exists());
-    assert_eq!(on_record(), (demo_at.clone(), kept_at.clone()));
+    assert_eq!(pair.on_record(), (demo_at.clone(), kept_at.clone()));
 
     // A copy that is a converted demo with its original beside it is never
     // recycled, whatever the plan says.
     let copy = Plan {
         recycle: vec![PlannedRecycle {
-            path: text(&demo_at),
+            path: text(demo_at),
             keep: text(&dest.join("m.dem")),
         }],
         ..Plan::default()
@@ -854,4 +892,335 @@ fn a_converted_pair_moves_whole_and_its_record_follows() {
     let mut refused = Outcome::default();
     assert!(check_copies(&copy, &mut refused, &no, &mut |_| {}).is_empty());
     assert!(refused.recycle_failed[0].error.contains("protocol 47"));
+}
+
+/// The pair fails halfway (its original's new name is taken) and the demo's
+/// old place is taken too, so the demo stays where it went: that is what the
+/// outcome and the Undo log say.
+#[test]
+fn a_demo_that_could_not_go_back_is_logged_where_it_is() {
+    let dir = Scratch::new("consolidate_stuck");
+    let folders = Folders::new(&dir);
+    let pair = ConvertedPair::new(&dir, &folders);
+    let (new_demo, new_kept) = (pair.dest.join("m.dem"), pair.dest.join("m_p47.dem"));
+    let no = AtomicBool::new(false);
+    let outcome = run(&pair.request(), folders.places(), &no, &mut |p| {
+        // Between the demo's move and its original's.
+        if p.bytes_done > 0 && !new_kept.exists() {
+            std::fs::write(&new_kept, b"in the way").unwrap();
+            std::fs::write(&pair.demo_at, b"in the way too").unwrap();
+        }
+    })
+    .unwrap();
+    assert_eq!(outcome.moved, [moved(&pair.demo_at, &new_demo)]);
+    assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+    assert!(outcome.failed[0].error.contains("could not go back"));
+    assert_eq!(std::fs::metadata(&new_demo).unwrap().len(), pair.size);
+    assert!(pair.kept_at.exists());
+
+    // Once its old place is free, the Undo puts it back beside its original.
+    std::fs::remove_file(&pair.demo_at).unwrap();
+    assert_eq!(undoable(&folders.logs).unwrap().count, 1);
+    let undone = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
+    assert!(undone.failed.is_empty(), "{undone:?}");
+    assert_eq!(std::fs::metadata(&pair.demo_at).unwrap().len(), pair.size);
+    assert_eq!(undoable(&folders.logs), None);
+}
+
+#[test]
+fn the_files_of_a_move_that_stand_are_told_one_by_one() {
+    let kept = |n: u8| KeptPair {
+        from: format!("old_{n}"),
+        to: format!("new_{n}"),
+    };
+    let pair = MovedPair {
+        kept: vec![kept(1), kept(2)],
+        ..moved(Path::new("old"), Path::new("new"))
+    };
+    assert_eq!(pair.part(|_| true), std::slice::from_ref(&pair));
+    assert!(pair.part(|_| false).is_empty());
+    let with_demo = pair.part(|at| at != "new_1");
+    assert_eq!(with_demo[0].kept, [kept(2)]);
+    // Without its demo, an original is a move of its own.
+    let alone = pair.part(|at| at == "new_2");
+    assert_eq!(alone, [moved(Path::new("old_2"), Path::new("new_2"))]);
+}
+
+/// The original is deleted only after its copy is whole; when that delete
+/// says it failed, whichever file is certain to be there is kept.
+#[test]
+fn a_copy_is_dropped_only_when_the_original_is_still_there() {
+    let dir = Scratch::new("consolidate_delete_original");
+    let (from, to) = (dir.join("from.dem"), dir.join("to.dem"));
+    let refused = || Err(std::io::ErrorKind::PermissionDenied.into());
+    std::fs::write(&from, b"demo").unwrap();
+    std::fs::write(&to, b"demo").unwrap();
+    assert!(matches!(
+        delete_original(&from, &to, refused),
+        Err(MoveError::Failed(_))
+    ));
+    assert!(from.exists() && !to.exists());
+
+    // The delete worked, or its drive went: the copy may be the only one.
+    std::fs::rename(&from, &to).unwrap();
+    assert!(delete_original(&from, &to, refused).is_ok());
+    assert_eq!(std::fs::read(&to).unwrap(), b"demo");
+}
+
+/// The drive the demos went to is unplugged, or another has its letter.
+#[test]
+fn an_undo_waits_for_the_drive_the_demos_are_on() {
+    let dir = Scratch::new("consolidate_undo_away");
+    let folders = Folders::new(&dir);
+    let (src, dest) = (dir.join("src"), dir.join("all"));
+    std::fs::create_dir_all(&src).unwrap();
+    let another_volume = crate::sys::volume::serial_of(dir.path()).map(|serial| !serial);
+    let log = ConsolidateLog {
+        created_unix_secs: 1,
+        destination: text(&dest),
+        volume: another_volume,
+        moves: vec![moved(&src.join("a.dem"), &dest.join("a.dem"))],
+        ..ConsolidateLog::default()
+    };
+    let p = log::new_log_path(&folders.logs, 1).unwrap();
+    log::save(&p, &log).unwrap();
+    let no = AtomicBool::new(false);
+    let refused = undo_last(folders.places(), &no, &mut |_| {}).unwrap_err();
+    assert!(refused.contains("isn't there"), "{refused}");
+    assert_eq!(undoable(&folders.logs).unwrap().count, 1);
+
+    // The drive is back.
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("a.dem"), b"a").unwrap();
+    let back = ConsolidateLog {
+        volume: another_volume.map(|serial| !serial),
+        ..log
+    };
+    log::save(&p, &back).unwrap();
+    let undone = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
+    assert_eq!(undone.moved.len(), 1, "{undone:?}");
+    assert!(src.join("a.dem").exists());
+}
+
+/// A cut-off batch whose drive is away, with another file at the demo's old
+/// place since, still has its Undo once the drive is back.
+#[test]
+fn a_cut_off_batch_on_a_drive_that_is_away_keeps_its_log() {
+    let dir = Scratch::new("consolidate_cut_away");
+    let folders = Folders::new(&dir);
+    let from = dir.join("a.dem");
+    std::fs::write(&from, b"another").unwrap();
+    let log = ConsolidateLog {
+        created_unix_secs: 1,
+        destination: text(&dir.join("all")),
+        volume: crate::sys::volume::serial_of(dir.path()).map(|serial| !serial),
+        moves: vec![moved(&from, &dir.join("all").join("a.dem"))],
+        undoing: true,
+        ..ConsolidateLog::default()
+    };
+    let p = log::new_log_path(&folders.logs, 1).unwrap();
+    log::save(&p, &log).unwrap();
+    log::clear_cut_off(&folders.logs);
+    assert!(p.exists());
+}
+
+/// Deleting the folder is not its drive going away: nothing is left to undo,
+/// and an older batch can be.
+#[cfg(windows)]
+#[test]
+fn an_undo_of_a_folder_deleted_since_ends() {
+    let dir = Scratch::new("consolidate_undo_deleted");
+    let folders = Folders::new(&dir);
+    let dest = dir.join("all");
+    let log = ConsolidateLog {
+        created_unix_secs: 1,
+        destination: text(&dest),
+        volume: crate::sys::volume::serial_of(dir.path()),
+        moves: vec![moved(&dir.join("a.dem"), &dest.join("a.dem"))],
+        ..ConsolidateLog::default()
+    };
+    let p = log::new_log_path(&folders.logs, 1).unwrap();
+    log::save(&p, &log).unwrap();
+    let no = AtomicBool::new(false);
+    let undone = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
+    assert_eq!(undone.failed.len(), 1);
+    assert_eq!(undoable(&folders.logs), None);
+}
+
+#[test]
+fn a_demo_that_did_not_go_back_stays_in_the_log_unless_it_never_can() {
+    let dir = Scratch::new("consolidate_undo_failed");
+    let folders = Folders::new(&dir);
+    let (src, dest) = (dir.join("src"), dir.join("all"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    // One gone since, one whose old place is taken, one whose old folder
+    // can't be made for now.
+    std::fs::write(dest.join("taken.dem"), b"1").unwrap();
+    std::fs::write(src.join("taken.dem"), b"another").unwrap();
+    std::fs::write(dest.join("later.dem"), b"2").unwrap();
+    std::fs::write(src.join("sub"), b"a file where the folder was").unwrap();
+    let later = src.join("sub").join("later.dem");
+    let log = ConsolidateLog {
+        created_unix_secs: 1,
+        destination: text(&dest),
+        moves: vec![
+            moved(&src.join("gone.dem"), &dest.join("gone.dem")),
+            moved(&src.join("taken.dem"), &dest.join("taken.dem")),
+            moved(&later, &dest.join("later.dem")),
+        ],
+        ..ConsolidateLog::default()
+    };
+    let p = log::new_log_path(&folders.logs, 1).unwrap();
+    log::save(&p, &log).unwrap();
+    let no = AtomicBool::new(false);
+    let outcome = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
+    assert_eq!((outcome.moved.len(), outcome.failed.len()), (0, 3));
+    assert!(dest.join("taken.dem").exists() && dest.join("later.dem").exists());
+    // Windows' own words stay out of what the toast shows.
+    for failure in &outcome.failed {
+        assert!(!failure.error.contains("os error"), "{}", failure.error);
+    }
+    assert_eq!(undoable(&folders.logs).unwrap().count, 1);
+
+    std::fs::remove_file(src.join("sub")).unwrap();
+    let again = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
+    assert_eq!((again.moved.len(), again.failed.len()), (1, 0));
+    assert!(later.exists());
+    assert_eq!(undoable(&folders.logs), None);
+}
+
+/// A journal that can't be read for a moment is not an empty one: the
+/// cut-off batch keeps its log, and no older batch is undone in its place.
+#[test]
+fn a_journal_that_cannot_be_read_now_keeps_its_batch() {
+    let dir = Scratch::new("consolidate_journal_held");
+    let folders = Folders::new(&dir);
+    let (src, dest) = (dir.join("src"), dir.join("all"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    let pair = moved(&src.join("a.dem"), &dest.join("a.dem"));
+    let log = BatchLog::start(&folders.logs, 5, &text(&dest)).unwrap();
+    log.about_to_move(&pair).unwrap();
+    std::fs::write(dest.join("a.dem"), b"a").unwrap();
+    drop(log);
+    // A folder can't be read as a file.
+    let journal = folders.logs.join("consolidate_5_000.journal");
+    let aside = folders.logs.join("aside");
+    std::fs::rename(&journal, &aside).unwrap();
+    std::fs::create_dir(&journal).unwrap();
+
+    let no = AtomicBool::new(false);
+    assert!(undo_last(folders.places(), &no, &mut |_| {}).is_err());
+    std::fs::remove_dir(&journal).unwrap();
+    std::fs::rename(&aside, &journal).unwrap();
+    assert_eq!(undoable(&folders.logs).unwrap().count, 1);
+}
+
+/// The destination picked as `Z:\All`, a mapped drive: the audit writes the
+/// demos there as `\\nas\demos\All\…`.
+#[test]
+fn a_destination_reached_by_another_path_knows_its_own_demos() {
+    let req = Request {
+        destination: r"Z:\All".into(),
+        layout: Layout::Subfolders,
+        roots: vec![r"Z:\".into()],
+        ..request(
+            vec![
+                demo(r"\\?\UNC\nas\demos\All\m.dem", 1),
+                demo(r"\\?\UNC\nas\demos\old\n.dem", 10),
+                demo(r"\\?\C:\m.dem", 100),
+            ],
+            vec![],
+        )
+    };
+    let mapped = |p: &Path| PathBuf::from(text(p).replacen(r"Z:", r"\\nas\demos", 1));
+    let plan = super::plan(
+        &req,
+        &Disk {
+            taken: &nothing_exists,
+            about: &|_| About::Ordinary,
+            real: &mapped,
+            bin_takes: &|_, _| true,
+            free_bytes: u64::MAX,
+        },
+    )
+    .unwrap();
+    assert_eq!(plan.already_there, 1);
+    assert_eq!(
+        targets(&plan),
+        [
+            (r"\\?\UNC\nas\demos\old\n.dem", r"Z:\All\old\n.dem"),
+            // The one already there has its name.
+            (r"\\?\C:\m.dem", r"Z:\All\m_2.dem"),
+        ]
+    );
+    // Only the demo from another drive is a copy.
+    assert_eq!(plan.copy_bytes, 100);
+}
+
+/// The same with a real link (a junction on Windows), and a queue row that
+/// names a demo through it.
+#[test]
+fn a_linked_destination_moves_nothing_that_is_in_it() {
+    let dir = Scratch::new("consolidate_link");
+    let folders = Folders::new(&dir);
+    let (real, link) = (dir.join("real"), dir.join("link"));
+    std::fs::create_dir_all(&real).unwrap();
+    #[cfg(windows)]
+    crate::sys::junction::create(&link, &real).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    std::fs::write(real.join("m.dem"), b"m").unwrap();
+    let audited = text(&std::fs::canonicalize(real.join("m.dem")).unwrap());
+    let req = Request {
+        destination: text(&link),
+        keep: vec![demo(&audited, 1)],
+        ..Request::default()
+    };
+    let plan = plan_on_disk(&req, &folders.records).unwrap();
+    assert_eq!((plan.already_there, plan.moves.len()), (1, 0));
+
+    // A row's demo is known by its real path, also after it has moved.
+    for name in ["m.dem", "moved_since.dem"] {
+        let real = real_path(&text(&real.join(name)));
+        assert_eq!(real_path(&text(&link.join(name))), real);
+    }
+}
+
+#[test]
+fn a_copy_on_a_drive_without_a_recycle_bin_stays() {
+    let copy = |path: &str| AuditedDemo {
+        keep: r"C:\m.dem".into(),
+        ..demo(path, 7)
+    };
+    let req = request(
+        vec![demo(r"C:\m.dem", 7)],
+        vec![copy(r"D:\m.dem"), copy(r"\\?\UNC\nas\demos\m.dem")],
+    );
+    let plan = super::plan(
+        &req,
+        &Disk {
+            taken: &nothing_exists,
+            about: &|_| About::Ordinary,
+            real: &|p| p.to_path_buf(),
+            bin_takes: &|p, size| size == 7 && !text(p).contains("UNC"),
+            free_bytes: u64::MAX,
+        },
+    )
+    .unwrap();
+    assert_eq!(recycled(&plan), [r"D:\m.dem"]);
+    assert_eq!(plan.copies_without_bin, 1);
+}
+
+#[test]
+fn a_cancel_during_the_recycling_leaves_the_copies_not_reached() {
+    let dir = Scratch::new("consolidate_recycle_cancel");
+    let copy = dir.join("copy.dem");
+    std::fs::write(&copy, b"a").unwrap();
+    let mut outcome = Outcome::default();
+    let cancel = AtomicBool::new(true);
+    recycle_copies(vec![text(&copy)], &mut outcome, &cancel, &mut |_| {});
+    assert!(outcome.cancelled && copy.exists());
+    assert!(outcome.recycled.is_empty() && outcome.recycle_failed.is_empty());
 }

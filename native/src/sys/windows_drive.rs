@@ -118,7 +118,7 @@ fn on_local_drive(path: &Path) -> bool {
 /// `path` with its nearest existing folder replaced by where it really is,
 /// junctions and symlinks followed; the rest (folders not made yet) is kept.
 /// `path` itself when nothing of it exists or it can't be resolved.
-fn resolve_links(path: &Path) -> PathBuf {
+pub fn resolve_links(path: &Path) -> PathBuf {
     let Some(existing) = path.ancestors().find(|p| p.is_dir()) else {
         return path.to_path_buf();
     };

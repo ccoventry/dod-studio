@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 use super::MovedPair;
 use super::moving::part_of;
 use crate::messages::consolidate as msg;
+use crate::sys::volume::serial_of;
+use crate::sys::windows_drive::resolve_links;
 
 /// A batch's log file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -33,9 +35,46 @@ pub(super) struct ConsolidateLog {
     /// The batch has not ended: its moves are in the journal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) running: bool,
+    /// The serial number of the volume the destination was on
+    /// (`sys::volume`): the same letter can be another stick now. `None` when
+    /// it couldn't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) volume: Option<u32>,
     /// An Undo of it has not ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) undoing: bool,
+}
+
+/// Whether a batch's demos can be looked for where it put them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Destination {
+    /// The folder is there.
+    There,
+    /// It was deleted: its drive is there without it.
+    Deleted,
+    /// Its drive is away, or another one has its letter. A missing demo says
+    /// nothing now.
+    Away,
+}
+
+/// The volume `destination` is on, links followed.
+fn volume_of(destination: &str) -> Option<u32> {
+    serial_of(&resolve_links(Path::new(destination)))
+}
+
+impl ConsolidateLog {
+    pub(super) fn destination_now(&self) -> Destination {
+        let same_volume = match (self.volume, volume_of(&self.destination)) {
+            (Some(then), Some(now)) => Some(then == now),
+            _ => None,
+        };
+        let is_dir = Path::new(&self.destination).is_dir();
+        match (is_dir, same_volume) {
+            (_, Some(false)) | (false, None) => Destination::Away,
+            (true, _) => Destination::There,
+            (false, Some(true)) => Destination::Deleted,
+        }
+    }
 }
 
 /// The batch the Undo button would put back.
@@ -92,6 +131,7 @@ impl BatchLog {
         let log = ConsolidateLog {
             created_unix_secs,
             destination: destination.to_string(),
+            volume: volume_of(destination),
             running: true,
             ..ConsolidateLog::default()
         };
@@ -152,26 +192,41 @@ pub(super) fn never_left(pair: &MovedPair) -> bool {
     Path::new(&pair.from).is_file() && Path::new(&pair.to).symlink_metadata().is_err()
 }
 
-/// The log at `path`, a running one with its journal's moves.
-fn read_all(path: &Path) -> Option<ConsolidateLog> {
-    let mut log: ConsolidateLog = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+/// The log at `path`, a running one with its journal's moves. `None` for a
+/// file that holds no log.
+///
+/// # Errors
+/// The log or its journal is there and can't be read now (a virus scan has
+/// it open): what the batch moved isn't known, so nothing may be decided from
+/// it. Only a journal that isn't there is an empty one.
+fn read_all(path: &Path) -> std::io::Result<Option<ConsolidateLog>> {
+    let Ok(mut log) = serde_json::from_slice::<ConsolidateLog>(&std::fs::read(path)?) else {
+        return Ok(None);
+    };
     if log.running {
-        let journal = std::fs::read(journal_of(path)).unwrap_or_default();
+        let journal = match std::fs::read(journal_of(path)) {
+            Ok(journal) => journal,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e),
+        };
         log.moves = journal
             .split(|b| *b == b'\n')
             .filter_map(|line| serde_json::from_slice(line).ok())
             .collect();
     }
-    Some(log)
+    Ok(Some(log))
 }
 
 /// The log at `path`, a cut-off one with only the moves left to undo.
-fn read(path: &Path) -> Option<ConsolidateLog> {
+///
+/// # Errors
+/// As [`read_all`].
+fn read(path: &Path) -> std::io::Result<Option<ConsolidateLog>> {
     let mut log = read_all(path)?;
-    if log.running || log.undoing {
+    if let Some(log) = log.as_mut().filter(|l| l.running || l.undoing) {
         log.moves.retain(|pair| !never_left(pair));
     }
-    Some(log)
+    Ok(log)
 }
 
 /// The logs in `log_dir`, newest first (their names sort by time).
@@ -194,16 +249,23 @@ fn logs(log_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The newest batch not undone yet, with the moves left to undo.
-pub(super) fn newest(log_dir: &Path) -> Option<(PathBuf, ConsolidateLog)> {
-    logs(log_dir)
-        .into_iter()
-        .filter_map(|p| read(&p).map(|log| (p, log)))
-        .find(|(_, log)| !log.undone && !log.moves.is_empty())
+///
+/// # Errors
+/// A log newer than any that can be undone can't be read now: an older batch
+/// must not be undone in its place.
+pub(super) fn newest(log_dir: &Path) -> std::io::Result<Option<(PathBuf, ConsolidateLog)>> {
+    for path in logs(log_dir) {
+        match read(&path)? {
+            Some(log) if !log.undone && !log.moves.is_empty() => return Ok(Some((path, log))),
+            _ => {}
+        }
+    }
+    Ok(None)
 }
 
-/// The newest batch not undone yet.
+/// The newest batch not undone yet. `None` too while its log can't be read.
 pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
-    newest(log_dir).map(|(path, log)| UndoableBatch {
+    newest(log_dir).ok()?.map(|(path, log)| UndoableBatch {
         log: path.to_string_lossy().into_owned(),
         count: log.moves.len(),
         destination: log.destination,
@@ -227,12 +289,16 @@ pub(super) fn start_undo(path: &Path, log: &mut ConsolidateLog) -> std::io::Resu
 
 /// Clears up after batches and Undos that were cut off: removes the
 /// half-written copies ([`part_of`]) they left, and a log with no move left
-/// to undo. The caller holds the record lock, so none of them still runs.
+/// to undo, unless its drive is away: a demo not seen there says nothing. The caller holds the record lock, so none of them still runs.
 pub(super) fn clear_cut_off(log_dir: &Path) {
     for path in logs(log_dir) {
-        let Some(log) = read_all(&path).filter(|l| l.running || l.undoing) else {
+        // A log that can't be read now is left for the next run.
+        let Ok(Some(log)) = read_all(&path) else {
             continue;
         };
+        if !log.running && !log.undoing {
+            continue;
+        }
         for (from, to) in log.moves.iter().flat_map(MovedPair::files) {
             for file in [from, to] {
                 // Studio's own half-written copy, never a demo; one that
@@ -240,7 +306,7 @@ pub(super) fn clear_cut_off(log_dir: &Path) {
                 let _ = std::fs::remove_file(part_of(Path::new(file)));
             }
         }
-        if log.moves.iter().all(never_left) {
+        if log.destination_now() != Destination::Away && log.moves.iter().all(never_left) {
             remove(&journal_of(&path));
             remove(&path);
         }
