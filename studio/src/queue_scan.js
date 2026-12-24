@@ -82,9 +82,10 @@ export function createQueueScan({
     const cancelScanBtn = document.querySelector('#cancel-scan-btn');
 
     // Demos the scan could not read (#23). Only the final event carries it.
+    // The backend logs each one with its reason as it skips it, and the toast
+    // is logged too (#2252).
     const skipped = Array.isArray(p.skipped) ? p.skipped : [];
     if (skipped.length > 0) {
-      console.warn('Scan skipped unreadable demos:', skipped);
       showToast(STRINGS.MAIN.skippedDemosToast(skipped), 'warning', 10000);
     }
 

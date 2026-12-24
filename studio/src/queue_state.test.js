@@ -7,6 +7,7 @@ function setup() {
     renderDetail: vi.fn(),
     clearChecked: vi.fn(),
     resetMapWarnings: vi.fn(),
+    keepMapWarningsFor: vi.fn(),
     updateFooter: vi.fn(),
     markDirty: vi.fn(),
     afterLoad: vi.fn(),
@@ -34,6 +35,20 @@ describe('createQueueState', () => {
     expect(deps.renderDetail).toHaveBeenCalledWith(a, 0);
     expect(deps.updateFooter).toHaveBeenCalledWith([a, b]);
     expect(deps.afterLoad).toHaveBeenCalledTimes(1);
+  });
+
+  it("load keeps the map banner to the loaded project's demos (#2007)", () => {
+    const { queue, deps } = setup();
+    queue.load([demo('a')]);
+    queue.load([demo('c'), demo('d')]);
+    expect(deps.keepMapWarningsFor).toHaveBeenLastCalledWith(['demos/c.dem', 'demos/d.dem']);
+  });
+
+  it('load of an empty project clears the map banner', () => {
+    const { queue, deps } = setup();
+    queue.load([]);
+    expect(deps.resetMapWarnings).toHaveBeenCalledTimes(1);
+    expect(deps.keepMapWarningsFor).not.toHaveBeenCalled();
   });
 
   it('load of an empty list selects nothing and skips the detail view', () => {
@@ -109,6 +124,15 @@ describe('createQueueState', () => {
       expect(deps.updateFooter).toHaveBeenLastCalledWith([]);
     });
 
+    it('keeps the map banner to the demos still in the queue (#2007)', () => {
+      const { queue, deps } = setup();
+      const [a, b, c] = [demo('a'), demo('b'), demo('c')];
+      queue.load([a, b, c]);
+      queue.replace([c]);
+      expect(deps.keepMapWarningsFor).toHaveBeenLastCalledWith(['demos/c.dem']);
+      expect(deps.resetMapWarnings).not.toHaveBeenCalled();
+    });
+
     it('selects the first demo when nothing was selected before', () => {
       const { queue } = setup();
       const a = demo('a');
@@ -143,6 +167,21 @@ describe('createQueueState', () => {
       queue.select(b, 1);
       expect(queue.remove(1, [a, c])).toBe(0);
       expect(deps.renderDetail).toHaveBeenLastCalledWith(a, 0);
+    });
+
+    it('keeps the map banner to the demos left (#2007)', () => {
+      const { queue, deps } = setup();
+      const [a, b] = [demo('a'), demo('b')];
+      queue.load([a, b]);
+      queue.remove(0, [b]);
+      expect(deps.keepMapWarningsFor).toHaveBeenLastCalledWith(['demos/b.dem']);
+    });
+
+    it('clears the map banner when the last demo goes', () => {
+      const { queue, deps } = setup();
+      queue.load([demo('a')]);
+      queue.remove(0, []);
+      expect(deps.resetMapWarnings).toHaveBeenCalledTimes(1);
     });
 
     it('clears the detail view when the last demo goes', () => {
