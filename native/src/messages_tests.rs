@@ -228,10 +228,10 @@ fn decal_flush_log_lines_match_their_original_inline_text() {
 }
 
 #[test]
-fn the_game_cfgs_line_says_a_configs_r_decals_is_the_ring_and_not_overridden() {
+fn the_game_cfgs_line_says_a_configs_r_decals_is_the_ring_sent_again_after_the_demo_loads() {
     let line = decal_flush_game_cfgs_set_values(
         "`r_decals 300` in `movie.cfg` line 2",
-        GAME_CFGS_RING_IS_THE_CONFIGS,
+        game_cfgs_ring_is_the_configs("r_decals 300"),
         GAME_CFGS_FOV_IS_THE_CONFIGS,
     );
     assert!(
@@ -239,12 +239,15 @@ fn the_game_cfgs_line_says_a_configs_r_decals_is_the_ring_and_not_overridden() {
         "{line}"
     );
     assert!(
-        line.contains("`r_decals` is the decal ring"),
-        "says the config's value is used: {line}"
+        line.contains(
+            "the config's `r_decals` is the decal ring: loading a demo sets `r_decals` to \
+             `mp_decals`, so Studio sends `r_decals 300` again after the demo loads"
+        ),
+        "says why the config's value is the ring (#2057): {line}"
     );
     assert!(
         !line.contains("overrid"),
-        "Studio adds no pin over a config's r_decals (#2057): {line}"
+        "Studio sends the config's own value, overriding nothing of it: {line}"
     );
 }
 

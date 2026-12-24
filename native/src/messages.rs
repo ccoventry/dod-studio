@@ -1575,9 +1575,9 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 /// The game-configs line: what the configs set (`found`), then what this
 /// capture takes for the decal ring (`ring`, one of the `GAME_CFGS_RING_*` /
 /// `game_cfgs_ring_*` clauses) and for the FOV (`fov`, likewise). A config's
-/// readable `r_decals` is the ring as it stands: `init_commands::decal_pin`
-/// adds no `r_decals` after one, so this line must not call it overridden
-/// (#2057).
+/// readable `r_decals` is the ring because `init_commands::decal_pin` sends
+/// that same value again after the demo loads (loading one sets `r_decals` to
+/// `mp_decals`), so this line must not call it overridden (#2057).
 pub fn decal_flush_game_cfgs_set_values(
     found: impl Display,
     ring: impl Display,
@@ -1591,9 +1591,15 @@ pub fn decal_flush_game_cfgs_set_values(
     )
 }
 
-/// The game-configs line's ring clause when a config's `r_decals` is the ring.
-pub const GAME_CFGS_RING_IS_THE_CONFIGS: &str =
-    "the config's `r_decals` is the decal ring, with no `r_decals` of Studio's added after it";
+/// The game-configs line's ring clause when a config's readable `r_decals` is
+/// the ring: Studio sends it again as `pin` after the demo loads, since
+/// loading a demo sets `r_decals` to `mp_decals` (#2057).
+pub fn game_cfgs_ring_is_the_configs(pin: impl Display) -> String {
+    format!(
+        "the config's `r_decals` is the decal ring: loading a demo sets `r_decals` to \
+         `mp_decals`, so Studio sends `{pin}` again after the demo loads"
+    )
+}
 
 /// The ring clause when the configs state no `r_decals` the pipeline reads (a
 /// negative or a word, or none at all), so Studio adds `pin` after them (#2057).

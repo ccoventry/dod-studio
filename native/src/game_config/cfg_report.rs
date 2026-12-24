@@ -529,10 +529,12 @@ fn unseen_settings(
     // *other* is a real (separate, more involved) cross-cvar precedence
     // question, left alone here.
     //
-    // r_decals now works the identical way (`ring_limit_from_game_config`
-    // — see `ring_limit`'s doc comment for why it used to be different):
-    // a config's own value is read and used directly, with no pin needed
-    // to make it "seen" the way `named` otherwise requires.
+    // r_decals is read the same way (`ring_limit_from_game_config` — see
+    // `ring_limit`'s doc comment for why it used to be different): a
+    // config's own value is the ring. With Flush Decals on, the pipeline
+    // also sends that value again after the demo loads (`decal_pin`, #2057),
+    // which names it in effective_commands; the filter below covers the case
+    // where it is not named.
     //
     // What Initial Commands state is read as the pipeline reads it: only the
     // lines the batch delivers, and a config they `exec` only in a Seek
