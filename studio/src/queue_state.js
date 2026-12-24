@@ -10,12 +10,14 @@
  * @param {(demo: object|null, idx: number|null) => void} deps.renderDetail
  * @param {() => void} deps.clearChecked   Unticks every row's checkbox.
  * @param {() => void} deps.resetMapWarnings
+ * @param {(demoPaths: string[]) => void} deps.keepMapWarningsFor  Keeps the
+ *   map banner to these demos (map_warnings.js).
  * @param {(demos: object[]) => void} deps.updateFooter
  * @param {() => void} deps.markDirty      The project has unsaved changes.
  * @param {() => void} [deps.afterLoad]    Runs once a project's demos are in.
  */
 export function createQueueState({
-  renderList, renderDetail, clearChecked, resetMapWarnings, updateFooter, markDirty, afterLoad,
+  renderList, renderDetail, clearChecked, resetMapWarnings, keepMapWarningsFor, updateFooter, markDirty, afterLoad,
 }) {
   let demos = [];
   let selectedIdx = null;
@@ -24,6 +26,14 @@ export function createQueueState({
   const getSelectedIdx = () => selectedIdx;
   const setSelectedIdx = (idx) => { selectedIdx = idx; };
   const selectedDemo = () => (selectedIdx !== null ? demos[selectedIdx] : null) || null;
+
+  // The map banner is about demos in the queue (#2007): each problem keeps
+  // only the demos still here, and with the queue empty there is nothing left
+  // for it to be about.
+  function followMapWarnings() {
+    if (demos.length === 0) resetMapWarnings();
+    else keepMapWarningsFor(demos.map((d) => d.path));
+  }
 
   // ── Shared "a demo row was selected" handler ────────────────────────────────
   // Extracted so every renderList call site behaves identically —
@@ -55,6 +65,7 @@ export function createQueueState({
       select(demos[0], selectedIdx);
     }
     updateFooter(demos);
+    followMapWarnings();
     afterLoad?.();
   }
 
@@ -95,6 +106,7 @@ export function createQueueState({
       renderDetail(demos[selectedIdx], selectedIdx);
     }
     updateFooter(demos);
+    followMapWarnings();
     return selectedIdx;
   }
 
@@ -118,9 +130,7 @@ export function createQueueState({
     updateFooter(demos);
     renderList(demos, selectedIdx);
     renderDetail(selectedIdx !== null ? demos[selectedIdx] : null, selectedIdx);
-    // The banner is about demos in the queue. With the queue empty there is
-    // nothing left for it to be about.
-    if (demos.length === 0) resetMapWarnings();
+    followMapWarnings();
   }
 
   return {

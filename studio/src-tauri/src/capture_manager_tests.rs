@@ -364,7 +364,6 @@ fn sample_payload() -> CapturePayload {
         initial_delay: 3.0,
         fast_forward_speed: 0.05,
         auto_clear_logs: false,
-        auto_clear_previews: false,
         auto_clear_temp_demos: false,
         session_id: "session_test".to_string(),
         init_commands: vec!["exec autoexec".to_string()],
