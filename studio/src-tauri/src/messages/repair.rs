@@ -39,9 +39,9 @@ pub fn repair_started(path: &str) -> String {
     format!("[repair] started: {path}")
 }
 
-/// `report.ends_at_last_hole`: the recording breaks and never resumes, so
-/// the repair ends there. That break is not one of the `holes`, so a repair
-/// with none says only that, not "0 gap(s) cut out" (#2138).
+/// `report.ends_at_last_hole`: the recording breaks and the rest could not be
+/// read, so the repair ends there. That break is not one of the `holes`, so a
+/// repair with none says only that, not "0 gap(s) cut out" (#2138).
 pub fn repair_done(
     path: &str,
     written: &str,
@@ -57,8 +57,12 @@ pub fn repair_done(
     };
     let ends = match (report.ends_at_last_hole, holes) {
         (false, _) => "",
-        (true, 0) => ", the recording breaks and never resumes, so the repair ends there",
-        (true, _) => "; the recording breaks and never resumes, so the repair ends there",
+        (true, 0) => {
+            ", the recording breaks and the rest could not be read, so the repair ends there"
+        }
+        (true, _) => {
+            "; the recording breaks and the rest could not be read, so the repair ends there"
+        }
     };
     format!("[repair] done in {took}: {path} -> {written}{cut}{ends}")
 }
@@ -138,7 +142,7 @@ mod tests {
         };
         assert_eq!(
             repair_done("a.dem", "a_repaired.dem", &no_gaps, "3 s"),
-            "[repair] done in 3 s: a.dem -> a_repaired.dem, the recording breaks and never resumes, so the repair ends there"
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, the recording breaks and the rest could not be read, so the repair ends there"
         );
         let two_gaps = RepairReport {
             holes: two_holes(),
@@ -147,7 +151,7 @@ mod tests {
         };
         assert_eq!(
             repair_done("a.dem", "a_repaired.dem", &two_gaps, "3 s"),
-            "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost; the recording breaks and never resumes, so the repair ends there"
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost; the recording breaks and the rest could not be read, so the repair ends there"
         );
     }
 }
