@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::PathBuf;
 
+mod cache_root;
 pub mod patch;
 
 /// Clearing decals out of a demo before it is recorded (#604).
@@ -157,10 +158,7 @@ where
     Ok((file_info, analysis))
 }
 
-/// Where the analyzer cache lives: `analysis::cache` holds the format.
-pub fn analyzer_cache_root() -> PathBuf {
-    crate::shared::paths::get_appdata_dir().join("analyzer_cache")
-}
+pub use cache_root::analyzer_cache_root;
 
 /// The file `demo_path`'s analyzer cache entry lives in, or `None` when the
 /// demo can't be found (the key is its canonical path).
@@ -425,9 +423,11 @@ fn redirect_notice() -> Option<String> {
     ))
 }
 
-/// Whether this build redirects the log by itself: a unit-test build, or one
-/// with the `test-log-redirect` feature.
-const fn redirects_by_build() -> bool {
+/// Whether this build keeps what it writes out of the user's own files by
+/// itself: the activity log, the analyzer cache (`analyzer_cache_root`) and the
+/// entity counts (`EntityCounts::studio`) go to temp folders. A unit-test
+/// build does, and so does one with the `test-log-redirect` feature.
+pub(crate) const fn redirects_by_build() -> bool {
     cfg!(any(test, feature = "test-log-redirect"))
 }
 

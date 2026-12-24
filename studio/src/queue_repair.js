@@ -22,6 +22,7 @@ import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -67,10 +68,27 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
+  // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
+  // can't be removed meanwhile (#2137); resolves what `job` resolves.
+  async function asRepairJob(demo, job) {
+    // Its events name the file it started on, whatever the row points at since.
+    const startedOn = demo.path;
+    const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);
+    try {
+      return await job(startedOn);
+    } finally {
+      endJob();
+    }
+  }
+
   // The original file is kept; its row goes, and its highlights' work moves
   // to the repaired demo. Resolves to the repaired demo's queue entry (true
   // when its scan did not add it), or false when it was not repaired.
-  async function repairQueuedDemo(demo, { update } = {}) {
+  function repairQueuedDemo(demo, { update } = {}) {
+    return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
+  }
+
+  async function repairOne(demo, update, startedOn) {
     const name = fileNameOf(demo.path);
     const line = R.queueHead(name);
     const job = progress.begin({ text: line });
@@ -84,11 +102,11 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
     report(null);
     logFrontendEvent(R.queueStartLog(name));
     const unlisten = await listen('repair_progress', (event) => {
-      if (samePath(event.payload?.path || '', demo.path)) report(event.payload.progress);
+      if (samePath(event.payload?.path || '', startedOn)) report(event.payload.progress);
     }).catch(() => () => {});
     let result;
     try {
-      result = await repairDemo(demo.path);
+      result = await repairDemo(startedOn);
     } catch (err) {
       showToast(R.queueFailed(name, err), 'error', 8000);
       progress.end(job, R.queueFailed(name, err));
@@ -120,7 +138,11 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
   // Repair & Split for a demo both damaged and multi-map: the repair, then a
   // split of it, on one bar; the original's row goes and its work moves to
   // the first map's piece, as a split's does. The _repaired.dem is kept.
-  async function repairAndSplitQueuedDemo(demo, { update } = {}) {
+  function repairAndSplitQueuedDemo(demo, { update } = {}) {
+    return asRepairJob(demo, () => repairAndSplitOne(demo, update));
+  }
+
+  async function repairAndSplitOne(demo, update) {
     const name = fileNameOf(demo.path);
     const line = R.queueRepairSplitHead(name);
     const job = progress.begin({ text: line });
