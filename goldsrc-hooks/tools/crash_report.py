@@ -73,6 +73,11 @@ KNOWN = {
     # src/demoplayer_dict_cache.rs. Often a silent exit instead of this line.
     "demoplayer.dll+0x48e0": "#1392 (25th Anniversary build): the demo player's event list read a freed array "
                              "on a second viewdemo -- demoplayer_dict_cache guards this; check its log line",
+    # #1965: client.dll's spec_mode handler takes the map's base name with
+    # COM_FileBase (+0x887c0, from the helper at +0x22040) and never checks
+    # for an empty one, so with no map loaded it writes past the stack.
+    "client.dll+0x888a9": "#1965: spec_mode ran with no map loaded and DoD's client wrote past the stack; "
+                          "not the map's fault -- spec_mode_guard guards this; check its log line",
 }
 # The hook DLL's own offsets move with every build, so its known crashes are
 # matched by the address they read instead: `reading 0x...` -> what it most
@@ -170,6 +175,13 @@ HANG_TEST_MARK = "made on purpose by ds_debug_hang_test"
 HANG_TEST_WHERE = "ds_debug_hang_test (a freeze made on purpose)"
 KNOWN[HANG_TEST_WHERE] = "a test of the hang reporter, not a bug: ds_debug_hang_test stopped the game"
 HANG_DUMP = re.compile(r"HANG:\s+dump (?P<path>.+) \([\d.]+ MB\)$")
+# The first crash of a session gets a minidump too (crash_dump.rs); the line
+# ends with the fault the dump is of, which may not be the block's above it.
+CRASH_DUMP = re.compile(r"CRASH:\s+dump (?P<path>.+?) \([\d.]+ MB\)(?:; fault .*)?$")
+# A fault on the engine's thread is dumped where it is first seen; if the
+# game then went on, the dump is deleted and this line, a frame later and
+# so maybe after other lines, says so.
+WENT_ON = re.compile(r"the game went on after this fault, so its dump (?P<path>.+) was deleted$")
 HANG_END = re.compile(r"HANG-END: frames resumed after (?P<secs>[\d.]+) s")
 # A stall where the engine kept loading textures (#1557): one line, no stack.
 # Listed only when the session ended inside it: a SLOW-LOAD-END says it came
@@ -276,6 +288,7 @@ def log_crashes(lines, date, context):
     out = []
     level, session = None, None
     before = collections.deque(maxlen=context)
+    deleted = {g.group("path") for g in (WENT_ON.search(line) for line in lines) if g}
     i = 0
     while i < len(lines):
         m = HEADER.match(lines[i])
@@ -287,15 +300,21 @@ def log_crashes(lines, date, context):
             level = msg[len("level: "):]
         c = CRASH.match(msg) if m else None
         if c and not msg.startswith("CRASH:   "):
-            frames = []
+            frames, dump = [], None
             j = i + 1
             while j < len(lines) and "CRASH:   " in lines[j]:
                 f = FRAME.search(lines[j])
                 if f:
                     frames.append(f.group("frame"))
+                d = CRASH_DUMP.search(lines[j])
+                if d and d.group("path") not in deleted:
+                    dump = d.group("path")
                 j += 1
+            detail = c.group("detail")
+            if dump:
+                detail = f"{detail}; dump {dump}" if detail else f"dump {dump}"
             out.append((date, m.group("time"), m.group("demo"), c.group("where"), c.group("what"),
-                        c.group("detail"), frames, list(before), level, session))
+                        detail, frames, list(before), level, session))
             i = j
             continue
         h = HANG.match(msg) if m else None

@@ -13,8 +13,8 @@ fn only_a_camera_director_command_or_svc_hltv_means_hltv() {
             message: vec![0],
         })
     };
-    // Injected by the patcher (builder.rs's build_director_message and
-    // build_director_stufftext).
+    // MESSAGE (6), which Launch Preview's patched copies carried before
+    // #2269, and STUFFTEXT (10), which the patcher injects.
     assert!(!is_hltv_message(&director(0x06)));
     assert!(!is_hltv_message(&director(0x0A)));
     // DRC_CMD_START, _EVENT, _MODE, _CAMERA: a real auto-director stream.
@@ -178,7 +178,7 @@ pub(crate) fn comparison_demos() -> Vec<std::path::PathBuf> {
 /// speed-up that skips something an analyzer needed. Ignored because CI has
 /// no demos: `cargo test -p analysis -- --ignored test_optimized_vs_unoptimized`.
 #[test]
-#[ignore]
+#[ignore = "compares more demos than the fixture: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn test_optimized_vs_unoptimized() {
     let paths = comparison_demos();
     assert!(
@@ -639,7 +639,7 @@ fn a_same_map_signon_before_gameplay_ends_the_demo_too() {
 
 /// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_inspect_lenn_demo`.
 #[test]
-#[ignore]
+#[ignore = "needs ktps8w1-m00cat_soul_lenn_h2.dem: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn test_inspect_lenn_demo() {
     let path = library_demo("ktps8w1-m00cat_soul_lenn_h2.dem");
     let file_bytes = fs::read(path).unwrap();
@@ -726,7 +726,7 @@ fn test_pub_demo_natural_end_detection() {
 
 /// Needs a real demo, so it is ignored in CI: `cargo test -p analysis -- --ignored test_stealth_partial_demo`.
 #[test]
-#[ignore]
+#[ignore = "needs ktps8w8-stealth_ih_saints_h1_p2.dem: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
 fn test_stealth_partial_demo() {
     let path = library_demo("ktps8w8-stealth_ih_saints_h1_p2.dem");
     let file_bytes = fs::read(path).unwrap();
