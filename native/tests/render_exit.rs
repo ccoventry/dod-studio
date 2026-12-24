@@ -86,7 +86,7 @@ async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
         video_file: None,
         alpha_folder: None,
         partial: None,
-        is_silent: false,
+        has_no_sound: false,
     };
     let config = RenderConfig {
         ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),

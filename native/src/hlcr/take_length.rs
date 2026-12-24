@@ -9,14 +9,13 @@
 //! take. Not captured, so never rendered or deleted automatically, the same
 //! as a clip Cancel cut short (#1081).
 //!
-//! The audio is the yardstick rather than the batch's planned record span:
-//! the plan converts frames to seconds by the demo's average frame rate
-//! (the scanner only times the demo's opening frames), which is off by the
-//! recorder's frame-rate swings. Measured on a real 300 fps take: planned
-//! 18.49 s, video and audio both 19.33 s. A take with no sound at all (the
-//! game's sound export was off, #2300) has no audio to measure, so its video
-//! is held to the plan instead, with the same slack `take_plan`'s length
-//! check allows; a take with neither is not judged.
+//! The audio is the yardstick because it measures what HLAE actually ran.
+//! The batch's planned record span is the fallback: since #1084 it is on
+//! the `viewdemo` clock, and plans match their takes to within a frame
+//! (`capture_engine::clip_verdict`, #1398: 16.75 s of 16.76 s). A take with no sound at
+//! all (the game's sound export was off, #2300) has no audio to measure, so
+//! its video is held to the plan instead, with the same slack `take_plan`'s
+//! length check allows; a take with neither is not judged.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -378,7 +377,7 @@ mod tests {
     }
 
     /// A frame sequence HLAE wrote with its sound off (#2300).
-    fn silent_bmp_take(take: &Path, frames: usize) {
+    fn no_sound_bmp_take(take: &Path, frames: usize) {
         let stream = take.join("all");
         std::fs::create_dir_all(&stream).unwrap();
         for i in 0..frames {
@@ -392,7 +391,7 @@ mod tests {
     fn a_take_with_no_sound_is_checked_against_its_plan() {
         let block = Scratch::new("take_length_silent_plan");
         // 30 frames at 10 fps: 3 s of video against a 10 s plan.
-        silent_bmp_take(&block.path().join("take0000"), 30);
+        no_sound_bmp_take(&block.path().join("take0000"), 30);
         assert_eq!(
             short_take(block.path(), 10, Some(&plan(10.0))),
             Some(ShortTake {
@@ -405,6 +404,18 @@ mod tests {
         assert_eq!(short_take(block.path(), 10, Some(&plan(3.2))), None);
         // Longer than the plan is never short.
         assert_eq!(short_take(block.path(), 10, Some(&plan(1.0))), None);
+    }
+
+    /// A take whose wav can't be read still has sound: it is not held to
+    /// the plan in its place, so unread sound never marks it partial.
+    #[test]
+    fn a_take_whose_wav_cant_be_read_is_not_held_to_the_plan() {
+        let block = Scratch::new("take_length_unread_wav");
+        let take = block.path().join("take0000");
+        // 30 frames at 10 fps: 3 s of video, which a 10 s plan would call short.
+        no_sound_bmp_take(&take, 30);
+        std::fs::write(take.join("sound.wav"), b"not a wav header at all").unwrap();
+        assert_eq!(short_take(block.path(), 10, Some(&plan(10.0))), None);
     }
 
     /// A take with sound is measured against its sound, never the plan, even

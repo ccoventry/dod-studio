@@ -59,19 +59,19 @@ fn estimate_reservation_bytes(clip: &ClipData) -> u64 {
 }
 
 /// What an Uncompressed RGB file adds to `estimate_reservation_bytes`, the
-/// one codec that writes the raw frames themselves rather than compressing
-/// below them (#1739): the sound (as big as the take's wav), and per frame
-/// a chunk header and index entry (24 bytes) and up to 3 bytes of padding
-/// on each row, which AVI pads to 4 bytes; plus room for the headers.
-fn uncompressed_rgb_extra_bytes(clip: &ClipData) -> u64 {
+/// one codec that writes the raw frames themselves (#1739): the sound (the
+/// take's wav, or for a take with none its silent track at `fps`, #2300),
+/// and per frame a chunk header and index entry (24 bytes) and up to 3
+/// bytes of padding on each row (AVI pads rows to 4); plus the headers.
+fn uncompressed_rgb_extra_bytes(clip: &ClipData, fps: u32) -> u64 {
     const HEADERS_BYTES: u64 = 64 * 1024;
-    let wav_bytes = clip
-        .wav_file
-        .as_ref()
-        .and_then(|w| std::fs::metadata(Path::new(&clip.take_folder).join(w)).ok())
-        .map_or(0, |m| m.len());
+    let sound_bytes = match &clip.wav_file {
+        _ if clip.has_no_sound => ffmpeg_args::silent_track_bytes(clip.frame_count, fps),
+        Some(w) => std::fs::metadata(Path::new(&clip.take_folder).join(w)).map_or(0, |m| m.len()),
+        None => 0,
+    };
     let per_frame = 24 + 3 * clip.height as u64;
-    HEADERS_BYTES + wav_bytes + per_frame * clip.frame_count as u64
+    HEADERS_BYTES + sound_bytes + per_frame * clip.frame_count as u64
 }
 
 /// Best-effort required-bytes estimate for one job, whatever its status —
@@ -108,7 +108,7 @@ fn reservation_at_rate(clip: &ClipData, codec: RenderCodec, custom_args: &str, f
     }
     let mut raw = estimate_reservation_bytes(clip);
     if codec == RenderCodec::UncompressedRgb {
-        raw += uncompressed_rgb_extra_bytes(clip);
+        raw += uncompressed_rgb_extra_bytes(clip, fps);
     }
     rate_key(clip, codec, custom_args, fps)
         .and_then(|key| {
@@ -407,7 +407,7 @@ pub async fn run_render_job(
         return;
     }
     log_render_fps(&job, fps_used, job.fps_from_take);
-    if job.clip.is_silent {
+    if job.clip.has_no_sound {
         crate::log_markdown(&crate::messages::render::rendering_with_silent_track(
             &job.job_id,
             job.take_folder.display(),
@@ -717,10 +717,10 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
     // needs a separate wav — an OBS take's muxed-in audio can't cover it —
     // unless the take has no sound at all and renders with a silent track
     // (#2300).
-    if job.is_hud && wav_file.is_none() && !clip.is_silent {
+    if job.is_hud && wav_file.is_none() && !clip.has_no_sound {
         return Err(crate::messages::render::hud_needs_separate_audio());
     }
-    if clip.video_file.is_none() && wav_file.is_none() && !clip.is_silent {
+    if clip.video_file.is_none() && wav_file.is_none() && !clip.has_no_sound {
         return Err(crate::messages::render::no_audio_source());
     }
     // Gated on the same predicate the Tauri layer uses to decide whether to
@@ -732,7 +732,7 @@ fn check_inputs(job: &RenderJob) -> Result<(), String> {
             crate::messages::render::skip_not_for_hud()
         } else if clip.wav_file.is_some() {
             crate::messages::render::skip_not_with_separate_audio()
-        } else if clip.is_silent {
+        } else if clip.has_no_sound {
             crate::messages::render::skip_not_without_sound()
         } else {
             crate::messages::render::skip_needs_video()

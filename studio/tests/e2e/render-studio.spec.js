@@ -1243,7 +1243,7 @@ test.describe('take with no sound (#2300)', () => {
     await gotoHarness(page);
     await emitSnapshot(page, [
       job({ id: '0', name: 'with sound' }),
-      job({ id: '1', name: 'no sound', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000', is_silent: true }),
+      job({ id: '1', name: 'no sound', take_folder: 'C:\\captures\\demo1\\chain_01_b1\\take0000', has_no_sound: true }),
     ]);
     await expect(page.locator('tr[data-job-id="0"] .rj-name')).toHaveText('with sound');
     await expect(page.locator('tr[data-job-id="0"] .rj-no-sound')).toHaveCount(0);

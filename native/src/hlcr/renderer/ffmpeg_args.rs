@@ -198,17 +198,60 @@ pub(super) fn threads_per_process(available: Option<usize>, max_concurrent: usiz
 /// The silent track a take with no sound renders with (#2300): FFmpeg's
 /// `anullsrc` as an input, at the format of HLAE's own `sound.wav`, 22,050 Hz
 /// stereo (`docs/hlae_protocols.md`), so the clip's sound track reads like
-/// every other take's. It never ends by itself; the render's `-shortest`
-/// ends it with the picture.
+/// every other take's. The source never ends by itself: the render's
+/// `-shortest` ends it with the picture, and [`silent_track_secs`] bounds it
+/// too where the picture's length is known, so an FFmpeg whose `-shortest`
+/// missed the picture's end could not write sound until the drive fills.
 pub(super) const SILENT_TRACK: [&str; 4] = ["-f", "lavfi", "-i", "anullsrc=r=22050:cl=stereo"];
 
+/// The bytes of [`SILENT_TRACK`] in an uncompressed render: 16-bit PCM at
+/// 22,050 Hz stereo, for as long as `frame_count` frames at `fps` (#2300).
+pub(super) fn silent_track_bytes(frame_count: usize, fps: u32) -> u64 {
+    const BYTES_PER_SECOND: u64 = 22_050 * 2 * 2;
+    if fps == 0 {
+        return 0;
+    }
+    (frame_count as u64 * BYTES_PER_SECOND).div_ceil(u64::from(fps))
+}
+
+/// How long a take with no sound's silent track may run: its picture's
+/// length plus a second, which `-shortest` then trims to the picture.
+/// The picture's rate is the one a frame sequence is read at, or a video's
+/// own from its AVI header (HLAE writes a video take as an AVI). `None`
+/// where either is unknown: a frame count of 0 (an autosave-recovered stub)
+/// or an unreadable header, and `-shortest` alone ends the track.
+fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
+    if clip.frame_count == 0 {
+        return None;
+    }
+    let rate = match clip.video_file.as_deref() {
+        None => f64::from(fps),
+        Some(video) => {
+            let path = Path::new(&clip.take_folder)
+                .join(&clip.img_folder)
+                .join(video);
+            let (rate, scale) = crate::hlcr::scanner::avi_frame_rate(&path)?;
+            f64::from(rate) / f64::from(scale)
+        }
+    };
+    (rate > 0.0).then(|| clip.frame_count as f64 / rate + 1.0)
+}
+
 /// The input that gives a render its sound: the take's wav, or
-/// [`SILENT_TRACK`] for a take with no sound. `None` for an OBS take, whose
-/// sound is in its video.
-fn sound_input(clip: &ClipData) -> Option<Vec<&str>> {
+/// [`SILENT_TRACK`] for a take with no sound, bounded by
+/// [`silent_track_secs`]. `None` for an OBS take, whose sound is in its
+/// video.
+fn sound_input(clip: &ClipData, fps: u32) -> Option<Vec<String>> {
     match clip.wav_file.as_deref() {
-        Some(wav) => Some(vec!["-i", wav]),
-        None if clip.is_silent => Some(SILENT_TRACK.to_vec()),
+        Some(wav) => Some(vec!["-i".to_string(), wav.to_string()]),
+        None if clip.has_no_sound => {
+            let mut args = Vec::new();
+            if let Some(secs) = silent_track_secs(clip, fps) {
+                args.extend(["-t".to_string(), format!("{secs:.3}")]);
+            }
+            args.extend(SILENT_TRACK.map(str::to_string));
+            Some(args)
+        }
         None => None,
     }
 }
@@ -228,13 +271,17 @@ fn sound_input(clip: &ClipData) -> Option<Vec<&str>> {
 /// The sound `expect`s hold because `check_inputs` refuses a HUD take
 /// without a wav unless it has no sound at all, and the scanner admits a
 /// BMP take only on the same terms (`take_shape_is_renderable`).
-pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
+pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
     // The alpha half of a HUD pair, as the scanner recorded it. Older autosaves
     // predate the field, so fall back to the literal the renderer used to
     // hardcode — that is exactly what those takes were scanned as.
     let alpha_folder = clip.alpha_folder.as_deref().unwrap_or("hudalpha");
     let is_hud = clip.clip_type == ClipType::HudOnly;
-    let sound = sound_input(clip);
+    let sound_args = sound_input(clip, fps);
+    let sound: Option<Vec<&str>> = sound_args
+        .as_ref()
+        .map(|args| args.iter().map(String::as_str).collect());
+    let fps = &fps.to_string();
     let mut args: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
 
@@ -347,7 +394,7 @@ pub(super) struct FfmpegArgs<'a> {
 impl FfmpegArgs<'_> {
     pub(super) fn to_args(&self) -> Vec<String> {
         let mut args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
-        args.extend(input_args(self.clip, &self.fps.to_string()));
+        args.extend(input_args(self.clip, self.fps));
         args.extend(self.encode.video_args.iter().map(|s| s.to_string()));
         args.extend(["-threads".to_string(), self.threads.to_string()]);
         args.extend(
@@ -434,7 +481,7 @@ mod tests {
             video_file: video.map(str::to_string),
             alpha_folder: alpha.map(str::to_string),
             partial: None,
-            is_silent: false,
+            has_no_sound: false,
         }
     }
 
@@ -750,54 +797,104 @@ mod tests {
             ),
         ];
         for (clip, expected) in cases {
-            assert_eq!(input_args(&clip, "30").join(" "), expected, "{clip:?}");
+            assert_eq!(input_args(&clip, 30).join(" "), expected, "{clip:?}");
         }
     }
 
     /// A take with no sound (#2300) gets FFmpeg's silent source where its
-    /// wav would go, in every shape: the HUD's `-map 2:a` then maps it.
+    /// wav would go, in every shape: the HUD's `-map 2:a` then maps it. The
+    /// source is bounded to the picture's length and a second: 10 frames at
+    /// the 30 fps a sequence is read at, or at a video's own 60 fps from its
+    /// AVI header. Unbounded where that length is unknown: a frame count of
+    /// 0, or a video whose header can't be read.
     #[test]
     fn a_take_with_no_sound_gets_a_silent_track_where_its_wav_would_go() {
-        let silent = |clip: ClipData| ClipData {
-            is_silent: true,
+        let take = crate::test_support::Scratch::new("silent_track_args");
+        for stream in ["all", "hudcolor"] {
+            std::fs::create_dir_all(take.join(stream)).unwrap();
+            std::fs::write(take.join(stream).join("video.avi"), avi_at_60_fps()).unwrap();
+        }
+        let no_sound = |clip: ClipData| ClipData {
+            has_no_sound: true,
             ..clip
+        };
+        let in_take = |clip: ClipData| ClipData {
+            take_folder: take.path().to_string_lossy().into_owned(),
+            ..no_sound(clip)
         };
         let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
         let track = "-f lavfi -i anullsrc=r=22050:cl=stereo";
+        let seq_track = format!("-t 1.333 {track}");
+        let video_track = format!("-t 1.167 {track}");
         let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
         let cases = [
             (
-                silent(clip(ClipType::Single, "all", None, None, None)),
-                format!("{bmp_in} all/%05d.bmp {track}"),
+                no_sound(clip(ClipType::Single, "all", None, None, None)),
+                format!("{bmp_in} all/%05d.bmp {seq_track}"),
             ),
             (
-                silent(clip(
+                no_sound(clip(
                     ClipType::HudOnly,
                     "hudColor",
                     None,
                     None,
                     Some("hudAlpha"),
                 )),
-                format!("{bmp_in} hudColor/%05d.bmp {bmp_in} hudAlpha/%05d.bmp {track} {merge}"),
+                format!(
+                    "{bmp_in} hudColor/%05d.bmp {bmp_in} hudAlpha/%05d.bmp {seq_track} {merge}"
+                ),
             ),
             (
-                silent(clip(ClipType::Single, "all", None, Some("video.avi"), None)),
-                format!("-i all/video.avi {track}"),
+                in_take(clip(ClipType::Single, "all", None, Some("video.avi"), None)),
+                format!("-i all/video.avi {video_track}"),
             ),
             (
-                silent(clip(
+                in_take(clip(
                     ClipType::HudOnly,
                     "hudcolor",
                     None,
                     Some("video.avi"),
                     Some("hudalpha"),
                 )),
-                format!("-i hudcolor/video.avi -i hudalpha/video.avi {track} {merge}"),
+                format!("-i hudcolor/video.avi -i hudalpha/video.avi {video_track} {merge}"),
+            ),
+            // No header to read the video's rate from.
+            (
+                no_sound(clip(ClipType::Single, "all", None, Some("video.avi"), None)),
+                format!("-i all/video.avi {track}"),
+            ),
+            // No frame count (an autosave-recovered stub).
+            (
+                ClipData {
+                    frame_count: 0,
+                    ..no_sound(clip(ClipType::Single, "all", None, None, None))
+                },
+                format!("{bmp_in} all/%05d.bmp {track}"),
             ),
         ];
         for (clip, expected) in cases {
-            assert_eq!(input_args(&clip, "30").join(" "), expected, "{clip:?}");
+            assert_eq!(input_args(&clip, 30).join(" "), expected, "{clip:?}");
         }
+    }
+
+    /// Enough of an AVI for its video stream header to say 60 fps.
+    fn avi_at_60_fps() -> Vec<u8> {
+        let mut strh = vec![0u8; 56];
+        strh[0..4].copy_from_slice(b"vids");
+        strh[20..24].copy_from_slice(&1u32.to_le_bytes()); // scale
+        strh[24..28].copy_from_slice(&60u32.to_le_bytes()); // rate
+        let mut hdrl = b"hdrl".to_vec();
+        hdrl.extend_from_slice(b"strh");
+        hdrl.extend_from_slice(&(strh.len() as u32).to_le_bytes());
+        hdrl.extend_from_slice(&strh);
+        let mut riff = b"AVI ".to_vec();
+        riff.extend_from_slice(b"LIST");
+        riff.extend_from_slice(&(hdrl.len() as u32).to_le_bytes());
+        riff.extend_from_slice(&hdrl);
+        let mut avi = b"RIFF".to_vec();
+        avi.extend_from_slice(&(riff.len() as u32).to_le_bytes());
+        avi.extend_from_slice(&riff);
+        avi
     }
 
     /// #2300 in a real FFmpeg: a frame sequence and a HUD pair with no sound
@@ -833,12 +930,16 @@ mod tests {
         make("all/%05d.bmp", "-start_number 0");
         make("hudcolor/video.avi", "-c:v utvideo -pix_fmt gbrp");
         make("hudalpha/video.avi", "-c:v utvideo -pix_fmt gbrp");
-        let silent = |clip: ClipData| ClipData {
-            is_silent: true,
+        // The take's real frame count, so the silent track's bound (its
+        // picture's length and a second) is the one a render gets.
+        let no_sound = |clip: ClipData| ClipData {
+            has_no_sound: true,
+            frame_count: 45,
+            take_folder: take.path().to_string_lossy().into_owned(),
             ..clip
         };
-        let single = silent(clip(ClipType::Single, "all", None, None, None));
-        let hud = silent(clip(
+        let single = no_sound(clip(ClipType::Single, "all", None, None, None));
+        let hud = no_sound(clip(
             ClipType::HudOnly,
             "hudcolor",
             None,
@@ -863,6 +964,10 @@ mod tests {
                 clip_tag: None,
             }
             .to_args();
+            assert!(
+                args.join(" ").contains("-t 2.500 -f lavfi"),
+                "{name}: the silent track is bounded to 1.5 s and a second: {args:?}"
+            );
             let out = run(&args);
             assert!(
                 out.status.success(),
@@ -994,7 +1099,7 @@ mod tests {
         // turn "before" into a copy of "now".
         const OLD_GRAPH: &str = "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud]";
         let args_with = |old_graph: bool| {
-            let mut args: Vec<String> = input_args(&hud, "30")
+            let mut args: Vec<String> = input_args(&hud, 30)
                 .into_iter()
                 .map(|a| {
                     if old_graph && a == HUD_ALPHA_MERGE_TO_HUD {

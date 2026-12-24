@@ -60,7 +60,7 @@ pub struct ClipData {
     /// The wav to mux in, relative to `take_folder`. `None` for an OBS take:
     /// its audio is already muxed into `video_file`, so there is nothing to
     /// mux — `run_render_job` branches on this rather than trusting a wav is
-    /// always there. `None` too for a take with no sound ([`Self::is_silent`]),
+    /// always there. `None` too for a take with no sound ([`Self::has_no_sound`]),
     /// which gets a silent track instead.
     pub wav_file: Option<String>,
     pub base_name: String,
@@ -119,7 +119,7 @@ pub struct ClipData {
     /// other take, `wav_file: None` included (an OBS take's sound is in its
     /// video), and in autosaves written before this existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub is_silent: bool,
+    pub has_no_sound: bool,
 }
 
 /// Whether a clip is eligible for "Skip (keep original)" — no FFmpeg pass at
@@ -133,7 +133,7 @@ pub struct ClipData {
 pub fn clip_is_skip_eligible(clip: &ClipData) -> bool {
     clip.clip_type != ClipType::HudOnly
         && clip.wav_file.is_none()
-        && !clip.is_silent
+        && !clip.has_no_sound
         && clip.video_file.is_some()
 }
 
@@ -372,16 +372,19 @@ pub fn holds_no_picture(block_folder: &Path) -> bool {
 /// 3. **An HLAE take with its sound turned off** (#2300): one of HLAE's
 ///    numbered `take*` folders holding a stream HLAE wrote, and no wav,
 ///    because `mirv_movie_export_sound` was 0. It renders with a silent
-///    track ([`ClipData::is_silent`]).
+///    track ([`ClipData::has_no_sound`]).
 ///
 /// The second case tests for the audio *stream*, not merely for a video file.
 /// A muted OBS source produces a video that is valid in every respect and
 /// silent, and admitting it would mean the render pass emits a clip with no
 /// sound and no error — exactly the plausible-looking-but-wrong output this
 /// pipeline keeps being bitten by. The check is cheap because the answer is in
-/// the container header. The third case is told from it by what is on disk,
-/// not by where: OBS takes sit under `take0000/all/` too, but OBS writes MP4,
-/// MKV or MOV and never an AVI or a frame sequence ([`is_hlae_stream`]).
+/// the container header. The third case is told from it by the capture mode
+/// the take's `dodstudio_take.json` records ([`recorded_as_obs`]), and, for a
+/// take with none recorded, by what is on disk rather than where: OBS takes
+/// sit under `take0000/all/` too, but OBS writes MP4, MKV or MOV unless its
+/// Custom Output (FFmpeg) is set to another container, and never a frame
+/// sequence ([`is_hlae_stream`]).
 fn take_shape_is_renderable(folder: &Path) -> bool {
     shape_is_renderable(
         folder,
@@ -410,7 +413,7 @@ enum SoundWithoutWav {
     /// The video carries it: an OBS take.
     InVideo,
     /// There is none: an HLAE take recorded with its sound off (#2300).
-    Silent,
+    NoSound,
 }
 
 /// The sound of `stream` in `take_folder`, a take with no wav: in its video,
@@ -422,7 +425,20 @@ fn sound_without_wav(take_folder: &Path, stream: &Path) -> Option<SoundWithoutWa
     if stream_video_path(stream).is_some_and(|v| video_has_audio(&v)) {
         return Some(SoundWithoutWav::InVideo);
     }
-    (is_hlae_take_folder(take_folder) && is_hlae_stream(stream)).then_some(SoundWithoutWav::Silent)
+    let hlae_wrote_it =
+        is_hlae_take_folder(take_folder) && is_hlae_stream(stream) && !recorded_as_obs(take_folder);
+    hlae_wrote_it.then_some(SoundWithoutWav::NoSound)
+}
+
+/// Whether the take's `dodstudio_take.json` says OBS recorded it (its
+/// settings' `mode`, #1085). OBS's Custom Output (FFmpeg) can write an AVI,
+/// so a muted OBS take can look like an HLAE one on disk; what Studio
+/// recorded tells them apart. `false` for a take with no settings recorded
+/// (captured before them, or assembled by hand), which the file rules decide.
+fn recorded_as_obs(take_folder: &Path) -> bool {
+    crate::hlcr::take_meta::read_for_take(take_folder)
+        .and_then(|meta| meta.settings)
+        .is_some_and(|settings| settings.mode == crate::patch::CaptureMode::Obs.to_str_id())
 }
 
 /// Whether `folder` is one of the numbered folders HLAE's `mirv_movie`
@@ -438,8 +454,9 @@ fn is_hlae_take_folder(folder: &Path) -> bool {
 }
 
 /// Whether HLAE wrote this stream folder: a frame sequence (its
-/// `00000.bmp`), or `mirv_movie_ffmpeg`'s [`VIDEO_FILE`]. OBS writes MP4,
-/// MKV or MOV, never an AVI (#2300).
+/// `00000.bmp`), or `mirv_movie_ffmpeg`'s [`VIDEO_FILE`] (#2300). OBS writes
+/// MP4, MKV or MOV, but its Custom Output (FFmpeg) can write an AVI too, so
+/// [`sound_without_wav`] also asks what the take recorded.
 fn is_hlae_stream(stream: &Path) -> bool {
     stream.join("00000.bmp").exists()
         || stream_video_path(stream)
@@ -557,7 +574,7 @@ pub fn scan_folder_background(
                         wav_stem
                     }
                 }
-                None if sound == Some(SoundWithoutWav::Silent) => {
+                None if sound == Some(SoundWithoutWav::NoSound) => {
                     format!("{}-{}-silent", demo_name, take_name)
                 }
                 None => format!("{}-{}-obs", demo_name, take_name),
@@ -627,8 +644,8 @@ pub fn scan_folder_background(
                     Some(_) => None,
                     None => sound_without_wav(&take_folder, all_folder),
                 };
-                let all_is_silent = all_sound == Some(SoundWithoutWav::Silent);
-                let hud_is_silent = all_is_silent
+                let all_has_no_sound = all_sound == Some(SoundWithoutWav::NoSound);
+                let hud_has_no_sound = all_has_no_sound
                     && is_hlae_stream(hud_color_folder)
                     && is_hlae_stream(hud_alpha_folder);
 
@@ -648,11 +665,11 @@ pub fn scan_folder_background(
                         video_file: stream_video(all_folder),
                         alpha_folder: None,
                         partial,
-                        is_silent: all_is_silent,
+                        has_no_sound: all_has_no_sound,
                     };
                     accumulated_clips.push(clip_all);
 
-                    if wav_to_use.is_some() || hud_is_silent {
+                    if wav_to_use.is_some() || hud_has_no_sound {
                         let clip_hud = ClipData {
                             clip_name: None,
                             take_folder: take_folder.to_string_lossy().into_owned(),
@@ -673,7 +690,7 @@ pub fn scan_folder_background(
                             video_file: stream_video(hud_color_folder),
                             alpha_folder: Some(on_disk_name(hud_alpha_folder)),
                             partial,
-                            is_silent: hud_is_silent,
+                            has_no_sound: hud_has_no_sound,
                         };
                         accumulated_clips.push(clip_hud);
                     }
@@ -728,7 +745,7 @@ pub fn scan_folder_background(
                     video_file: stream_video(&img_folder),
                     alpha_folder: None,
                     partial,
-                    is_silent: sound == Some(SoundWithoutWav::Silent),
+                    has_no_sound: sound == Some(SoundWithoutWav::NoSound),
                 };
                 accumulated_clips.push(clip);
             }

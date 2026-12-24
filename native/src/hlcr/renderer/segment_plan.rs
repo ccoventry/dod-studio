@@ -646,7 +646,7 @@ mod tests {
             video_file: video.map(str::to_string),
             alpha_folder: hud.then(|| "hudalpha".to_string()),
             partial: None,
-            is_silent: false,
+            has_no_sound: false,
         }
     }
 

@@ -23,12 +23,12 @@ afterEach(() => vi.unstubAllGlobals());
 describe('no-sound take mark (#2300)', () => {
   it('shows nothing for a take with sound', () => {
     expect(noSoundMark({ name: 'a' })).toBeNull();
-    expect(noSoundMark({ name: 'a', is_silent: false })).toBeNull();
+    expect(noSoundMark({ name: 'a', has_no_sound: false })).toBeNull();
     expect(noSoundMark(null)).toBeNull();
   });
 
   it('says the take has no sound, why, and that it renders silent', () => {
-    const mark = noSoundMark({ is_silent: true });
+    const mark = noSoundMark({ has_no_sound: true });
     expect(mark.label).toBe('No sound');
     expect(mark.title).toContain('mirv_movie_export_sound');
     expect(mark.title).toContain('silent sound track');
@@ -43,7 +43,7 @@ describe('no-sound take mark (#2300)', () => {
     expect(withSound.children).toHaveLength(0);
 
     const silent = fakeEl();
-    const job = { name: 'clip_b', is_silent: true, partial: { why: 'salvaged' } };
+    const job = { name: 'clip_b', has_no_sound: true, partial: { why: 'salvaged' } };
     fillNameCell(silent, job);
     appendNoSoundMark(silent, job);
     expect(silent.children.map((c) => c.className)).toEqual(['rj-partial', 'rj-no-sound']);

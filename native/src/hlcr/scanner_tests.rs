@@ -728,7 +728,7 @@ fn test_a_test_captures_take_is_not_listed_for_rendering() {
 /// take folders is still a take, for the capture side and Render Studio
 /// alike, and scans as one with no sound.
 #[test]
-fn an_hlae_take_with_no_sound_is_renderable_and_scans_as_silent() {
+fn an_hlae_take_with_no_sound_is_renderable_and_scans_as_one() {
     for (name, write) in [
         (
             "bmp",
@@ -752,7 +752,7 @@ fn an_hlae_take_with_no_sound_is_renderable_and_scans_as_silent() {
         let clips = scan(&root);
         assert_eq!(clips.len(), 1, "{name}: {clips:?}");
         let clip = &clips[0];
-        assert!(clip.is_silent, "{name}");
+        assert!(clip.has_no_sound, "{name}");
         assert_eq!(clip.wav_file, None, "{name}");
         assert_eq!(clip.clip_type, ClipType::Single, "{name}");
         assert_eq!(
@@ -779,41 +779,73 @@ fn a_silent_obs_video_in_an_hlae_take_folder_is_still_not_renderable() {
     }
 }
 
+/// OBS's Custom Output (FFmpeg) can write an AVI, so a muted OBS take in
+/// `take0000/all/video.avi` looks like an HLAE one on disk. The capture mode
+/// its `dodstudio_take.json` records says it is OBS's: not a take with no
+/// sound (#2300). The same take recorded by HLAE is still one.
+#[test]
+fn a_silent_avi_that_obs_recorded_is_not_a_take_with_no_sound() {
+    for (mode, admitted) in [
+        (crate::patch::CaptureMode::Obs, false),
+        (crate::patch::CaptureMode::DirectToVideo, true),
+    ] {
+        let mode = mode.to_str_id();
+        let root = scratch(&format!("silent_avi_recorded_{mode}"));
+        let block = root.join("dodstudio_chain_01_b0");
+        let take = block.join("take0000");
+        write_video(&take, "all", &build_avi(30, Some(30)));
+        let meta = crate::hlcr::take_meta::SessionMeta {
+            settings: Some(crate::hlcr::take_settings::CaptureSettings {
+                mode: mode.to_string(),
+                ..Default::default()
+            }),
+            ..crate::hlcr::take_meta::SessionMeta::new("s", 60)
+        };
+        crate::hlcr::take_meta::write(&block, &meta).unwrap();
+        assert_eq!(is_renderable_take(&take), admitted, "{mode}");
+        assert_eq!(is_renderable_take(&block), admitted, "{mode}: the block");
+        assert_eq!(scan(&root).len(), usize::from(admitted), "{mode}");
+    }
+}
+
 /// An OBS take keeps its own sound: it is never marked as having none.
 #[test]
-fn an_obs_take_is_never_marked_silent() {
+fn an_obs_take_is_never_marked_as_having_no_sound() {
     let root = scratch("obs_not_silent");
     let take = root.join("b0").join("take0000");
     write_named_video(&take, "all", "mp4", &mp4_with_audio());
     let clips = scan(&root);
     assert_eq!(clips.len(), 1);
-    assert!(!clips[0].is_silent);
+    assert!(!clips[0].has_no_sound);
     assert!(clip_is_skip_eligible(&clips[0]));
 }
 
 /// A take with a wav is never marked as having no sound.
 #[test]
-fn a_take_with_a_wav_is_never_marked_silent() {
+fn a_take_with_a_wav_is_never_marked_as_having_no_sound() {
     let root = scratch("wav_not_silent");
     let take = root.join("b0").join("take0000");
     write_frames(&take, "all");
     std::fs::write(take.join("sound.wav"), b"wav").unwrap();
     let clips = scan(&root);
     assert_eq!(clips.len(), 1);
-    assert!(!clips[0].is_silent);
+    assert!(!clips[0].has_no_sound);
 }
 
 /// #2300: an HLAE HUD take with its sound off scans as both clips, each
 /// with no sound, since the render gives each a silent track.
 #[test]
-fn an_hlae_hud_take_with_no_sound_scans_both_clips_as_silent() {
+fn an_hlae_hud_take_with_no_sound_scans_both_clips_as_having_none() {
     let root = scratch("silent_hud");
     let take = root.join("b0").join("take0000");
     for stream in ["all", "hudColor", "hudAlpha"] {
         write_frames(&take, stream);
     }
     let clips = scan(&root);
-    let kinds: Vec<_> = clips.iter().map(|c| (c.clip_type, c.is_silent)).collect();
+    let kinds: Vec<_> = clips
+        .iter()
+        .map(|c| (c.clip_type, c.has_no_sound))
+        .collect();
     assert_eq!(
         kinds,
         vec![(ClipType::Single, true), (ClipType::HudOnly, true)],
@@ -825,7 +857,7 @@ fn an_hlae_hud_take_with_no_sound_scans_both_clips_as_silent() {
 /// A HUD pair whose halves HLAE didn't write (OBS videos) isn't bundled as
 /// a take with no sound just because `all` is an HLAE stream.
 #[test]
-fn a_silent_hlae_all_with_non_hlae_hud_halves_admits_only_all() {
+fn an_hlae_all_with_no_sound_and_non_hlae_hud_halves_admits_only_all() {
     let root = scratch("silent_all_obs_hud");
     let take = root.join("b0").join("take0000");
     write_frames(&take, "all");
@@ -834,11 +866,11 @@ fn a_silent_hlae_all_with_non_hlae_hud_halves_admits_only_all() {
     let clips = scan(&root);
     assert_eq!(clips.len(), 1, "{clips:?}");
     assert_eq!(clips[0].clip_type, ClipType::Single);
-    assert!(clips[0].is_silent);
+    assert!(clips[0].has_no_sound);
 }
 
 /// HLAE names its take folders `take` and digits; anything else is not
-/// one, so a folder of pictures elsewhere never counts as a silent take.
+/// one, so a folder of pictures elsewhere never counts as a take with no sound.
 #[test]
 fn only_hlaes_numbered_folders_count_as_its_take_folders() {
     for name in ["take0000", "take0012", "Take0001", "TAKE7"] {
@@ -873,18 +905,18 @@ fn hlae_streams_are_frame_sequences_and_avis() {
     assert!(!is_hlae_stream(&root.join("empty")));
 }
 
-/// An autosave from before #2300 has no `is_silent`: it loads as a take with
+/// An autosave from before #2300 has no `has_no_sound`: it loads as a take with
 /// sound, and a take with sound saves without the field.
 #[test]
-fn a_saved_clip_without_is_silent_loads_as_one_with_sound() {
+fn a_saved_clip_without_has_no_sound_loads_as_one_with_sound() {
     let clip: ClipData = serde_json::from_str(&old_clip_json("single")).unwrap();
-    assert!(!clip.is_silent);
+    assert!(!clip.has_no_sound);
     let saved = serde_json::to_string(&clip).unwrap();
-    assert!(!saved.contains("is_silent"), "{saved}");
-    let silent = ClipData {
-        is_silent: true,
+    assert!(!saved.contains("has_no_sound"), "{saved}");
+    let no_sound = ClipData {
+        has_no_sound: true,
         ..clip
     };
-    let back: ClipData = serde_json::from_str(&serde_json::to_string(&silent).unwrap()).unwrap();
-    assert!(back.is_silent);
+    let back: ClipData = serde_json::from_str(&serde_json::to_string(&no_sound).unwrap()).unwrap();
+    assert!(back.has_no_sound);
 }

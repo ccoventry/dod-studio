@@ -38,7 +38,7 @@ fn clip_for(take_folder: &Path, video: Option<&str>, hud: bool) -> ClipData {
         video_file: video.map(str::to_string),
         alpha_folder: hud.then(|| "hudalpha".to_string()),
         partial: None,
-        is_silent: false,
+        has_no_sound: false,
     }
 }
 
@@ -296,13 +296,13 @@ fn a_take_with_no_sound_renders_in_one_piece() {
     for hud in [false, true] {
         let with_wav = job_for(clip_for(&take, None, hud), config());
         assert!(prepare(&with_wav, FPS).is_some(), "hud {hud}: with its wav");
-        let silent = ClipData {
+        let no_sound = ClipData {
             wav_file: None,
-            is_silent: true,
+            has_no_sound: true,
             ..clip_for(&take, None, hud)
         };
         assert!(
-            prepare(&job_for(silent, config()), FPS).is_none(),
+            prepare(&job_for(no_sound, config()), FPS).is_none(),
             "hud {hud}: with no sound"
         );
     }
