@@ -4,7 +4,7 @@
 //! are told from (`studio/src/highlight_tags.js`, which holds the cutoffs).
 //!
 //! Only a POV demo has it, and only for its recorder: an HLTV demo carries
-//! nobody's ammo or zoom.
+//! nobody's ammo or zoom, and its proxy's slot can be a player's too.
 //!
 //! - **Which round.** `CurWeapon` comes for each round fired, and the round
 //!   that killed comes in the same packet as its `DeathMsg`, or within
@@ -13,9 +13,10 @@
 //!   long the gun was quiet before and after, so pairing waits for the demo's
 //!   end.
 //! - **Which zoom.** `fov` in `svc_clientdata` is the server's own word (the
-//!   `Scope` message only says it changed, and drifts once one is missed). It
-//!   is read where the fire key went down, not at the kill: by then a bolt
-//!   rifle may already have left its scope.
+//!   `Scope` message only says it changed, and drifts once one is missed). A
+//!   kill counts as zoomed when any frame from the fire key going down to the
+//!   kill was: at the press the server's word is a round trip old (a
+//!   quickscope), and by the kill a bolt rifle may have left its scope.
 
 use crate::entity_replay::{ClientDataReplay, EntityFields, field_f32};
 use crate::wire_index::wire_slot;
@@ -42,8 +43,8 @@ const ZOOMED_BELOW: f32 = 89.0;
 /// What the recorder's own frames say about a kill they made.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RecorderShot {
-    /// Looking through a scope when they fired; `None` before the demo has
-    /// said what they see.
+    /// Looking through a scope as they fired; `None` when the demo hasn't
+    /// said what they saw.
     pub zoomed: Option<bool>,
     /// Seconds since the round before from the same gun, at most
     /// 10. 0 when the demo reports two rounds at once. `None` when
@@ -99,6 +100,8 @@ pub(crate) struct ShotTracker {
     clip: Option<(Weapon, u8)>,
     rounds: Vec<Round>,
     pending: Vec<Pending>,
+    /// An HLTV proxy recorded the demo: nothing here is about a player.
+    hltv: bool,
 }
 
 impl ShotTracker {
@@ -122,8 +125,9 @@ impl ShotTracker {
         self.held = held;
     }
 
-    /// The zoom at the press that made a kill at `at`, or at the kill when
-    /// there was none in time (a held trigger).
+    /// Whether the recorder was zoomed at any frame from the press that made
+    /// a kill at `at` to the kill, or at the kill alone when there was no
+    /// press in time (a held trigger).
     fn zoom_of_kill(&self, at: f32) -> Option<bool> {
         let fired = self
             .pressed_at
@@ -132,8 +136,9 @@ impl ShotTracker {
         self.zoom
             .iter()
             .rev()
-            .find(|(t, _)| *t <= fired)
-            .and_then(|(_, zoomed)| *zoomed)
+            .filter(|(t, _)| (fired..=at).contains(t))
+            .filter_map(|(_, zoomed)| *zoomed)
+            .reduce(|a, b| a || b)
     }
 
     fn cur_weapon(&mut self, at: f32, weapon: &Weapon, clip: u8) {
@@ -163,11 +168,15 @@ impl ShotTracker {
         if round.count > 1 {
             return Some((0.0, 0.0));
         }
+        // A drop of more than one is no shot: over 153 POV demos it was only
+        // ever the gun being taken away, at a round's end
+        // (`goldsrc-hooks/src/pov_recorder_shots.rs`).
         let gap = |other: Option<&&Round>| {
             other.map_or(QUIET_CAP, |r| (r.at - round.at).abs().min(QUIET_CAP))
         };
-        let before = index.checked_sub(1).and_then(|i| of_gun.get(i));
-        Some((gap(before), gap(of_gun.get(index + 1))))
+        let before = of_gun[..index].iter().rev().find(|r| r.count == 1);
+        let after = of_gun[index + 1..].iter().find(|r| r.count == 1);
+        Some((gap(before), gap(after)))
     }
 }
 
@@ -195,6 +204,9 @@ pub fn use_recorder_shot_updates(state: &mut AnalyzerState, event: &AnalyzerEven
         AnalyzerEvent::EngineMessage(EngineMessage::SvcServerInfo(_)) => {
             state.shots.fov = ClientDataReplay::default();
         }
+        AnalyzerEvent::EngineMessage(message) if crate::is_hltv_message(message) => {
+            state.shots.hltv = true;
+        }
         AnalyzerEvent::EngineMessage(message @ EngineMessage::SvcClientData(_)) => {
             state.shots.fov.apply(message);
         }
@@ -203,7 +215,8 @@ pub fn use_recorder_shot_updates(state: &mut AnalyzerState, event: &AnalyzerEven
         }
         AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death)) => {
             // `use_position_updates` keeps no kill without a victim.
-            let by_recorder = state.pov_player_index.is_some()
+            let by_recorder = !state.shots.hltv
+                && state.pov_player_index.is_some()
                 && wire_slot(death.killer_client_index) == state.pov_player_index
                 && death.victim_client_index != death.killer_client_index
                 && death.victim_client_index != 0;
@@ -285,17 +298,82 @@ mod tests {
     }
 
     #[test]
-    fn the_zoom_is_read_where_the_fire_key_went_down() {
-        let mut shots = ShotTracker {
-            zoom: VecDeque::from([(1.0, Some(true)), (1.1, Some(true)), (1.2, Some(false))]),
-            ..Default::default()
+    fn a_gun_taken_away_is_no_round() {
+        let shots = fired(
+            Weapon::Bar,
+            &[(1.0, 20), (2.0, 0), (3.0, 20), (9.0, 19), (9.5, 0)],
+        );
+        assert_eq!(shots.quiet_around(9.0, &Weapon::Bar), Some((10.0, 10.0)));
+    }
+
+    #[test]
+    fn zoomed_anywhere_from_the_press_to_the_kill_is_zoomed() {
+        let zoomed_at = |frames: &[(f32, Option<bool>)], pressed_at, kill| {
+            ShotTracker {
+                zoom: frames.iter().copied().collect(),
+                pressed_at,
+                ..Default::default()
+            }
+            .zoom_of_kill(kill)
         };
+        let (no, yes) = (Some(false), Some(true));
+        // Scoped at the press, out of it by the kill; and the other way, a
+        // quickscope the server hadn't answered yet at the press.
+        let left = [(1.0, yes), (1.1, yes), (1.2, no)];
+        let quick = [(1.0, no), (1.1, no), (1.2, yes)];
+        assert_eq!(zoomed_at(&left, Some(1.1), 1.2), yes);
+        assert_eq!(zoomed_at(&quick, Some(1.1), 1.2), yes);
+        // A noscope soon after leaving the scope, before any press.
+        assert_eq!(zoomed_at(&left, Some(1.2), 1.2), no);
         // No press in time: what they saw at the kill.
-        assert_eq!(shots.zoom_of_kill(1.25), Some(false));
-        shots.pressed_at = Some(1.1);
-        assert_eq!(shots.zoom_of_kill(1.25), Some(true));
-        assert_eq!(shots.zoom_of_kill(9.0), Some(false));
-        assert_eq!(ShotTracker::default().zoom_of_kill(1.0), None);
+        assert_eq!(zoomed_at(&left, Some(0.1), 1.2), no);
+        assert_eq!(zoomed_at(&left, None, 1.2), no);
+        assert_eq!(zoomed_at(&[(1.2, None)], None, 1.2), None);
+        assert_eq!(zoomed_at(&[], None, 1.2), None);
+    }
+
+    #[test]
+    fn the_field_of_view_comes_from_the_clientdata_deltas() {
+        use crate::entity_replay::tests::delta;
+        use crate::position::tests::client_data;
+        let mut state = AnalyzerState::default();
+        let mut see = |sequence, against, fields: &[(&str, f32)]| {
+            state.shots.fov.begin_frame(sequence);
+            let message = client_data(against, delta(fields));
+            use_recorder_shot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+            state.shots.frame(sequence as f32, 0);
+            state.shots.zoom_of_kill(sequence as f32)
+        };
+        assert_eq!(see(1, None, &[("fov", 90.0)]), Some(false));
+        assert_eq!(see(2, Some(1), &[("fov", 20.0)]), Some(true));
+        // Only what changed is sent.
+        assert_eq!(see(3, Some(2), &[("origin[0]", 1.0)]), Some(true));
+        assert_eq!(see(4, Some(3), &[("fov", 90.0)]), Some(false));
+    }
+
+    #[test]
+    fn an_hltv_demo_has_no_recorder_to_ask() {
+        let kill = |hltv| {
+            let mut state = AnalyzerState {
+                pov_player_index: Some(0),
+                ..Default::default()
+            };
+            state.shots.hltv = hltv;
+            crate::position::tests::death(&mut state, 1, 2, Weapon::Springfield);
+            for event in [
+                AnalyzerEvent::UserMessage(UserMessage::DeathMsg(dod::DeathMsg {
+                    killer_client_index: 1,
+                    victim_client_index: 2,
+                    weapon: Weapon::Springfield,
+                })),
+                AnalyzerEvent::Finalization,
+            ] {
+                use_recorder_shot_updates(&mut state, &event);
+            }
+            state.kill_positions[0].shot
+        };
+        assert!(kill(false).is_some());
+        assert!(kill(true).is_none());
     }
 
     #[test]

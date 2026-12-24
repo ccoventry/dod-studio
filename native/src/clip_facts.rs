@@ -122,6 +122,33 @@ mod tests {
         assert_eq!(faction_name(None, false), "Unknown");
     }
 
+    /// The names `studio/src/highlight_tags.js` reads, and a saved project
+    /// reads back.
+    #[test]
+    fn a_kills_shot_is_one_flat_object_and_null_without_one() {
+        let shots = vec![
+            None,
+            Some(KillShot {
+                shot: RecorderShot {
+                    zoomed: Some(false),
+                    quiet_before: Some(10.0),
+                    quiet_after: None,
+                },
+                distance: Some(612.0),
+            }),
+        ];
+        let json = serde_json::to_value(&shots).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([
+                null,
+                {"zoomed": false, "quiet_before": 10.0, "quiet_after": null, "distance": 612.0},
+            ])
+        );
+        let read: Vec<Option<KillShot>> = serde_json::from_value(json).unwrap();
+        assert_eq!(read, shots);
+    }
+
     #[test]
     fn a_streaks_facts_carry_each_kills_headshot_and_flag_tags() {
         let path = concat!(
