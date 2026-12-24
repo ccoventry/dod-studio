@@ -51,7 +51,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // one more condition, that a Test Capture keeps its take. Raised to 2292
     // by #2113's round-5 review: that rule is its own small fn,
     // renders_while_capturing, so its three conditions have a test.
-    ("studio/src-tauri/src/capture_manager.rs", 2292),
+    // 2297 by #2115: mark_cut_short writing the cut OBS clip into its take's
+    // state (the writing is `native::obs::take_state::note_cut_by_batch_end`).
+    ("studio/src-tauri/src/capture_manager.rs", 2297),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -117,8 +119,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
-    // catalog for every `native` area, so it grows with the app.
-    ("native/src/messages.rs", 2237),
+    // catalog for every `native` area, so it grows with the app. Raised from
+    // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
+    ("native/src/messages.rs", 2300),
     // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
     // its `mod tests;` (`CameraView` and the camera pose lookups) went
     // uncounted until the count stopped ending at an out-of-line test module.

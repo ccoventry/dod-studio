@@ -1,6 +1,7 @@
 // partial_take.js
 // The Render tab's mark on a partial OBS take (#2110): a take OBS started
-// late (#1109), one whose stop failed (#2066), or one Studio never saw stop.
+// late (#1109), one the batch's end cut (#2115), one whose stop failed
+// (#2066), or one Studio never saw stop.
 // The scan reads why from the OBS state beside the take (`partial` on each
 // row); the row says it beside the take's name, and take cleanup leaves the
 // take alone, so the tooltip says that too.
@@ -16,6 +17,7 @@ export function partialTakeMark(partial) {
     // In ms, as the activity log and Last Batch say it: a late start can be
     // a few tens of ms, which seconds round to nothing.
     case 'started_late': why = R.partialTakeStartedLate(Math.round(Number(partial.ms) || 0)); break;
+    case 'cut_by_batch_end': why = R.PARTIAL_TAKE_CUT_BY_BATCH_END; break;
     case 'salvaged': why = R.PARTIAL_TAKE_SALVAGED; break;
     case 'not_stopped': why = R.PARTIAL_TAKE_NOT_STOPPED; break;
     case 'unreadable': why = R.PARTIAL_TAKE_UNREADABLE; break;
