@@ -368,12 +368,16 @@ is the complete list):
   From here live in `src/review_ask.rs`. The answer comes from keys on the game screen (Y M N R B Space S,
   ESC for the Review tab), while a highlight plays (#1141) or at its end,
   through `client.dll`'s `HUD_Key_Event`, with a box
-  drawn from `HUD_Redraw` saying which highlight plays, whose, its kill range
-  (with the scan's in grey beside it when it was changed) and its whole
-  note, labels and values in two colours (#660, #1399, #1437,
-  `src/review_keys.rs`, `src/review_header.rs`; where the review is, demo
-  and highlight and overall, in `src/review_progress.rs`, #1583); Up and Down step the speed
-  through 0.25x to 4x while it plays (`src/review_speed.rs`).
+  drawn from `HUD_Redraw` saying which highlight plays, whose, from which
+  demo file, its kill range (with the scan's in grey beside it when it was
+  changed) and how long it lasts, and its whole note, labels and values in
+  two colours (#660, #1399, #1437, #1601, `src/review_keys.rs`,
+  `src/review_keys_draw.rs`, `src/review_header.rs`; where the review is,
+  demo and highlight and overall, in `src/review_progress.rs`, #1583); Up and
+  Down step the speed through 0.25x to 4x while it plays
+  (`src/review_speed.rs`), and PgDn and PgUp jump to the next or previous
+  demo (#1601). The queue file Studio writes is read in
+  `src/review_queue_file.rs`.
   `ds_ui_review_keys 0` pauses on the Review tab instead. A load past a
   minute says so on the box and the tab, and one still loading after three
   is stopped (`disconnect`) and ends the review (#1994), except at the
