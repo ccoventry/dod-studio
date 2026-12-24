@@ -1,0 +1,30 @@
+name: Trial of the rebuild stamp (throwaway)
+on:
+  push:
+    branches: [ci/trial-2197-stamp]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_VERSION: "0.2.1"
+      WORKFLOW_SHA: ${{ github.workflow_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v0.2.1
+          fetch-depth: 0
+      - name: Without the prefix
+        shell: bash
+        continue-on-error: true
+        run: git show "$WORKFLOW_SHA:.github/scripts/stamp_lock_version.py" | head -3
+      - name: As the release does it
+        shell: bash
+        run: |
+          MSYS_NO_PATHCONV=1 git show "$WORKFLOW_SHA:.github/scripts/stamp_lock_version.py" > "$RUNNER_TEMP/stamp_lock_version.py"
+          python "$RUNNER_TEMP/stamp_lock_version.py" --package desktop-studio --version "$RELEASE_VERSION"
+          grep -A1 'name = "desktop-studio"' Cargo.lock
+          sed -i "s/^version = \".*\"/version = \"${RELEASE_VERSION}\"/" studio/src-tauri/Cargo.toml
+          cargo fetch --locked && echo FETCH_LOCKED_OK
