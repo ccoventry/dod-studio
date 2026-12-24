@@ -74,7 +74,10 @@ fn run_analyze_subcommand(demo_paths: Vec<PathBuf>, output_format: OutputFormat)
     let mut analyses = vec![];
     for p in &demo_paths {
         match run_analyzer(p) {
-            Ok(res) => analyses.push(res),
+            Ok(res) => {
+                report_invalid_lifespans(p, &res.1.state);
+                analyses.push(res);
+            }
             Err(e) => {
                 eprintln!("{}", messages::cli_error_analyzing(p.display(), e));
             }
@@ -88,6 +91,19 @@ fn run_analyze_subcommand(demo_paths: Vec<PathBuf>, output_format: OutputFormat)
             println!("{output}");
         }),
     };
+}
+
+/// Says on stderr, once per demo, how many lives the lifespan columns leave
+/// out, so the JSON or Markdown on stdout stays clean (#1998).
+fn report_invalid_lifespans(path: &std::path::Path, state: &AnalyzerState) {
+    let count: usize = state
+        .players
+        .iter()
+        .map(|player| player.invalid_lifespans())
+        .sum();
+    if count > 0 {
+        eprintln!("{}", messages::cli_invalid_lifespans(path.display(), count));
+    }
 }
 
 /// Converts each protocol-47 demo to a protocol-48 copy (#239), beside it as
