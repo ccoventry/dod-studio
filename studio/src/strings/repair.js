@@ -11,7 +11,7 @@ export const cutOffDemo = (clock) => `Damaged demo: ${cutOffDamage(clock)}`;
 
 // What Highlight Details' damage line adds once it knows what Repair offers.
 // Offered is not promised (#1974): the rest of the recording after the break
-// may not read, and only a repair finds that out. While the check is out
+// may not be readable, and only a repair finds that out. While the check is out
 // ('checking') the line adds nothing.
 const DETAIL_OFFER = {
   offered: ' Repair may recover some of them.',
@@ -113,7 +113,7 @@ export const REPAIR_STRINGS = {
   REPAIR: {
     TAB: 'Damaged Demos',
     TITLE: 'Damaged Demos',
-    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap could not be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
+    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap can't be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
     RECURSIVE: 'Include subfolders',
     FIND_BUTTON: 'Find Damaged Demos',
     CANCEL_BUTTON: 'Cancel',
