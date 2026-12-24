@@ -356,6 +356,39 @@ fn only_a_queued_rows_new_folders_are_logged() {
     );
 }
 
+/// A take in a capture folder only its project names can be deleted once its
+/// recovered render finished, though the project wasn't opened since the
+/// restart; what is no take in that folder is still refused.
+#[test]
+fn a_recovered_takes_own_capture_folder_is_known_after_a_restart() {
+    let (manager, dir, path) = empty_manager("rm_1361_captures");
+    let captures = dir.path().join("captures");
+    let take = captures.join("session_1").join("block_1");
+    std::fs::create_dir_all(take.join("all")).expect("make take");
+    std::fs::write(take.join("all").join("00000.bmp"), b"BM").expect("frame");
+    std::fs::write(take.join("sound.wav"), b"RIFF").expect("sound");
+    let own = captures.display().to_string();
+    manager
+        .project_folders()
+        .open("a", std::slice::from_ref(&own), &[]);
+    let source = ExportSource::now(&manager.export_dirs, &manager.project_folders);
+    let exports = JobExportDirs::new(&[], source);
+    queue_take_from(&manager, &path, &take.display().to_string(), exports);
+
+    let after_restart = RenderManager::new();
+    let projects = after_restart.project_folders();
+    assert_eq!(projects.known_captures(), Vec::<PathBuf>::new());
+    after_restart
+        .recover_from(&path, &super::autosave::fixtures::settings())
+        .expect("recovers");
+    assert_eq!(projects.known_captures(), vec![captures.clone()]);
+    let known = projects.known_captures();
+    let plan = |folder: &Path| native::hlcr::take_delete::plan_take_deletion(folder, &known);
+    assert_eq!(plan(&take).expect("a take").take_folder, take);
+    assert!(plan(&captures.join("session_1")).is_err());
+    assert!(plan(dir.path()).is_err());
+}
+
 /// "Resumable renders" off (#1451): the cleanup before a batch makes room
 /// for the clips alone, with no fallback, so no take goes for segments.
 #[test]
@@ -948,6 +981,7 @@ fn ended_job(frames: usize, take_fps: Option<u32>, video: bool) -> RenderJobRunt
         fps: 60,
         take_fps,
         export_dirs: no_export_dirs(),
+        capture_dir: None,
         history: Vec::new(),
         current_attempt: Some(2_000),
         attempt_clock: None,

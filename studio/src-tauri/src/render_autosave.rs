@@ -97,6 +97,10 @@ fn autosave_job_of(j: &RenderJobRuntime) -> AutosaveJob {
                 .collect(),
         ),
         export_project: j.export_dirs.project().map(str::to_string),
+        capture_directory: j
+            .capture_dir
+            .as_ref()
+            .map(|d| d.to_string_lossy().into_owned()),
         // A stub from an older file stays a stub, so a recovery after this
         // write still asks for a scan instead of failing at the audio check.
         clip: (!is_stub_clip(&j.clip)).then(|| j.clip.clone()),
@@ -249,6 +253,12 @@ fn read_autosave(path: &Path) -> Option<RenderSessionData> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+/// The capture folders of projects' own that the takes of `session` are in.
+pub(super) fn capture_directories(session: &RenderSessionData) -> Vec<String> {
+    let jobs = session.jobs.iter();
+    jobs.filter_map(|j| j.capture_directory.clone()).collect()
+}
+
 /// The autosave's entry for the row rendering `clip`, found by take folder
 /// and stream rather than by job id: a scan merges into the list (#772), so
 /// an id is not the row's place in the autosave. A recovered stub saved
@@ -374,8 +384,8 @@ fn recovery_summary(session: RenderSessionData) -> Option<RenderAutosaveSummary>
 
 /// The batch-wide settings a recovered batch takes from Settings, the same
 /// ones the Render tab puts in a scan's payload. The autosave doesn't hold
-/// them, but for a project's own export folders, which each job carries
-/// (`JobExportDirs::recovered`).
+/// them, but for a project's own folders, which each job carries
+/// (`JobExportDirs::recovered`, `RenderJobRuntime::capture_dir`).
 pub(super) struct RecoverySettings {
     ffmpeg_path: Option<String>,
     export_directories: Vec<String>,
@@ -507,6 +517,7 @@ pub(super) fn recovered_jobs(
                     &recovery.export_directories,
                     live,
                 ),
+                capture_dir: rj.capture_directory.as_ref().map(PathBuf::from),
                 history: history_for(&rj.take_folder),
                 current_attempt: None,
                 attempt_clock: None,
@@ -550,6 +561,7 @@ pub(super) mod fixtures {
             take_fps: None,
             export_directories: None,
             export_project: None,
+            capture_directory: None,
             clip: with_clip.then(|| clip(&take_folder)),
             take_folder,
         }

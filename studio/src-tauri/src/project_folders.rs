@@ -65,6 +65,9 @@ struct Named {
     /// The names projects had before they were renamed or first saved, for a
     /// render queued under one by a scan that was running then.
     renamed: BTreeMap<ProjectKey, ProjectKey>,
+    /// The capture folders that takes of a recovered render batch are in,
+    /// until this run ends: their projects may not have been opened in it.
+    recovered_captures: Vec<PathBuf>,
 }
 
 /// The folders named by the projects opened in this run. A clone shares them.
@@ -155,6 +158,34 @@ impl ProjectFolders {
         read_or_recover(&self.0).renamed.get(key).cloned()
     }
 
+    /// The takes of a recovered render batch are in `folders`, capture
+    /// folders the recovery file kept with them.
+    pub fn remember_recovered_captures(&self, folders: &[String]) {
+        let (folders, _) = usable(folders);
+        let mut named = write_or_recover(&self.0);
+        for folder in folders {
+            if !named.recovered_captures.contains(&folder) {
+                named.recovered_captures.push(folder);
+            }
+        }
+    }
+
+    /// Every capture folder a project of this run, or a recovered render,
+    /// names.
+    pub fn known_captures(&self) -> Vec<PathBuf> {
+        let mut all = self.of_all(|f| &f.capture);
+        all.extend(read_or_recover(&self.0).recovered_captures.iter().cloned());
+        all
+    }
+
+    /// The one of [`Self::known_captures`] that `take_folder` is in.
+    pub fn capture_folder_of(&self, take_folder: &str) -> Option<PathBuf> {
+        let take = folder_key(take_folder);
+        self.known_captures()
+            .into_iter()
+            .find(|dir| take.starts_with(&format!("{}\\", folder_key(&dir.to_string_lossy()))))
+    }
+
     fn of_open(&self, pick: impl Fn(&Folders) -> &Vec<PathBuf>) -> Vec<PathBuf> {
         let named = read_or_recover(&self.0);
         let open = named.open.as_ref().and_then(|key| named.projects.get(key));
@@ -230,11 +261,12 @@ pub(crate) fn capture_dirs(app: &AppHandle) -> Vec<PathBuf> {
     joined(&configured_capture_dirs(app), own)
 }
 
-/// [`capture_dirs`] and those of every project opened in this run: the places
+/// [`capture_dirs`], those of every project opened in this run and those the
+/// takes of a recovered render batch are in: the places
 /// a take the Render tab lists, or one whose clip just finished, is deleted
 /// from.
 pub(crate) fn known_capture_dirs(app: &AppHandle) -> Vec<PathBuf> {
-    let all = app.state::<ProjectFolders>().of_all(|f| &f.capture);
+    let all = app.state::<ProjectFolders>().known_captures();
     joined(&configured_capture_dirs(app), all)
 }
 
@@ -419,6 +451,22 @@ mod tests {
         folders.rename(&old, &new);
         folders.open("a.json", &[], &[]);
         assert_eq!(folders.renamed(&old), None);
+    }
+
+    /// A recovered take's folder is known for deleting that take, but it is
+    /// no folder in effect.
+    #[test]
+    fn a_recovered_takes_capture_folder_is_known_but_not_in_effect() {
+        let folders = ProjectFolders::default();
+        folders.remember_recovered_captures(&[full("own"), "relative".into(), full("own")]);
+        assert_eq!(folders.known_captures(), paths(&["own"]));
+        assert!(folders.of_open(|f| &f.capture).is_empty());
+        let take = full("own/session_1/block_1");
+        assert_eq!(
+            folders.capture_folder_of(&take.to_uppercase()),
+            Some(PathBuf::from(full("own")))
+        );
+        assert_eq!(folders.capture_folder_of(&full("own-too/s/b")), None);
     }
 
     #[test]

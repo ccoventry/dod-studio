@@ -55,8 +55,8 @@ mod job_view;
 mod start;
 pub use autosave::RenderAutosaveSummary;
 use autosave::{
-    RecoverySettings, autosave_path, mark_finished_in_autosave_to, recovered_config,
-    recovered_jobs, write_autosave_to,
+    RecoverySettings, autosave_path, capture_directories, mark_finished_in_autosave_to,
+    recovered_config, recovered_jobs, write_autosave_to,
 };
 use clear::ClearOutcome;
 pub use job_view::RenderJobView;
@@ -145,6 +145,9 @@ struct RenderJobRuntime {
     /// The folders this job renders to, its project's own (#1085): one batch
     /// can hold the clips of several projects.
     export_dirs: JobExportDirs,
+    /// The project's own capture folder the take is in (#1085), for the
+    /// recovery file: `None` when only Configuration may name it.
+    capture_dir: Option<PathBuf>,
     /// This take's render history (#438), read from its `dodstudio_take.json`
     /// when the job is queued and kept current as attempts start and end.
     history: Vec<HistoryEntry>,
@@ -652,6 +655,8 @@ impl RenderManager {
         settings: &RecoverySettings,
     ) -> Vec<RenderJobView> {
         let jobs = recovered_jobs(&session, settings, &self.export_dirs);
+        self.project_folders
+            .remember_recovered_captures(&capture_directories(&session));
         match recovered_config(&session, settings) {
             Ok(config) => {
                 *lock_or_recover(&self.last_config) = Some(config);
@@ -742,6 +747,16 @@ impl RenderJobRuntime {
         self.current_attempt = Some(started);
         self.attempt_clock = Some(std::time::Instant::now());
         self.resumed = false;
+    }
+
+    /// Takes what `projects` knows of this row's project: the name it has
+    /// now, for a scan that was running as it was renamed, and which of the
+    /// projects' capture folders the take is in.
+    fn follow_project(&mut self, projects: &ProjectFolders) {
+        self.export_dirs.follow_rename(projects);
+        if self.capture_dir.is_none() {
+            self.capture_dir = projects.capture_folder_of(&self.clip.take_folder);
+        }
     }
 }
 

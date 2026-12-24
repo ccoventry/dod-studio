@@ -297,6 +297,7 @@ pub(super) fn merge_scan(
             fps: settings.fps,
             take_fps: take.take_fps,
             export_dirs: settings.export_dirs.clone(),
+            capture_dir: None,
             history: take.history,
             current_attempt: None,
             attempt_clock: None,
@@ -368,8 +369,7 @@ impl RenderManager {
         self.next_job_id.store(next_id, Ordering::SeqCst);
         *guard = merged;
         for job in guard.iter_mut() {
-            // For a scan that was running as its project was renamed.
-            job.export_dirs.follow_rename(&self.project_folders);
+            job.follow_project(&self.project_folders);
         }
         if !guard.is_empty() {
             write_autosave_to(autosave, &self.render_session, &guard, config);
@@ -431,6 +431,7 @@ mod tests {
             fps: 300,
             take_fps: None,
             export_dirs: export_dirs(),
+            capture_dir: None,
             history: Vec::new(),
             current_attempt: None,
             attempt_clock: None,
