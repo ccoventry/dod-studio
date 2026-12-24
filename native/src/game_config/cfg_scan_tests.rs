@@ -847,6 +847,56 @@ fn cl_lw_is_fatal_with_or_without_cheats() {
 }
 
 #[test]
+fn banned_commands_finds_a_refused_command_after_a_semicolon() {
+    // The game runs every `;`-separated command of a line, not only its
+    // first (#2233).
+    let hits = banned_commands(&["r_decals 64; host_framerate 1".to_string()]);
+    assert_eq!(
+        hits,
+        vec![(
+            "host_framerate".to_string(),
+            "r_decals 64; host_framerate 1".to_string()
+        )]
+    );
+}
+
+#[test]
+fn banned_commands_finds_a_refused_command_after_a_commented_out_one() {
+    // The game splits at `;` before it looks for `//`, so the command after
+    // a commented-out one still runs (#1960, #2233).
+    let hits = banned_commands(&["// x; host_framerate 1".to_string()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "host_framerate");
+}
+
+#[test]
+fn banned_commands_ignores_a_refused_command_inside_a_comment() {
+    let hits = banned_commands(&["echo hi // host_framerate 1".to_string()]);
+    assert!(hits.is_empty(), "{hits:?}");
+}
+
+#[test]
+fn scheduled_banned_commands_finds_r_decals_after_a_semicolon() {
+    let hits = scheduled_banned_commands(&["echo hi; r_decals 64".to_string()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "r_decals");
+}
+
+#[test]
+fn mid_demo_hazards_finds_a_fast_forward_cvar_after_a_semicolon() {
+    let hits = mid_demo_hazards(&["echo hi; fps_max 60".to_string()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].0, "fps_max");
+}
+
+#[test]
+fn a_line_with_two_refused_commands_names_both() {
+    let hits = banned_commands(&["host_framerate 1; r_norefresh 1".to_string()]);
+    let cvars: Vec<&str> = hits.iter().map(|(cvar, _)| cvar.as_str()).collect();
+    assert_eq!(cvars, ["host_framerate", "r_norefresh"]);
+}
+
+#[test]
 fn banned_commands_no_longer_catches_mirv_movie_filename() {
     let hits = banned_commands(&["mirv_movie_filename foo".to_string()]);
     assert!(hits.is_empty(), "{:?}", hits);
