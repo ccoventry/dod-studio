@@ -348,7 +348,10 @@ mod tests {
     #[test]
     fn a_test_ffmpeg_that_runs_is_used_and_none_is_a_skip() {
         let set = PathBuf::from("C:/ffmpeg/ffmpeg.exe");
-        assert_eq!(choose_test_ffmpeg(Some(set.clone()), |_| true), Some(set));
+        assert_eq!(
+            choose_test_ffmpeg(Some((TEST_FFMPEG_VAR, set.clone())), |_| true),
+            Some(set)
+        );
         assert_eq!(
             choose_test_ffmpeg(None, |p| p == Path::new("ffmpeg")),
             Some(PathBuf::from("ffmpeg"))
