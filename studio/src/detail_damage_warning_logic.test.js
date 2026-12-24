@@ -49,10 +49,10 @@ describe("the damage line's Repair words (#1974)", () => {
   it('says a saved repair that ends at the break recovered nothing after it', () => {
     const tried = { verdict: 'repaired', name: 'a_repaired.dem', gaps: 0, endsEarly: true };
     expect(R.detailDamaged('5:00', 'offered', tried))
-      .toBe(`${line} Repair saved a_repaired.dem, but the recording never resumes after this, so nothing after it could be recovered.`);
+      .toBe(`${line} Repair saved a_repaired.dem, but the rest of the recording after this could not be read, so nothing after it was recovered.`);
     // Some of the recording is back, not some highlights: that stretch may hold none.
     expect(R.detailDamaged('5:00', 'offered', { ...tried, gaps: 2 }))
-      .toBe(`${line} Repair saved a_repaired.dem: it recovers some of the recording after this, then the recording stops for good and the repair ends there.`);
+      .toBe(`${line} Repair saved a_repaired.dem: it recovers some of the recording after this, then the recording breaks again and the rest could not be read, so the repair ends there.`);
     expect(R.detailDamaged('5:00', 'offered', { ...tried, endsEarly: false })).toBe(`${line} Repair saved a_repaired.dem next to it.`);
   });
 
@@ -88,7 +88,7 @@ describe("the damage line's Repair words (#1974)", () => {
     // True for a file only cut off at its end (no more of it plays) and for
     // a repair that fails a check (nothing is saved).
     expect(R.HINT).not.toMatch(/more of it plays/);
-    expect(R.HINT).toContain('Repair cuts the gaps out and joins what reads after them; where the recording never picks up again, the repair ends there, and a repair that fails a check is not saved.');
+    expect(R.HINT).toContain('Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap could not be read, the repair ends there, and a repair that fails a check is not saved.');
   });
 });
 

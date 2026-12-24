@@ -10,8 +10,8 @@ const cutOffDamage = (clock) => `${cutOffPlays(clock)}${CUT_OFF_REPAIR_IF}`;
 export const cutOffDemo = (clock) => `Damaged demo: ${cutOffDamage(clock)}`;
 
 // What Highlight Details' damage line adds once it knows what Repair offers.
-// Offered is not promised (#1974): the recording may never resume after the
-// break, and only a repair finds that out. While the check is out
+// Offered is not promised (#1974): the rest of the recording after the break
+// may not read, and only a repair finds that out. While the check is out
 // ('checking') the line adds nothing.
 const DETAIL_OFFER = {
   offered: ' Repair may recover some of them.',
@@ -35,8 +35,8 @@ const detailTried = (tried) => {
     case 'repaired':
       if (!tried.endsEarly) return ` Repair saved ${tried.name} next to it.`;
       return tried.gaps > 0
-        ? ` Repair saved ${tried.name}: it recovers some of the recording after this, then the recording stops for good and the repair ends there.`
-        : ` Repair saved ${tried.name}, but the recording never resumes after this, so nothing after it could be recovered.`;
+        ? ` Repair saved ${tried.name}: it recovers some of the recording after this, then the recording breaks again and the rest could not be read, so the repair ends there.`
+        : ` Repair saved ${tried.name}, but the rest of the recording after this could not be read, so nothing after it was recovered.`;
     case 'refused': return ` Repair couldn't fix it: the repaired copy failed a check (${(tried.reasons || []).join('; ')}), so nothing was saved.`;
     case 'failed': return ` Repair failed: ${sentence(tried.error)}`;
     default: return '';
@@ -113,7 +113,7 @@ export const REPAIR_STRINGS = {
   REPAIR: {
     TAB: 'Damaged Demos',
     TITLE: 'Damaged Demos',
-    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the recording never picks up again, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
+    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the rest of the recording after a gap could not be read, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
     RECURSIVE: 'Include subfolders',
     FIND_BUTTON: 'Find Damaged Demos',
     CANCEL_BUTTON: 'Cancel',

@@ -167,7 +167,7 @@ export const repairableStatus = createRepairableCheck({ ask: demoRepairable, log
  * What a repair's RepairResult came to, as Highlight Details words it
  * (strings/repair.js, detailTried): `{ verdict: 'repaired', name, gaps,
  * endsEarly }` for a saved repair (`endsEarly`: the recording breaks once more
- * and never resumes, so the repair ends there), `{ verdict: 'refused',
+ * and the rest could not be read, so the repair ends there), `{ verdict: 'refused',
  * reasons }` for one that failed its checks, or null for an outcome that says
  * nothing new (cancelled, not damaged). Pure.
  */

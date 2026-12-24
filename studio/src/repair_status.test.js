@@ -220,7 +220,7 @@ describe('what the last repair of a demo came to', () => {
     expect(checker().status.lastTry(DAMAGED.path)).toBeNull();
   });
 
-  it('keeps a saved repair, with whether it ends at a break the recording never resumes after', () => {
+  it('keeps a saved repair, with whether it ends at a break past which the rest could not be read', () => {
     expect(repairTry(saved())).toEqual({ verdict: 'repaired', name: 'a_repaired.dem', gaps: 1, endsEarly: false });
     expect(repairTry(saved({ holes: [], ends_at_last_hole: true }))).toEqual({ verdict: 'repaired', name: 'a_repaired.dem', gaps: 0, endsEarly: true });
   });

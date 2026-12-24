@@ -16,8 +16,9 @@
 // repair cannot cut out, or whose repair is already split next to it, is not
 // told to repair. Until the repair check answers it says nothing of Repair,
 // and once a repair of the demo was tried it says what that came to in
-// place of the offer (#1974): a repair can end at a break the recording
-// never resumes after, or fail, and only trying finds that out.
+// place of the offer (#1974): a repair can end at a break past which the
+// rest of the recording could not be read, or fail, and only trying finds
+// that out.
 
 import { damagedRepairHint } from './queue_repair_hint.js';
 import { damagedParts, afterRollsHittingDamage, captureTail, secondsText, tellsToRepairFirst } from './detail_damage_warning_logic.js';
