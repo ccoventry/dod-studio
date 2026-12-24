@@ -394,10 +394,12 @@ pub(crate) const WAIT_FOR_RECORDING_LINE: &str =
 static RECORDING: AtomicBool = AtomicBool::new(false);
 
 /// Longest a clip waits for Studio's go-ahead with Studio still there. OBS
-/// starts in 59-85 ms (measured, `docs/obs_alternate_capture.md`), and
-/// Studio's own start, with its one retry, gives up after about 16 s; past
-/// 20 s the answer is lost, so the clip plays on and Studio's late-start
-/// check marks its take if OBS started after the clip did.
+/// starts in 59-85 ms (measured, `docs/obs_alternate_capture.md`). Studio's
+/// own start first waits up to 10 s for OBS to finish the last recording
+/// (#2027), then gives a start 0.75 s and a retried one 15 s more, so it
+/// can give up only after about 26 s; past 20 s the answer is lost, so the
+/// clip plays on and Studio's late-start check marks its take if OBS
+/// started after the clip did.
 const RECORDING_WAIT_MAX: Duration = Duration::from_secs(20);
 
 /// What a clip waiting for its recording does this frame.
@@ -565,14 +567,20 @@ fn end_without_studio(guard: &mut Option<Batch>, why: &str) {
 fn finish(guard: &mut Option<Batch>) {
     let Some(batch) = guard.take() else { return };
     say(&format!(
-        "done: {} demo(s) in {:.0} s{}",
+        "done: {} demo(s) in {:.0} s{}{}",
         batch.plan.demos.len(),
         batch.started.elapsed().as_secs_f64(),
         if batch.skipped.is_empty() {
             String::new()
         } else {
             format!(", {} skipped", batch.skipped.len())
-        }
+        },
+        // Where the last demo is as the `end` lines run: a Watch in Game
+        // pauses here (#2113).
+        crate::demo_seek::clock()
+            .filter(|c| c.active)
+            .map(|c| format!(", clock {:.3}", c.now))
+            .unwrap_or_default()
     ));
     for line in &batch.plan.end {
         run(line);

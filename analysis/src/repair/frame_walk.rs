@@ -77,10 +77,27 @@ impl Run {
     }
 }
 
+/// The earliest time a real frame carries. An HLTV proxy stamps the first
+/// frames of its demo, in the signon and at the start of playback, a little
+/// below zero: 4 to 6 frames, down to -0.0213 s, in 29 of the PRE install's
+/// 492 demos (`*_hltv`, `scrim_*`; measured 2026-12-16), and a 30th, saved by
+/// a #1134 test build, stamps every frame -0.000001 s. A walk that took only
+/// 0 and up stopped at the first frame of such a demo, which then read as
+/// damaged at 0:00 and never repaired (#2058). A second below zero is far
+/// below any of them. Floats bunch up near zero, so this time check passes
+/// about half of random 32-bit time fields (from 0 s it passed about a
+/// quarter): damage is turned away by the type and length checks, the parse
+/// checks, and the resume search, which never resumes before the time the
+/// recording had reached ahead of the hole (`bridge::next_resume`). The four
+/// multi-hole Monday demos of #15 repair byte for byte as they did from 0 s.
+const EARLIEST_FRAME_SECS: f32 = -1.0;
+/// The latest: more than a day of recording.
+const LATEST_FRAME_SECS: f32 = 100_000.0;
+
 /// A frame's time from its header at `at`, when it is a plausible one.
 pub(crate) fn frame_time(bytes: &[u8], at: usize) -> Option<f32> {
     let time = f32::from_bits(u32_at(bytes, at + 1)?);
-    (time.is_finite() && (0.0..=100_000.0).contains(&time)).then_some(time)
+    (time.is_finite() && (EARLIEST_FRAME_SECS..=LATEST_FRAME_SECS).contains(&time)).then_some(time)
 }
 
 /// The type byte at `at` when it is a frame type.
@@ -287,5 +304,19 @@ mod tests {
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
         let bytes = client_data(-3.0);
         assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+        let bytes = client_data(200_000.0);
+        assert_eq!(frame_end(&bytes, 0, bytes.len()), None);
+    }
+
+    /// An HLTV demo's first frames are stamped a little below zero (#2058).
+    #[test]
+    fn a_frame_stamped_a_little_below_zero_is_read() {
+        let mut bytes = client_data(-0.0213);
+        bytes.extend(client_data(-0.000_001));
+        bytes.extend(client_data(0.0));
+        let run = walk(&bytes, 0, bytes.len(), usize::MAX);
+        assert_eq!(run.frames, 3);
+        assert_eq!(run.cut, bytes.len());
+        assert_eq!(run.backwards, 0);
     }
 }

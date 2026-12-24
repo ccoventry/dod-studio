@@ -258,6 +258,33 @@ menu costs little at constant QP). A plain `disconnect` doesn't stall a seeking 
 hook moves on to the next clip, the missed `STOP_RECORD` closes the take at the next `AUDIO_SYNC`,
 and OBS ignored the `StartRecord` sent right after that stop (now sent again once).
 
+**A start sent while OBS is still finishing the last recording is ignored, and `GetRecordStatus`
+says "recording" meanwhile (#2027).** obs-websocket's `StartRecord` refuses only while the
+frontend's recording flag is up, and that drops at `OUTPUT_STOPPED`; OBS's own start then returns
+silently while the output is still active, and `GetRecordStatus` reads that output's
+`outputActive`. With the encoder behind (28% of frames skipped), the output stayed active 2 s past
+`OUTPUT_STOPPED` (4.5 s after `StopRecord`): a start 0.36 s after the stop was dropped, the status
+check counted the last clip's output as this one's, and the clip's take folder stayed empty; its
+`StopRecord` got code 501 (not recording). Measured on OBS 33.0.3 with obs-websocket 5.7.6. So
+`start_record` first waits, up to 10 s and checking Cancel before every ask, until
+`GetRecordStatus` says not recording, and logs a wait of 250 ms or more (on a machine keeping up
+every start waits one 50 ms poll). Only then does it send `SetRecordDirectory`: OBS refuses a new
+folder (code 500) while a recording runs, and with a recording started in OBS by hand between clips
+(seen live on POST, 2026-12-16, PR #2055's step 10) that refusal used to skip every later clip with the batch playing on. A
+wait that runs out ends the batch, naming both causes OBS's status can't tell apart: an encoder far
+behind, or a recording nobody stopped. Seen live on the same run: a `StartRecord` sent 89 ms after
+`Recording Stop`, with the output still active, was answered with success and ignored. When OBS
+refuses the very first status request the wait can't tell, and the start goes ahead (a refused
+`SetRecordDirectory` then skips the clip, as before the wait); a refused request after OBS has
+answered "recording" counts as still recording, so the wait runs on to its timeout. A batch's own
+start gives a recording 3 s to finish before refusing it as "already recording", since the last
+batch's final clip can still be stopping, and logs that wait from 250 ms; Cancel pressed during it
+ends the batch as a cancel. If a later OBS reports the output inactive
+while a start would still be ignored, the old loss comes back with only the 750 ms resend as a
+net, and the take check below keeps such a clip from being counted captured. The take check
+after a batch counts a take captured only when a file is under its folder, not the empty
+`take0000\all` folder OBS mode makes before a start.
+
 **OBS's own boxes come to the front**: "Failed to start recording" (above) and "New update
 available" when OBS starts with update checks on (OBS Settings → General). Studio's Launch OBS, and
 its automatic start before a batch, pass `--disable-updater`, so an OBS Studio starts never shows
@@ -535,8 +562,10 @@ it sends `ds_capture_batch recording` and the demo plays on. The lead-in then pl
 with OBS already recording, however slow the start was. The pause sits at the head of the file as a
 still frame, inside the lead-in.
 
-- **No go-ahead in 20 s** with Studio still there: the clip plays on (Studio's own start gives up
-  after about 16 s, so the answer was lost). **Studio gone** from the events pipe for 10 s: the
+- **No go-ahead in 20 s** with Studio still there: the clip plays on (the answer was lost, or Studio's
+  start is still running: it waits up to 10 s for OBS to finish the last recording, #2027, then
+  gives a start 0.75 s and a retried one 15 s, about 26 s in all; the wait plus a first-try start
+  stays under 20 s, and a later start is caught by the safety net below). **Studio gone** from the events pipe for 10 s: the
   batch ends, keeping its clips, as the space hold does (#885): without Studio nothing starts or
   stops OBS.
 - **The safety net.** Studio holds the arrival of `OUTPUT_STARTED` against the arrival of the
@@ -719,6 +748,20 @@ Two smaller ones found on the way:
 - **A salvaged block's reported duration is wall-clock, not file length.** 11.0s reported against a
   4.2s file, because the seconds between the failure happening and being noticed are counted but not
   recorded. `RecordedBlock::salvaged` marks these; anything comparing a duration must check it.
+- **A salvaged take is a partial take (#2066).** Whenever `StopRecord` fails at a clip's end, the
+  session writes `salvaged` into the take's `dodstudio_obs_take.json`, whether or not a file was
+  found to fold, and tells the batch watching (`EngineEvent::ObsSalvaged`), since the fault that
+  failed the stop (a full or vanished capture drive) can fail that write too. Until the stop has
+  answered, the file still says `recording`, so a Studio that closes mid-stop leaves a take the
+  catch-up names partial. The take check (`salvaged_obs_takes.rs`, for a watched batch and a caught-up one)
+  then counts it neither captured nor renderable and leaves it on disk; Last Batch shows "OBS's stop
+  failed at the clip's end: may be cut off", the end toast counts it, and Render While Capturing
+  never renders (or deletes) it. A take OBS also started late is named by the late start, and the
+  clip the batch's end cut by the end.
+- **The Render tab reads the same file (#2110).** Its own Scan lists a partial take (late start,
+  salvaged, or still `recording`) with a **Partial** mark and the reason
+  (`obs::take_state::partial_take`, which looks in the block above the scan's `take0000`), and take
+  cleanup ("After a clip is finished", making room) never removes it: only Delete Take does.
 - **Automatic file splitting silently truncates a block.** `StopRecord` reports only the last piece,
   so everything before it is stranded under a name nothing downstream resolves. Preflight warns.
 

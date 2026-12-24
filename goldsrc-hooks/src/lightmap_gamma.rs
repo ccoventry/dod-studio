@@ -49,11 +49,13 @@
 //! Its own switch, [`NAME`], on by default (#1933): the dark first map is a
 //! fault, not a look anyone picks. The fix only builds that map from the
 //! gamma the player's own config sets, as the engine builds every later map,
-//! so it is a function fix under CLAUDE.md's "Stock look by default", not one
+//! so it is a function fix under docs/hook_setting_rules.md's "Stock look by default", not one
 //! of the opt-in changes to a demo's picture (#1822). The detour
 //! is in either way and reads the cvar at each map load, so the cvar must be
 //! on before the map loads to reach it (the Settings tab saves it for the
-//! next start); a change mid-demo shows from the next map load.
+//! next start); a change mid-demo shows from the next map load. At `0`
+//! `lightmap_rebuild`'s relight leaves the first gamma check after a build
+//! alone too ([`first_check_left_stock`]), so `0` gives the stock first map.
 //! `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` installs nothing for the session, whatever
 //! the cvar says.
 //! `tools/verify_lightmap_gamma_offsets.py` checks every fact above against
@@ -170,20 +172,48 @@ type CheckGammaFn = unsafe extern "C" fn() -> i32;
 
 /// Runs at `GL_BuildLightmaps`' entry, on the engine's thread: while [`NAME`]
 /// is on, has the engine's own `V_CheckGamma` bring the gamma tables up to
-/// date first, and counts the builds that found them stale.
+/// date first, and counts the builds that found them stale. Either way,
+/// notes that lightmaps were built and no screen has been drawn since
+/// ([`first_check_left_stock`]).
 unsafe extern "C" fn before_build() {
-    if !SETTING.on() {
-        return;
-    }
     let check = CHECK_GAMMA.load(Ordering::Acquire);
-    if check == 0 {
-        return;
-    }
     // Safety: `V_CheckGamma`, found by its unique signature; cdecl with no
     // arguments, returning 1 when it rebuilt the tables.
-    if unsafe { std::mem::transmute::<usize, CheckGammaFn>(check)() } != 0 {
+    if SETTING.on()
+        && check != 0
+        && unsafe { std::mem::transmute::<usize, CheckGammaFn>(check)() } != 0
+    {
         REFRESHED.fetch_add(1, Ordering::Relaxed);
     }
+    BUILT_UNDRAWN.store(true, Ordering::Relaxed);
+}
+
+/// Lightmaps were built and no screen has been drawn since: the next
+/// `V_CheckGamma` is the first the map's lighting meets. A change it finds
+/// is the stale-table fault this fixes (the cvars changed before the build,
+/// or before its first frame), not a gamma change the player made in the
+/// map. Engine thread.
+static BUILT_UNDRAWN: AtomicBool = AtomicBool::new(false);
+
+/// A screen was drawn (`HUD_Redraw`, inside the screen update, after its
+/// `V_CheckGamma`): the map has met its first gamma check. Engine thread,
+/// every frame: one atomic store.
+pub fn screen_drawn() {
+    BUILT_UNDRAWN.store(false, Ordering::Relaxed);
+}
+
+/// Whether `lightmap_rebuild`'s relight must leave the gamma check it runs
+/// from as the stock engine does: with [`NAME`] off, the first check after a
+/// build is the dark-first-load fault itself, and `ds_map_fix_dark_first_load
+/// 0` keeps it (#2043 review: the relight otherwise fixed it anyway). A
+/// later change in the map is the player's, and relights.
+pub(crate) fn first_check_left_stock() -> bool {
+    leaves_stock(SETTING.on(), BUILT_UNDRAWN.load(Ordering::Relaxed))
+}
+
+/// [`first_check_left_stock`]'s rule.
+fn leaves_stock(fix_on: bool, built_undrawn: bool) -> bool {
+    !fix_on && built_undrawn
 }
 
 /// Patches `GL_BuildLightmaps` in the loaded `hw.dll`. A second call does
@@ -302,6 +332,21 @@ mod tests {
                 0xff, 0x25, 0x33, 0x33, 0x33, 0x33,       // 11 jmp dword [RESUME]
             ]
         );
+    }
+
+    /// At `0` only the first gamma check after a build is left stock: one
+    /// before a screen is drawn. Once one is drawn, or with the fix on, the
+    /// relight acts (#2043 review).
+    #[test]
+    fn only_the_first_check_after_a_build_is_left_stock_and_only_at_0() {
+        assert!(leaves_stock(false, true));
+        assert!(!leaves_stock(false, false));
+        assert!(!leaves_stock(true, true));
+        assert!(!leaves_stock(true, false));
+        // A build marks it, a drawn screen clears it.
+        BUILT_UNDRAWN.store(true, Ordering::Relaxed);
+        screen_drawn();
+        assert!(!BUILT_UNDRAWN.load(Ordering::Relaxed));
     }
 
     /// #1933: on by default, a fault fix rather than a look.

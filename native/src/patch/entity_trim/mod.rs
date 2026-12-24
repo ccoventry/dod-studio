@@ -590,7 +590,7 @@ mod tests {
     /// for Movies install's `dod\` folder; the map from that folder's `maps\`
     /// (or `DOD_TRIM_MAP`).
     #[test]
-    #[ignore]
+    #[ignore = "needs an over-limit HLTV demo and its map: DOD_TRIM_DEMO or the PRE install's wsod25_grp3_h1_hltv.dem"]
     fn a_dod_lennon2_hltv_demo_trims_under_the_pre_anniversary_limit() {
         let dod = std::path::Path::new(
             "C:/Program Files (x86)/Steam/steamapps/common/Half-Life - PRE-Anniversary for Movies/dod",

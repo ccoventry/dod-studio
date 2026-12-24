@@ -7,6 +7,9 @@ import init, { analyzeDemo } from './pkg/web_analyzer.js';
 import { createProgressThrottle } from './progress.js';
 
 const ready = init({ module_or_path: new URL('./pkg/web_analyzer_bg.wasm', import.meta.url) });
+// A failed load can reject before the first message awaits it, which the
+// browser reports as an uncaught error beside the message's own report.
+ready.catch(() => {}); // onmessage below reports the failure, so nothing needs doing here
 
 self.onmessage = async ({ data }) => {
   const { id, file } = data;

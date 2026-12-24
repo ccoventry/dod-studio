@@ -1,11 +1,14 @@
 //! Stops strafing players' models twitching in an HLTV demo (#927): on the
 //! frame the demo clock steps back, each player model is drawn where it was
 //! drawn the frame before. Its own switch, `ds_player_fix_model_flicker`
-//! (off by default, like every change to a demo's picture, #1822), not part
+//! (on by default: a model flickering round for a frame is a fault nobody
+//! would choose, not a look, #2042, docs/hook_setting_rules.md "Stock look by default"), not part
 //! of `ds_spec_match_pov`: it is a bug in how the game draws a model, which
 //! HLTV playback only shows more often, not a difference in what an HLTV
-//! demo records, so it is wanted with or without the match-POV changes. It stands down in a POV demo, where the clock
-//! (almost) never steps back and the hold is untested.
+//! demo records, so it is wanted with or without the match-POV changes. It
+//! acts only while a demo plays as HLTV: it stands down in a POV demo, where
+//! the clock (almost) never steps back, and in a live game, where the hold is
+//! untested.
 //!
 //! ## What the twitch is
 //!
@@ -69,12 +72,27 @@ use crate::setting::Setting;
 /// The switch: 1 holds the models on a step-back frame (#927).
 pub const NAME: &str = console_name!("player_fix_model_flicker");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static FIX_MODEL_FLICKER: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered.
+pub static FIX_MODEL_FLICKER: Setting = Setting::new(NAME, true);
 
 /// Whether the switch is on: the cvar, or its default without one.
 pub fn enabled() -> bool {
     FIX_MODEL_FLICKER.on()
+}
+
+/// Whether the hold acts: the switch on and a demo playing as HLTV, where
+/// the clock steps back (#927). A POV demo and a live game are left as the
+/// game draws them: on by default, the fix touches only what it was
+/// measured on (#2043 review).
+fn holds(enabled: bool, playing_back: bool, spectate_only: bool) -> bool {
+    enabled && playing_back && spectate_only
+}
+
+/// `IsSpectateOnly()`: the engine plays the demo as HLTV, or spectates live.
+/// Engine thread.
+fn spectate_only() -> bool {
+    // Safety: the engine's own function, called on its thread.
+    engine::engfuncs().is_some_and(|engfuncs| unsafe { (engfuncs.is_spectate_only)() } != 0)
 }
 
 /// GoldSrc's player slots, entity indices 1..=32.
@@ -295,7 +313,7 @@ unsafe extern "C" fn draw_player(flags: i32, pplayer: *mut c_void) -> i32 {
     if unsafe { crate::spec_xray::defer(draw_player, flags, pplayer) } {
         return 1;
     }
-    if !enabled() || crate::anim_fix::pov_demo_playing() {
+    if !holds(enabled(), engine::playing_demo(), spectate_only()) {
         return unsafe { draw(real, flags, pplayer) };
     }
     let Some(studio) = engine::engine_studio() else {
@@ -569,15 +587,27 @@ mod tests {
         ));
     }
 
-    /// #927: the fix has its own switch, off by default (#1822), and
-    /// `ds_spec_match_pov` turns it neither on nor off.
+    /// The hold acts only in a demo played as HLTV: not in live play (live
+    /// spectating included), nor in a POV demo, nor with the switch off
+    /// (#2043 review).
     #[test]
-    fn the_switch_is_its_own_and_off_by_default() {
+    fn the_hold_stands_down_in_live_play_and_in_a_pov_demo() {
+        assert!(holds(true, true, true), "an HLTV demo");
+        assert!(!holds(true, false, false), "live play");
+        assert!(!holds(true, false, true), "live spectating");
+        assert!(!holds(true, true, false), "a POV demo");
+        assert!(!holds(false, true, true), "switched off");
+    }
+
+    /// #927: the fix has its own switch, on by default as a fault fix
+    /// (#2042), and `ds_spec_match_pov` turns it neither on nor off.
+    #[test]
+    fn the_switch_is_its_own_and_on_by_default() {
         // anim_fix's tests mutate LEVEL too; cargo runs tests in parallel.
         let _statics = crate::anim_fix::tests::lock_statics();
         let level = crate::anim_fix::LEVEL.load(Ordering::Relaxed);
         assert!(FIX_MODEL_FLICKER.value().is_none());
-        assert!(!enabled(), "off by default");
+        assert!(enabled(), "on by default");
         for match_pov in [0, 1] {
             crate::anim_fix::LEVEL.store(match_pov, Ordering::Relaxed);
             FIX_MODEL_FLICKER.fallback.store(true, Ordering::Relaxed);
@@ -585,7 +615,7 @@ mod tests {
             FIX_MODEL_FLICKER.fallback.store(false, Ordering::Relaxed);
             assert!(!enabled(), "match_pov {match_pov}");
         }
-        FIX_MODEL_FLICKER.fallback.store(false, Ordering::Relaxed);
+        FIX_MODEL_FLICKER.fallback.store(true, Ordering::Relaxed);
         crate::anim_fix::LEVEL.store(level, Ordering::Relaxed);
     }
 }

@@ -66,16 +66,22 @@ fn settings_path() -> std::path::PathBuf {
     res_dir().join("settings.cfg")
 }
 
-/// The saved settings a map load reads before the first frame, where
-/// [`apply_saved_settings`] (first frame, through the command buffer) is too
-/// late for a demo named at launch (#1837 review): their cvars are
-/// registered with the saved value instead. Each with the default it is
-/// registered at without one, which Reset puts back: the dark-first-demo fix
-/// on, as a fault fix (#1933), the sprite fix off, as a change to the picture
-/// (#1822).
-pub(crate) const READ_AT_START: [(&str, &str); 2] = [
+/// The fault fixes, on by default with a switch each (#1933, #2042): their
+/// cvars are registered with the saved value, so a saved `0` is in force
+/// from the first frame on. [`apply_saved_settings`] runs through the
+/// command buffer at the first frame, too late for a map load of a demo
+/// named at launch (#1837 review) and after that frame's own reads (the
+/// relight's calls in `hw.dll`, #2043 review). Each with the default it is
+/// registered at without one, which Reset puts back.
+pub(crate) const READ_AT_START: [(&str, &str); 8] = [
     (crate::lightmap_gamma::NAME, "1"),
-    (crate::sprite_blend::NAME, "0"),
+    (crate::sprite_blend::NAME, "1"),
+    (crate::lightmap_rebuild::NAME, "1"),
+    (crate::env_models::NAME, "1"),
+    (crate::spectator_chase_pvs::NAME, "1"),
+    (crate::map_old_build::NAME, "1"),
+    (crate::strafe_twitch::NAME, "1"),
+    (crate::anim_fix::RECORDED_RESETS_NAME, "1"),
 ];
 
 /// The value to register a [`READ_AT_START`] cvar at: the one saved in
@@ -230,12 +236,11 @@ pub(super) fn reset_settings() -> String {
 /// `<file> <fnv1a>` per line, in `dodstudio_ui/defaults.txt`.
 const DEFAULTS_FILE: &str = "defaults.txt";
 
+/// FNV-1a 32 of `text` with its `\r`s left out, so a layout file whose line
+/// endings changed still matches what was written.
 fn fnv1a(text: &str) -> u32 {
-    text.bytes()
-        .filter(|&b| b != b'\r')
-        .fold(0x811c_9dc5u32, |h, b| {
-            (h ^ b as u32).wrapping_mul(0x0100_0193)
-        })
+    let lines: Vec<&[u8]> = text.split('\r').map(str::as_bytes).collect();
+    analysis::fnv1a::fnv1a32(&lines)
 }
 
 /// Which layouts to write, given what is on disk and what was written there:

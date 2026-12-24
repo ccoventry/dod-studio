@@ -4,6 +4,7 @@
 // one pane in its own harness, so this is the one that notices a main.js
 // wiring slip (#683).
 import { test, expect, waitForBoot } from './fixtures.js';
+import { trackRequests } from './boot_requests.js';
 
 const GIB = 1024 ** 3;
 
@@ -208,9 +209,14 @@ test('a scan that finds one half split by reconnects asks to group it, and the g
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
-  const prompt = page.locator('#toast-container .toast', { hasText: 'look like one half' });
-  await expect(prompt).toContainText('These 2 demos look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
-  await prompt.getByRole('button', { name: 'Group', exact: true }).click();
+  const prompt = page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]');
+  // The bar says so; Review & fix opens the list (by event: the Setup window covers the page in this boot).
+  await expect(page.locator('#queue-attention-text')).toHaveText('⚠ 2 demos need attention: 1 to group');
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
+  await expect(prompt).toContainText('h1_p1.dem, h1_p2.dem');
+  await expect(prompt).toContainText('Look like one half of a match (stealth, dod_saints2_b2, K@R - Atlanta)');
+  // The Setup window covers the page in this boot: the click goes by event.
+  await prompt.getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
   // One row for the group, its parts folded under it.
   const groupRow = page.locator('#master-demo-table-body .queue-group-row');
   await expect(groupRow).toHaveCount(1);
@@ -250,7 +256,8 @@ async function groupedHalf(page) {
   await page.goto('/index.html');
   await waitForBoot(page);
   await page.evaluate(() => document.querySelector('#add-folder-btn').click());
-  await page.locator('#toast-container .toast', { hasText: 'one half' }).getByRole('button', { name: 'Group', exact: true }).click();
+  await page.locator('#queue-attention-review-btn').dispatchEvent('click');
+  await page.locator('#queue-attention-rows .queue-attention-row[data-kind="group"]').getByRole('button', { name: 'Group', exact: true }).dispatchEvent('click');
   // The Setup window covers the page in this boot: clicks go by event.
   await page.locator('#master-demo-table-body .queue-group-row').dispatchEvent('click');
   await expect(page.locator('#detail-streaks-table .group-part-chip')).toHaveCount(2);
@@ -279,8 +286,7 @@ test('Ungroup redraws Highlight Details at once, and Select All then ticks only 
   await expect.poll(() => tickedParts(page)).toEqual(['h1_p1.dem']);
 });
 
-test('Launch Preview on a group plays the part with the ticked highlight, says so, and Copy View Command names it (#1646 review B3)', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('Launch Preview on a group plays the part with the ticked highlight and says so (#1646 review B3)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {
       files_exist: ({ paths }) => paths.map(() => true),
@@ -299,8 +305,26 @@ test('Launch Preview on a group plays the part with the ticked highlight, says s
   const sent = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'send_preview_to_running_game')
     .map((c) => c.args.streaks.map((s) => s.source_demo)));
   expect(sent).toEqual([['H:/added/h1_p2.dem']]);
-  await page.locator('#process-modal-copy-command-btn').dispatchEvent('click');
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('viewdemo h1_p2_preview');
+});
+
+test('A preview the open game refuses shows why and offers no relaunch (#2269)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      files_exist: ({ paths }) => paths.map(() => true),
+      check_engine_processes: () => true,
+      send_preview_to_running_game: () => Promise.reject({ message: "The game can't open h1_p1.dem where it is", refused: true }),
+    });
+  });
+  await groupedHalf(page);
+  await page.evaluate(() => {
+    document.querySelector('#hlae-path-input').value = 'C:/HLAE/HLAE.exe';
+    document.querySelector('#hl-path-input').value = 'C:/Games/Half-Life/hl.exe';
+  });
+  await page.locator('#btn-launch-preview').dispatchEvent('click');
+  await expect(page.locator('#toast-container')).toContainText("Preview failed: The game can't open h1_p1.dem where it is");
+  await expect(page.locator('#process-detector-modal')).toBeHidden();
+  const killed = await page.evaluate(() => window.__mockInvocations.filter((c) => c.cmd === 'kill_engine_processes').length);
+  expect(killed).toBe(0);
 });
 
 test("Browse for hl.exe saves it and warns about an engine build the hook wasn't checked against", async ({ page }) => {
@@ -396,6 +420,20 @@ test('the boot watchdog hears the boot finish and shows nothing', async ({ page 
   await expect(page.locator('#boot-watchdog-banner')).toHaveCount(0);
 });
 
+// The watchdog's log line counts scripts from the page's resource-timing
+// buffer, which holds 250 entries unless boot_watchdog.js raises it (#1957).
+// A boot here loads more than 250 scripts, so the page's own count passes
+// 250 only when the page raised the buffer.
+test("the page's timing buffer keeps every script a boot loads, past the default 250 (#1957)", async ({ page }) => {
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const arrived = trackRequests(page).scripts();
+  const timed = await page.evaluate(() => performance.getEntriesByType('resource')
+    .filter((entry) => /\.js(\?|$)/.test(entry.name)).length);
+  expect(arrived).toBeGreaterThan(250);
+  expect(timed).toBeGreaterThan(250);
+});
+
 test('a boot whose scripts never arrive reloads once, then says to restart', async ({ page }) => {
   await page.addInitScript(() => { window.__dodStudioBootDeadlineMs = 1500; });
   // One of main.js's imports never answers, as in the tauri dev window that
@@ -408,4 +446,18 @@ test('a boot whose scripts never arrive reloads once, then says to restart', asy
   await expect(banner).toContainText('even after a reload', { timeout: 15000 });
   expect(await page.evaluate(() => window.dodStudioBoot.state())).toBe('stuck');
   expect(await page.evaluate(() => sessionStorage.getItem('dodstudio.bootReloaded'))).toBe('1');
+});
+
+// A spec's handler for a command lib.rs doesn't register is never called in the
+// built app; the mock throws for it, so the spec fails instead of passing
+// against a stale name (#2170).
+test('a handler for a command the app does not register fails the test', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.no_such_command = () => null;
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect.poll(() => pageErrors.join('\n')).toContain("a handler for 'no_such_command'");
+  // Expected here; left in place, fixtures.js would fail this test on it.
+  pageErrors.splice(0);
 });

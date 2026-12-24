@@ -14,15 +14,15 @@
 // Call sites keep their own `open()` options: `pickPath({ field, current,
 // ...options })` takes the same options and returns what `open()` returns.
 //
-// One dialog at a time, app-wide: a pick asked for while another is being
-// prepared or is open returns null without opening, as on Cancel. Getting a
-// dialog up can take seconds, and every Ctrl+O or Browse click in that wait
-// used to queue its own dialog, all appearing at once. dialog_wait.js shows
-// the wait from the click until the dialog returns; a `fallback` the caller
-// still has to ask the backend for is passed as a function, so that wait
-// covers it too.
+// One dialog at a time, app-wide: a pick or a Save dialog (`pickSaveFile`,
+// #1986) asked for while another is being prepared or is open returns null
+// without opening, as on Cancel. Getting a dialog up can take seconds, and
+// every Ctrl+O or Browse click in that wait used to queue its own dialog, all
+// appearing at once. dialog_wait.js shows the wait from the click until the
+// dialog returns; a `fallback` the caller still has to ask the backend for is
+// passed as a function, so that wait covers it too.
 
-import { open as dialogOpen } from '@tauri-apps/plugin-dialog';
+import { open as dialogOpen, save as dialogSave } from '@tauri-apps/plugin-dialog';
 import { pickPathStates, pickUserFolders } from './ipc_bridge.js';
 import { setDialogWait } from './dialog_wait.js';
 
@@ -53,6 +53,7 @@ export const PICK_FIELDS = {
   'combine.add_files': 'videos',
   'queue.add_files': 'demos',
   'queue.add_folder': 'demos',
+  'find_by_player.folder': 'demos',
   'project.open': 'documents',
   'project.locate_demo': 'demos',
   'analyzer.demo': 'demos',
@@ -141,7 +142,7 @@ export function folderToRemember(picked) {
 
 /**
  * @param {object} deps
- *   open(options) the dialog; pathStates(paths) and userFolders() the
+ *   open(options) the dialog; save(options) the Save dialog; pathStates(paths) and userFolders() the
  *   backend's answers; getContext() { hlPath, gameFolder }; persist() saves
  *   settings after a remembered folder changes; setBusy(on) shows the wait
  *   (dialog_wait.js).
@@ -150,6 +151,7 @@ export function createPickPath({
   // Looked up at call time, so a test mocking ipc_bridge.js without these
   // still loads every module that imports this one.
   open = (options) => dialogOpen(options),
+  save = (options) => dialogSave(options),
   pathStates = (paths) => pickPathStates(paths),
   userFolders = () => pickUserFolders(),
   getContext = () => ({}),
@@ -221,8 +223,31 @@ export function createPickPath({
     }
   }
 
+  /**
+   * The Save dialog, `save(options)`, behind the same one-at-a-time guard as
+   * `pick`, so a second press of Save or an export button opens no second
+   * dialog (#1986). Its start folder is the caller's `defaultPath`.
+   * @param {object|Function} options  the dialog's options, or an async
+   *   function returning them when the caller still has to ask the backend
+   *   for its default, so the wait covers that too.
+   * @returns {Promise<string|null>}  the chosen path; null on Cancel, and
+   *   without opening while another dialog is under way.
+   */
+  async function pickSave(options) {
+    if (picking) return null;
+    picking = true;
+    setBusy(true);
+    try {
+      return await save(typeof options === 'function' ? await options() : options);
+    } finally {
+      picking = false;
+      setBusy(false);
+    }
+  }
+
   return {
     pick,
+    pickSave,
     isPicking: () => picking,
     startPathFor,
     getFolders: () => ({ ...folders }),
@@ -242,6 +267,7 @@ export function createPickPath({
 // and settings_sync.js loads and saves its folders.
 const shared = createPickPath();
 export const pickPath = (options) => shared.pick(options);
+export const pickSaveFile = (options) => shared.pickSave(options);
 /** Whether a pick is under way: its dialog is open, or on its way. */
 export const isPickingPath = () => shared.isPicking();
 export const configurePickPath = (deps) => shared.configure(deps);

@@ -66,6 +66,35 @@ describe('takesShortfallToast (#1434)', () => {
     expect(takesShortfallToast(payload([...taken(1), cut('stopped'), ...unreached(1)], 'stopped'), 1, 3).type).toBe('error');
   });
 
+  it("is an error that says why for a direct-to-video take whose FFmpeg never started, not counted missing (#2082)", () => {
+    const p = payload([...taken(1), { captured: false, no_video: true }], null);
+    expect(takeShortfall(p, 1, 2)).toMatchObject({ noVideo: 1, missing: 0 });
+    expect(takesShortfallToast(p, 1, 2)).toEqual({
+      text: "1/2 takes found on disk — 1 with no video, HLAE's FFmpeg never started: check HLAE's ffmpeg.ini path (not captured).",
+      type: 'error',
+    });
+  });
+
+  it("is an error that says why for an OBS take salvaged after OBS's stop failed, not counted missing (#2066)", () => {
+    const p = payload([...taken(1), { captured: false, obs_salvaged: true }], null);
+    expect(takeShortfall(p, 1, 2)).toMatchObject({ obsSalvaged: 1, missing: 0 });
+    expect(takesShortfallToast(p, 1, 2)).toEqual({
+      text: "1/2 takes found on disk — 1 where OBS's stop failed at the clip's end (may be cut off, not captured).",
+      type: 'error',
+    });
+  });
+
+  it('counts each clip of a cancelled batch with no FFmpeg once: no video, cut short, not reached (#2082)', () => {
+    const p = payload([{ captured: false, no_video: true }, cut(), ...unreached(1)]);
+    expect(takeShortfall(p, 0, 3)).toMatchObject({ noVideo: 1, cutShort: 1, notReached: 1, missing: 0 });
+    expect(takesShortfallToast(p, 0, 3).type).toBe('error');
+  });
+
+  it('is info for a Cancel that cut a clip before its video appeared: the backend says cut short, not no video (#2082)', () => {
+    const p = payload([...taken(1), cut(), ...unreached(1)]);
+    expect(takesShortfallToast(p, 1, 3).type).toBe('info');
+  });
+
   it('is an error for a complete batch missing a take, as before', () => {
     const p = payload([...taken(1), ...missing(1)], 'cancel');
     expect(takesShortfallToast(p, 1, 2)).toEqual({ text: '1/2 takes found on disk — 1 missing.', type: 'error' });

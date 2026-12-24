@@ -64,7 +64,7 @@ test('queues and starts the batch\'s own takes, then reports progress and the en
   await expect.poll(() => invocations(page, 'start_queued_render')).toHaveLength(1);
   // #2023: the Start carries the queue's Clear Queue count, so a Clear Queue in between is a warning.
   const [started] = await invocations(page, 'start_queued_render');
-  expect(started).toMatchObject({ handoff: false, clearsSeen: 4 });
+  expect(started).toEqual({ handoff: false, clearsSeen: 4, endsSeen: null, cancelsSeen: null });
   const [queued] = await invocations(page, 'queue_render_batch');
   expect(queued.payload).toMatchObject({
     render_directories: [BLOCK_A, BLOCK_B],

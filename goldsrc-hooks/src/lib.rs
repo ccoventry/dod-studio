@@ -135,7 +135,8 @@
 //!   Anniversary engine rebuilds its lightmaps on a gamma change itself (#370).
 //! - `lightmap_rebuild`: a `brightness`, `gamma` or `lightgamma` change
 //!   relights the map on the pre-Anniversary engine too, as the Anniversary
-//!   engine does (#662), with `ds_map_relight_on_gamma 1`;
+//!   engine does (#662), with `ds_map_relight_on_gamma` (on by default, a
+//!   fault fix, #2042);
 //!   `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` installs nothing.
 //! - `hud_sprites`: `ds_map_hide_asset` for the HUD's own 2D sprites, by
 //!   sheet path or `hud.txt` icon name, through client.dll's `SPR_*` engine
@@ -161,7 +162,8 @@
 //!   same reason; `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` turns it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
-//!   (issue #918), with `ds_spec_fix_chase_culling 1`;
+//!   (issue #918), with `ds_spec_fix_chase_culling` (on by default, a fault
+//!   fix, #2042);
 //!   `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the session.
 //! - `spectator_stuck_pitch`: an HLTV demo's first-person view no longer stays
 //!   level after a POV demo that ended with its recorder dead (issue #1958),
@@ -212,11 +214,13 @@
 //! - `env_models`: a POV demo played as HLTV (`dem_forcehltv 1`) draws the
 //!   map's own models (sandbags, banisters) again: the game's
 //!   `CClientEnvModel::Think`, which that session never calls, is called once
-//!   the models are loaded, with `ds_map_fix_forcehltv_models 1`;
+//!   the models are loaded, with `ds_map_fix_forcehltv_models` (on by
+//!   default, a fault fix, #2042);
 //!   `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the session.
 //! - `sprite_blend`: `gl_spriteblend 0` at the session's first sprite load no
 //!   longer darkens sprites until the game restarts (issue #467). Two bytes in
-//!   `GL_Upload32`, both builds, with `ds_view_fix_dark_sprites 1`;
+//!   `GL_Upload32`, both builds, with `ds_view_fix_dark_sprites` (on by
+//!   default, a fault fix, #2042);
 //!   `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` leaves them alone.
 //! - `game_dir_check`: demos recorded in `dod` play in a copy of the game
 //!   folder (`-game dod_movies`), which the engine otherwise refuses with
@@ -250,6 +254,8 @@
 //!   while the DLL is loaded, since joining a VAC-secured server with it
 //!   loaded is a ban risk (issue #451). `connect local` (`map`) still works;
 //!   `GOLDSRC_HOOKS_ALLOW_CONNECT=1` turns it off.
+//! - `spec_mode_guard`: drop `spec_mode` while no map is loaded, which
+//!   crashes the game in `client.dll` (issue #1965).
 //! - `world_shaders`: the `ds_map_allow_shaders` cvar -- let the 25th
 //!   Anniversary engine draw the world through `platform/gl_shaders` during
 //!   demo playback, which its `sv_allow_shaders` gate otherwise forbids.
@@ -333,6 +339,8 @@ mod commands;
 mod connect_guard;
 mod console_tokens;
 mod crash;
+mod crash_dump;
+mod crash_test;
 mod crosshair;
 mod crosshair_gap;
 mod crosshair_outline;
@@ -406,6 +414,7 @@ mod map_text;
 mod map_weather;
 mod map_wind;
 mod mg_reload_hint;
+mod minidump;
 mod missing_shots;
 mod msglog;
 mod nameplates;
@@ -450,6 +459,7 @@ mod review_keys;
 mod review_load;
 mod review_lock;
 mod review_progress;
+mod review_queue_file;
 mod review_speed;
 mod run_in_background;
 mod scan;
@@ -459,6 +469,7 @@ mod screen_effects;
 mod server_query;
 mod setting;
 mod settings_tab;
+mod spec_mode_guard;
 mod spec_xray;
 mod spectator_bars;
 mod spectator_buttons;
@@ -487,6 +498,7 @@ mod studio_pipe;
 mod teammate_info;
 mod tempent_fix;
 mod texture_hires;
+mod threads;
 mod voice;
 mod voice_menus;
 mod weapon_list;

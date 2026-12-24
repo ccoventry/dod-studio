@@ -59,6 +59,56 @@ pub struct TakeDeleteFailure {
     pub error: String,
 }
 
+/// One take Studio deleted, as the `takes_deleted` event names it (#2272).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub(crate) struct DeletedTake {
+    pub take_folder: String,
+    /// The block folder it belonged to (`take_record::block_folder_of`), which
+    /// a batch's take check names a take by. Sent only when the whole block
+    /// went: a block that keeps another take is still on disk.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_folder: Option<String>,
+    pub take_key: String,
+    /// Every render of it had finished when it went: its clip is out, so the
+    /// Last Batch panel shows it "Captured and rendered".
+    pub rendered: bool,
+}
+
+impl DeletedTake {
+    /// `removes_block`: the delete took the whole block folder
+    /// (`TakeDeletion::removes_block`).
+    pub(crate) fn new(
+        take_folder: &str,
+        take_key: &str,
+        rendered: bool,
+        removes_block: bool,
+    ) -> Self {
+        let block_folder = removes_block.then(|| {
+            native::hlcr::take_record::block_folder_of(Path::new(take_folder)).map_or_else(
+                || take_folder.to_string(),
+                |b| b.to_string_lossy().into_owned(),
+            )
+        });
+        Self {
+            take_folder: take_folder.to_string(),
+            block_folder,
+            take_key: take_key.to_string(),
+            rendered,
+        }
+    }
+}
+
+/// Sends `takes_deleted` for takes Studio just deleted (Delete Take, take
+/// cleanup, Render While Capturing), so the Last Batch panel stops showing
+/// them on disk (#2272). Sends nothing for an empty list. Takes deleted
+/// outside Studio are not watched for.
+pub(crate) fn send_takes_deleted(app: &AppHandle, takes: Vec<DeletedTake>) {
+    if takes.is_empty() {
+        return;
+    }
+    let _ = app.emit("takes_deleted", takes);
+}
+
 #[derive(Serialize)]
 pub struct DeleteTakesResult {
     pub deleted: Vec<TakeSize>,
@@ -235,7 +285,22 @@ pub async fn delete_take_folders(
         }))
         .await?;
 
-    render.remove_take_rows(&app, &folders)?;
+    // Read before the rows go: whether each take's clip had rendered, for
+    // the Last Batch panel (#2272).
+    let rendered: Vec<bool> = plans
+        .iter()
+        .map(|(folder, _)| {
+            crate::take_cleanup_manager::all_jobs_finished(&render.take_statuses(folder))
+        })
+        .collect();
+
+    // Marked leaving before the rows go, so a scan in between doesn't list a
+    // take again that is about to go (#2022); each comes off once its own
+    // move returns.
+    let (leaving, ()) =
+        crate::take_leaving::leave_then(plans.iter().map(|(folder, _)| Path::new(folder)), || {
+            render.remove_take_rows(&app, &folders)
+        })?;
 
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
         let mut progress = Progress::new(app.clone(), "recycling", plans.len());
@@ -244,8 +309,11 @@ pub async fn delete_take_folders(
             failed: Vec::new(),
         };
         let mut tidied = Tidied::default();
+        let mut gone = Vec::new();
         let readers = app.state::<TakeReaders>();
-        for (i, (folder, plan)) in plans.iter().enumerate() {
+        for (i, (((folder, plan), _leaving), rendered)) in
+            plans.iter().zip(leaving).zip(rendered).enumerate()
+        {
             progress.report(i);
             // The frontend pauses its passes first, but a cancel only asks:
             // this waits for FFmpeg to let go (#2013).
@@ -271,6 +339,12 @@ pub async fn delete_take_folders(
                         plan.size_bytes,
                     ));
                     result.deleted.push(TakeSize::of(folder, plan));
+                    gone.push(DeletedTake::new(
+                        folder,
+                        &plan.take_key,
+                        rendered,
+                        plan.removes_block,
+                    ));
                     tidied.add(plan);
                     if remove_emptied_session(plan, |s| session_in_use(&app, s)) {
                         tidied.sessions_removed += 1;
@@ -286,6 +360,7 @@ pub async fn delete_take_folders(
             }
         }
         progress.report(plans.len());
+        send_takes_deleted(&app, gone);
         if tidied.folders_removed > 0 {
             log_markdown(&crate::messages::take_delete::folders_tidied(
                 tidied.folders_removed,
@@ -336,6 +411,42 @@ mod tests {
         assert!(captures_into(blocks, Path::new("d:/CAP/session_1/")));
         assert!(!captures_into(blocks, Path::new("D:/cap/session_2")));
         assert!(!captures_into([], Path::new("D:/cap/session_1")));
+    }
+
+    /// #2272: the Last Batch panel reads these names.
+    #[test]
+    fn a_deleted_take_names_its_folder_key_and_whether_it_rendered() {
+        let take = DeletedTake::new("D:/cap/s1/b0/take0000", "b0", false, true);
+        assert_eq!(
+            serde_json::to_value(&take).unwrap(),
+            serde_json::json!({
+                "take_folder": "D:/cap/s1/b0/take0000",
+                "block_folder": "D:/cap/s1/b0",
+                "take_key": "b0",
+                "rendered": false,
+            })
+        );
+    }
+
+    /// #2272: a take with no `take0000` level is its own block folder.
+    #[test]
+    fn a_take_without_a_take_number_folder_is_its_own_block() {
+        let take = DeletedTake::new("D:/cap/s1/b0", "b0", true, true);
+        assert_eq!(take.block_folder.as_deref(), Some("D:/cap/s1/b0"));
+    }
+
+    /// #2272: a block that keeps another take is still on disk, so the take
+    /// that went is named by its own folder alone.
+    #[test]
+    fn a_take_whose_block_stays_sends_no_block_folder() {
+        let take = DeletedTake::new("D:/cap/s1/b0/take0000", "b0", false, false);
+        assert_eq!(take.block_folder, None);
+        assert!(
+            serde_json::to_value(&take)
+                .unwrap()
+                .get("block_folder")
+                .is_none()
+        );
     }
 
     #[test]

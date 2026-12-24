@@ -17,7 +17,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     TITLE_BATCH: 'Day of Defeat Is Already Running',
     BODY_BATCH: 'The Half-Life engine is already running (hl.exe / hlae.exe), and this batch can\'t run in it (the activity log says why). Day of Defeat allows only one instance. Close the running game first, or force a relaunch to close it now.',
     FORCE_RELAUNCH_BUTTON: 'Force Relaunch',
-    COPY_VIEW_COMMAND_BUTTON: 'Copy View Command',
     CANCEL_BUTTON: 'Cancel',
   },
   // ── Export Configuration & Batch Capture Pipeline ────────────────────────
@@ -252,7 +251,7 @@ export const CAPTURE_CONFIG_STRINGS = {
       'Play the original demos and jump straight to each clip, instead of patching a copy of every demo and fast-forwarding through it. Demos on other drives play where they are, with nothing copied (an older hook DLL copies them into the game folder for the batch and removes them afterwards). Needs the DoD Studio hook DLL; a batch that cannot run this way is patched as before. Turn off to patch every batch.',
     KEEP_GAME_BEHIND_LABEL: 'Keep the Game Behind Your Windows While Capturing',
     KEEP_GAME_BEHIND_TITLE:
-      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Only a capture batch does this: reviewing highlights and Launch Preview leave the window alone. Needs the DoD Studio hook DLL.',
+      'The game captures behind your other windows and leaves your mouse alone. Off: the game comes to the front while it records each clip, so you can watch. Full speed either way. Needs the DoD Studio hook DLL. Only a capture batch uses this: a game that Launch Game, Launch Preview or a review starts comes to the front when it opens, and a preview or review sent to a game that is already open leaves it where it is.',
     PRE_ROLL_LABEL: 'Pre-roll (s):',
     PRE_ROLL_HINT: 'Time between the game reaching the clip and capture starting.',
     POST_ROLL_LABEL: 'Post-roll (s):',
@@ -316,7 +315,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     ADD_DIRECTORY_BUTTON: 'Add Directory',
     DESTINATIONS_HELP_TEXT: 'Captures are written here, and Render Studio scans these same locations for takes to render.',
     AUTO_CLEAR_LOGS_LABEL: 'Auto-clear Logs',
-    AUTO_CLEAR_PREVIEWS_LABEL: 'Auto-clear Previews',
     AUTO_CLEAR_TEMP_DEMOS_LABEL: 'Auto-clear Temp Demos',
     // .dem files in Explorer (#528, file_types_settings.js).
     DEM_OPEN_WITH_LABEL: 'Show DoD Studio in Open With for .dem Files',
@@ -333,7 +331,6 @@ export const CAPTURE_CONFIG_STRINGS = {
     scanWorkersHint: (totalGb) => totalGb
       ? `≈1.2 GB per worker; this PC has ${totalGb} GB`
       : '≈1.2 GB per worker',
-    CLEAR_PREVIEWS_BUTTON: 'Clear Previews...',
     NOTIFY_PATCHING_LABEL: 'Patching Started/Complete',
     NOTIFY_PATCHING_TITLE: 'One notification when patching begins, one when your demos are ready and capture is about to start. Not per-demo — decal clearing makes patching take real time now, but a toast per demo patched would be noise.',
     NOTIFY_DEMO_LOADING_LABEL: 'Demo Loading',
@@ -422,6 +419,12 @@ export const CAPTURE_CONFIG_STRINGS = {
     DOWNLOAD_BUTTON: 'Download',
     DOWNLOAD_ALL_BUTTON: 'Download all',
     DISMISS_BUTTON: 'Dismiss',
+    COLUMN_MAP: 'Map',
+    COLUMN_PROBLEM: 'Problem',
+    COLUMN_DEMOS: 'Demos',
+    COLUMN_ACTION: 'Action',
+    ROW_DISMISS: '×',
+    ROW_DISMISS_TITLE: 'Hide this map until the project is opened again. The demo stays as it is.',
     DOWNLOADING: 'Downloading…',
     // "Downloading dod_anzio (1 of 3): 2.1 of 6 MB"; no count for one map.
     downloadingLine: (map, index, count, bytes) =>
@@ -429,6 +432,8 @@ export const CAPTURE_CONFIG_STRINGS = {
     checkingLine: (map) => `Checking ${map}…`,
     NO_GAME_PATH: 'Set the hl.exe path in Configuration to check demo maps.',
     demoCount: (n) => (n === 1 ? '1 demo' : `${n} demos`),
+    // The demo files a row is about: the first few by name (#2065).
+    demoNames: (names) => (names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`),
     missingSummary: (maps, demos) =>
       `${maps === 1 ? '1 map' : `${maps} maps`} needed by ${demos === 1 ? '1 demo' : `${demos} demos`}`,
     installedToast: (map) => `Installed ${map}`,

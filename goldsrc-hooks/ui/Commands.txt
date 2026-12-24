@@ -2,7 +2,7 @@ SPECTATING (HLTV demos)
   ds_spec_match_pov 0/1
       Make a spectated first-person view match the player's own recording: gun animations, the crosshair, prone and crouch eye height, the pitch while crawling, the gun lowering.
   ds_spec_skip_recorded_gun_resets 0/1
-      With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player he watched), so the gun never snaps to idle in the middle of a draw, shot or reload.
+      With ds_spec_match_pov on: drop the gun resets a demo recorded on an HLTV holds (its recorder's own, at each switch of the player they watched), so the gun never snaps to idle in the middle of a draw, shot or reload.
   ds_spec_lock 0/1
       Keep the camera on the player you are watching when they die.
   ds_spec_deathcam 0/1
@@ -44,7 +44,7 @@ HUD
   ds_hud_crosshair_pixel_perfect 0/1
       Draw the crosshair at exactly its own pixels. With it on at scale 1, gl_spriteblend does nothing to the crosshair (no half pixels to blend); at a bigger ds_hud_crosshair_scale the art is stretched, so gl_spriteblend 1 softens it and 0 keeps its outer edge crisp (where two colours meet inside the art they still blend). Default 0: the game's own stretched draw, the one gl_spriteblend 0 makes bolder; that bold look needs this off.
   ds_hud_crosshair_follow_dynamic 0/1
-      POV demos: the red crosshair (cl_xhair_style 0) opens while the recorder runs, as cl_dynamic_xhair 1 did when he played; cl_dynamic_xhair 0 still holds it fixed. Default 0: the resting gap, as stock playback shows it.
+      POV demos: the red crosshair (cl_xhair_style 0) opens while the recorder runs, as cl_dynamic_xhair 1 did when they played; cl_dynamic_xhair 0 still holds it fixed. Default 0: the resting gap, as stock playback shows it.
   ds_hud_crosshair_outline_size <px>
       Draw a border this many pixels thick around the crosshair (default 0, off; at most 8).
   ds_hud_crosshair_outline_color "R G B"
@@ -174,6 +174,8 @@ DEMO PLAYBACK
       Play the last demo again.
   ds_demo_review yes|maybe|no|replay|next|back|stop
       Answer the highlight DoD Studio's Review highlights is playing, or move through them (the Review tab).
+  ds_demo_review next demo|back demo
+      Go to the first highlight of the next or previous demo, as PgDn and PgUp do; the ones skipped stay unanswered.
   ds_demo_review form
       The kill range and note form over the demo, as E opens it during a review highlight.
   ds_demo_review faster|slower
@@ -213,9 +215,9 @@ DOD STUDIO WINDOW
   ds_ui_demo_list_show_counts 0/1
       Folders are counted, and folder rows on the Demos tab show their demo count. 0: nothing is counted.
   ds_ui_review_keys 0/1
-      Review highlights: while a highlight plays or at its end, answer on the game screen with Y Yes, M Maybe, N No, R Replay, B Back, Space Next, S Stop; X turns X-ray on and off; Up and Down play it faster or slower; ESC opens the Review tab. 0: the Review tab opens at each end.
+      Review highlights: while a highlight plays or at its end, answer on the game screen with Y Yes, M Maybe, N No, R Replay, B Back, Space Next, S Stop; X turns X-ray on and off; Up and Down play it faster or slower; PgDn and PgUp go to the next or previous demo; ESC opens the Review tab. 0: the Review tab opens at each end.
   ds_ui_review_info 0/1
-      Review highlights: while a highlight plays, a box on screen says which one it is, whose and how many kills, its kill range (the original in grey when changed), its whole note and the speed when it isn't 1x, with its kills listed (the next one in amber) under the demo clock now, and the answer keys.
+      Review highlights: while a highlight plays, a box on screen says which one it is and how far the review has come, whose it is, its demo file, its kill range (the original in grey when changed) and how long the range lasts, its whole note and the speed when it isn't 1x, with its kills listed (the next one in amber) under the demo clock now, and the answer keys.
 
 HD TEXTURES
   ds_hd_enabled 0/1

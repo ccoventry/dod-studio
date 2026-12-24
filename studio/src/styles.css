@@ -980,6 +980,157 @@ button.danger-btn {
   line-height: 1.2;
 }
 
+/* Find by Player (#2061): the window is a flex column, so only the results
+   table scrolls (its header stays put) and the buttons below it stay on
+   screen at any window height. */
+.modal-content.find-by-player,
+.modal-content.queue-attention-window {
+  display: flex;
+  flex-direction: column;
+  width: 92%;
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+}
+
+.find-by-player > * {
+  flex: 0 0 auto;
+}
+
+.find-by-player > .find-by-player-table-wrap {
+  flex: 1 1 auto;
+  min-height: 100px;
+  overflow: auto;
+}
+
+#find-by-player-table,
+.queue-attention-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 12px;
+}
+
+#find-by-player-table th,
+.queue-attention-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-control);
+  color: var(--text-subtle);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-color);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#find-by-player-table td,
+.queue-attention-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The checkbox, Type, Map, Length, Their name, In project and Same match
+   columns have fixed widths; the File column takes the rest and wraps long
+   names. */
+#find-by-player-table th:nth-child(1) { width: 32px; }
+#find-by-player-table th:nth-child(2) { width: 84px; }
+#find-by-player-table th:nth-child(3) { width: 120px; }
+#find-by-player-table th:nth-child(4) { width: 62px; }
+#find-by-player-table th:nth-child(5) { width: 150px; }
+#find-by-player-table th:nth-child(7) { width: 82px; }
+#find-by-player-table th:nth-child(8) { width: 86px; }
+
+/* Rows of one match (#2119) share a band down their left edge, in one of
+   two tints taken in turn, so two matches listed one after the other read
+   apart. Both are over 3:1 against the window (WCAG 1.4.11): --info-light
+   7.5:1, --text-subtle 7.2:1. */
+#find-by-player-table tr.find-by-player-match-odd td:first-child {
+  box-shadow: inset 3px 0 0 var(--info-light);
+}
+#find-by-player-table tr.find-by-player-match-even td:first-child {
+  box-shadow: inset 3px 0 0 var(--text-subtle);
+}
+
+.find-by-player-match-legend {
+  margin: 4px 0;
+}
+
+#find-by-player-table td:nth-child(6) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#find-by-player-table td.table-empty {
+  white-space: normal;
+}
+
+.find-by-player-grid {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.find-by-player-grid input {
+  flex: 1;
+}
+
+.find-by-player-kinds,
+.find-by-player-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.find-by-player-footer {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.find-by-player-folders {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  max-height: 72px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.find-by-player-folders li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 1px 0;
+}
+
+.find-by-player-folders li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-by-player-remove {
+  padding: 0 6px;
+  line-height: 1.2;
+}
+
+.find-by-player-cloud {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+#find-by-player-table tr.find-by-player-held td {
+  color: var(--text-muted);
+}
+
 /* Configuration Tabs */
 .config-tabs-nav {
   display: flex;
@@ -1459,10 +1610,23 @@ button.danger-btn {
 }
 
 /* A confirmation opens on top of whichever modal asked for it (#356). With
-   every .modal at 1000, DOM order decided, and a modal declared after this
-   one (Clear Previews) covered the confirm it opened. */
+   every .modal at 1000, DOM order decides, and a modal declared after this
+   one would cover the confirm it opens. */
 #themed-confirm-modal {
   z-index: 1100;
+}
+
+/* Which demo the Demo Analyzer opens (analyzer_demo_choice_dialog.js): asked
+   when files arrive from Explorer, whatever window is up, so over all of them
+   (Setup's Make a movie copy is at 1050). */
+#analyzer-choice-modal {
+  z-index: 1060;
+}
+
+/* The unsaved-changes prompt: closing Studio asks it whatever is open, that
+   question included. Under a themed confirm, which its Save may open. */
+#unsaved-changes-modal {
+  z-index: 1070;
 }
 
 /* The list of moved demos (moved_demos_dialog.js): under every other dialog,
@@ -1518,6 +1682,45 @@ button.danger-btn {
   display: flex;
   gap: 8px;
   margin-top: 16px;
+  justify-content: flex-end;
+}
+
+#analyzer-choice-modal .analyzer-choice-content {
+  max-width: 560px;
+  padding: 20px;
+}
+
+.analyzer-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.analyzer-choice-demo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  word-break: break-word;
+}
+
+.analyzer-choice-name {
+  font-weight: 600;
+}
+
+.analyzer-choice-folder,
+.analyzer-choice-note {
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.analyzer-choice-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
   justify-content: flex-end;
 }
 
@@ -1611,6 +1814,134 @@ button.danger-btn {
 
 .map-builds-note {
   margin: 8px 0;
+}
+
+/* #2065: the Master Demo Queue's needs-attention bar, which stays while
+   anything needs attention, and its Review & fix window (the Find by Player
+   window's layout, so only the body scrolls). */
+.queue-attention-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-bar[hidden] {
+  display: none;
+}
+
+.queue-attention-bar-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-attention-review-btn {
+  flex-shrink: 0;
+  padding: 6px 16px;
+  font-size: 13px;
+  font-weight: bold;
+}
+
+.queue-attention-window > .queue-attention-body {
+  flex: 1 1 auto;
+  min-height: 100px;
+  overflow: auto;
+}
+
+.queue-attention-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.queue-attention-heading h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+}
+
+/* The window's Split and Repair are full-size buttons, not the row's badges. */
+.queue-attention-window .multimap-split-btn,
+.queue-attention-window .damaged-repair-btn {
+  flex-shrink: 0;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 2px;
+  color: var(--text-soft);
+  background: var(--surface-raised);
+  border-color: var(--border-color);
+}
+
+.queue-attention-window .multimap-split-btn:hover:not(:disabled),
+.queue-attention-window .damaged-repair-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-accent);
+  color: var(--text-strong);
+}
+
+#map-warning-banner {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-note-border);
+  border-radius: 4px;
+  background: var(--warn-note-bg);
+  color: var(--warn-note-text);
+  font-size: 12px;
+}
+
+#map-warning-banner[hidden] {
+  display: none;
+}
+
+/* A section's table: about eight rows show, then it scrolls. */
+.queue-attention-table-wrap {
+  max-height: 300px;
+  overflow: auto;
+}
+
+.queue-attention-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.queue-attention-table th:nth-child(1) { width: 26%; }
+.queue-attention-table th:nth-child(3) { width: 200px; }
+.queue-attention-table th:nth-child(4) { width: 64px; }
+.queue-attention-maps-table th:nth-child(1) { width: 130px; }
+.queue-attention-maps-table th:nth-child(2) { width: auto; }
+.queue-attention-maps-table th:nth-child(3) { width: 26%; }
+.queue-attention-maps-table th:nth-child(4) { width: 260px; }
+.queue-attention-maps-table th:nth-child(5) { width: 64px; }
+
+.queue-attention-table td.queue-attention-x {
+  overflow: visible;
+  text-overflow: clip;
+  text-align: center;
+}
+
+.queue-attention-maps-table .map-warning-actions {
+  white-space: normal;
+}
+
+.queue-attention-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.demo-group-ungroup-btn {
+  flex-shrink: 0;
+  font-size: 0.75em;
+  font-weight: normal;
+  padding: 0 6px;
 }
 
 /* #217: a demo that recorded more than one map, above every analyzer tab. */
@@ -1848,6 +2179,7 @@ button.danger-btn {
 
 .batch-results-row-missing td:first-child,
 .batch-results-row-skipped td:first-child,
+.batch-results-row-no_video td:first-child,
 .batch-results-row-failed td:first-child {
   color: var(--danger-light);
 }
@@ -1855,6 +2187,7 @@ button.danger-btn {
 .batch-results-row-unrenderable td:first-child,
 .batch-results-row-cut_short td:first-child,
 .batch-results-row-late td:first-child,
+.batch-results-row-obs_salvaged td:first-child,
 .batch-results-row-short td:first-child,
 .batch-results-row-short_plan td:first-child {
   color: var(--warn);
@@ -1865,7 +2198,8 @@ button.danger-btn {
   color: var(--text-muted);
 }
 
-.batch-results-row-ok td:first-child {
+.batch-results-row-ok td:first-child,
+.batch-results-row-rendered td:first-child {
   color: var(--ok-light);
 }
 
@@ -3088,6 +3422,17 @@ input[type="checkbox"].hd-box-pattern {
   width: 30%;
 }
 
+/* Watch in Game and Test Capture (#2113): two small buttons, side by side. */
+#detail-streaks-table td.col-try {
+  white-space: nowrap;
+}
+#detail-streaks-table .streak-try-btn {
+  padding: 0 5px;
+  min-width: 0;
+  font-size: 0.85em;
+  line-height: 1.6;
+}
+
 /* Clip names are long (demo, player, kills), so the Clip Name column grows
    with the row instead of staying at the input's minimum (#46). */
 #detail-streaks-table th.col-clip-name {
@@ -3191,6 +3536,16 @@ input[type="checkbox"].hd-box-pattern {
 
   #detail-streaks-table .col-details {
     display: none;
+  }
+
+  /* The Try buttons stack (#2113): side by side they pushed a 699 px pane
+     23 px past its edge. */
+  #detail-streaks-table td.col-try {
+    white-space: normal;
+  }
+
+  #detail-streaks-table .streak-try-btn {
+    display: block;
   }
 }
 
@@ -4225,6 +4580,14 @@ button.setup-skip:hover:not(:disabled) {
 .rj-check-busy,
 .rj-check-failed {
   opacity: 0.6;
+}
+
+/* A partial OBS take (#2110): the mark beside its name. */
+.rj-partial {
+  color: var(--warn-amber);
+  font-size: 0.8em;
+  font-weight: 600;
+  cursor: help;
 }
 
 .take-sheet-checks h3 {

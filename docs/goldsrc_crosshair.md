@@ -208,7 +208,7 @@ the game's own, untouched.
 | deployed | `g_iUser3 == 2` (prone with the bipod down) or the sandbag flag | body `bipod_*` / `sandbag_*` |
 | speed | the local predicted velocity, 3D (in a POV demo, the recorded one) | horizontal origin change over the newest 0.3 s of snapshots |
 
-**Deployed is not prone.** A prone rifleman keeps his standing gap; only the
+**Deployed is not prone.** A prone rifleman keeps their standing gap; only the
 bipod and the sandbag swap `base` for `alt`.
 
 The gaps, worked from the table (`2 + trunc(200 * spread)`):
@@ -241,13 +241,13 @@ speed from the velocity at `client+0x1080f8`, and its one writer is
 prediction, which does not run while a demo plays. So the stock game keeps a
 POV demo at the resting gap however fast its recorder runs: warchyld's K43 in
 `wsod25_grp2_h1_warchyld` stayed at 4 to 6 px over 40 s of the first round's
-rush (326 frames with the crosshair), where the spectated view of him in
-`wsod25_grp2_h1_hltv` opened to 25 px whenever he ran. The weapon (the HUD's
+rush (326 frames with the crosshair), where the spectated view of them in
+`wsod25_grp2_h1_hltv` opened to 25 px whenever they ran. The weapon (the HUD's
 `CurWeapon`) and the deploy terms (`g_iUser3` and the sandbag flag, from the
 recorded entity state) are recorded and always showed.
 
 At the default `0` the hook leaves the call alone and a POV demo keeps that
-stock resting gap: a moving crosshair changes the demo's look (CLAUDE.md,
+stock resting gap: a moving crosshair changes the demo's look (docs/hook_setting_rules.md,
 "Stock look by default"). While a POV demo plays with the setting on, the
 gap call goes to a hook that puts the view's
 velocity (`ref_params_s.simvel` at `V_CalcRefdef`, the recorder's predicted
@@ -255,9 +255,9 @@ velocity as recorded) in that slot for one call of the game's own function,
 then puts the old value back. Everything else is the game's: the weapon
 table, the fixed 4 px for grenades, rockets and `cl_dynamic_xhair 0`, the
 3D speed, the easing and the x87's precision. Live play and HLTV demos
-never reach it. The same 40 s now open to 25-26 px while he runs, ease 3 px a
+never reach it. The same 40 s now open to 25-26 px while they run, ease 3 px a
 frame, settle at 5 at rest and hold the fixed 4 on a stick grenade, frame for
-frame with the spectated view of him; `cl_dynamic_xhair 0` holds 4 (4 to 5
+frame with the spectated view of them; `cl_dynamic_xhair 0` holds 4 (4 to 5
 measured) as before. As for §2's hides, both views follow live play.
 
 Measured on both builds with `game_probe.py` clips (5 fps, frame-locked) and
@@ -291,8 +291,8 @@ Recording POV demos to frames and looking for the crosshair in each one
 | reloading | hidden | **shown** (0 of 75) | hidden |
 | 1.6s after a bolt rifle's shot | hidden | **shown** (0 of 132) | hidden |
 
-The four that differ are driven by the player's own client predicting his
-weapon and his jump (`flBoltHideXHair`, `g_iinjump`), and none of that runs
+The four that differ are driven by the player's own client predicting their
+weapon and their jump (`flBoltHideXHair`, `g_iinjump`), and none of that runs
 while a demo plays. Shown both, the user chose live play (2026-10-01). Until
 then this matched the POV demo; that version is #556's second commit.
 
@@ -306,7 +306,7 @@ player (`anim_fix/crosshair_rule.rs`):
 
 | POV's test | read from |
 | --- | --- |
-| sprint key and a move key | gait `dod_sprint`. On the same player in his POV demo and the HLTV demo of that half, the HLTV gait matched his sprint key 99.7% of the time |
+| sprint key and a move key | gait `dod_sprint`. On the same player in their POV demo and the HLTV demo of that half, the HLTV gait matched their sprint key 99.7% of the time |
 | jump | body `jump`, from take-off until landing |
 | weapon switch | the viewmodel changing, plus the weapon's switch time |
 | reload | the body playing a `*_reload` sequence |

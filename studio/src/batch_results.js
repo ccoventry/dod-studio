@@ -10,8 +10,15 @@
 // dispatch)` from capture_takes_verified, in whichever order they arrive.
 // In OBS mode, `batchObsClip(report)` from obs_drop_rate.js adds what each
 // take lost to OBS's frame drops.
+//
+// The rows are a snapshot from the take check, so a take Studio deletes later
+// (take cleanup, Render While Capturing, Delete Take) comes in through the
+// backend's `takes_deleted` event (`startLastBatchDeletes`) and its row stops
+// showing a take on disk (#2272). A take deleted by hand outside Studio is
+// left as the check saw it: nothing watches the folders.
 
-import { revealInExplorer } from './ipc_bridge.js';
+import { listen } from '@tauri-apps/api/event';
+import { revealInExplorer, logFrontendEvent } from './ipc_bridge.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockFloor } from './time_format.js';
 import { STRINGS } from './strings.js';
@@ -19,6 +26,9 @@ import { gbOrMbText } from './byte_size.js';
 
 let state = null; // { endedAt, kind, text, noTakeCheck, rows, totals } once a batch ends
 let obsClips = []; // OBS mode: each clip's closing drop-rate report, in order
+// Takes Studio deleted since the batch started (`folderKey` -> rendered), kept
+// for a take check that ends after its take went (#2272).
+let deletedTakes = new Map();
 
 /** A take folder as either spelling of it compares. */
 function folderKey(path) {
@@ -70,11 +80,21 @@ export function resultsOf(payload, dispatch) {
     // failed / short_plan: what the game reported about the clip (#1401).
     // not_reached: the batch ended before it got to the clip (#1434).
     // skipped: the game skipped the clip's demo, and said why (#2025).
+    // no_video: a direct-to-video take with sound and no video, its FFmpeg
+    // never started (#2082).
+    // rendered: Render While Capturing rendered the take and deleted it, so
+    // nothing is left to check, and an aborted batch's take check runs after
+    // that (#2111). A take rendered and kept is still on disk and
+    // renderable, so it stays 'ok'.
+    // obs_salvaged: an OBS take salvaged after OBS's stop failed, cut off
+    // where OBS's recording ended (#2066).
     status: b.started_late_ms ? 'late' : b.short_take ? 'short' : b.cut_short ? 'cut_short'
+      : b.obs_salvaged ? 'obs_salvaged'
+      : b.no_video ? 'no_video'
       : b.clip_verdict?.failed && !b.captured ? 'failed'
         : b.skipped_by_game && !b.captured ? 'skipped'
         : b.not_reached ? 'not_reached'
-          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.renderable ? 'ok' : 'unrenderable',
+          : !b.captured ? 'missing' : b.clip_verdict?.short ? 'short_plan' : b.rendered ? 'rendered' : b.renderable ? 'ok' : 'unrenderable',
     short: b.short_take || null,
     verdict: b.clip_verdict || null,
     lateMs: b.started_late_ms || null,
@@ -83,16 +103,90 @@ export function resultsOf(payload, dispatch) {
     endedBy: payload?.ended_by || null,
     bytes: b.bytes || 0,
     folder: b.take_folder,
+    captured: !!b.captured,
+    // Captured and either renderable or already rendered (#2111).
+    usable: !!(b.captured && (b.renderable || b.rendered)),
+    // Studio deleted the take since the check (#2272): no size, no folder.
+    deleted: false,
   }));
+  return { rows, totals: totalsOf(rows) };
+}
+
+// Statuses whose row has no take to size or open: nothing was written, or
+// (rendered) the take was deleted and its folder holds only Studio's own file.
+const NO_TAKE = ['missing', 'not_reached', 'skipped', 'rendered'];
+
+/** Whether a row's take is still on disk to size and open: not one of
+ *  NO_TAKE, and not deleted by Studio since the check (#2272). */
+function showsTake(row) {
+  return !row.deleted && !NO_TAKE.includes(row.status);
+}
+
+/** The summary's counts from the rows. `onDisk` counts the captured takes
+ *  still on disk, so a take Studio deleted, rendered or not, leaves it, and
+ *  the bytes are those of the takes still shown (#2272). */
+function totalsOf(rows) {
   return {
-    rows,
-    totals: {
-      takes: blocks.length,
-      captured: blocks.filter((b) => b.captured).length,
-      renderable: blocks.filter((b) => b.renderable).length,
-      bytes: rows.reduce((n, r) => n + r.bytes, 0),
-    },
+    takes: rows.length,
+    captured: rows.filter((r) => r.captured).length,
+    onDisk: rows.filter((r) => r.captured && showsTake(r)).length,
+    renderable: rows.filter((r) => r.usable).length,
+    bytes: rows.reduce((n, r) => n + (showsTake(r) ? r.bytes : 0), 0),
   };
+}
+
+/** The `folderKey`s a `takes_deleted` entry answers to, with whether its clip
+ *  had rendered: its own folder and its block's, since a take check names a
+ *  take by either (#2272). */
+export function deletedTakeKeys(takes) {
+  const keys = new Map();
+  for (const t of takes || []) {
+    for (const folder of [t?.take_folder, t?.block_folder]) {
+      if (folder) keys.set(folderKey(folder), !!t.rendered);
+    }
+  }
+  return keys;
+}
+
+// Statuses that say the take is on disk and captured; a deleted take's row
+// changes from one of them (#2272).
+const ON_DISK = ['ok', 'unrenderable', 'short_plan'];
+
+/** One row once Studio deleted its take (#2272): rendered first reads as
+ *  "Captured and rendered", as Render While Capturing's deletes before the
+ *  check do (#2111), a short clip keeping its warning; deleted unrendered
+ *  reads "Captured, take deleted since" and no longer counts as on disk. A
+ *  missing row is a take Studio deleted before the check, so it reads the
+ *  same. A partial take keeps its status. */
+export function rowAfterDelete(row, rendered) {
+  if (!ON_DISK.includes(row.status) && row.status !== 'missing') return { ...row, deleted: true };
+  if (rendered) {
+    return { ...row, status: row.status === 'short_plan' ? 'short_plan' : 'rendered', captured: true, usable: true, deleted: true };
+  }
+  return { ...row, status: 'deleted', captured: false, usable: false, deleted: true };
+}
+
+/** The panel's rows and totals with the takes in `deleted` (`folderKey` ->
+ *  rendered) marked, and how many rows that changed. A row already marked,
+ *  or one with no take that a delete could change (not reached, skipped, or
+ *  found rendered and deleted by the check, #2111), is left as it is. */
+export function withDeletedTakes(results, deleted) {
+  let changed = 0;
+  const rows = results.rows.map((row) => {
+    const key = folderKey(row.folder);
+    if (row.deleted || !row.folder || !deleted.has(key)) return row;
+    if (!showsTake(row) && row.status !== 'missing') return row;
+    changed += 1;
+    return rowAfterDelete(row, deleted.get(key));
+  });
+  return { results: { rows, totals: totalsOf(rows) }, changed };
+}
+
+/** Marks the rows whose takes went and logs how many changed. */
+function applyDeletes(results) {
+  const { results: marked, changed } = withDeletedTakes(results, deletedTakes);
+  if (changed > 0) logFrontendEvent(STRINGS.BATCH_RESULTS.deletedLog(changed));
+  return marked;
 }
 
 /** What a batch with no take check adds to its outcome: a cancel's line says
@@ -132,7 +226,7 @@ function render() {
   summary.className = `batch-results-summary batch-results-${state.kind}`;
   const outcome = state.kind ? S.outcome(state.kind, state.text) : '';
   const totals = state.totals
-    ? S.totals(state.totals.captured, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
+    ? S.totals(state.totals.onDisk, state.totals.takes, gbOrMbText(state.totals.bytes), state.totals.captured - state.totals.renderable)
     : state.noTakeCheck ? preGameLine(state.kind, state.text) : S.CHECKING;
   const obs = obsForRows(state.rows || [], obsClips);
   const obsMeasured = obs.filter(Boolean);
@@ -151,7 +245,7 @@ function render() {
       const tr = document.createElement('tr');
       tr.className = `batch-results-row-${row.status}`;
       const status = document.createElement('td');
-      status.textContent = row.lateMs
+      const text = row.lateMs
         ? S.startedLate(row.lateMs)
         : row.short
         ? S.shortTake(row.short.video_secs, row.short.audio_secs)
@@ -162,11 +256,12 @@ function render() {
             : row.status === 'short_plan'
               ? S.clipShort(row.verdict.short.recorded_secs, row.verdict.short.planned_secs, row.verdict.short.kills_outside)
               : S.STATUS[row.status];
+      // A partial take Studio deleted since the check (#2272).
+      status.textContent = row.deleted && !['rendered', 'deleted', 'short_plan'].includes(row.status) ? S.deletedSince(text) : text;
       const label = document.createElement('td');
       label.textContent = row.label;
       const size = document.createElement('td');
-      // No take to size or open: nothing was written.
-      const noTake = row.status === 'missing' || row.status === 'not_reached' || row.status === 'skipped';
+      const noTake = !showsTake(row);
       size.textContent = noTake ? '—' : gbOrMbText(row.bytes);
       const open = document.createElement('td');
       if (!noTake && row.folder) {
@@ -203,6 +298,7 @@ function render() {
 export function batchStarted() {
   state = null;
   obsClips = [];
+  deletedTakes = new Map();
   render();
 }
 
@@ -219,8 +315,23 @@ export function batchEnded(kind, text, { noTakeCheck = false } = {}) {
 
 /** What landed on disk, from capture_takes_verified. */
 export function batchVerified(payload, dispatch) {
-  state = { endedAt: new Date(), ...(state || {}), ...resultsOf(payload, dispatch) };
+  state = { endedAt: new Date(), ...(state || {}), ...applyDeletes(resultsOf(payload, dispatch)) };
   render();
+}
+
+/** Takes Studio just deleted, from `takes_deleted` (#2272). */
+function takesDeleted(takes) {
+  for (const [key, rendered] of deletedTakeKeys(takes)) deletedTakes.set(key, rendered);
+  if (!state?.rows?.length) return;
+  const before = state.rows;
+  state = { ...state, ...applyDeletes({ rows: state.rows, totals: state.totals }) };
+  if (state.rows.some((row, i) => row !== before[i])) render();
+}
+
+/** Listens for the takes Studio deletes, so Last Batch keeps up (#2272). */
+export function startLastBatchDeletes() {
+  listen('takes_deleted', (event) => takesDeleted(event?.payload))
+    .catch((err) => console.error('Failed to register takes_deleted listener (Last Batch):', err));
 }
 
 /** OBS mode: one clip's totals, from its closing drop-rate report. */

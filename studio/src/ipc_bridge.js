@@ -4,6 +4,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
+import { previewErrorText } from './preview_error.js';
 
 /** Writes one line to today's activity log — for frontend-only events (the
  *  Master Queue's Clear Untracked/Selected/All and row-delete actions) that
@@ -638,6 +639,18 @@ export async function startCaptureBatch(payload) {
     });
 }
 
+/** Watch in Game (#2113): plays one highlight in the game as its capture
+ *  would look, without capturing it. Resolves `{ pid, launched }` once the
+ *  game has it; each step comes as a `watch_progress` event, a failure too,
+ *  so the rejection is rethrown for the caller only to end its wait. */
+export async function watchInGame(payload) {
+  return invoke("watch_in_game", { payload })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_in_game):", err);
+      throw err;
+    });
+}
+
 // ── OBS capture test (#646) ─────────────────────────────────────────────────
 // Each rethrows: obs_capture_test.js shows the reason on its own panel.
 function obsTestCall(command, args) {
@@ -655,30 +668,33 @@ export const obsTestAnalyze = (takeFolder, ffmpegPath, obsFps) => obsTestCall('o
 export const obsTestCancel = () => obsTestCall('obs_test_cancel', {});
 export const obsTestDeleteTake = (takeFolder) => obsTestCall('obs_test_delete_take', { takeFolder });
 
-/** Patches the given demo's highlights into a single `<stem>_preview.dem`
- *  (BOOKMARK/director events at each highlight, regardless of selection —
- *  reuses an existing preview instead of regenerating one) and
- *  immediately launches it in HLAE via `+viewdemo`. */
+/** Starts the game on the demo of `streaks` (the original, or its trimmed
+ *  or converted copy) and opens the in-game Highlights tab, which lists its
+ *  highlights (#434). Resolves to the lines saying it plays a copy
+ *  (`toastPreviewCopies`). Rejects, with a toast saying why, when the game can't
+ *  play it: no hook DLL, or a path the game's console can't take (#2269). */
 export async function launchDemoPreview(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("launch_demo_preview", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
     .catch((err) => {
-      console.error("IPC Execution Error (launch_demo_preview):", err);
-      showToast(STRINGS.IPC.previewFailed(err), 'error');
+      console.error("IPC Execution Error (launch_demo_preview):", previewErrorText(err));
+      showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
       throw err;
     });
 }
 
-/** Launch Preview for a game that is already open (#413): generates the
- *  preview demo as `launchDemoPreview` does, then sends `viewdemo <preview>`
- *  to the running game through its hook DLL's pipe instead of launching a
- *  second one. Resolves to the command sent, or `null` when no running game
+/** Launch Preview for a game that is already open (#413): sends the demo
+ *  `launchDemoPreview` would play to the running game through its hook
+ *  DLL's pipe instead of launching a second one. Resolves to
+ *  `{ command, copies }`: the command sent and the lines saying it plays a
+ *  copy (`toastPreviewCopies`), or `null` when no running game
  *  takes commands (not started by DoD Studio), so the caller can fall back to
- *  the "already running" prompt. */
+ *  the "already running" prompt. A refusal rejects with `refused` set
+ *  (`preview_error.js`), and offers no relaunch. */
 export async function sendPreviewToRunningGame(hlaePath, gamePath, streaks, goldsrcHooksDllPath) {
   return invoke("send_preview_to_running_game", { hlaePath, gamePath, streaks, goldsrcHooksDllPath })
     .catch((err) => {
-      console.error("IPC Execution Error (send_preview_to_running_game):", err);
-      showToast(STRINGS.IPC.previewFailed(err), 'error');
+      console.error("IPC Execution Error (send_preview_to_running_game):", previewErrorText(err));
+      showToast(STRINGS.IPC.previewFailed(previewErrorText(err)), 'error');
       throw err;
     });
 }
@@ -748,7 +764,7 @@ export async function reviewLibraryUpdate(key, name, changes) {
 
 /** True if an `hl.exe`/`hlae.exe` instance is already running — used as a
  *  pre-flight guard before `launchDemoPreview` so a stale HLAE session
- *  doesn't corrupt the freshly-patched preview demo. */
+ *  doesn't corrupt the preview's. */
 // Resolves "not_running", "signed_out" or "ready"; "ready" when the check
 // itself fails, so a broken check never blocks a launch.
 export async function steamState() {
@@ -935,8 +951,9 @@ export async function queueRenderBatch(payload) {
   // payload must match RenderBatchPayload:
   //   { render_directories, codec, custom_codec_args?, fps, ffmpeg_path? (a fallback only: Settings' is read at Start, #1658), export_directories, max_concurrent_renders }
   // Merges the scan into the queue (#772) and resolves to what changed:
-  //   { total, added, refreshed, kept, gone, gone_queued, clears } (ScanMergeSummary);
-  //   `clears` is for Render While Capturing's Start (#2011).
+  //   { total, added, refreshed, kept, gone, gone_queued, clears, pending, batches_ended, cancels } (ScanMergeSummary);
+  //   `clears`, `batches_ended` and `cancels` are for Render While Capturing's Start (#2011, #2024);
+  //   `batches_ended` is null when the scan left none of its takes Queued or Rendering.
   return invoke("queue_render_batch", { payload: payload })
     .catch((err) => {
       console.error("IPC Execution Error (queue_render_batch):", err);
@@ -948,9 +965,11 @@ export async function queueRenderBatch(payload) {
  *  Render While Capturing's: a batch that already runs takes the clip, which
  *  is no error; any other Start while one runs is refused. `clearsSeen` is
  *  the `clears` of the queue's summary the hand-off just made, so a Clear
- *  Queue since then is refused in its own words (#2011). */
-export async function startQueuedRender({ handoff = false, clearsSeen = null } = {}) {
-  return invoke("start_queued_render", { handoff, clearsSeen })
+ *  Queue since then is refused in its own words (#2011); `endsSeen` and
+ *  `cancelsSeen` are its `batches_ended` and `cancels`, so a batch that took
+ *  the clip and ended before this Start is no failure (#2024). */
+export async function startQueuedRender({ handoff = false, clearsSeen = null, endsSeen = null, cancelsSeen = null } = {}) {
+  return invoke("start_queued_render", { handoff, clearsSeen, endsSeen, cancelsSeen })
     .catch((err) => {
       console.error("IPC Execution Error (start_queued_render):", err);
       throw err;
@@ -1466,29 +1485,6 @@ export async function openRecycleBin() {
     });
 }
 
-/** Sweeps `<hl>/dod` for orphaned `*_preview.dem` bookmark previews (files
- *  that still carry their `.dodstudio_preview` sidecar) left behind by prior
- *  capture sessions. `gameDir` is the configured hl.exe path. */
-export async function scanOrphanedPreviews(gameDir) {
-  return invoke("scan_orphaned_previews", { gameDir })
-    .catch((err) => {
-      console.error("IPC Execution Error (scan_orphaned_previews):", err);
-      showToast(STRINGS.IPC.previewScanFailed(err), 'error');
-      throw err;
-    });
-}
-
-/** Deletes the given orphaned preview demos (and their sidecars). Resolves
- *  to the number of preview demos actually removed. */
-export async function deleteOrphanedPreviews(filePaths) {
-  return invoke("delete_orphaned_previews", { filePaths })
-    .catch((err) => {
-      console.error("IPC Execution Error (delete_orphaned_previews):", err);
-      showToast(STRINGS.IPC.previewDeletionFailed(err), 'error');
-      throw err;
-    });
-}
-
 // NOTE: onRenderStatus and initRenderProgressListener have been intentionally
 // removed from this module. render_pane.js registers 'render_jobs_snapshot'/
 // 'render_batch_finished' listeners directly to avoid double-registration
@@ -1513,6 +1509,26 @@ export async function cancelDemoCache() {
   return invoke("cancel_demo_cache")
     .catch((err) => {
       console.error("IPC Execution Error (cancel_demo_cache):", err);
+    });
+}
+
+/** Find by Player (#2061): searches `request` ({ folders, query, kinds,
+ *  readCloudOnly }) for demos a player is in. Resolves with the outcome
+ *  (native::player_search::SearchOutcome); progress comes as
+ *  `player_search_progress` events. Rejects when one is already running. */
+export async function findDemosByPlayer(request) {
+  return invoke("find_demos_by_player", { request })
+    .catch((err) => {
+      console.error("IPC Execution Error (find_demos_by_player):", err);
+      throw err;
+    });
+}
+
+/** Stops the running Find by Player search. */
+export async function cancelPlayerSearch() {
+  return invoke("cancel_player_search")
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_player_search):", err);
     });
 }
 
@@ -1633,7 +1649,8 @@ export async function catchUpUnwatchedBatches() {
 
 /** Where the running batch's start stands once it is no longer on its way
  *  to the game, or `timeoutMs` has passed (#545): 'preparing', 'pending',
- *  'sent', 'not_needed', 'failed' or 'not_running'. */
+ *  'sent', 'not_needed', 'needs_studio' (an OBS batch, at once: it can't go
+ *  on without Studio, #1981), 'failed' or 'not_running'. */
 export async function waitForBatchStart(timeoutMs) {
   return invoke("wait_for_batch_start", { timeoutMs })
     .catch((err) => {
@@ -2286,4 +2303,33 @@ export async function saveProblemReport({ reportText, paths, dest }, onProgress)
   } finally {
     unlisten?.();
   }
+}
+
+/** The crashes Studio asks the user to report: looks for new ones and
+ *  returns `{ prompt: 'ask' | 'off', pending: [{ id, source: 'game' |
+ *  'studio', at_unix_secs, detail, dump }] }`, oldest first. Null on error:
+ *  nothing is asked then, and the look happens again later. */
+export async function crashNotices() {
+  return invoke("crash_notices").catch((err) => {
+    console.error("IPC Execution Error (crash_notices):", err);
+    return null;
+  });
+}
+
+/** The user reviewed or set aside the crash `id`. Throws the backend's
+ *  error. */
+export async function dismissCrashNotice(id) {
+  return invoke("dismiss_crash_notice", { id }).catch((err) => {
+    console.error("IPC Execution Error (dismiss_crash_notice):", err);
+    throw err;
+  });
+}
+
+/** Whether to ask about crashes: 'ask' or 'off'. Throws the backend's
+ *  error. */
+export async function setCrashPrompt(prompt) {
+  return invoke("set_crash_prompt", { prompt }).catch((err) => {
+    console.error("IPC Execution Error (set_crash_prompt):", err);
+    throw err;
+  });
 }

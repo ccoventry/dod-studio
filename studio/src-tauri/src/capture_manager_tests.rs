@@ -28,6 +28,85 @@ fn obs_drop_rate_payload_rounds_and_names_the_take() {
     assert_eq!(p["lagging"], true);
     assert_eq!(p["recent_skipped_pct"], 0.0);
 }
+
+/// Render While Capturing (#861) renders a batch's takes only when the
+/// setting is on, the batch is not AGR, and it is not a Test Capture (#2113).
+#[test]
+fn render_while_capturing_needs_the_setting_a_non_agr_batch_and_no_test_capture() {
+    use native::patch::CaptureMode;
+    let real = "session_20261217_100000";
+    assert!(renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(
+        false,
+        CaptureMode::DirectToVideo,
+        real
+    ));
+    assert!(!renders_while_capturing(true, CaptureMode::Agr, real));
+    assert!(!renders_while_capturing(
+        true,
+        CaptureMode::DirectToVideo,
+        "test_capture_20261217_100000"
+    ));
+}
+
+/// An OBS clip OBS never recorded (#2027) leaves the `take0000\all`
+/// folder OBS mode made before the start, and its take state file: not
+/// captured, so its highlight stays ticked. The recorded one beside it is.
+#[test]
+fn an_obs_take_with_only_its_empty_folders_is_not_captured() {
+    let scratch = Scratch::new("obs_take_never_recorded");
+    let session = scratch.path().join("session_1");
+    let recorded = session.join("dodstudio_chain_01_b0");
+    let lost = session.join("dodstudio_chain_01_b1");
+    for block in [&recorded, &lost] {
+        std::fs::create_dir_all(block.join("take0000").join("all")).unwrap();
+        std::fs::write(block.join(native::obs::take_state::FILE), b"{}").unwrap();
+    }
+    std::fs::write(
+        recorded.join("take0000").join("all").join("video.mp4"),
+        b"x",
+    )
+    .unwrap();
+
+    let manifest = CaptureManifest {
+        session_id: "session_1".into(),
+        blocks: [&recorded, &lost]
+            .iter()
+            .enumerate()
+            .map(|(block_index, folder)| native::patch::types::CaptureBlock {
+                demo_name: "d".into(),
+                block_index,
+                drive_index: 0,
+                take_folder: folder.to_path_buf(),
+                take_key: String::new(),
+                source_streak_indices: vec![],
+                start_tick: 0,
+                end_tick: 1,
+                record_start_tick: 0,
+                record_stop_tick: 1,
+                ramped_gaps: 0,
+                plan: None,
+                planned_bytes: None,
+                route_link: None,
+            })
+            .collect(),
+        capture_fps: 120,
+        capture_mode: "obs".into(),
+        agr_fps: 0,
+        streak_uids: vec![],
+        streak_sources: vec![],
+        project_path: None,
+        settings: None,
+    };
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured, "the recorded clip");
+    assert!(!verified[1].captured, "the clip OBS never recorded");
+}
+
 /// Render While Capturing (#861) deletes a take once its clip renders,
 /// before the batch ends: the block still counts as captured, isn't one
 /// Render Studio missed, and writing the capture settings keeps its
@@ -285,7 +364,6 @@ fn sample_payload() -> CapturePayload {
         initial_delay: 3.0,
         fast_forward_speed: 0.05,
         auto_clear_logs: false,
-        auto_clear_previews: false,
         auto_clear_temp_demos: false,
         session_id: "session_test".to_string(),
         init_commands: vec!["exec autoexec".to_string()],
@@ -457,6 +535,29 @@ fn test_read_cfg_commands_on_an_all_comment_file_is_empty() {
     let (_dir, path) = write_temp_cfg("empty", "// just a header\n// nothing else\n");
     let commands = read_cfg_commands_blocking(path.clone()).unwrap();
     assert!(commands.is_empty());
+}
+
+#[test]
+fn read_cfg_commands_keeps_a_command_after_a_commented_out_one() {
+    // The game splits a line at `;` before it looks for `//`, so it runs
+    // `fps_max 60` here; a line that is only a comment is still dropped
+    // (#1960, #2232).
+    let (_dir, path) = write_temp_cfg("after_comment", "// old; fps_max 60\n// note\n");
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(commands, vec!["fps_max 60"]);
+}
+
+#[test]
+fn read_cfg_commands_gives_each_command_of_a_line_its_own_entry() {
+    let (_dir, path) = write_temp_cfg(
+        "split_line",
+        "mirv_fov 90; sensitivity 3 // aim\nbind k \"echo a; echo b\"\n",
+    );
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(
+        commands,
+        vec!["mirv_fov 90", "sensitivity 3", "bind k \"echo a; echo b\""]
+    );
 }
 
 #[test]
@@ -670,6 +771,8 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             ramped_gaps: 0,
             not_reached: false,
             skipped_by_game: None,
+            no_video: false,
+            obs_salvaged: false,
         })
         .collect()
 }

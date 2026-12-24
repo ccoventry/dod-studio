@@ -119,12 +119,10 @@ fn normalized_custom_args(args: &str) -> String {
 /// argument text, never a per-take expanded command, so every take of one
 /// custom setup shares it.
 pub fn custom_args_hash(args: &str) -> String {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in normalized_custom_args(args).bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    format!("{hash:08x}")
+    format!(
+        "{:08x}",
+        analysis::fnv1a::fnv1a32(&[normalized_custom_args(args).as_bytes()])
+    )
 }
 
 /// What follows `codec=` on a take line: the codec id, and for Custom also
@@ -257,6 +255,15 @@ pub fn queue_batch_found(
 ) -> String {
     format!(
         "[render] queue_render_batch: {total} take(s) found; {added} new, {refreshed} refreshed, {kept} kept, {gone} gone ({gone_queued} of them queued)"
+    )
+}
+
+/// A scan found takes that take cleanup or Delete Take is deleting now, or
+/// whose delete ended (done, failed or cancelled) while the scan ran, and left
+/// them out of the list (#2022).
+pub fn scan_left_out_leaving(count: usize) -> String {
+    format!(
+        "[render] queue_render_batch: {count} take(s) left out: being deleted, or a delete ended during the scan (the next scan lists any still on disk)"
     )
 }
 
@@ -412,6 +419,11 @@ pub fn scan_refused_while_clearing(found: usize) -> String {
 /// took its clip's row after it was queued (#2011).
 pub const HANDOFF_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Render While Capturing queued its clip; the take is kept";
 
+/// Render While Capturing's Start found nothing queued because a batch that
+/// has ended since its queue took the clip's row (#2024). Whether that render
+/// worked is the row's own to say.
+pub const HANDOFF_TAKEN_BY_ENDED_BATCH: &str = "[render] start_queued_render: nothing left to start; a batch that has ended since Render While Capturing queued its clip took the clip's row";
+
 /// "Finish clips automatically" found the list empty at its Start because a
 /// Clear Queue took the rows it had just queued (#2023).
 pub const FINISH_START_EMPTIED_BY_CLEAR: &str = "[render] start_queued_render refused: Clear Queue emptied the list after Finish clips automatically queued its takes; the takes are kept";
@@ -550,6 +562,7 @@ mod tests {
         );
         // Pinned so a change to the hash is a deliberate one.
         assert_eq!(custom_args_hash(""), "811c9dc5");
+        assert_eq!(custom_args_hash("abc"), "1a47e90b");
     }
 
     #[test]

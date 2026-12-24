@@ -50,8 +50,9 @@
 //! patched. `goldsrc-hooks/tools/verify_spriteblend_offsets.py` re-derives
 //! both sites offline.
 //!
-//! Its own switch, [`NAME`], off by default: it changes how sprites look,
-//! and every change to a demo's picture is opt-in (#1822). The site is found
+//! Its own switch, [`NAME`], on by default: sprites darkened for the rest of
+//! the session by one setting at the first load are a fault nobody would
+//! choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default"). The site is found
 //! from `install_fixes`, once `client.dll` has initialised and before any map
 //! (and so any HUD sprite) loads; [`poll`] then writes the `nop`s while the
 //! cvar is on and puts the `jnp` back while it is off. The engine keeps an
@@ -71,8 +72,8 @@ use crate::setting::Setting;
 /// The switch: 1 bleeds edge colour into every sprite uploaded from then on.
 pub const NAME: &str = console_name!("view_fix_dark_sprites");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static SETTING: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// Whether to look for the site at all -- `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0`
 /// turns it off for the session, whatever [`SETTING`] says.
@@ -145,7 +146,8 @@ pub fn install() {
                     "sprite_blend: {build} hw.dll -- found the upload-time gl_spriteblend check (jnp at +{rva:#x}); {NAME} 1 removes it (#467)"
                 ))
             };
-            // Saved at 1, the cvar starts at 1 (`studio_panel::READ_AT_START`):
+            // At 1 (its default, or saved), the cvar starts at 1
+            // (`studio_panel::READ_AT_START`):
             // write the nops now, before a demo named at launch uploads its
             // first sprite, from this start-up call that writes the other
             // install-time patches, before the engine runs a frame.
@@ -368,8 +370,9 @@ mod tests {
         assert!(wanted_bytes([0xeb, 0x2a], STOCK_JNP, false).is_err());
     }
 
+    /// A fault fix, on by default (#2042).
     #[test]
-    fn off_by_default() {
-        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
     }
 }

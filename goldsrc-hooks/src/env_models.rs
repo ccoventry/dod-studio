@@ -42,8 +42,9 @@
 //! `client.dll` is byte-identical in both movie installs, so one set of
 //! patterns covers both; `tools/verify_env_models_offsets.py` checks them.
 //!
-//! Its own switch, [`NAME`], off by default: it adds models stock playback
-//! doesn't draw, and every change to a demo's picture is opt-in (#1822).
+//! Its own switch, [`NAME`], on by default: the map's own sandbags and
+//! banisters missing from a POV demo played as HLTV are a fault nobody would
+//! choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default").
 //! Turned on mid-demo, the models appear on the next frame. Turned off, the
 //! carrier already made stays until the next map load (the game's `InitHUD`
 //! drops it), so the models go only then. `GOLDSRC_HOOKS_ENV_MODELS=0` turns
@@ -59,8 +60,8 @@ use crate::setting::Setting;
 /// The switch: 1 draws the map's models in a POV demo played as HLTV.
 pub const NAME: &str = console_name!("map_fix_forcehltv_models");
 
-/// The cvar, or its default (off) when it could not be registered.
-pub static SETTING: Setting = Setting::new(NAME, false);
+/// The cvar, or its default (on) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, true);
 
 /// Whether to act at all -- `GOLDSRC_HOOKS_ENV_MODELS=0` turns it off for the
 /// session, whatever [`SETTING`] says.
@@ -365,10 +366,10 @@ mod tests {
         assert!(!needs_carrier(MAX_MODELS + 1, 0));
     }
 
-    /// #1822.
+    /// A fault fix, on by default (#2042).
     #[test]
-    fn off_by_default() {
-        assert!(!SETTING.fallback.load(Ordering::Relaxed));
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
     }
 
     #[test]
