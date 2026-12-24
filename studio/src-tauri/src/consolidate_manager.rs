@@ -2,7 +2,9 @@
 //! `native::demo_consolidate`. Every command runs off the main thread; a
 //! move between drives copies 100+ GB, with byte progress and Cancel.
 
-use native::demo_consolidate::{self, Outcome, Plan, Progress, Request, UndoableBatch};
+use crate::messages::consolidate as msg;
+use native::demo_consolidate::{self, Outcome, Places, Plan, Progress, Request, UndoableBatch};
+use native::patch::protocol47_files::record::RECORD_FOLDER;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -17,6 +19,29 @@ pub struct ConsolidateManager {
 
 fn log_dir() -> PathBuf {
     native::shared::paths::get_appdata_dir().join(demo_consolidate::LOG_FOLDER)
+}
+
+/// The protocol-47 convert records a converted demo's move updates (#1553).
+fn convert_records() -> PathBuf {
+    native::shared::paths::get_appdata_dir().join(RECORD_FOLDER)
+}
+
+/// Runs `job` with Studio's own folders, and writes how it ended and
+/// how long it took to the activity log.
+fn logged(
+    what: &str,
+    job: impl FnOnce(Places<'_>) -> Result<Outcome, String>,
+) -> Result<Outcome, String> {
+    let started = Instant::now();
+    let (logs, records) = (log_dir(), convert_records());
+    let result = job(Places {
+        log_dir: &logs,
+        convert_records: &records,
+    });
+    for line in msg::end_logs(what, &result, started.elapsed().as_secs_f64()) {
+        native::log_markdown(&line);
+    }
+    result
 }
 
 /// `consolidate_progress`, at most every ~33 ms (CLAUDE.md), plus the last
@@ -70,7 +95,7 @@ fn without_zip_entries(mut request: Request) -> Request {
 pub async fn consolidate_plan(request: Request) -> Result<Plan, String> {
     let request = without_zip_entries(request);
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        demo_consolidate::plan_on_disk(&request)
+        demo_consolidate::plan_on_disk(&request, &convert_records())
     }))
     .await
 }
@@ -85,7 +110,10 @@ pub async fn consolidate_run(
     let request = without_zip_entries(request);
     exclusive(state.inner(), move |cancel| {
         let mut emit = emitter(app_handle);
-        demo_consolidate::run(&request, &log_dir(), cancel, &mut emit)
+        native::log_markdown(&msg::start_log(&request));
+        logged(msg::MOVED, |places| {
+            demo_consolidate::run(&request, places, cancel, &mut emit)
+        })
     })
     .await
 }
@@ -98,7 +126,10 @@ pub async fn consolidate_undo(
 ) -> Result<Outcome, String> {
     exclusive(state.inner(), move |cancel| {
         let mut emit = emitter(app_handle);
-        Ok(demo_consolidate::undo_last(&log_dir(), cancel, &mut emit))
+        native::log_markdown(msg::UNDO_START_LOG);
+        logged(msg::PUT_BACK, |places| {
+            demo_consolidate::undo_last(places, cancel, &mut emit)
+        })
     })
     .await
 }

@@ -1,5 +1,62 @@
+use super::log::{BatchLog, ConsolidateLog, never_left};
+use super::moving::{COPY_CHUNK, copy_file, move_file, part_of};
 use super::*;
 use crate::test_support::Scratch;
+
+/// [`super::plan`] where every demo is an ordinary one.
+fn plan(req: &Request, taken: &dyn Fn(&Path) -> bool, free_bytes: u64) -> Result<Plan, String> {
+    plan_about(req, taken, free_bytes, &|_| About::Ordinary)
+}
+
+fn plan_about(
+    req: &Request,
+    taken: &dyn Fn(&Path) -> bool,
+    free_bytes: u64,
+    about: &dyn Fn(&Path) -> About,
+) -> Result<Plan, String> {
+    super::plan(
+        req,
+        &Disk {
+            taken,
+            about,
+            free_bytes,
+        },
+    )
+}
+
+/// A test's own log and convert record folders.
+struct Folders {
+    logs: PathBuf,
+    records: PathBuf,
+}
+
+impl Folders {
+    fn new(dir: &Scratch) -> Self {
+        Self {
+            logs: dir.path().join("logs"),
+            records: dir.path().join("records"),
+        }
+    }
+
+    fn places(&self) -> Places<'_> {
+        Places {
+            log_dir: &self.logs,
+            convert_records: &self.records,
+        }
+    }
+}
+
+fn text(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn moved(from: &Path, to: &Path) -> MovedPair {
+    MovedPair {
+        from: text(from),
+        to: text(to),
+        kept: Vec::new(),
+    }
+}
 
 fn demo(path: &str, size: u64) -> AuditedDemo {
     AuditedDemo {
@@ -98,7 +155,7 @@ fn a_demo_already_in_the_destination_stays_and_keeps_its_name() {
         vec![demo(r"C:\anzio.dem", 1), demo(r"F:\Demos\anzio.dem", 1)],
         vec![],
     );
-    let flat = super::plan(&req, &nothing_exists, u64::MAX).unwrap();
+    let flat = self::plan(&req, &nothing_exists, u64::MAX).unwrap();
     assert_eq!(flat.already_there, 1);
     assert_eq!(targets(&flat), [(r"C:\anzio.dem", r"F:\Demos\anzio_2.dem")]);
 }
@@ -166,7 +223,7 @@ fn game_folder_demos_stay_unless_asked_for() {
         include_game_folders: true,
         ..req
     };
-    let plan_ticked = super::plan(&ticked, &nothing_exists, u64::MAX).unwrap();
+    let plan_ticked = self::plan(&ticked, &nothing_exists, u64::MAX).unwrap();
     assert_eq!(plan_ticked.moves.len(), 2);
     assert_eq!(recycled(&plan_ticked), [r"C:\HL\dod\copy.dem"]);
 }
@@ -189,7 +246,7 @@ fn only_moves_between_drives_need_space() {
             .unwrap()
             .cross_drive
     );
-    let tight = super::plan(&req, &nothing_exists, 49).unwrap();
+    let tight = self::plan(&req, &nothing_exists, 49).unwrap();
     assert!(!tight.enough_space);
 }
 
@@ -212,7 +269,7 @@ fn drives_compare_by_letter_or_share() {
 #[test]
 fn a_batch_moves_logs_recycles_and_undoes() {
     let dir = Scratch::new("consolidate_batch");
-    let logs = dir.path().join("logs");
+    let folders = Folders::new(&dir);
     let src = dir.path().join("src");
     std::fs::create_dir_all(src.join("sub")).unwrap();
     std::fs::write(src.join("sub").join("a.dem"), b"aaaa").unwrap();
@@ -232,7 +289,7 @@ fn a_batch_moves_logs_recycles_and_undoes() {
         include_game_folders: false,
     };
     let mut reports = Vec::new();
-    let outcome = run(&req, &logs, &AtomicBool::new(false), &mut |p| {
+    let outcome = run(&req, folders.places(), &AtomicBool::new(false), &mut |p| {
         reports.push(p.clone())
     })
     .unwrap();
@@ -246,15 +303,15 @@ fn a_batch_moves_logs_recycles_and_undoes() {
     let last = reports.last().unwrap();
     assert_eq!((last.files_done, last.bytes_done), (2, 6));
 
-    let batch = undoable(&logs).unwrap();
+    let batch = undoable(&folders.logs).unwrap();
     assert_eq!(batch.count, 2);
-    let undone = undo_last(&logs, &AtomicBool::new(false), &mut |_| {});
+    let undone = undo_last(folders.places(), &AtomicBool::new(false), &mut |_| {}).unwrap();
     assert_eq!(undone.moved.len(), 2);
     assert!(src.join("sub").join("a.dem").exists());
     assert!(src.join("b.dem").exists());
-    assert_eq!(undoable(&logs), None);
+    assert_eq!(undoable(&folders.logs), None);
     assert_eq!(
-        undo_last(&logs, &AtomicBool::new(false), &mut |_| {}),
+        undo_last(folders.places(), &AtomicBool::new(false), &mut |_| {}).unwrap(),
         Outcome::default()
     );
 }
@@ -274,7 +331,6 @@ fn moved_batch(dir: &Scratch) -> (Plan, Outcome, PathBuf, PathBuf, PathBuf) {
     std::fs::write(&kept_now, demo_bytes(1)).unwrap();
     std::fs::write(&same, demo_bytes(1)).unwrap();
     std::fs::write(&other, demo_bytes(2)).unwrap();
-    let text = |p: &Path| p.to_string_lossy().into_owned();
     let copy = |p: &Path| PlannedRecycle {
         path: text(p),
         keep: text(&kept_was),
@@ -284,10 +340,7 @@ fn moved_batch(dir: &Scratch) -> (Plan, Outcome, PathBuf, PathBuf, PathBuf) {
         ..Plan::default()
     };
     let outcome = Outcome {
-        moved: vec![MovedPair {
-            from: text(&kept_was),
-            to: text(&kept_now),
-        }],
+        moved: vec![moved(&kept_was, &kept_now)],
         ..Outcome::default()
     };
     (plan, outcome, same, other, kept_now)
@@ -371,7 +424,7 @@ fn a_run_keeps_a_copy_that_differs_and_says_why() {
     };
     let outcome = run(
         &req,
-        &dir.path().join("logs"),
+        Folders::new(&dir).places(),
         &AtomicBool::new(false),
         &mut |_| {},
     )
@@ -421,13 +474,13 @@ fn a_move_never_replaces_and_reports_a_missing_source() {
     std::fs::write(&b, b"b").unwrap();
     let no = AtomicBool::new(false);
     assert!(matches!(
-        move_one(&a, &b, &no, &mut |_| {}),
+        move_file(&a, &b, &no, &mut |_| {}),
         Err(MoveError::Failed(_))
     ));
     assert_eq!(std::fs::read(&b).unwrap(), b"b");
     let gone = dir.path().join("gone.dem");
     assert!(matches!(
-        move_one(&gone, &dir.path().join("x.dem"), &no, &mut |_| {}),
+        move_file(&gone, &dir.path().join("x.dem"), &no, &mut |_| {}),
         Err(MoveError::Failed(_))
     ));
 }
@@ -449,19 +502,21 @@ fn a_failed_move_names_the_demo() {
             size: 1,
             cross_drive: false,
             renamed: false,
+            kept: vec![],
         }],
         ..Plan::default()
     };
     let outcome = run_plan(
         &plan,
-        &dir.path().join("logs"),
+        Folders::new(&dir).places(),
         &AtomicBool::new(false),
         &mut |_| {},
-    );
+    )
+    .unwrap();
     let error = &outcome.failed[0].error;
     assert!(error.contains(&gone.display().to_string()), "{error}");
     assert!(
-        error.contains(crate::messages::consolidate::CONSOLIDATE_SOURCE_GONE),
+        error.contains(crate::messages::consolidate::SOURCE_GONE),
         "{error}"
     );
 }
@@ -469,19 +524,334 @@ fn a_failed_move_names_the_demo() {
 #[test]
 fn a_cancelled_undo_keeps_what_it_did_not_reach() {
     let dir = Scratch::new("consolidate_undo_cancel");
-    let logs = dir.path().join("logs");
+    let folders = Folders::new(&dir);
     let log = ConsolidateLog {
         created_unix_secs: 1,
         destination: "x".into(),
-        moves: vec![MovedPair {
-            from: "a".into(),
-            to: "b".into(),
-        }],
-        undone: false,
+        moves: vec![moved(Path::new("a"), Path::new("b"))],
+        ..ConsolidateLog::default()
     };
-    let p = new_log_path(&logs, 1).unwrap();
-    save_log(&p, &log);
-    let outcome = undo_last(&logs, &AtomicBool::new(true), &mut |_| {});
+    let p = log::new_log_path(&folders.logs, 1).unwrap();
+    log::save(&p, &log).unwrap();
+    let outcome = undo_last(folders.places(), &AtomicBool::new(true), &mut |_| {}).unwrap();
     assert!(outcome.cancelled);
-    assert_eq!(undoable(&logs).unwrap().count, 1);
+    assert_eq!(undoable(&folders.logs).unwrap().count, 1);
+}
+
+/// A copy is written under another name until it is whole, so one cut off is
+/// never listed as a demo, and what an earlier cut left is written over.
+#[test]
+fn a_copy_takes_its_name_only_once_it_is_whole() {
+    let dir = Scratch::new("consolidate_part");
+    let (from, to) = (dir.join("a.dem"), dir.join("b.dem"));
+    std::fs::write(&from, b"whole").unwrap();
+    std::fs::write(part_of(&to), b"half of an earlier one").unwrap();
+    assert!(!is_demo(&text(&part_of(&to))));
+    let seen_early = std::cell::Cell::new(false);
+    copy_file(&from, &to, &AtomicBool::new(false), &mut |_| {
+        seen_early.set(to.exists())
+    })
+    .unwrap();
+    assert!(!seen_early.get());
+    assert_eq!(std::fs::read(&to).unwrap(), b"whole");
+    assert!(!part_of(&to).exists());
+}
+
+/// Studio closed in the middle of a batch: the demos that moved can be put
+/// back, the one noted but not moved is no part of it, and the half-written
+/// copy goes.
+#[test]
+fn a_batch_cut_off_keeps_its_undo() {
+    let dir = Scratch::new("consolidate_cut");
+    let folders = Folders::new(&dir);
+    let (src, dest) = (dir.join("src"), dir.join("all"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    let pair = |name: &str| moved(&src.join(name), &dest.join(name));
+    for name in ["a.dem", "b.dem", "c.dem"] {
+        std::fs::write(src.join(name), name).unwrap();
+    }
+    let log = BatchLog::start(&folders.logs, 5, &text(&dest)).unwrap();
+    for name in ["a.dem", "b.dem", "c.dem"] {
+        log.about_to_move(&pair(name)).unwrap();
+        if name != "c.dem" {
+            std::fs::rename(src.join(name), dest.join(name)).unwrap();
+        }
+    }
+    std::fs::write(part_of(&dest.join("c.dem")), b"half").unwrap();
+    drop(log);
+
+    assert!(never_left(&pair("c.dem")) && !never_left(&pair("a.dem")));
+    assert_eq!(undoable(&folders.logs).unwrap().count, 2);
+    let outcome = undo_last(folders.places(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!(outcome.moved.len(), 2, "{outcome:?}");
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    for name in ["a.dem", "b.dem", "c.dem"] {
+        assert_eq!(std::fs::read(src.join(name)).unwrap(), name.as_bytes());
+    }
+    assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
+    assert_eq!(undoable(&folders.logs), None);
+}
+
+/// A batch cut off in its first copy left nothing to undo: the next run
+/// clears its log and its half-written copy.
+#[test]
+fn a_batch_cut_off_before_a_demo_moved_is_cleared_up() {
+    let dir = Scratch::new("consolidate_cut_first");
+    let folders = Folders::new(&dir);
+    let (from, to) = (dir.join("a.dem"), dir.join("a2.dem"));
+    std::fs::write(&from, b"a").unwrap();
+    let log = BatchLog::start(&folders.logs, 5, "x").unwrap();
+    log.about_to_move(&moved(&from, &to)).unwrap();
+    std::fs::write(part_of(&to), b"half").unwrap();
+    drop(log);
+    assert_eq!(undoable(&folders.logs), None);
+    let undone = undo_last(folders.places(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!(undone, Outcome::default());
+    assert!(from.exists() && !part_of(&to).exists());
+    assert_eq!(std::fs::read_dir(&folders.logs).unwrap().count(), 0);
+}
+
+/// An Undo cut off leaves only what it had not put back.
+#[test]
+fn an_undo_cut_off_is_carried_on_by_the_next() {
+    let dir = Scratch::new("consolidate_undo_cut");
+    let folders = Folders::new(&dir);
+    let (src, dest) = (dir.join("src"), dir.join("all"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    // `back` is home already, `out` is not.
+    std::fs::write(src.join("back.dem"), b"1").unwrap();
+    std::fs::write(dest.join("out.dem"), b"2").unwrap();
+    let mut log = ConsolidateLog {
+        created_unix_secs: 1,
+        moves: ["back.dem", "out.dem"]
+            .map(|n| moved(&src.join(n), &dest.join(n)))
+            .to_vec(),
+        ..ConsolidateLog::default()
+    };
+    let p = log::new_log_path(&folders.logs, 1).unwrap();
+    log::save(&p, &log).unwrap();
+    log::start_undo(&p, &mut log).unwrap();
+    assert_eq!(undoable(&folders.logs).unwrap().count, 1);
+    let outcome = undo_last(folders.places(), &AtomicBool::new(false), &mut |_| {}).unwrap();
+    assert_eq!((outcome.moved.len(), outcome.failed.len()), (1, 0));
+    assert!(src.join("out.dem").exists());
+    assert_eq!(undoable(&folders.logs), None);
+}
+
+/// With no Undo log there is no batch.
+#[test]
+fn nothing_moves_when_the_undo_log_cannot_be_written() {
+    let dir = Scratch::new("consolidate_no_log");
+    let folders = Folders::new(&dir);
+    // A file where the log folder should be.
+    std::fs::write(&folders.logs, b"").unwrap();
+    let demo_path = dir.join("a.dem");
+    std::fs::write(&demo_path, b"a").unwrap();
+    let req = Request {
+        destination: text(&dir.join("all")),
+        keep: vec![demo(&text(&demo_path), 1)],
+        ..Request::default()
+    };
+    let no = AtomicBool::new(false);
+    assert!(run(&req, folders.places(), &no, &mut |_| {}).is_err());
+    assert!(demo_path.exists());
+}
+
+/// A convert, a Rename Demos batch or another Studio's Consolidate holds the
+/// record lock: neither a run nor an Undo starts.
+#[test]
+fn nothing_moves_while_another_job_holds_the_records() {
+    let dir = Scratch::new("consolidate_lock");
+    let folders = Folders::new(&dir);
+    let demo_path = dir.join("a.dem");
+    std::fs::write(&demo_path, b"a").unwrap();
+    let req = Request {
+        destination: text(&dir.join("all")),
+        keep: vec![demo(&text(&demo_path), 1)],
+        ..Request::default()
+    };
+    let no = AtomicBool::new(false);
+    let held = lock::try_hold(&folders.records).unwrap();
+    assert!(run(&req, folders.places(), &no, &mut |_| {}).is_err());
+    assert!(undo_last(folders.places(), &no, &mut |_| {}).is_err());
+    assert!(demo_path.exists());
+    drop(held);
+    assert!(run(&req, folders.places(), &no, &mut |_| {}).is_ok());
+}
+
+#[test]
+fn studio_files_and_online_only_demos_stay_with_their_copies() {
+    let copy_of = |path: &str, keep: &str| AuditedDemo {
+        keep: keep.into(),
+        ..demo(path, 1)
+    };
+    let req = request(
+        vec![
+            demo(r"C:\appdata\trimmed\a.dem", 1),
+            demo(r"G:\My Drive\b.dem", 1),
+            demo(r"C:\c.dem", 1),
+        ],
+        vec![
+            copy_of(r"D:\a.dem", r"C:\appdata\trimmed\a.dem"),
+            copy_of(r"D:\b.dem", r"G:\My Drive\b.dem"),
+            copy_of(r"G:\My Drive\c.dem", r"C:\c.dem"),
+            copy_of(r"D:\c.dem", r"C:\c.dem"),
+        ],
+    );
+    let about = |p: &Path| match text(p) {
+        t if t.contains("appdata") => About::StudioFile,
+        t if t.starts_with("G:") => About::OnlineOnly(None),
+        _ => About::Ordinary,
+    };
+    let plan = plan_about(&req, &nothing_exists, u64::MAX, &about).unwrap();
+    assert_eq!(targets(&plan), [(r"C:\c.dem", r"F:\Demos\c.dem")]);
+    assert_eq!(recycled(&plan), [r"D:\c.dem"]);
+    assert_eq!((plan.stay_online_only, plan.copies_of_staying), (2, 2));
+}
+
+#[test]
+fn a_kept_original_goes_where_its_converted_demo_goes() {
+    // Two folders hold the same converted pair. The audit keeps the demo of
+    // one and the kept original of the other.
+    let req = Request {
+        keep: vec![
+            demo(r"C:\one\m.dem", 10),
+            demo(r"D:\two\m_p47.dem", 10),
+            // A demo of its own that merely has such a name.
+            demo(r"C:\other\m_p47.dem", 5),
+        ],
+        recycle: vec![
+            AuditedDemo {
+                keep: r"C:\one\m.dem".into(),
+                ..demo(r"D:\two\m.dem", 10)
+            },
+            AuditedDemo {
+                keep: r"D:\two\m_p47.dem".into(),
+                ..demo(r"C:\one\m_p47.dem", 10)
+            },
+        ],
+        ..request(vec![], vec![])
+    };
+    let about = |p: &Path| match text(p).as_str() {
+        r"D:\two\m_p47.dem" => About::KeptOriginalOf(r"D:\two\m.dem".into()),
+        r"C:\one\m_p47.dem" => About::KeptOriginalOf(r"C:\one\m.dem".into()),
+        _ => About::Ordinary,
+    };
+    let plan = plan_about(&req, &nothing_exists, u64::MAX, &about).unwrap();
+    assert_eq!(
+        targets(&plan),
+        [
+            (r"C:\one\m.dem", r"F:\Demos\m.dem"),
+            (r"C:\other\m_p47.dem", r"F:\Demos\m_p47_2.dem"),
+        ]
+    );
+    assert_eq!(
+        plan.moves[0].kept,
+        [KeptPair {
+            from: r"C:\one\m_p47.dem".into(),
+            to: r"F:\Demos\m_p47.dem".into(),
+        }]
+    );
+    assert_eq!((plan.kept_originals, plan.move_bytes), (1, 25));
+    // The other pair stays whole: neither half is recycled or moved.
+    assert!(plan.recycle.is_empty());
+    assert_eq!(plan.converted_copies, 1);
+}
+
+/// A converted pair whose original is only in the cloud stays whole.
+#[test]
+fn a_converted_demo_stays_beside_its_online_only_original() {
+    let req = request(vec![demo(r"C:\m.dem", 1), demo(r"C:\m_p47.dem", 1)], vec![]);
+    let about = |p: &Path| match text(p).as_str() {
+        r"C:\m_p47.dem" => About::OnlineOnly(Some(r"C:\m.dem".into())),
+        _ => About::Ordinary,
+    };
+    let plan = plan_about(&req, &nothing_exists, u64::MAX, &about).unwrap();
+    assert!(plan.moves.is_empty());
+    assert_eq!(plan.stay_online_only, 2);
+}
+
+/// A demo converted in place (#1553) moves with the original kept beside it,
+/// under the name that ties them, and the convert record follows both ways.
+#[test]
+fn a_converted_pair_moves_whole_and_its_record_follows() {
+    use crate::patch::protocol47::tests_support::as_protocol_47;
+    use crate::patch::protocol47_files::record::{
+        BatchFile, ConvertBatch, ConvertEntry, EntryState,
+    };
+    use crate::patch::protocol47_files::swap::hash_text;
+    let dir = Scratch::new("consolidate_p47");
+    let folders = Folders::new(&dir);
+    let (src, dest) = (dir.join("src"), dir.join("all"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::create_dir_all(&folders.records).unwrap();
+    let converted = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test-fixtures/ci_fixture.dem"
+    ))
+    .unwrap();
+    let (demo_at, kept_at) = (src.join("m.dem"), src.join("m_p47.dem"));
+    std::fs::write(&demo_at, &converted).unwrap();
+    std::fs::write(&kept_at, as_protocol_47(&converted)).unwrap();
+    // The destination has an unrelated m.dem, so the pair is numbered.
+    std::fs::write(dest.join("m.dem"), b"another").unwrap();
+    let record = BatchFile {
+        path: folders.records.join("convert_1_000.json"),
+        batch: ConvertBatch {
+            created_unix_secs: 1,
+            entries: vec![ConvertEntry {
+                path: demo_at.clone(),
+                kept: kept_at.clone(),
+                size_bytes: converted.len() as u64,
+                hash: hash_text(&converted),
+                twin: None,
+                part: None,
+                aside: None,
+                volume: crate::sys::volume::serial_of(&src),
+                state: EntryState::Converted,
+            }],
+        },
+    };
+    record::save(&record).unwrap();
+    let on_record = || {
+        let entry = record::read(&record.path).unwrap().batch.entries.remove(0);
+        (entry.path, entry.kept)
+    };
+
+    let size = converted.len() as u64;
+    let req = Request {
+        destination: text(&dest),
+        keep: vec![demo(&text(&demo_at), size), demo(&text(&kept_at), size)],
+        ..Request::default()
+    };
+    let no = AtomicBool::new(false);
+    let outcome = run(&req, folders.places(), &no, &mut |_| {}).unwrap();
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    assert_eq!(outcome.moved.len(), 1);
+    let (new_demo, new_kept) = (dest.join("m_2.dem"), dest.join("m_2_p47.dem"));
+    assert!(new_demo.exists() && new_kept.exists());
+    assert!(!demo_at.exists() && !kept_at.exists());
+    assert_eq!(kept::converted_partner(&new_kept), Some(new_demo.clone()));
+    assert_eq!(on_record(), (new_demo.clone(), new_kept));
+
+    let undone = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
+    assert!(undone.failed.is_empty(), "{undone:?}");
+    assert!(demo_at.exists() && kept_at.exists() && !new_demo.exists());
+    assert_eq!(on_record(), (demo_at.clone(), kept_at.clone()));
+
+    // A copy that is a converted demo with its original beside it is never
+    // recycled, whatever the plan says.
+    let copy = Plan {
+        recycle: vec![PlannedRecycle {
+            path: text(&demo_at),
+            keep: text(&dest.join("m.dem")),
+        }],
+        ..Plan::default()
+    };
+    let mut refused = Outcome::default();
+    assert!(check_copies(&copy, &mut refused, &no, &mut |_| {}).is_empty());
+    assert!(refused.recycle_failed[0].error.contains("protocol 47"));
 }

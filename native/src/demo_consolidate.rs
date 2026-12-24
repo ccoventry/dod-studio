@@ -17,13 +17,33 @@
 //! recycled it is compared byte for byte with the kept copy, wherever that
 //! has moved to (`demo_compare`, as the Duplicates delete does). One that
 //! differs stays where it is and is reported.
+//!
+//! What else stays: Studio's own copies, demos whose data is only in the
+//! cloud, and the other copies of a demo converted in place from protocol 47
+//! (`stays`). A converted demo that moves takes its kept original and its
+//! convert record with it (`moving`). `log` is the Undo log.
+//!
+//! A run and an Undo hold the protocol-47 record lock from start to end: a
+//! convert, a Rename Demos batch or a second Studio's Consolidate would move
+//! the same files.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+use crate::messages::consolidate as msg;
+use crate::patch::protocol47_files::{kept, lock, record};
+
+mod log;
+mod moving;
+mod stays;
+
+pub use log::{UndoableBatch, undoable};
+pub use stays::About;
+
+use moving::{MoveError, free_kept_name, move_pair, resolve};
 
 /// Where the logs go under the app's data folder, beside Rename Demos'.
 pub const LOG_FOLDER: &str = "demo_consolidate_logs";
@@ -80,6 +100,17 @@ pub struct PlannedMove {
     pub cross_drive: bool,
     /// Given `_2`, `_3`… because the name was taken.
     pub renamed: bool,
+    /// The originals an in-place protocol-47 convert kept beside it, which
+    /// move with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<KeptPair>,
+}
+
+/// A converted demo's kept original and where it goes with it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeptPair {
+    pub from: String,
+    pub to: String,
 }
 
 /// A copy to recycle once it matches the kept copy.
@@ -100,6 +131,17 @@ pub struct Plan {
     pub copies_in_game_folders: usize,
     /// Demos already in the destination, left as they are.
     pub already_there: usize,
+    /// Demos whose data is only in the cloud: moving one would download it
+    /// and take it off the cloud drive.
+    pub stay_online_only: usize,
+    /// Copies not recycled because the demo their group keeps is left where
+    /// it is (in the cloud, or one of Studio's own files).
+    pub copies_of_staying: usize,
+    /// Copies not recycled because they were converted from protocol 47 in
+    /// place: that convert's Undo needs them and the original beside them.
+    pub converted_copies: usize,
+    /// Kept originals that move with their converted demos.
+    pub kept_originals: usize,
     pub renamed: usize,
     pub move_bytes: u64,
     /// The part of `move_bytes` copied from another drive.
@@ -201,17 +243,75 @@ fn free_name(target: PathBuf, taken: impl Fn(&Path) -> bool) -> (PathBuf, bool) 
     }
 }
 
-/// Decides the whole consolidation without touching a file. `exists` says
-/// whether a path is already taken on disk; `free_bytes` is the
-/// destination drive's free space.
-pub fn plan(
-    req: &Request,
-    exists: &dyn Fn(&Path) -> bool,
-    free_bytes: u64,
-) -> Result<Plan, String> {
+/// What a plan asks the disk.
+pub struct Disk<'a> {
+    /// Whether a name is taken.
+    pub taken: &'a dyn Fn(&Path) -> bool,
+    pub about: &'a dyn Fn(&Path) -> About,
+    /// The destination drive's free space.
+    pub free_bytes: u64,
+}
+
+/// The request's demos, sorted by what each is.
+#[derive(Default)]
+struct Listed<'a> {
+    /// The demos that move, unless they stay for where they are.
+    keep: Vec<&'a AuditedDemo>,
+    /// The copies to recycle, unless they stay.
+    copies: Vec<&'a AuditedDemo>,
+    /// Kept originals, by the converted demo each belongs to.
+    originals: HashMap<String, Vec<&'a AuditedDemo>>,
+    /// Kept demos that stay whatever the request says, and with them the
+    /// copies of them.
+    staying: HashSet<String>,
+    /// Demos that stay beside an online-only kept original of theirs.
+    beside_online: HashSet<String>,
+    /// Every demo to keep, moved or not: none is ever recycled.
+    kept: HashSet<String>,
+}
+
+fn sort_out<'a>(req: &'a Request, about: &dyn Fn(&Path) -> About, out: &mut Plan) -> Listed<'a> {
+    let mut listed = Listed::default();
+    let mut seen = HashSet::new();
+    // The kept demos first: a path in both lists is one to keep.
+    let all = req.keep.iter().map(|d| (d, true));
+    for (demo, is_kept) in all.chain(req.recycle.iter().map(|d| (d, false))) {
+        let cmp = comparable(&demo.path);
+        if !is_demo(&demo.path) || !seen.insert(cmp.clone()) {
+            continue;
+        }
+        if is_kept {
+            listed.kept.insert(cmp.clone());
+        }
+        match about(Path::new(&demo.path)) {
+            About::Ordinary if is_kept => listed.keep.push(demo),
+            About::Ordinary => listed.copies.push(demo),
+            About::StudioFile => {
+                listed.staying.insert(cmp);
+            }
+            About::OnlineOnly(converted) => {
+                out.stay_online_only += 1;
+                listed.staying.insert(cmp);
+                listed
+                    .beside_online
+                    .extend(converted.map(|c| comparable(&c.to_string_lossy())));
+            }
+            About::KeptOriginalOf(converted) => listed
+                .originals
+                .entry(comparable(&converted.to_string_lossy()))
+                .or_default()
+                .push(demo),
+        }
+    }
+    listed.keep.sort_by_key(|d| comparable(&d.path));
+    listed
+}
+
+/// Decides the whole consolidation without touching a file.
+pub fn plan(req: &Request, disk: &Disk<'_>) -> Result<Plan, String> {
     let dest_text = plain(req.destination.trim());
     if dest_text.trim().is_empty() {
-        return Err(crate::messages::consolidate::CONSOLIDATE_NO_DESTINATION.to_string());
+        return Err(msg::NO_DESTINATION.to_string());
     }
     // `F:\Demos\` → `F:\Demos`, but a drive root keeps its separator:
     // `F:` alone names the drive's current folder.
@@ -222,68 +322,108 @@ pub fn plan(
         PathBuf::from(trimmed)
     };
     let dest_cmp = comparable(&dest.to_string_lossy());
-    let dest_drive = drive_of(&dest_cmp);
     let mut out = Plan {
         destination: dest.to_string_lossy().into_owned(),
-        free_bytes,
+        free_bytes: disk.free_bytes,
         ..Plan::default()
     };
-
-    let mut seen = HashSet::new();
-    let mut keep: Vec<&AuditedDemo> = req
-        .keep
-        .iter()
-        .filter(|d| is_demo(&d.path) && seen.insert(comparable(&d.path)))
-        .collect();
-    keep.sort_by_key(|d| comparable(&d.path));
+    let mut listed = sort_out(req, disk.about, &mut out);
 
     // Names already held: every demo that stays in the destination, first,
     // so a moved demo never takes one of theirs.
     let mut claimed: HashSet<String> = HashSet::new();
     let mut to_move = Vec::new();
-    for demo in keep {
+    for demo in std::mem::take(&mut listed.keep) {
         let cmp = comparable(&demo.path);
         if demo.game_folder && !req.include_game_folders {
             out.stay_in_game_folders += 1;
         } else if is_inside(&cmp, &dest_cmp) {
             out.already_there += 1;
             claimed.insert(cmp);
+        } else if listed.beside_online.contains(&cmp) {
+            out.stay_online_only += 1;
+            listed.staying.insert(cmp);
         } else {
             to_move.push(demo);
         }
     }
     for demo in to_move {
         let wanted = target_for(&demo.path, &dest, req.layout, &req.roots);
-        let (to, renamed) = free_name(wanted, |p| {
-            claimed.contains(&comparable(&p.to_string_lossy())) || exists(p)
-        });
-        let to_text = to.to_string_lossy().into_owned();
-        claimed.insert(comparable(&to_text));
-        let cross_drive = drive_of(&comparable(&demo.path)) != dest_drive;
-        out.renamed += usize::from(renamed);
-        out.move_bytes += demo.size;
-        if cross_drive {
-            out.copy_bytes += demo.size;
-        }
-        out.moves.push(PlannedMove {
-            from: demo.path.clone(),
-            to: to_text,
-            size: demo.size,
-            cross_drive,
-            renamed,
-        });
+        let originals = listed.originals.get(&comparable(&demo.path));
+        plan_move(
+            demo,
+            wanted,
+            originals.map_or(&[], Vec::as_slice),
+            disk.taken,
+            &mut claimed,
+            &mut out,
+        );
     }
+    plan_recycle(req, &listed, &mut out);
+    out.enough_space = out.copy_bytes <= disk.free_bytes;
+    Ok(out)
+}
 
-    let mut recycle_seen = HashSet::new();
-    for copy in &req.recycle {
+/// Adds the move of `demo` to `wanted`, or the first free name after it,
+/// with the `originals` kept beside it.
+fn plan_move(
+    demo: &AuditedDemo,
+    wanted: PathBuf,
+    originals: &[&AuditedDemo],
+    on_disk: &dyn Fn(&Path) -> bool,
+    claimed: &mut HashSet<String>,
+    out: &mut Plan,
+) {
+    let (to, renamed) = free_name(wanted, |p| {
+        claimed.contains(&comparable(&p.to_string_lossy())) || on_disk(p)
+    });
+    claimed.insert(comparable(&to.to_string_lossy()));
+    let mut kept = Vec::new();
+    for original in originals {
+        let name = free_kept_name(&to, &|p| {
+            claimed.contains(&comparable(&p.to_string_lossy())) || on_disk(p)
+        });
+        if let Some(name) = name {
+            claimed.insert(comparable(&name.to_string_lossy()));
+            kept.push(KeptPair {
+                from: original.path.clone(),
+                to: name.to_string_lossy().into_owned(),
+            });
+        }
+    }
+    let size = demo.size + originals.iter().map(|o| o.size).sum::<u64>();
+    let drive = |path: &str| drive_of(&comparable(path));
+    let cross_drive = drive(&demo.path) != drive(&out.destination);
+    out.renamed += usize::from(renamed);
+    out.kept_originals += kept.len();
+    out.move_bytes += size;
+    if cross_drive {
+        out.copy_bytes += size;
+    }
+    out.moves.push(PlannedMove {
+        from: demo.path.clone(),
+        to: to.to_string_lossy().into_owned(),
+        size,
+        cross_drive,
+        renamed,
+        kept,
+    });
+}
+
+fn plan_recycle(req: &Request, listed: &Listed<'_>, out: &mut Plan) {
+    for copy in &listed.copies {
         let cmp = comparable(&copy.path);
         // Never a demo that is also being kept: the lists come from the
         // frontend.
-        if !is_demo(&copy.path) || seen.contains(&cmp) || !recycle_seen.insert(cmp) {
+        if listed.kept.contains(&cmp) {
             continue;
         }
         if copy.game_folder && !req.include_game_folders {
             out.copies_in_game_folders += 1;
+        } else if listed.originals.contains_key(&cmp) || listed.beside_online.contains(&cmp) {
+            out.converted_copies += 1;
+        } else if listed.staying.contains(&comparable(&copy.keep)) {
+            out.copies_of_staying += 1;
         } else {
             out.recycle.push(PlannedRecycle {
                 path: copy.path.clone(),
@@ -291,24 +431,37 @@ pub fn plan(
             });
         }
     }
-    out.enough_space = out.copy_bytes <= free_bytes;
-    Ok(out)
 }
 
-/// [`plan`] against the real disk.
-pub fn plan_on_disk(req: &Request) -> Result<Plan, String> {
+/// [`plan`] against the real disk. A name a live protocol-47 convert record
+/// holds is taken too, file or not: two entries for one file would hide one
+/// of them.
+pub fn plan_on_disk(req: &Request, convert_records: &Path) -> Result<Plan, String> {
     let dest = PathBuf::from(plain(req.destination.trim()));
     if dest.as_os_str().is_empty() {
-        return Err(crate::messages::consolidate::CONSOLIDATE_NO_DESTINATION.to_string());
+        return Err(msg::NO_DESTINATION.to_string());
     }
     if dest.exists() && !dest.is_dir() {
-        return Err(crate::messages::consolidate::consolidate_destination_bad(
-            &dest,
-        ));
+        return Err(msg::destination_bad(&dest));
     }
-    // An unreadable drive never blocks the move (the pre-Option answer).
-    let free = crate::sys::disk::get_available_bytes(&dest).unwrap_or(u64::MAX);
-    plan(req, &|p| p.symlink_metadata().is_ok(), free)
+    let on_record: HashSet<String> = record::live_entries(convert_records)
+        .iter()
+        .flat_map(|l| [&l.entry.path, &l.entry.kept])
+        .map(|p| comparable(&p.to_string_lossy()))
+        .collect();
+    let teller = stays::Teller::new();
+    plan(
+        req,
+        &Disk {
+            taken: &|p| {
+                p.symlink_metadata().is_ok()
+                    || on_record.contains(&comparable(&p.to_string_lossy()))
+            },
+            about: &|p| teller.about(p),
+            // An unreadable drive never blocks the move.
+            free_bytes: crate::sys::disk::get_available_bytes(&dest).unwrap_or(u64::MAX),
+        },
+    )
 }
 
 /// One move done, as the log keeps it.
@@ -316,6 +469,33 @@ pub fn plan_on_disk(req: &Request) -> Result<Plan, String> {
 pub struct MovedPair {
     pub from: String,
     pub to: String,
+    /// The kept originals of a converted demo, moved with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<KeptPair>,
+}
+
+impl MovedPair {
+    /// Every file of the move as `(from, to)`, the demo first.
+    fn files(&self) -> impl Iterator<Item = (&str, &str)> {
+        std::iter::once((self.from.as_str(), self.to.as_str()))
+            .chain(self.kept.iter().map(|k| (k.from.as_str(), k.to.as_str())))
+    }
+
+    /// The move that puts this one back.
+    fn reversed(&self) -> Self {
+        Self {
+            from: self.to.clone(),
+            to: self.from.clone(),
+            kept: self
+                .kept
+                .iter()
+                .map(|k| KeptPair {
+                    from: k.to.clone(),
+                    to: k.from.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// A move or a recycle that didn't happen, and why.
@@ -360,120 +540,12 @@ pub struct Progress {
     pub current: String,
 }
 
-enum MoveError {
-    Cancelled,
-    Failed(String),
-}
-
-const COPY_CHUNK: usize = 1024 * 1024;
-
-/// Copies `from` to the new file `to` (never replacing one) with its
-/// modified time, so the analyzer cache's key still matches it. Reports
-/// each chunk's bytes. A cancelled or failed copy is removed.
-fn copy_file(
-    from: &Path,
-    to: &Path,
-    cancel: &AtomicBool,
-    on_bytes: &mut dyn FnMut(u64),
-) -> Result<(), MoveError> {
-    let fail = |e: std::io::Error| MoveError::Failed(e.to_string());
-    let mut src = std::fs::File::open(from).map_err(fail)?;
-    let meta = src.metadata().map_err(fail)?;
-    let mut dst = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(to)
-        .map_err(fail)?;
-    let result = (|| {
-        let mut buf = vec![0u8; COPY_CHUNK];
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(MoveError::Cancelled);
-            }
-            let n = src.read(&mut buf).map_err(fail)?;
-            if n == 0 {
-                break;
-            }
-            dst.write_all(&buf[..n]).map_err(fail)?;
-            on_bytes(n as u64);
-        }
-        if let Ok(modified) = meta.modified() {
-            let _ = dst.set_modified(modified);
-        }
-        dst.sync_all().map_err(fail)?;
-        let copied = dst.metadata().map_err(fail)?.len();
-        if copied != meta.len() {
-            return Err(MoveError::Failed(
-                crate::messages::consolidate::consolidate_copy_mismatch(to),
-            ));
-        }
-        Ok(())
-    })();
-    drop(dst);
-    if result.is_err() {
-        let _ = std::fs::remove_file(to);
-    }
-    result
-}
-
-/// Moves one demo, never over a file, and moves its analyzer cache entry
-/// with it (the cache is keyed on the demo's path).
-fn move_one(
-    from: &Path,
-    to: &Path,
-    cancel: &AtomicBool,
-    on_bytes: &mut dyn FnMut(u64),
-) -> Result<(), MoveError> {
-    if !from.is_file() {
-        return Err(MoveError::Failed(
-            crate::messages::consolidate::CONSOLIDATE_SOURCE_GONE.to_string(),
-        ));
-    }
-    if to.symlink_metadata().is_ok() {
-        return Err(MoveError::Failed(
-            crate::messages::consolidate::CONSOLIDATE_TARGET_EXISTS.to_string(),
-        ));
-    }
-    if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| MoveError::Failed(e.to_string()))?;
-    }
-    let old_cache = crate::analyzer_cache_path(from);
-    let size = std::fs::metadata(from).map(|m| m.len()).unwrap_or(0);
-    // A rename on one drive is instant. Between drives it fails, and the
-    // demo is copied and the original deleted.
-    if std::fs::rename(from, to).is_ok() {
-        on_bytes(size);
-    } else {
-        copy_file(from, to, cancel, on_bytes)?;
-        if let Err(e) = std::fs::remove_file(from) {
-            // Two copies would be left: keep the original, drop the new one.
-            let _ = std::fs::remove_file(to);
-            return Err(MoveError::Failed(e.to_string()));
-        }
-    }
-    if let Some(old_cache) = old_cache {
-        crate::move_analyzer_cache_entry(&old_cache, to);
-    }
-    Ok(())
-}
-
-/// A batch's log file.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct ConsolidateLog {
-    created_unix_secs: u64,
-    destination: String,
-    moves: Vec<MovedPair>,
-    #[serde(default)]
-    undone: bool,
-}
-
-/// The batch the Undo button would put back.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct UndoableBatch {
-    pub log: String,
-    pub count: usize,
-    pub destination: String,
-    pub created_unix_secs: u64,
+/// Where a run keeps its Undo log and finds the protocol-47 convert records
+/// a converted demo's move updates.
+#[derive(Debug, Clone, Copy)]
+pub struct Places<'a> {
+    pub log_dir: &'a Path,
+    pub convert_records: &'a Path,
 }
 
 fn now_unix_secs() -> u64 {
@@ -483,59 +555,63 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn new_log_path(log_dir: &Path, created: u64) -> Option<PathBuf> {
-    std::fs::create_dir_all(log_dir).ok()?;
-    // Seconds plus a counter, so two batches in one second keep both logs.
-    (0..1000)
-        .map(|n| log_dir.join(format!("consolidate_{created}_{n:03}.json")))
-        .find(|p| !p.exists())
-}
-
-fn save_log(path: &Path, log: &ConsolidateLog) {
-    if let Ok(json) = serde_json::to_vec_pretty(log) {
-        let _ = std::fs::write(path, json);
-    }
-}
-
-/// How often the log is saved during a batch, in moves: a crash part-way
-/// still leaves an Undo for what had moved.
-const LOG_EVERY: usize = 25;
-
 /// Does the consolidation `req` asks for: re-plans it, refuses it when the
 /// copies don't fit, moves every demo, then recycles the copies (not after
 /// a Cancel). `on_progress` gets every step; the caller throttles.
 pub fn run(
     req: &Request,
-    log_dir: &Path,
+    places: Places<'_>,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(&Progress),
 ) -> Result<Outcome, String> {
-    let plan = plan_on_disk(req)?;
+    let _lock = lock::try_hold(places.convert_records).map_err(|e| e.to_string())?;
+    log::clear_cut_off(places.log_dir);
+    let plan = plan_on_disk(req, places.convert_records)?;
     if !plan.enough_space {
-        return Err(crate::messages::consolidate::consolidate_not_enough_space(
+        return Err(msg::not_enough_space(
             plan.copy_bytes,
             plan.free_bytes,
             Path::new(&plan.destination),
         ));
     }
-    Ok(run_plan(&plan, log_dir, cancel, on_progress))
+    run_plan(&plan, places, cancel, on_progress)
 }
 
+/// Does `plan`. The caller holds the record lock.
 fn run_plan(
     plan: &Plan,
-    log_dir: &Path,
+    places: Places<'_>,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(&Progress),
-) -> Outcome {
+) -> Result<Outcome, String> {
     let mut outcome = Outcome::default();
-    let created = now_unix_secs();
-    let mut log = ConsolidateLog {
-        created_unix_secs: created,
-        destination: plan.destination.clone(),
-        moves: Vec::new(),
-        undone: false,
-    };
-    let mut log_path: Option<PathBuf> = None;
+    if !plan.moves.is_empty() {
+        let log = log::BatchLog::start(places.log_dir, now_unix_secs(), &plan.destination)
+            .map_err(msg::no_undo_log)?;
+        move_demos(plan, places, &log, &mut outcome, cancel, on_progress);
+        outcome.log = log
+            .finish(&outcome.moved)
+            .map(|p| p.to_string_lossy().into_owned());
+        adopt_volumes(places, &outcome.moved);
+    }
+    if !outcome.cancelled && !plan.recycle.is_empty() {
+        let recyclable = check_copies(plan, &mut outcome, cancel, on_progress);
+        if !outcome.cancelled {
+            recycle_copies(recyclable, &mut outcome, on_progress);
+        }
+    }
+    Ok(outcome)
+}
+
+/// Moves every planned demo, each noted in `log` before its files move.
+fn move_demos(
+    plan: &Plan,
+    places: Places<'_>,
+    log: &log::BatchLog,
+    outcome: &mut Outcome,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(&Progress),
+) {
     let mut progress = Progress {
         step: Step::Moving,
         files_done: 0,
@@ -552,62 +628,45 @@ fn run_plan(
         progress.current = plain(&m.from);
         on_progress(&progress);
         let start_bytes = progress.bytes_done;
-        let result = move_one(Path::new(&m.from), Path::new(&m.to), cancel, &mut |n| {
-            progress.bytes_done += n;
-            on_progress(&progress);
-        });
+        let pair = resolve(&plain(&m.from), &m.to, &m.kept);
+        let result = log
+            .about_to_move(&pair)
+            .map_err(|e| MoveError::Failed(msg::move_not_logged(e)))
+            .and_then(|()| {
+                move_pair(&pair, places.convert_records, cancel, &mut |n| {
+                    progress.bytes_done += n;
+                    on_progress(&progress);
+                })
+            });
         // Whatever a demo's copy reported, it counts its own size once.
         progress.bytes_done = start_bytes + m.size;
         progress.files_done = i + 1;
         match result {
-            Ok(()) => {
-                let pair = MovedPair {
-                    from: plain(&m.from),
-                    to: m.to.clone(),
-                };
-                outcome.moved.push(pair.clone());
-                log.moves.push(pair);
-                if log.moves.len() % LOG_EVERY == 1 {
-                    if log_path.is_none() {
-                        log_path = new_log_path(log_dir, created);
-                    }
-                    if let Some(p) = &log_path {
-                        save_log(p, &log);
-                    }
-                }
-            }
+            Ok(()) => outcome.moved.push(pair),
             Err(MoveError::Cancelled) => {
                 outcome.cancelled = true;
                 break;
             }
             Err(MoveError::Failed(error)) => outcome.failed.push(Failure {
                 path: m.from.clone(),
-                error: crate::messages::consolidate::consolidate_not_moved(
-                    Path::new(&m.from),
-                    &error,
-                ),
+                error: msg::not_moved(Path::new(&m.from), &error),
                 not_a_copy: false,
             }),
         }
     }
     on_progress(&progress);
-    if !log.moves.is_empty() {
-        if log_path.is_none() {
-            log_path = new_log_path(log_dir, created);
-        }
-        if let Some(p) = &log_path {
-            save_log(p, &log);
-            outcome.log = Some(p.to_string_lossy().into_owned());
-        }
-    }
+}
 
-    if !outcome.cancelled && !plan.recycle.is_empty() {
-        let recyclable = check_copies(plan, &mut outcome, cancel, on_progress);
-        if !outcome.cancelled {
-            recycle_copies(recyclable, &mut outcome, on_progress);
-        }
+/// After converted demos moved to another drive, their convert records take
+/// that drive's serial, so their Undo isn't taken for another stick's. The
+/// caller holds the record lock.
+fn adopt_volumes(places: Places<'_>, moved: &[MovedPair]) {
+    if moved.iter().all(|m| m.kept.is_empty()) {
+        return;
     }
-    outcome
+    if let Err(e) = record::adopt_volumes(places.convert_records) {
+        crate::log_markdown(&msg::volumes_not_adopted(e));
+    }
 }
 
 /// The copies that match their kept copy byte for byte, wherever the kept
@@ -622,7 +681,8 @@ fn check_copies(
     let moved_to: HashMap<String, String> = outcome
         .moved
         .iter()
-        .map(|m| (comparable(&m.from), m.to.clone()))
+        .flat_map(MovedPair::files)
+        .map(|(from, to)| (comparable(from), to.to_string()))
         .collect();
     let mut report = Progress {
         step: Step::Checking,
@@ -641,6 +701,17 @@ fn check_copies(
         report.current = plain(&copy.path);
         on_progress(&report);
         let keep = moved_to.get(&comparable(&copy.keep)).unwrap_or(&copy.keep);
+        // The plan leaves these out; looked at again, since a convert can
+        // have run between the audit and now.
+        if kept::has_kept_original(Path::new(&copy.path)) {
+            outcome.recycle_failed.push(Failure {
+                path: copy.path.clone(),
+                error: msg::copy_is_a_converted_demo(Path::new(&copy.path)),
+                not_a_copy: false,
+            });
+            report.files_done += 1;
+            continue;
+        }
         match crate::demo_compare::check_same_contents(Path::new(&copy.path), Path::new(keep)) {
             Ok(()) => recyclable.push(copy.path.clone()),
             Err(refusal) => {
@@ -686,10 +757,7 @@ fn recycle_copies(
         match error {
             None => outcome.recycled.push(path),
             Some(error) => outcome.recycle_failed.push(Failure {
-                error: crate::messages::consolidate::consolidate_not_recycled(
-                    Path::new(&path),
-                    &error,
-                ),
+                error: msg::not_recycled(Path::new(&path), &error),
                 path,
                 not_a_copy: false,
             }),
@@ -697,64 +765,26 @@ fn recycle_copies(
     }
 }
 
-/// The logs in `log_dir`, newest first (their names sort by time).
-fn logs(log_dir: &Path) -> Vec<(PathBuf, ConsolidateLog)> {
-    let Ok(entries) = std::fs::read_dir(log_dir) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("consolidate_"))
-                && p.extension().is_some_and(|e| e == "json")
-        })
-        .collect();
-    paths.sort();
-    paths.reverse();
-    paths
-        .into_iter()
-        .filter_map(|p| {
-            let log = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
-            Some((p, log))
-        })
-        .collect()
-}
-
-/// The newest batch not undone yet.
-pub fn undoable(log_dir: &Path) -> Option<UndoableBatch> {
-    logs(log_dir)
-        .into_iter()
-        .find(|(_, log)| !log.undone && !log.moves.is_empty())
-        .map(|(path, log)| UndoableBatch {
-            log: path.to_string_lossy().into_owned(),
-            count: log.moves.len(),
-            destination: log.destination,
-            created_unix_secs: log.created_unix_secs,
-        })
-}
-
 /// Puts the newest batch not undone yet back, last move first. A demo that
 /// has moved again since, or whose old place is taken, is reported and left
 /// alone. A Cancel keeps the moves not reached in the log, so the next Undo
-/// finishes them. Recycled copies stay in the Recycle Bin.
+/// finishes them, and so does one cut off. Recycled copies stay in the
+/// Recycle Bin.
+///
+/// # Errors
+/// Another job holds the convert records, or the log can't be written.
 pub fn undo_last(
-    log_dir: &Path,
+    places: Places<'_>,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(&Progress),
-) -> Outcome {
-    let Some((path, mut log)) = logs(log_dir)
-        .into_iter()
-        .find(|(_, log)| !log.undone && !log.moves.is_empty())
-    else {
-        return Outcome::default();
+) -> Result<Outcome, String> {
+    let _lock = lock::try_hold(places.convert_records).map_err(|e| e.to_string())?;
+    log::clear_cut_off(places.log_dir);
+    let Some((path, mut log)) = log::newest(places.log_dir) else {
+        return Ok(Outcome::default());
     };
-    let sizes: Vec<u64> = log
-        .moves
-        .iter()
-        .map(|m| std::fs::metadata(&m.to).map(|md| md.len()).unwrap_or(0))
-        .collect();
+    log::start_undo(&path, &mut log).map_err(msg::undo_not_logged)?;
+    let sizes: Vec<u64> = log.moves.iter().map(size_now).collect();
     let mut progress = Progress {
         step: Step::Undoing,
         files_done: 0,
@@ -775,44 +805,47 @@ pub fn undo_last(
         progress.current = pair.to.clone();
         on_progress(&progress);
         let start = progress.bytes_done;
-        let result = move_one(
-            Path::new(&pair.to),
-            Path::new(&pair.from),
-            cancel,
-            &mut |n| {
-                progress.bytes_done += n;
-                on_progress(&progress);
-            },
-        );
+        let planned = pair.reversed();
+        let back = resolve(&planned.from, &planned.to, &planned.kept);
+        let result = move_pair(&back, places.convert_records, cancel, &mut |n| {
+            progress.bytes_done += n;
+            on_progress(&progress);
+        });
         progress.bytes_done = start + size;
         progress.files_done += 1;
         match result {
-            Ok(()) => outcome.moved.push(MovedPair {
-                from: pair.to,
-                to: pair.from,
-            }),
+            Ok(()) => outcome.moved.push(back),
             Err(MoveError::Cancelled) => {
                 outcome.cancelled = true;
                 not_reached.push(pair);
             }
             Err(MoveError::Failed(error)) => outcome.failed.push(Failure {
-                error: crate::messages::consolidate::consolidate_not_put_back(
-                    Path::new(&pair.to),
-                    &error,
-                ),
+                error: msg::not_put_back(Path::new(&pair.to), &error),
                 path: pair.to,
                 not_a_copy: false,
             }),
         }
     }
     on_progress(&progress);
+    adopt_volumes(places, &outcome.moved);
     // Back in the log's order (it was walked last first).
     not_reached.reverse();
     log.undone = not_reached.is_empty();
+    log.undoing = false;
     log.moves = not_reached;
-    save_log(&path, &log);
+    if let Err(e) = log::save(&path, &log) {
+        crate::log_markdown(&msg::log_not_saved(path.display(), e));
+    }
     outcome.log = Some(path.to_string_lossy().into_owned());
-    outcome
+    Ok(outcome)
+}
+
+/// The bytes of a moved demo and its kept originals, where they are now.
+fn size_now(pair: &MovedPair) -> u64 {
+    pair.files()
+        .filter_map(|(_, to)| std::fs::metadata(to).ok())
+        .map(|m| m.len())
+        .sum()
 }
 
 #[cfg(test)]
