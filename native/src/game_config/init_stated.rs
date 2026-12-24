@@ -40,6 +40,11 @@ pub struct FollowedExecsHold(Option<PathBuf>);
 /// no such folder: nothing is followed then). Outside every hold each call
 /// reads the files fresh, nested ones and the search order included, as the
 /// Show Setting Values window does.
+///
+/// A batch is not the only holder: a Commands tab report (`cfg_report`,
+/// `stated_for_view`) holds the folder while it runs, so it can be the first
+/// holder, and a batch that starts meanwhile takes that report's read, which
+/// is only milliseconds old, instead of making its own.
 pub fn hold_followed_execs(config: &PatcherConfig) -> FollowedExecsHold {
     let dir = game_dir_for(config);
     if let Some(dir) = &dir {

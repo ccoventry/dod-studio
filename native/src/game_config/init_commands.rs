@@ -25,11 +25,12 @@ pub fn too_long_commands(commands: &[String]) -> Vec<String> {
 /// Extracted so it can be asked ahead of a capture as well as during one. The
 /// app's own additions override whatever the game's configs set — `capture_fps`
 /// beats a `mirv_movie_fps` in `movie.cfg` — or fill in what nothing states,
-/// like sound export, and a user is entitled to know that before it happens
-/// rather than by noticing the result. The decal pin is the exception: it is left out when Initial Commands state an `r_decals`
-/// the pipeline reads, and when a config the game runs at start-up states
-/// one it is that config's value, sent again after the demo loads (see
-/// `decal_pin`, #2057).
+/// and a user is entitled to know that before it happens rather than by
+/// noticing the result. Sound export and the decal pin are the exceptions:
+/// each is left out when Initial Commands state it (for the pin, an `r_decals`
+/// the pipeline reads), and when only a config the game runs at start-up
+/// states it, that config's own value is sent again (`sound_export`, #2300;
+/// `decal_pin`, #2057, after the demo loads).
 pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     let mut out = config.init_commands.clone();
     out.push("sys_autodir".to_string());
