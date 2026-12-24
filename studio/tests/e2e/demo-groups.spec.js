@@ -242,6 +242,9 @@ test('the arrow keys step through an open group and past it (review B1)', async 
   await gotoHarness(page);
   await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
   await openGroups(page);
+  // The harness keeps the Needs attention window open; the queue's arrows wait
+  // while any window is.
+  await page.locator('#queue-attention-modal').evaluate((el) => { el.style.display = 'none'; });
   await row(page, 'h1_p2.dem').click();
   await page.keyboard.press('ArrowDown');
   await expect.poll(() => page.evaluate(() => window.__selected)).toBe('h1_p3.dem');
@@ -283,6 +286,34 @@ test('Remove all parts from the folded row empties the group from the queue (rev
   await item(page, 'Remove all parts from Queue').click();
   await expect(page.locator('#master-demo-table-body tr')).toHaveCount(1);
   await expect(row(page, 'whole.dem')).toHaveCount(1);
+});
+
+test('Remove all parts keeps the whole group while a part is being split, and says why (#2137)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  await page.evaluate(() => window.__beginJob('h1_p2.dem', 'SPLIT'));
+  await groupRows(page).click({ button: 'right' });
+  await item(page, 'Remove all parts from Queue').click();
+  await expect(page.locator('#toast-container')).toContainText('"h1_p2.dem" stays in the queue while it is being split. Remove it once the split ends.');
+  expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toEqual(['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem']);
+  await expect(groupRows(page)).toHaveCount(1);
+  await page.evaluate(() => window.__endJob());
+});
+
+test('Remove all parts keeps the whole group when a part starts repairing while its confirm is open (#2137)', async ({ page }) => {
+  await gotoHarness(page);
+  await prompt(page).getByRole('button', { name: 'Group', exact: true }).click();
+  // Work on a part, so the remove asks first.
+  await page.evaluate(() => { window.__demos[0].streaks[0].notes = 'keep'; });
+  await groupRows(page).click({ button: 'right' });
+  await item(page, 'Remove all parts from Queue').click();
+  await expect(page.locator('#themed-confirm-modal')).toBeVisible();
+  await page.evaluate(() => window.__beginJob('h1_p3.dem', 'REPAIR'));
+  await page.locator('#themed-confirm-ok-btn').click();
+  await expect(page.locator('#toast-container .toast-warning')).toHaveCount(1);
+  await expect(page.locator('#toast-container .toast-warning')).toHaveText('The group was not removed. "h1_p3.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+  expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toEqual(['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem']);
+  await page.evaluate(() => window.__endJob());
 });
 
 test('removing a part keeps the group open and says a part is out of the queue (review B2, B8)', async ({ page }) => {
