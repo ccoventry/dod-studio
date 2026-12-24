@@ -48,10 +48,15 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     loadFailed = true;
   }
 
+  /** Saves the settings file. A failed save is toasted by saveSettings and
+   *  never rejects here, since most callers don't wait for it; the answer
+   *  says whether it failed, for the close guard, which keeps Studio open
+   *  then (#2012). A save skipped after a failed startup load is no failure:
+   *  skipping it is what keeps the file. */
   async function persistAppSettings() {
     if (loadFailed) {
       logFrontendEvent(STRINGS.IPC.SETTINGS_SAVE_SKIPPED);
-      return;
+      return { failed: false };
     }
     const state = getState();
     const hlaePath = document.querySelector('#hlae-path-input')?.value?.trim() || "";
@@ -221,7 +226,9 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       await saveSettings(settingsPayload);
     } catch (err) {
       console.error("Error auto-saving settings:", err);
+      return { failed: true, error: err };
     }
+    return { failed: false };
   }
 
   return { persistAppSettings, settingsLoadFailed };

@@ -13,6 +13,7 @@ import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
 import { closingGeneration, setClosing, showToast } from './toast.js';
+import { logFrontendEvent } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 
 // How long after a rejected destroy the window must still be there to count
@@ -33,6 +34,11 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
   // data-loss case).
   const appWindow = getCurrentWindow();
   let stillOpenTimer = null;
+  // Set when a close's settings save failed and Studio stayed open: the next
+  // close quits even if its save fails too, so a save that can never work (a
+  // read-only settings folder) can't keep Studio from closing. The same rule
+  // as a batch that does not stop (batch_close_prompt.js, #1835).
+  let saveFailedOnLastClose = false;
   appWindow.onCloseRequested(async (event) => {
     event.preventDefault();
     // A running batch first: closing leaves it unwatched (#545).
@@ -56,12 +62,30 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
     clearTimeout(stillOpenTimer);
     setClosing(true);
     const generation = closingGeneration();
+    const quitEvenIfUnsaved = saveFailedOnLastClose;
+    let saved;
     try {
-      await persistAppSettings();
+      saved = await persistAppSettings();
     } catch (err) {
-      setClosing(false);
-      throw err;
+      if (!quitEvenIfUnsaved) {
+        saveFailedOnLastClose = true;
+        setClosing(false);
+        throw err;
+      }
+      saved = { failed: true, error: err?.message ?? err };
     }
+    if (saved?.failed) {
+      if (!quitEvenIfUnsaved) {
+        // saveSettings' own toast was held back as Studio was closing, so
+        // this one says why the save failed and that Studio stayed open.
+        saveFailedOnLastClose = true;
+        setClosing(false);
+        showToast(STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed(saved.error)), 'error', CLOSE_FAILED_TOAST_MS);
+        return;
+      }
+      logFrontendEvent(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG(saved.error));
+    }
+    saveFailedOnLastClose = false;
     try {
       await appWindow.destroy();
     } catch (err) {

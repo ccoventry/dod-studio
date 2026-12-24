@@ -22,6 +22,8 @@ const closingFlag = vi.hoisted(() => {
   };
 });
 vi.mock('./toast.js', () => closingFlag);
+const ipc = vi.hoisted(() => ({ logFrontendEvent: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ipc);
 
 const { startCloseGuard } = await import('./close_guard.js');
 const { batchSerial, bumpBatchSerial } = await import('./batch_serial.js');
@@ -89,6 +91,58 @@ describe('close guard (#1747)', () => {
     destroy.mockClear();
     await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('disk full');
     expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
+    expect(destroy).not.toHaveBeenCalled();
+  });
+
+  it('a close whose settings save fails keeps Studio open and says why (#2012)', async () => {
+    closingFlag.setClosing.mockClear();
+    closingFlag.showToast.mockClear();
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: true, error: 'Access is denied. (os error 5)' })) });
+    destroy.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).not.toHaveBeenCalled();
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true], [false]]);
+    expect(closingFlag.showToast).toHaveBeenCalledWith(
+      STRINGS.CLOSE_SETTINGS_NOT_SAVED(STRINGS.IPC.settingsSaveFailed('Access is denied. (os error 5)')),
+      'error',
+      6000,
+    );
+  });
+
+  it('the close after a failed save quits even if that save fails too, and logs it (#2012)', async () => {
+    const persistAppSettings = vi.fn(async () => ({ failed: true, error: 'Access is denied. (os error 5)' }));
+    guard({ persistAppSettings });
+    await closeHandler({ preventDefault: () => {} });
+    destroy.mockClear();
+    closingFlag.setClosing.mockClear();
+    closingFlag.showToast.mockClear();
+    ipc.logFrontendEvent.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(closingFlag.setClosing.mock.calls).toEqual([[true]]);
+    expect(closingFlag.showToast).not.toHaveBeenCalled();
+    expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG('Access is denied. (os error 5)'));
+  });
+
+  it('the close after a save that threw quits even if its save throws too (#2012)', async () => {
+    guard({ persistAppSettings: vi.fn(async () => { throw new Error('bad field'); }) });
+    await expect(closeHandler({ preventDefault: () => {} })).rejects.toThrow('bad field');
+    destroy.mockClear();
+    ipc.logFrontendEvent.mockClear();
+    await closeHandler({ preventDefault: () => {} });
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(ipc.logFrontendEvent).toHaveBeenCalledWith(STRINGS.CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG('bad field'));
+  });
+
+  it('a close whose save works after a failed one still keeps Studio open the next time its save fails (#2012)', async () => {
+    let fail = true;
+    guard({ persistAppSettings: vi.fn(async () => ({ failed: fail, error: 'disk full' })) });
+    await closeHandler({ preventDefault: () => {} });
+    fail = false;
+    await closeHandler({ preventDefault: () => {} });
+    fail = true;
+    destroy.mockClear();
+    await closeHandler({ preventDefault: () => {} });
     expect(destroy).not.toHaveBeenCalled();
   });
 

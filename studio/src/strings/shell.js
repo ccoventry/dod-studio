@@ -15,6 +15,11 @@ export const SHELL_STRINGS = {
   TOAST_NOT_SHOWN_CLOSING: '(not shown: Studio was closing)',
   // The window's destroy call failed and Studio is still open well after it (close_guard.js, #2012).
   CLOSE_FAILED: (message) => `DoD Studio could not close (${message}). Details are in the activity log (Help → View Logs).`,
+  // The settings save failed as Studio closed, so it stayed open; the text
+  // starts with the save's own toast, IPC.settingsSaveFailed (close_guard.js, #2012).
+  CLOSE_SETTINGS_NOT_SAVED: (saveFailed) => `${saveFailed}. DoD Studio stayed open so they aren't lost: close it again to quit without saving them.`,
+  // Activity log: the save failed again on the close after that, so Studio closed anyway (close_guard.js, #2012).
+  CLOSE_SETTINGS_NOT_SAVED_QUIT_LOG: (err) => `[settings] Closed without saving the settings: the save failed again (${err}).`,
   // ── Top Navigation / Header ─────────────────────────────────────────────
   NAV: {
     APP_TITLE: 'DoD Studio',
