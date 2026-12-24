@@ -308,7 +308,7 @@ test('Remove all parts keeps the whole group when a part starts repairing while 
   await page.evaluate(() => window.__beginJob('h1_p3.dem', 'REPAIR'));
   await page.locator('#themed-confirm-ok-btn').click();
   await expect(page.locator('#toast-container .toast-warning')).toHaveCount(1);
-  await expect(page.locator('#toast-container .toast-warning')).toHaveText('"h1_p3.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+  await expect(page.locator('#toast-container .toast-warning')).toHaveText('The group was not removed. "h1_p3.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
   expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toEqual(['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem']);
   await page.evaluate(() => window.__endJob());
 });

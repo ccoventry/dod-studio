@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // would scan its pieces or repaired copy back into the queue when it ends.
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, isDemoJobRunning, refuseBusyDemos } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, isDemoJobRunning, refuseBusyDemos, renameDemoJobs } = await import('./queue_demo_jobs.js');
 const { showToast } = await import('./toast.js');
 
 const demo = (name) => ({ path: `C:/demos/${name}`, name });
@@ -53,6 +53,18 @@ describe('which queued demos can be removed', () => {
     const demos = [demo('a.dem'), demo('b.dem')];
     expect(refuseBusyDemos(demos)).toEqual(demos);
     expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('keeps a demo pointed at another file while its split runs, until the split ends', () => {
+    const a = demo('two_maps.dem');
+    const end = beginDemoJob(a.path, DEMO_JOB.SPLIT);
+    const from = a.path;
+    a.path = 'D:/copies/copy.dem';
+    renameDemoJobs(from, a.path);
+    expect(demoJobOf(a)).toBe(DEMO_JOB.SPLIT);
+    expect(demoJobOf({ path: from })).toBeNull();
+    end();
+    expect(demoJobOf(a)).toBeNull();
   });
 
   it('lets a demo go once its job has ended', () => {

@@ -19,35 +19,41 @@ import { STRINGS } from './strings.js';
 /** The kind of job running for a demo, as the refusal names it. */
 export const DEMO_JOB = { SPLIT: 'split', REPAIR: 'repair' };
 
-/** The jobs running for each demo path (pathKey), in the order they began. */
-const running = new Map();
+/** The jobs running, in the order they began: `{ key, kind }`, `key` being
+ *  the pathKey of the demo's file, which can change while a job runs. */
+let running = [];
 
 /**
  * Notes that a `kind` job runs for the demo at `path`. Returns the function
  * that notes its end; call it once, in a `finally`.
  */
 export function beginDemoJob(path, kind) {
-  const key = pathKey(path);
-  running.set(key, [...(running.get(key) || []), kind]);
-  let ended = false;
-  return () => {
-    if (ended) return;
-    ended = true;
-    const left = (running.get(key) || []).slice();
-    left.splice(left.indexOf(kind), 1);
-    if (left.length) running.set(key, left);
-    else running.delete(key);
-  };
+  const job = { key: pathKey(path), kind };
+  running.push(job);
+  return () => { running = running.filter((j) => j !== job); };
+}
+
+/** The demo at `from` was pointed at `to` (an identical copy, Locate…): its
+ *  jobs go with it, since what they write still comes back to its row. */
+export function renameDemoJobs(from, to) {
+  const [old, now] = [pathKey(from), pathKey(to)];
+  running.forEach((j) => { if (j.key === old) j.key = now; });
+}
+
+/** The kinds of the jobs running for `demo`. */
+function jobKinds(demo) {
+  const key = pathKey(demo?.path || '');
+  return running.filter((j) => j.key === key).map((j) => j.kind);
 }
 
 /** The kind of the first job running for `demo`, or null when none runs. */
 export function demoJobOf(demo) {
-  return running.get(pathKey(demo?.path || ''))?.[0] ?? null;
+  return jobKinds(demo)[0] ?? null;
 }
 
 /** Whether a `kind` job runs for `demo`, whichever began first. */
 export function isDemoJobRunning(demo, kind) {
-  return (running.get(pathKey(demo?.path || '')) || []).includes(kind);
+  return jobKinds(demo).includes(kind);
 }
 
 /** The toast refusing to remove `busy` (each with a job running). */

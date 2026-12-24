@@ -16,6 +16,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { queueProgress } from './queue_progress.js';
 import { movedDemoEntry } from './moved_demos_dialog.js';
+import { renameDemoJobs } from './queue_demo_jobs.js';
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -414,6 +415,7 @@ export function createProjectDemos({
     });
     renameDemoInTakeIndex(getTakeIndex(), oldPath, newPath);
     renameDemoPath(oldPath, newPath);
+    renameDemoJobs(oldPath, newPath); // a Split or Repair running on it (#2137)
   }
 
   // Whether the file picked for `demo` is the one that was scanned: only that
