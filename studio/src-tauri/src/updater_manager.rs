@@ -49,8 +49,19 @@ pub async fn check_for_update(
     channel: String,
 ) -> Result<Option<UpdateInfo>, String> {
     let endpoint = endpoint_for_channel(&channel)?;
+    let quitting = app.clone();
     let updater = app
         .updater_builder()
+        // On Windows the install unpacks the update, runs this, starts the
+        // installer and quits with the window still up: from here on a file
+        // opened from Explorer opens in a new window rather than be lost
+        // with this copy (#2080). This replaces the plugin's own hook, so it
+        // does that hook's cleanup too. A failed download or unpack never
+        // gets here, and Studio goes on taking files.
+        .on_before_exit(move || {
+            crate::open_files::stop_taking_open_files();
+            quitting.cleanup_before_exit();
+        })
         .endpoints(vec![endpoint])
         .map_err(crate::messages::failed_to_set_updater_endpoint)?
         // Default semver comparison only offers upgrades, but a channel is a

@@ -238,8 +238,8 @@ enum HandoverFailed {
     /// requests and never answers (#2080), or by one running elevated).
     Failed(u32),
     /// The running copy read nothing back for `waited`: its pipe thread is
-    /// stuck (the whole process frozen), so this copy opens the files itself
-    /// (#2080).
+    /// stuck, the whole process frozen or held by a frozen sender ahead of
+    /// this one, so this copy opens the files itself (#2080).
     Unanswered { waited: std::time::Duration },
     /// The running copy let go of the pipe without taking the files: it is
     /// closing, or its window is not responding (#2080).
@@ -540,7 +540,8 @@ static STOPPED_TAKING: AtomicBool = AtomicBool::new(false);
 /// another copy opens them in a window of its own (#2080). For the moments
 /// between the decision and the window going: the close guard calls it once
 /// every close prompt has said close (it then saves the settings and destroys
-/// the window), and the updater's restart before it restarts. Cannot be
+/// the window), the updater's restart before it restarts, and the updater's
+/// install once the update is unpacked, before it quits Studio. Cannot be
 /// undone: should the close then fail, files opened later still open, in
 /// new windows. Logs it.
 #[tauri::command]
@@ -563,11 +564,21 @@ fn stopped_taking_files() -> bool {
 #[cfg(windows)]
 fn studio_is_closing(app: &std::sync::OnceLock<tauri::AppHandle>) -> bool {
     use tauri::Manager;
-    stopped_taking_files()
-        || native::hlcr::renderer::is_exiting()
-        || app
-            .get()
-            .is_some_and(|handle| handle.get_webview_window("main").is_none())
+    closing_now(
+        stopped_taking_files(),
+        native::hlcr::renderer::is_exiting(),
+        || {
+            app.get()
+                .is_some_and(|handle| handle.get_webview_window("main").is_none())
+        },
+    )
+}
+
+/// [`studio_is_closing`]'s decision, given what it reads from the app: any
+/// one of the three means closing. The window is looked up only when the
+/// other two say no.
+fn closing_now(stopped: bool, exiting: bool, window_gone: impl FnOnce() -> bool) -> bool {
+    stopped || exiting || window_gone()
 }
 
 /// Why this copy takes no files now, if it doesn't: it is closing, or its
@@ -635,7 +646,8 @@ fn make_pipe(
             0
         };
     // Safety: a NUL-terminated name, and attributes `security` keeps alive
-    // until the call returns (only this user and SYSTEM may open it).
+    // until the call returns (only this user and SYSTEM, at this copy's
+    // integrity level or above, may open it).
     let raw = unsafe {
         CreateNamedPipeW(
             wide_name.as_ptr(),
@@ -861,12 +873,7 @@ fn serve_loop<F: Fn(Vec<PathBuf>)>(
 /// has stopped waiting before it read the answer, the sender opens them
 /// itself and this copy drops them, so they open once (#2080). Logs both.
 #[cfg(windows)]
-fn answer_taken(
-    mut pipe: &std::fs::File,
-    files: usize,
-    refuse: &dyn Fn() -> Option<Refusal>,
-) -> bool {
-    use std::io::Write;
+fn answer_taken(pipe: &std::fs::File, files: usize, refuse: &dyn Fn() -> Option<Refusal>) -> bool {
     match refuse() {
         Some(Refusal::Closing) => {
             native::log_markdown(&messages::open_with::refused_while_closing(files));
@@ -881,20 +888,40 @@ fn answer_taken(
         }
         None => {}
     }
-    // A written answer only sits in the pipe's buffer: a sender that gave up
-    // a moment before still has its end open, and opens the files too. The
-    // flush returns only once the sender has read it.
-    let heard = pipe
-        .write_all(&[TAKEN])
-        .map_err(|e| os_code(&e))
-        .and_then(|()| flush_within(pipe, ANSWER_WAIT));
-    match heard {
+    match heard_within(pipe, ANSWER_WAIT) {
         Ok(()) => true,
         Err(code) => {
             native::log_markdown(&messages::open_with::sender_stopped_waiting(files, code));
             false
         }
     }
+}
+
+/// Writes [`TAKEN`] to `pipe`'s client and waits up to `wait` for it to read
+/// it, or gives the error code. A written answer only sits in the pipe's
+/// buffer: a sender that gave up a moment before still has its end open, and
+/// opens the files too, so the flush ([`flush_within`]) is what says it was
+/// heard. On any failure the pipe is disconnected, which throws the unread
+/// answer away: a sender that runs again only after `wait` (a PC under heavy
+/// load) then finds its pipe broken and opens the files itself, rather than
+/// read a `TAKEN` this copy has given up on (#2080's review). Only a read
+/// landing in the same instant as the cancel at `wait` can still be heard
+/// while this copy drops the files; closing that would take a second round
+/// trip.
+#[cfg(windows)]
+fn heard_within(mut pipe: &std::fs::File, wait: std::time::Duration) -> Result<(), u32> {
+    use std::io::Write;
+    use std::os::windows::io::AsRawHandle;
+    let heard = pipe
+        .write_all(&[TAKEN])
+        .map_err(|e| os_code(&e))
+        .and_then(|()| flush_within(pipe, wait));
+    if heard.is_err() {
+        // Safety: a pipe handle `pipe` owns; nothing is read or written on
+        // it afterwards.
+        unsafe { DisconnectNamedPipe(pipe.as_raw_handle()) };
+    }
+    heard
 }
 
 /// Waits until the client of `pipe` has read all that was written to it, or
@@ -983,6 +1010,7 @@ unsafe extern "system" {
         security: *mut std::ffi::c_void,
     ) -> *mut std::ffi::c_void;
     fn ConnectNamedPipe(pipe: *mut std::ffi::c_void, overlapped: *mut std::ffi::c_void) -> i32;
+    fn DisconnectNamedPipe(pipe: *mut std::ffi::c_void) -> i32;
     fn WaitNamedPipeW(name: *const u16, timeout_ms: u32) -> i32;
     fn PeekNamedPipe(
         pipe: *mut std::ffi::c_void,

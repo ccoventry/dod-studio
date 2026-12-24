@@ -948,14 +948,21 @@ fn a_copy_whose_window_does_not_answer_takes_nothing() {
 }
 
 /// Studio that has decided to close or restart, while its window is still
-/// there, takes nothing (#2080's review). The flag alone: calling
-/// `studio_is_closing` or `refusal` here would link Tauri's window code into
-/// the test exe, which then can't start without the app's manifest
-/// (comctl32's TaskDialogIndirect).
+/// there, takes nothing (#2080's review). The flag and the decision
+/// (`closing_now`): calling `studio_is_closing` or `refusal` here would link
+/// Tauri's window code into the test exe, which then can't start without the
+/// app's manifest (comctl32's TaskDialogIndirect).
 #[test]
 fn a_copy_that_stopped_taking_files_is_closing() {
     stop_taking_open_files();
     assert!(stopped_taking_files());
+    fn unasked() -> bool {
+        panic!("the window is looked up only when the rest says no")
+    }
+    assert!(closing_now(stopped_taking_files(), false, unasked));
+    assert!(closing_now(false, true, unasked));
+    assert!(closing_now(false, false, || true));
+    assert!(!closing_now(false, false, || false));
 }
 
 /// The pipe's first instance and a client that has sent a whole request and
@@ -1036,6 +1043,196 @@ fn a_sender_that_never_reads_the_answer_is_let_go() {
         "{took:?}"
     );
     backstop.join().unwrap();
+}
+
+/// A sender not run again until after the wait (a PC under heavy load) finds
+/// the answer thrown away, so it opens its files itself rather than read a
+/// `TAKEN` the running copy gave up on and dropped the files for (#2080's
+/// review, round 2).
+#[cfg(windows)]
+#[test]
+fn an_answer_given_up_on_is_not_heard_later() {
+    use std::io::Read;
+    let (pipe, client) = waiting_sender("given-up");
+    // Should the cancel not work, this reads the answer at 3 s, and the test
+    // fails on the result rather than hang.
+    let mut late = client.try_clone().unwrap();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let backstop = std::thread::spawn(move || {
+        let waited = stopped.recv_timeout(std::time::Duration::from_secs(3));
+        if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let _ = late.read(&mut [0u8]);
+        }
+    });
+    let heard = heard_within(&pipe, std::time::Duration::from_millis(300));
+    stop.send(()).unwrap();
+    backstop.join().unwrap();
+    assert_eq!(heard, Err(995));
+    assert_eq!(
+        wait_for_answer(&client, std::time::Duration::from_millis(100)),
+        Err(HandoverFailed::NotTaken)
+    );
+}
+
+/// Opens the pipe `name` to read and write as this user one integrity level
+/// down: medium when the tests run elevated (high), as a non-elevated copy
+/// beside an elevated Studio is, else low. The Windows error, or 0 when it
+/// opened, and whether the tests run elevated.
+#[cfg(windows)]
+fn open_error_one_level_down(name: &str) -> (i32, bool) {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        CreateWellKnownSid, DuplicateTokenEx, GetLengthSid, GetSidSubAuthority,
+        GetSidSubAuthorityCount, GetTokenInformation, ImpersonateLoggedOnUser, RevertToSelf,
+        SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityImpersonation, SetTokenInformation,
+        TOKEN_ADJUST_DEFAULT, TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL,
+        TOKEN_QUERY, TokenImpersonation, TokenIntegrityLevel, WinLowLabelSid, WinMediumLabelSid,
+    };
+    use windows_sys::Win32::System::SystemServices::{
+        SE_GROUP_INTEGRITY, SECURITY_MANDATORY_HIGH_RID,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // Safety: each call writes only into the buffers given, sized as asked;
+    // the impersonation ends before anything else runs on this thread.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        assert_ne!(
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE,
+                &mut token
+            ),
+            0
+        );
+        let mut size = 0u32;
+        GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            std::ptr::null_mut(),
+            0,
+            &mut size,
+        );
+        let mut own = vec![0u64; (size as usize).div_ceil(8)];
+        assert_ne!(
+            GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                own.as_mut_ptr().cast(),
+                size,
+                &mut size
+            ),
+            0
+        );
+        let own_sid = (*own.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let rid = *GetSidSubAuthority(own_sid, u32::from(*GetSidSubAuthorityCount(own_sid)) - 1);
+        let elevated = rid >= SECURITY_MANDATORY_HIGH_RID as u32;
+        let mut lower = vec![0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut lower_size = SECURITY_MAX_SID_SIZE;
+        let kind = if elevated {
+            WinMediumLabelSid
+        } else {
+            WinLowLabelSid
+        };
+        assert_ne!(
+            CreateWellKnownSid(
+                kind,
+                std::ptr::null_mut(),
+                lower.as_mut_ptr().cast(),
+                &mut lower_size
+            ),
+            0
+        );
+        let mut down: HANDLE = std::ptr::null_mut();
+        let access = TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_DEFAULT;
+        let duplicated = DuplicateTokenEx(
+            token,
+            access,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut down,
+        );
+        CloseHandle(token);
+        assert_ne!(duplicated, 0);
+        let label = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: lower.as_mut_ptr().cast(),
+                Attributes: SE_GROUP_INTEGRITY as u32,
+            },
+        };
+        let label_size =
+            std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(label.Label.Sid);
+        assert_ne!(
+            SetTokenInformation(
+                down,
+                TokenIntegrityLevel,
+                (&raw const label).cast(),
+                label_size
+            ),
+            0
+        );
+        assert_ne!(ImpersonateLoggedOnUser(down), 0);
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name);
+        assert_ne!(RevertToSelf(), 0);
+        CloseHandle(down);
+        let code = match opened {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        (code, elevated)
+    }
+}
+
+/// A copy one integrity level below Studio can't hand it files: a
+/// non-elevated copy keeps its files from an elevated Studio and opens its
+/// own window, as with the default descriptor before #2080 (#2080's review,
+/// round 2). Elevated, the control shows the label is what refuses it: a
+/// pipe with the default descriptor lets the same open in.
+#[cfg(windows)]
+#[test]
+fn a_copy_at_a_lower_integrity_level_cannot_open_the_pipe() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let name = pipe_name(
+        Path::new(&format!("labelled-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let _pipe = make_pipe(&wide, PipeInstance::First).unwrap();
+    let (refused, elevated) = open_error_one_level_down(&name);
+    assert_eq!(refused, 5);
+
+    let default = pipe_name(
+        Path::new(&format!("unlabelled-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = default.encode_utf16().chain([0]).collect();
+    // Safety: a NUL-terminated name; no other pointers.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(raw, INVALID_HANDLE_VALUE);
+    // Safety: a pipe handle nothing else owns.
+    let _default = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let (control, _) = open_error_one_level_down(&default);
+    if elevated {
+        assert_eq!(control, 0, "the default descriptor lets a medium copy in");
+    } else {
+        // Not elevated, an unlabelled pipe is medium already and refuses a
+        // low copy too: the label changes nothing here.
+        eprintln!("not elevated: the label's control does not apply");
+    }
 }
 
 /// Opens the pipe `name` to read as the anonymous logon, an identity other
