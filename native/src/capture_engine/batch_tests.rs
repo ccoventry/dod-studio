@@ -15,7 +15,7 @@ use super::{CaptureJob, EngineEvent, spawn_capture_engine};
 use crate::test_support::Scratch;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// A fake game folder, a media folder and a capture folder in one scratch.
@@ -81,9 +81,10 @@ struct Run {
     hl_path: PathBuf,
     config: crate::patch::PatcherConfig,
     drive_headroom: Vec<crate::patch::DriveHeadroom>,
-    cancelled: bool,
-    /// Presses Cancel this long after the batch starts.
-    cancel_after: Option<Duration>,
+    /// The batch's Cancel: set before the run, or pressed during it by
+    /// whatever the test hands a clone to, at a point the batch reports.
+    /// Never on a timer, which a slow runner outlasts (#2139).
+    cancel: Arc<AtomicBool>,
     obs_take_folders: Vec<PathBuf>,
 }
 
@@ -93,8 +94,7 @@ impl Run {
             hl_path: folders.hl_exe(),
             config: folders.config(),
             drive_headroom: Vec::new(),
-            cancelled: false,
-            cancel_after: None,
+            cancel: Arc::default(),
             obs_take_folders: Vec::new(),
         }
     }
@@ -103,19 +103,11 @@ impl Run {
     /// thread has dropped the sender.
     fn events(self, jobs: Vec<CaptureJob>) -> Vec<String> {
         let (tx, rx) = std::sync::mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(self.cancelled));
-        if let Some(after) = self.cancel_after {
-            let press = Arc::clone(&cancel);
-            std::thread::spawn(move || {
-                std::thread::sleep(after);
-                press.store(true, std::sync::atomic::Ordering::Relaxed);
-            });
-        }
         spawn_capture_engine(
             jobs,
             Arc::new(self.hl_path),
             tx,
-            cancel,
+            self.cancel,
             Arc::new(super::StopCause::default()),
             self.config,
             self.drive_headroom,
@@ -194,8 +186,8 @@ fn a_batch_with_nothing_to_play_completes_without_launching() {
 #[test]
 fn a_batch_cancelled_before_it_starts_copies_nothing() {
     let folders = Folders::new("cancelled");
-    let mut run = Run::new(&folders);
-    run.cancelled = true;
+    let run = Run::new(&folders);
+    run.cancel.store(true, Ordering::Relaxed);
     let job = folders.demo("my-clip.dem", 64);
     assert_eq!(run.events(vec![job]), ["Starting(1)", "Cancelled"]);
     assert!(!folders.game().join("dod").join("my_clip.dem").exists());
@@ -312,12 +304,22 @@ fn assert_nothing_linked(folders: &Folders) {
 fn cancel_while_the_start_waits_on_obs_is_a_cancel() {
     use crate::obs::fake_obs::{Reply, serve};
 
-    let obs = serve(|kind, _| match kind {
-        "GetRecordStatus" => Reply::ok(serde_json::json!({ "outputActive": true })),
-        _ => Reply::ok(serde_json::json!({})),
-    });
     let folders = Folders::new("obs_cancel_wait");
     let mut run = Run::new(&folders);
+    // Cancel is pressed as OBS first answers "still recording": the start's
+    // wait for OBS's last recording asks that first (`ObsSession::start`),
+    // after the batch sent Launching, and reads the flag before it asks
+    // again. A press on a timer races the folder links and the demo copy on
+    // a slow runner, whose own cancel check then ends the batch before
+    // Launching (#2139).
+    let press = Arc::clone(&run.cancel);
+    let obs = serve(move |kind, _| match kind {
+        "GetRecordStatus" => {
+            press.store(true, Ordering::Relaxed);
+            Reply::ok(serde_json::json!({ "outputActive": true }))
+        }
+        _ => Reply::ok(serde_json::json!({})),
+    });
     run.config.capture_mode = crate::patch::CaptureMode::Obs;
     let (host, port) = obs
         .url
@@ -327,7 +329,6 @@ fn cancel_while_the_start_waits_on_obs_is_a_cancel() {
     run.config.obs.host = host.to_string();
     run.config.obs.port = port.parse().unwrap();
     run.obs_take_folders = vec![folders.capture_dir().join("chain_01_b0")];
-    run.cancel_after = Some(Duration::from_millis(500));
     let job = folders.demo("clip.dem", 16);
     assert_eq!(
         run.events(vec![job]),
