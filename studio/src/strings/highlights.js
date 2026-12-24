@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { WORKSPACE_STRINGS } from './workspace.js';
+import { counted, plural } from '../plural.js';
 
 // One wording for "the search stopped early", defined with the queue's text (#1376).
 const SEARCH_STOPPED_NOTE = WORKSPACE_STRINGS.MAIN.SEARCH_STOPPED_NOTE;
@@ -66,7 +67,7 @@ export const HIGHLIGHTS_STRINGS = {
     SELECT_ALL_CB_TITLE: 'Select/deselect all visible highlights',
     ROW_CHECK_TITLE: 'Tick this highlight. Shift-click another box to tick or untick every highlight between the two.',
     rowCheckLabel: (rowNum) => `Select highlight ${rowNum}`,
-    rangeCheckLog: (count, ticked) => `[highlights] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${count} highlights in a row`,
+    rangeCheckLog: (count, ticked) => `[highlights] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${counted(count, 'highlight', 'highlights')} in a row`,
     LAUNCH_STANDALONE_BUTTON: 'Launch Game',
     LAUNCH_STANDALONE_TITLE: "Starts the game with DoD Studio, no demo loaded. Previews, reviews and capture batches use this game while it's open. Only close it when Studio asks.",
     EMPTY_SELECT_DEMO: 'Select a demo in the Master List to view its highlights.',
@@ -118,7 +119,7 @@ export const HIGHLIGHTS_STRINGS = {
     COL_DETAILS: 'Details',
     NOTES_PLACEHOLDER: 'Add note...',
     KR_RESET_TITLE: 'Reset to full range',
-    fallbackKillCount: (count) => `${count} kills`,
+    fallbackKillCount: (count) => counted(count, 'kill', 'kills'),
     STATUS_OPTIONS: ['None', 'Pending', 'Captured', 'Rendered'],
     // What an untouched highlight (streak.status still undefined) displays
     // and counts as. 'Pending' is now a deliberate, user-set flag ("capture
@@ -132,7 +133,7 @@ export const HIGHLIGHTS_STRINGS = {
     statusSetToast: (status) => `Status set to ${status}.`,
     UNDO: 'Undo',
     mergedTakeBadge: (takeName) => `merged → ${takeName}`,
-    mergedBadgeTitle: (mergedCount) => `Merged with ${mergedCount - 1} other highlight(s) into one take — they were recorded together and share this take folder.`,
+    mergedBadgeTitle: (mergedCount) => `Merged with ${mergedCount - 1} other ${plural(mergedCount - 1, 'highlight', 'highlights')} into one take — they were recorded together and share this take folder.`,
     HLAE_PATH_REQUIRED: 'Set the HLAE and Half-Life executable paths in Configuration → Paths before previewing.',
     PREVIEW_LAUNCHING_TOAST: 'Preview launching in HLAE...',
     sentToRunningGame: (cmd) => `Sent "${cmd}" to the running game.`,
@@ -235,7 +236,7 @@ export const HIGHLIGHTS_STRINGS = {
     MISSING_REMOVE: 'Remove',
     MISSING_SKIP: 'Skip and keep reviewing',
     MISSING_CANCEL: 'Cancel review',
-    NOTHING_LEFT_AFTER_SKIP: 'Nothing is left to review without the skipped demo(s).',
+    nothingLeftAfterSkip: (skipped) => `Nothing is left to review without the skipped ${plural(skipped, 'demo', 'demos')}.`,
     // #1142: the in-game Review tab asked for a review of the demo it has loaded.
     FROM_GAME_SCANNING: 'Scanning the demo in DoD Studio...',
     FROM_GAME_STARTING: 'Starting the review...',
@@ -365,7 +366,7 @@ export const HIGHLIGHTS_STRINGS = {
     MATCHED_BY_NAME: 'Matched by name, ignoring case',
     REMOVE_TITLE: 'Remove this player',
     removeAria: (who) => `Remove ${who}`,
-    readingPlayers: (done, total) => `Reading the queue's players… ${done} of ${total} demos`,
+    readingPlayers: (done, total) => `Reading the queue's players… ${done} of ${counted(total, 'demo', 'demos')}`,
     playersFound: (players, demos) => (demos
       ? `${players} player${players === 1 ? '' : 's'} in the queue's ${demos} demo${demos === 1 ? '' : 's'}`
       : 'No demos in the queue: type a SteamID or a name.'),

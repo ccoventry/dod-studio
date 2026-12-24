@@ -56,7 +56,7 @@ test.describe('Teams list', () => {
   test('demos scanned before teams were read can be read from here', async ({ page }) => {
     await openTeams(page);
     await expect(page.locator('#teams-unread-row')).toBeVisible();
-    await expect(page.locator('#teams-unread-note')).toContainText('1 demo(s)');
+    await expect(page.locator('#teams-unread-note')).toContainText('1 demo in the queue was scanned');
     await page.locator('#teams-read-btn').click();
     await expect(page.locator('#teams-unread-row')).toBeHidden();
     expect(await page.evaluate(() => window.__readPaths)).toEqual(['C:\\demos\\old.dem']);
