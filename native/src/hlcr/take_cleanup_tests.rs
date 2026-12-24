@@ -308,7 +308,7 @@ fn rendered(capture: &Scratch, name: &str) -> String {
 }
 
 /// A frame-sequence take with a sound at `take`, recorded at `unix_ms`.
-fn recorded_take(take: &Path, unix_ms: u64) {
+fn take_recorded_at(take: &Path, unix_ms: u64) {
     std::fs::create_dir_all(take.join("all")).unwrap();
     std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
     std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
@@ -322,7 +322,7 @@ fn found_in(capture: &Scratch) -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_file(path: &str) -> bool {
+fn a_file(path: &str) -> bool {
     Path::new(path).is_file()
 }
 
@@ -341,12 +341,12 @@ fn a_new_take_where_a_cleaned_up_one_was_is_not_finished_by_its_render() {
     meta.renders = vec![attempt("all", 1_000_000, RenderOutcome::Finished, &out)];
     crate::hlcr::take_record::keep(&folder, &meta).unwrap();
     let take = folder.join("take0000");
-    recorded_take(&take, 2_000_000);
+    take_recorded_at(&take, 2_000_000);
     assert_eq!(take_meta::read_history(&take).len(), 1, "the kept record");
 
     assert!(found_in(&capture).is_empty(), "never rendered");
     assert_eq!(
-        kept_after_finish(&take, is_file),
+        kept_after_finish(&take, a_file),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -363,13 +363,13 @@ fn a_new_take_given_a_freed_number_is_not_finished_by_the_old_takes_render() {
     meta.renders = vec![attempt("all", 1_000_000, RenderOutcome::Finished, &out)];
     std::fs::create_dir_all(&folder).unwrap();
     take_meta::write(&folder, &meta).unwrap();
-    recorded_take(&folder.join("take0000"), 500_000);
+    take_recorded_at(&folder.join("take0000"), 500_000);
     let new = folder.join("take0001");
-    recorded_take(&new, 2_000_000);
+    take_recorded_at(&new, 2_000_000);
 
     assert!(!found_in(&capture).contains(&new), "never rendered");
     assert_eq!(
-        kept_after_finish(&new, is_file),
+        kept_after_finish(&new, a_file),
         Some(KeptAfterFinish::Unfinished)
     );
 }
@@ -386,10 +386,10 @@ fn a_copied_take_still_reads_its_render() {
     std::fs::create_dir_all(&folder).unwrap();
     take_meta::write(&folder, &meta).unwrap();
     let take = folder.join("take0000");
-    recorded_take(&take, 500_000);
+    take_recorded_at(&take, 500_000);
 
     assert_eq!(found_in(&capture), vec![take.clone()]);
-    assert_eq!(kept_after_finish(&take, is_file), None);
+    assert_eq!(kept_after_finish(&take, a_file), None);
 }
 
 #[test]
