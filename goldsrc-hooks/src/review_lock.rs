@@ -269,13 +269,52 @@ pub fn refused_from_studio(locked: bool, line: &str) -> Vec<String> {
     }
 }
 
+/// Studio's lines read in one frame, checked against the lock in the order
+/// they came (#2129). A batch sent to an open game stops the review and then
+/// disconnects in one message (`native::patch::batch_reuse::REUSE_LINES`),
+/// but the stop only goes into the command buffer, so the review still holds
+/// the lock when the next line is read. The lines after Studio's own stop go
+/// into the buffer after it and run once it has ended the review, so they are
+/// not refused. A later `start` line in the same frame locks them again.
+#[derive(Debug, Default)]
+pub struct StudioLines {
+    stop_queued: bool,
+}
+
+impl StudioLines {
+    /// The locked commands in `line` (see [`refused_from_studio`]), given
+    /// whether a review runs, unless Studio's stop line came before it in
+    /// this frame. Remembers a stop or start line that runs.
+    pub fn refused(&mut self, locked: bool, line: &str) -> Vec<String> {
+        let refused = refused_from_studio(locked && !self.stop_queued, line);
+        if refused.is_empty()
+            && let Some(stops) = review_line_stops(line)
+        {
+            self.stop_queued = stops;
+        }
+        refused
+    }
+}
+
+/// For a line that is the review's command, whether it stops the review
+/// (`ds_demo_review stop`); `None` for any other line.
+fn review_line_stops(line: &str) -> Option<bool> {
+    let mut words = line.split_whitespace();
+    if !words.next()?.eq_ignore_ascii_case(crate::review::NAME) {
+        return None;
+    }
+    let stop = words.next().is_some_and(|w| w.eq_ignore_ascii_case("stop"));
+    Some(stop && words.next().is_none())
+}
+
 /// Refuses a line Studio sent during a review (#880): the console gets the
 /// same note a typed command gets, and Studio, when it is reading the events
 /// pipe, gets [`refused_label`] so it can say so. The line never reaches the
 /// command buffer, so it can't use up one of the review's own
-/// [`let_through`] names. Returns whether it was refused.
-pub fn refuse_from_studio(line: &str) -> bool {
-    let refused = refused_from_studio(locked(), line);
+/// [`let_through`] names. `frame` holds the lines read before it this frame
+/// ([`StudioLines`]). Returns whether it was refused.
+pub fn refuse_from_studio(frame: &mut StudioLines, line: &str) -> bool {
+    let refused = frame.refused(locked(), line);
     let Some(first) = refused.first() else {
         return false;
     };
@@ -581,6 +620,70 @@ mod tests {
         ] {
             assert!(refused_from_studio(true, line).is_empty(), "{line}");
         }
+    }
+
+    /// A batch sent to the open game (#725, #2129) stops the review and then
+    /// disconnects in one message: its lines are `native`'s `REUSE_LINES`.
+    #[test]
+    fn a_batch_that_stops_the_review_first_is_not_refused_its_disconnect() {
+        let mut frame = StudioLines::default();
+        for line in [
+            "ds_demo_review stop",
+            "ds_capture_batch stop",
+            "disconnect",
+            "exec dodstudio_helper.cfg",
+        ] {
+            assert!(frame.refused(true, line).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_disconnect_with_no_stop_before_it_is_refused() {
+        let mut frame = StudioLines::default();
+        assert!(frame.refused(true, "ds_capture_batch stop").is_empty());
+        assert_eq!(frame.refused(true, "disconnect"), ["disconnect"]);
+    }
+
+    #[test]
+    fn a_stop_lets_through_only_the_lines_after_it() {
+        let mut frame = StudioLines::default();
+        assert_eq!(frame.refused(true, "disconnect"), ["disconnect"]);
+        assert!(frame.refused(true, "ds_demo_review stop").is_empty());
+        assert!(frame.refused(true, "disconnect").is_empty());
+    }
+
+    #[test]
+    fn a_review_started_after_the_stop_locks_the_lines_after_it() {
+        let mut frame = StudioLines::default();
+        assert!(frame.refused(true, "DS_DEMO_REVIEW Stop").is_empty());
+        assert!(
+            frame
+                .refused(true, "ds_demo_review start \"C:/q.tsv\"")
+                .is_empty()
+        );
+        assert_eq!(frame.refused(true, "viewdemo x"), ["viewdemo"]);
+    }
+
+    #[test]
+    fn only_the_reviews_own_stop_line_counts_as_a_stop() {
+        for line in [
+            "echo ds_demo_review stop",
+            "ds_demo_review",
+            "ds_demo_review stop now",
+            "ds_capture_batch stop",
+        ] {
+            let mut frame = StudioLines::default();
+            frame.refused(true, line);
+            assert_eq!(frame.refused(true, "disconnect"), ["disconnect"], "{line}");
+        }
+        // A stop sharing its line with a locked command is refused whole, so
+        // it never runs and stops nothing.
+        let mut frame = StudioLines::default();
+        assert_eq!(
+            frame.refused(true, "ds_demo_review stop; disconnect"),
+            ["disconnect"]
+        );
+        assert_eq!(frame.refused(true, "disconnect"), ["disconnect"]);
     }
 
     /// Studio's `native::review_queue` parses this exact line.
