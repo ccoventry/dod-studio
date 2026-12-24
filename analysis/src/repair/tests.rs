@@ -260,49 +260,32 @@ fn a_demo_damaged_to_its_end_is_repaired_up_to_the_break() {
 /// its header, its fixed part and the messages' length.
 const NETWORK_FRAME_HEAD: usize = 9 + 464 + 4;
 
-/// What a repair kept of the fixture: every frame a second or more clear of
-/// each hole, in order.
-fn assert_keeps_frames_outside_holes(repaired: &[u8], report: &RepairReport) {
-    let clear = |time: f32| {
-        report
-            .holes
-            .iter()
-            .all(|h| time <= h.before_secs - 1.0 || time >= h.after_secs + 1.0)
-    };
-    let repaired = playback_frames(repaired);
-    let mut it = repaired.iter();
-    for frame in playback_frames(&crate::tests_fixture::fixture()) {
-        if clear(frame.0) {
-            assert!(it.any(|r| *r == frame), "frame {frame:?} lost");
-        }
-    }
-}
-
-/// A frame whose messages are damaged half-way through, and a hole at two
-/// thirds: only the damaged frame and the few seconds a join needs are lost,
-/// on either side of it, and the join there gets its snapshot like any other.
+/// A frame whose messages are damaged a quarter of the way in, and a hole at
+/// two thirds: everything before that frame is kept, and the recording after
+/// the hole follows. A trim that gave up past 4,096 frames refused the whole
+/// demo as one that never reads.
 #[test]
-fn a_damaged_frame_before_a_hole_costs_only_the_recording_around_it() {
+fn a_first_stretch_damaged_far_from_its_end_keeps_the_part_before_the_damage() {
     let original = crate::tests_fixture::fixture();
-    let mut bytes = message_damaged_fixture_at(1, 2);
+    let mut bytes = message_damaged_fixture_at(1, 4);
     let at = original.len() * 2 / 3;
     bytes[at..at + 100_000].fill(0xEE);
+    assert_eq!(kept_up_to(&bytes, 0), damaged_frame_at(1, 4));
     let outcome = repair(&bytes).expect("repairs");
     let RepairOutcome::Repaired { bytes, report } = outcome else {
         panic!("not repaired: {outcome:?}");
     };
-    assert_eq!(report.holes.len(), 2, "{report:?}");
-    assert!(report.holes[0].lost_secs < 5.0, "{report:?}");
-    assert_eq!(report.joins.len(), 2, "{report:?}");
-    assert!(report.joins.iter().all(|j| j.snapshot_placed));
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert_every_hole_is_joined(&report);
     assert!(!report.ends_at_last_hole, "{report:?}");
     assert_eq!(find_first_hole(&bytes), None);
-    assert_keeps_frames_outside_holes(&bytes, &report);
 }
 
-/// The same after the last hole, where the recording runs on to the end.
+/// The same after the last hole: the stretch is kept up to the damaged frame,
+/// a third of the recording before the end, and the repair says it ends early.
+/// All of the stretch was left out.
 #[test]
-fn a_damaged_frame_after_the_last_hole_costs_only_the_recording_around_it() {
+fn a_last_stretch_damaged_far_from_its_end_keeps_the_part_before_the_damage() {
     let original = crate::tests_fixture::fixture();
     let mut bytes = message_damaged_fixture_at(2, 3);
     let at = original.len() / 4;
@@ -311,10 +294,16 @@ fn a_damaged_frame_after_the_last_hole_costs_only_the_recording_around_it() {
     let RepairOutcome::Repaired { bytes, report } = outcome else {
         panic!("not repaired: {outcome:?}");
     };
-    assert_eq!(report.holes.len(), 2, "{report:?}");
-    assert!(report.holes[1].lost_secs < 5.0, "{report:?}");
-    assert!(!report.ends_at_last_hole, "{report:?}");
-    assert_keeps_frames_outside_holes(&bytes, &report);
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert_every_hole_is_joined(&report);
+    assert!(report.ends_at_last_hole, "{report:?}");
+    assert_eq!(find_first_hole(&bytes), None);
+    let last_kept = playback_frames(&bytes).last().map(|f| f.0);
+    let damaged_at = frame_walk::frame_time(&original, damaged_frame_at(2, 3)).expect("a time");
+    assert!(
+        last_kept.is_some_and(|t| (damaged_at - 0.1..=damaged_at).contains(&t)),
+        "{last_kept:?}, damaged at {damaged_at}"
+    );
 }
 
 /// A damaged frame 1% into the recording, then a hole: the stretch is kept up
@@ -324,51 +313,147 @@ fn a_damaged_frame_after_the_last_hole_costs_only_the_recording_around_it() {
 fn a_frame_damaged_early_on_keeps_every_frame_before_it() {
     let original = crate::tests_fixture::fixture();
     let mut bytes = message_damaged_fixture_at(1, 100);
-    let damaged = network_payload_at(&original, 1, 100).start - NETWORK_FRAME_HEAD;
     let at = original.len() * 2 / 3;
     bytes[at..at + 100_000].fill(0xEE);
+    assert_eq!(kept_up_to(&bytes, 0), damaged_frame_at(1, 100));
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_every_hole_is_joined(&report);
+}
+
+/// A small hole and a damaged frame far after it. The recording between them
+/// is kept, and the hole gets its join: the packets lost in 3 KB are too few
+/// for one, so it is widened by the few it takes.
+#[test]
+fn a_small_hole_before_a_long_cut_gets_its_join() {
+    let original = crate::tests_fixture::fixture();
+    let mut bytes = message_damaged_fixture_at(3, 4);
+    let at = original.len() / 10;
+    bytes[at..at + 3000].fill(0xEE);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert_every_hole_is_joined(&report);
+    assert!(report.holes[0].lost_secs < 5.0, "{report:?}");
+    assert!(report.percent_kept() > 70.0, "{report:?}");
+}
+
+/// A damaged frame 80 packets before a small hole: cut right at it, the
+/// packets left out would be too few for the hole to get its join.
+#[test]
+fn a_cut_close_before_a_small_hole_leaves_room_for_its_join() {
+    let original = crate::tests_fixture::fixture();
+    let packets = playback_packets(&original);
+    let middle = packets.len() * 3 / 10;
+    let mut bytes = original.clone();
+    let damaged = packets[middle - 80..]
+        .iter()
+        .find(|packet| packet.len() > NETWORK_FRAME_HEAD + 64)
+        .expect("a packet with messages");
+    bytes[damaged.start + NETWORK_FRAME_HEAD..damaged.end].fill(0xEE);
+    let at = packets[middle].start + 20;
+    bytes[at..at + 3000].fill(0xEE);
+    assert!(kept_up_to(&bytes, 0) < damaged.start);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert_every_hole_is_joined(&report);
+}
+
+/// The first packet of playback damaged: nothing after it can be joined to
+/// anything, so the demo is refused as one whose start does not read, cut off
+/// or with a hole further on.
+#[test]
+fn a_demo_whose_first_packet_is_damaged_is_refused() {
+    let original = crate::tests_fixture::fixture();
+    let packets = playback_packets(&original);
+    let mut bytes = original.clone();
+    bytes[packets[0].start + NETWORK_FRAME_HEAD..packets[0].end].fill(0xEE);
+    for packets_left in [300, packets.len() / 2] {
+        let cut_off = &bytes[..packets[packets_left].start + 100];
+        assert_eq!(repair(cut_off), Err(RepairError::NothingParses));
+    }
+    let at = original.len() * 2 / 3;
+    bytes[at..at + 100_000].fill(0xEE);
+    assert_eq!(repair(&bytes), Err(RepairError::NothingParses));
+}
+
+/// A header that says its directory is at 0, with the directory still where
+/// it was, and a small hole half-way: the section end and the directory's
+/// bytes after the recording are in the run that follows the hole, and cost
+/// none of it.
+#[test]
+fn a_demo_with_no_directory_offset_keeps_what_follows_a_hole() {
+    let mut bytes = damaged_fixture(crate::tests_fixture::fixture().len() / 2, 3000);
+    bytes[frame_walk::DIRECTORY_OFFSET_POS..frame_walk::DEMO_HEADER_SIZE].fill(0);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.holes.len(), 1, "{report:?}");
+    assert!(report.percent_kept() > 99.0, "{report:?}");
+}
+
+/// A file whose end was never written (zeros, which walk and parse as empty
+/// packets), with a damaged frame before that: kept up to the frame.
+#[test]
+fn a_demo_with_zeros_at_its_end_and_a_damaged_frame_repairs() {
+    let mut bytes = message_damaged_fixture_at(3, 4);
+    let end = frame_walk::frames_end(&bytes);
+    bytes[end * 95 / 100..].fill(0);
+    let outcome = repair(&bytes).expect("repairs");
+    let RepairOutcome::Repaired { report, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(report.holes.is_empty(), "{report:?}");
+    assert!(report.ends_at_last_hole, "{report:?}");
+    assert!(report.percent_kept() > 70.0, "{report:?}");
+}
+
+/// The network frames of playback, each from its header to its end.
+fn playback_packets(bytes: &[u8]) -> Vec<std::ops::Range<usize>> {
+    let end = frame_walk::frames_end(bytes);
+    let e0 = frame_walk::entry0_end(bytes, end).expect("signon");
+    frame_walk::frame_starts(bytes, e0, end)
+        .0
+        .into_iter()
+        .filter(|at| frame_walk::incoming_sequence(bytes, *at).is_some())
+        .map(|at| at..frame_walk::frame_end(bytes, at, end).expect("a whole frame"))
+        .collect()
+}
+
+/// Where the fixture's network frame `numerator / denominator` of the way
+/// through ([`message_damaged_fixture_at`]) starts.
+fn damaged_frame_at(numerator: usize, denominator: usize) -> usize {
+    let original = crate::tests_fixture::fixture();
+    network_payload_at(&original, numerator, denominator).start - NETWORK_FRAME_HEAD
+}
+
+/// Where in `bytes` the kept recording stops before hole number `hole`.
+fn kept_up_to(bytes: &[u8], hole: usize) -> usize {
     let bridged = bridge::bridge(
-        &bytes,
+        bytes,
         bridge::BridgeHooks {
             progress: &mut |_| {},
             is_cancelled: &|| false,
         },
     )
     .expect("bridges");
-    assert_eq!(bridged.cuts[0].stop, damaged, "{:?}", bridged.cuts);
-    let outcome = repair(&bytes).expect("repairs");
-    let RepairOutcome::Repaired { bytes, report } = outcome else {
-        panic!("not repaired: {outcome:?}");
-    };
-    assert_eq!(report.holes.len(), 2, "{report:?}");
-    assert_keeps_frames_outside_holes(&bytes, &report);
+    bridged.cuts[hole].stop
 }
 
-/// A file cut off a few seconds into playback whose first playback frames are
-/// damaged too: nothing before the cut reads, and the error says so rather
-/// than count the signon's frames as recording that was lost. With more of the
-/// recording after the damage, that is what is repaired.
-#[test]
-fn a_cut_off_file_damaged_where_playback_starts_repairs_only_with_more_after_it() {
-    let original = crate::tests_fixture::fixture();
-    let end = frame_walk::frames_end(&original);
-    let e0 = frame_walk::entry0_end(&original, end).expect("signon");
-    let (starts, _) = frame_walk::frame_starts(&original, e0, end);
-    let damaged = starts
-        .iter()
-        .position(|at| frame_walk::incoming_sequence(&original, *at).is_some())
-        .expect("a network frame");
-    let mut bytes = original[..starts[damaged + 3000]].to_vec();
-    bytes[starts[damaged] + NETWORK_FRAME_HEAD..starts[damaged + 1]].fill(0xEE);
-    assert_eq!(repair(&bytes), Err(RepairError::NothingParses));
-
-    let mut longer = original[..starts[starts.len() / 2]].to_vec();
-    longer[..bytes.len()].copy_from_slice(&bytes);
-    let outcome = repair(&longer).expect("repairs");
-    let RepairOutcome::Repaired { report, .. } = outcome else {
-        panic!("not repaired: {outcome:?}");
-    };
-    assert!(report.percent_kept() > 95.0, "{report:?}");
+/// Every hole has its join, and every join its entity snapshot: without one
+/// the packets after the hole build on a snapshot from before it, and no check
+/// of the result sees that.
+fn assert_every_hole_is_joined(report: &RepairReport) {
+    assert_eq!(report.joins.len(), report.holes.len(), "{report:?}");
+    assert!(report.joins.iter().all(|j| j.snapshot_placed), "{report:?}");
 }
 
 /// Finding where a long stretch is damaged is most of the wait on a big demo:
@@ -403,9 +488,8 @@ fn trimming_a_stretch_moves_the_bar_and_hears_a_cancel() {
     }
 }
 
-/// A damaged frame after the last hole with too little recording after it to
-/// resume in: the stretch is kept up to that frame, and the repair says it
-/// ends early.
+/// As above with the damaged frame near the end: the stretch after the hole is
+/// kept up to that frame, and the repair says it ends early.
 #[test]
 fn a_last_stretch_trimmed_before_the_end_is_reported_as_ending_there() {
     let original = crate::tests_fixture::fixture();
