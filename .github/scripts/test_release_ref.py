@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 WORKFLOWS = REPO / ".github" / "workflows"
 GUARD = "Allow ref only as an existing release tag"
+STAMP = "Stamp the version into Cargo.lock and check the lock"
+IDENT = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
 
 
 def run_script(workflow, name):
@@ -50,12 +53,11 @@ class GuardTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.repo = cls.tmp.name
-        ident = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
         git(cls.repo, "init", "-q")
-        git(cls.repo, *ident, "commit", "-q", "--allow-empty", "-m", "old release")
-        git(cls.repo, *ident, "tag", "-a", "v0.11.3", "-m", "v0.11.3")
+        git(cls.repo, *IDENT, "commit", "-q", "--allow-empty", "-m", "old release")
+        git(cls.repo, *IDENT, "tag", "-a", "v0.11.3", "-m", "v0.11.3")
         cls.tagged = git(cls.repo, "rev-parse", "HEAD")
-        git(cls.repo, *ident, "commit", "-q", "--allow-empty", "-m", "main now")
+        git(cls.repo, *IDENT, "commit", "-q", "--allow-empty", "-m", "main now")
         cls.main = git(cls.repo, "rev-parse", "HEAD")
         cls.script = run_script("release_stable.yml", GUARD)
 
@@ -91,6 +93,39 @@ class GuardTests(unittest.TestCase):
                 done = self.guard(ref, version, sha)
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn("::error::", done.stdout)
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("git"), "needs bash and git")
+class RebuildStampTests(unittest.TestCase):
+    def test_a_tag_without_the_stamp_script_still_gets_its_lock_stamped(self):
+        # v0.2.1 and older were cut before stamp_lock_version.py existed.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, temp = Path(tmp, "repo"), Path(tmp, "runner")
+            (repo / ".github" / "scripts").mkdir(parents=True)
+            temp.mkdir()
+            git(repo, "init", "-q")
+            lock = repo / "Cargo.lock"
+            lock.write_text('[[package]]\nname = "desktop-studio"\nversion = "0.2.0"\n', encoding="utf-8")
+            git(repo, "add", "-A")
+            git(repo, *IDENT, "commit", "-q", "-m", "old release")
+            tagged = git(repo, "rev-parse", "HEAD")
+            shutil.copy(REPO / ".github" / "scripts" / "stamp_lock_version.py", repo / ".github" / "scripts")
+            git(repo, "add", "-A")
+            git(repo, *IDENT, "commit", "-q", "-m", "main now")
+            workflow_sha = git(repo, "rev-parse", "HEAD")
+            git(repo, "checkout", "-q", tagged)
+
+            # Without the lock check, which needs the real workspace. `python` is
+            # the runner's name for it; some machines only have `python3`.
+            stamp, fetch, _ = run_script("release_stable.yml", STAMP).partition("cargo fetch --locked")
+            self.assertTrue(fetch)
+            script = f'python() {{ "{Path(sys.executable).as_posix()}" "$@"; }}\n{stamp}'
+            env = {**os.environ, "RELEASE_VERSION": "0.2.1", "WORKFLOW_SHA": workflow_sha,
+                   "RUNNER_TEMP": str(temp)}
+            done = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                  cwd=repo, env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertIn('version = "0.2.1"', lock.read_text(encoding="utf-8"))
 
 
 class WorkflowTests(unittest.TestCase):

@@ -53,7 +53,7 @@ class WorkflowTests(unittest.TestCase):
                           ("release_experimental.yml", "EXPERIMENTAL_VERSION")):
             text = (REPO / ".github" / "workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
-                stamp_at = text.index("stamp_lock_version.py --package desktop-studio")
+                stamp_at = re.search(r'stamp_lock_version\.py"? --package desktop-studio', text).start()
                 self.assertRegex(text[stamp_at:stamp_at + 200], rf'--version "\${var}"')
                 check_at = text.index("cargo fetch --locked")
                 build_at = text.index("uses: tauri-apps/tauri-action@")

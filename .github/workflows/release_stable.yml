@@ -140,9 +140,9 @@ jobs:
           SHA: ${{ steps.commit.outputs.SHA }}
         run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch main --timeout 25
 
-      # The one Rust every CI job uses too (ci.yml), so a release
-      # is built by the compiler its tests ran on, and an old tag
-      # rebuilds with the same one (#2158).
+      # The one Rust every CI job uses too (ci.yml), so a release is built by
+      # the compiler its tests ran on. A rebuild of an old tag uses this
+      # workflow's Rust, not the one that tag was first built with (#2158).
       - name: Install Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -206,8 +206,12 @@ jobs:
         shell: bash
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.RELEASE_VERSION }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
         run: |
-          python .github/scripts/stamp_lock_version.py --package desktop-studio --version "$RELEASE_VERSION"
+          # From this workflow's own commit, not the checkout: a rebuild checks
+          # out an old tag, and the tags up to v0.2.1 don't have the script.
+          git show "$WORKFLOW_SHA:.github/scripts/stamp_lock_version.py" > "$RUNNER_TEMP/stamp_lock_version.py"
+          python "$RUNNER_TEMP/stamp_lock_version.py" --package desktop-studio --version "$RELEASE_VERSION"
           cargo fetch --locked
 
       - name: Build, sign, and publish release
