@@ -13,9 +13,10 @@
 //! file must still be on disk. A failed, cancelled, interrupted or
 //! never-rendered take, or one whose clip file has since gone, is never
 //! touched: the take would be the only copy left. Nor is an OBS take that is
-//! not the whole clip (`obs::take_state::PartialTake`: a late start, a failed
-//! stop, a recording Studio never saw stop, or a state file that can't be
-//! read, #2110; a clip the batch's end cut, #2115), however its render went: only the user deletes that one.
+//! not the whole clip (`obs::take_state::PartialTake`: a late start, the
+//! batch's end cutting the clip (#2115), a failed stop, a recording Studio never
+//! saw stop, or a state file that can't be read, #2110), however its render
+//! went: only the user deletes that one.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
