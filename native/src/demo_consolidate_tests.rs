@@ -1,4 +1,4 @@
-use super::log::{BatchLog, ConsolidateLog, never_left};
+use super::log::{BatchLog, ConsolidateLog, still_out};
 use super::moving::{COPY_CHUNK, copy_file, delete_original, move_file, part_of};
 use super::*;
 use crate::test_support::Scratch;
@@ -588,7 +588,8 @@ fn a_batch_cut_off_keeps_its_undo() {
     std::fs::write(part_of(&dest.join("c.dem")), b"half").unwrap();
     drop(log);
 
-    assert!(never_left(&pair("c.dem")) && !never_left(&pair("a.dem")));
+    assert!(still_out(&pair("c.dem")).is_empty());
+    assert_eq!(still_out(&pair("a.dem")), [pair("a.dem")]);
     assert_eq!(undoable(&folders.logs).unwrap().count, 2);
     let outcome = undo_last(folders.places(), &AtomicBool::new(false), &mut |_| {}).unwrap();
     assert_eq!(outcome.moved.len(), 2, "{outcome:?}");
@@ -892,6 +893,47 @@ fn a_converted_pair_moves_whole_and_its_record_follows() {
     let mut refused = Outcome::default();
     assert!(check_copies(&copy, &mut refused, &no, &mut |_| {}).is_empty());
     assert!(refused.recycle_failed[0].error.contains("protocol 47"));
+}
+
+/// An Undo cut off once the converted demo is back, while its original is
+/// still copied: the original is in the destination alone, and the next Undo
+/// puts it back.
+#[test]
+fn an_undo_cut_off_between_a_demo_and_its_original_puts_the_original_back() {
+    use crate::patch::protocol47_files::follow::follow_rename;
+    use crate::sys::volume::serial_of;
+    let dir = Scratch::new("consolidate_p47_undo_cut");
+    let folders = Folders::new(&dir);
+    let pair = ConvertedPair::new(&dir, &folders);
+    let (new_demo, new_kept) = (pair.dest.join("m.dem"), pair.dest.join("m_p47.dem"));
+    let no = AtomicBool::new(false);
+    run(&pair.request(), folders.places(), &no, &mut |_| {}).unwrap();
+    assert!(new_demo.exists() && new_kept.exists());
+
+    let (path, mut log) = log::newest(&folders.logs).unwrap().unwrap();
+    log::start_undo(&path, &mut log).unwrap();
+    std::fs::write(part_of(&pair.kept_at), b"half").unwrap();
+    // The convert records' start-up recovery follows the demo alone.
+    let back = [(new_demo, pair.demo_at.clone())];
+    follow_rename(&folders.records, &back, serial_of(&pair.dest)).unwrap();
+    std::fs::rename(&back[0].0, &back[0].1).unwrap();
+
+    // The next job's clean-up keeps the log.
+    log::clear_cut_off(&folders.logs);
+    assert_eq!(undoable(&folders.logs).unwrap().count, 1);
+    let undone = undo_last(folders.places(), &no, &mut |_| {}).unwrap();
+    assert_eq!(undone.moved, [moved(&new_kept, &pair.kept_at)]);
+    assert!(undone.failed.is_empty(), "{undone:?}");
+    assert_eq!(
+        kept::kept_originals_of(&pair.demo_at),
+        std::slice::from_ref(&pair.kept_at)
+    );
+    assert!(!part_of(&pair.kept_at).exists());
+    assert_eq!(
+        pair.on_record(),
+        (pair.demo_at.clone(), pair.kept_at.clone())
+    );
+    assert_eq!(undoable(&folders.logs), None);
 }
 
 /// The pair fails halfway (its original's new name is taken) and the demo's

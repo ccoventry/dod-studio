@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use crate::messages::consolidate as msg;
-use crate::patch::protocol47_files::{kept, lock, record};
+use crate::patch::protocol47_files::{kept, lock, record, swap};
 use crate::sys::recycle_bin::{Recycled, recycle_until};
 use crate::sys::recycle_bin_check::BinCheck;
 use crate::sys::windows_drive::resolve_links;
@@ -763,7 +763,9 @@ fn move_demos(
 /// that drive's serial, so their Undo isn't taken for another stick's. The
 /// caller holds the record lock.
 fn adopt_volumes(places: Places<'_>, moved: &[MovedPair]) {
-    if moved.iter().all(|m| m.kept.is_empty()) {
+    // A cut-off Undo's kept original moves without its demo.
+    let is_kept_name = |m: &MovedPair| swap::partner_of_kept(Path::new(&m.to)).is_some();
+    if !moved.iter().any(|m| !m.kept.is_empty() || is_kept_name(m)) {
         return;
     }
     if let Err(e) = record::adopt_volumes(places.convert_records) {

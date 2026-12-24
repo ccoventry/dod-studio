@@ -6,9 +6,9 @@
 //! each move is a line in its journal (`<log>.journal`) BEFORE its files
 //! move. At the end the log is written whole and the journal goes. A log
 //! still marked `running` was cut off: its moves are its journal's lines,
-//! less the ones whose demo never left ([`never_left`]). An Undo marks the
-//! log `undoing` first, and one cut off is read the same way, so the next
-//! Undo carries on with the demos not back yet.
+//! less the files that never left ([`still_out`]). An Undo marks the log
+//! `undoing` first, and one cut off is read the same way, so the next Undo
+//! carries on with the files not back yet.
 //!
 //! Nothing here guards against a second Studio: a run and an Undo hold the
 //! protocol-47 record lock from start to end.
@@ -185,11 +185,18 @@ fn remove(file: &Path) {
     }
 }
 
-/// Whether the move `pair` never happened, or was put back: its demo is at
-/// the old place and not at the new one. A demo at neither (a drive
-/// unplugged) says nothing, so its move is kept.
-pub(super) fn never_left(pair: &MovedPair) -> bool {
-    Path::new(&pair.from).is_file() && Path::new(&pair.to).symlink_metadata().is_err()
+/// What of the move `pair` is left to undo: nothing when it never happened or
+/// was put back whole. Told file by file, since a cut can fall between a demo
+/// and its kept original: one of them back leaves the other. A file at its
+/// old place and not at the new one is back; one at neither (a drive
+/// unplugged) says nothing, so it is still out.
+pub(super) fn still_out(pair: &MovedPair) -> Vec<MovedPair> {
+    let is_back = |at: &str| {
+        pair.files().any(|(from, to)| {
+            to == at && Path::new(from).is_file() && Path::new(to).symlink_metadata().is_err()
+        })
+    };
+    pair.part(|at| !is_back(at))
 }
 
 /// The log at `path`, a running one with its journal's moves. `None` for a
@@ -224,7 +231,7 @@ fn read_all(path: &Path) -> std::io::Result<Option<ConsolidateLog>> {
 fn read(path: &Path) -> std::io::Result<Option<ConsolidateLog>> {
     let mut log = read_all(path)?;
     if let Some(log) = log.as_mut().filter(|l| l.running || l.undoing) {
-        log.moves.retain(|pair| !never_left(pair));
+        log.moves = log.moves.iter().flat_map(still_out).collect();
     }
     Ok(log)
 }
@@ -289,7 +296,8 @@ pub(super) fn start_undo(path: &Path, log: &mut ConsolidateLog) -> std::io::Resu
 
 /// Clears up after batches and Undos that were cut off: removes the
 /// half-written copies ([`part_of`]) they left, and a log with no move left
-/// to undo, unless its drive is away: a demo not seen there says nothing. The caller holds the record lock, so none of them still runs.
+/// to undo, unless its drive is away: a demo not seen there says nothing. The
+/// caller holds the record lock, so none of them still runs.
 pub(super) fn clear_cut_off(log_dir: &Path) {
     for path in logs(log_dir) {
         // A log that can't be read now is left for the next run.
@@ -306,7 +314,9 @@ pub(super) fn clear_cut_off(log_dir: &Path) {
                 let _ = std::fs::remove_file(part_of(Path::new(file)));
             }
         }
-        if log.destination_now() != Destination::Away && log.moves.iter().all(never_left) {
+        if log.destination_now() != Destination::Away
+            && log.moves.iter().all(|pair| still_out(pair).is_empty())
+        {
             remove(&journal_of(&path));
             remove(&path);
         }
