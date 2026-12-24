@@ -1,0 +1,45 @@
+# `cargo audit`'s settings, read from here by CI's Dependency audit job
+# (.github/workflows/dependency_audit.yml, #2171) and by a local `cargo audit`
+# run from the repo root.
+#
+# A vulnerability always fails. So does any warning (unmaintained, unsound,
+# yanked) not listed below, so a new one is read and given a reason here, or
+# fixed, rather than scrolling past. Each entry says why it stays. An entry
+# `cargo audit` no longer reports fails the job too (audit_ignores_in_use.py),
+# so it is removed rather than left to hide the advisory if the crate returns.
+
+[advisories]
+ignore = [
+    # chrono 0.4: unmaintained (all versions, no fix). native's own dependency,
+    # for local dates and times (dated log names, problem-report bundles, demo
+    # file times). Moving to jiff or time is a change of its own, not planned.
+    "RUSTSEC-2026-0543",
+    # humantime 2: unmaintained (all versions, no fix), as it follows chrono. A
+    # workspace dependency, used only by native's command-line tool for
+    # durations and timestamps in its output. Goes when chrono does.
+    "RUSTSEC-2026-0542",
+    # proc-macro-error 1: unmaintained. Build time only, and only on Linux
+    # (the gtk/glib stack Tauri uses there); no Windows build compiles it.
+    "RUSTSEC-2024-0370",
+    # proc-macro-error2 2: unmaintained. A build-time proc macro of
+    # tabled_derive (tabled, native's tables); no unsafety reported, and it
+    # runs only at compile time on our own code.
+    "RUSTSEC-2026-0173",
+    # zbus_names 4, zvariant and zvariant_derive 5: unmaintained. Linux-only
+    # (D-Bus, through Tauri's Linux stack); no Windows build compiles them.
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0372",
+    # event-listener 5: unsound. Linux-only (async-io, under zbus); no Windows
+    # build compiles it.
+    "RUSTSEC-2026-0221",
+    # glib 0.18: unsound. Linux-only (Tauri's gtk stack); no Windows build
+    # compiles it.
+    "RUSTSEC-2024-0429",
+    # rustix 1: unsound. Linux-only; no Windows build compiles it.
+    "RUSTSEC-2026-0486",
+]
+
+[output]
+deny = ["warnings"]
+quiet = false

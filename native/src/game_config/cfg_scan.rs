@@ -1266,7 +1266,7 @@ fn read_config(
 /// a word would start ([`without_comment`]). So `// old; fps_max 60` runs
 /// `fps_max 60`, `name a//b` sets `a//b`, and a command that is only a comment
 /// is no command. Each command comes back trimmed, its comment cut off.
-pub(crate) fn commands_in(line: &str) -> Vec<String> {
+pub fn commands_in(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut in_quotes = false;

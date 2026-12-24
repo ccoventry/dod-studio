@@ -538,6 +538,29 @@ fn test_read_cfg_commands_on_an_all_comment_file_is_empty() {
 }
 
 #[test]
+fn read_cfg_commands_keeps_a_command_after_a_commented_out_one() {
+    // The game splits a line at `;` before it looks for `//`, so it runs
+    // `fps_max 60` here; a line that is only a comment is still dropped
+    // (#1960, #2232).
+    let (_dir, path) = write_temp_cfg("after_comment", "// old; fps_max 60\n// note\n");
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(commands, vec!["fps_max 60"]);
+}
+
+#[test]
+fn read_cfg_commands_gives_each_command_of_a_line_its_own_entry() {
+    let (_dir, path) = write_temp_cfg(
+        "split_line",
+        "mirv_fov 90; sensitivity 3 // aim\nbind k \"echo a; echo b\"\n",
+    );
+    let commands = read_cfg_commands_blocking(path).unwrap();
+    assert_eq!(
+        commands,
+        vec!["mirv_fov 90", "sensitivity 3", "bind k \"echo a; echo b\""]
+    );
+}
+
+#[test]
 fn test_read_cfg_commands_missing_file_errs() {
     let dir = Scratch::absent("cfgimport_missing");
     let path = dir.join("nothing.cfg").to_string_lossy().to_string();
