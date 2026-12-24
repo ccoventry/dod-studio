@@ -17,7 +17,7 @@
 // told to repair.
 
 import { damagedRepairHint } from './queue_repair_hint.js';
-import { damagedParts, afterRollsHittingDamage, captureTail, secondsText } from './detail_damage_warning_logic.js';
+import { damagedParts, afterRollsHittingDamage, captureTail, secondsText, tellsToRepairFirst } from './detail_damage_warning_logic.js';
 import { numberField } from './number_field.js';
 import { stopTrailInEffect } from './capture_in_effect.js';
 import { fileNameOf } from './path_display.js';
@@ -71,7 +71,7 @@ export function createDetailDamageWarning({ getHandlers, getTail = configuredTai
         text.textContent = numbers
           ? R.detailPartDamaged(numbers[index], count, name, clock, offer)
           : R.detailDamaged(clock, offer);
-        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), offer === 'offered') : '';
+        note.textContent = near > 0 ? R.detailAfterRoll(near, secondsText(tail), tellsToRepairFirst(offer)) : '';
       };
       say('offered');
       const hint = damagedRepairHint(demo, getHandlers(), { repairLabel: R.DETAIL_REPAIR_BUTTON, onOffer: say });

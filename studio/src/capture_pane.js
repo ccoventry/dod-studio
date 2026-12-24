@@ -8,6 +8,7 @@ import { confirmMissingWads, showErrorBox } from './missing_wads.js';
 import { readHlPath } from './hl_path_watch.js';
 import { confirmMixedMapBuilds, confirmOpenGameMapBuilds } from './map_build_confirm.js';
 import { confirmNoCameraData } from './camera_data.js';
+import { cancelCutOffRepairs, confirmCutOffDemos, cutOffStopLine, picksLostByRepair } from './cut_off_demos.js';
 import { leaveOutDemosWithNoMap } from './no_map_demos.js';
 import { batchStarted, batchEnded, batchVerified } from './batch_results.js';
 import { bumpBatchSerial, batchStopped, batchChecked } from './batch_serial.js';
@@ -1234,7 +1235,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
     // A check that stops the batch calls precheck.stop() with the reason its
     // toast gives; one that passes everything hands over to the batch.
     const runChecksAndStart = async () => {
-      const state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
+      let state = getState ? getState() : { scanPaths: [], targetDrives: [], currentScannedDemos: [] };
       // Shows `text` as a toast and on the line, and brings Start back.
       const stopWith = (text) => {
         showToast(text, 'error');
@@ -1310,9 +1311,11 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       precheck.step('maps');
       // A demo damaged before its map starts never loads, and the batch would
       // wait minutes on it: it is left out and named (#2228).
-      const picked = leaveOutDemosWithNoMap((state.currentScannedDemos || []).filter((d) => (d.streaks || []).some((s) => s.selected === true)));
+      const tickedOf = (s) => (s.currentScannedDemos || []).filter((d) => (d.streaks || []).some((st) => st.selected === true));
+      const ticked = tickedOf(state);
+      let picked = leaveOutDemosWithNoMap(ticked);
       if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
-      const pickedPaths = picked.map((d) => d.path);
+      let pickedPaths = picked.map((d) => d.path);
       // A map a session crashed on before, for a reason the demo file can't
       // show (#207): ask before patching.
       if (!(await confirmCrashMaps(pickedPaths))) return;
@@ -1320,6 +1323,30 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // a trimmed copy of it (#207, trimmed_demos.rs). One with no camera
       // data captures a frozen view (#920).
       if (!(await confirmNoCameraData(picked))) return;
+      // Cut off before its end: plays up to the cut; Repair first swaps the
+      // repaired copies into the queue, which is read again, and a batch
+      // that would leave picked highlights out is not started (#1983).
+      // Cancel Batch stops it while it repairs (cancelCutOffRepairs); a row's Repair & Split it waited on stops it too.
+      const onRepair = (done, total) => { precheck.step('repair', done, total); if (cancelBtn) cancelBtn.disabled = false; };
+      const cut = await confirmCutOffDemos(pickedPaths, { demos: picked, onRepair });
+      if (cancelBtn) cancelBtn.disabled = true;
+      if (cut.cancelled || cut.split?.length) return precheck.stop(cutOffStopLine(cut, false));
+      if (!cut.go) return;
+      if (cut.tried && getState) {
+        state = getState();
+        const lost = picksLostByRepair(picked, state.currentScannedDemos, cut.repaired);
+        if (lost.length > 0) {
+          const line = STRINGS.REPAIR.cutOffPicksLost(lost);
+          logFrontendEvent(STRINGS.REPAIR.cutOffPicksLostLog(false, line));
+          stopWith(line);
+          return;
+        }
+        const tickedNow = tickedOf(state);
+        if (!tickedNow.length) return stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+        picked = leaveOutDemosWithNoMap(tickedNow, { named: ticked });
+        if (!picked.length) return stopWith(STRINGS.NO_MAP_DEMOS.NOT_STARTED);
+        pickedPaths = picked.map((d) => d.path);
+      }
 
       precheck.step('paths');
       const activePayload = buildCapturePayload(state, picked);
@@ -1430,6 +1457,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
 
   if (cancelBtn) {
     cancelBtn.addEventListener('click', () => {
+      // Before the batch, it stops Repair first (#1983).
+      if (cancelCutOffRepairs()) { cancelBtn.disabled = true; return; }
       showToast(STRINGS.CAPTURE.CANCELLING_BATCH_TOAST, "info");
       cancelBtn.disabled = true;
       cancelCaptureBatch()
