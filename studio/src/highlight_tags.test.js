@@ -37,6 +37,9 @@ describe('double and triple kills', () => {
   it('go to an automatic only when the demo shows one round leaving the clip', () => {
     const bar = (shots) => tagTexts(streak([[60, 'BAR'], [60, 'BAR']], { shots }));
     const near = shot({ distance: 100, quiet_before: 0.1 });
+    // The second round reported a packet late.
+    const late = shot({ quiet_after: 0.05 });
+    expect(bar([late, late])).toEqual(['Fast 2K']);
     expect(bar([near, near])).toEqual(['Double kill']);
     // Two rounds reported at once.
     const two = shot({ quiet_before: 0, quiet_after: 0 });
@@ -102,6 +105,13 @@ describe('a one-bullet snipe', () => {
     expect(snipe('BAR', shot({ distance: null }))).toEqual([]);
     expect(snipe('BAR', shot({ quiet_before: null, quiet_after: null }))).toEqual([]);
     expect(snipe('BAR', null)).toEqual([]);
+  });
+
+  it('takes the farther victim\'s distance when the bullet killed two', () => {
+    const both = (...distances) => tagTexts(streak([[60, 'BAR'], [60, 'BAR']], { shots: distances.map((distance) => shot({ distance })) }));
+    expect(both(null, 900)).toEqual(['Double kill', 'BAR snipe']);
+    expect(both(900, 100)).toEqual(['Double kill', 'BAR snipe']);
+    expect(both(null, 100)).toEqual(['Double kill']);
   });
 
   it('is never a rifle\'s: one bullet is how a rifle kills', () => {

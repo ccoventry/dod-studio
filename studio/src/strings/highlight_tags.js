@@ -17,9 +17,9 @@ export const HIGHLIGHT_TAGS_STRINGS = {
     grenadeMultiKillTitle: (n) => `One grenade killed ${numberWord(n)} players.`,
     NOSCOPE: 'Noscope',
     NOSCOPE_TITLE: 'A kill with a sniper rifle without looking through its scope. The demo only says this for the player who recorded it.',
-    // His words for them: "a bar snipe, or an stg snipe".
+    // The short names players use.
     snipe: (weapon) => `${weapon === 'STG44' ? 'STG' : weapon} snipe`,
-    snipeTitle: (weapon, seconds) => `One bullet from the ${weapon} made this kill from 15 m or more: the gun fired nothing else for ${seconds} s before and after. The demo only says this for the player who recorded it.`,
+    snipeTitle: (weapon, seconds, metres) => `One bullet from the ${weapon} made this kill from ${metres} m or more: the gun fired nothing else for ${seconds} s before and after. The demo only says this for the player who recorded it.`,
     fast: (n) => `Fast ${n}K`,
     fastTitle: (n, seconds) => `${n} kills in quick succession, each at most ${seconds} s after the one before, with any weapon.`,
     headshots: (n) => `${n} HS`,

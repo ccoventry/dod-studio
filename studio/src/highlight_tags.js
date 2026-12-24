@@ -1,7 +1,8 @@
 // highlight_tags.js
 // The tags along the bottom of a highlight's card (part of #621): what the
 // clip holds, told from facts the scan keeps per kill (time, weapon, headshot,
-// flags, and the shot itself for a POV demo's recorder), over the Kill Range, so narrowing the range updates them.
+// flags, and the shot itself for a POV demo's recorder), over the Kill Range,
+// so narrowing the range updates them.
 //
 // Tags describe a highlight. They never hide, drop, sort or score one: #2095
 // measured that hiding by tag loses clips worth keeping.
@@ -24,7 +25,8 @@ export const FAST_RUN_SECONDS = 1.5;
  *  and none of these fires twice that fast (the quickest two shots in
  *  test-fixtures/ci_fixture.dem are 0.38 s apart for a Garand, 0.15 s for a
  *  Colt). An automatic nearly can, so its double kill also needs the demo to
- *  show one round leaving the clip (`oneRound`). The tick, not the time: a damaged copy's clock can stand still (#920). */
+ *  show one round leaving the clip (`oneRound`). The tick, not the time: a
+ *  damaged copy's clock can stand still (#920). */
 const ONE_SHOT_KINDS = new Set(['rifle', 'pistol', 'rocket', 'grenade']);
 
 /** A one-bullet snipe: no other round from that gun for this long before and
@@ -34,6 +36,8 @@ export const LONE_ROUND_SECONDS = 1.5;
 /** ...and the victim at least this far, in world units (an inch each, so
  *  about 15 m): closer, one bullet that finishes someone off is no snipe. */
 export const SNIPE_UNITS = 600;
+
+const METRES_PER_UNIT = 0.0254;
 
 const SNIPE_KINDS = new Set(['automatic', 'pistol']);
 
@@ -54,9 +58,13 @@ function killsInRange(streak) {
     .sort((a, b) => a.time - b.time);
 }
 
-/** Whether the demo shows a single round leaving the clip at this kill: two
- *  reported at once leave no gap between them. */
-const oneRound = ({ fired }) => fired?.quiet_before > 0 && fired?.quiet_after > 0;
+/** An automatic's own next round is this close at most; nearer, and the demo
+ *  may have reported one of two quick rounds a packet late. */
+const NEXT_ROUND_SECONDS = 0.1;
+
+/** Whether the demo shows a single round leaving the clip at this kill, with
+ *  no other near enough to have made half of a double. */
+const oneRound = ({ fired }) => fired?.quiet_before >= NEXT_ROUND_SECONDS && fired?.quiet_after >= NEXT_ROUND_SECONDS;
 
 /** The kills grouped by shot: a rifle's, pistol's, rocket's or grenade's kills
  *  on one tick are one shot, and an automatic's when the demo shows one round;
@@ -66,8 +74,11 @@ function shotsOf(kills) {
   kills.forEach((kill) => {
     const shot = (ONE_SHOT_KINDS.has(kill.kind) || oneRound(kill))
       && shots.find((s) => s.weapon === kill.weapon && s.tick === kill.tick);
-    if (shot) shot.kills += 1;
-    else shots.push({ tick: kill.tick, time: kill.time, weapon: kill.weapon, kind: kill.kind, fired: kill.fired, kills: 1 });
+    if (shot) {
+      shot.kills += 1;
+      shot.distance = Math.max(shot.distance, kill.fired?.distance ?? 0);
+    }
+    else shots.push({ tick: kill.tick, time: kill.time, weapon: kill.weapon, kind: kill.kind, fired: kill.fired, distance: kill.fired?.distance ?? 0, kills: 1 });
   });
   return shots;
 }
@@ -101,16 +112,16 @@ function longestFastRun(shots) {
 const isNoscope = ({ weapon, fired }) => isSniperRifle(weapon) && fired?.zoomed === false;
 
 /** A lone bullet from an automatic or a pistol, from a distance. */
-const isSnipe = ({ kind, fired }) => SNIPE_KINDS.has(kind)
+const isSnipe = ({ kind, fired, distance }) => SNIPE_KINDS.has(kind)
   && fired?.quiet_before >= LONE_ROUND_SECONDS && fired?.quiet_after >= LONE_ROUND_SECONDS
-  && fired?.distance >= SNIPE_UNITS;
+  && distance >= SNIPE_UNITS;
 
 /** One tag per gun that sniped, in the order they first did. */
 function snipeTags(shots) {
   const T = STRINGS.HIGHLIGHT_TAGS;
   const snipes = shots.filter(isSnipe);
   return [...new Set(snipes.map((s) => s.weapon))].map((weapon) => ({
-    id: 'snipe', label: T.snipe(weapon), title: T.snipeTitle(weapon, LONE_ROUND_SECONDS), count: snipes.filter((s) => s.weapon === weapon).length,
+    id: 'snipe', label: T.snipe(weapon), title: T.snipeTitle(weapon, LONE_ROUND_SECONDS, Math.round(SNIPE_UNITS * METRES_PER_UNIT)), count: snipes.filter((s) => s.weapon === weapon).length,
   }));
 }
 
