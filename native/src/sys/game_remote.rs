@@ -323,6 +323,8 @@ mod pipe_tests {
     /// names the process that took the pipe once, not once per probe.
     #[test]
     fn a_refused_command_pipe_is_logged_once_per_game_and_server() {
+        // Held while the log is written and read back: another test moves its folder.
+        let _guard = crate::lock_or_recover(&crate::activity_log_tests::ENV_VAR_TEST_MUTEX);
         let pid = std::process::id().wrapping_add(44);
         let name = pipe_name(pid);
         let other = pid.wrapping_add(4);
