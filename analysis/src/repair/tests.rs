@@ -366,6 +366,46 @@ fn a_cut_close_before_a_small_hole_leaves_room_for_its_join() {
     assert_every_hole_is_joined(&report);
 }
 
+/// One damaged frame type, where the recording resumes on a frame the damage
+/// reached: its junk packet sequence is no jump, so the hole is still widened
+/// for its join. Taken for a jump, the hole got none in 5 of 40 such demos.
+#[test]
+fn a_one_frame_hole_before_a_long_cut_gets_its_join() {
+    let original = crate::tests_fixture::fixture();
+    let packets = playback_packets(&original);
+    for damaged in [606, 2061, 2352] {
+        let mut bytes = message_damaged_fixture_at(3, 4);
+        bytes[packets[damaged].start] = 0xEE;
+        let outcome = repair(&bytes).expect("repairs");
+        let RepairOutcome::Repaired { report, .. } = outcome else {
+            panic!("packet {damaged} not repaired: {outcome:?}");
+        };
+        assert_eq!(report.holes.len(), 1, "packet {damaged}: {report:?}");
+        assert_every_hole_is_joined(&report);
+        assert!(report.percent_kept() > 70.0, "packet {damaged}: {report:?}");
+    }
+}
+
+/// A packet damaged right after playback starts, then a small hole: enough
+/// packets stay before the hole to join to, and the recording after it starts
+/// later instead.
+#[test]
+fn a_hole_soon_after_the_start_keeps_enough_packets_to_join_to() {
+    let original = crate::tests_fixture::fixture();
+    let packets = playback_packets(&original);
+    for damaged in [4, 20] {
+        let mut bytes = original.clone();
+        bytes[packets[damaged].start + NETWORK_FRAME_HEAD..packets[damaged].end].fill(0xEE);
+        bytes[packets[101].start] = 0xEE;
+        let outcome = repair(&bytes).expect("repairs");
+        let RepairOutcome::Repaired { report, .. } = outcome else {
+            panic!("packet {damaged} not repaired: {outcome:?}");
+        };
+        assert_every_hole_is_joined(&report);
+        assert!(report.percent_kept() > 95.0, "packet {damaged}: {report:?}");
+    }
+}
+
 /// The first packet of playback damaged: nothing after it can be joined to
 /// anything, so the demo is refused as one whose start does not read, cut off
 /// or with a hole further on.

@@ -409,8 +409,17 @@ fn make_room_for_joins(
         if trims[i - 1].is_none() && !needs_join {
             continue;
         }
-        let before = playback_network_frames(bytes, e0, segments[i - 1]);
-        let after = playback_network_frames(bytes, e0, segments[i]);
+        // Not the frames the damage reached: the junk sequence of one at the
+        // hole's edge would pass for a jump, and it is left out afterwards.
+        let (kept, _) = drop_misplaced_edge_frames(bytes, e0, &segments[i - 1..=i]);
+        let packets_of = |seg: Segment| -> Vec<(usize, i32)> {
+            kept.iter()
+                .filter(|piece| piece.start >= seg.start && piece.stop <= seg.stop)
+                .flat_map(|piece| playback_network_frames(bytes, e0, *piece))
+                .collect()
+        };
+        let before = packets_of(segments[i - 1]);
+        let after = packets_of(segments[i]);
         let earliest_stop =
             trims[i - 1].map_or(segments[i - 1].stop, |trim| trim.doubled_stop.unwrap_or(e0));
         if before.len() < MIN_FRAMES_BEFORE_JOIN {
@@ -430,9 +439,10 @@ fn make_room_for_joins(
             continue;
         }
         // The first packet too close to the hole, after the last that is far
-        // enough from it.
+        // enough from it, with enough packets left before it for a join.
         let stop = before
             .windows(2)
+            .skip(MIN_FRAMES_BEFORE_JOIN - 1)
             .rev()
             .find(|pair| jumps(pair[0].1, first))
             .map(|pair| pair[1].0)
