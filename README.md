@@ -27,6 +27,9 @@ DoD Studio isn't code-signed, so Windows can't tell who made it and may warn
 you. Only go past a warning if your installer came from this project's
 [Releases page](https://github.com/ccoventry/dod-studio/releases).
 
+- **"isn't commonly downloaded"** in Edge: Edge holds the installer until you
+  choose. If it came from that page, choose **Keep**. If not, choose
+  **Delete** and download it there.
 - **"Windows protected your PC"** when you run the installer: Windows shows
   this for a program it doesn't recognize. If yours came from that page, click
   **More info**, then **Run anyway**. If not, delete it and download it there.
