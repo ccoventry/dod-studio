@@ -53,7 +53,7 @@ describe("the damage line's Repair words (#1974)", () => {
     // Some of the recording is back, not some highlights: that stretch may hold none.
     expect(R.detailDamaged('5:00', 'offered', { ...tried, gaps: 2 }))
       .toBe(`${line} Repair saved a_repaired.dem: it recovers some of the recording after this, then the recording stops for good and the repair ends there.`);
-    expect(R.detailDamaged('5:00', 'offered', { ...tried, endsEarly: false })).toBe(`${line} Its repair is saved next to it as a_repaired.dem.`);
+    expect(R.detailDamaged('5:00', 'offered', { ...tried, endsEarly: false })).toBe(`${line} Repair saved a_repaired.dem next to it.`);
   });
 
   it('keeps the running, split and cannot words over what a try came to', () => {
@@ -75,9 +75,9 @@ describe("the damage line's Repair words (#1974)", () => {
     // A cut-off file's repair has no gap and ends at the cut (analysis::repair).
     const tried = { verdict: 'repaired', name: 'cut_repaired.dem', gaps: 0, endsEarly: true };
     expect(R.detailDamaged('6:50', 'cut_off', tried))
-      .toBe('Damaged demo: cut off at 6:50. It plays up to there. Its repair is saved next to it as cut_repaired.dem; that copy opens from the console.');
+      .toBe('Damaged demo: cut off at 6:50. It plays up to there. Repair saved cut_repaired.dem next to it; that copy opens from the console.');
     expect(R.detailPartDamaged({ number: 2, count: 2, name: 'cut.dem' }, '6:50', 'cut_off', tried))
-      .toBe('Part 2/2 (cut.dem) is damaged: cut off at 6:50. It plays up to there. Its repair is saved next to it as cut_repaired.dem; that copy opens from the console.');
+      .toBe('Part 2/2 (cut.dem) is damaged: cut off at 6:50. It plays up to there. Repair saved cut_repaired.dem next to it; that copy opens from the console.');
   });
 
   it("no Damaged Demos hint or Repair tooltip promises the whole demo plays", () => {

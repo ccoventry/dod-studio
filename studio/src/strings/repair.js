@@ -33,7 +33,7 @@ const sentence = (text) => {
 const detailTried = (tried) => {
   switch (tried?.verdict) {
     case 'repaired':
-      if (!tried.endsEarly) return ` Its repair is saved next to it as ${tried.name}.`;
+      if (!tried.endsEarly) return ` Repair saved ${tried.name} next to it.`;
       return tried.gaps > 0
         ? ` Repair saved ${tried.name}: it recovers some of the recording after this, then the recording stops for good and the repair ends there.`
         : ` Repair saved ${tried.name}, but the recording never resumes after this, so nothing after it could be recovered.`;
@@ -52,7 +52,7 @@ const detailOffer = (offer, tried) => (tried && offer === 'offered' ? detailTrie
 const cutOffOrTried = (clock, tried) => {
   if (!tried) return cutOffDamage(clock);
   const after = tried.verdict === 'repaired'
-    ? ` Its repair is saved next to it as ${tried.name}; that copy opens from the console.`
+    ? ` Repair saved ${tried.name} next to it; that copy opens from the console.`
     : detailTried(tried);
   return `${cutOffPlays(clock)}${after}`;
 };
