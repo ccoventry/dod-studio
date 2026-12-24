@@ -75,9 +75,12 @@ pub const MIN_DRIVE_HEADROOM_BYTES: u64 = 15 * 1024 * 1024 * 1024;
 /// Windows can tell, so a disk mounted as a folder inside another drive
 /// (`D:\Captures`) keys apart from `D:` itself (#1041); else the drive
 /// (`c:`) or share (`\\server\share`). `None` for a path with no prefix.
+/// A `subst` drive has the key of the folder it stands for (#2274).
 /// Folders with the same key share one drive's free space, so planners budget
 /// per key, not per folder (#774).
 pub fn volume_key(path: &std::path::Path) -> Option<String> {
+    let behind = super::subst_drive::path_behind(path);
+    let path = behind.as_deref().unwrap_or(path);
     let std::path::Component::Prefix(prefix) = path.components().next()? else {
         return None;
     };
@@ -96,7 +99,7 @@ pub fn volume_key(path: &std::path::Path) -> Option<String> {
 
 /// `GetVolumePathNameW` (the mount point a path is under, its nearest
 /// existing folder deciding) then `GetVolumeNameForVolumeMountPointW`.
-/// `None` for a `subst` drive or a drive that isn't there.
+/// `None` for a drive that isn't there.
 #[cfg(windows)]
 mod win_volume {
     use std::os::windows::ffi::OsStrExt;
@@ -247,6 +250,7 @@ pub fn forget_free_space() {
 
 /// Free bytes on the volume `path` is on, or `None` when that can't be told:
 /// a malformed, relative or non-directory path, or one under no known mount.
+/// A path on a `subst` drive is on the volume of the folder behind it (#2274).
 pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -261,6 +265,10 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Option<u64>, u64)>>> = OnceLock::new();
 
     let epoch = FREE_SPACE_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
+
+    // Windows lists no disk for a `subst` drive.
+    let behind = super::subst_drive::path_behind(path);
+    let path = behind.as_deref().unwrap_or(path);
 
     // Normalise path to a lowercase forward-slash key in a single pass.
     let path_key: String = path
@@ -419,6 +427,30 @@ mod tests {
             get_available_bytes(std::path::Path::new("relative/folder")),
             None
         );
+    }
+
+    /// #2274: a folder on a `subst` drive read as on no known drive, so Studio
+    /// refused it. One not made yet counts too, as on any drive.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_a_subst_drive_has_the_free_space_of_the_disk_behind_it() {
+        let folder = crate::test_support::Scratch::new("subst_free_space");
+        let drive = crate::sys::subst_drive::test_drive::TestDrive::over(&folder);
+        for path in [drive.root(), drive.root().join("not made yet").join("b1")] {
+            let bytes = get_available_bytes(&path);
+            assert!(bytes.is_some_and(|b| b > 0), "{}", path.display());
+        }
+    }
+
+    /// #2274: counted apart, the disk's free space was planned with twice.
+    #[cfg(windows)]
+    #[test]
+    fn a_subst_drive_shares_the_budget_of_the_disk_behind_it() {
+        let folder = crate::test_support::Scratch::new("subst_budget");
+        let drive = crate::sys::subst_drive::test_drive::TestDrive::over(&folder);
+        assert_eq!(volume_key(&drive.root()), volume_key(&folder));
+        let (budget_of_dir, _) = group_by_volume(&[folder.to_path_buf(), drive.root()], |_| None);
+        assert_eq!(budget_of_dir, vec![0, 0]);
     }
 
     /// An unknown volume gets an unbounded budget, a known one the smallest

@@ -82,6 +82,8 @@ pub mod streaming_drive;
 /// game (#1235).
 #[cfg(windows)]
 pub mod studio_pipe;
+/// Which folder a `subst` drive letter stands for (#2274).
+pub mod subst_drive;
 /// Which volume a folder is on, by its serial number: another USB stick at
 /// the same drive letter is another volume (#1553).
 pub mod volume;
