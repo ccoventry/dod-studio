@@ -200,8 +200,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
         keptPaths = asked.filter((d) => now.includes(d) && !settled.dropped.has(d)).map((d) => d.path);
         ({ highlights, skipped, notChosen, repeats } = build(now, keptPaths));
         if (highlights.length === 0) {
-          showToast(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP, 'info');
-          return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
+          const nothingLeft = STRINGS.REVIEW.nothingLeftAfterSkip(settled.dropped.size);
+          showToast(nothingLeft, 'info');
+          return nothingLeft;
         }
       }
       // A demo whose map is missing a WAD file stops the game as it loads
@@ -211,7 +212,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       if (noWads.size > 0) {
         keptPaths = keptPaths.filter((p) => !noWads.has(p));
         ({ highlights, skipped, notChosen, repeats } = build(getDemos(), keptPaths));
-        if (highlights.length === 0) return STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP;
+        if (highlights.length === 0) return STRINGS.REVIEW.nothingLeftAfterSkip(noWads.size);
       }
       // A game started with other launch settings is closed and started
       // again, if the user says so; otherwise nothing is sent (#666).

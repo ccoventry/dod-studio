@@ -31,11 +31,14 @@ const R = STRINGS.REPAIR;
  * @param {object} app  What this needs from main.js: getDemos() the queue,
  *   removeDemo(demo) take one row out of it, scan(paths, opts) main.js's
  *   triggerAutoScan, getTakeIndex() the project's take index, and
- *   refreshQueue() redraw the queue and mark the project changed, and
+ *   refreshQueue() redraw the queue and mark the project changed,
  *   renderQueue() redraw it alone (a repair that found nothing to cut out
- *   takes the row's Repair away, and its greyed-out Split says why).
+ *   takes the row's Repair away, and its greyed-out Split says why), and
+ *   replaceInGroup(gone, replacement) demo_groups.js's replacePart.
  */
-export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, refreshQueue, renderQueue }) {
+export function createQueueRepair({
+  getDemos, removeDemo, scan, getTakeIndex, refreshQueue, renderQueue, replaceInGroup = () => {},
+}) {
   const progress = queueProgress();
 
   // The new demos are in the queue now: put the original's highlight work on
@@ -126,6 +129,13 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
       await scan([result.written], {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_ADDING}`),
+        // A grouped part's repaired demo is the same part (#2081): it takes
+        // the original's place in its group inside the scan, before the
+        // scan's match grouping would ask to group the parts again.
+        beforeGrouping: (added) => {
+          const repaired = added.find((d) => samePath(d.path, result.written));
+          if (repaired) replaceInGroup(demo, repaired);
+        },
       });
       carryWork(demo, [{ path: result.written, index: 0 }], (r) => repairCarryReport(demo, r, result.written));
     } finally {
@@ -173,6 +183,15 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_REPAIR_SPLIT_ADDING}`),
+        // The original stood for its first map only (queue_split.js), so the
+        // piece written for map 0 is the same part: it takes the original's
+        // place in its group, as a repair's demo does (#2081); later maps'
+        // pieces are rows of their own.
+        beforeGrouping: (added) => {
+          const first = written.find((w) => w.index === 0);
+          const piece = first && added.find((d) => samePath(d.path, first.path));
+          if (piece) replaceInGroup(demo, piece);
+        },
       });
       carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
     } finally {

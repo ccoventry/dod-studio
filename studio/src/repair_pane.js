@@ -142,7 +142,7 @@ export function createRepairPane() {
       return;
     }
     const started = Date.now();
-    logFrontendEvent(`[repair] Auditor: repairing ${picked.length} checked demo(s)`);
+    logFrontendEvent(R.auditorRepairStartLog(picked.length));
     let done = 0;
     cancelBtn.disabled = false;
     for (const [i, d] of picked.entries()) {
@@ -151,7 +151,7 @@ export function createRepairPane() {
     }
     cancelBtn.disabled = true;
     status.textContent = R.repairedN(done, picked.length);
-    logFrontendEvent(`[repair] Auditor: ${done} of ${picked.length} checked demo(s) repaired in ${durationTextMs(Date.now() - started)}`);
+    logFrontendEvent(R.auditorRepairDoneLog(done, picked.length, durationTextMs(Date.now() - started)));
   });
 
   /// Adds `d`'s row: tick, name (with a chip when a repair was saved
