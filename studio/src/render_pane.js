@@ -50,8 +50,7 @@ import { startClipRelink } from './clip_relink.js';
 import { startVegasRelinkExport } from './vegas_relink_export.js';
 import { startVegasScriptInstall } from './vegas_script_install.js';
 import { startTakeTidy } from './take_tidy.js';
-import { save } from '@tauri-apps/plugin-dialog';
-import { whileDialogOpens } from './dialog_wait.js';
+import { pickSaveFile } from './pick_path.js';
 import { notify } from './os_notifications.js';
 import { finishClipsOwnsJobs, finishCodecsInUse } from './finish_clips.js';
 import { escapeHtml as esc } from './html.js';
@@ -64,6 +63,7 @@ import { startCodecHint, startFinishCodecHints } from './codec_hint.js';
 import { warnNvencSessions, startNvencSessionWarning } from './nvenc_sessions.js';
 import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
+import { fillNameCell } from './partial_take.js';
 import { renderSizeText } from './byte_size.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
@@ -371,7 +371,7 @@ function updateJobRow(row, j, rowState = {}) {
   if (row.dataset.signature === signature) return;
   row.dataset.signature = signature;
 
-  row.querySelector('.rj-name').textContent = j.name;
+  fillNameCell(row.querySelector('.rj-name'), j);
   row.querySelector('.rj-stream').textContent = j.stream;
   row.querySelector('.rj-frames').textContent = j.frames;
   row.querySelector('.rj-date').textContent = j.date;
@@ -686,10 +686,10 @@ async function exportMarkerList(getTakeIndex, getAllDemos) {
     showToast(STRINGS.RENDER.EXPORT_MARKERS_NONE, 'info');
     return;
   }
-  const path = await whileDialogOpens(() => save({
+  const path = await pickSaveFile({
     defaultPath: 'dod_markers.csv',
     filters: [{ name: 'CSV', extensions: ['csv'] }],
-  })).catch((err) => {
+  }).catch((err) => {
     console.error('Save dialog failed:', err);
     return null;
   });
@@ -807,24 +807,17 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
   // even after a restart or re-scan replaced the original streak objects:
   // it was recorded by uid at capture time, not by a live object reference.
   listen('render_take_finished', (event) => {
-    const { take_key: takeKey, take_folder: takeFolder } = event.payload || {};
-    if (!takeKey) {
-      // Folder has no session parent to derive a key from (e.g. copied out
-      // of its session folder) — documented limitation, not an error.
-      console.warn(`[render] Take finished with no resolvable take_key: ${takeFolder}`);
-      return;
-    }
+    const { take_key: takeKey } = event.payload || {};
+    // Folder has no session parent to derive a key from (e.g. copied out of
+    // its session folder): a documented limitation, not an error. The
+    // backend's `[render-take-finished]` line already logs the missing key
+    // with the folder (#2252).
+    if (!takeKey) return;
     const takeIndex = getTakeIndex ? getTakeIndex() : null;
     const demos = getAllDemos ? getAllDemos() : null;
     if (!takeIndex || !demos) return;
 
     const uids = new Set(resolveTake(takeIndex, takeKey));
-    // Logged unconditionally (hit or miss) so a lookup against a real,
-    // already-loaded index is visible even when it resolves nothing — the
-    // index's total entry count here is exactly what the previous
-    // "[take-index] Loaded from ..." log reported, proving this lookup runs
-    // against that same loaded data rather than something rebuilt in memory.
-    console.log(`[take-index] Resolving ${takeKey} against ${Object.keys(takeIndex).length} loaded take(s) — found ${uids.size} uid(s)`, Array.from(uids));
     if (uids.size === 0) return;
 
     let advanced = 0;

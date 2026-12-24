@@ -5,6 +5,15 @@ channels (`stable`, `experimental`) relate to `main`/`dev`. Written up because
 this isn't obvious from the workflow files alone and is easy to forget
 between releases — refer back here instead of re-deriving it.
 
+## Two kinds of dev build
+
+"Dev" names two different things, and they behave differently, so the docs, issues and PRs use two terms:
+
+- **Local dev:** Studio run from the repo with `npm run tauri dev` or `cargo run`. No installer; resources load from the repo tree.
+- **Experimental build** (the older name was "dev channel build"): the installed, on-demand build the "Release studio (Experimental)" workflow publishes (tag `experimental-latest`, the experimental channel below).
+
+The distinction is load-bearing for anything about resource or localization loading: the weapon-name bug (PRs #176, #177, #178) only ever showed in the installed build, since local dev ran from inside the repo tree. When a report says "the dev build" and the two would behave differently, ask which one before diagnosing.
+
 ## Where a version number lives
 
 Four files carry a `version` field, but they don't all mean the same thing:
@@ -31,7 +40,7 @@ So a routine merge to `main` just becomes the next patch automatically — `0.1.
 
 The workflow also accepts an optional `workflow_dispatch` `version` input — a manual override for the rare case that needs one (e.g. skipping a patch number, or re-cutting a release). Leave it blank for the normal auto-computed path.
 
-**No release with unchecked test steps (#1909).** Before a `dev` → `main` release PR, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked (these are steps of PRs merged before the test-before-merge rule, CLAUDE.md, "Test steps run before merge"; no new step is added for a merged PR): run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands before the release.
+**No release with unchecked test steps (#1909).** Before a `dev` → `main` release PR, every line of the standing test checklist (#1909) that belongs to a PR in the release is ticked (these are steps of PRs merged before the test-before-merge rule, docs/pr_rules.md, "Test steps run before merge"; no new step is added for a merged PR): run it (the agent steps in one pass while the owner is away, the owner steps as a short session with them), or the owner names it in the release PR as knowingly shipped unchecked. A step that finds a bug gets its own issue, and its fix lands before the release.
 
 **Right after each stable release, check the web analyzer.** The same push to `main` publishes the site (`.github/workflows/deploy_web.yml`), and a failed run leaves the previous site up with no other sign. Check that:
 - the "Deploy Web App to GitHub Pages" run on `main` is green (if it failed on a download, re-run it);

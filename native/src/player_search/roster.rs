@@ -1,5 +1,6 @@
 //! Who is in a demo, read fast (#2061): the type, the map, the length, the
-//! recorder and every player, without parsing the demo.
+//! recorder and every player, without parsing the demo, and which recording
+//! it is (`super::recording`, #2075).
 //!
 //! A full analysis takes seconds per demo; a search across a few thousand
 //! demos needs a read that costs little more than reading the file once. The
@@ -20,26 +21,27 @@
 //! the players matched in all but one, a demo that runs into a second match
 //! whose six new players the analyzer's file leaves out and this read lists.
 
+use crate::demo_split::map_stem;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `svc_updateuserinfo`'s message id.
-const SVC_UPDATE_USER_INFO: u8 = 13;
+pub(super) const SVC_UPDATE_USER_INFO: u8 = 13;
 /// `svc_serverinfo`'s message id.
 const SVC_SERVER_INFO: u8 = 11;
 /// From `svc_updateuserinfo`'s id to its string: the slot (1 byte) and the
 /// user id (4).
 const USER_INFO_STRING_AT: usize = 6;
 /// The engine's `MAX_INFO_STRING`: no userinfo is longer.
-const MAX_USER_INFO: usize = 256;
+pub(super) const MAX_USER_INFO: usize = 256;
 /// From `svc_serverinfo`'s id to its game folder string.
-const GAME_DIR_AT: usize = 32;
+pub(super) const GAME_DIR_AT: usize = 32;
 /// The longest map file name a server info is believed to carry.
 const MAX_MAP_FILE: usize = 128;
 /// GoldSrc's `MAX_CLIENTS`.
 const MAX_SLOTS: u8 = 32;
-/// Bytes [`signon_slot`] reads after the game folder: the game folder (32),
+/// Bytes [`signon_info`] reads after the game folder: the game folder (32),
 /// the host name (256) and the map file, each with its NUL.
 const SIGNON_STRINGS: usize = 33 + 257 + MAX_MAP_FILE + 1;
 /// Bytes a message may need past its id: a server info up to its map file,
@@ -84,6 +86,28 @@ pub struct Roster {
     pub demo_type: DemoType,
     /// The header's map.
     pub map: String,
+    /// Every map the demo signs on to, in order (`demo_split::quick_maps`'s
+    /// list): Find by Player tells a multi-map demo's Split Maps pieces
+    /// from the demo itself with it (#2076). Empty when `maps_read` is not set.
+    #[serde(default)]
+    pub maps: Vec<String>,
+    /// Whether `maps` was read: false in a roster a version 1 cache saved,
+    /// which is read again when a copy is on this PC.
+    #[serde(default)]
+    pub maps_read: bool,
+    /// Which recording this is, the same for its trims and cuts
+    /// ([`super::recording`], #2075); `None` when the start could not be read.
+    #[serde(default)]
+    pub recording: Option<String>,
+    /// Whether `recording` was looked for: false in a roster a version 1 or
+    /// 2 cache saved, whose demo is read again for it, from its start only.
+    #[serde(default)]
+    pub recording_read: bool,
+    /// The server it was recorded on, from the same start read as
+    /// `recording` (#2119); `None` when that start has no key, and in a
+    /// roster a version 3 cache saved until its start is read again.
+    #[serde(default)]
+    pub server: Option<super::recording::ServerStart>,
     /// The playback length from the directory; `None` when the demo has no
     /// directory (never finished recording) or it gives no time.
     pub length_secs: Option<f32>,
@@ -167,9 +191,17 @@ fn scan<R: Read + Seek>(
             break;
         }
     }
+    // A read error leaves the key unread, so the next search tries its
+    // start again; a start with no key is read for good.
+    let start = super::recording::read_start(reader);
+    let recording_read = start.is_ok();
+    let start = start.ok().flatten();
     Ok(Roster {
         map: header_map(&header),
         length_secs: read_length(reader, &header),
+        recording_read,
+        server: start.as_ref().and_then(|s| s.server.clone()),
+        recording: start.map(|s| s.key),
         ..seen.into_roster()
     })
 }
@@ -231,6 +263,8 @@ struct Seen {
     slot: Option<u8>,
     hltv: bool,
     hltv_name: Option<String>,
+    /// The map of each server info, in order.
+    maps: Vec<String>,
     players: Vec<SeenPlayer>,
 }
 
@@ -247,8 +281,9 @@ impl Seen {
         for at in 0..limit {
             match buf[at] {
                 SVC_SERVER_INFO => {
-                    if let Some(slot) = signon_slot(&buf[at..]) {
+                    if let Some((slot, map)) = signon_info(&buf[at..]) {
                         self.slot = Some(slot);
+                        self.maps.push(map);
                     }
                 }
                 SVC_UPDATE_USER_INFO => {
@@ -308,6 +343,11 @@ impl Seen {
         Roster {
             demo_type: if hltv { DemoType::Hltv } else { DemoType::Pov },
             map: String::new(),
+            maps: self.maps,
+            maps_read: true,
+            recording: None,
+            recording_read: false,
+            server: None,
             length_secs: None,
             hltv_name: if hltv { self.hltv_name } else { None },
             players: self
@@ -322,40 +362,62 @@ impl Seen {
     }
 }
 
-/// The recording client's slot when `bytes` starts with a `svc_serverinfo`:
+/// The recording client's slot and the map's name when `bytes` starts with a `svc_serverinfo`:
 /// [`dod::server_info::read_server_info`]'s checks, and its map file after the
 /// game folder and the host name reads `maps/<name>.bsp`, as
 /// `demo_split::quick_maps` asks. Without the map check, stray bytes in a
 /// big POV demo (game folder ",", slot 0) read as a server info whose slot
 /// held the HLTV proxy, and the demo read as HLTV (`solifotw-monday1.dem`).
-fn signon_slot(bytes: &[u8]) -> Option<u8> {
+fn signon_info(bytes: &[u8]) -> Option<(u8, String)> {
+    let (slot, map, _) = signon_fields(bytes)?;
+    Some((slot, map))
+}
+
+/// How many bytes the `svc_serverinfo` at the start of `bytes` takes through
+/// its map's file name, when [`signon_info`] reads one there: the part
+/// [`super::recording`] keys a recording by.
+pub(super) fn server_info_len(bytes: &[u8]) -> Option<usize> {
+    signon_fields(bytes).map(|(_, _, len)| len)
+}
+
+/// [`signon_info`]'s slot and map, and the length through the map string's NUL.
+fn signon_fields(bytes: &[u8]) -> Option<(u8, String, usize)> {
     let info = dod::server_info::read_server_info(bytes)?;
     let strings = bytes.get(GAME_DIR_AT..)?;
     let strings = &strings[..strings.len().min(SIGNON_STRINGS)];
     let mut fields = strings.splitn(4, |&b| b == 0);
-    let (_game_dir, _host, map) = (fields.next()?, fields.next()?, fields.next()?);
+    let (game_dir, host, map) = (fields.next()?, fields.next()?, fields.next()?);
     // The rest after the map string must exist, or the map was cut short.
     fields.next()?;
-    (map.len() <= MAX_MAP_FILE && map.starts_with(b"maps/") && map.ends_with(b".bsp"))
-        .then_some(info.player_index)
+    let len = GAME_DIR_AT + game_dir.len() + host.len() + map.len() + 3;
+    (map.len() <= MAX_MAP_FILE && map.starts_with(b"maps/") && map.ends_with(b".bsp")).then(|| {
+        (
+            info.player_index,
+            map_stem(&String::from_utf8_lossy(map)),
+            len,
+        )
+    })
 }
 
 /// A 17-digit SteamID64, as `analysis::player::steam_id_of` takes one. The
 /// HLTV proxy's `*sid` is 17 digits too, but its userinfo never gets here.
-fn is_steam_id64(text: &str) -> bool {
+pub(super) fn is_steam_id64(text: &str) -> bool {
     text.len() == 17 && text.starts_with("7656") && text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// One `svc_updateuserinfo` that reads as one.
-struct UserInfo {
+pub(super) struct UserInfo {
     slot: u8,
-    user_id: i32,
+    /// The server's connection counter for the player: the same for as
+    /// long as they stay connected, across map loads; another number after a
+    /// reconnect or a server restart (`super::same_match` compares it).
+    pub(super) user_id: i32,
     pairs: Vec<(String, String)>,
 }
 
 impl UserInfo {
     /// The message at the start of `bytes`, or `None` when it isn't one.
-    fn read(bytes: &[u8]) -> Option<Self> {
+    pub(super) fn read(bytes: &[u8]) -> Option<Self> {
         let slot = *bytes.get(1)?;
         if slot >= MAX_SLOTS {
             return None;
@@ -389,7 +451,7 @@ impl UserInfo {
         })
     }
 
-    fn value(&self, key: &str) -> Option<&str> {
+    pub(super) fn value(&self, key: &str) -> Option<&str> {
         self.pairs
             .iter()
             .find(|(k, _)| k == key)

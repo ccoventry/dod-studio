@@ -57,7 +57,7 @@ fn files_in(dir: &Path) -> Vec<String> {
 /// (so the scheduler records no failed attempt), and leaves no file; and a
 /// job started after that does nothing.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path (and DOD_RENDER_TEST_DIR, see below)"]
+#[ignore = "needs an FFmpeg with libx264: DOD_FFMPEG set to ffmpeg.exe's path; writes about 600 frames under DOD_RENDER_TEST_DIR, else the temp folder, on a drive above Studio's Keep free margin"]
 async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
     let ffmpeg = real_ffmpeg();
     // DOD_RENDER_TEST_DIR: a folder on a drive with room, when the Windows
@@ -85,6 +85,7 @@ async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
         date: "-".to_string(),
         video_file: None,
         alpha_folder: None,
+        partial: None,
     };
     let config = RenderConfig {
         ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
@@ -120,7 +121,7 @@ async fn closing_studio_stops_a_render_silently_and_leaves_no_file() {
     }
     assert!(
         partial.exists(),
-        "{:?} {:?}",
+        "no partial render after 10 s (an FFmpeg without libx264, or a drive under Keep free? set DOD_RENDER_TEST_DIR): files {:?}, messages {:?}",
         files_in(&export_dir),
         rx.try_iter().collect::<Vec<_>>()
     );

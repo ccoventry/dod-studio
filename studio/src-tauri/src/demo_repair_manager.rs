@@ -342,8 +342,7 @@ fn repair_with_events(
             native::log_markdown(&crate::messages::repair::repair_done(
                 &shown,
                 &written.display().to_string(),
-                report.holes.len(),
-                report.seconds_lost(),
+                &report,
                 &took,
             ));
             RepairResult {

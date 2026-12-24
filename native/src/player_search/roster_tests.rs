@@ -17,13 +17,18 @@ fn header(map: &str, directory_offset: i32) -> Vec<u8> {
 
 /// A `svc_serverinfo` whose recording client is in `slot`.
 fn server_info(slot: u8) -> Vec<u8> {
+    server_info_on(slot, "dod_anzio")
+}
+
+/// A `svc_serverinfo` for `map` whose recording client is in `slot`.
+fn server_info_on(slot: u8, map: &str) -> Vec<u8> {
     let mut m = vec![SVC_SERVER_INFO];
     m.extend_from_slice(&48i32.to_le_bytes());
     m.extend_from_slice(&1i32.to_le_bytes());
     m.extend_from_slice(&0x1234_5678u32.to_le_bytes());
     m.extend_from_slice(&[0; 16]);
     m.extend_from_slice(&[32, slot, 1]);
-    m.extend_from_slice(b"dod\0server\0maps/dod_anzio.bsp\0\0\0");
+    m.extend_from_slice(format!("dod\0server\0maps/{map}.bsp\0\0\0").as_bytes());
     m
 }
 
@@ -288,6 +293,7 @@ fn the_ci_fixtures_roster_matches_its_analysis() {
     assert_eq!(roster.demo_type, DemoType::Pov);
     assert_eq!(analysed.demo_type, "POV");
     assert_eq!(roster.map, analysis.demo_info.map_name);
+    assert_eq!(roster.maps, analysis.state.signon_maps);
     let length = roster.length_secs.unwrap();
     assert!((length - analysis.demo_info.playback_time).abs() < 0.01);
     let recorder = analysed.players.iter().find(|p| p.recorder).unwrap();
@@ -302,4 +308,127 @@ fn the_ci_fixtures_roster_matches_its_analysis() {
             p.name
         );
     }
+}
+
+/// A multi-map demo lists every map it signs on to, in order, as
+/// `demo_split::quick_maps` does (#2076).
+#[test]
+fn every_map_a_demo_signs_on_to_is_listed_in_order() {
+    let bytes = demo(
+        &[
+            server_info_on(3, "dod_anzio"),
+            user_info(3, 11, &player("m00cat", STEAM_A)),
+            server_info_on(3, "dod_flash"),
+        ],
+        0,
+        Some(10.0),
+    );
+    let roster = read(&bytes, 7);
+    assert_eq!(roster.maps, ["dod_anzio", "dod_flash"]);
+    assert_eq!(roster.maps, crate::demo_split::quick_maps(&bytes, 48));
+}
+
+/// The roster's map list is the analysis' `signon_maps` for every multi-map
+/// demo in the library (`DOD_ANALYSIS_DEMOS`, else the PRE install's `dod\`
+/// folder), which the queue's Split Maps check compares it with (#2076).
+#[test]
+#[ignore = "reads a demo library: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
+fn the_rosters_maps_match_the_analysis_in_a_demo_library() {
+    let dir = std::env::var_os("DOD_ANALYSIS_DEMOS").map_or_else(
+        || {
+            Path::new(r"C:\Program Files (x86)\Steam\steamapps\common\Half-Life - PRE-Anniversary for Movies\dod")
+                .to_path_buf()
+        },
+        Into::into,
+    );
+    let (mut demos, mut multi, mut recorders) = (0, 0, std::collections::HashSet::new());
+    for entry in std::fs::read_dir(&dir).expect("the demo library is there") {
+        let path = entry.unwrap().path();
+        if path
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case("dem"))
+        {
+            continue;
+        }
+        let Ok(roster) = read_roster(&path, &AtomicBool::new(false)) else {
+            continue;
+        };
+        let Ok(analysis) = analysis::Analysis::try_from_bytes(&std::fs::read(&path).unwrap())
+        else {
+            continue;
+        };
+        // A damaged demo is analysed only up to its first gap, so the analysis
+        // can list fewer maps than the file signs on to; Split Maps reads the
+        // bytes, as the roster does.
+        if analysis.demo_info.damage.is_none() {
+            assert_eq!(
+                roster.maps,
+                analysis.state.signon_maps,
+                "{}",
+                path.display()
+            );
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            roster.maps,
+            crate::demo_split::quick_maps(&bytes, 48),
+            "{}",
+            path.display()
+        );
+        demos += 1;
+        if roster.maps.len() > 1 {
+            multi += 1;
+        }
+        if let Some(id) = roster.recorder().and_then(|r| r.steam_id.clone()) {
+            recorders.insert(id);
+        }
+    }
+    println!(
+        "{demos} demos, {multi} multi-map, {} recorders",
+        recorders.len()
+    );
+    assert!(multi > 0, "no multi-map demo in {}", dir.display());
+}
+
+/// The fixture, whose reads fail with an I/O error (not the file's end)
+/// from the recording key walk's seek back to the frames until the next
+/// seek elsewhere: a drive gone mid-read.
+struct KeyWalkFails {
+    inner: Cursor<Vec<u8>>,
+    failing: bool,
+}
+
+impl Read for KeyWalkFails {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.failing {
+            return Err(std::io::Error::other("the drive went away"));
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl Seek for KeyWalkFails {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.failing = to == SeekFrom::Start(HEADER_BYTES as u64);
+        self.inner.seek(to)
+    }
+}
+
+#[test]
+fn a_key_walk_that_fails_leaves_the_key_to_be_read_again() {
+    let fixture = crate::test_support::ci_fixture();
+    let mut failing = KeyWalkFails {
+        inner: Cursor::new(fixture.clone()),
+        failing: false,
+    };
+    let roster = scan(&mut failing, CHUNK_BYTES, &AtomicBool::new(false)).unwrap();
+    assert!(!roster.recording_read, "tried again next search");
+    assert_eq!(roster.recording, None);
+    assert!(!roster.players.is_empty(), "the rest of the roster is kept");
+
+    // The file ending before the key's end instead: read, for good, no key.
+    let cut = &fixture[..30_000];
+    let roster = scan(&mut Cursor::new(cut), CHUNK_BYTES, &AtomicBool::new(false)).unwrap();
+    assert!(roster.recording_read);
+    assert_eq!(roster.recording, None);
 }

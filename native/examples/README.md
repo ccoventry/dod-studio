@@ -41,6 +41,9 @@ by hand a panic is its error report.
 | `demo_integrity` | Which deltas in this demo decode against a frame the file doesn't have, and what if frames A..B were lost? Lists what `hl-demo-auditor --integrity` counts (#41) |
 | `client_dll_hash_probe` | Which `client.dll` hash does each demo's server send, and what version is that? Counts per hash (#1542, `docs/dod_versions.md`) |
 | `copy_scan_dump` | What does a queue scan say about these demos that tells two copies of one recording? JSON for `studio/scripts/copy_survey.mjs`, which prints how far apart the same kill is in two copies and in two different recordings (#1963) |
+| `roster_survey` | What does Find by Player's fast read see in each demo of a list: type, map, length, players, recording key, server, spawn count and user ids, as one JSON line each, for a survey of which recordings are one match (#2119) |
+| `same_match_survey` | Which recordings does Find by Player put in one match? Over folders, a list or `roster_survey`'s lines (default `DOD_ANALYSIS_DEMOS`, else the PRE install's `dod\`): every match with its files, servers and spawn counts, the user-id table and the near misses, all for the whole library grouped at once; `--list` for comparing two runs; `--per-player` groups each player's own search lists (default ticks, and every recording they are in) and counts the pairs the whole library holds together that their list keeps apart (#2119) |
+| `recording_key_survey` | Which recording does each demo in a list hold, by Find by Player's key? Prints path, size and key, for a survey that checks trims and cuts share one and different recordings never do (#2075) |
 | `demo_gaps` | Where does this demo's clock jump, where do its frames stop, which maps does it sign on to, and does a strict parse read it? A raw frame walk that gets past damage (#15) |
 
 ### HLTV and the director channel

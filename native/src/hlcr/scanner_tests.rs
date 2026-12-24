@@ -431,6 +431,66 @@ fn scan_finds_an_obs_take_with_no_wav() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A partial OBS take (#2110) is still listed, with why it is partial read
+/// from the state the session left in its block; a whole one and an HLAE
+/// take beside it carry nothing.
+#[test]
+fn scan_marks_an_obs_take_the_session_saw_end_partial() {
+    use crate::obs::take_state::{self, ObsTakeState, PartialTake};
+    let root = scratch("obs_partial");
+    let session = root.join("dodstudio_chain_01");
+    let salvaged = session.join("b0");
+    let late = session.join("b1");
+    let whole = session.join("b2");
+    let not_stopped = session.join("b4");
+    for block in [&salvaged, &late, &whole, &not_stopped] {
+        write_named_video(&block.join("take0000"), "all", "mp4", &mp4_with_audio());
+    }
+    let hlae = session.join("b3").join("take0000");
+    write_frames(&hlae, "all");
+    std::fs::write(hlae.join("sound.wav"), b"RIFF").unwrap();
+    take_state::save(
+        &salvaged,
+        ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        },
+    );
+    take_state::save(
+        &late,
+        ObsTakeState {
+            started_late_ms: Some(605),
+            ..ObsTakeState::default()
+        },
+    );
+
+    take_state::save(
+        &not_stopped,
+        ObsTakeState {
+            recording: true,
+            ..ObsTakeState::default()
+        },
+    );
+
+    let clips = scan(&root);
+    let partial_of = |block: &Path| {
+        let folder = block.join("take0000").to_string_lossy().into_owned();
+        clips
+            .iter()
+            .find(|c| c.take_folder == folder)
+            .map(|c| c.partial)
+            .expect("every take is still listed")
+    };
+    assert_eq!(partial_of(&salvaged), Some(PartialTake::Salvaged));
+    assert_eq!(
+        partial_of(&late),
+        Some(PartialTake::StartedLate { ms: 605 })
+    );
+    assert_eq!(partial_of(&not_stopped), Some(PartialTake::NotStopped));
+    assert_eq!(partial_of(&whole), None);
+    assert_eq!(partial_of(&session.join("b3")), None);
+}
+
 /// Without a wav to derive a name from, the base name still has to be
 /// distinctive per take — demo/take, same as the wav path's own fallback
 /// for a literal `sound.wav`, plus a marker so it reads as an OBS clip.
@@ -583,6 +643,9 @@ fn a_saved_clip_with_the_old_text_clip_type_still_loads_and_saves_the_same_text(
             saved["clip_type"], text,
             "the spelling on disk is unchanged"
         );
+        // Saved before #2110: a whole take, and saved back without the field.
+        assert_eq!(clip.partial, None);
+        assert!(saved.get("partial").is_none());
     }
 }
 
@@ -600,5 +663,60 @@ fn clip_types_sort_hud_only_before_single_like_their_text() {
     assert_eq!(
         ClipType::HudOnly.as_str().cmp(ClipType::Single.as_str()),
         ClipType::HudOnly.cmp(&ClipType::Single)
+    );
+}
+
+/// #2082: a direct-to-video take whose FFmpeg never started holds HLAE's
+/// sound and no picture; one with a video or a frame anywhere under it
+/// holds one, and an empty or absent folder is missing, not picture-less.
+#[test]
+fn a_take_with_only_its_sound_holds_no_picture() {
+    let block = scratch_dir("no_picture_sound_only");
+    let take = block.join("take0000");
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+    assert!(holds_no_picture(&block));
+
+    let video = scratch_dir("no_picture_video");
+    std::fs::create_dir_all(video.join("take0000").join("all")).unwrap();
+    std::fs::write(video.join("take0000").join("sound.wav"), b"wav").unwrap();
+    std::fs::write(video.join("take0000").join("all").join("video.AVI"), b"avi").unwrap();
+    assert!(!holds_no_picture(&video));
+
+    // A picture in a layout the scanner doesn't know still counts.
+    let odd = scratch_dir("no_picture_odd_layout");
+    std::fs::create_dir_all(odd.join("x").join("y")).unwrap();
+    std::fs::write(odd.join("sound.wav"), b"wav").unwrap();
+    std::fs::write(odd.join("x").join("y").join("clip.mkv"), b"mkv").unwrap();
+    assert!(!holds_no_picture(&odd));
+
+    let frames = scratch_dir("no_picture_frames");
+    std::fs::write(frames.join("sound.wav"), b"wav").unwrap();
+    write_frames(&frames, "all");
+    assert!(!holds_no_picture(&frames));
+
+    let empty = scratch_dir("no_picture_empty");
+    std::fs::create_dir_all(empty.join("take0000").join("all")).unwrap();
+    assert!(!holds_no_picture(&empty));
+    assert!(!holds_no_picture(&empty.join("not_there")));
+}
+
+/// A Test Capture's 1 s take (#2113) is a look check: the Render tab's scan
+/// leaves its session folder out, and still finds the session beside it.
+#[test]
+fn test_a_test_captures_take_is_not_listed_for_rendering() {
+    let root = scratch_dir("test_capture_skipped");
+    for session in ["session_20261217_100000", "test_capture_20261217_100500"] {
+        let take = root.join(session).join("dodstudio_chain_01_b0");
+        std::fs::create_dir_all(&take).unwrap();
+        std::fs::write(take.join("sound.wav"), b"wav").unwrap();
+        write_frames(&take, "all");
+    }
+    let clips = scan(&root);
+    assert_eq!(clips.len(), 1, "{clips:?}");
+    assert!(
+        clips[0].take_folder.contains("session_20261217_100000"),
+        "{}",
+        clips[0].take_folder
     );
 }

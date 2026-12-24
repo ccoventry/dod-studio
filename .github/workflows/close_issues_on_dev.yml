@@ -13,12 +13,17 @@
 #
 # Two cases get the `on-dev` label instead of a close, for a human to judge:
 #
-#  1. `[R&D]` issues. A probe PR routinely says "close #NN" while the
+#  1. `[R&D]` issues (a title prefix, not an issue type: a user-owned repo cannot
+#     add a custom "R&D" type, #2087). A probe PR routinely says "close #NN" while the
 #     question it probes stays open (#221 / #206).
 #  2. Issue numbers found only as "(#NN)" in a commit subject, with no native
 #     link. That is this repo's commit convention, but it marks partial work
 #     too ("chore(deps): ... (#234)" was only part of #234), so it is never
 #     enough to close on.
+#
+# The standing lists (#1909 tests, #1936 owner questions, #2273 noticed in
+# passing) are never closed or labelled here, whatever links or cites them:
+# each is a post that stays open for good (docs/pr_rules.md).
 name: Close issues merged to dev
 
 on:
@@ -56,7 +61,11 @@ jobs:
               | sort -un) || true
           fi
 
+          standing=" 1909 1936 2273 "
           for n in $linked $from_subjects; do
+            case "$standing" in
+              *" $n "*) echo "Skipping standing list #$n"; continue ;;
+            esac
             # repos/{owner}/{repo}/issues/N returns PRs too (with a
             # non-null pull_request field) — skip those rather than
             # acting on a PR number that happened to match the pattern.

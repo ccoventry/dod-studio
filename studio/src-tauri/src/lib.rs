@@ -14,6 +14,7 @@ mod capture_guards;
 mod capture_history_manager;
 mod capture_manager;
 mod capture_room_manager;
+mod capture_room_partial;
 mod catch_up_takes;
 mod changed_demos;
 mod clip_relink_manager;
@@ -22,6 +23,7 @@ mod combine_manager;
 mod config_checks_cmd;
 mod copy_progress;
 mod crash_maps_manager;
+mod crash_notice_cmd;
 mod damaged_demo_notices;
 mod dem_open_with;
 mod demo_cache_cmd;
@@ -52,11 +54,13 @@ mod match_group_cmd;
 mod menu_scale_manager;
 mod messages;
 mod movie_copy_manager;
+mod no_video_takes;
 mod obs_manager;
 mod obs_test_manager;
 mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
+mod panic_log;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -76,6 +80,7 @@ mod report_cmd;
 mod review_copies;
 mod review_library;
 mod review_manager;
+mod salvaged_obs_takes;
 mod scan_cmd;
 mod scan_events;
 mod scan_manager;
@@ -93,11 +98,13 @@ mod take_leaving;
 mod take_preview_manager;
 mod take_readers;
 mod take_tidy_manager;
+mod test_capture;
 mod trimmed_demos;
 mod unreached_clips;
 mod update_leftovers;
 mod updater_manager;
 mod vegas_manager;
+mod watch_in_game;
 
 /// Helpers this crate's own tests share. See `Scratch` on why a temporary
 /// directory needs a guard rather than a trailing `remove_dir_all` (#253).
@@ -106,10 +113,7 @@ mod test_support;
 
 use audit_manager::AuditManager;
 use capture_manager::{CaptureManager, read_cfg_commands};
-use demo_preview::{
-    delete_orphaned_previews, launch_demo_preview, scan_orphaned_previews,
-    send_preview_to_running_game,
-};
+use demo_preview::{launch_demo_preview, send_preview_to_running_game};
 use game_process_manager::{
     check_engine_processes, kill_engine_processes, launch_standalone_game, start_steam, steam_state,
 };
@@ -128,6 +132,9 @@ use settings_manager::SettingsManager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First, so a panic anywhere below leaves a line in the activity log.
+    panic_log::install();
+
     // A project or demo Windows asked this copy to open (#528). When this
     // exe is already running, that copy opens it instead and this one exits
     // before anything else starts.
@@ -316,6 +323,7 @@ pub fn run() {
             obs_test_manager::obs_test_analyze,
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
+            watch_in_game::watch_in_game,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,
@@ -335,8 +343,6 @@ pub fn run() {
             review_manager::game_review_finished,
             review_library::review_library_get,
             review_library::review_library_update,
-            scan_orphaned_previews,
-            delete_orphaned_previews,
             capture_batch_cmd::cancel_capture_batch,
             scan_cmd::scan_directory,
             scan_cmd::estimate_rescan,
@@ -415,11 +421,13 @@ pub fn run() {
             audit_cmd::list_fixed_drives,
             audit_cmd::cancel_audit,
             crash_maps_manager::crash_map_warnings,
-            crash_maps_manager::forget_crash_map,
             report_cmd::report_files,
             report_cmd::report_check_files,
             report_cmd::report_versions,
             report_cmd::save_problem_report,
+            crash_notice_cmd::crash_notices,
+            crash_notice_cmd::dismiss_crash_notice,
+            crash_notice_cmd::set_crash_prompt,
             packet_limit_manager::engine_packet_entity_limit,
             menu_scale_manager::menu_scale_status,
             menu_scale_manager::set_menu_scale,

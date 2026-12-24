@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { playerQuery, defaultFolders, withoutNested, rowsFor, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
+import { playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
+import { STRINGS } from './strings.js';
 
 describe('playerQuery', () => {
   it('turns a SteamID in any form into its SteamID64', () => {
@@ -55,6 +56,49 @@ describe('rowsFor', () => {
   });
 });
 
+describe('other lengths of one recording (#2075)', () => {
+  const whole = {
+    path: 'E:\\hltv\\armory_whole.dem',
+    copies: [],
+    key: '900-aaa',
+    lengthSecs: 2629.1,
+    otherLengths: [
+      { path: 'E:\\hltv\\armory_trim.dem', copies: ['F:\\x\\armory_trim.dem'], key: '300-aaa', lengthSecs: 1340 },
+      { path: 'E:\\hltv\\armory_5s.dem', copies: [], key: '2-aaa', lengthSecs: 5 },
+    ],
+  };
+
+  it('marks a row the project holds only at another length, by key or by any of its copies\' paths, and leaves it unticked', () => {
+    for (const demos of [[{ path: 'D:\\p\\renamed.dem', file_key: '2-aaa' }], [{ path: 'f:/X/armory_trim.dem' }]]) {
+      const rows = rowsFor([whole], demos);
+      expect(rows[0].inProject).toBe(false);
+      expect(rows[0].otherLengthHeld).toBe(true);
+      expect(tickedAtStart(rows).size).toBe(0);
+      expect(inProjectCell(rows[0]).text).toBe('Other length in project');
+    }
+  });
+
+  it('starts ticked when the project holds no length of it', () => {
+    const rows = rowsFor([whole], [{ path: 'D:\\other.dem', file_key: '1-zzz' }]);
+    expect(rows[0].otherLengthHeld).toBe(false);
+    expect([...tickedAtStart(rows)]).toEqual([whole.path]);
+    expect(inProjectCell(rows[0]).text).toBe('');
+  });
+
+  it('says in project when the project holds the length shown, whatever it holds besides', () => {
+    const rows = rowsFor([whole], [{ path: 'x', file_key: '900-aaa' }, { path: 'y', file_key: '2-aaa' }]);
+    expect(rows[0].inProject).toBe(true);
+    expect(rows[0].otherLengthHeld).toBe(false);
+    expect(inProjectCell(rows[0]).text).toBe('Yes');
+  });
+
+  it('counts the other lengths in the summary line', () => {
+    const rows = rowsFor([whole], []);
+    expect(summaryText({ demosFound: 3 }, rows, '1 s')).toContain('2 other lengths of a listed recording shown in its row');
+    expect(summaryText({ demosFound: 1 }, rowsFor([{ ...whole, otherLengths: [] }], []), '1 s')).not.toContain('other length');
+  });
+});
+
 describe('progressView', () => {
   it('runs the bar without a total while listing', () => {
     const view = progressView({ step: 'listing', demosFound: 12 });
@@ -85,6 +129,16 @@ describe('summaryText', () => {
     );
   });
 
+  it('counts the old cached demos whose start was read for the new grouping (#2075)', () => {
+    const outcome = { demosFound: 2, fromCache: 2, readNow: 0, startsRead: 2 };
+    expect(summaryText(outcome, [], '0.4 s')).toBe(
+      'Done in 0.4 s: 0 demos found, 0 not in this project · 2 demos searched · 2 known, 0 read now · 2 starts read for the new grouping.',
+    );
+    expect(summaryText({ ...outcome, startsRead: 1 }, [], '0.4 s')).toContain('· 1 start read for the new grouping.');
+    expect(summaryText({ ...outcome, startsRead: 1, startsUnread: 1 }, [], '0.4 s')).toContain('· 1 start read for the new grouping · 1 start could not be read, tried again next search.');
+    expect(summaryText({ ...outcome, startsUnread: 2 }, [], '0.4 s')).toContain('2 starts could not be read');
+  });
+
   it('says a cancelled search was cancelled and leaves out what is zero', () => {
     const text = summaryText({ cancelled: true, demosFound: 1, fromCache: 0, readNow: 1 }, [], '0.3 s');
     expect(text).toBe('Cancelled in 0.3 s: 0 demos found, 0 not in this project · 1 demo searched · 0 known, 1 read now.');
@@ -110,5 +164,157 @@ describe('typeLabel and typeTitle', () => {
     expect(typeTitle({ kind: 'inPov', recorderName: null })).toBe('');
     expect(typeTitle({ kind: 'recorded', recorderName: 'm00cat' })).toBe('');
     expect(typeTitle({ kind: 'inHltv', recorderName: null, hltvName: 'Philly HLTV' })).toBe('');
+  });
+});
+
+describe('split pieces in the project (#2076)', () => {
+  const uncut = { path: 'E:\\demos\\match.dem', copies: [], key: '900-zzz', map: 'dod_charlie', maps: ['dod_charlie', 'dod_flash'], demoType: 'POV', recorderName: 'm00cat' };
+  const piece = (name, map, extra = {}) => ({ path: `D:\\project\\${name}.dem`, signon_maps: [map], file_key: `1-${name}`, is_pov: true, recorder_name: 'm00cat', ...extra });
+  const both = [piece('match_split1_charlie', 'dod_charlie'), piece('match_split2_flash', 'dod_flash')];
+  it('counts a demo as in project when the piece of every map is in', () => {
+    const [row] = rowsFor([uncut], both);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toEqual({ have: 2, of: 2 });
+    expect(inProjectCell(row).text).toBe('Split pieces in project');
+  });
+  it('a demo with only some of its pieces in stays tickable, unticked, and says how many (owner, 2026-12-17)', () => {
+    const [row] = rowsFor([uncut], [both[1]]);
+    expect(row.inProject).toBe(false);
+    expect(row.splitPieces).toEqual({ have: 1, of: 2 });
+    expect(inProjectCell(row).text).toBe('Split pieces in project (1 of 2 maps)');
+    expect(tickedAtStart([row]).size).toBe(0);
+  });
+  it('names the pieces, not the other length, when the first piece is also an other length of the demo (#2075)', () => {
+    // A Split Maps first piece is a cut of its source, so the search folds it in as an other length.
+    const folded = { ...uncut, otherLengths: [{ path: 'E:\\pieces\\match_split1_charlie.dem', copies: [], key: '1-match_split1_charlie', lengthSecs: 900 }] };
+    const [some] = rowsFor([folded], [both[0]]);
+    expect(some.inProject).toBe(false);
+    expect(some.otherLengthHeld).toBe(true);
+    expect(inProjectCell(some).text).toBe('Split pieces in project (1 of 2 maps)');
+    expect(tickedAtStart([some]).size).toBe(0);
+    const [all] = rowsFor([folded], both);
+    expect(all.inProject).toBe(true);
+    expect(all.otherLengthHeld).toBe(false);
+    expect(inProjectCell(all).text).toBe('Split pieces in project');
+  });
+  it('a demo with no piece in starts ticked', () => {
+    const rows = rowsFor([uncut], []);
+    expect(rows[0].splitPieces).toBe(null);
+    expect(tickedAtStart(rows).has(uncut.path)).toBe(true);
+  });
+  it('knows the older piece names, and a repaired copy\'s pieces', () => {
+    const oldNames = [piece('match_dod_charlie', 'dod_charlie'), piece('match_dod_flash', 'dod_flash')];
+    expect(rowsFor([uncut], oldNames)[0].splitPieces).toEqual({ have: 2, of: 2 });
+    const repaired = [piece('match_repaired_split1_charlie', 'dod_charlie'), piece('match_repaired_split2_flash', 'dod_flash')];
+    expect(rowsFor([uncut], repaired)[0].inProject).toBe(true);
+  });
+  it('a piece from a project saved before the map list needs its name and map_name only', () => {
+    const old = both.map(({ signon_maps, ...rest }, i) => ({ ...rest, map_name: ['dod_charlie', 'dod_flash'][i] }));
+    expect(rowsFor([uncut], old)[0].inProject).toBe(true);
+  });
+  it('is not fooled by another demo of the same name (other recorder, other kind, other map)', () => {
+    expect(rowsFor([uncut], [piece('match_split1_charlie', 'dod_charlie', { recorder_name: 'bob' })])[0].splitPieces).toBe(null);
+    expect(rowsFor([{ ...uncut, demoType: 'HLTV', recorderName: null }], [both[0]])[0].splitPieces).toBe(null);
+    expect(rowsFor([uncut], [piece('match_split1_notes', 'dod_charlie')])[0].splitPieces).toBe(null);
+    expect(rowsFor([uncut], [piece('match_split1_charlie', 'dod_flash')])[0].splitPieces).toBe(null);
+    expect(rowsFor([uncut], [piece('match2_split1_charlie', 'dod_charlie')])[0].splitPieces).toBe(null);
+  });
+  it('a one-map demo is never the source of pieces', () => {
+    const one = { ...uncut, maps: ['dod_flash'] };
+    expect(rowsFor([one], [piece('match_dod_flash', 'dod_flash')])[0].splitPieces).toBe(null);
+    expect(rowsFor([{ ...uncut, maps: undefined }], both)[0].splitPieces).toBe(null);
+  });
+  it('an empty map name matches nothing', () => {
+    expect(rowsFor([{ ...uncut, maps: ['', ''] }], [piece('match_split1_', '')])[0].splitPieces).toBe(null);
+  });
+  it('a multi-map demo in the queue is not a piece', () => {
+    expect(rowsFor([uncut], [{ ...both[0], signon_maps: ['dod_charlie', 'dod_flash'] }])[0].splitPieces).toBe(null);
+  });
+  it('a demo held itself is not marked as pieces', () => {
+    const [row] = rowsFor([uncut], [{ path: 'E:\\demos\\match.dem', file_key: '900-zzz', signon_maps: ['a', 'b'] }]);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toBe(null);
+    expect(inProjectCell(row).text).toBe('Yes');
+  });
+  it('reads the queue the same number of times for 10 matches as for 1000', () => {
+    const queue = Array.from({ length: 200 }, (_, i) => piece(`other${i}`, 'dod_flash'));
+    const reads = (count) => {
+      const matches = Array.from({ length: count }, (_, i) => ({ ...uncut, path: `E:\\x\\m${i}.dem`, key: `k${i}` }));
+      let n = 0;
+      const demos = new Proxy(queue, { get(target, key) { if (key === Symbol.iterator || /^\d+$/.test(String(key))) n += 1; return Reflect.get(target, key); } });
+      rowsFor(matches, demos);
+      return n;
+    };
+    expect(reads(1000)).toBe(reads(10));
+  });
+  it('pieces named after two copies count together', () => {
+    const listed = { ...uncut, path: 'E:\\a\\match.dem', copies: ['E:\\b\\other.dem'] };
+    const [row] = rowsFor([listed], [piece('match_split1_charlie', 'dod_charlie'), piece('other_split2_flash', 'dod_flash')]);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toEqual({ have: 2, of: 2 });
+  });
+  it('finds the pieces under a copy\'s file name (a row is listed under one copy)', () => {
+    const listed = { ...uncut, path: 'E:\\backup\\match (copy).dem', copies: ['E:\\demos\\match.dem'] };
+    const [row] = rowsFor([listed], both);
+    expect(row.inProject).toBe(true);
+    expect(row.splitPieces).toEqual({ have: 2, of: 2 });
+  });
+  it('a recorder who renamed between maps still matches, by id or by any name they had', () => {
+    const renamed = [piece('match_split1_charlie', 'dod_charlie', { recorder_name: 'old name', recorder_id: '76561197972576010' }), piece('match_split2_flash', 'dod_flash', { recorder_name: 'new name', recorder_id: '76561197972576010' })];
+    const byId = { ...uncut, recorderName: 'new name', recorderId: '76561197972576010', recorderNames: ['old name', 'new name'] };
+    expect(rowsFor([byId], renamed)[0].inProject).toBe(true);
+    const byNames = { ...uncut, recorderName: 'new name', recorderNames: ['old name', 'new name'] };
+    expect(rowsFor([byNames], renamed)[0].inProject).toBe(true);
+    // Another recorder's id is another demo.
+    expect(rowsFor([{ ...byId, recorderId: '76561197960287930' }], renamed)[0].splitPieces).toBe(null);
+  });
+  it('a damaged or missing piece does not make the demo held', () => {
+    const damaged = [both[0], { ...both[1], damage: { bytes_unread: 10 } }];
+    const [row] = rowsFor([uncut], damaged);
+    expect(row.inProject).toBe(false);
+    expect(row.splitPieces).toEqual({ have: 1, of: 2 });
+    expect(rowsFor([uncut], [both[0], { ...both[1], missing: true }])[0].inProject).toBe(false);
+  });
+  it('a piece written beside an older one, " (2)", counts', () => {
+    const second = [piece('match_split1_charlie (2)', 'dod_charlie'), piece('match_split2_flash (3)', 'dod_flash')];
+    expect(rowsFor([uncut], second)[0].inProject).toBe(true);
+  });
+});
+
+describe('rows of one match (#2119)', () => {
+  const rows = [
+    { path: 'a.dem', sameMatch: 1 },
+    { path: 'b.dem', sameMatch: 1 },
+    { path: 'c.dem', sameMatch: null },
+    { path: 'd.dem', sameMatch: 2 },
+    { path: 'e.dem', sameMatch: 2 },
+    { path: 'f.dem', sameMatch: 3 },
+    { path: 'g.dem', sameMatch: 3 },
+  ];
+
+  it('labels each row with its match and gives neighbouring matches different bands', () => {
+    const cells = rows.map(sameMatchCell);
+    expect(cells.map((c) => c.text)).toEqual(['Match 1', 'Match 1', '', 'Match 2', 'Match 2', 'Match 3', 'Match 3']);
+    expect(cells[0].band).toBe(cells[1].band);
+    expect(cells[3].band).not.toBe(cells[1].band);
+    expect(cells[5].band).not.toBe(cells[3].band);
+    expect(cells[2]).toEqual({ text: '', title: '', band: '', bandTitle: '' });
+    expect(cells[0].bandTitle).toContain('Light blue and grey only alternate');
+    expect(cells[0].title).toContain('same map, server and players');
+    // A quick test before any scan; the queue's grouping is the full one.
+    expect(cells[0].title).toContain("the queue's Group by: Match, after a scan, is the full one");
+  });
+
+  it('says in the legend what a band means and the one rematch it cannot tell', () => {
+    const legend = STRINGS.FIND_BY_PLAYER.MATCH_LEGEND;
+    expect(legend).toContain('Rows with the same Match number are recordings of one match');
+    expect(legend).toContain('The coloured bar on the left of those rows only tells two matches next to each other apart: light blue and grey take turns. The colour means nothing else.');
+    expect(legend).toContain('A rematch gets its own number unless it was played straight after on the same server.');
+  });
+
+  it('counts the matches in the summary line, and says nothing when there are none', () => {
+    expect(sameMatchCount(rows)).toBe(3);
+    expect(summaryText({ demosFound: 7 }, rowsFor(rows, []), '1 s')).toContain('3 matches with more than one recording listed together');
+    expect(summaryText({ demosFound: 1 }, rowsFor([{ path: 'x.dem' }], []), '1 s')).not.toContain('listed together');
   });
 });

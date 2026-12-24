@@ -23,14 +23,14 @@
 
 use crate::render_manager::RenderManager;
 use crate::settings_manager::SettingsManager;
-use crate::take_delete_manager::{capture_dirs, session_in_use};
+use crate::take_delete_manager::{DeletedTake, capture_dirs, send_takes_deleted, session_in_use};
 use crate::take_leaving::leave_then;
 use crate::take_readers::{STOP_WAIT, TakeReaders};
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::capture_room::FREEING_BYTES;
 use native::hlcr::take_cleanup::{
-    AfterFinish, CleanupPolicy, RoomPlan, RoomStep, SpaceNeed, finished_at, folder_key, format_gb,
-    plan_room,
+    AfterFinish, CleanupPolicy, KeptAfterFinish, RoomPlan, RoomStep, SpaceNeed, folder_key,
+    format_gb, kept_after_finish, plan_room,
 };
 use native::hlcr::take_delete::{
     TakeDeletion, Tidied, delete_take_permanently, plan_take_deletion, recycle_take,
@@ -128,7 +128,7 @@ fn moved_takes_note(moved_takes: usize) -> String {
 /// Whether a take's jobs say its clip is done: listed, and every job (two for
 /// a HUD pair) Finished. A failed, cancelled, queued or rendering half keeps
 /// the take.
-fn all_jobs_finished(statuses: &[String]) -> bool {
+pub(crate) fn all_jobs_finished(statuses: &[String]) -> bool {
     !statuses.is_empty() && statuses.iter().all(|s| s == "Finished")
 }
 
@@ -137,6 +137,16 @@ struct Removed {
     take_folder: String,
     take_key: String,
     size_bytes: u64,
+    /// The whole block folder went (`TakeDeletion::removes_block`), for
+    /// `takes_deleted` only (#2272).
+    #[serde(skip)]
+    removes_block: bool,
+}
+
+impl Removed {
+    fn to_deleted_take(&self) -> DeletedTake {
+        DeletedTake::new(&self.take_folder, &self.take_key, true, self.removes_block)
+    }
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -207,6 +217,7 @@ impl Done {
                     take_folder: plan.take_folder.to_string_lossy().into_owned(),
                     take_key: plan.take_key,
                     size_bytes: plan.size_bytes,
+                    removes_block: plan.removes_block,
                 });
             }
             Err(error) => {
@@ -232,6 +243,16 @@ impl Done {
 
     fn emit(self, app: &AppHandle) {
         let _ = app.emit("take_cleanup_done", self);
+    }
+
+    /// `takes_deleted` for the takes that went, quiet runs included (#2272).
+    /// Cleanup deletes only takes whose every render finished, so each one
+    /// is rendered.
+    fn send_deleted(&self, app: &AppHandle) {
+        send_takes_deleted(
+            app,
+            self.deleted.iter().map(Removed::to_deleted_take).collect(),
+        );
     }
 }
 
@@ -426,13 +447,23 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             if !all_jobs_finished(&render.take_statuses(&folder)) {
                 continue;
             }
-            let history = native::hlcr::take_meta::read_history(path);
-            let streams = native::hlcr::take_cleanup::streams_on_disk(path);
-            if finished_at(&history, &streams, |p| Path::new(p).is_file()).is_none() {
-                log_markdown(
-                    &crate::messages::take_cleanup::take_cleanup_stays_unfinished(path.display()),
-                );
-                continue;
+            match kept_after_finish(path, |p| Path::new(p).is_file()) {
+                None => {}
+                Some(KeptAfterFinish::Unfinished) => {
+                    log_markdown(
+                        &crate::messages::take_cleanup::take_cleanup_stays_unfinished(
+                            path.display(),
+                        ),
+                    );
+                    continue;
+                }
+                Some(KeptAfterFinish::Partial(partial)) => {
+                    log_markdown(&crate::messages::take_cleanup::take_cleanup_stays_partial(
+                        path.display(),
+                        partial,
+                    ));
+                    continue;
+                }
             }
             // The Delete Take check first, so a take that won't be deleted
             // (say, rendered from outside the Destinations folders) keeps its
@@ -465,6 +496,7 @@ fn remove_finished(app: &AppHandle, finished_takes: Vec<String>, report: bool) {
             done.record(why, method, path, outcome, |s| session_in_use(&app, s));
         }
         done.log_tidied();
+        done.send_deleted(&app);
         if report {
             progress.report(step, total, total);
             // Sent even when nothing went, so the progress bar goes away.
@@ -751,6 +783,7 @@ pub(crate) fn make_room(
         },
     );
     done.log_tidied();
+    done.send_deleted(app);
     // The job's own space check runs next, within the free-space cache's 2 s,
     // and would still see the deleted takes' bytes as taken.
     native::sys::disk::forget_free_space();
@@ -987,6 +1020,36 @@ mod tests {
         assert!(line.contains("space needed for a capture"), "{line}");
         let line = removed_line(&take, gib, AfterFinish::Delete, Why::Room(RoomFor::Finish));
         assert!(line.contains("space needed to finish clips"), "{line}");
+    }
+
+    /// #2272: cleanup deletes only finished takes, so the Last Batch panel
+    /// hears each one as rendered.
+    #[test]
+    fn a_take_cleanup_deleted_is_sent_as_rendered() {
+        let removed = Removed {
+            take_folder: "D:/cap/s1/b0/take0000".to_string(),
+            take_key: "b0".to_string(),
+            size_bytes: 5,
+            removes_block: true,
+        };
+        assert!(removed.to_deleted_take().rendered);
+    }
+
+    /// #2272: cleanup names the block only when the whole block went; one
+    /// that keeps another take is still on disk.
+    #[test]
+    fn a_take_cleanup_deleted_names_its_block_only_when_the_block_went() {
+        let removed = |removes_block| Removed {
+            take_folder: "D:/cap/s1/b0/take0000".to_string(),
+            take_key: "b0".to_string(),
+            size_bytes: 5,
+            removes_block,
+        };
+        assert_eq!(
+            removed(true).to_deleted_take().block_folder.as_deref(),
+            Some("D:/cap/s1/b0")
+        );
+        assert_eq!(removed(false).to_deleted_take().block_folder, None);
     }
 
     #[test]

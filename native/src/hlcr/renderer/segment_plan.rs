@@ -643,6 +643,7 @@ mod tests {
             date: "-".to_string(),
             video_file: video.map(str::to_string),
             alpha_folder: hud.then(|| "hudalpha".to_string()),
+            partial: None,
         }
     }
 

@@ -130,11 +130,25 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
 
   const total = (batch?.blocks || []).length;
   const captured = (batch?.blocks || []).filter((b) => b.captured).length;
-  return { captured, total, marked, markedRendered, changed: changed || marked > 0 };
+  // Direct-to-video takes whose FFmpeg never started (#2082).
+  const noVideo = (batch?.blocks || []).filter((b) => b.no_video && !b.captured).length;
+  // OBS takes salvaged after OBS's stop failed (#2066).
+  const obsSalvaged = (batch?.blocks || []).filter((b) => b.obs_salvaged && !b.captured).length;
+  return { captured, total, marked, markedRendered, noVideo, obsSalvaged, changed: changed || marked > 0 };
 }
 
+/** A take with no video is a set-up fault to fix (#2082): an error. */
 function toastKind(result) {
+  if (result.noVideo > 0 || result.obsSalvaged > 0) return 'error';
   return result.captured < result.total ? 'info' : 'success';
+}
+
+/** The catch-up toast's text for `result`, before its note. */
+function caughtUpText(result) {
+  const S = STRINGS.BATCH_CATCH_UP;
+  return S.caughtUp(result.captured, result.total, result.marked, result.markedRendered)
+    + (result.noVideo > 0 ? S.noVideo(result.noVideo) : '')
+    + (result.obsSalvaged > 0 ? S.obsSalvaged(result.obsSalvaged) : '');
 }
 
 const defaultIo = {
@@ -200,7 +214,7 @@ export function createBatchCatchUp({
     const project = batch.project_path;
     if (project && project !== getSessionPath()) {
       const { result, note, failed } = await applyToProjectFile(batch, project);
-      io.toast(`${STRINGS.BATCH_CATCH_UP.caughtUp(result.captured, result.total, result.marked, result.markedRendered)}${note}`,
+      io.toast(`${caughtUpText(result)}${note}`,
         failed ? 'error' : toastKind(result));
       return failed ? null : result;
     }
@@ -221,7 +235,7 @@ export function createBatchCatchUp({
     else if (!open) line = STRINGS.BATCH_CATCH_UP.NO_PROJECT_LOG;
     else line = STRINGS.BATCH_CATCH_UP.notSavedLog(STRINGS.BATCH_CATCH_UP.NOT_SAVED_NOT_ONLY_CHANGE);
     Promise.resolve(io.log?.(line)).catch(() => {}); // best-effort: a lost log line is not worth a message
-    io.toast(`${STRINGS.BATCH_CATCH_UP.caughtUp(result.captured, result.total, result.marked, result.markedRendered)}${note}`, toastKind(result));
+    io.toast(`${caughtUpText(result)}${note}`, toastKind(result));
     return result;
   }
 

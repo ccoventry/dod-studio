@@ -221,8 +221,6 @@ pub struct CapturePayload {
     #[serde(default)]
     pub auto_clear_logs: bool,
     #[serde(default)]
-    pub auto_clear_previews: bool,
-    #[serde(default)]
     pub auto_clear_temp_demos: bool,
     /// Timestamped batch id (e.g. `session_20260813_142233`) stamped by the
     /// frontend before dispatch; routes capture output into its own
@@ -340,7 +338,7 @@ pub struct SerializedStreak {
     #[serde(default)]
     pub flag_tags: Vec<Vec<::analysis::FlagTag>>,
     /// The scanned file's size and start hash, checked against the file on
-    /// disk before a batch or preview patches it (#196). Absent from
+    /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.
     #[serde(default)]
     pub source_key: Option<String>,
@@ -461,7 +459,7 @@ impl CaptureManager {
 
 // ── Internal helpers ───────────────────────────────────────────────────────────
 
-fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
+pub(crate) fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     let mut cfg = PatcherConfig::default();
     cfg.hlae_path = payload.hlae_path.clone();
     cfg.game_path = payload.game_path.clone();
@@ -511,7 +509,6 @@ fn config_from_payload(payload: &CapturePayload) -> PatcherConfig {
     cfg.hook_runs_batch = payload.hook_runs_batch;
     cfg.keep_game_behind = payload.keep_game_behind;
     cfg.auto_clear_logs = payload.auto_clear_logs;
-    cfg.auto_clear_previews = payload.auto_clear_previews;
     cfg.auto_clear_temp_demos = payload.auto_clear_temp_demos;
     cfg.session_id = payload.session_id.clone();
     cfg.init_commands = payload.init_commands.clone();
@@ -622,6 +619,14 @@ pub struct VerifiedBlock {
     /// The game's batch skipped this clip's demo (#2025): why, in the hook's
     /// words. No take, and Last Batch says why rather than only "Missing".
     pub skipped_by_game: Option<String>,
+    /// A direct-to-video take that holds HLAE's sound and no picture: its
+    /// FFmpeg never started (#2082, `no_video_takes`). Not captured, not
+    /// renderable, and Last Batch and the toasts say why.
+    pub no_video: bool,
+    /// An OBS take salvaged after OBS's stop failed (#2066,
+    /// `salvaged_obs_takes`): cut off where OBS's recording ended. Not
+    /// captured, not renderable, and Last Batch and the toasts say why.
+    pub obs_salvaged: bool,
 }
 
 /// What ended a batch while a clip was recording: the Last Batch panel and
@@ -796,8 +801,12 @@ pub(crate) fn mark_cut_short(
         return;
     };
     let block = &mut verified[i];
-    // A cut clip's take is short too: the batch's end is the reason it gives.
-    block.cut_short = block.captured || block.cut_short;
+    // A cut clip's take is short too: the batch's end is the reason it gives,
+    // also for a take with no video yet (#2082) or one salvaged after OBS's
+    // stop failed (#2066): the end is why.
+    block.cut_short = block.captured || block.cut_short || block.no_video || block.obs_salvaged;
+    block.no_video = false;
+    block.obs_salvaged = false;
     if block.cut_short {
         block.cut_by = Some(cut_by);
     }
@@ -878,7 +887,7 @@ fn take_folder_has_content(path: &Path) -> bool {
 /// Whether a block's take was rendered and then deleted while the batch ran
 /// (Render While Capturing, #861): its folder keeps only the render history,
 /// which shows a finished render. That take was captured.
-fn rendered_while_capturing(block_folder: &Path) -> bool {
+pub(crate) fn rendered_while_capturing(block_folder: &Path) -> bool {
     native::hlcr::take_meta::read_history(block_folder)
         .iter()
         .any(|r| r.outcome == native::hlcr::take_meta::RenderOutcome::Finished)
@@ -935,6 +944,8 @@ pub(crate) fn verify_capture_takes_settling(
                 ramped_gaps: block.ramped_gaps,
                 not_reached: false,
                 skipped_by_game: None,
+                no_video: false,
+                obs_salvaged: false,
             }
         })
         .collect();
@@ -955,6 +966,8 @@ pub(crate) fn verify_capture_takes_settling(
         }
     }
     mark_short_takes(manifest, &mut verified, settle);
+    crate::no_video_takes::mark_no_video_takes(manifest, &mut verified);
+    crate::salvaged_obs_takes::mark_salvaged_obs_takes(manifest, &mut verified);
     for (i, (v, block)) in verified.iter_mut().zip(manifest.blocks.iter()).enumerate() {
         v.bytes = folder_bytes(&block.take_folder);
         on_checked(i + 1);
@@ -1179,14 +1192,8 @@ fn finish_batch(
     if let Some(report) = report {
         // An OBS capture test's clip (#646) is the test's alone: it must not
         // mark highlights captured, fill Last Batch or start Finish clips.
-        let test = report.payload["session_id"]
-            .as_str()
-            .is_some_and(crate::obs_test_manager::is_test_session);
-        let event = if test {
-            "obs_test_takes_verified"
-        } else {
-            "capture_takes_verified"
-        };
+        // A Test Capture's 1 s take is its own too (#2113).
+        let event = crate::test_capture::takes_event(report.payload["session_id"].as_str());
         let _ = app.emit(event, report.payload);
     }
 }
@@ -1242,6 +1249,19 @@ fn first_banned_command_error(
     })
 }
 
+/// Whether a batch renders its takes as they land (Render While Capturing,
+/// #861): the setting is `enabled`, the batch is not AGR, and it is not a
+/// Test Capture, whose take is never rendered or deleted (#2113).
+fn renders_while_capturing(
+    enabled: bool,
+    mode: native::patch::CaptureMode,
+    session_id: &str,
+) -> bool {
+    enabled
+        && mode != native::patch::CaptureMode::Agr
+        && !crate::test_capture::keeps_its_take(session_id)
+}
+
 /// Async entry point called by the Tauri `start_capture_batch` command.
 pub async fn start_capture_batch_impl(
     app_handle: tauri::AppHandle,
@@ -1280,6 +1300,11 @@ pub async fn start_capture_batch_impl(
         *running = true;
     }
 
+    // The game's events pipe takes one reader, so Watch in Game's follow lets
+    // go of it; a Test Capture removes the earlier ones first (#2113).
+    crate::watch_in_game::let_go_of_the_game();
+    crate::test_capture::before_batch(&payload.capture_directories, &payload.session_id).await;
+
     // ── Reset cancel token from any prior run ──────────────────────────────────
     manager
         .cancel_token
@@ -1297,8 +1322,12 @@ pub async fn start_capture_batch_impl(
     // Render While Capturing (#861) renders each take as it lands. Only a
     // batch the hook runs can hold for space, and only deleted takes free
     // any, so only then may the planner route more than the drives hold now.
-    let render_while_capturing = crate::capture_room_manager::enabled(&app_handle)
-        && patcher_config.capture_mode != native::patch::CaptureMode::Agr;
+    // A Test Capture's take is never rendered or deleted (#2113).
+    let render_while_capturing = renders_while_capturing(
+        crate::capture_room_manager::enabled(&app_handle),
+        patcher_config.capture_mode,
+        &payload.session_id,
+    );
     patcher_config.render_while_capturing = render_while_capturing
         && patcher_config.hook_runs_batch
         && saved_settings(&app_handle).take_after_finish == "delete";
@@ -2050,6 +2079,12 @@ pub async fn start_capture_batch_impl(
                                 room.clip_started_late(&late.take_folder);
                             }
                             clip_evidence.late_starts.push(late);
+                        }
+                        EngineEvent::ObsSalvaged(folder) => {
+                            if let Some(room) = &room {
+                                room.clip_salvaged(&folder);
+                            }
+                            clip_evidence.salvaged.push(folder);
                         }
                         EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
                         // Once per skipped demo (#2025): no throttle. The

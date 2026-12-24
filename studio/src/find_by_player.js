@@ -10,7 +10,7 @@ import { pickPath } from './pick_path.js';
 import { showToast } from './toast.js';
 import { clockLong, durationTextMs } from './time_format.js';
 import { fileNameOf, pathKey, shownPath } from './path_display.js';
-import { KINDS, playerQuery, defaultFolders, withoutNested, rowsFor, progressView, summaryText, typeLabel, typeTitle } from './find_by_player_logic.js';
+import { KINDS, playerQuery, defaultFolders, withoutNested, rowsFor, tickedAtStart, inProjectCell, progressView, summaryText, typeLabel, typeTitle, sameMatchCell, sameMatchCount } from './find_by_player_logic.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -94,13 +94,15 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     if (rows.length === 0) {
       const tr = document.createElement('tr');
       const td = cell(s.NO_RESULTS_ROW);
-      td.colSpan = 7;
+      td.colSpan = 8;
       td.className = 'table-empty';
       tr.append(td);
       body.append(tr);
     }
     for (const row of rows) {
       const tr = document.createElement('tr');
+      const inProject = inProjectCell(row);
+      const sameMatch = sameMatchCell(row);
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.className = 'find-by-player-row-cb';
@@ -114,21 +116,34 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
       const tick = document.createElement('td');
       box.setAttribute('aria-label', s.tickRowLabel(fileNameOf(row.path)));
       tick.append(box);
+      // The band is drawn on this first cell.
+      if (sameMatch.bandTitle) tick.title = sameMatch.bandTitle;
       const copies = row.copies || [];
-      const file = cell(fileNameOf(row.path) + (copies.length ? s.copiesNote(copies.length) : ''),
-        [shownPath(row.path), ...(copies.length ? [s.copiesTitle(copies.map(shownPath))] : [])].join('\n'));
+      const others = row.otherLengths || [];
+      const lengthText = (secs) => (secs == null ? s.LENGTH_UNKNOWN : clockLong(secs));
+      const file = cell(
+        fileNameOf(row.path) + (copies.length ? s.copiesNote(copies.length) : '')
+          + (others.length ? s.otherLengthsNote(others.length) : ''),
+        [
+          shownPath(row.path),
+          ...(copies.length ? [s.copiesTitle(copies.map(shownPath))] : []),
+          ...(others.length ? [s.otherLengthsTitle(others.map((o) => ({ length: lengthText(o.lengthSecs), path: shownPath(o.path) })))] : []),
+        ].join('\n'));
       tr.append(
         tick,
         typeCell(row),
         cell(row.map, row.map),
-        cell(row.lengthSecs == null ? s.LENGTH_UNKNOWN : clockLong(row.lengthSecs)),
+        cell(lengthText(row.lengthSecs)),
         cell(row.playerName, row.playerName),
         file,
-        cell(row.inProject ? s.IN_PROJECT_YES : ''),
+        cell(inProject.text, inProject.title),
+        cell(sameMatch.text, sameMatch.title),
       );
-      if (row.inProject) tr.classList.add('find-by-player-held');
+      if (row.inProject || row.splitPieces || row.otherLengthHeld) tr.classList.add('find-by-player-held');
+      if (sameMatch.band) tr.classList.add(sameMatch.band);
       body.append(tr);
     }
+    $('#find-by-player-match-legend').hidden = sameMatchCount(rows) === 0;
     // Ticks only for rows still not in the project.
     ticked = new Set(rows.filter((r) => !r.inProject && ticked.has(r.path)).map((r) => r.path));
     updateAddButton();
@@ -191,10 +206,11 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
       matches = outcome.matches || [];
       // The demos the project lacks start ticked: adding them is what the
       // search is for.
-      ticked = new Set(rowsFor(matches, getDemos()).filter((r) => !r.inProject).map((r) => r.path));
+      const rows = rowsFor(matches, getDemos());
+      ticked = tickedAtStart(rows);
       setRunning(false);
       renderResults();
-      $('#find-by-player-status').textContent = summaryText(outcome, rowsFor(matches, getDemos()), durationTextMs(Date.now() - startedAt));
+      $('#find-by-player-status').textContent = summaryText(outcome, rows, durationTextMs(Date.now() - startedAt));
       // Closed mid-search: say it ended, since nothing else would.
       if (modal.style.display === 'none') {
         showToast(s.endedToast(matches.length, Boolean(outcome.cancelled)), 'info', 10000, {
@@ -243,7 +259,7 @@ export function startFindByPlayer({ getDemos, getPinnedFolders = () => [], addDe
     }
   });
   $('#find-by-player-select-new-btn').addEventListener('click', () => {
-    ticked = new Set(rowsFor(matches, getDemos()).filter((r) => !r.inProject).map((r) => r.path));
+    ticked = tickedAtStart(rowsFor(matches, getDemos()));
     renderResults();
   });
   $('#find-by-player-add-btn').addEventListener('click', () => {

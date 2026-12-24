@@ -45,6 +45,21 @@ pub fn take_verify_started_late(take_key: &str, ms: impl Display, folder: &str) 
     )
 }
 
+/// A direct-to-video take with HLAE's sound and no picture: its FFmpeg
+/// never started (#2082).
+pub fn take_verify_no_video(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: no video was written (HLAE's FFmpeg never started: check the FFmpeg path in HLAE's ffmpeg.ini, the HLAE FFmpeg row on Configuration's Paths tab): not counted as captured. What it wrote is left at {folder}."
+    )
+}
+
+/// An OBS take salvaged after OBS's stop failed at the clip's end (#2066).
+pub fn take_verify_obs_salvaged(take_key: &str, folder: &str) -> String {
+    format!(
+        "[take-verify] {take_key}: OBS's stop failed at the clip's end, so the take was salvaged from what OBS had written and may be cut off: not counted as captured. Its partial take is left at {folder}."
+    )
+}
+
 /// A take whose recording stopped before the clip ended.
 pub fn take_verify_cut_short(take_key: &str, why: impl Display, folder: &str) -> String {
     format!(
@@ -383,6 +398,13 @@ pub fn room_clip_did_not_settle(clip: usize, folder: impl Display) -> String {
 pub fn room_clip_started_late(clip: usize, folder: impl Display) -> String {
     format!(
         "[render-while-capturing] Clip {clip} at {folder}: OBS started recording after the clip did; not rendering a take missing its opening"
+    )
+}
+
+/// The clip's OBS take was salvaged after OBS's stop failed (#2066).
+pub fn room_clip_obs_salvaged(clip: usize, folder: impl Display) -> String {
+    format!(
+        "[render-while-capturing] Clip {clip} at {folder}: OBS's stop failed at the clip's end; not rendering a take that may be cut off"
     )
 }
 
