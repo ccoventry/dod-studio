@@ -79,6 +79,50 @@ test('O opens Open Recent with its rows numbered, Esc goes back to File, a secon
   await expect(file).not.toHaveClass(/open/);
 });
 
+test('Right and Left at the top level switch between File and Help, wrapping round, as in Windows', async ({ page }) => {
+  await boot(page);
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  await page.keyboard.press('Alt+f');
+  await expect(page.locator('#new-session-btn')).toBeFocused();
+
+  await page.keyboard.press('ArrowRight');
+  await expect(help).toHaveClass(/open/);
+  await expect(file).not.toHaveClass(/open/);
+  await expect(page.locator('#update-check-btn')).toBeFocused();
+  expect(await underlined(page, '#about-menu-btn')).toBe(true);
+
+  await page.keyboard.press('ArrowLeft');
+  await expect(file).toHaveClass(/open/);
+  await expect(help).not.toHaveClass(/open/);
+  await expect(page.locator('#new-session-btn')).toBeFocused();
+  expect(await underlined(page, '#load-project-btn')).toBe(true);
+
+  // Left on File wraps round to Help.
+  await page.keyboard.press('ArrowLeft');
+  await expect(help).toHaveClass(/open/);
+  await expect(page.locator('#update-check-btn')).toBeFocused();
+});
+
+test('Right inside Open Recent goes on to Help; Left in it still goes back to its row', async ({ page }) => {
+  await boot(page);
+  const submenu = page.locator('#recent-projects-panel');
+  await page.keyboard.press('Alt+f');
+  await page.keyboard.press('o');
+  await expect(submenu).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
+  await expect(submenu).toBeHidden();
+  await expect(page.locator('#recent-projects-menu')).toBeFocused();
+  await expect(page.locator('.menu-dropdown[data-menu="file"]')).toHaveClass(/open/);
+
+  await page.keyboard.press('ArrowRight');
+  await expect(submenu).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('.menu-dropdown[data-menu="help"]')).toHaveClass(/open/);
+  await expect(submenu).toBeHidden();
+  await expect(page.locator('#update-check-btn')).toBeFocused();
+});
+
 test("a letter no item starts, and a greyed item's letter, leave the menu open and do nothing", async ({ page }) => {
   await boot(page);
   await page.keyboard.press('Alt+f');

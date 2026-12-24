@@ -101,6 +101,7 @@ function menuPage({ open = true, rows, activeElement, inSubmenu = false, dialogO
       sub = false;
       return was;
     }),
+    switchMenu: vi.fn(),
     keysUsed: vi.fn(),
   };
   startOpenMenuKeys({ win, doc, menu, dialogOpen });
@@ -308,18 +309,24 @@ describe("a submenu's keys (#2060)", () => {
     expect(enter.defaultPrevented).toBe(true);
   });
 
-  it('Left and Right on an item with no submenu move nothing and reach no list behind the menu', () => {
-    const { win, items, list } = menuPage();
-    for (const k of ['ArrowLeft', 'ArrowRight']) win.dispatchEvent(key('keydown', { key: k }));
-    for (const item of items) expect(item.focus).not.toHaveBeenCalled();
-    expect(list).not.toHaveBeenCalled();
+  it('Right on the submenu row opens the submenu and switches no menu', () => {
+    const items = [row('New Session'), row('Open Recent', { submenu: true })];
+    const { win, menu } = menuPage({ rows: items, activeElement: items[1] });
+    win.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
+    expect(menu.openSubmenu).toHaveBeenCalledWith(items[1]);
+    expect(menu.switchMenu).not.toHaveBeenCalled();
   });
 
-  it('Right on an item with no submenu does nothing', () => {
-    const { win, menu, items } = menuPage();
-    win.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
-    expect(menu.openSubmenu).toHaveBeenCalledWith(items[0]);
+  it('Right inside the submenu, on an item with no submenu of its own, opens the next menu', () => {
+    const items = [row('1 match.dodstudio'), row('Clear Recent')];
+    const { win, menu, list } = menuPage({ rows: items, inSubmenu: true });
+    const event = key('keydown', { key: 'ArrowRight' });
+    win.dispatchEvent(event);
+    expect(menu.switchMenu).toHaveBeenCalledWith(1);
+    expect(menu.leaveSubmenu).not.toHaveBeenCalled();
     expect(items[0].click).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    expect(list).not.toHaveBeenCalled();
   });
 
   it('Esc in an open submenu goes back to its row and leaves the menu open', () => {
@@ -331,12 +338,43 @@ describe("a submenu's keys (#2060)", () => {
     expect(menu.close).toHaveBeenCalled();
   });
 
-  it('Left in an open submenu goes back to its row', () => {
+  it('Left in an open submenu goes back to its row and switches no menu', () => {
     const { win, menu } = menuPage({ inSubmenu: true });
     const event = key('keydown', { key: 'ArrowLeft' });
     win.dispatchEvent(event);
     expect(menu.leaveSubmenu).toHaveBeenCalled();
+    expect(menu.switchMenu).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(true);
+  });
+});
+
+describe("Left and Right at a menu's top level switch menus, as in Windows (#2060)", () => {
+  it('Right on an item with no submenu opens the next menu and reaches no list behind the menu', () => {
+    const { win, menu, items, list } = menuPage();
+    const event = key('keydown', { key: 'ArrowRight' });
+    win.dispatchEvent(event);
+    expect(menu.switchMenu).toHaveBeenCalledWith(1);
+    expect(items[0].click).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it('Left at the top level, with no submenu to leave, opens the menu before', () => {
+    const { win, menu, list } = menuPage();
+    const event = key('keydown', { key: 'ArrowLeft' });
+    win.dispatchEvent(event);
+    expect(menu.leaveSubmenu).toHaveBeenCalled();
+    expect(menu.switchMenu).toHaveBeenCalledWith(-1);
+    expect(event.defaultPrevented).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("with the focus on the menu's own button (opened with the mouse) Left and Right still switch", () => {
+    const { win, menu } = menuPage({ activeElement: menuThing('button') });
+    win.dispatchEvent(key('keydown', { key: 'ArrowRight' }));
+    win.dispatchEvent(key('keydown', { key: 'ArrowLeft' }));
+    expect(menu.openSubmenu).not.toHaveBeenCalled();
+    expect(menu.switchMenu.mock.calls).toEqual([[1], [-1]]);
   });
 });
 

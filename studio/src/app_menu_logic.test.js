@@ -66,6 +66,14 @@ describe('menuItemAfter (#2060)', () => {
     expect(menuItemAfter(items, null, -1)).toBe('save');
     expect(menuItemAfter([], null, 1)).toBeNull();
   });
+
+  it('Left and Right along the menu bar wrap round: Right on Help is File, Left on File is Help', () => {
+    const bar = ['file', 'help'];
+    expect(menuItemAfter(bar, 'file', 1)).toBe('help');
+    expect(menuItemAfter(bar, 'help', -1)).toBe('file');
+    expect(menuItemAfter(bar, 'help', 1)).toBe('file');
+    expect(menuItemAfter(bar, 'file', -1)).toBe('help');
+  });
 });
 
 describe('accessKeyOf (#2060)', () => {

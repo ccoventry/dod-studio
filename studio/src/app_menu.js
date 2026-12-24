@@ -77,7 +77,10 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  and Right would fold and unfold the Demo Analyzer's tree (#2060).
  *  Up and Down move through the open level's items, skipping greyed ones;
  *  Right or Enter on a submenu's row opens it, Left or Esc in a submenu goes
- *  back to its row, and Esc elsewhere closes the menu. Enter on any other
+ *  back to its row, and Esc elsewhere closes the menu. Anywhere else Right
+ *  opens the next menu and Left the one before (File to Help and back,
+ *  wrapping round), as Windows menus do; inside a submenu that is Right on
+ *  any of its items, which have no submenu of their own. Enter on any other
  *  item keeps its default, so the focused item clicks. So does Enter on a
  *  menu's own button (File or Help), which closes that menu or switches to
  *  it, as Space does. With the focus anywhere else (an empty Open Recent's
@@ -101,6 +104,8 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  `closeForDialog()` closes it and leaves the focus where it is;
  *  `openSubmenu(row)` opens a submenu's row and says whether it did;
  *  `leaveSubmenu()` closes an open submenu and says whether there was one;
+ *  `switchMenu(step)` opens the next menu (1) or the one before (-1) as
+ *  Alt + its letter does;
  *  `keysUsed()` marks the menu as worked from the keys, so it shows its
  *  letters and puts the focus back after a pick. */
 export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDialogOpen(doc, win) }) {
@@ -163,9 +168,9 @@ function openMenuKey({ e, rows, doc, menu }) {
   }
   e.preventDefault();
   if (e.key === 'ArrowLeft') {
-    menu.leaveSubmenu();
+    if (!menu.leaveSubmenu()) menu.switchMenu(-1);
   } else if (e.key === 'ArrowRight') {
-    if (focused) menu.openSubmenu(focused);
+    if (!(focused && menu.openSubmenu(focused))) menu.switchMenu(1);
   } else {
     const enabled = rows.filter((row) => !row.disabled);
     menuItemAfter(enabled, doc.activeElement, e.key === 'ArrowDown' ? 1 : -1)?.focus();
@@ -276,6 +281,15 @@ export function initAppMenu() {
     menuItemAfter((openRows() ?? []).filter((r) => !r.disabled), null, 1)?.focus();
   }
 
+  /** Opens the menu `step` places along the bar from the open one, wrapping
+   *  round, as Alt + its letter does: underlines shown, its first item
+   *  focused. */
+  function switchMenu(step) {
+    const list = [...menus];
+    const open = list.find((m) => m.classList.contains('open'));
+    if (open) openByKey(menuItemAfter(list, open, step).dataset.menu);
+  }
+
   menus.forEach((menu) => {
     const btn = menu.querySelector('.menu-dropdown-btn');
     btn?.addEventListener('click', (e) => {
@@ -326,6 +340,7 @@ export function initAppMenu() {
       closeForDialog: closeAll,
       openSubmenu,
       leaveSubmenu,
+      switchMenu,
       keysUsed,
     },
   });
