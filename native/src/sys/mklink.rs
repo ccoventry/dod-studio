@@ -21,15 +21,22 @@ pub enum MklinkError {
 }
 
 /// Makes `link` a junction to `target` with `cmd /C mklink /J`, both paths
-/// written by [`mklink_path`].
+/// written by [`mklink_path`]. `cmd` runs with no window: Studio has no
+/// console of its own, so without `CREATE_NO_WINDOW` Windows opens one for
+/// each link, and a batch makes its links just before it starts the game
+/// (#2229).
 pub fn link_junction(link: &Path, target: &Path) -> Result<(), MklinkError> {
     let (Some(link_str), Some(target_str)) = (mklink_path(link), mklink_path(target)) else {
         return Err(MklinkError::UnusablePath);
     };
-    match std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J", &link_str, &target_str])
-        .output()
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/C", "mklink", "/J", &link_str, &target_str]);
+    #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(super::CREATE_NO_WINDOW);
+    }
+    match cmd.output() {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => Err(MklinkError::Failed(
             String::from_utf8_lossy(&out.stderr).trim().to_string(),
