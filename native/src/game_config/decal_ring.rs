@@ -1,6 +1,7 @@
 //! How many decals the ring holds (`r_decals`): Initial Commands first, an
 //! executed game config next, the configured default last (#604).
 
+use super::console_line::leading_number;
 use super::{cfg_scan, game_dir_for, init_stated};
 use crate::decals::MAX_RENDER_DECALS;
 use crate::patch::types::PatcherConfig;
@@ -19,17 +20,14 @@ pub fn ring_limit_stated_by_init(config: &PatcherConfig) -> Option<u32> {
         .find_map(|(_, v)| ring_value(v))
 }
 
-/// An `r_decals` value as the game reads it: a number (`300.0` is 300), cut to
-/// a whole one, clamped to `0..=MAX_RENDER_DECALS`. `None` for a value that is
-/// no number or is negative, which the pipeline treats as unstated: what the
-/// game draws at a negative ring is unmeasured, so Studio keeps its own
-/// `r_decals` and the flush rather than reading it as no ring.
+/// An `r_decals` value as the game reads it: the number it starts with
+/// (`300.0` is 300, `128//old` is 128; `console_line::leading_number`), cut to
+/// a whole one, clamped to `0..=MAX_RENDER_DECALS`. `None` for a value that
+/// starts with no number or is negative, which the pipeline treats as
+/// unstated: what the game draws at a negative ring is unmeasured, so Studio
+/// keeps its own `r_decals` and the flush rather than reading it as no ring.
 fn ring_value(value: &str) -> Option<u32> {
-    let v = value
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v >= 0.0)?;
+    let v = leading_number(value).filter(|v| v.is_finite() && *v >= 0.0)?;
     Some((v as u32).min(MAX_RENDER_DECALS))
 }
 
@@ -284,6 +282,23 @@ mod tests {
             commands.contains(&"r_decals 128".to_string()),
             "{commands:?}"
         );
+    }
+
+    #[test]
+    fn a_start_up_r_decals_with_a_comment_glued_on_is_the_number_in_front() {
+        let (_root, exe) = fake_game(
+            "glued_comment",
+            "exec movie.cfg\n",
+            Some("r_decals 300//old\n"),
+        );
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            decal_ring_limit: 128,
+            decal_flush: true,
+            ..PatcherConfig::default()
+        };
+
+        assert_eq!(ring_limit(&config), 300, "not the app's 128");
     }
 
     #[test]

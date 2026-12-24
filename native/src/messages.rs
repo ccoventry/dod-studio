@@ -8,7 +8,7 @@
 // went wrong — is authored here). Scoped to the modules studio's
 // Tauri layer actually calls (maps::map_fetch, shared::hlae_ffmpeg,
 // obs::session), plus the user-facing output of the real command-line
-// binaries (`preview_cli`, `dod-studio-cli`, `check_maps`, `check_cfgs`; see
+// binaries (`dod-studio-cli`, `check_maps`, `check_cfgs`; see
 // the `bin/` sections below). Not in scope: the dev-only binaries
 // (`dod-studio-dump`, `dod-studio-inspect`, `strip_decals`) and
 // `native/examples/`, whose output is for the developer running them
@@ -665,6 +665,11 @@ pub const RENAME_NOT_IN_PLACE: &str =
     "a demo is only renamed within its own folder, never moved to another";
 pub const RENAME_SOURCE_GONE: &str = "the demo is no longer there";
 pub const RENAME_TARGET_EXISTS: &str = "a file with the new name is already there";
+/// Why each demo of an Undo stayed put when another program held the
+/// batch's undo log open (#1945); the activity log gets the error itself
+/// ([`rename_undo_journal_busy`]).
+pub const RENAME_UNDO_LOG_BUSY: &str =
+    "another program has the undo log open, so nothing was put back; try Undo again";
 
 pub fn rename_bad_name(name: &str) -> String {
     format!("`{name}` isn't a usable demo name")
@@ -682,6 +687,14 @@ pub fn rename_undo_waiting(count: usize, log: impl Display) -> String {
 pub fn rename_undo_given_up(count: usize, log: impl Display) -> String {
     format!(
         "[Rename Demos] {count} rename(s) still could not be undone and were given up; the next Undo reaches the batch before (log {log})"
+    )
+}
+
+/// Undo could not take a running batch's journal aside, so it put nothing
+/// back (#1945).
+pub fn rename_undo_journal_busy(log: impl Display, err: impl Display) -> String {
+    format!(
+        "[Rename Demos] Undo put nothing back: the journal of `{log}` could not be taken aside ({err}); try again"
     )
 }
 
@@ -734,6 +747,25 @@ pub fn completion_via_folders(done_marker: bool, exit_trigger: bool) -> String {
 
 pub fn obs_recording_game_waited(waited_ms: u128) -> String {
     format!("[OBS] Recording; the game waited {waited_ms} ms for it and plays on")
+}
+
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// goes on (#2071). Neutral on why: the start can fail on Studio's side too.
+pub fn obs_not_recording_game_plays_on(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms and plays on unrecorded"
+    )
+}
+
+/// The go-ahead's line when the clip's recording did not start and the batch
+/// ends in the same pass (a Cancel, or OBS lost or refusing), whose own line
+/// says why (#2071).
+pub fn obs_not_recording_batch_ends(waited_ms: u128) -> String {
+    format!(
+        "[OBS] Not recording: this clip's recording did not start; the game waited {waited_ms} \
+         ms, and the batch ends"
+    )
 }
 
 pub fn hold_sent(command: impl Display) -> String {
@@ -1258,91 +1290,6 @@ pub fn maps_fetch_failed(map: impl Display, err: impl Display) -> String {
     format!("  {:<24} FAILED: {}", map, err)
 }
 
-// ── bin/preview_cli/main.rs (#237) ────────────────────────────────────────
-
-pub const PREVIEW_DROP_PROMPT: &str =
-    "Drag and drop demo files or directories into this window and press Enter.";
-pub const PREVIEW_BLANK_TO_EXIT: &str = "(To exit without processing, leave blank and press Enter)";
-pub const PREVIEW_INPUT_PROMPT: &str = "> ";
-pub const PREVIEW_PRESS_ENTER_TO_EXIT: &str = "\nPress Enter to exit...";
-pub const PREVIEW_UNNAMED_PLAYER: &str = "<unnamed>";
-pub const PREVIEW_ALL_PLAYERS_HINT: &str =
-    "  HLTV demo: bookmarking all players. Re-run with --player to narrow it to one.";
-pub const PREVIEW_ROSTER_HEADER: &str =
-    "  players with highlights (pass one to --player, by name or index):";
-
-pub fn preview_create_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to create output directory {}: {}", dir, err)
-}
-
-pub fn preview_output_dir(dir: impl Display) -> String {
-    format!("Output directory: {}", dir)
-}
-
-pub fn preview_read_dir_failed(dir: impl Display, err: impl Display) -> String {
-    format!("Failed to read directory {}: {}", dir, err)
-}
-
-pub fn preview_skipped_not_dem(path: impl Display) -> String {
-    format!("Skipped: {} — not a .dem file", path)
-}
-
-pub fn preview_skipped_not_found(path: impl Display) -> String {
-    format!("Skipped: {} — not found or not accessible", path)
-}
-
-pub fn preview_batch_complete(processed: usize, skipped: usize) -> String {
-    format!(
-        "\nBatch Complete\n  Processed: {}  |  Skipped: {}",
-        processed, skipped
-    )
-}
-
-pub fn preview_roster_row(index: usize, kills: u32, streaks: usize, name: impl Display) -> String {
-    format!("    {index:>3}  {kills:>3} kills in {streaks:>2} streaks   {name}")
-}
-
-pub fn preview_processing(name: impl Display) -> String {
-    format!("Processing: {}", name)
-}
-
-pub fn preview_skipped_unreadable(name: impl Display, err: impl Display) -> String {
-    format!("  Skipped: {} — could not read it as a demo: {}", name, err)
-}
-
-pub fn preview_player_ignored_for_pov(name: impl Display) -> String {
-    format!(
-        "  Note: {} is a POV demo — --player ignored (its camera is already one player's)",
-        name
-    )
-}
-
-pub fn preview_skipped_no_highlights(name: impl Display) -> String {
-    format!("  Skipped: {} — no highlights found", name)
-}
-
-pub fn preview_skipped_no_player_match(name: impl Display, want: impl Display) -> String {
-    format!(
-        "  Skipped: {} — no highlights for a player matching \"{}\"",
-        name, want
-    )
-}
-
-pub fn preview_bookmarking_only(name: impl Display, index: impl Display) -> String {
-    format!(
-        "  Bookmarking only {} (index {}) — the camera stays with the auto-director",
-        name, index
-    )
-}
-
-pub fn preview_saved(name: impl Display) -> String {
-    format!("  Saved: {}", name)
-}
-
-pub fn preview_write_failed(name: impl Display, err: impl Display) -> String {
-    format!("  Failed to write {}: {}", name, err)
-}
-
 // ── bin/cli.rs (dod-studio-cli, #237) ─────────────────────────────────────
 // The Markdown report's headings and table columns are the report's layout,
 // not messages, and stay in cli.rs; so does clap's `--help` text, which is the
@@ -1360,6 +1307,15 @@ pub fn cli_error(err: impl Display) -> String {
 
 pub fn cli_error_analyzing(path: impl Display, err: impl Display) -> String {
     format!("Error analyzing {}: {}", path, err)
+}
+
+/// A demo whose deaths came before their spawns: those lives are left out of
+/// the report's lifespans (#1998).
+pub fn cli_invalid_lifespans(path: impl Display, count: usize) -> String {
+    let lives = if count == 1 { "life" } else { "lives" };
+    format!(
+        "Warning: {path}: {count} {lives} left out of the lifespans (each death is stamped before its spawn)"
+    )
 }
 
 pub fn cli_analyzing_input(path: impl Display) -> String {
@@ -2111,6 +2067,15 @@ pub fn cleanup_primer_demo_failed(
 ) -> String {
     format!(
         "⚠️ **Cleanup** — could not remove {demo} after retrying: {why} (auto_clear_temp_demos left it behind; hl.exe may still have had it open)"
+    )
+}
+
+/// The `_preview.dem` copies an older Launch Preview patched, cleared
+/// (`shared::paths::remove_old_previews`, #2269).
+pub fn old_previews_removed(count: usize, dir: impl std::fmt::Display) -> String {
+    format!(
+        "🧹 **Cleanup** — removed {count} old Launch Preview cop{} from `{dir}`",
+        if count == 1 { "y" } else { "ies" }
     )
 }
 

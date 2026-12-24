@@ -70,11 +70,13 @@ pub struct CatchUpStart {
 }
 
 /// Planned manifests in `dir` that can be mapped back to highlights. One
-/// written before the highlight ids existed cannot, and is left alone.
+/// written before the highlight ids existed cannot, and is left alone; a
+/// Test Capture's never marks a highlight or feeds its take back (#2113).
 fn catchable_in(dir: &Path) -> Vec<CaptureManifest> {
     crate::manifest_file::read_planned_in(dir)
         .into_iter()
         .filter(|m| !m.streak_uids.is_empty() && !m.blocks.is_empty())
+        .filter(|m| !crate::test_capture::is_test_session(&m.session_id))
         .collect()
 }
 
@@ -281,6 +283,22 @@ mod tests {
         assert_eq!(captured, vec![true, false]);
 
         // Rewritten as unwatched, so the next start leaves it alone.
+        assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
+    }
+
+    #[test]
+    fn a_test_capture_is_never_caught_up() {
+        let manifests = Scratch::new("catch_up_test_capture");
+        let takes = Scratch::new("catch_up_test_capture_takes");
+        let done = takes.path().join("b0");
+        std::fs::create_dir_all(&done).unwrap();
+        std::fs::write(done.join("00000.tga"), b"x").unwrap();
+        let m = manifest(
+            "test_capture_20261217_100000",
+            vec![block(&done, 0, vec![0])],
+            &["u0"],
+        );
+        crate::manifest_file::write_in(&manifests, &m, "planned", None).unwrap();
         assert!(catch_up_in(&manifests, None, &no_log()).is_empty());
     }
 

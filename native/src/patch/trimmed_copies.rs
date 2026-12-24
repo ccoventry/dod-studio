@@ -50,7 +50,7 @@ const MAP_MARKER: &str = "map";
 /// [`map_tag`] when the map's `.bsp` isn't there to read.
 const NO_MAP_TAG: &str = "none";
 /// Each copy's name: the original's stem with this after it.
-const COPY_SUFFIX: &str = "_trimmed";
+pub const COPY_SUFFIX: &str = "_trimmed";
 
 /// The engine a demo is going to: its limit, and where its maps are.
 #[derive(Debug, Clone)]

@@ -646,7 +646,7 @@ mod tests {
     /// `ping` of its own address, ended afterwards.
     #[cfg(windows)]
     #[test]
-    #[ignore]
+    #[ignore = "needs the WMI service; starts pings"]
     fn a_timed_out_call_never_leaves_a_process_unaccounted_for() {
         for (i, millis) in (150..=350).step_by(10).enumerate() {
             let address = format!("127.0.0.{}", i + 10);
@@ -679,7 +679,7 @@ mod tests {
     /// A real `Win32_Process.Create`: ignored, as it needs the WMI service.
     #[cfg(windows)]
     #[test]
-    #[ignore]
+    #[ignore = "needs the WMI service"]
     fn starts_a_process_through_wmi() {
         let mut cmd = Command::new("cmd.exe");
         cmd.args(["/c", "exit", "0"]).env("SteamAppId", "30");
