@@ -299,12 +299,52 @@ describe('Repair and Repair & Split from the queue', () => {
   const original = demo('damaged.dem');
   const repaired = demo('damaged_repaired.dem');
 
-  function repair(q, copies = { remember: vi.fn() }) {
+  function repair(q, copies = { remember: vi.fn() }, pieces = { rememberPieces: vi.fn() }) {
     return createQueueRepair({
       getDemos: q.getDemos, removeDemo: q.removeDemo, scan: q.scan,
-      getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(), copies,
+      getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(), copies, pieces,
     });
   }
+
+  it('a kept Repair & Split whose copy is _repaired-2.dem has Add its maps offer its pieces, and Add its repair that copy, not the older _repaired.dem', async () => {
+    const second = 'C:/demos/damaged_repaired-2.dem';
+    const written = [
+      { path: 'C:/demos/damaged_repaired-2_split1_anzio.dem', index: 0 },
+      { path: 'C:/demos/damaged_repaired-2_split2_flash.dem', index: 1 },
+    ];
+    repairThenSplit.mockResolvedValueOnce({ result: { verdict: 'repaired', written: second, holes: [1] }, written });
+    // Every file is on disk, the older damaged_repaired.dem too; native's
+    // split check reads only that older copy's pieces, and finds none.
+    const exist = vi.fn(async (paths) => paths.map(() => true));
+    const clock = { ms: 0 };
+    const { createRepairedCopyCheck } = await import('./repaired_copy.js');
+    const { createSplitStatusCheck, RECHECK_AFTER_MS } = await import('./split_status.js');
+    const copies = createRepairedCopyCheck({ exist, now: () => clock.ms });
+    const native = vi.fn(async () => ({ split: false, files: [] }));
+    const pieces = createSplitStatusCheck({ ask: native, exist, now: () => clock.ms });
+    const q = queueWith([original], { result: { ok: true, cancelled: true } });
+    expect(await repair(q, copies, pieces).repairAndSplitQueuedDemo(original)).toBe(false);
+    expect(q.demos).toEqual([original]);
+    const files = ['damaged_repaired-2_split1_anzio.dem', 'damaged_repaired-2_split2_flash.dem'];
+    expect(pieces.last(original.path)).toEqual({ split: true, files });
+    expect(copies.last(original.path)).toBe(second);
+    // Asked again once the answers are old: still the files it wrote.
+    clock.ms = RECHECK_AFTER_MS + 1;
+    expect(await pieces.check(original.path, ['dod_anzio', 'dod_flash'])).toEqual({ split: true, files });
+    expect(native).not.toHaveBeenCalled();
+    expect(await copies.check(original.path)).toBe(second);
+  });
+
+  it('a Repair & Split kept because a piece was deleted remembers nothing', async () => {
+    const piece = demo('damaged_repaired_split1_anzio.dem');
+    repairThenSplit.mockResolvedValueOnce({ result: { verdict: 'repaired', written: repaired.path, holes: [1] }, written: [{ path: piece.path, index: 0 }] });
+    const copies = { remember: vi.fn() };
+    const pieces = { rememberPieces: vi.fn() };
+    const q = queueWith([original]);
+    expect(await repair(q, copies, pieces).repairAndSplitQueuedDemo(original)).toBe(false);
+    expect(copies.remember).not.toHaveBeenCalled();
+    expect(pieces.rememberPieces).not.toHaveBeenCalled();
+  });
 
   it('a kept repair whose copy is _repaired-2.dem has Add its repair offer that file', async () => {
     const second = 'C:/demos/damaged_repaired-2.dem';

@@ -39,6 +39,18 @@ describe('createRepairedCopyCheck (#1735)', () => {
     expect(await copy.check('C:/d/m.dem')).toBe('C:/d/m_repaired.dem');
   });
 
+  it('keeps a copy remembered while a check is under way over that check\'s older answer (#1735)', async () => {
+    let answer;
+    const exist = vi.fn().mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValue([true, true]);
+    const copy = createRepairedCopyCheck({ exist });
+    const check = copy.check('C:/d/m.dem');
+    await vi.waitFor(() => expect(exist).toHaveBeenCalledWith(['C:/d/m_repaired.dem']));
+    copy.remember('C:/d/m.dem', 'C:/d/m_repaired-2.dem');
+    answer([true]);
+    expect(await check).toBe('C:/d/m_repaired-2.dem');
+    expect(copy.last('C:/d/m.dem')).toBe('C:/d/m_repaired-2.dem');
+  });
+
   it('answers null when the backend could not tell', async () => {
     const copy = createRepairedCopyCheck({ exist: vi.fn().mockResolvedValue(null) });
     expect(await copy.check('C:/d/m.dem')).toBeNull();

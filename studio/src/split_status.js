@@ -7,8 +7,14 @@
 // Asked when shown, never stored with the scan: a split can happen after the
 // scan and its pieces can be deleted again, so an answer is kept only a few
 // seconds, enough to spare the backend while the queue redraws.
+//
+// The backend looks for pieces named after the demo or after its first
+// repair name (`<name>_repaired.dem`). A kept Repair & Split (#1735) whose
+// repair took another name (`_repaired-2.dem`, an older `_repaired.dem`
+// being there) split that copy, so its pieces are remembered (queue_repair.js)
+// and answered first while they are all there.
 
-import { demoSplitStatus } from './ipc_bridge.js';
+import { demoSplitStatus, filesExist } from './ipc_bridge.js';
 import { createCachedCheck } from './cached_check.js';
 import { fileNameOf } from './path_display.js';
 import { SHORT_MAP_SECONDS } from './split_pane.js';
@@ -19,20 +25,50 @@ export const RECHECK_AFTER_MS = 3000;
 /**
  * @param {object} deps
  *   ask(path, maps) resolves native's `{ split, files }`;
+ *   exist(paths) resolves one boolean per path (ipc_bridge's filesExist), or
+ *   null when it could not tell, for the remembered pieces;
  *   now() the clock in ms (tests pass their own).
- * @returns {{ last(path): object|null, check(path, maps): Promise<object|null> }}
+ * @returns {{ last(path): object|null, check(path, maps): Promise<object|null>, rememberPieces(path, pieces): void }}
  *   `last` is the answer already known for `path`, or null; `check` resolves
  *   a fresh one (or the last, while it is under RECHECK_AFTER_MS old), and
  *   null when the backend could not tell: the caller then keeps suggesting
  *   a split, which is harmless. Two checks of one demo at once share a call.
+ *   `rememberPieces(path, pieces)`: the full paths of the pieces a kept
+ *   Repair & Split of `path` wrote; `check` answers them, split, while every
+ *   one is there, before asking the backend. One remembered while a check
+ *   is under way is not lost to that check's older answer: it asks again.
  */
-export function createSplitStatusCheck({ ask, now = () => Date.now() }) {
-  return createCachedCheck({ ask, keepMs: RECHECK_AFTER_MS, now });
+export function createSplitStatusCheck({ ask, exist = null, now = () => Date.now() }) {
+  const kept = new Map(); // demo path -> the pieces its kept Repair & Split wrote
+  const keptAnswer = async (pieces) => {
+    if (!pieces || !exist) return null;
+    const found = await exist(pieces);
+    const all = Array.isArray(found) && found.length === pieces.length && found.every((f) => f === true);
+    return all ? { split: true, files: pieces.map((p) => fileNameOf(p)) } : null;
+  };
+  const answer = async (path, maps) => {
+    const pieces = kept.get(path);
+    const remembered = await keptAnswer(pieces);
+    const result = remembered ?? (await ask(path, maps));
+    // Pieces remembered meanwhile are newer than what this check read.
+    return kept.get(path) === pieces ? result : answer(path, maps);
+  };
+  const cached = createCachedCheck({ ask: answer, keepMs: RECHECK_AFTER_MS, now });
+  return {
+    last: cached.last,
+    check: cached.check,
+    rememberPieces(path, pieces) {
+      if (!pieces?.length) return;
+      kept.set(path, [...pieces]);
+      cached.remember(path, { split: true, files: pieces.map((p) => fileNameOf(p)) });
+    },
+  };
 }
 
 /** Studio's one checker, over IPC, with the auto split's shortest map. */
 export const splitStatus = createSplitStatusCheck({
   ask: (path, maps) => demoSplitStatus(path, maps, SHORT_MAP_SECONDS),
+  exist: (paths) => filesExist(paths),
 });
 
 /** Whether `status` (native's answer, or null when unknown) says split. */

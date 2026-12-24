@@ -24,6 +24,7 @@ import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
 import { repairedCopyStatus } from './repaired_copy.js';
+import { splitStatus } from './split_status.js';
 import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
@@ -38,10 +39,11 @@ const R = STRINGS.REPAIR;
  *   takes the row's Repair away, and its greyed-out Split says why);
  *   optionally addPieces(demo, files) queue_split.js's addSplitPieces, the
  *   Add its maps a damaged row offers once its repair's maps are split
- *   (queue_repair_hint.js), and copies repaired_copy.js's checker, which
- *   learns the copy a kept repair wrote.
+ *   (queue_repair_hint.js), copies repaired_copy.js's checker, which
+ *   learns the copy a kept repair wrote, and pieces split_status.js's, which
+ *   learns the pieces a kept Repair & Split wrote.
  */
-export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, refreshQueue, renderQueue, addPieces = null, copies = repairedCopyStatus }) {
+export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, refreshQueue, renderQueue, addPieces = null, copies = repairedCopyStatus, pieces = splitStatus }) {
   const progress = queueProgress();
 
   // The new demos are in the queue now: put the original's highlight work on
@@ -220,6 +222,14 @@ export function createQueueRepair({ getDemos, removeDemo, scan, getTakeIndex, re
       const from = swap?.from;
       if (from) carryWork(from, written, swap.added, (r) => carryReport(from, r, written.map((w) => w.path)));
     } finally {
+      // The row's Add its maps then offers these pieces, and Add its repair
+      // the copy they were split from, even when the repair took another
+      // name than `<name>_repaired.dem` (an older one there), which is all
+      // native's split check and the copy check look for by themselves.
+      if (!swap && !missing) {
+        copies.remember(demo.path, result.written);
+        pieces.rememberPieces(demo.path, written.map((w) => w.path));
+      }
       endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length), keptLine(R.queueRepairSplitKept, missing));
     }
     return Boolean(swap);

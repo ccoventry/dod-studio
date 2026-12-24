@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ demoSplitStatus: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ demoSplitStatus: vi.fn(), filesExist: vi.fn() }));
 vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 
 const { createSplitStatusCheck, isAlreadySplit, RECHECK_AFTER_MS, pathNextTo, piecesNextTo } = await import('./split_status.js');
@@ -99,5 +99,47 @@ describe('piecesNextTo (#1735, Add its maps)', () => {
 
   it('puts a name next to a demo', () => {
     expect(pathNextTo('D:\\x\\m.dem', 'm_repaired.dem')).toBe('D:\\x\\m_repaired.dem');
+  });
+});
+
+describe('createSplitStatusCheck, the pieces a kept Repair & Split wrote (#1735)', () => {
+  const DEMO = 'C:/demos/m.dem';
+  const PIECES = ['C:/demos/m_repaired-2_split1_armory.dem', 'C:/demos/m_repaired-2_split2_anzio.dem'];
+  const NAMES = ['m_repaired-2_split1_armory.dem', 'm_repaired-2_split2_anzio.dem'];
+
+  it('answers them, split, at once and on every check while they are all there, without asking the backend', async () => {
+    const clock = { ms: 0 };
+    // The backend looks only at m_repaired.dem's pieces, which are not there.
+    const ask = vi.fn(async () => NOT_SPLIT);
+    const exist = vi.fn(async (paths) => paths.map(() => true));
+    const status = createSplitStatusCheck({ ask, exist, now: () => clock.ms });
+    status.rememberPieces(DEMO, PIECES);
+    expect(status.last(DEMO)).toEqual({ split: true, files: NAMES });
+    clock.ms = RECHECK_AFTER_MS + 1;
+    expect(await status.check(DEMO, MAPS)).toEqual({ split: true, files: NAMES });
+    expect(exist).toHaveBeenCalledWith(PIECES);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('asks the backend once one of them is gone', async () => {
+    const clock = { ms: RECHECK_AFTER_MS + 1 };
+    const ask = vi.fn(async () => NOT_SPLIT);
+    const status = createSplitStatusCheck({ ask, exist: vi.fn(async () => [true, false]), now: () => clock.ms });
+    status.rememberPieces(DEMO, PIECES);
+    clock.ms += RECHECK_AFTER_MS + 1;
+    expect(await status.check(DEMO, MAPS)).toEqual(NOT_SPLIT);
+    expect(ask).toHaveBeenCalledWith(DEMO, MAPS);
+  });
+
+  it('keeps pieces remembered while a check is under way over that check\'s older answer', async () => {
+    let answer;
+    const ask = vi.fn().mockReturnValueOnce(new Promise((resolve) => { answer = resolve; })).mockResolvedValue(NOT_SPLIT);
+    const status = createSplitStatusCheck({ ask, exist: vi.fn(async (paths) => paths.map(() => true)) });
+    const check = status.check(DEMO, MAPS);
+    await vi.waitFor(() => expect(ask).toHaveBeenCalled());
+    status.rememberPieces(DEMO, PIECES);
+    answer(NOT_SPLIT);
+    expect(await check).toEqual({ split: true, files: NAMES });
+    expect(status.last(DEMO)).toEqual({ split: true, files: NAMES });
   });
 });

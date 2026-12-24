@@ -8,7 +8,8 @@
 // write a second `_repaired-2.dem`.
 //
 // A kept repair that wrote another name (`_repaired-2.dem`, an older
-// `_repaired.dem` being there) is remembered, and that file offered first.
+// `_repaired.dem` being there) is remembered, and that file offered first,
+// also over a check already under way when it was remembered.
 //
 // Asked when shown, as split_status.js is: the file can be made or deleted
 // after the scan, so an answer is kept only a few seconds.
@@ -45,11 +46,13 @@ export function createRepairedCopyCheck({ exist, now = () => Date.now() }) {
   const cached = createCachedCheck({
     keepMs: RECHECK_AFTER_MS,
     now,
-    ask: async (path) => {
+    ask: async function answer(path) {
       const first = repairedCopyPath(path);
       const wrote = kept.get(path);
       const copies = wrote && wrote !== first ? [wrote, first] : [first];
       const found = await exist(copies);
+      // A copy remembered meanwhile is newer than what this check read.
+      if (kept.get(path) !== wrote) return answer(path);
       if (!Array.isArray(found)) return null;
       return copies.find((_, i) => found[i] === true) ?? null;
     },

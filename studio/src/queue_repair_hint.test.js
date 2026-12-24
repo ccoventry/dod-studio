@@ -100,6 +100,31 @@ describe('damagedRepairHint, Add its maps for a repair split past the damage (#1
     expect(addPieces).toHaveBeenCalledWith(oneMap, FILES);
   });
 
+  it("offers a kept Repair & Split's _repaired-2 pieces, and not the older _repaired.dem, once they are remembered", async () => {
+    const { createSplitStatusCheck } = await import('./split_status.js');
+    const { createRepairedCopyCheck } = await import('./repaired_copy.js');
+    // Every file is there, the older one_repaired.dem too; native finds no
+    // pieces of that older copy.
+    const exist = vi.fn(async (paths) => paths.map(() => true));
+    const status = createSplitStatusCheck({ ask: vi.fn(async () => ({ split: false, files: [] })), exist });
+    const copy = createRepairedCopyCheck({ exist });
+    const wrote = ['C:/demos/one_repaired-2_split1_anzio.dem', 'C:/demos/one_repaired-2_split2_flash.dem'];
+    status.rememberPieces(oneMap.path, wrote);
+    copy.remember(oneMap.path, 'C:/demos/one_repaired-2.dem');
+    const addPieces = vi.fn(async () => true);
+    const el = damagedRepairHint(oneMap, { repair: vi.fn(), repairSplit: vi.fn(), addRepair: vi.fn(), addPieces }, { status, repairable: scannedTwo, copy });
+    await settle();
+    const names = ['one_repaired-2_split1_anzio.dem', 'one_repaired-2_split2_flash.dem'];
+    const add = el.children.find((c) => c.textContent === STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES);
+    expect(el.hidden).toBe(false);
+    expect(add.hidden).toBe(false);
+    expect(add.title).toBe(STRINGS.WORKSPACE.multiMapAddPiecesTitle(names));
+    expect(el.children.find((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON).hidden).toBe(true);
+    add.click();
+    await settle();
+    expect(addPieces).toHaveBeenCalledWith(oneMap, names);
+  });
+
   it('hides the whole hint as before when no Add its maps handler is wired, and leaves it to queue_multimap.js on a two-map row', async () => {
     const el = damagedRepairHint(oneMap, { repair: vi.fn(), repairSplit: vi.fn() }, { status: splitDone, repairable: scannedTwo });
     await settle();
