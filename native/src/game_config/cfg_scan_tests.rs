@@ -282,6 +282,68 @@ fn a_userconfig_execd_from_autoexec_cfg_counts() {
     assert!(scan.unreferenced.is_empty(), "{:?}", scan.unreferenced);
 }
 
+/// `config.cfg` runs after `autoexec.cfg` (`docs/goldsrc_dod_quirks.md`,
+/// "Command Precedence"), so for a cvar both set, config.cfg's value holds.
+#[test]
+fn a_config_cfg_value_wins_over_autoexec_cfg() {
+    let dir = scratch("config_after_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "r_decals \"100\"\n").unwrap();
+    std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
+
+    let effective = scan(&dir).effective("r_decals").unwrap().clone();
+    assert_eq!(effective.value, "300");
+    assert_eq!(effective.file_name(), "config.cfg");
+}
+
+#[test]
+fn a_userconfig_execd_from_config_cfg_wins_over_autoexec_cfg() {
+    let dir = scratch("userconfig_after_autoexec");
+    std::fs::write(dir.join("autoexec.cfg"), "r_decals \"100\"\n").unwrap();
+    std::fs::write(
+        dir.join("config.cfg"),
+        "r_decals \"300\"\nexec userconfig.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "r_decals \"0\"\n").unwrap();
+
+    let effective = scan(&dir).effective("r_decals").unwrap().clone();
+    assert_eq!(effective.value, "0");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+}
+
+/// The game runs a config at every `exec` of it, so one that both
+/// autoexec.cfg and config.cfg exec runs again after config.cfg and its
+/// value holds.
+#[test]
+fn a_userconfig_execd_from_autoexec_and_config_cfg_counts_at_its_last_run() {
+    let dir = scratch("userconfig_twice");
+    std::fs::write(dir.join("autoexec.cfg"), "exec userconfig.cfg\n").unwrap();
+    std::fs::write(
+        dir.join("config.cfg"),
+        "fps_max \"100\"\nexec userconfig.cfg\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("userconfig.cfg"), "fps_max \"60\"\n").unwrap();
+
+    let scan = scan(&dir);
+    let effective = scan.effective("fps_max").unwrap();
+    assert_eq!(effective.value, "60");
+    assert_eq!(effective.file_name(), "userconfig.cfg");
+    assert!(scan.unreferenced.is_empty(), "{:?}", scan.unreferenced);
+}
+
+#[test]
+fn a_renamed_name_in_a_config_execd_twice_is_listed_once() {
+    let dir = scratch("renamed_twice");
+    std::fs::write(dir.join("autoexec.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(dir.join("config.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(dir.join("movie.cfg"), "dodstudio_hide_scoreboard 1\n").unwrap();
+
+    let scan = scan(&dir);
+    assert_eq!(scan.renamed.len(), 1, "{:?}", scan.renamed);
+    assert_eq!(scan.renamed[0].file_name(), "movie.cfg");
+}
+
 fn init(commands: &[&str]) -> Vec<String> {
     commands.iter().map(|c| c.to_string()).collect()
 }

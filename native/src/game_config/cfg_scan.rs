@@ -28,18 +28,23 @@ use std::path::{Path, PathBuf};
 /// app's init commands, is worth telling the user about.
 pub const WATCHED_CVARS: &[&str] = &["r_decals", "mirv_fov", "default_fov"];
 
-/// Configs the engine executes on its own at start-up. Everything else is only
-/// reached by being `exec`'d from one of these.
+/// The configs that run at start-up without an `exec` from another config,
+/// in the order the game runs them; everything else is only reached by being
+/// `exec`'d from one of these. Order matters: the last value for a cvar wins.
 ///
-/// `valve.rc` is the engine's own first `exec` (`Host_Init`); `autoexec.cfg`
-/// and `config.cfg` run at start too (`docs/goldsrc_dod_quirks.md`, "Command
-/// Precedence"). `userconfig.cfg` is not one of them: the game runs it only
-/// through an `exec` line, so it is followed like any other `exec`. The usual
-/// one is the `exec userconfig.cfg` the engine writes as the last line of each
-/// `config.cfg` it saves (`Host_WriteConfiguration` in ReHLDS, a rebuild of
-/// the engine). With no such line the game leaves it unrun: the #2214 test
-/// run saw it not run by itself on both builds (#2273).
-const ENTRY_POINTS: &[&str] = &["valve.rc", "config.cfg", "autoexec.cfg"];
+/// `valve.rc` first: it is the engine's own first `exec` (`Host_Init`), and
+/// the stock one execs `autoexec.cfg` at boot. `autoexec.cfg` is listed too,
+/// for a mod folder with no `valve.rc` of its own (the `valve` fallback
+/// folder is not modelled). `config.cfg` last: it runs once the command line
+/// is done (`ForceReloadProfile`), after `autoexec.cfg`
+/// (`docs/goldsrc_dod_quirks.md`, "Command Precedence"). `userconfig.cfg` is
+/// not one of them: the game runs it only through an `exec` line, so it is
+/// followed like any other `exec`. The usual one is the `exec userconfig.cfg`
+/// the engine writes as the last line of each `config.cfg` it saves
+/// (`Host_WriteConfiguration` in ReHLDS, a rebuild of the engine). With no
+/// such line the game leaves it unrun: the #2214 test run saw it not run by
+/// itself on both builds (#2273).
+const ENTRY_POINTS: &[&str] = &["valve.rc", "autoexec.cfg", "config.cfg"];
 
 /// Bounds on following `exec` chains, so a config that execs itself — or a
 /// folder of hundreds — cannot turn a scan into a hang.
@@ -1031,7 +1036,7 @@ pub fn scan(game_dir: &Path) -> CfgScan {
     for entry in ENTRY_POINTS {
         let path = game_dir.join(entry);
         if path.is_file() {
-            read_config(&path, &dirs, 0, &mut visited, &mut out, true);
+            read_config(&path, &dirs, &mut Vec::new(), &mut visited, &mut out, true);
         }
     }
 
@@ -1131,7 +1136,8 @@ pub struct InitialExec {
     pub file: Option<PathBuf>,
     /// Every assignment in it, and in the files it execs in turn, in the
     /// order the game runs them. Bounded like the start-up scan: depth, file
-    /// count and size, and each file read once, so an exec loop ends.
+    /// count and size, and no `exec` of a file already open up the chain, so
+    /// an exec loop ends.
     pub settings: Vec<CvarSetting>,
     /// Every renamed console name in those files, as the start-up scan
     /// lists them (#1819: a project's own cfg is often exec'd only here).
@@ -1146,7 +1152,14 @@ pub fn follow_initial_exec(game_dir: &Path, command: &str) -> Option<InitialExec
     let file = resolve_exec(&dirs, &target);
     let mut out = CfgScan::default();
     if let Some(path) = &file {
-        read_config(path, &dirs, 0, &mut HashSet::new(), &mut out, true);
+        read_config(
+            path,
+            &dirs,
+            &mut Vec::new(),
+            &mut HashSet::new(),
+            &mut out,
+            true,
+        );
     }
     Some(InitialExec {
         command: command.trim().to_string(),
@@ -1189,20 +1202,23 @@ fn resolve_exec(dirs: &[PathBuf], target: &str) -> Option<PathBuf> {
 }
 
 /// `dirs` are the folders an `exec` inside the file is looked for in.
+/// `chain` is the files open above this one: an `exec` of one of them is a
+/// loop and is not followed. A file exec'd from two places is read at each,
+/// as the game runs it at each. `visited` gathers every file reached, for the
+/// configs nothing runs, and a renamed name is listed on a file's first read.
 fn read_config(
     path: &Path,
     dirs: &[PathBuf],
-    depth: usize,
+    chain: &mut Vec<PathBuf>,
     visited: &mut HashSet<PathBuf>,
     out: &mut CfgScan,
     auto_executed: bool,
 ) {
-    if depth > MAX_DEPTH || out.files_read >= MAX_FILES {
+    let key = normalise(path);
+    if chain.len() > MAX_DEPTH || out.files_read >= MAX_FILES || chain.contains(&key) {
         return;
     }
-    if !visited.insert(normalise(path)) {
-        return;
-    }
+    let first_read = visited.insert(key.clone());
     if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE_BYTES {
         return;
     }
@@ -1210,6 +1226,7 @@ fn read_config(
         return;
     };
     out.files_read += 1;
+    chain.push(key);
 
     for (index, raw) in text.lines().enumerate() {
         for command in commands_in(raw) {
@@ -1220,7 +1237,7 @@ fn read_config(
             // Ahead of the bind/alias skip: an old name in a bind matters
             // just the same, only later, when the key is pressed.
             for (old, new) in super::console_prefix::old_names_in(&command) {
-                if out.renamed.len() < MAX_SETTINGS {
+                if first_read && out.renamed.len() < MAX_SETTINGS {
                     out.renamed.push(RenamedConsoleName {
                         old,
                         new,
@@ -1236,7 +1253,7 @@ fn read_config(
 
             if head_lower == "exec" {
                 if let Some(next) = words.get(1).and_then(|t| resolve_exec(dirs, t)) {
-                    read_config(&next, dirs, depth + 1, visited, out, auto_executed);
+                    read_config(&next, dirs, chain, visited, out, auto_executed);
                 }
                 continue;
             }
@@ -1267,6 +1284,7 @@ fn read_config(
             });
         }
     }
+    chain.pop();
 }
 
 /// Split one config line into the commands the engine would run, in the

@@ -910,9 +910,9 @@ whole list; the signed-off one, with the names open PRs add, is on #555.
   name and writes the file back with the new names.
 - **Your own `.cfg` files are never changed.** The Commands tab's warnings list
   every line in `config.cfg`, `autoexec.cfg` and the configs they `exec`
-  (such as `userconfig.cfg` or `movie.cfg`) that still uses an old name, with the name
-  that replaced it. Typing an old name in Initial or Scheduled Commands
-  suggests the new one.
+  (such as `userconfig.cfg` or `movie.cfg`) that still uses an old name,
+  with the name that replaced it. Typing an old name in Initial or Scheduled
+  Commands suggests the new one.
 
 **Renamed since:** `ds_hud_hide_hints` is `ds_hud_hide_mg_hint` (#1819): the
 hint box it also hid has `ds_hud_hints_follow_ah` now. `ds_view_use_cl_bob`
