@@ -465,6 +465,9 @@ pub fn poll() {
     // Patches Core.dll's packet loop once viewdemo loads it, and logs each
     // load's time (#798).
     crate::fast_load::poll();
+    // Patches Core.dll's directory count read, so a cut-off demo loads after
+    // another demo (#1983).
+    crate::demo_directory_reset::poll();
     // Patches DemoPlayer.dll's dictionary grow once viewdemo loads it (#1392).
     crate::demoplayer_dict_cache::keep_installed();
     // Only until playdemo is wrapped, normally already done at install.

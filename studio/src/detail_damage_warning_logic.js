@@ -16,6 +16,14 @@ export function damagedParts(parts) {
     .map(({ demo, index }) => ({ demo, index, clock: clockFloor(demo.damage.read_up_to_secs) }));
 }
 
+/** Whether the warning's after-roll note tells the user to repair first, for
+ *  what the Repair buttons offer (queue_repair_hint.js's `onOffer`): a repair
+ *  offered for a gap, which brings back what comes after it. Not for a file
+ *  cut off before its end (#1983): its repair ends at the same cut. Pure. */
+export function tellsToRepairFirst(offer) {
+  return offer === 'offered';
+}
+
 /** Seconds a highlight's capture runs past its last kill: Stop Trail (the
  *  recording's tail) plus Post-roll (the game's wait before moving on), the
  *  sum native's patch builder adds to a clip's end. Pure. */
