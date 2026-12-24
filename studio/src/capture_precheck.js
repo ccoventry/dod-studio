@@ -19,6 +19,7 @@ export function precheckLine(step, done = 0, total = 0) {
     case 'disk': return S.DISK;
     case 'demos': return total > 0 ? S.demosCounted(Math.min(done, total), total) : S.DEMOS;
     case 'maps': return S.MAPS;
+    case 'repair': return S.repairing(Math.min(done + 1, total), total);
     case 'paths': return S.PATHS;
     case 'game': return S.GAME;
     case 'steam': return S.STEAM;

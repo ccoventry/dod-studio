@@ -31,6 +31,17 @@ pub fn damaged_demo_plays(
     )
 }
 
+/// A demo cut off before its end that a batch was started with anyway
+/// (#1983), in the words Studio uses for one everywhere: `cut_at` is where, on
+/// the playback clock.
+pub fn cut_off_demo_plays_to_cut(demo: impl Display, cut_at: impl Display) -> String {
+    format!(
+        "⚠️ **Damaged demo** — `{demo}`: cut off at {cut_at}. It plays up to there. \
+         Repair it if it won't open from the game's console. \
+         A clip past the cut has nothing to capture."
+    )
+}
+
 /// Why a damaged demo over the limit can't play: the trim needs a whole demo.
 pub fn damaged_over(peak: u32, repairable: bool) -> String {
     let way_out = if repairable {
@@ -55,5 +66,15 @@ mod tests {
         assert!(plays.contains("what comes after the damage wasn't counted"));
         assert!(damaged_over(300, true).contains("Damaged · Repair"));
         assert!(damaged_over(300, false).ends_with("Repair can't fix this damage"));
+    }
+
+    #[test]
+    fn a_cut_off_demos_line_says_it_plays_up_to_the_cut() {
+        assert_eq!(
+            cut_off_demo_plays_to_cut("a.dem", "6:50"),
+            "⚠️ **Damaged demo** — `a.dem`: cut off at 6:50. It plays up to there. \
+             Repair it if it won't open from the game's console. \
+             A clip past the cut has nothing to capture."
+        );
     }
 }
