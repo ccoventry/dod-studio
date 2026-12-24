@@ -170,7 +170,7 @@ describe('askAnalyzerDemo', () => {
       expect(rules, sel).toHaveLength(1);
       return Number(rules[0][1]);
     };
-    const order = ['\\.modal', '#movie-copy-modal', '#analyzer-choice-modal', '#unsaved-changes-modal', '#themed-confirm-modal'].map(level);
+    const order = ['\\.modal', '#movie-copy-modal', '#clear-all-modal', '#analyzer-choice-modal', '#unsaved-changes-modal', '#themed-confirm-modal'].map(level);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(new Set(order).size).toBe(order.length);
   });
