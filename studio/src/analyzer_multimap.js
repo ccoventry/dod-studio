@@ -25,9 +25,9 @@ export function multiMapList(report) {
   return maps.length > 1 ? maps : null;
 }
 
-/** How many kills the analysed first map of `report` holds: every kill
- *  lands in its killer's highlights (`kill_streaks`), so their kills add up
- *  to the demo's. Null when the report has no player list to count. */
+/** How many enemy kills the analysed first map of `report` holds, from its
+ *  players' highlights (`kill_streaks`: teamkills and world kills aren't in
+ *  them). Null when the report has no player list to count. */
 export function firstMapKills(report) {
   const players = report?.state?.players;
   if (!Array.isArray(players)) return null;

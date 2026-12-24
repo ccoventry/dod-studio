@@ -60,13 +60,13 @@ describe('firstMapKills', () => {
 describe('multiMapNotice when the first map has no kills', () => {
   const maps = ['dod_armory', 'dod_armory', 'dod_armory'];
 
-  it('says the first map has no kills, and keeps Split now', () => {
+  it('says no one gets a kill on the first map, and keeps Split now', () => {
     const notice = multiMapNotice(maps, { split: false, files: [] }, 0);
     expect(notice).toEqual({
       split: false,
       quiet: false,
-      text: 'This demo recorded 3 maps (dod_armory, dod_armory, dod_armory). Only the first is analysed, and it has '
-        + 'no kills: everything after the map change is left out. Split it to use the rest.',
+      text: 'This demo recorded 3 maps (dod_armory, dod_armory, dod_armory). Only the first is analysed, and no one '
+        + 'gets a kill on it before the map change: everything after it is left out. Split it to use the rest.',
     });
   });
 
@@ -75,7 +75,7 @@ describe('multiMapNotice when the first map has no kills', () => {
     expect(notice.split).toBe(true);
     expect(notice.quiet).toBe(false);
     expect(notice.text).toBe('This demo recorded 3 maps (dod_armory, dod_armory, dod_armory) and was already split. '
-      + 'This report covers only the first, which has no kills: open the split demos for the rest.');
+      + 'This report covers only the first, where no one gets a kill: open the split demos for the rest.');
     expect(notice.title).toBe('Split next to it into: a_dod_armory_3.dem');
   });
 
@@ -84,7 +84,7 @@ describe('multiMapNotice when the first map has no kills', () => {
     expect(multiMapNotice(maps, split, 4)).toMatchObject({ split: true, quiet: true, text: expect.stringContaining('This report covers the first.') });
     expect(multiMapNotice(maps, split, null).quiet).toBe(true);
     expect(multiMapNotice(maps, null, 4).text).toContain('Split it to use the rest.');
-    expect(multiMapNotice(maps, null, 4).text).not.toContain('no kills');
+    expect(multiMapNotice(maps, null, 4).text).not.toContain('no one gets a kill');
   });
 });
 
