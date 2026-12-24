@@ -963,6 +963,18 @@ pub fn game_left_open(pid: u32, lines: impl Display) -> String {
     format!("[HLAE] Left the game open (PID {pid}): `{lines}`")
 }
 
+/// `taskkill` refused to end a process that is still running, or could not
+/// run at all (#2148). Launch and capture both end processes this way.
+pub fn taskkill_failed(pid: u32, why: impl Display) -> String {
+    format!("[process] Could not end process {pid} with taskkill: {why}")
+}
+
+/// The batch's game was still listed once the wait after ending it ran out
+/// (#2148), worded as [`launcher_still_running`].
+pub fn game_still_running_after_kill(pid: u32, secs: u64) -> String {
+    format!("[capture] The game (PID {pid}) was still running {secs} s after it was ended")
+}
+
 pub fn game_unreachable_to_stop(pid: u32, outcome: impl std::fmt::Debug) -> String {
     format!(
         "[HLAE] Could not reach the game (PID {pid}) to stop its recording and demo: {outcome:?}"
