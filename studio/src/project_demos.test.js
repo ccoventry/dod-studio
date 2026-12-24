@@ -451,6 +451,46 @@ describe('a demo switched to a copy while its split runs', () => {
   });
 });
 
+// A relocated row's analyzer cache entry follows it and the queue is grouped
+// again, so its match and half come back without a scan (#1973).
+describe('a relocated row is handed on for its match and half', () => {
+  it('Use found copy hands on the rows it moved, and not the ones it left', async () => {
+    const [a, b] = [missingRow('a.dem', 'E:/a.dem'), missingRow('b.dem', 'E:/b.dem')];
+    const onRelocated = vi.fn(async () => {});
+    const app = setUp([a, b], { onRelocated });
+    matchDemoFiles.mockResolvedValueOnce(['same', 'different']);
+    await app.relocateFound([a, b]);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a.dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('Locate… hands on the row it moved', async () => {
+    const a = missingRow('a.dem');
+    const onRelocated = vi.fn(async () => {});
+    const app = setUp([a], { onRelocated });
+    pickPath.mockResolvedValueOnce('E:/new/a.dem');
+    matchDemoFiles.mockResolvedValueOnce(['same']);
+    await app.locateDemoByHand(a);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/new/a.dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('a switch to identical copies hands on every row it moved', async () => {
+    const a = row('a.dem');
+    const onRelocated = vi.fn(async () => {});
+    const app = setUp([a], { onRelocated });
+    themedConfirm.mockResolvedValueOnce(true);
+    await app.offerIdenticalCopies([{ demo: { path: 'E:/a copy.dem' }, sameAs: a, queued: true }], true);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'E:/a copy.dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('nothing is handed on when no row moved', async () => {
+    const a = missingRow('a.dem', 'E:/a.dem');
+    const onRelocated = vi.fn(async () => {});
+    matchDemoFiles.mockResolvedValueOnce(['different']);
+    await setUp([a], { onRelocated }).relocateFound([a]);
+    expect(onRelocated).not.toHaveBeenCalled();
+  });
+});
+
 describe('identical copies from scans that end close together (#2130)', () => {
   /** themedConfirm as the app's one dialog: a call answers the open one with
    *  its replacedAnswer, when it gave one, and isThemedConfirmOpen follows it. */

@@ -98,7 +98,12 @@ dodstudio_probe.dem instead, deleted afterwards.
 The report (report.md + report.json) and screenshots go to
 <test folder>/game-probe/<timestamp>/, where the test folder is
 the DS_TEST_OUT environment variable, else the system temp
-folder's dodstudio-tests. Exit code 0 when every expect passed and the
+folder's dodstudio-tests. The game gets <that folder>\dod-studio as the hook's
+data folder (DOD_STUDIO_DATA_DIR: its log, players table, analyzer cache,
+window layout and Studio's settings it reads), so a probe never reads or
+writes the user's own (an open Studio asked for a demo's highlights still saves
+them in its own cache); `--owner-data`, or DOD_STUDIO_DATA_DIR already set
+to a full path, keeps that (#2038). Exit code 0 when every expect passed and the
 game neither crashed nor exited early; 1 otherwise; 2 when it refused to run.
 Needs Pillow for screenshots.
 """
@@ -249,14 +254,46 @@ def hook_data_dir(env=os.environ):
     return APPDATA
 
 
-def hook_log_path():
-    """The hook's log for today. `DOD_STUDIO_LOG_DIR`, which the launched game inherits,
+def missing_hook_log(path, gained, owner_data):
+    """What to say when the game wrote nothing to the hook log at `path` (`gained`:
+    what the log got during the run), so its lines and crashes went unread, or None
+    when it did. A hook DLL from before #1923
+    ignores DOD_STUDIO_DATA_DIR and logs in %APPDATA% as before."""
+    if gained:
+        return None
+    older = "" if owner_data else ("; a hook DLL from before #1923 logs elsewhere: pass --owner-data"
+                                   " or set DOD_STUDIO_LOG_DIR")
+    return f"the game wrote no hook log at {path}, so no crash or hook line was seen{older}"
+
+
+def hook_log_path(env=os.environ):
+    """The hook's log for today, for a game launched with `env`. `DOD_STUDIO_LOG_DIR`
     moves it (and the hang reporter's dumps) out of the user's own logs folder, as
     `goldsrc-hooks/src/debug.rs` does, so a test run's output stays in its test folder.
     Without it the log is in the hook's data folder (`hook_data_dir`)."""
-    redirected = os.environ.get("DOD_STUDIO_LOG_DIR")
-    folder = Path(redirected) if redirected else hook_data_dir() / "logs"
+    redirected = env.get("DOD_STUDIO_LOG_DIR")
+    folder = Path(redirected) if redirected else hook_data_dir(env) / "logs"
     return folder / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
+
+
+def game_env(out, *, owner_data, env=os.environ):
+    """The environment the game is launched with: `env`, plus SteamAppId (without it
+    the game fails Steam's authentication at start-up, as Studio's launch knows) and,
+    unless `owner_data` is set or `env` already names a full path, `DOD_STUDIO_DATA_DIR`
+    as `<out>\\dod-studio`, so the hook's files go to the run's folder rather than the
+    user's (#2038). `out` is the run's absolute output folder."""
+    game = {**env, "SteamAppId": "30"}
+    if owner_data:
+        return game
+    inherited = env.get("DOD_STUDIO_DATA_DIR")
+    if inherited and PureWindowsPath(inherited).is_absolute():
+        return game
+    game["DOD_STUDIO_DATA_DIR"] = str(Path(out) / "dod-studio")
+    if inherited:
+        # The hook refuses a relative value and falls back to %APPDATA%, the user's folder.
+        print(f"DOD_STUDIO_DATA_DIR={inherited} is not a full path, so the hook would use the user's "
+              f"own folder: using {game['DOD_STUDIO_DATA_DIR']} instead")
+    return game
 
 
 # ── The game ─────────────────────────────────────────────────────────────────
@@ -795,7 +832,8 @@ def run(args):
     out.mkdir(parents=True, exist_ok=True)
 
     console = Tail(install / "qconsole.log")
-    hooklog = Tail(hook_log_path())
+    env = game_env(out, owner_data=args.owner_data)
+    hooklog = Tail(hook_log_path(env))
     # The same line Studio builds (native::patch::types::build_hlae_process).
     mode = "-full" if args.fullscreen else "-windowed"
     game_cmd = (f"-game {args.game} -insecure {mode} -w {args.width} -h {args.height} "
@@ -818,16 +856,17 @@ def run(args):
     before = pids_named("hl.exe")
     # Checked again at the last moment: the account can change while a run is set up.
     check_account()
-    # SteamAppId and HLAE's own folder as the working directory, as Studio
-    # does: without them the game fails Steam's authentication at start-up.
+    # SteamAppId (in `env`) and HLAE's own folder as the working directory, as
+    # Studio does: without them the game fails Steam's authentication at start-up.
     launcher = subprocess.Popen([
         str(hlae), "-customLoader", "-noGui", "-autoStart",
         "-hookDllPath", str(afx), "-hookDllPath", str(dll),
         "-programPath", str(hl), "-cmdLine", game_cmd,
-    ], cwd=str(hlae.parent), env={**os.environ, "SteamAppId": "30"})
+    ], cwd=str(hlae.parent), env=env)
     report = {
         "started": stamp, "install": args.install, "demo": args.demo, "dll": str(dll),
         "account": args.account_label, "steps": [], "shots": [],
+        "data_dir": str(hook_data_dir(env)),
     }
     pid = None
     try:
@@ -1033,6 +1072,7 @@ def run(args):
             probe_copy.unlink(missing_ok=True)
         report["console_log"] = console.text()[-20000:]
         report["hook_log"] = hooklog.text()[-20000:]
+        report["no_hook_log"] = missing_hook_log(hooklog.path, report["hook_log"], args.owner_data)
         report["crashes"] = [l for l in report["hook_log"].splitlines() if "CRASH:" in l]
     return report, out
 
@@ -1058,6 +1098,8 @@ def write_report(report, out):
     ]
     if report.get("error"):
         lines.append(f"- error: {report['error']}")
+    if report.get("no_hook_log"):
+        lines.append(f"- **{report['no_hook_log']}**")
     for d in report.get("dialogs", []):
         lines.append(f"- **message box open:** {d}")
     lines += ["", "## Steps", ""]
@@ -1095,6 +1137,9 @@ def main():
                         "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059)")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
+    p.add_argument("--owner-data", action="store_true",
+                   help="let the hook use the user's own data folder (%%APPDATA%%\\dod-studio: their "
+                        "players table, analyzer cache, settings and log) instead of <out>\\dod-studio (#2038)")
     p.add_argument("--out", help="report folder (default: $DS_TEST_OUT/game-probe/<timestamp>, else <system temp>/dodstudio-tests/game-probe/<timestamp>)")
     p.add_argument("--check", action="store_true", help="only run the refusal checks")
     args = p.parse_args()
@@ -1108,6 +1153,8 @@ def main():
         print(f"REFUSED: {why}")
         return 2
     ok = write_report(report, out)
+    if report.get("no_hook_log"):
+        print(f"WARNING: {report['no_hook_log']}")
     print(f"{'PASS' if ok else 'FAIL'} -- report: {out / 'report.md'}")
     return 0 if ok else 1
 
