@@ -316,6 +316,29 @@ fn a_map_that_cannot_be_placed_leaves_no_part_file() {
     assert!(!part.exists());
 }
 
+/// A virus scan opens the part file just written: the save waits for it.
+#[cfg(windows)]
+#[test]
+fn a_part_file_held_for_a_moment_is_still_placed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("split_part_held");
+    let part = write_part(&dir.join("m_split1_anzio.dem"), b"a map").unwrap();
+    // Shared for reading and writing, not for a rename.
+    let held = std::fs::File::options()
+        .read(true)
+        .share_mode(3)
+        .open(&part)
+        .unwrap();
+    assert!(move_no_replace(&part, &dir.join("refused.dem")).is_err());
+    let scan = std::thread::spawn(move || {
+        std::thread::sleep(crate::sys::file_in_use::IN_USE_PAUSE);
+        drop(held);
+    });
+    let placed = place_part(&part, &dir, "m_split1_anzio").unwrap();
+    scan.join().unwrap();
+    assert_eq!(std::fs::read(placed).unwrap(), b"a map");
+}
+
 /// Split now on such a demo fails with the reason and writes nothing, so the
 /// queue keeps the demo rather than counting an empty split as done.
 #[test]

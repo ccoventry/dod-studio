@@ -5,6 +5,7 @@
 
 use crate::demo_split::{MapSegment, extract, found_segments, read_error, segments, split_name_at};
 use crate::patch::protocol47::new_part_file;
+use crate::sys::file_in_use::retry_while_in_use;
 use crate::sys::file_move::move_no_replace;
 
 /// One demo a split wrote.
@@ -269,7 +270,8 @@ fn place_part(
         } else {
             dir.join(format!("{name} ({n}).dem"))
         };
-        match move_no_replace(part, &path) {
+        // A virus scan can hold the file just written for a moment (#2013).
+        match retry_while_in_use(|| move_no_replace(part, &path)) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
