@@ -21,10 +21,15 @@ import {
   projectSettingsCopiedLine, projectSettingsDifferLine, projectSettingsFollowedLine, projectSettingsFromSnapshotLine,
 } from './project_log.js';
 import { snapshotInEffect, blockFromSnapshot, startSnapshot } from './project_settings_snapshot.js';
+import { sendProjectFolders, sendProjectFoldersSoon, resetProjectFolders } from './project_folders.js';
 
 // The open project's block, or null when no project is open or a new one
 // hasn't been saved yet: everything then resolves to the form, as before #1085.
 let block = null;
+// Names the open project to the backend, which keeps each one's folders
+// (project_folders.js): its file as opened, kept through a rename, or an id
+// of its own for a project first saved in this window.
+let projectKey = null;
 // This PC's id (settings.json's `pc_id`), the key of the block's folders.
 let pcId = '';
 // The settings payload the form last held, to tell what an edit changed.
@@ -35,17 +40,27 @@ let readForm = null;
 let markDirty = () => {};
 // Told when a value in effect may have changed: a project opened or closed,
 // or a Configuration edit reached the open one.
-let onInEffectChange = () => {};
+const inEffectListeners = new Set();
 
 /** Registers `listener()`, called after the settings in effect may have
  *  changed, so what is drawn from them (the launch guard and the setup
- *  strip, capture_pane.js) is drawn again. One listener. */
+ *  strip, the free space of the folders) is drawn again. Returns a function
+ *  that takes it off again. */
 export function onSettingsInEffectChange(listener) {
-  onInEffectChange = listener;
+  inEffectListeners.add(listener);
+  return () => inEffectListeners.delete(listener);
 }
 
-/** Generates an id for a PC that has none. */
-const newPcId = () => globalThis.crypto?.randomUUID?.() || `pc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+/** What follows any change to the open block: its folders reach the backend
+ *  and what is drawn from it is drawn again. */
+function blockChanged() {
+  sendProjectFolders(projectKey, block, pcId);
+  inEffectListeners.forEach((listener) => listener());
+}
+
+/** Generates an id nothing else has: for a PC that has none, and for a
+ *  project with no file yet. */
+const newId = () => globalThis.crypto?.randomUUID?.() || `pc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /**
  * Takes this PC's id from the loaded settings file, or makes one for a file
@@ -54,7 +69,7 @@ const newPcId = () => globalThis.crypto?.randomUUID?.() || `pc-${Date.now().toSt
  */
 export function loadPcId(saved) {
   const id = typeof saved === 'string' ? saved.trim() : '';
-  pcId = id || newPcId();
+  pcId = id || newId();
   return !id;
 }
 
@@ -95,6 +110,20 @@ export function withProjectLaunchSize(request) {
   return sized;
 }
 
+/** Copies the owned values that differ from `before` to `after` (settings
+ *  payloads) into the open project, which is then unsaved. */
+function followEdits(before, after) {
+  const { block: next, changed } = followFormEdits(block, before, after, pcId);
+  if (changed.length === 0) return;
+  block = next;
+  logFrontendEvent(projectSettingsFollowedLine(changed));
+  sendProjectFoldersSoon(() => [projectKey, block, pcId]);
+  markDirty();
+  // The field's own listeners may have read the project's old value: a save
+  // runs after them for some fields.
+  inEffectListeners.forEach((listener) => listener());
+}
+
 /**
  * settings_sync.js calls this with each settings payload it saves. An owned
  * value that changed since the form was last read goes into the open
@@ -103,15 +132,7 @@ export function withProjectLaunchSize(request) {
 export function noteFormSaved(payload) {
   const before = formAtLastLook;
   formAtLastLook = payload;
-  if (!block || !before) return;
-  const { block: next, changed } = followFormEdits(block, before, payload, pcId);
-  if (changed.length === 0) return;
-  block = next;
-  logFrontendEvent(projectSettingsFollowedLine(changed));
-  markDirty();
-  // The field's own listeners may have read the project's old value: a save
-  // runs after them for some fields.
-  onInEffectChange();
+  if (block && before) followEdits(before, payload);
 }
 
 /** The form now, as the settings file's values, or null before settings_sync
@@ -121,9 +142,12 @@ function formNow() {
 }
 
 /** Keeps the form as it is now as the snapshot older projects start from,
- *  unless one was taken before (project_settings_snapshot.js). main.js calls
- *  it once, as soon as the settings are in the form. */
-export function startProjectSettingsSnapshot() {
+ *  unless one was taken before (project_settings_snapshot.js), and tells the
+ *  backend no project is open yet: after a page reload it still holds the one
+ *  that was. main.js calls it once, as soon as the settings are in the form. */
+export function startProjectSettings() {
+  resetProjectFolders();
+  sendProjectFolders(projectKey, block, pcId);
   return startSnapshot(formNow);
 }
 
@@ -149,7 +173,8 @@ export function createProjectSettings({ markDirty: mark }) {
 
   async function open(raw, path) {
     const opened = await openBlock(raw, path);
-    onInEffectChange();
+    projectKey = path;
+    blockChanged();
     return opened;
   }
 
@@ -189,14 +214,17 @@ export function createProjectSettings({ markDirty: mark }) {
       const form = formNow();
       formAtLastLook = form;
       block = form ? blockFromForm(form, { pcId, madeWith: madeWithOf(form.hl_path) }) : null;
+      projectKey = newId();
+      sendProjectFolders(projectKey, block, pcId);
     }
     return block || undefined;
   }
 
   function clear() {
     block = null;
+    projectKey = null;
     formAtLastLook = null;
-    onInEffectChange();
+    blockChanged();
   }
 
   return {

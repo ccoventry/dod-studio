@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('./ipc_bridge.js', () => ({
   logFrontendEvent: vi.fn(),
+  setProjectFolders: vi.fn(async () => {}),
   keepProjectSettingsSnapshot: vi.fn(),
   getAppVersion: vi.fn(async () => '0.12.0'),
 }));
@@ -65,10 +66,10 @@ describe('with a project whose settings differ from Configuration', () => {
 
   it('says so when a project opens and when it closes, so what is drawn from them follows', async () => {
     const seen = [];
-    onSettingsInEffectChange(() => seen.push(captureModeInEffect()));
+    const stop = onSettingsInEffectChange(() => seen.push(captureModeInEffect()));
     await session.open({ picture: { captureMode: 'agr' } }, 'D:/p/movie.dodstudio');
     session.clear();
-    onSettingsInEffectChange(() => {});
+    stop();
     expect(seen).toEqual(['agr', 'obs']);
   });
 });

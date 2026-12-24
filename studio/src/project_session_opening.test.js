@@ -14,6 +14,7 @@ vi.mock('./ipc_bridge.js', () => ({
   defaultProjectsDir: vi.fn(),
   takeCaptureStates: vi.fn(async () => []),
   logFrontendEvent: vi.fn(),
+  setProjectFolders: vi.fn(async () => {}),
 }));
 vi.mock('./moved_demos_dialog.js', () => ({ closeMovedDemosDialog: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));

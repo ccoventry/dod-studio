@@ -15,6 +15,7 @@ vi.mock('./ipc_bridge.js', () => ({
   defaultProjectsDir: vi.fn(),
   takeCaptureStates: vi.fn(async () => []),
   logFrontendEvent: vi.fn(),
+  setProjectFolders: vi.fn(async () => {}),
   findInstalls: vi.fn(async () => []),
   getAppVersion: vi.fn(async () => '0.12.0'),
   // The backend keeps the first snapshot it is given (project_settings_snapshot.rs).
@@ -132,7 +133,7 @@ describe('a project made before #1085, with the snapshot taken (decision 6)', ()
   const otherMovie = () => appForm({ resolution_width: 2560, resolution_height: 1440, target_drives: ['F:/other'] });
 
   it('takes the snapshot, not Configuration as it is when it opens', async () => {
-    await settings.startProjectSettingsSnapshot();
+    await settings.startProjectSettings();
     form = otherMovie();
     const session = openSession(projectText());
     await session.openProject(PATH);
@@ -148,7 +149,7 @@ describe('a project made before #1085, with the snapshot taken (decision 6)', ()
   });
 
   it('uses a snapshot still being kept when a project opens at once (a fresh install)', async () => {
-    settings.startProjectSettingsSnapshot();
+    settings.startProjectSettings();
     const session = openSession(projectText());
     await session.openProject(PATH);
     expect(ipc.keepProjectSettingsSnapshot).toHaveBeenCalled();
@@ -156,7 +157,7 @@ describe('a project made before #1085, with the snapshot taken (decision 6)', ()
   });
 
   it('gives every older project the same settings, whichever opens first', async () => {
-    await settings.startProjectSettingsSnapshot();
+    await settings.startProjectSettings();
     const session = openSession(projectText());
     form = otherMovie();
     await session.openProject(PATH);
@@ -167,7 +168,7 @@ describe('a project made before #1085, with the snapshot taken (decision 6)', ()
 
   it('keeps the snapshot another window took first', async () => {
     globalThis.__keptSnapshot = snapshots.snapshotFromForm(appForm({ capture_fps: 60 }), { takenAt: '2026-11-01T12:00:00.000Z', schema: 3 });
-    await settings.startProjectSettingsSnapshot();
+    await settings.startProjectSettings();
     const session = openSession(projectText());
     await session.openProject(PATH);
     expect(settings.effectiveSetting('capture_fps', 120)).toBe(60);
@@ -175,7 +176,7 @@ describe('a project made before #1085, with the snapshot taken (decision 6)', ()
 
   it('names the day of the snapshot in the one-time summary and the log', async () => {
     globalThis.__keptSnapshot = snapshots.snapshotFromForm(appForm(), { takenAt: '2026-11-11T18:00:00.000Z', appVersion: '0.12.0', schema: 3 });
-    await settings.startProjectSettingsSnapshot();
+    await settings.startProjectSettings();
     const session = openSession(projectText());
     await session.openProject(PATH);
     session.markProjectDirty();
@@ -188,7 +189,7 @@ describe('a project made before #1085, with the snapshot taken (decision 6)', ()
   });
 
   it('leaves a project with its own settings alone', async () => {
-    await settings.startProjectSettingsSnapshot();
+    await settings.startProjectSettings();
     const session = openSession(projectText({ schema: 3, settings: { picture: { width: 640 } } }));
     await session.openProject(PATH);
     expect(settings.effectiveSetting('resolution_width', 1920)).toBe(640);
@@ -277,6 +278,57 @@ describe('the "made with" question', () => {
     });
     await session.openProject(PATH);
     expect(switchInstall).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the folders of its own, for the backend (#1529)', () => {
+  const folders = (destinations, exports = []) => ({ 'pc-a': { destinations, exports }, 'pc-b': { destinations: ['X:/other-pc'], exports: [] } });
+  const sent = () => vi.mocked(ipc.setProjectFolders).mock.calls;
+
+  beforeEach(async () => {
+    await settings.startProjectSettings();
+    vi.mocked(ipc.setProjectFolders).mockClear();
+  });
+
+  it('are sent as it opens, this PC\'s only, and taken back by New Session', async () => {
+    const session = openSession(projectText({ schema: 3, settings: { folders: folders(['E:/own'], ['F:/clips']) } }));
+    await session.openProject(PATH);
+    expect(sent()).toEqual([[PATH, ['E:/own'], ['F:/clips']]]);
+    await session.newSession();
+    expect(sent().at(-1)).toEqual([null, [], []]);
+  });
+
+  it('are sent as none for a project that uses Configuration\'s', async () => {
+    const session = openSession(projectText({ schema: 3, settings: { picture: { width: 640 } } }));
+    await session.openProject(PATH);
+    expect(sent()).toEqual([[PATH, [], []]]);
+  });
+
+  it('follow an edit once it settles, not at each key', async () => {
+    const session = openSession(projectText({ schema: 3, settings: { folders: folders(['E:/own']) } }));
+    await session.openProject(PATH);
+    vi.mocked(ipc.setProjectFolders).mockClear();
+    vi.useFakeTimers();
+    try {
+      for (const typed of ['G:/', 'G:/c', 'G:/caps']) settings.noteFormSaved(appForm({ target_drives: [typed] }));
+      expect(sent()).toEqual([]);
+      vi.runAllTimers();
+      expect(sent()).toEqual([[PATH, ['G:/caps'], []]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('name a project saved for the first time, each its own', async () => {
+    const first = settings.createProjectSettings({ markDirty: () => {} });
+    first.clear();
+    first.toSave();
+    first.clear();
+    first.toSave();
+    const keys = sent().filter(([key]) => key).map(([key]) => key);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+    first.clear();
   });
 });
 

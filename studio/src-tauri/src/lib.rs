@@ -68,6 +68,7 @@ mod player_search_cmd;
 mod players_tab;
 mod preview_in_place;
 mod project_convert;
+mod project_folders;
 mod project_session_cmd;
 mod project_settings_snapshot;
 mod protocol47_convert_manager;
@@ -207,6 +208,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(CaptureManager::new())
+        .manage(project_folders::ProjectFolders::default())
         .manage(render_manager)
         .manage(take_preview_manager::TakePreviewManager::default())
         .manage(take_checks_manager::TakeChecksManager::default())
@@ -509,6 +511,7 @@ pub fn run() {
             project_convert::project_convert_offer,
             project_convert::convert_project_file,
             project_settings_snapshot::keep_project_settings_snapshot,
+            project_folders::set_project_folders,
         ])
         .build(tauri::generate_context!());
     // A release build has no console, so a panic here would leave no trace:

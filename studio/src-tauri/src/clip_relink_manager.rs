@@ -4,7 +4,6 @@
 //! folders (Render Settings' export folders, plus one the user picked), sends
 //! the progress and logs the start and the end.
 
-use crate::settings_manager::SettingsManager;
 use native::hlcr::clip_id::ClipTag;
 use native::hlcr::clip_id::relink::{
     FoundBy, RecordedClip, RelinkReport, RelinkStep, relink_clips,
@@ -14,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 /// One rendered clip as the project recorded it (`take_renders.js`).
 #[derive(Deserialize)]
@@ -121,11 +120,7 @@ pub async fn relink_rendered_clips(
     clips: Vec<ClipToFind>,
     extra_folder: Option<String>,
 ) -> Result<RelinkReport, String> {
-    let export_dirs = {
-        let settings = app.state::<SettingsManager>();
-        let s = lock_recover::lock_or_recover(&settings.inner);
-        s.render_export_dirs.clone()
-    };
+    let export_dirs = crate::project_folders::export_dirs_to_search(&app);
     CANCEL_REQUESTED.store(false, Ordering::Relaxed);
     // Everything that touches the disk, the picked folder's check too, runs
     // off the async runtime: a folder on a sleeping drive can take seconds.

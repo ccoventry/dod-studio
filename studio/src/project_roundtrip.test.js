@@ -17,6 +17,7 @@ vi.mock('./ipc_bridge.js', () => ({
   defaultProjectsDir: vi.fn(async () => 'D:/projects'),
   takeCaptureStates: vi.fn(async (folders) => folders.map(() => ({ exists: true, renders: [] }))),
   logFrontendEvent: vi.fn(),
+  setProjectFolders: vi.fn(async () => {}),
   estimateRescan: vi.fn(),
   getAppVersion: vi.fn(),
 }));

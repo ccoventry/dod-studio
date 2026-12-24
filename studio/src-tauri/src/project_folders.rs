@@ -1,0 +1,310 @@
+//! The capture and export folders the open project keeps for this PC (#1085),
+//! as the page last said them (`project_folders.js`): settings.json holds
+//! only Configuration's, and a project can capture to a drive Configuration
+//! never names (#1529).
+//!
+//! Every reader takes these beside Configuration's folders, never instead of
+//! its own checks: Delete Take and take cleanup only ever delete what
+//! `native::hlcr::take_delete` accepts as a take strictly inside one of the
+//! folders, so a wrong folder here can widen where a take is looked for,
+//! never what counts as one.
+//!
+//! The folders of projects opened earlier in this run are kept too, one set
+//! per project: a render queued from one project can finish after another was
+//! opened, and its take is still that project's to delete and its export
+//! folders still where it goes ([`crate::render_export_dirs`]).
+
+use crate::settings_manager::SettingsManager;
+use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use tauri::{AppHandle, Manager, State};
+
+/// One project's own folders on this PC. Empty: it has none, so
+/// Configuration's are in effect.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Folders {
+    capture: Vec<PathBuf>,
+    export: Vec<PathBuf>,
+    /// How many times `export` has changed, 1 for the first list.
+    export_changes: u64,
+}
+
+#[derive(Debug, Default)]
+struct Named {
+    /// The open project's key, `None` with none open.
+    open: Option<String>,
+    projects: BTreeMap<String, Folders>,
+}
+
+/// The folders named by the projects opened in this run. A clone shares them.
+#[derive(Clone, Default)]
+pub(crate) struct ProjectFolders(Arc<RwLock<Named>>);
+
+/// What [`ProjectFolders::open`] did, for the activity log.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Opened {
+    /// The folders differ from the ones the project had here before.
+    pub changed: bool,
+    /// Entries left out for not being a full folder path.
+    pub refused: usize,
+}
+
+/// `folders` as paths, blank entries dropped, and how many others are left
+/// out: only a full path with no `..` can be checked against, or searched.
+fn usable(folders: &[String]) -> (Vec<PathBuf>, usize) {
+    let named: Vec<&Path> = folders
+        .iter()
+        .map(|f| f.trim())
+        .filter(|f| !f.is_empty())
+        .map(Path::new)
+        .collect();
+    let kept: Vec<PathBuf> = named
+        .iter()
+        .filter(|p| p.is_absolute() && !p.components().any(|c| c == Component::ParentDir))
+        .map(|p| p.to_path_buf())
+        .collect();
+    let refused = named.len() - kept.len();
+    (kept, refused)
+}
+
+impl ProjectFolders {
+    /// The project `key` is open with these folders of its own; empty lists
+    /// for one that has none here.
+    pub fn open(&self, key: &str, capture: &[String], export: &[String]) -> Opened {
+        let (capture, refused_capture) = usable(capture);
+        let (export, refused_export) = usable(export);
+        let mut named = write_or_recover(&self.0);
+        named.open = Some(key.to_string());
+        let project = named.projects.entry(key.to_string()).or_default();
+        let changed = project.capture != capture || project.export != export;
+        if project.export != export {
+            project.export_changes += 1;
+            project.export = export;
+        }
+        project.capture = capture;
+        Opened {
+            changed,
+            refused: refused_capture + refused_export,
+        }
+    }
+
+    /// No project is open.
+    pub fn close(&self) {
+        write_or_recover(&self.0).open = None;
+    }
+
+    fn of_open(&self, pick: impl Fn(&Folders) -> &Vec<PathBuf>) -> Vec<PathBuf> {
+        let named = read_or_recover(&self.0);
+        let open = named.open.as_ref().and_then(|key| named.projects.get(key));
+        open.map(|f| pick(f).clone()).unwrap_or_default()
+    }
+
+    fn of_all(&self, pick: impl Fn(&Folders) -> &Vec<PathBuf>) -> Vec<PathBuf> {
+        let named = read_or_recover(&self.0);
+        named
+            .projects
+            .values()
+            .flat_map(|f| pick(f).clone())
+            .collect()
+    }
+
+    /// The open project when it has export folders of its own: its key, and
+    /// the change count [`Self::exports_changed_since`] takes.
+    pub fn exporting_project(&self) -> Option<(String, u64)> {
+        let named = read_or_recover(&self.0);
+        let key = named.open.as_ref()?;
+        let folders = named.projects.get(key)?;
+        (!folders.export.is_empty()).then(|| (key.clone(), folders.export_changes))
+    }
+
+    /// The export folders of the project `key`, with their change count, when
+    /// they changed after `seen` was read. An emptied list is no news, as in
+    /// `LiveExportDirs::saved`: a render keeps the folders it has.
+    pub fn exports_changed_since(&self, key: &str, seen: u64) -> Option<(u64, Vec<PathBuf>)> {
+        let named = read_or_recover(&self.0);
+        let folders = named.projects.get(key)?;
+        (folders.export_changes != seen && !folders.export.is_empty())
+            .then(|| (folders.export_changes, folders.export.clone()))
+    }
+}
+
+/// `configured` (a settings.json list), blank entries dropped, then those of
+/// `projects` it doesn't have.
+fn joined(configured: &[String], projects: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = configured
+        .iter()
+        .map(|d| d.trim())
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    for dir in projects {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+fn configured_capture_dirs(app: &AppHandle) -> Vec<String> {
+    lock_or_recover(&app.state::<SettingsManager>().inner)
+        .target_drives
+        .clone()
+}
+
+fn configured_export_dirs(app: &AppHandle) -> Vec<String> {
+    lock_or_recover(&app.state::<SettingsManager>().inner)
+        .render_export_dirs
+        .clone()
+}
+
+/// The Destinations folders in effect now, Configuration's and the open
+/// project's: where finished takes may be deleted to make room for a job.
+pub(crate) fn capture_dirs(app: &AppHandle) -> Vec<PathBuf> {
+    let own = app.state::<ProjectFolders>().of_open(|f| &f.capture);
+    joined(&configured_capture_dirs(app), own)
+}
+
+/// [`capture_dirs`] and those of every project opened in this run: the places
+/// a take the Render tab lists, or one whose clip just finished, is deleted
+/// from.
+pub(crate) fn known_capture_dirs(app: &AppHandle) -> Vec<PathBuf> {
+    let all = app.state::<ProjectFolders>().of_all(|f| &f.capture);
+    joined(&configured_capture_dirs(app), all)
+}
+
+/// Where the renders of a batch started now go: the open project's own export
+/// folders, else Configuration's, as the page resolves them.
+pub(crate) fn export_dirs_in_effect(app: &AppHandle) -> Vec<PathBuf> {
+    let own = app.state::<ProjectFolders>().of_open(|f| &f.export);
+    if own.is_empty() {
+        joined(&configured_export_dirs(app), Vec::new())
+    } else {
+        own
+    }
+}
+
+/// Every export folder a rendered video may be in: Configuration's, and those
+/// of the projects opened in this run.
+pub(crate) fn export_dirs_to_search(app: &AppHandle) -> Vec<String> {
+    let all = app.state::<ProjectFolders>().of_all(|f| &f.export);
+    joined(&configured_export_dirs(app), all)
+        .into_iter()
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The page's one call, whenever the open project or its folders on this PC
+/// change: `project` names it for this run (`null`: none is open). Not async,
+/// so calls take effect in the order they were made.
+#[tauri::command]
+pub fn set_project_folders(
+    folders: State<'_, ProjectFolders>,
+    project: Option<String>,
+    capture_folders: Vec<String>,
+    export_folders: Vec<String>,
+) {
+    let Some(project) = project else {
+        folders.close();
+        return;
+    };
+    let opened = folders.open(&project, &capture_folders, &export_folders);
+    if opened.changed || opened.refused > 0 {
+        native::log_markdown(&crate::messages::settings::project_folders_taken(
+            capture_folders.len(),
+            export_folders.len(),
+            opened.refused,
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+    use native::hlcr::take_delete::plan_take_deletion;
+
+    /// A full path on the machine the test runs on.
+    fn full(name: &str) -> String {
+        let root = if cfg!(windows) { "E:\\" } else { "/" };
+        format!("{root}{name}")
+    }
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().map(|n| PathBuf::from(full(n))).collect()
+    }
+
+    /// #1529: a take captured into a folder only the project names is
+    /// deletable while the project's folders are known, and refused from
+    /// Configuration's alone; anything that isn't a take stays refused.
+    #[test]
+    fn a_take_in_the_projects_own_folder_can_be_deleted_and_nothing_else_there() {
+        let configured = Scratch::new("project_folders_configured");
+        let own = Scratch::new("project_folders_own");
+        let take = own.path().join("session_1").join("block_1");
+        std::fs::create_dir_all(take.join("all")).expect("make take");
+        std::fs::write(take.join("all").join("00000.bmp"), b"BM").expect("frame");
+        std::fs::write(take.join("sound.wav"), b"RIFF").expect("sound");
+        let notes = own.path().join("session_1").join("notes");
+        std::fs::create_dir_all(&notes).expect("make folder");
+
+        let configuration = vec![configured.path().display().to_string()];
+        let folders = ProjectFolders::default();
+        let known = |f: &ProjectFolders| joined(&configuration, f.of_all(|p| &p.capture));
+        assert!(plan_take_deletion(&take, &known(&folders)).is_err());
+
+        folders.open("a", &[own.path().display().to_string()], &[]);
+        let plan = plan_take_deletion(&take, &known(&folders)).expect("a take of the project's");
+        assert_eq!(plan.take_folder, take);
+        assert!(plan_take_deletion(&notes, &known(&folders)).is_err());
+        assert!(plan_take_deletion(own.path(), &known(&folders)).is_err());
+    }
+
+    /// Room is made only where the open project or Configuration captures;
+    /// a take of a project opened earlier can still be deleted by its row.
+    #[test]
+    fn an_earlier_projects_folders_are_known_but_not_in_effect() {
+        let folders = ProjectFolders::default();
+        folders.open("a", &[full("a")], &[full("a-clips")]);
+        folders.open("b", &[full("b")], &[]);
+        assert_eq!(folders.of_open(|f| &f.capture), paths(&["b"]));
+        assert_eq!(folders.of_all(|f| &f.capture), paths(&["a", "b"]));
+        assert_eq!(folders.exporting_project(), None, "b has none of its own");
+        folders.close();
+        assert!(folders.of_open(|f| &f.capture).is_empty());
+        assert_eq!(folders.of_all(|f| &f.capture), paths(&["a", "b"]));
+    }
+
+    /// A folder taken out of the project's list is no longer its folder.
+    #[test]
+    fn an_edited_list_replaces_the_projects_earlier_one() {
+        let folders = ProjectFolders::default();
+        assert!(folders.open("a", &[full("one"), full("two")], &[]).changed);
+        assert!(!folders.open("a", &[full("one"), full("two")], &[]).changed);
+        assert!(folders.open("a", &[full("two")], &[]).changed);
+        assert_eq!(folders.of_all(|f| &f.capture), paths(&["two"]));
+    }
+
+    /// Only a full path is taken: a relative one would mean another folder
+    /// each time, and one with `..` names a folder nobody picked.
+    #[test]
+    fn only_full_folder_paths_are_taken() {
+        let folders = ProjectFolders::default();
+        let climbing = format!("{}/../elsewhere", full("captures"));
+        let opened = folders.open(
+            "a",
+            &["captures".into(), "  ".into(), climbing, full("ok")],
+            &["..".into()],
+        );
+        assert_eq!(opened.refused, 3);
+        assert_eq!(folders.of_open(|f| &f.capture), paths(&["ok"]));
+        assert!(folders.of_open(|f| &f.export).is_empty());
+    }
+
+    #[test]
+    fn configurations_folders_come_first_and_none_is_listed_twice() {
+        let configured = vec![full("d"), "  ".into()];
+        assert_eq!(joined(&configured, paths(&["d", "e"])), paths(&["d", "e"]));
+    }
+}

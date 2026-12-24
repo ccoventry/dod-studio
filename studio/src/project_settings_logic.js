@@ -117,6 +117,13 @@ export function resolveSettings(form, block, pcId = '') {
   return resolved;
 }
 
+/** The folders of its own `block` keeps for the PC `pcId`, as
+ *  `{ capture, exports }`; an empty list where Configuration's are used. */
+export function ownFolders(block, pcId) {
+  const own = resolveSettings({ target_drives: [], render_export_dirs: [] }, block, pcId);
+  return { capture: own.target_drives, exports: own.render_export_dirs };
+}
+
 /**
  * A whole block from the settings file's values (`form`, persistAppSettings'
  * payload): the snapshot older projects take (decision 6,

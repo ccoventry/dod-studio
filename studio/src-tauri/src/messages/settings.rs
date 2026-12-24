@@ -1,7 +1,7 @@
 // messages/settings.rs
 // Activity-log lines of settings that fall back or move a file
 // (`players_tab.rs`, `settings_manager.rs`, `project_convert.rs`, `pc_id.rs`,
-// `project_settings_snapshot.rs`) (#237).
+// `project_folders.rs`, `project_settings_snapshot.rs`) (#237).
 
 use std::fmt::Display;
 use std::path::Path;
@@ -120,6 +120,19 @@ pub fn pc_id_not_kept(path: &Path, err: impl Display) -> String {
     format!(
         "⚠️ **Settings** — this PC's id could not be kept in {}: {err}",
         path.display()
+    )
+}
+
+/// The open project's own folders on this PC were taken (#1085); `refused`
+/// of them were not full folder paths and are left out.
+pub fn project_folders_taken(captures: usize, exports: usize, refused: usize) -> String {
+    let left_out = if refused == 0 {
+        String::new()
+    } else {
+        format!(", {refused} left out: not a full folder path")
+    };
+    format!(
+        "📁 **Project** — its own folders on this PC: {captures} for captures, {exports} for clips{left_out}"
     )
 }
 

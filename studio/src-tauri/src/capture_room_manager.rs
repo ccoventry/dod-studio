@@ -530,13 +530,12 @@ fn policy(app: &AppHandle) -> CleanupPolicy {
     }
 }
 
+/// The drives this batch's renders go to: the open project's own export
+/// folders, else Configuration's (#1085).
 fn export_volumes(app: &AppHandle) -> Vec<String> {
-    let settings = app.state::<SettingsManager>();
-    let s = lock_or_recover(&settings.inner);
-    s.render_export_dirs
+    crate::project_folders::export_dirs_in_effect(app)
         .iter()
-        .filter(|d| !d.trim().is_empty())
-        .map(|d| volume_of(Path::new(d)))
+        .map(|d| volume_of(d))
         .collect()
 }
 

@@ -171,6 +171,12 @@ export function projectSettingsFollowedLine(keys) {
   return `[project] Configuration change copied into the open project: ${keys.join(', ')}`;
 }
 
+/** The backend couldn't be told the open project's folders on this PC
+ *  (project_folders.js). */
+export function projectFoldersNotSentLine(err) {
+  return `[project] could not hand the open project's folders to the backend, so takes in them can't be deleted: ${err}`;
+}
+
 /** The answer to "This project was made with ... Switch?". */
 export function projectInstallOfferLine(path, madeWith, answer) {
   return `[project] ${path} was made with ${madeWith}: ${answer}`;

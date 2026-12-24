@@ -76,6 +76,17 @@ export async function keepProjectSettingsSnapshot(snapshot, moment) {
     });
 }
 
+/** The open project's own capture and export folders on this PC (#1085,
+ *  project_folders.js); `project` names it for this run, null when none is
+ *  open. Rejects when the backend couldn't be told; the caller logs it. */
+export async function setProjectFolders(project, captureFolders, exportFolders) {
+  return invoke("set_project_folders", { project, captureFolders, exportFolders })
+    .catch((err) => {
+      console.error("IPC Execution Error (set_project_folders):", err);
+      throw err;
+    });
+}
+
 /** The `.dodstudio` name a just-loaded `.json` project could switch to
  *  (#528, project_convert.js), or null when there's nothing to offer or the
  *  check failed. */
