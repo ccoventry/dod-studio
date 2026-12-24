@@ -337,6 +337,25 @@ fn a_copys_renders_stay_with_the_copy_when_the_original_is_opened_again() {
     assert_eq!(row_dirs(&manager), vec![dir_of("a-new"), dir_of("a")]);
 }
 
+/// A finished row renders nowhere until it is queued again: its folders
+/// change, and are saved, without a line that says renders go there now.
+#[test]
+fn only_a_queued_rows_new_folders_are_logged() {
+    let (manager, dir, path) = empty_manager("rm_1361_log");
+    let own = |name: &str| dir.path().join(name).display().to_string();
+    let projects = manager.project_folders();
+    projects.open("a", &[], &[own("a")]);
+    queue_take(&manager, &path, "a", &[own("a")]);
+    lock_or_recover(&manager.jobs)[0].status = "Finished".to_string();
+    projects.open("a", &[], &[own("a-new")]);
+    assert_eq!(move_dirs(&manager, &path), Vec::<Vec<PathBuf>>::new());
+    assert_eq!(row_dirs(&manager), vec![vec![PathBuf::from(own("a-new"))]]);
+    assert_eq!(
+        saved(&path).jobs[0].export_directories,
+        Some(vec![own("a-new")])
+    );
+}
+
 /// "Resumable renders" off (#1451): the cleanup before a batch makes room
 /// for the clips alone, with no fallback, so no take goes for segments.
 #[test]

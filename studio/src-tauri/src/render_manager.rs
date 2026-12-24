@@ -1242,22 +1242,27 @@ fn spawn_scheduler(
 
 impl SchedulerHandles {
     /// Moves the rows whose list of export folders changed since they were
-    /// queued to the folders it has now, and returns each new list once, for
-    /// the log. The recovery file at `autosave` follows, unless a Clear Queue
-    /// took it away.
+    /// queued to the folders it has now, and returns each new list a Queued
+    /// row took once, for the log: a finished or cancelled row only renders
+    /// there if it is queued again. The recovery file at `autosave` follows,
+    /// unless a Clear Queue took it away.
     fn move_export_dirs(&self, autosave: &Path, config: &RenderConfig) -> Vec<Vec<PathBuf>> {
         let mut guard = lock_or_recover(&self.jobs);
         let mut moved: Vec<Vec<PathBuf>> = Vec::new();
+        let mut any_moved = false;
         for job in guard.iter_mut() {
-            if job
+            if !job
                 .export_dirs
                 .refresh(&self.export_dirs, &self.project_folders)
-                && !moved.iter().any(|m| m == job.export_dirs.dirs())
             {
+                continue;
+            }
+            any_moved = true;
+            if job.status == "Queued" && !moved.iter().any(|m| m == job.export_dirs.dirs()) {
                 moved.push(job.export_dirs.dirs().to_vec());
             }
         }
-        if !moved.is_empty() && !self.clearing.load(Ordering::SeqCst) {
+        if any_moved && !self.clearing.load(Ordering::SeqCst) {
             write_autosave_to(autosave, &self.render_session, &guard, config);
         }
         moved
