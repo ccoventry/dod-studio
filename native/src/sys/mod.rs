@@ -66,6 +66,11 @@ pub mod modules;
 pub mod packet_limit;
 pub mod pe;
 pub mod process;
+
+/// `CREATE_NO_WINDOW`: a console program Studio runs opens no window of its
+/// own (#2148).
+#[cfg(windows)]
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub mod recycle_bin;
 /// The primary screen's size, for a new install's capture resolution.
 pub mod screen;

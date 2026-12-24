@@ -21,6 +21,39 @@ download `DoD.Studio_<version>_x64-setup.exe` and run it. Windows 10 or 11, 64-b
 - Just want stats from one demo? The **[web analyzer](https://ccoventry.github.io/dod-studio/)**
   reads a demo in your browser, with nothing to install.
 
+### If Windows warns you
+
+DoD Studio isn't code-signed, so Windows can't tell who made it and may warn
+you. Only go past a warning if your installer came from this project's
+[Releases page](https://github.com/ccoventry/dod-studio/releases).
+
+- **"isn't commonly downloaded"** in Edge: Edge holds the installer until you
+  choose. If it came from that page, choose **Keep**. If not, choose
+  **Delete** and download it there.
+- **"Windows protected your PC"** when you run the installer: Windows shows
+  this for a program it doesn't recognize. If yours came from that page, click
+  **More info**, then **Run anyway**. If not, delete it and download it there.
+- **Smart App Control** (Windows 11, when it is on) can block DoD Studio, with
+  no way to allow just one program. Turning it off lowers the protection for
+  every program on the PC, so that choice is yours. The
+  [web analyzer](https://ccoventry.github.io/dod-studio/) works either way.
+- **Your antivirus** may warn about `dodstudio_goldsrc_hooks.dll`, or move it
+  to quarantine. DoD Studio loads that file into the game to change how demos
+  play back, and some malware loads DLLs the same way. If your installer
+  came from the Releases page, you can restore the file. If you're not sure,
+  leave it there: DoD Studio still starts the game, but without its in-game
+  features and without its own guard against joining a server by mistake. Never
+  join a server from that game ([Staying VAC-safe](#staying-vac-safe)). Take a
+  warning about any other file seriously.
+
+To check a download, compare its SHA-256 with the one under **Assets** on the
+Releases page. In PowerShell:
+`Get-FileHash "$HOME\Downloads\DoD.Studio_<version>_x64-setup.exe"`.
+Capital or small letters and the `sha256:` in front don't matter; if anything
+else differs, don't run it.
+When DoD Studio updates itself it checks the project's own signature on the
+download, and refuses one without it.
+
 ## What you need
 
 - **Day of Defeat on Steam.** Pre-Anniversary and 25th Anniversary are both
@@ -192,10 +225,6 @@ Compare the first frames of two demos, a primer and a chain (a dev probe; it tak
 both demos on the command line and exits with a usage line otherwise):
 
     cargo run -p analysis --bin parse_demo -- primer.dem chain.dem
-
-Headless preview CLI (accepts a demo or a folder):
-
-    cargo run -p native --bin preview_cli -- path/to/demo-or-folder
 
 Check demos for silently lost frames, one line each, non-zero exit if any is
 broken (#41; see `docs/goldsrc_demo_salvage.md`):

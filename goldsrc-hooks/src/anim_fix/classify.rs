@@ -120,12 +120,7 @@ pub(super) fn classify_body_sequence(label: &str) -> BodyAction {
 pub(super) fn deploy_state_from_body_sequence(label: &str) -> Option<DeployState> {
     // Called every frame a bipod weapon is in view, so it compares in place
     // rather than lowercasing a copy of the label first.
-    let starts_with = |prefix: &str| {
-        label
-            .as_bytes()
-            .get(..prefix.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-    };
+    let starts_with = |prefix: &str| starts_with_ignore_ascii_case(label, prefix);
     // `sandbag_` is deployed onto cover rather than on the bipod, but it drives
     // the same "down" first-person sequence family.
     if starts_with("bipod_") || starts_with("sandbag_") {
@@ -219,10 +214,21 @@ pub(super) fn third_person_stem(viewmodel_stem: &str) -> &str {
         .unwrap_or(viewmodel_stem)
 }
 
+/// Whether `label` starts with the ASCII `prefix`, case aside. Compares
+/// bytes: a label is read with `from_utf8_lossy`, so a custom model's
+/// non-ASCII byte is a 3-byte U+FFFD, and slicing the `str` by a byte count
+/// can land inside it and panic in the game (#2167).
+fn starts_with_ignore_ascii_case(label: &str, prefix: &str) -> bool {
+    label
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
 fn sequence_family(label: &str) -> Option<DeployState> {
-    if label.len() >= 4 && label[..4].eq_ignore_ascii_case("down") {
+    if starts_with_ignore_ascii_case(label, "down") {
         Some(DeployState::Down)
-    } else if label.len() >= 2 && label[..2].eq_ignore_ascii_case("up") {
+    } else if starts_with_ignore_ascii_case(label, "up") {
         Some(DeployState::Up)
     } else {
         None
@@ -235,7 +241,11 @@ pub(super) fn swap_family_prefix(label: &str, target: DeployState) -> String {
     match sequence_family(label) {
         Some(current) if current != target => {
             let prefix_len = if current == DeployState::Up { 2 } else { 4 };
-            let rest = &label[prefix_len..];
+            // The prefix matched as ASCII, so this is a char boundary; `get`
+            // keeps it from panicking if that ever stops being true (#2167).
+            let Some(rest) = label.get(prefix_len..) else {
+                return label.to_string();
+            };
             let new_prefix = if target == DeployState::Up {
                 "up"
             } else {
@@ -463,5 +473,26 @@ mod tests {
         // Already in the target family, and unfamilied labels, are untouched.
         assert_eq!(swap_family_prefix("upshoot", DeployState::Up), "upshoot");
         assert_eq!(swap_family_prefix("reload", DeployState::Down), "reload");
+    }
+
+    /// A custom model's sequence name with a non-ASCII byte reaches us as
+    /// U+FFFD (3 bytes, `from_utf8_lossy`); a byte count that lands inside
+    /// it must not panic (#2167).
+    #[test]
+    fn a_label_with_a_replacement_character_is_classified_without_panicking() {
+        let label = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        // Byte 4 and byte 2 fall inside the U+FFFD.
+        let near_down = label(b"do\xe9n_idle");
+        let near_up = label(b"u\xe9idle");
+        assert!(near_down.contains('\u{FFFD}') && near_up.contains('\u{FFFD}'));
+        assert_eq!(swap_family_prefix(&near_down, DeployState::Up), near_down);
+        assert_eq!(swap_family_prefix(&near_up, DeployState::Down), near_up);
+        assert_eq!(deploy_state_from_body_sequence(&near_down), None);
+        // One after the prefix keeps its rest intact.
+        let after_up = label(b"up\xe9idle");
+        assert_eq!(
+            swap_family_prefix(&after_up, DeployState::Down),
+            "down\u{FFFD}idle"
+        );
     }
 }

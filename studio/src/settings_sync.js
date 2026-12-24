@@ -81,7 +81,6 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
     const obsExePath = document.querySelector('#config-obs-exe-path')?.value?.trim() || '';
 
     const autoClearLogs = document.querySelector('#config-auto-clear-logs')?.checked || false;
-    const autoClearPreviews = document.querySelector('#config-auto-clear-previews')?.checked || false;
     const autoClearTempDemos = document.querySelector('#config-auto-clear-temp-demos')?.checked ?? true;
 
     // OS notification toggles (issue #98), with the backend's defaults when
@@ -157,7 +156,6 @@ export function createSettingsSync({ getState, currentCaptureMode }) {
       obs_password: obsPassword,
       obs_exe_path: obsExePath,
       auto_clear_logs: autoClearLogs,
-      auto_clear_previews: autoClearPreviews,
       auto_clear_temp_demos: autoClearTempDemos,
       notify_patching: notifyPatching,
       notify_demo_loading: notifyDemoLoading,
@@ -351,8 +349,6 @@ export function applySettingsToForm(settings, { refreshHlaeFfmpegStatus, applyCa
   // actually about to use it, unlike app launch.
   const autoClearLogsEl = document.querySelector('#config-auto-clear-logs');
   if (autoClearLogsEl) autoClearLogsEl.checked = !!settings.auto_clear_logs;
-  const autoClearPreviewsEl = document.querySelector('#config-auto-clear-previews');
-  if (autoClearPreviewsEl) autoClearPreviewsEl.checked = !!settings.auto_clear_previews;
   const autoClearTempDemosEl = document.querySelector('#config-auto-clear-temp-demos');
   if (autoClearTempDemosEl) autoClearTempDemosEl.checked = settings.auto_clear_temp_demos !== false;
   // Missing reads as the backend default, the same as the save above: off

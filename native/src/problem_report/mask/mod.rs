@@ -1,5 +1,6 @@
 //! Masks the Windows account in a crash dump a problem report attaches
-//! (#934).
+//! (#934), and the PC name and Steam sign-ins in its text files
+//! ([`mask_text`], #2156).
 //!
 //! A dump is binary: a longer replacement would shift every offset after
 //! it, so what is hidden is overwritten with as many `x`s instead and the
@@ -81,6 +82,43 @@ pub fn mask_bytes(bytes: &mut [u8], identity: &Identity) -> usize {
     mask_bytes_with_progress(bytes, identity, &mut |_| {})
 }
 
+/// [`mask_bytes`] over a text file's UTF-8, for the logs and the report's
+/// own text (#2156): a UNC path names this PC (`\\PC\share`) and a log can
+/// name a Steam sign-in, so the identity list a dump is masked for covers
+/// the text files too. The ANSI forms are left out, since the text is
+/// UTF-8 and their bytes could match the middle of another character. A
+/// variable's value cut at its longest can end mid-character, so a broken
+/// character comes back as U+FFFD.
+///
+/// A log names demos, maps and players, any of which can be the same word
+/// as the PC name or a sign-in, so in text ([`Mode::Text`]) a PC name or
+/// sign-in is masked only where it names the PC or the account: a whole
+/// folder or a share's host in a path, the PC in `PC\user`, after `@`, or
+/// after a user, account, login, computer or host label (or `User name`,
+/// `Host Name`); and a variable's value ends at a blank, `&`, `;`, `,` or a
+/// quote, as in a URL or a sentence, or at its closing quote when quoted
+/// (#2156 and #2193 reviews).
+pub fn mask_text(text: String, identity: &Identity) -> String {
+    let text_identity = Identity {
+        ansi_name: None,
+        home_ansi: None,
+        ..identity.clone()
+    };
+    let mut bytes = text.into_bytes();
+    mask_in_mode(&mut bytes, &text_identity, Mode::Text, &mut |_| {});
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// What is being masked: a crash dump's memory or a text file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    /// A crash dump: a PC name or sign-in is masked wherever it is a word
+    /// of its own, and a variable's value runs to a control character.
+    Dump,
+    /// A log or the report's text ([`mask_text`]).
+    Text,
+}
+
 /// The words the word pass masks: this PC's name and every Steam sign-in,
 /// those `identity` remembers and `from_dump`, each once.
 fn words_for(identity: &Identity, from_dump: &[String], width: Width) -> Vec<Word> {
@@ -117,6 +155,16 @@ pub fn mask_bytes_with_progress(
     identity: &Identity,
     progress: &mut dyn FnMut(f64),
 ) -> usize {
+    mask_in_mode(bytes, identity, Mode::Dump, progress)
+}
+
+/// [`mask_bytes_with_progress`] for a dump or a text file ([`Mode`]).
+fn mask_in_mode(
+    bytes: &mut [u8],
+    identity: &Identity,
+    mode: Mode,
+    progress: &mut dyn FnMut(f64),
+) -> usize {
     let len = bytes.len();
     let mut masked = 0;
     let mut pass = 0usize;
@@ -126,7 +174,11 @@ pub fn mask_bytes_with_progress(
             bytes: &mut *bytes,
             width,
         };
-        let found = mask_account_variables(&mut units, &mut Ticker::new(&mut *progress, pass, len));
+        let found = mask_account_variables(
+            &mut units,
+            mode,
+            &mut Ticker::new(&mut *progress, pass, len),
+        );
         masked += found.count;
         for login in found.steam_logins {
             if !from_dump.iter().any(|l| l.eq_ignore_ascii_case(&login)) {
@@ -149,6 +201,7 @@ pub fn mask_bytes_with_progress(
         masked += mask_words(
             &mut units,
             &words_for(identity, &from_dump, width),
+            mode,
             &mut Ticker::new(&mut *progress, pass, len),
         );
         pass += 1;
@@ -702,5 +755,145 @@ mod tests {
         let mut bytes = b"D:\\Users\\Public\\x".to_vec();
         assert_eq!(mask_bytes(&mut bytes, &identity()), 0);
         assert_eq!(&bytes, b"D:\\Users\\Public\\x");
+    }
+
+    #[test]
+    fn text_masks_a_pc_name_or_sign_in_only_where_it_names_the_pc_or_the_account() {
+        // A player, demo or map named like the PC or a sign-in keeps its
+        // name in a log (#2156 review).
+        let ident = Identity {
+            computer_name: Some("AVALANCHE".to_string()),
+            steam_logins: vec!["fragmaster42".to_string(), "player".to_string()],
+            ..identity()
+        };
+        for text in [
+            "Scanned fragmaster42 vs clan.dem: 4 highlights for FragMaster42",
+            "Kill: the player [Allies] killed a player",
+            "Find by player:",
+            "map avalanche",
+            r"Opened C:\demos\fragmaster42 vs clan.dem",
+            r"Opened C:\demos\player.dem",
+            "dod_anzio_fragmaster42_3k_mp44.mp4",
+        ] {
+            assert_eq!(mask_text(text.to_string(), &ident), text);
+        }
+        for (text, want) in [
+            (
+                r"Opened \\AVALANCHE\demos\match.dem",
+                r"Opened \\xxxxxxxxx\demos\match.dem",
+            ),
+            (
+                r"Steam\userdata\fragmaster42\config",
+                r"Steam\userdata\xxxxxxxxxxxx\config",
+            ),
+            (r#"cd "D:\clips\player""#, r#"cd "D:\clips\xxxxxx""#),
+            (
+                "Steam user fragmaster42 signed in",
+                "Steam user xxxxxxxxxxxx signed in",
+            ),
+            ("chris@AVALANCHE: ok", "chris@xxxxxxxxx: ok"),
+            (
+                "\"AccountName\"\t\t\"FragMaster42\"",
+                "\"AccountName\"\t\t\"xxxxxxxxxxxx\"",
+            ),
+            // The activity log writes a path in backticks (#2193 review).
+            (
+                r"`D:\Games\fragmaster42` could not be read",
+                r"`D:\Games\xxxxxxxxxxxx` could not be read",
+            ),
+            (r"(D:\fragmaster42)", r"(D:\xxxxxxxxxxxx)"),
+            (r"Saved to D:\fragmaster42.", r"Saved to D:\xxxxxxxxxxxx."),
+            (r"D:\fragmaster42: 3 demos", r"D:\xxxxxxxxxxxx: 3 demos"),
+            (
+                r"[D:\fragmaster42], D:\a\fragmaster42; done",
+                r"[D:\xxxxxxxxxxxx], D:\a\xxxxxxxxxxxx; done",
+            ),
+        ] {
+            assert_eq!(mask_text(text.to_string(), &ident), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn text_ends_an_account_variables_value_where_a_url_or_sentence_does() {
+        assert_eq!(
+            mask_text(
+                "GET https://example.test/api?username=bob&map=dod_anzio&size=12 then more text"
+                    .to_string(),
+                &identity()
+            ),
+            "GET https://example.test/api?username=xxx&map=dod_anzio&size=12 then more text"
+        );
+        assert_eq!(
+            mask_text("computername=AVALANCHE, then more".to_string(), &identity()),
+            "computername=xxxxxxxxx, then more"
+        );
+    }
+
+    #[test]
+    fn text_masks_an_account_variables_quoted_or_spaced_value() {
+        // A value that starts with a quote or a blank is still masked: the
+        // quoted value, or the next token (#2193 review).
+        for (text, want) in [
+            ("username=\"bob smith\" then", "username=\"xxxxxxxxx\" then"),
+            ("USERNAME= chris", "USERNAME= xxxxx"),
+            ("computername='AVALANCHE' ok", "computername='xxxxxxxxx' ok"),
+        ] {
+            assert_eq!(mask_text(text.to_string(), &identity()), want, "{text}");
+        }
+        // A quoted Steam sign-in also feeds the word pass, which masks it
+        // where it names the account later in the text.
+        assert_eq!(
+            mask_text(
+                r#"SteamUser="fragmaster42" in D:\Games\fragmaster42\dod"#.to_string(),
+                &identity()
+            ),
+            r#"SteamUser="xxxxxxxxxxxx" in D:\Games\xxxxxxxxxxxx\dod"#
+        );
+    }
+
+    #[test]
+    fn text_counts_a_label_followed_by_the_word_name() {
+        // `Host Name:` is Windows' systeminfo form (#2193 review).
+        let ident = Identity {
+            computer_name: Some("AVALANCHE".to_string()),
+            steam_logins: vec!["fragmaster42".to_string()],
+            ..identity()
+        };
+        for (text, want) in [
+            ("Computer name: AVALANCHE", "Computer name: xxxxxxxxx"),
+            ("User name: fragmaster42", "User name: xxxxxxxxxxxx"),
+            (
+                "Steam account name: fragmaster42",
+                "Steam account name: xxxxxxxxxxxx",
+            ),
+            (
+                "Host Name:                 AVALANCHE",
+                "Host Name:                 xxxxxxxxx",
+            ),
+        ] {
+            assert_eq!(mask_text(text.to_string(), &ident), want, "{text}");
+        }
+        let kept = "the player name fragmaster42";
+        assert_eq!(mask_text(kept.to_string(), &ident), kept);
+    }
+
+    #[test]
+    fn text_masks_the_pc_name_in_windows_pc_backslash_user_form() {
+        let ident = Identity {
+            computer_name: Some("AVALANCHE".to_string()),
+            ..identity()
+        };
+        assert_eq!(
+            mask_text(r"Access is denied: AVALANCHE\Name".to_string(), &ident),
+            r"Access is denied: xxxxxxxxx\xxxx"
+        );
+        assert_eq!(
+            mask_text(r"AVALANCHE\Name".to_string(), &ident),
+            r"xxxxxxxxx\xxxx"
+        );
+        assert_eq!(
+            mask_text(r#""AVALANCHE\Name""#.to_string(), &ident),
+            r#""xxxxxxxxx\xxxx""#
+        );
     }
 }
