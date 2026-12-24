@@ -7,6 +7,7 @@
 import { logFrontendEvent } from './ipc_bridge.js';
 import { isDemoTracked } from './take_index.js';
 import { getCheckedDemoPaths, setCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -100,21 +101,26 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     // Save Session First writes the open project, so it says which (#1747).
     const targetEl = document.querySelector('#clear-all-target');
     if (targetEl) targetEl.textContent = saveTargetLine();
-    if (clearAllModal) clearAllModal.style.display = 'flex';
-    return new Promise(resolve => { pendingConfirmResolve = resolve; });
+    // A question this one replaces is answered No, so its caller goes on.
+    pendingConfirmResolve?.(false);
+    const answer = new Promise(resolve => { pendingConfirmResolve = resolve; });
+    if (clearAllModal) {
+      clearAllModal.style.display = 'flex';
+      takeDialogFocus(clearAllModal);
+    }
+    return answer;
+  }
+
+  function answerTrackedClear(answer) {
+    clearAllModal.style.display = 'none';
+    returnDialogFocus(clearAllModal);
+    pendingConfirmResolve?.(answer);
+    pendingConfirmResolve = null;
   }
 
   if (clearAllModal) {
-    document.querySelector('#clear-all-cancel-btn')?.addEventListener('click', () => {
-      clearAllModal.style.display = 'none';
-      pendingConfirmResolve?.(false);
-      pendingConfirmResolve = null;
-    });
-    document.querySelector('#clear-all-confirm-btn')?.addEventListener('click', () => {
-      clearAllModal.style.display = 'none';
-      pendingConfirmResolve?.('confirm');
-      pendingConfirmResolve = null;
-    });
+    document.querySelector('#clear-all-cancel-btn')?.addEventListener('click', () => answerTrackedClear(false));
+    document.querySelector('#clear-all-confirm-btn')?.addEventListener('click', () => answerTrackedClear('confirm'));
     document.querySelector('#clear-all-save-first-btn')?.addEventListener('click', async () => {
       // Saves the whole current queue (not just whatever's about to be
       // removed) — the point is that everything at risk is still
@@ -122,9 +128,7 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       // single tracked delete, Clear Selected, or Clear All.
       const saved = await saveProjectSession();
       if (!saved) return; // leave the modal open — nothing was lost yet
-      clearAllModal.style.display = 'none';
-      pendingConfirmResolve?.('save-first');
-      pendingConfirmResolve = null;
+      answerTrackedClear('save-first');
     });
   }
 

@@ -23,3 +23,21 @@ test('the prompt says there is no project yet, and follows the session each time
   await page.evaluate(() => { window.__line = 'Save writes to other.dodstudio.'; window.__ask(); });
   await expect(page.locator('#clear-all-target')).toHaveText('Save writes to other.dodstudio.');
 });
+
+// The PC test that found this pressed Tab, Tab, Enter over a tracked demo's
+// Remove: the keys reached Start Game behind the question.
+test('the keyboard stays in the prompt, and goes back to the button that opened it', async ({ page }) => {
+  await page.locator('#opener').focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => window.__pressed)).toEqual({ opener: 1, behind: 0 });
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#clear-all-save-first-btn')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('#clear-all-cancel-btn')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#clear-all-modal')).toBeHidden();
+  expect(await page.evaluate(() => window.__answer)).toBe(false);
+  await expect(page.locator('#opener')).toBeFocused();
+  expect(await page.evaluate(() => window.__pressed)).toEqual({ opener: 1, behind: 0 });
+});

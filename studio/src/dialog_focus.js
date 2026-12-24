@@ -2,7 +2,8 @@
 // Keeps the keyboard in a dialog while it is open. The app's dialogs are plain
 // elements over the page, so opening one leaves the focus on the control
 // beneath, where Enter or Space presses it again behind the dialog and Tab
-// walks the page. themed_confirm.js's box and the unsaved-changes prompt use
+// walks the page. themed_confirm.js's box, the unsaved-changes prompt and the
+// Clear All / Remove Tracked Demo question (queue_actions.js) use
 // takeDialogFocus and returnDialogFocus; keepTabInside is for any dialog that
 // handles its own keys (analyzer_demo_choice_dialog.js).
 

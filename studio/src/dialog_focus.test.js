@@ -265,7 +265,7 @@ describe('Tab while a dialog is open', () => {
 describe('what a screen reader is told', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
-  it.each(['themed-confirm-modal', 'unsaved-changes-modal'])('#%s is a dialog named by its title and described by its message', (id) => {
+  it.each(['themed-confirm-modal', 'unsaved-changes-modal', 'clear-all-modal'])('#%s is a dialog named by its title and described by its message', (id) => {
     const box = html.split(`<div id="${id}"`)[1].match(/<div class="modal-content"[^>]*>/)[0];
     expect(box).toContain('role="dialog"');
     expect(box).toContain('aria-modal="true"');
