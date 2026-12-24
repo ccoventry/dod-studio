@@ -24,9 +24,9 @@ pub fn too_long_commands(commands: &[String]) -> Vec<String> {
 ///
 /// Extracted so it can be asked ahead of a capture as well as during one. The
 /// app's own additions override whatever the game's configs set — `capture_fps`
-/// beats a `mirv_movie_fps` in `movie.cfg`, and the decal pin beats an
-/// `r_decals` there — and a user is entitled to know that before it happens
-/// rather than by noticing the result.
+/// beats a `mirv_movie_fps` in `movie.cfg` — or fill in what nothing states,
+/// like the decal pin and sound export, and a user is entitled to know that
+/// before it happens rather than by noticing the result.
 pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     let mut out = config.init_commands.clone();
     out.push("sys_autodir".to_string());
@@ -39,6 +39,11 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
         config.capture_fps
     };
     out.push(format!("mirv_movie_fps {movie_fps}"));
+    // HLAE writes a take's `sound.wav` only with sound export on, and leaves
+    // it off. Added only when neither Initial Commands nor a config the game
+    // runs states it, so a user's 0 stands (#2300; `sound_export`). Inert in
+    // OBS mode, like `mirv_movie_fps`: HLAE records nothing there.
+    out.extend(super::sound_export::sound_export_default(config));
 
     // A batch runs at full speed with another window in front: without it the
     // engine waits up to 20 ms for input every frame while it isn't the active
@@ -190,6 +195,63 @@ mod tests {
             128,
             "the flush agrees"
         );
+    }
+
+    #[test]
+    fn sound_export_is_turned_on_when_nothing_states_it() {
+        // #2300: HLAE leaves it at 0, and then no take gets a sound.wav.
+        let (_root, exe) = fake_game("sound_on", "echo hi\n", None);
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            ..PatcherConfig::default()
+        };
+        assert!(
+            final_init_commands(&config).contains(&"mirv_movie_export_sound 1".to_string()),
+            "{:?}",
+            final_init_commands(&config)
+        );
+    }
+
+    #[test]
+    fn a_config_that_turns_sound_export_off_is_not_overruled() {
+        let (_root, exe) = fake_game(
+            "sound_off_kept",
+            "exec movie.cfg\n",
+            Some("mirv_movie_export_sound 0\n"),
+        );
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            ..PatcherConfig::default()
+        };
+        let commands = final_init_commands(&config);
+        assert!(
+            !commands
+                .iter()
+                .any(|c| c.starts_with("mirv_movie_export_sound")),
+            "{commands:?}"
+        );
+    }
+
+    #[test]
+    fn an_initial_exec_states_sound_export_only_when_seeking() {
+        // A patched batch's demo filter drops the `exec`, so its 0 never
+        // runs and Studio's own 1 goes in; a seeking batch runs it (#1975).
+        let (root, exe) = fake_game("sound_exec", "echo hi\n", None);
+        std::fs::write(
+            root.join("dod").join("quiet.cfg"),
+            "mirv_movie_export_sound 0\n",
+        )
+        .unwrap();
+        let mut config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            init_commands: vec!["exec quiet.cfg".to_string()],
+            hook_runs_batch: false,
+            ..PatcherConfig::default()
+        };
+        let on = "mirv_movie_export_sound 1".to_string();
+        assert!(final_init_commands(&config).contains(&on), "patched");
+        config.hook_runs_batch = true;
+        assert!(!final_init_commands(&config).contains(&on), "seeking");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! What the game's own configs and the app's init commands say about a
 //! capture: the read-only `.cfg` scan, the report built from it, and the
 //! values a batch resolves from both (the capture FOV, the decal ring,
-//! the final init commands) (#604).
+//! sound export, the final init commands) (#604).
 //!
 //! The game's `.cfg` files are the user's: everything here detects and warns,
 //! nothing writes one.
@@ -16,6 +16,7 @@ pub mod cvar_defaults;
 pub mod decal_ring;
 pub mod init_commands;
 mod init_stated;
+pub mod sound_export;
 pub mod values_view;
 
 use crate::patch::types::PatcherConfig;

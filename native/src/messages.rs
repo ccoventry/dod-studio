@@ -50,6 +50,7 @@ pub mod render;
 pub mod repair;
 pub mod runtime_batch;
 pub mod schedule;
+pub mod sound_export;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;

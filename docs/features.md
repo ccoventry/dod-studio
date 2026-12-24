@@ -181,6 +181,8 @@ Rebuilds a highlight recorded in **AGR for Blender** capture mode (3.1) in Blend
 | **OBS** | OBS Studio over obs-websocket v5, started and stopped from console-log markers | `take0000/all/video.<ext>` with audio muxed in, no wav |
 | **AGR for Blender** | HLAE `mirv_agr`, no video: every drawn model's bones and the camera, at the AGR FPS (#450); the clip's sound through HLAE's movie recorder, its picture sent to FFmpeg's null muxer (needs HLAE's FFmpeg) | one `.agr` file per clip, for the Blender page (2.9), and its sound beside it as a `.wav` of the same name, in sync to about 2 ms over 42 s |
 
+**Sound.** HLAE writes a take's `sound.wav` only with `mirv_movie_export_sound` on, and leaves it off. Studio sends `mirv_movie_export_sound 1` with its own capture commands unless Initial Commands or a config the game runs sets it; a `0` there is kept, and the batch's activity log warns that its takes will have no sound (#2300).
+
 There is no Separate HUD setting. The alpha launch flags are sent on every launch, so typing `mirv_movie_separate_hud 1` into Initial Commands still produces a usable HUD alpha stream.
 
 ### 3.2 Planning

@@ -67,8 +67,12 @@ Two facts are already settled by evidence rather than assumption:
 - **Audio is not part of this.** `mirv_movie_export_sound` is a separate mechanism with its own
   cvar, and the FFmpeg path carries video only. The WAV also cannot be a second FFmpeg input,
   because it does not exist yet when the process starts.
-- **Sound export is on by default.** The pipeline never sets `mirv_movie_export_sound`, and every
-  take in the library contains a `sound.wav`. That is the default answering for itself.
+- **Sound export is off unless something turns it on.** HLAE leaves `mirv_movie_export_sound` at
+  0, and at 0 no take gets a `sound.wav` (measured on both builds, #2300). This note once read the
+  opposite, because the configs on the machine it was written on turn it on. Studio now sends
+  `mirv_movie_export_sound 1` with its own capture commands when neither Initial Commands nor a
+  config the game runs sets it (`native/src/game_config/sound_export.rs`); a value one of those
+  sets, 0 included, is kept, and the batch's activity log says whether its takes have sound.
 
 ### Answered by the probe, 2026-08-27
 

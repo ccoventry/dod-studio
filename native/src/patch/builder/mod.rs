@@ -358,6 +358,7 @@ pub(super) fn build_batch_queue_with(
 
     let mut helper_cfg = helper_cfg_preamble(config, &dod_dir);
     announce_capture_mode(config);
+    crate::game_config::sound_export::log_sound_export(config);
 
     let total_jobs = passes.len();
     let mut jobs = Vec::new();
