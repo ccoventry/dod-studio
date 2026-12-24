@@ -409,8 +409,10 @@ fn redirect_notice() -> Option<String> {
     ))
 }
 
-/// Whether this build redirects the log by itself: a unit-test build, or one
-/// with the `test-log-redirect` feature.
+/// Whether this build keeps what it writes out of the user's own files by
+/// itself: the activity log, the analyzer cache (`analyzer_cache_root`) and the
+/// entity counts (`EntityCounts::studio`) go to temp folders. A unit-test
+/// build does, and so does one with the `test-log-redirect` feature.
 pub(crate) const fn redirects_by_build() -> bool {
     cfg!(any(test, feature = "test-log-redirect"))
 }
