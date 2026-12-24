@@ -31,6 +31,9 @@ const CEILINGS = {
   'ipc_bridge.js': 2382,
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
+  // Over the prompt once #2137's removal refusals and #1735's kept-row and
+  // Add its maps lines met in one catalog, at its size (602) plus 3%.
+  'strings/workspace.js': 620,
   'overview_draw.js': 908,
   'master_pane.js': 892,
   'project_session.js': 686,

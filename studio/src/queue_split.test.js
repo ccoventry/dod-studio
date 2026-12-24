@@ -22,12 +22,12 @@ const demo = (name, maps, picked) => ({
   streaks: [{ selected: picked }],
 });
 
-function queueSplit(demos, present = true) {
+function queueSplit(demos, present = true, scan = vi.fn()) {
   const pickedDemosPresent = vi.fn(async () => present);
   const split = createQueueSplit({
     getDemos: () => demos,
     removeDemo: vi.fn(),
-    scan: vi.fn(),
+    scan,
     getTakeIndex: () => ({}),
     refreshQueue: vi.fn(),
     pickedDemosPresent,
@@ -95,6 +95,22 @@ describe('splitting a queued demo', () => {
     expect(demoJobOf(two)).toBe(DEMO_JOB.SPLIT);
     fail(new Error('test'));
     expect(await split).toBe(false);
+    expect(demoJobOf(two)).toBeNull();
+  });
+
+  it('keeps the demo from being removed while its Add its maps runs, refuses a Split meanwhile, and lets it go once that ends (#1735)', async () => {
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const { addSplitPieces, splitQueuedDemo } = queueSplit([two], true, scan);
+    const adding = addSplitPieces(two, ['two_split1_armory.dem', 'two_split2_anzio.dem']);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(demoJobOf(two)).toBe(DEMO_JOB.SPLIT);
+    expect(await splitQueuedDemo(two)).toBe(false);
+    expect(splitDemoAuto).not.toHaveBeenCalled();
+    end({ ok: true, cancelled: true, added: [] });
+    expect(await adding).toBe(false);
     expect(demoJobOf(two)).toBeNull();
   });
 

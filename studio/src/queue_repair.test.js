@@ -22,11 +22,11 @@ const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
 
 const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: [] };
 
-function queueRepair() {
+function queueRepair(scan = vi.fn()) {
   return createQueueRepair({
     getDemos: () => [damaged],
     removeDemo: vi.fn(),
-    scan: vi.fn(),
+    scan,
     getTakeIndex: () => ({}),
     refreshQueue: vi.fn(),
     renderQueue: vi.fn(),
@@ -80,6 +80,17 @@ describe('repairing a queued demo', () => {
     expect(demoJobOf(damaged)).toBe(DEMO_JOB.REPAIR);
     job.fail(new Error('test'));
     expect(await repair).toBe(false);
+    expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  it('keeps the demo from being removed while its Add its repair runs, and lets it go once that ends (#1735)', async () => {
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    const adding = queueRepair(scan).addQueuedRepair(damaged, 'C:/demos/damaged_repaired.dem');
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(demoJobOf(damaged)).toBe(DEMO_JOB.REPAIR);
+    end({ ok: true, cancelled: true, added: [] });
+    expect(await adding).toBe(true);
     expect(demoJobOf(damaged)).toBeNull();
   });
 });
