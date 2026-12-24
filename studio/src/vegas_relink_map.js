@@ -109,7 +109,9 @@ export function movesFromBackup(takeIndex, backupText) {
  * them had may be that render, so that path is reused too. A forgotten
  * render (#1866) counts as a video that had its paths, so a path it shares
  * is reused too, but a move from it is never written, and its own file
- * (deleted on purpose) is never in `could_be`.
+ * (deleted on purpose) is never in `could_be`. A path that only forgotten
+ * or gone videos had leaves `could_be` empty: it is then neither a move nor
+ * a reused name, like a path only one gone video had.
  *
  * Returns `{ moves: [{ from, to, why, size_bytes? }], reused: [{ path, could_be: [...] }] }`:
  * `size_bytes` is the size Studio recorded for the video at `to`.
@@ -160,6 +162,9 @@ export function mergeMoves(takeIndex, candidates, alsoHad = []) {
       const path = nowAt.get(id);
       if (path && !couldBe.some((p) => pathKey(p) === pathKey(path))) couldBe.push(path);
     });
+    // No video still in the project had it (only forgotten or gone ones):
+    // no clip there can be pointed anywhere, so it is not listed (#1866).
+    if (couldBe.length === 0) return;
     reused.set(key, { path: move.from, could_be: couldBe });
   });
   return { moves: [...moves.values()], reused: [...reused.values()] };

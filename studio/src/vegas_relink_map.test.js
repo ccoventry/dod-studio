@@ -15,6 +15,9 @@ function move(index, takeKey, started, to) {
   relocateRender(index, takeKey, known, { output_path: to });
 }
 
+/** A project file's text with these renders, as a backup holds them. */
+const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
+
 const fromRecord = (index) => mergeMoves(index, movesFromRecord(index)).moves;
 const reusedFromRecord = (index) => mergeMoves(index, movesFromRecord(index)).reused;
 
@@ -187,7 +190,6 @@ describe('a forgotten video (#1866)', () => {
   });
 
   it('a backup matches it but maps nothing to it, and the paths it had there stay reused', () => {
-    const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
     const index = { a: ['u1'], b: ['u2'] };
     recordRender(index, 'a', render(1, 'H:/a.mov'));
     recordRender(index, 'b', render(2, 'H:/b.mov'));
@@ -214,7 +216,6 @@ describe('a forgotten video (#1866)', () => {
   });
 
   it('the same from a backup: its old path, where a later video now is, is still reused', () => {
-    const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
     const index = { a: ['u1'], b: ['u2'] };
     recordRender(index, 'a', render(1, 'H:/a.mov'));
     recordRender(index, 'b', render(5, 'E:/clip.mov'));
@@ -227,7 +228,6 @@ describe('a forgotten video (#1866)', () => {
   });
 
   it('a path only it had gives no move and no reused name, from the record or a backup', () => {
-    const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
     const index = { a: ['u1'] };
     recordRender(index, 'a', render(1, 'E:/clip.mov'));
     move(index, 'a', 1, 'H:/a.mov');
@@ -236,11 +236,31 @@ describe('a forgotten video (#1866)', () => {
     const merged = mergeMoves(index, [...movesFromRecord(index), ...fromCopy.moves], fromCopy.unmatchedPaths);
     expect(merged).toEqual({ moves: [], reused: [] });
   });
+
+  it('a path only forgotten videos had gives no move and no reused name: no clip there can be pointed anywhere', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    recordRender(index, 'b', render(5, 'E:/clip.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    forgetRender(index, 'b', rendersOf(index, 'b')[0]);
+    expect(mergeMoves(index, movesFromRecord(index))).toEqual({ moves: [], reused: [] });
+  });
+
+  it('the same for a path a forgotten video and a backup render no longer in the project had', () => {
+    const index = { a: ['u1'] };
+    recordRender(index, 'a', render(1, 'H:/a.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    const { moves, unmatchedPaths } = movesFromBackup(index, backup({
+      a: [render(1, 'E:/clip.mov')],
+      gone: [render(9, 'E:/clip.mov')],
+    }));
+    expect(unmatchedPaths).toEqual(['E:/clip.mov']);
+    expect(mergeMoves(index, moves, unmatchedPaths)).toEqual({ moves: [], reused: [] });
+  });
 });
 
 describe('the relink list from a project backup', () => {
-  const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
-
   it('matches renders by take key, start and stream and maps backup path to path now', () => {
     const index = { a: ['u1'], b: ['u2'] };
     recordRender(index, 'a', render(1, 'H:/movie/a.mov'));
