@@ -6,7 +6,9 @@
 
 import { logFrontendEvent } from './ipc_bridge.js';
 import { isDemoTracked } from './take_index.js';
+import { refuseBusyDemos } from './queue_demo_jobs.js';
 import { getCheckedDemoPaths, setCheckedDemoPaths, getVisibleDemos } from './master_pane.js';
+import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -47,11 +49,14 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       const trackedVisibleCount = visible.filter(isDemoTracked).length;
-      const untrackedVisible = new Set(visible.filter((d) => !isDemoTracked(d)).map((d) => d.path));
-      if (untrackedVisible.size === 0) {
+      const untracked = visible.filter((d) => !isDemoTracked(d));
+      if (untracked.length === 0) {
         showToast(STRINGS.MAIN.NOTHING_TRACKED_TO_CLEAR, 'info');
         return;
       }
+      // A demo being split or repaired stays, and a toast says so (#2137).
+      const untrackedVisible = new Set(refuseBusyDemos(untracked).map((d) => d.path));
+      if (untrackedVisible.size === 0) return;
       const totalCount = getDemos().length;
       const removedNames = getDemos().filter((d) => untrackedVisible.has(d.path)).map((d) => d.name || d.path);
       replaceDemos(getDemos().filter((d) => !untrackedVisible.has(d.path)));
@@ -100,31 +105,36 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     // Save Session First writes the open project, so it says which (#1747).
     const targetEl = document.querySelector('#clear-all-target');
     if (targetEl) targetEl.textContent = saveTargetLine();
-    if (clearAllModal) clearAllModal.style.display = 'flex';
-    return new Promise(resolve => { pendingConfirmResolve = resolve; });
+    // A question this one replaces is answered No, so its caller goes on.
+    pendingConfirmResolve?.(false);
+    const answer = new Promise(resolve => { pendingConfirmResolve = resolve; });
+    if (clearAllModal) {
+      clearAllModal.style.display = 'flex';
+      takeDialogFocus(clearAllModal);
+    }
+    return answer;
+  }
+
+  function answerTrackedClear(answer) {
+    clearAllModal.style.display = 'none';
+    returnDialogFocus(clearAllModal);
+    pendingConfirmResolve?.(answer);
+    pendingConfirmResolve = null;
   }
 
   if (clearAllModal) {
-    document.querySelector('#clear-all-cancel-btn')?.addEventListener('click', () => {
-      clearAllModal.style.display = 'none';
-      pendingConfirmResolve?.(false);
-      pendingConfirmResolve = null;
-    });
-    document.querySelector('#clear-all-confirm-btn')?.addEventListener('click', () => {
-      clearAllModal.style.display = 'none';
-      pendingConfirmResolve?.('confirm');
-      pendingConfirmResolve = null;
-    });
+    document.querySelector('#clear-all-cancel-btn')?.addEventListener('click', () => answerTrackedClear(false));
+    document.querySelector('#clear-all-confirm-btn')?.addEventListener('click', () => answerTrackedClear('confirm'));
     document.querySelector('#clear-all-save-first-btn')?.addEventListener('click', async () => {
       // Saves the whole current queue (not just whatever's about to be
       // removed) — the point is that everything at risk is still
       // recoverable from the saved file afterward, whether this is a
       // single tracked delete, Clear Selected, or Clear All.
+      const asked = pendingConfirmResolve;
       const saved = await saveProjectSession();
       if (!saved) return; // leave the modal open — nothing was lost yet
-      clearAllModal.style.display = 'none';
-      pendingConfirmResolve?.('save-first');
-      pendingConfirmResolve = null;
+      if (pendingConfirmResolve !== asked) return; // cancelled while it saved
+      answerTrackedClear('save-first');
     });
   }
 
@@ -144,12 +154,17 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         return;
       }
       const visiblePaths = new Set(getVisibleDemos().map((d) => d.path));
-      const targets = getDemos().filter(d => checkedPaths.has(d.path) && visiblePaths.has(d.path));
-      if (targets.length === 0) {
+      const visibleTicked = getDemos().filter(d => checkedPaths.has(d.path) && visiblePaths.has(d.path));
+      if (visibleTicked.length === 0) {
         showToast(STRINGS.MAIN.allSelectedHiddenToast(checkedPaths.size), 'info');
         return;
       }
-      const hiddenCheckedCount = checkedPaths.size - targets.length;
+      // Counted before the busy ones are held back: those are visible, and
+      // the refusal's toast names them, not the search filter's note (#2137).
+      const hiddenCheckedCount = checkedPaths.size - visibleTicked.length;
+      // A demo being split or repaired stays, ticked, and a toast says so (#2137).
+      let targets = refuseBusyDemos(visibleTicked);
+      if (targets.length === 0) return;
       const hiddenNote = hiddenCheckedCount > 0
         ? STRINGS.MAIN.hiddenCheckedNote(hiddenCheckedCount)
         : '';
@@ -161,10 +176,14 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       } else if (!(await themedConfirm(STRINGS.MAIN.removeSelectedConfirm(targets.length, hiddenNote), { title: STRINGS.MAIN.CLEAR_SELECTED_TITLE, destructive: true }))) {
         return;
       }
+      // Split all or Repair all may have started one during the confirm.
+      targets = refuseBusyDemos(targets);
+      if (targets.length === 0) return;
       const removePaths = new Set(targets.map((d) => d.path));
       const removedNames = targets.map((d) => d.name || d.path);
       // Preserve checkboxes on rows the action never touched (checked, but
-      // hidden by the search filter) — captured before replaceScannedDemos
+      // hidden by the search filter, or kept while a Split or Repair of them
+      // runs) — captured before replaceScannedDemos
       // wipes the whole checked set via clearCheckedPaths().
       const survivingHiddenChecked = Array.from(checkedPaths).filter((p) => !removePaths.has(p));
       replaceDemos(getDemos().filter(d => !removePaths.has(d.path)));
@@ -187,12 +206,15 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
         showToast(STRINGS.MAIN.QUEUE_ALREADY_EMPTY, 'info');
         return;
       }
-      const targets = getVisibleDemos();
-      if (targets.length === 0) {
+      const visible = getVisibleDemos();
+      if (visible.length === 0) {
         showToast(STRINGS.MAIN.NO_DEMOS_MATCH_SEARCH, 'info');
         return;
       }
-      const note = filterScopeNote(targets.length, getDemos().length);
+      const note = filterScopeNote(visible.length, getDemos().length);
+      // A demo being split or repaired stays, and a toast says so (#2137).
+      let targets = refuseBusyDemos(visible);
+      if (targets.length === 0) return;
       let savedFirst = false;
       if (targets.some(isDemoTracked)) {
         const outcome = await requestTrackedClearConfirmation(targets, { title: STRINGS.MAIN.CLEAR_ALL_TITLE, verb: STRINGS.MAIN.VERB_REMOVES, filterNote: note, confirmLabel: STRINGS.MAIN.CLEAR_ALL_ANYWAY });
@@ -201,6 +223,9 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
       } else if (!(await themedConfirm(STRINGS.MAIN.removeAllConfirm(targets.length, note), { title: STRINGS.MAIN.CLEAR_ALL_TITLE, destructive: true }))) {
         return;
       }
+      // Split all or Repair all may have started one during the confirm.
+      targets = refuseBusyDemos(targets);
+      if (targets.length === 0) return;
       const removePaths = new Set(targets.map((d) => d.path));
       const removedNames = targets.map((d) => d.name || d.path);
       replaceDemos(getDemos().filter((d) => !removePaths.has(d.path)));

@@ -57,11 +57,16 @@
   So integration tests, doctests, examples, `--release` test runs and `studio`'s tests are all
   covered, and a normal build, `cargo run`, `npm run tauri dev` and `tauri build` never get it
   (`source-checks/tests/test_log_feature.rs` checks that with `cargo tree`). Not covered: a new
-  crate that links `native` without that dev-dependency, which needs the env var. One side effect:
-  an exe a test or `--all-targets` build leaves in `target\debug` (`dod-studio-cli.exe`,
-  `check_maps.exe`, even `desktop-studio.exe`) carries the feature and logs to the temp folder
-  until a plain build replaces it; the first line of its log says where it went. Verify by running
-  the suite and checking that the real log's size and mtime are unchanged.
+  crate that links `native` without that dev-dependency, which needs the env var for its log. The
+  same builds keep the analyzer cache (`analyzer_cache_root()`, `dod_studio_test_analyzer_cache`)
+  and the entity counts (`EntityCounts::studio()`, `dod_studio_test_entity_counts`) in the temp
+  folder too: a test that scans a scratch demo left an entry for it among the user's own (#2030). No
+  environment variable moves these two, and an example never sees what Studio has analysed. One side
+  effect: an exe a test or `--all-targets` build leaves in `target\debug` (`dod-studio-cli.exe`,
+  `check_maps.exe`, even `desktop-studio.exe`) carries the feature, so until a plain build replaces
+  it, it logs to the temp folder (the first line of its log says where) and starts from the temp
+  caches, analysing demos again that Studio has analysed. Verify by running the suite and checking
+  that the real log's size and mtime are unchanged.
 - **A Test That Writes Into a Game Folder Needs Its Own.** `build_batch_queue` writes `dodstudio_helper.cfg` and `dodstudio_chain_*.cfg` into the game folder, and deletes the previous run's on the way in. Tests sharing one folder therefore delete each other's files mid-write — a sharing violation on Windows, surfacing as an `Err` from a call every test unwraps, on a random subset of tests, only under parallelism. Name the folder from `std::thread::current().name()`: unique per test, stable across runs, so temp usage stays bounded instead of growing by one folder per run.
 
 ## Architectural Non-Goals
