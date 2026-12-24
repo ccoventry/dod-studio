@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { isThemedConfirmOpen } from './themed_confirm.js';
 import { askAnalyzerDemo } from './analyzer_demo_choice_dialog.js';
@@ -22,13 +23,17 @@ function fakeElement(tag) {
 vi.mock('./themed_confirm.js', () => ({ isThemedConfirmOpen: vi.fn(() => false) }));
 
 let keys;
+let unsavedModal;
 beforeEach(() => {
   keys = [];
+  unsavedModal = fakeElement('div');
+  unsavedModal.style.display = 'none';
   vi.stubGlobal('document', {
     createElement: fakeElement,
     body: fakeElement('body'),
     activeElement: null,
     querySelectorAll: () => [],
+    querySelector: (sel) => (sel === '#unsaved-changes-modal' ? unsavedModal : null),
   });
   vi.stubGlobal('window', {
     addEventListener: (t, fn) => keys.push(fn),
@@ -94,18 +99,61 @@ describe('askAnalyzerDemo', () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it('with a confirm box above it, Esc leaves the question open and Tab is not wrapped', () => {
-    const q = askAnalyzerDemo(['a.dem', 'b.dem']);
-    const modal = document.body.children[0];
-    isThemedConfirmOpen.mockReturnValue(true);
-    buttonsOf(modal).children[1].focus();
-    const tab = { key: 'Tab', shiftKey: false, preventDefault: vi.fn() };
-    keys[0](tab);
-    keys[0]({ key: 'Escape', stopPropagation: vi.fn() });
-    isThemedConfirmOpen.mockReturnValue(false);
-    expect(modal.removed).toBe(false);
-    expect(tab.preventDefault).not.toHaveBeenCalled();
-    expect(q.list()).toHaveLength(2);
+  describe.each([
+    ['a confirm box', (open) => isThemedConfirmOpen.mockReturnValue(open)],
+    ['the unsaved-changes prompt', (open) => { unsavedModal.style.display = open ? 'flex' : 'none'; }],
+  ])('with %s above it', (_what, setAbove) => {
+    afterEach(() => setAbove(false));
+    const press = (key) => {
+      const e = { key, shiftKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+      keys[0](e);
+      return e;
+    };
+
+    it('Esc leaves the question open and Tab is not wrapped', () => {
+      const q = askAnalyzerDemo(['a.dem', 'b.dem']);
+      const modal = document.body.children[0];
+      setAbove(true);
+      buttonsOf(modal).children[1].focus();
+      const tab = press('Tab');
+      press('Escape');
+      expect(modal.removed).toBe(false);
+      expect(tab.preventDefault).not.toHaveBeenCalled();
+      expect(q.list()).toHaveLength(2);
+    });
+
+    it('Enter and Space do not press the button left focused beneath', () => {
+      askAnalyzerDemo(['a.dem', 'b.dem']);
+      setAbove(true);
+      for (const key of ['Enter', ' ']) {
+        const e = press(key);
+        expect(e.preventDefault).toHaveBeenCalled();
+        expect(e.stopPropagation).toHaveBeenCalled();
+      }
+    });
+
+    it('Enter on the dialog above still works', () => {
+      askAnalyzerDemo(['a.dem', 'b.dem']);
+      setAbove(true);
+      fakeElement('button').focus();
+      expect(press('Enter').preventDefault).not.toHaveBeenCalled();
+    });
+
+    it('it does not take the focus when it opens', () => {
+      const button = fakeElement('button');
+      button.focus();
+      setAbove(true);
+      askAnalyzerDemo(['a.dem', 'b.dem']);
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it('is drawn over every window but the unsaved-changes prompt and the confirm box', () => {
+    const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+    const level = (sel) => Number(css.match(new RegExp(`(?:^|\\n)${sel} \\{[^}]*z-index: (\\d+);`))[1]);
+    const order = ['\\.modal', '#movie-copy-modal', '#analyzer-choice-modal', '#unsaved-changes-modal', '#themed-confirm-modal'].map(level);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(new Set(order).size).toBe(order.length);
   });
 
   it('Tab with focus outside the dialog goes to the first demo', () => {

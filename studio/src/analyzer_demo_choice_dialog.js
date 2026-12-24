@@ -80,12 +80,29 @@ const focusables = (dialog) => [...dialog.list.children, dialog.studio, dialog.c
 /** Tab stays inside the dialog: it wraps from the last control to the first and back. */
 function trapTab(e, dialog) {
   const items = focusables(dialog);
+  const last = items.length - 1;
   const at = items.indexOf(document.activeElement);
   // Focus outside the dialog (at -1) is brought back in, to the first control or the last.
-  const wrapTo = e.shiftKey && at <= 0 ? items[items.length - 1] : !e.shiftKey && (at === -1 || at === items.length - 1) ? items[0] : null;
-  if (!wrapTo) return;
+  const leaving = e.shiftKey ? at <= 0 : at === -1 || at === last;
+  if (!leaving) return;
   e.preventDefault?.();
-  wrapTo.focus();
+  items[e.shiftKey ? last : 0].focus();
+}
+
+/** Whether a dialog drawn above this one is open (styles.css, #analyzer-choice-modal):
+ *  a confirm box, or the unsaved-changes prompt of a Studio being closed. */
+function isDialogAbove() {
+  if (isThemedConfirmOpen()) return true;
+  const unsaved = document.querySelector?.('#unsaved-changes-modal');
+  return Boolean(unsaved) && unsaved.style.display !== 'none';
+}
+
+/** With a dialog above, this one's keys do nothing: Enter and Space pressed
+ *  for the one above don't press the button focus was left on here. */
+function yieldKey(e, dialog) {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !focusables(dialog).includes(document.activeElement)) return;
+  e.preventDefault?.();
+  e.stopPropagation?.();
 }
 
 /**
@@ -101,7 +118,7 @@ export function askAnalyzerDemo(demos) {
   const shown = createDemoList(dialog, (path) => finish({ kind: 'pick', path }));
   shown.add(demos);
   document.body.append(dialog.modal);
-  dialog.list.children[0]?.focus();
+  if (!isDialogAbove()) dialog.list.children[0]?.focus();
 
   const answer = new Promise((resolve) => {
     const close = (choice) => {
@@ -111,12 +128,14 @@ export function askAnalyzerDemo(demos) {
       resolve(choice);
     };
     function onKey(e) {
-      // Only a confirm box drawn above this one (z-index 1100) takes Esc
-      // first: every other dialog is below it, so Esc is for this one.
-      if (e.key === 'Escape' && !isThemedConfirmOpen()) {
+      // Every dialog but the ones isDialogAbove names is below this one, so
+      // Esc and Tab are for this one.
+      if (isDialogAbove()) {
+        yieldKey(e, dialog);
+      } else if (e.key === 'Escape') {
         e.stopPropagation?.();
         close({ kind: 'cancel' });
-      } else if (e.key === 'Tab' && !isThemedConfirmOpen()) {
+      } else if (e.key === 'Tab') {
         trapTab(e, dialog);
       }
     }

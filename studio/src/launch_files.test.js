@@ -337,7 +337,7 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     expect(h.app.askDemo).toHaveBeenCalledTimes(1);
     expect(h.app.openDemoInAnalyzer).not.toHaveBeenCalled();
     expect(h.app.toast).toHaveBeenCalledWith(expect.stringMatching(/c\.dem was not opened/), 'warning', expect.any(Number));
-    expect(h.app.log).toHaveBeenCalledWith(expect.stringContaining('cancelled'));
+    expect(h.app.log).toHaveBeenCalledWith(expect.stringMatching(/came while the question was up.*it was cancelled/));
   });
 
   it('a copy already on its way when a demo is picked does not replace it, and is named in a toast', async () => {
@@ -352,7 +352,34 @@ describe('a burst handed over by several copies (#2079 review round 2)', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(h.app.openDemoInAnalyzer).toHaveBeenCalledTimes(1);
     expect(h.app.openDemoInAnalyzer).toHaveBeenCalledWith('b.dem');
-    expect(h.app.toast).toHaveBeenCalledWith(expect.stringMatching(/c\.dem was not opened: they came after you picked/), 'warning', expect.any(Number));
+    expect(h.app.toast).toHaveBeenCalledWith(
+      expect.stringMatching(/c\.dem was not opened: another demo was picked while it was on its way/), 'warning', expect.any(Number));
+    expect(h.app.log).toHaveBeenCalledWith(expect.stringMatching(/came while the question was up.*a demo was picked/));
+  });
+
+  // One copy of the selection is slower than the quiet spell, and the
+  // project's own prompt (unsaved changes) holds both batches back: the
+  // question then lists only the first batch's demos.
+  it.each([
+    [{ kind: 'cancel' }, []],
+    [{ kind: 'pick', path: 'a.dem' }, ['a.dem']],
+  ])('a slow copy that waited behind the project prompt is dropped with a toast after %o', async (choice, opened) => {
+    vi.useFakeTimers();
+    const h = liveHarness();
+    await startedLongAgo(h);
+    let release;
+    h.app.openProject.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    h.handOver(['D:\\p\\one.dodstudio', 'a.dem', 'b.dem']);
+    await vi.advanceTimersByTimeAsync(500);
+    h.handOver(['c.dem', 'd.dem']);
+    await vi.advanceTimersByTimeAsync(400);
+    release(true);
+    await vi.advanceTimersByTimeAsync(10);
+    fakeQuestion.last.choose(choice);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.app.openDemoInAnalyzer.mock.calls.map(([p]) => p)).toEqual(opened);
+    expect(h.app.askDemo).toHaveBeenCalledTimes(1);
+    expect(h.app.toast).toHaveBeenCalledWith(expect.stringMatching(/^c\.dem, d\.dem were not opened/), 'warning', expect.any(Number));
   });
 
   it('a single demo that arrived before the question was asked opens after its Cancel', async () => {

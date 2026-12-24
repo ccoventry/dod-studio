@@ -157,7 +157,10 @@ export function createLaunchFiles({
   // demo an earlier batch of the same burst showed is in the list too.
   async function openInAnalyzer(demos, earlier, arrivedAt) {
     const { askedAt, answeredAt, kind } = lastQuestion;
-    if (arrivedAt !== null && arrivedAt >= askedAt && arrivedAt <= answeredAt && (kind === 'cancel' || kind === 'pick')) {
+    // Late: it came while the question was up, or it is a slow copy of the
+    // selection asked about that waited behind the project's own prompt.
+    const late = arrivedAt !== null && arrivedAt <= answeredAt && (arrivedAt >= askedAt || earlier.answered);
+    if (late && (kind === 'cancel' || kind === 'pick')) {
       const names = demos.map(nameOf);
       toast(kind === 'cancel' ? O.cancelledToast(names) : O.pickedToast(names), 'warning', 8000);
       log(O.analyzerChoiceLog.lateCopy(demos.length, kind));
@@ -183,7 +186,7 @@ export function createLaunchFiles({
     const choice = await open.answer;
     picker = null;
     // The burst is answered: a later single demo opens without asking again.
-    burst.setDemo(null);
+    burst.setAnswered();
     const list = open.list();
     const result = resolveAnalyzerChoice(choice, list);
     lastQuestion = { askedAt, answeredAt: now(), kind: choice?.kind };

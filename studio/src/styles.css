@@ -1616,6 +1616,19 @@ button.danger-btn {
   z-index: 1100;
 }
 
+/* Which demo the Demo Analyzer opens (analyzer_demo_choice_dialog.js): asked
+   when files arrive from Explorer, whatever window is up, so over all of them
+   (Setup's Make a movie copy is at 1050). */
+#analyzer-choice-modal {
+  z-index: 1060;
+}
+
+/* The unsaved-changes prompt: closing Studio asks it whatever is open, that
+   question included. Under a themed confirm, which its Save may open. */
+#unsaved-changes-modal {
+  z-index: 1070;
+}
+
 /* The list of moved demos (moved_demos_dialog.js): under every other dialog,
    so one that opens without waiting, like closing Studio's, is never behind it. */
 #moved-demos-modal {

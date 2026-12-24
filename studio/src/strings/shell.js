@@ -318,7 +318,8 @@ export const SHELL_STRINGS = {
       `${listNames(names)} ${wasOrWere(names)} not opened: the question before was cancelled. ` +
       `Open ${names.length > 1 ? 'them' : 'it'} again.`,
     pickedToast: (names) =>
-      `${listNames(names)} ${wasOrWere(names)} not opened: they came after you picked a demo. ` +
+      `${listNames(names)} ${wasOrWere(names)} not opened: another demo was picked while ` +
+      `${names.length > 1 ? 'they were' : 'it was'} on ${names.length > 1 ? 'their' : 'its'} way. ` +
       `Open ${names.length > 1 ? 'them' : 'it'} again.`,
     failedLog: (err) => `Open from Explorer: taking or opening the files failed: ${err}`,
     notOpenedLog: (projects) =>

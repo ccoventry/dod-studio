@@ -14,6 +14,7 @@ export function createBurst() {
   let began = -Infinity;
   let project = null;
   let demo = null;
+  let answered = false;
   return {
     /** Starts a batch that arrived at `arrivedAt` (null: nobody handed it
      *  over, so a burst of its own) at clock time `nowMs`. Returns what the
@@ -24,11 +25,15 @@ export function createBurst() {
         began = arrivedAt ?? nowMs;
         project = null;
         demo = null;
+        answered = false;
       }
-      return { project, demo };
+      return { project, demo, answered };
     },
     setProject(path) { project = path; },
-    /** The demo the Analyzer shows, or null once a question about the burst was answered. */
+    /** The demo the Analyzer shows. */
     setDemo(path) { demo = path; },
+    /** The question about the burst's demos was answered: no demo of it is
+     *  left to list again, and a copy still on its way is late. */
+    setAnswered() { demo = null; answered = true; },
   };
 }
