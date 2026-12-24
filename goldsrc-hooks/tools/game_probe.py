@@ -101,7 +101,8 @@ the DS_TEST_OUT environment variable, else the system temp
 folder's dodstudio-tests. The game gets <that folder>\dod-studio as the hook's
 data folder (DOD_STUDIO_DATA_DIR: its log, players table, analyzer cache,
 window layout and Studio's settings it reads), so a probe never reads or
-writes the user's own; `--owner-data`, or DOD_STUDIO_DATA_DIR already set
+writes the user's own (an open Studio asked for a demo's highlights still saves
+them in its own cache); `--owner-data`, or DOD_STUDIO_DATA_DIR already set
 to a full path, keeps that (#2038). Exit code 0 when every expect passed and the
 game neither crashed nor exited early; 1 otherwise; 2 when it refused to run.
 Needs Pillow for screenshots.
@@ -251,6 +252,17 @@ def hook_data_dir(env=os.environ):
     if passed and PureWindowsPath(passed).is_absolute():
         return Path(passed)
     return APPDATA
+
+
+def missing_hook_log(path, owner_data):
+    """What to say when the game wrote no hook log at `path`, so its lines and
+    crashes went unread, or None when there is one. A hook DLL from before #1923
+    ignores DOD_STUDIO_DATA_DIR and logs in %APPDATA% as before."""
+    if path.exists():
+        return None
+    older = "" if owner_data else ("; a hook DLL from before #1923 logs elsewhere: pass --owner-data"
+                                   " or set DOD_STUDIO_LOG_DIR")
+    return f"no hook log at {path}, so no crash or hook line was seen{older}"
 
 
 def hook_log_path(env=os.environ):
@@ -1059,6 +1071,7 @@ def run(args):
             probe_copy.unlink(missing_ok=True)
         report["console_log"] = console.text()[-20000:]
         report["hook_log"] = hooklog.text()[-20000:]
+        report["no_hook_log"] = missing_hook_log(hooklog.path, args.owner_data)
         report["crashes"] = [l for l in report["hook_log"].splitlines() if "CRASH:" in l]
     return report, out
 
@@ -1084,6 +1097,8 @@ def write_report(report, out):
     ]
     if report.get("error"):
         lines.append(f"- error: {report['error']}")
+    if report.get("no_hook_log"):
+        lines.append(f"- **{report['no_hook_log']}**")
     for d in report.get("dialogs", []):
         lines.append(f"- **message box open:** {d}")
     lines += ["", "## Steps", ""]
@@ -1137,6 +1152,8 @@ def main():
         print(f"REFUSED: {why}")
         return 2
     ok = write_report(report, out)
+    if report.get("no_hook_log"):
+        print(f"WARNING: {report['no_hook_log']}")
     print(f"{'PASS' if ok else 'FAIL'} -- report: {out / 'report.md'}")
     return 0 if ok else 1
 
