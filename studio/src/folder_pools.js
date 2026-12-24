@@ -13,6 +13,7 @@ import { refreshRenderButtons } from './render_pane.js';
 import { refreshSameDriveWarning } from './config_wiring.js';
 import { STRINGS } from './strings.js';
 import { BYTES_PER_GB } from './byte_size.js';
+import { effectiveSetting } from './project_settings.js';
 
 /**
  * @param {object} app  What this needs from main.js: getDemos() the queue,
@@ -124,8 +125,12 @@ export function createFolderPools({ getDemos, persist, refreshSetup }) {
   }
 
   return {
+    // Configuration's lists: what Setup shows and the settings file saves.
     targetDrives: () => targetDrives,
     renderExportDirs: () => renderExportDirs,
+    // The open project's own folders on this PC, when it has them (#1085).
+    targetDrivesInEffect: () => effectiveSetting('target_drives', targetDrives),
+    renderExportDirsInEffect: () => effectiveSetting('render_export_dirs', renderExportDirs),
     updateExportPoolIndicator,
     load,
     captureFolders: { add: (p) => captureEditor.addItem(p), remove: (p) => captureEditor.removeItem(p) },

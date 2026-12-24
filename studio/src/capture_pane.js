@@ -32,7 +32,7 @@ import { syncCommandProfileRow, getAllCommandProfiles, getActiveCommandProfile }
 import { profileState } from './command_profiles.js';
 import { initCaptureSummary, renderCaptureSummary } from './capture_summary_ui.js';
 import { computeRequiredCaptureBytes, bytesPerFrameFor, obsBytesPerSecond } from './capture_estimate.js';
-import { readKillGaps, estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
+import { estimateKillGaps, wireKillGaps } from './kill_gaps_setting.js';
 import { uiStatusText } from './status_line.js';
 import { createCapturePrecheck } from './capture_precheck.js';
 import { createCaptureProgress, endKind, completedToast, stopToast } from './capture_progress.js';
@@ -50,8 +50,8 @@ import { gigabytes } from './byte_size.js';
 import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
-import { effectiveSettings, withProjectLaunchSize } from './project_settings.js';
-import { captureModeInEffect } from './capture_in_effect.js';
+import { withProjectLaunchSize, onSettingsInEffectChange } from './project_settings.js';
+import { captureModeInEffect, captureSettingsInEffect } from './capture_in_effect.js';
 import { createBatchUntick } from './batch_untick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
 
@@ -243,19 +243,7 @@ export async function refreshLaunchGuard(state) {
   const preRollVal = numberField('#config-pre-roll', 5.0);
   const postRollVal = numberField('#config-post-roll', 1.0);
   // The open project's own settings over the form's (#1085).
-  const own = effectiveSettings({
-    record_start_lead: numberField('#config-record-start-lead', 0.0),
-    record_stop_trail: numberField('#config-record-stop-trail', 0.0),
-    capture_fps: numberField('#config-capture-fps', 300, { integer: true, positive: true }),
-    resolution_width: numberField('#config-res-width', 1280, { integer: true, positive: true }),
-    resolution_height: numberField('#config-res-height', 720, { integer: true, positive: true }),
-    capture_mode: document.querySelector('#config-capture-mode')?.value,
-    // Empty is 0, which Start refuses in AGR mode.
-    agr_fps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
-    obs_capture_fps: numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
-    kill_gaps: readKillGaps(),
-    target_drives: resolvedState.targetDrives || [],
-  });
+  const own = captureSettingsInEffect({ fallbackFps: 300, fallbackLead: 0.0, target_drives: resolvedState.targetDrives || [] });
   const recordStartLeadVal = own.record_start_lead;
   const recordStopTrailVal = own.record_stop_trail;
   const captureFpsVal = own.capture_fps;
@@ -299,7 +287,7 @@ export async function refreshLaunchGuard(state) {
   // Mirrors buildCapturePayload's outputDrivePool — Capture Output is the
   // sole (required) source of output directories now that Primary Media Dir
   // is gone. The project's own folders on this PC when it has them (#1085).
-  const effectiveDrivePool = (own.target_drives || []).filter(Boolean);
+  const effectiveDrivePool = own.target_drives.filter(Boolean);
 
   // The drives' real free space, and the part captures may use: the Windows
   // drive counts only above "Keep free on the Windows drive" (#1430), so a
@@ -513,15 +501,9 @@ function currentCaptureSetup() {
   const state = (currentGetState ? currentGetState() : null) || {};
   const codecEl = document.querySelector('#config-capture-codec');
   // The open project's own settings over the form's (#1085).
-  const own = effectiveSettings({
+  const own = captureSettingsInEffect({
+    fallbackFps: 300,
     ...getCommandsState(),
-    capture_mode: document.querySelector('#config-capture-mode')?.value || 'frame_sequence',
-    obs_capture_fps: numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
-    // Empty is 0, which Start refuses in AGR mode.
-    agr_fps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
-    resolution_width: numberField('#config-res-width', 1280, { integer: true, positive: true }),
-    resolution_height: numberField('#config-res-height', 720, { integer: true, positive: true }),
-    capture_fps: numberField('#config-capture-fps', 300, { integer: true, positive: true }),
     command_profile_active: getActiveCommandProfile(),
     target_drives: state.targetDrives || [],
   });
@@ -681,28 +663,9 @@ function initImportCfgButton() {
  * settings go over the form's last (#1085, project_settings.js).
  */
 export function batchSettingsPayload(state) {
-  const own = effectiveSettings({
-    capture_fps: numberField('#config-capture-fps', 120, { integer: true, positive: true }),
-    obs_capture_fps: numberField('#config-obs-capture-fps', 120, { integer: true, positive: true }),
-    // Empty is 0, which Start refuses in AGR mode (refreshLaunchGuard) and so does the backend.
-    agr_fps: numberField('#config-agr-fps', 0, { integer: true, positive: true }),
-    record_start_lead: numberField('#config-record-start-lead', 5.0),
-    record_stop_trail: numberField('#config-record-stop-trail', 5.0),
-    resolution_width: numberField('#config-res-width', 1280, { integer: true, positive: true }),
-    resolution_height: numberField('#config-res-height', 720, { integer: true, positive: true }),
-    capture_mode: document.querySelector("#config-capture-mode")?.value || "frame_sequence",
-    kill_gaps: readKillGaps(),
-    init_commands: initCommands,
-    custom_commands: getCommandsState().custom_commands,
-    target_drives: state.targetDrives || [],
-  });
-  const captureFpsVal = own.capture_fps;
-  const obsCaptureFpsVal = own.obs_capture_fps;
-  const agrFpsVal = own.agr_fps;
+  const own = captureSettingsInEffect({ fallbackFps: 120, ...getCommandsState(), target_drives: state.targetDrives || [] });
   const preRollVal = numberField('#config-pre-roll', 5.0);
   const postRollVal = numberField('#config-post-roll', 1.0);
-  const recordStartLeadVal = own.record_start_lead;
-  const recordStopTrailVal = own.record_stop_trail;
   const initialDelayVal = numberField('#config-initial-delay', 3.0);
   // The fast-forward step (`host_framerate`), not a setting: batches skip to
   // each clip, and fast-forward is only the fallback.
@@ -713,8 +676,6 @@ export function batchSettingsPayload(state) {
   const ffmpegOverridePathVal = document.querySelector("#ffmpeg-override-path-input")?.value?.trim() || null;
   const goldsrcHooksDllPathVal = document.querySelector("#goldsrc-hooks-dll-path-input")?.value?.trim() || null;
 
-  const resWidthVal = own.resolution_width;
-  const resHeightVal = own.resolution_height;
   // `?? true` not `|| false`: a missing element must not silently disable
   // the flush, since nothing in the captured video would show that it had.
   const decalFlushVal = document.querySelector("#config-decal-flush")?.checked ?? false;
@@ -773,8 +734,8 @@ export function batchSettingsPayload(state) {
     game_path: hlPathVal,
     ffmpeg_override_path: ffmpegOverridePathVal,
     goldsrc_hooks_dll_path: goldsrcHooksDllPathVal,
-    resolution_width: resWidthVal,
-    resolution_height: resHeightVal,
+    resolution_width: own.resolution_width,
+    resolution_height: own.resolution_height,
     decal_flush: decalFlushVal,
     ffmpeg_capture: ffmpegCaptureVal,
     ffmpeg_capture_codec: ffmpegCaptureCodecVal,
@@ -789,12 +750,12 @@ export function batchSettingsPayload(state) {
     pre_roll_seconds: preRollVal,
     post_roll_seconds: postRollVal,
     capture_directories: outputDrivePool,
-    capture_fps: captureFpsVal,
-    obs_capture_fps: obsCaptureFpsVal,
-    agr_fps: agrFpsVal,
+    capture_fps: own.capture_fps,
+    obs_capture_fps: own.obs_capture_fps,
+    agr_fps: own.agr_fps,
     drives: own.target_drives,
-    record_start_lead: recordStartLeadVal,
-    record_stop_trail: recordStopTrailVal,
+    record_start_lead: own.record_start_lead,
+    record_stop_trail: own.record_stop_trail,
     initial_delay: initialDelayVal,
     fast_forward_speed: fastForwardSpeedVal,
     kill_gaps: own.kill_gaps,
@@ -939,6 +900,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   // OBS takes are billed by quality and OBS fps (#1096).
   document.querySelector('#config-obs-recording-quality')?.addEventListener('change', () => refreshLaunchGuard());
   document.querySelector('#config-obs-capture-fps')?.addEventListener('change', () => refreshLaunchGuard());
+  // A project opened or closed, or an edit here reached the open one (#1085).
+  onSettingsInEffectChange(() => refreshLaunchGuard());
   // Same missing-wiring bug as the rest of this function, just on the OBS
   // connection fields and the capture-mode selector — all three read at
   // capture/save time but never saved on their own change, so edits looked

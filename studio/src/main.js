@@ -72,7 +72,7 @@ import { createQueueAttention } from './queue_attention.js';
 import { createQueueGroupBy, isGroupedByMatch } from './queue_group_by.js';
 import { createQueueSortBy } from './queue_sort_by.js';
 import { createProjectSession } from './project_session.js';
-import { inEffect, startProjectSettingsSnapshot } from './project_settings.js';
+import { startProjectSettingsSnapshot } from './project_settings.js';
 import { createRecentProjects } from './recent_projects.js';
 import { createProjectConvert } from './project_convert.js';
 import { createSettingsSync, applySettingsToForm } from './settings_sync.js';
@@ -472,8 +472,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     finishedRenders: () => finishedRenderOutputs(),
     ffmpegPath: () => document.querySelector('#ffmpeg-override-path-input')?.value?.trim() || null,
   });
-  // The open project's own folders on this PC, when it has them (#1085).
-  initRenderUI(inEffect('target_drives', folderPools.targetDrives), inEffect('render_export_dirs', folderPools.renderExportDirs), persistAppSettings, {
+  initRenderUI(folderPools.targetDrivesInEffect, folderPools.renderExportDirsInEffect, persistAppSettings, {
     getTakeIndex: () => takeIndex,
     getAllDemos: queue.getDemos,
     getProjectTeams: () => projectTeams,
@@ -484,7 +483,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   // "When a batch finishes" (#440): queues a verified batch's takes into the
   // Render tab's own queue. capture_pane.js hands it each verified batch.
   initFinishClips({
-    getExportDirs: inEffect('render_export_dirs', folderPools.renderExportDirs),
+    getExportDirs: folderPools.renderExportDirsInEffect,
     getClipNames: (exportDirs) => clipNamesForTakes(
       takeIndex, queue.getDemos(), getClipNameTemplate(),
       { maxLength: maxNameLength(exportDirs), projectTeams },
@@ -542,7 +541,7 @@ window.addEventListener("DOMContentLoaded", async () => {
       const streak = own.find((s) => s.selected) || own[0];
       return streak ? { demo, streak } : null;
     },
-    getExportDirList: inEffect('render_export_dirs', folderPools.renderExportDirs),
+    getExportDirList: folderPools.renderExportDirsInEffect,
     getProjectTeams: () => projectTeams,
     onChange: () => {
       persistAppSettings();

@@ -20,6 +20,7 @@ import {
   watchInGame, startCaptureBatch, checkEngineProcesses, runningGameForBatch, revealInExplorer, logFrontendEvent,
 } from './ipc_bridge.js';
 import { batchSettingsPayload, isCaptureRunning, isCaptureStarting, getCommandsState } from './capture_pane.js';
+import { captureSettingsInEffect } from './capture_in_effect.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
 import { ensureSteamReady } from './steam_guard.js';
 import { setTestCaptureBatch } from './obs_test_flag.js';
@@ -55,14 +56,10 @@ export function createWatchInGame({ getState }) {
   const bar = document.getElementById('watch-progress-bar');
   const barFill = bar?.querySelector('.progress-bar-fill');
   let hideTimer = null;
-  // The rows' hints read the Capture tab's commands and mode as drawn.
+  // The rows' hints read the commands and mode a watch or test would use.
   setTryHintSource(() => {
-    const commands = getCommandsState();
-    return {
-      initCommands: commands.init_commands,
-      customCommands: commands.custom_commands,
-      captureMode: document.querySelector('#config-capture-mode')?.value || '',
-    };
+    const own = captureSettingsInEffect({ fallbackFps: 120, ...getCommandsState() });
+    return { initCommands: own.init_commands, customCommands: own.custom_commands, captureMode: own.capture_mode };
   });
 
   // Each step names itself; `done`/`total` fill the bar by steps.

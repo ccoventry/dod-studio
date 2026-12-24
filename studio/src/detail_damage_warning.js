@@ -19,15 +19,17 @@
 import { damagedRepairHint } from './queue_repair_hint.js';
 import { damagedParts, afterRollsHittingDamage, captureTail, secondsText } from './detail_damage_warning_logic.js';
 import { numberField } from './number_field.js';
+import { stopTrailInEffect } from './capture_in_effect.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
 
-/** The Configuration tab's Stop Trail and Post-roll, read the way a capture
- *  batch reads them (capture_pane.js batchSettingsPayload). */
+/** Stop Trail and Post-roll, read the way a capture batch reads them
+ *  (capture_pane.js batchSettingsPayload): the open project's own Stop Trail
+ *  over Configuration's (#1085). */
 function configuredTail() {
-  return captureTail(numberField('#config-record-stop-trail', 5.0), numberField('#config-post-roll', 1.0));
+  return captureTail(stopTrailInEffect(), numberField('#config-post-roll', 1.0));
 }
 
 /**

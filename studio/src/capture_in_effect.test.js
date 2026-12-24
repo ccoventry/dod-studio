@@ -10,8 +10,8 @@ vi.mock('./ipc_bridge.js', () => ({
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
-const { captureModeInEffect, obsSizeAndRateInEffect } = await import('./capture_in_effect.js');
-const { createProjectSettings } = await import('./project_settings.js');
+const { captureModeInEffect, obsSizeAndRateInEffect, captureSettingsInEffect, stopTrailInEffect } = await import('./capture_in_effect.js');
+const { createProjectSettings, onSettingsInEffectChange } = await import('./project_settings.js');
 
 /** Configuration's fields, as Start's checks find them. */
 const FIELDS = {
@@ -36,6 +36,13 @@ describe('with no project open', () => {
     expect(captureModeInEffect()).toBe('obs');
     expect(obsSizeAndRateInEffect()).toEqual({ gameWidth: 1920, gameHeight: 1080, obsCaptureFps: 60 });
   });
+
+  it("uses each caller's own stand-in for a blank rate, lead and trail", () => {
+    expect(captureSettingsInEffect({ fallbackFps: 300, fallbackLead: 0 }))
+      .toMatchObject({ capture_fps: 300, record_start_lead: 0, record_stop_trail: 0, agr_fps: 0 });
+    expect(captureSettingsInEffect({ fallbackFps: 120 }))
+      .toMatchObject({ capture_fps: 120, record_start_lead: 5, record_stop_trail: 5 });
+  });
 });
 
 describe('with a project whose settings differ from Configuration', () => {
@@ -47,5 +54,21 @@ describe('with a project whose settings differ from Configuration', () => {
   it("sets OBS up at the project's size and rate", () => {
     session.setBlock({ picture: { width: 2560, height: 1440, obsCaptureFps: 120 } });
     expect(obsSizeAndRateInEffect()).toEqual({ gameWidth: 2560, gameHeight: 1440, obsCaptureFps: 120 });
+  });
+
+  it("puts the project's commands, folders and Stop Trail over the form's (Watch in Game's hints, the damage warning)", () => {
+    session.setBlock({ clipLength: { afterSeconds: 9 }, clipSettings: { initCommands: ['mirv_matte_xray 1'] } });
+    const own = captureSettingsInEffect({ fallbackFps: 120, init_commands: ['cl_righthand 1'], target_drives: ['E:/caps'] });
+    expect(own).toMatchObject({ record_stop_trail: 9, init_commands: ['mirv_matte_xray 1'], target_drives: ['E:/caps'] });
+    expect(stopTrailInEffect()).toBe(9);
+  });
+
+  it('says so when a project opens and when it closes, so what is drawn from them follows', async () => {
+    const seen = [];
+    onSettingsInEffectChange(() => seen.push(captureModeInEffect()));
+    await session.open({ picture: { captureMode: 'agr' } }, 'D:/p/movie.dodstudio');
+    session.clear();
+    onSettingsInEffectChange(() => {});
+    expect(seen).toEqual(['agr', 'obs']);
   });
 });

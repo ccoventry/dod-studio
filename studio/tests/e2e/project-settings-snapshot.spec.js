@@ -2,7 +2,7 @@
 // first start of a build with project settings (#1085, decision 6), not
 // Configuration as it is when the project opens. Boots the real app shell
 // (index.html + main.js) against the mocked IPC, like app-boot.spec.js.
-import { test, expect } from '@playwright/test';
+import { test, expect, waitForBoot } from './fixtures.js';
 
 const GIB = 1024 ** 3;
 
@@ -48,6 +48,7 @@ const strip = (page) => page.locator('#capture-summary-strip');
 
 test('an older project opened after Configuration changed captures with the snapshot\'s settings', async ({ page }) => {
   await page.goto('/index.html');
+  await waitForBoot(page);
   await expect.poll(() => page.evaluate(() => window.__kept?.settings?.picture?.width)).toBe(1920);
   await expect(strip(page)).toContainText('1920×1080');
 
@@ -58,10 +59,7 @@ test('an older project opened after Configuration changed captures with the snap
 
   await page.evaluate(() => document.querySelector('#load-project-btn').click());
   await expect(page.locator('#session-file-indicator')).toHaveText('old.dodstudio');
-  // The strip redraws on a Configuration change; #1364 also redraws it when
-  // a project opens.
-  await page.evaluate(() => document.querySelector('#export-config-panel')
-    .dispatchEvent(new Event('change', { bubbles: true })));
+  // The strip redraws as the project opens, with nothing touched.
   await expect(strip(page)).toContainText('1920×1080');
   await expect(strip(page)).not.toContainText('2560');
   // Configuration itself keeps the app's new values.

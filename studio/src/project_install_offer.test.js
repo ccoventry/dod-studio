@@ -72,4 +72,17 @@ describe('offerProjectInstall', () => {
     expect(await offerProjectInstall({ path: 'p', settings: settingsHolding(null), markDirty: vi.fn() })).toBe(null);
     expect(themedConfirm).not.toHaveBeenCalled();
   });
+
+  it('changes nothing once another project has opened behind the question', async () => {
+    for (const answer of [true, false]) {
+      let open = true;
+      vi.mocked(themedConfirm).mockImplementation(async () => { open = false; return answer; });
+      const held = settingsHolding(withMadeWith({}, POST));
+      const markDirty = vi.fn();
+      expect(await offerProjectInstall({ path: 'p', settings: held, markDirty, stillOpen: () => open })).toBe(null);
+      expect(switchInstall).not.toHaveBeenCalled();
+      expect(held.block().install.madeWith.hlExe).toBe(POST);
+      expect(markDirty).not.toHaveBeenCalled();
+    }
+  });
 });

@@ -20,7 +20,7 @@ import { notify } from './os_notifications.js';
 import { STRINGS } from './strings.js';
 import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
-import { effectiveSettings } from './project_settings.js';
+import { effectiveSetting } from './project_settings.js';
 import { nvencSessionWarning } from './nvenc_sessions.js';
 import { isClearRefusal } from './render_clear_refusals.js';
 
@@ -311,18 +311,19 @@ export function finishSummary(mode) {
  *  the open project's own finish step over the form's (#1085). */
 function readSettings() {
   const value = (sel, fallback) => document.querySelector(sel)?.value || fallback;
-  const finish = effectiveSettings({
-    finish_clips_after_batch: value('#config-finish-clips', 'off') === 'finish',
-    finish_codec_obs: value('#config-finish-codec-obs', 'source_copy'),
-    finish_codec_video: value('#config-finish-codec-video', FINISH_CODEC_RENDER_TAB),
-    finish_codec_frames: value('#config-finish-codec-frames', FINISH_CODEC_RENDER_TAB),
-  });
+  // A project's codec this build doesn't offer (one a newer Studio saved,
+  // #1580) gives way to the form's, which shows one it can render.
+  const codec = (key, sel, fallback) => {
+    const own = effectiveSetting(key, value(sel, fallback));
+    const options = document.querySelector(sel)?.options;
+    return !options || [...options].some((o) => o.value === own) ? own : value(sel, fallback);
+  };
   return {
-    enabled: finish.finish_clips_after_batch,
+    enabled: effectiveSetting('finish_clips_after_batch', value('#config-finish-clips', 'off') === 'finish'),
     codecs: {
-      obs: finish.finish_codec_obs,
-      video: finish.finish_codec_video,
-      frames: finish.finish_codec_frames,
+      obs: codec('finish_codec_obs', '#config-finish-codec-obs', 'source_copy'),
+      video: codec('finish_codec_video', '#config-finish-codec-video', FINISH_CODEC_RENDER_TAB),
+      frames: codec('finish_codec_frames', '#config-finish-codec-frames', FINISH_CODEC_RENDER_TAB),
       renderCodec: value('#render-codec-select', 'prores_422'),
       renderCustomArgs: document.querySelector('#render-custom-codec-input')?.value?.trim() || '',
     },

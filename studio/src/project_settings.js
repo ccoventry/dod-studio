@@ -33,6 +33,16 @@ let formAtLastLook = null;
 let readForm = null;
 // The open session's markProjectDirty.
 let markDirty = () => {};
+// Told when a value in effect may have changed: a project opened or closed,
+// or a Configuration edit reached the open one.
+let onInEffectChange = () => {};
+
+/** Registers `listener()`, called after the settings in effect may have
+ *  changed, so what is drawn from them (the launch guard and the setup
+ *  strip, capture_pane.js) is drawn again. One listener. */
+export function onSettingsInEffectChange(listener) {
+  onInEffectChange = listener;
+}
 
 /** Generates an id for a PC that has none. */
 const newPcId = () => globalThis.crypto?.randomUUID?.() || `pc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -70,12 +80,6 @@ export function effectiveSetting(key, formValue) {
   return effectiveSettings({ [key]: formValue })[key];
 }
 
-/** A getter of the value in effect, from `getFormValue`, a getter of the
- *  form's: for the folder lists main.js hands to the Capture and Render tabs. */
-export function inEffect(key, getFormValue) {
-  return () => effectiveSetting(key, getFormValue());
-}
-
 /**
  * `request` (a launch request, or null) with the open project's window size
  * in, so Launch Game, Launch Preview, Review and the running-game check start
@@ -105,6 +109,9 @@ export function noteFormSaved(payload) {
   block = next;
   logFrontendEvent(projectSettingsFollowedLine(changed));
   markDirty();
+  // The field's own listeners may have read the project's old value: a save
+  // runs after them for some fields.
+  onInEffectChange();
 }
 
 /** The form now, as the settings file's values, or null before settings_sync
@@ -141,6 +148,14 @@ export function createProjectSettings({ markDirty: mark }) {
   markDirty = mark;
 
   async function open(raw, path) {
+    const opened = await openBlock(raw, path);
+    onInEffectChange();
+    return opened;
+  }
+
+  /** Makes `raw` the open block, or for a file without one the snapshot
+   *  older projects start from. Returns what `open` does. */
+  async function openBlock(raw, path) {
     // Waited for before anything else, so the form read below and the block
     // set here belong to the same moment.
     const snapshot = raw && typeof raw === 'object' ? null : await snapshotInEffect();
@@ -181,6 +196,7 @@ export function createProjectSettings({ markDirty: mark }) {
   function clear() {
     block = null;
     formAtLastLook = null;
+    onInEffectChange();
   }
 
   return {
