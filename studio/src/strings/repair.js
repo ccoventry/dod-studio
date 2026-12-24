@@ -133,7 +133,7 @@ export const REPAIR_STRINGS = {
     cutOffBatchMessage: (count) => cutOffOffer(count === 1, 'capture'),
     CUT_OFF_PREVIEW_TITLE: 'This demo was cut off before its end',
     CUT_OFF_PREVIEW_MESSAGE: cutOffOffer(true, 'preview'),
-    CUT_OFF_DETAIL: "No directory: plays up to the cut; the console's playdemo refuses it until it is repaired",
+    CUT_OFF_DETAIL: 'Plays up to the cut',
     CUT_OFF_REPAIR_FIRST: 'Repair first',
     CUT_OFF_START_ANYWAY: 'Start anyway',
     CUT_OFF_LAUNCH_ANYWAY: 'Launch anyway',

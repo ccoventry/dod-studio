@@ -46,12 +46,12 @@ describe('confirmCutOffDemos (#1983)', () => {
     expect(R.cutOffBatchMessage(2)).toBe('They play up to the cut, so highlights before that capture as usual. Repairing is optional, and makes the demos playable outside DoD Studio too.');
     expect(options.title).toBe('1 demo was cut off before its end');
     expect(options.choices).toEqual([{ id: 'repair', label: 'Repair first' }, { id: 'anyway', label: 'Start anyway' }]);
-    expect(options.details).toEqual([{ primary: 'cut_match.dem', secondary: R.CUT_OFF_DETAIL }]);
+    expect(options.details).toEqual([{ primary: 'cut_match.dem', secondary: 'Plays up to the cut' }]);
   });
 
   it('never says the game plays none of it or that its clips come out empty', () => {
-    const offers = [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.CUT_OFF_PREVIEW_MESSAGE];
-    const details = [R.CUT_OFF_DETAIL, R.CUT_OFF_TITLE, R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
+    const offers = [R.cutOffBatchMessage(1), R.cutOffBatchMessage(2), R.CUT_OFF_PREVIEW_MESSAGE, R.CUT_OFF_DETAIL];
+    const details = [R.CUT_OFF_TITLE, R.queueButtonTitleCutOff('6:50'), R.detailDamaged('6:50', 'cut_off'), STRINGS.ANALYZER.cutOffDemoNotice('6:50')];
     for (const text of [...offers, ...details]) expect(text).not.toMatch(/none of it|can't play|no frames|always/);
     for (const text of details) expect(text).toMatch(/playdemo/);
   });
