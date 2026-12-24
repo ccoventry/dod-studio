@@ -260,6 +260,10 @@ struct RenameLog {
     /// the older batches for ever (#1561).
     #[serde(default)]
     retrying: bool,
+    /// The journal files (by file name) whose renames this log already
+    /// holds, so one whose removal failed is never added twice (#1945).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    folded: Vec<String>,
 }
 
 /// The batch the Undo button would reverse.
@@ -353,21 +357,23 @@ fn rename_one(pair: &RenamePair, convert_records: &Path) -> Result<(), NotDone> 
     }
     let from = PathBuf::from(&pair.from);
     let to = PathBuf::from(&pair.to);
-    let kept = kept::kept_originals_of(&from);
     // The record is rewritten below whenever it names this demo: no convert
     // or Undo, in this Studio or another, may write it meanwhile (two
-    // writers' temporary files and snapshots would clash).
+    // writers' temporary files and snapshots would clash). Every rename
+    // takes the lock, before the record and the kept originals are read: a
+    // convert that is about to swap a demo no record names yet would
+    // otherwise see it renamed away right after, and one that records it
+    // between that read and the lock would see its record rewritten
+    // unlocked (#1945).
+    let _lock = lock::try_hold(convert_records).map_err(|e| NotDone {
+        retry: match e {
+            lock::LockError::Held => Retry::WhenItEnds,
+            lock::LockError::Io(_) => Retry::Unknown,
+        },
+        why: e.to_string(),
+    })?;
+    let kept = kept::kept_originals_of(&from);
     let on_record = !kept.is_empty() || record::names(convert_records, &from);
-    let _lock = match on_record {
-        false => None,
-        true => Some(lock::try_hold(convert_records).map_err(|e| NotDone {
-            retry: match e {
-                lock::LockError::Held => Retry::WhenItEnds,
-                lock::LockError::Io(_) => Retry::Unknown,
-            },
-            why: e.to_string(),
-        })?),
-    };
     // Where each file goes, worked out first: the record is written for
     // those names before the first file moves, so a Studio cut off anywhere
     // in between leaves what recovery needs to finish or drop it (#1561).
@@ -548,9 +554,13 @@ pub fn apply_reporting(
 ) -> RenameOutcome {
     let mut outcome = RenameOutcome::default();
     let todo: Vec<&RenamePair> = pairs.iter().filter(|p| p.from != p.to).collect();
+    let mut log = BatchLog::new(log_dir);
     for (i, pair) in todo.iter().enumerate() {
         match rename_one(pair, convert_records) {
-            Ok(()) => outcome.renamed.push((*pair).clone()),
+            Ok(()) => {
+                outcome.renamed.push((*pair).clone());
+                log.renamed((*pair).clone());
+            }
             Err(not_done) => outcome.failed.push(RenameFailure {
                 from: pair.from.clone(),
                 to: pair.to.clone(),
@@ -559,16 +569,213 @@ pub fn apply_reporting(
         }
         on_done(i + 1, todo.len());
     }
-    if !outcome.renamed.is_empty() {
-        let log = RenameLog {
-            created_unix_secs: now_unix_secs(),
-            renames: outcome.renamed.clone(),
-            undone: false,
-            retrying: false,
-        };
-        outcome.log = write_log(log_dir, &log).map(|p| p.to_string_lossy().to_string());
-    }
+    outcome.log = log.finish().map(|p| p.to_string_lossy().to_string());
     outcome
+}
+
+/// A running batch's Undo log (#1945). The log file is written after the
+/// first rename; each rename after it is added as one line to the log's
+/// journal (`rename_<time>_<n>.journal` beside it) as soon as it is done,
+/// and at the end the log is written whole and the journal goes, unless
+/// another program holds the journal, when the rest are added to it as lines
+/// (or, if it can't be written either, go in a log of their own). So a batch
+/// cut off (Studio closed, a crash) keeps the Undo for every rename it
+/// added, while a big batch does not rewrite the whole log after every demo.
+/// [`read_log`] reads a log with its journal's lines added. A rename the
+/// batch was cut off in the middle of, between the file's move and its line,
+/// is the one it can miss.
+struct BatchLog<'a> {
+    dir: &'a Path,
+    log: RenameLog,
+    /// The batch's log file, once it has one.
+    path: Option<PathBuf>,
+    /// How many of `log.renames` the file at `path` and its journal hold;
+    /// the rest wait to be added on the next rename or at the end.
+    saved: usize,
+    /// The log file could not be written: the rest wait for the end.
+    failed: bool,
+    /// A journal line could not be added; said once, and tried again at
+    /// each rename after it, so a file held for a moment costs nothing.
+    journal_warned: bool,
+}
+
+impl<'a> BatchLog<'a> {
+    fn new(dir: &'a Path) -> Self {
+        Self {
+            dir,
+            log: RenameLog {
+                created_unix_secs: now_unix_secs(),
+                renames: Vec::new(),
+                undone: false,
+                retrying: false,
+                folded: Vec::new(),
+            },
+            path: None,
+            saved: 0,
+            failed: false,
+            journal_warned: false,
+        }
+    }
+
+    /// Adds a rename just done: the log file for the first, then a line in
+    /// its journal for it and any whose line could not be added before.
+    fn renamed(&mut self, pair: RenamePair) {
+        self.log.renames.push(pair);
+        if self.failed {
+            return;
+        }
+        match &self.path {
+            None => {
+                self.path = write_log(self.dir, &self.log);
+                if self.path.is_some() {
+                    self.saved = self.log.renames.len();
+                } else {
+                    self.failed = true;
+                }
+            }
+            Some(path) => {
+                let journal = journal_of(path);
+                match append_to_journal(&journal, &self.log.renames[self.saved..]) {
+                    Ok(()) => self.saved = self.log.renames.len(),
+                    Err(e) if !self.journal_warned => {
+                        self.journal_warned = true;
+                        crate::log_markdown(&crate::messages::rename_log_not_saved(
+                            journal.display(),
+                            e,
+                        ));
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+
+    /// Writes the log whole and lets its journal go, unless another program
+    /// holds the journal, when the rest are added to it as lines (or, if it
+    /// can't be written either, go in a log of their own); the batch's newest
+    /// log, if any. An Undo in another Studio (this one's is off while the batch
+    /// runs) may have reached the log meanwhile: saving over it would bring
+    /// back the renames it put back. That Undo takes the journal aside first
+    /// ([`take_journal`]), so the lines added after it are in a new journal:
+    /// those, and any rename not added yet, go to a new log, and the old file
+    /// keeps what that Undo left.
+    fn finish(mut self) -> Option<PathBuf> {
+        let Some(path) = self.path.clone() else {
+            if !self.log.renames.is_empty() {
+                self.path = write_log(self.dir, &self.log);
+            }
+            return self.path;
+        };
+        if still_as_saved(&path, &self.log.renames[..self.saved]) {
+            // The journal is taken aside and named in the log before the log
+            // is written whole, so neither a cut nor a failed removal adds
+            // its lines twice.
+            let taken = match take_journal(&path) {
+                Ok(taken) => taken,
+                Err(e) => {
+                    // Another program holds the journal. The log and its
+                    // journal already hold every rename saved, so the rest go
+                    // in as lines: the log written whole would hold the
+                    // journal's lines a second time.
+                    let journal = journal_of(&path);
+                    crate::log_markdown(&crate::messages::rename_log_not_saved(
+                        journal.display(),
+                        e,
+                    ));
+                    if let Err(e) = append_to_journal(&journal, &self.log.renames[self.saved..]) {
+                        crate::log_markdown(&crate::messages::rename_log_not_saved(
+                            journal.display(),
+                            e,
+                        ));
+                        // Neither moved nor written: the rest go in a log of
+                        // their own, so their Undo is kept.
+                        let rest = RenameLog {
+                            renames: self.log.renames.split_off(self.saved),
+                            folded: Vec::new(),
+                            ..self.log
+                        };
+                        return write_log(self.dir, &rest).or(Some(path));
+                    }
+                    return Some(path);
+                }
+            };
+            self.log
+                .folded
+                .extend(taken.iter().map(|t| file_name(t.as_path())));
+            match save_log(&path, &self.log) {
+                Ok(()) => remove_taken(taken.iter()),
+                Err(e) => {
+                    crate::log_markdown(&crate::messages::rename_log_not_saved(path.display(), e));
+                }
+            }
+            return Some(path);
+        }
+        let journal = journal_of(&path);
+        let mut since = read_journal(&journal);
+        since.extend(self.log.renames.drain(self.saved..));
+        if since.is_empty() {
+            return Some(path);
+        }
+        self.log.renames = since;
+        // The new log first: the journal goes only once its lines are in it.
+        let new = write_log(self.dir, &self.log);
+        if new.is_some() {
+            remove_taken(std::iter::once(&journal));
+        }
+        new.or(Some(path))
+    }
+}
+
+/// Which of a log's journals [`read_log_with_journals`] adds.
+enum Journals {
+    /// Only those taken aside: what an Undo puts back, which leaves the
+    /// journal a batch adds to now for that batch's end.
+    TakenOnly,
+    /// Those taken aside, then the journal a batch adds to now.
+    TakenAndLive,
+}
+
+/// The log at `path` with the renames of its journals added (see
+/// [`read_log_with_journals`]).
+fn read_log(path: &Path) -> Option<RenameLog> {
+    read_log_with_journals(path, Journals::TakenAndLive, &taken_journals(path))
+}
+
+/// The log at `path` with the renames of the journals taken aside added,
+/// not those of the journal a batch adds to now; what an Undo reads once it
+/// has taken that journal aside (#1945).
+fn read_log_without_live_journal(path: &Path) -> Option<RenameLog> {
+    read_log_with_journals(path, Journals::TakenOnly, &taken_journals(path))
+}
+
+/// The log at `path` with the renames of its journals added: those in
+/// `taken` (its journals taken aside) not named in `folded` (a batch's end
+/// or an Undo cut off before it saved), then, with
+/// [`Journals::TakenAndLive`], the journal a batch adds to now. An undone
+/// log gets none: an Undo took them in. `None` when the log can't be read.
+fn read_log_with_journals(path: &Path, journals: Journals, taken: &[PathBuf]) -> Option<RenameLog> {
+    let mut log: RenameLog = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    if !log.undone {
+        for taken in taken {
+            if !log.folded.contains(&file_name(taken)) {
+                log.renames.extend(read_journal(taken));
+            }
+        }
+        if matches!(journals, Journals::TakenAndLive) {
+            log.renames.extend(read_journal(&journal_of(path)));
+        }
+    }
+    Some(log)
+}
+
+/// Whether the log at `path` (with its journals) still holds just
+/// `renames`, not undone. One that can't be read is taken as unchanged: the
+/// save then writes it again.
+fn still_as_saved(path: &Path, renames: &[RenamePair]) -> bool {
+    let Some(on_disk) = read_log(path) else {
+        return true;
+    };
+    !on_disk.undone && on_disk.renames == renames
 }
 
 fn now_unix_secs() -> u64 {
@@ -579,7 +786,10 @@ fn now_unix_secs() -> u64 {
 }
 
 fn write_log(log_dir: &Path, log: &RenameLog) -> Option<PathBuf> {
-    std::fs::create_dir_all(log_dir).ok()?;
+    if let Err(e) = std::fs::create_dir_all(log_dir) {
+        crate::log_markdown(&crate::messages::rename_log_not_saved(log_dir.display(), e));
+        return None;
+    }
     // Seconds plus a counter, so two batches in one second keep both logs.
     let mut n = 0;
     let path = loop {
@@ -617,14 +827,21 @@ fn save_log(path: &Path, log: &RenameLog) -> std::io::Result<()> {
         })
 }
 
-/// The logs in `log_dir`, newest first (their names sort by time).
+/// The logs in `log_dir`, newest first (their names sort by time), each
+/// with its journals' renames added ([`read_log`]). The folder is listed
+/// once for them all, not once per log: it is never pruned.
 fn logs(log_dir: &Path) -> Vec<(PathBuf, RenameLog)> {
     let Ok(entries) = std::fs::read_dir(log_dir) else {
         return Vec::new();
     };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
+    let files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    let taken: Vec<PathBuf> = files
+        .iter()
+        .filter(|p| is_taken_journal(p))
+        .cloned()
+        .collect();
+    let mut paths: Vec<PathBuf> = files
+        .into_iter()
         .filter(|p| {
             p.file_name()
                 .is_some_and(|n| n.to_string_lossy().starts_with("rename_"))
@@ -636,7 +853,8 @@ fn logs(log_dir: &Path) -> Vec<(PathBuf, RenameLog)> {
     paths
         .into_iter()
         .filter_map(|p| {
-            let log = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+            let own = taken_journals_among(&p, &taken);
+            let log = read_log_with_journals(&p, Journals::TakenAndLive, &own)?;
             Some((p, log))
         })
         .collect()
@@ -670,7 +888,36 @@ pub fn undo_last_reporting(
     convert_records: &Path,
     on_done: &mut dyn FnMut(usize, usize),
 ) -> RenameOutcome {
-    let Some((path, mut log)) = logs(log_dir).into_iter().find(|(_, log)| !log.undone) else {
+    let Some((path, listed)) = logs(log_dir).into_iter().find(|(_, log)| !log.undone) else {
+        return RenameOutcome::default();
+    };
+    // The batch's journal is taken aside first, so a batch still running in
+    // another Studio adds its later renames to a new journal, which its end
+    // keeps, never to the lines this Undo reads (#1945).
+    if let Err(e) = take_journal(&path) {
+        crate::log_markdown(&crate::messages::rename_undo_journal_busy(
+            path.display(),
+            e,
+        ));
+        // Another program holds the journal. Each rename is reported, so the
+        // page says why nothing went back; the log is left as it was, so the
+        // Undo stays offered.
+        return RenameOutcome {
+            failed: listed
+                .renames
+                .iter()
+                .rev()
+                .map(|pair| RenameFailure {
+                    from: pair.to.clone(),
+                    to: pair.from.clone(),
+                    error: crate::messages::RENAME_UNDO_LOG_BUSY.to_string(),
+                })
+                .collect(),
+            ..RenameOutcome::default()
+        };
+    }
+    let taken = taken_journals(&path);
+    let Some(mut log) = read_log_without_live_journal(&path) else {
         return RenameOutcome::default();
     };
     let mut outcome = RenameOutcome::default();
@@ -698,8 +945,16 @@ pub fn undo_last_reporting(
         on_done(i + 1, total);
     }
     outcome.given_up = keep_for_next_undo(&mut log, again, outcome.renamed.is_empty(), &path);
-    if let Err(e) = save_log(&path, &log) {
-        crate::log_markdown(&crate::messages::rename_log_not_saved(path.display(), e));
+    // The log now holds what the journals added: it names them, so one
+    // that can't be removed is not read again, and they go (#1945).
+    for name in taken.iter().map(|t| file_name(t.as_path())) {
+        if !log.folded.contains(&name) {
+            log.folded.push(name);
+        }
+    }
+    match save_log(&path, &log) {
+        Ok(()) => remove_taken(taken.iter()),
+        Err(e) => crate::log_markdown(&crate::messages::rename_log_not_saved(path.display(), e)),
     }
     outcome.log = Some(path.to_string_lossy().to_string());
     outcome
@@ -766,6 +1021,13 @@ fn keep_for_next_undo(
     }
     given_up
 }
+
+#[path = "demo_rename_journal.rs"]
+mod journal;
+use journal::{
+    append_to_journal, is_taken_journal, journal_of, read_journal, remove_taken, take_journal,
+    taken_journals, taken_journals_among,
+};
 
 #[cfg(test)]
 #[path = "demo_rename_tests.rs"]

@@ -22,6 +22,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 50
     steps:
       - name: Checkout dev
         uses: actions/checkout@v7
@@ -87,13 +88,16 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `dev`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going.
+      # commit has no CI of its own). It waits while a run is still going, at
+      # most 25 minutes: the wait plus the slowest build (23 min) stays under
+      # the job's 50-minute limit, so the limit never fires mid-release after
+      # experimental-latest is deleted (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.commit.outputs.SHA }}
-        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev
+        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch dev --timeout 25
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable branch

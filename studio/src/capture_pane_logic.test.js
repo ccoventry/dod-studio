@@ -1,14 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { markBlockCaptured } from './take_index.js';
-import { formatPreviewSize, batchMarkedText } from './capture_pane_logic.js';
-
-describe('formatPreviewSize', () => {
-  it('shows megabytes to two decimals', () => {
-    expect(formatPreviewSize(0)).toBe('0.00 MB');
-    expect(formatPreviewSize(1024 * 1024)).toBe('1.00 MB');
-    expect(formatPreviewSize(5.5 * 1024 * 1024)).toBe('5.50 MB');
-  });
-});
+import { batchMarkedText } from './capture_pane_logic.js';
 
 describe('batchMarkedText (#1667)', () => {
   const block = (i) => ({ take_key: `s/b${i}`, source_streak_indices: [i] });

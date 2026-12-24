@@ -57,7 +57,7 @@ fn the_runtime_classification_matches_the_offline_table() {
 /// keeps it, and the offline example's `parse_entities` on the `.bsp`.
 /// `DOD_MAPS_DIR`, or the pre-Anniversary install's `dod\maps`.
 #[test]
-#[ignore = "needs a folder of real maps"]
+#[ignore = "needs a folder of real maps: DOD_MAPS_DIR or the PRE install's dod\\maps"]
 fn every_installed_map_classifies_the_same_both_ways() {
     let dir = std::env::var_os("DOD_MAPS_DIR")
         .map(std::path::PathBuf::from)
