@@ -20,6 +20,7 @@ jobs:
   source-branch:
     name: PR into main comes from dev
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Refuse any head branch other than dev
         if: github.head_ref != 'dev' || github.event.pull_request.head.repo.full_name != github.repository
