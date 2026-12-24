@@ -244,8 +244,6 @@ pub struct FfmpegRun {
 }
 
 #[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(target_os = "windows")]
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 /// Runs FFmpeg with `args` and returns its output. Polled, never awaited
@@ -325,7 +323,7 @@ pub async fn run_ffmpeg_stall_watched(
     // background, and must never take CPU from the game capturing, OBS or
     // a render (#1084).
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    cmd.creation_flags(crate::sys::CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     cmd.kill_on_drop(true)
         .args(args)
         .stdin(Stdio::null())
