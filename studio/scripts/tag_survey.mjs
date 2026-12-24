@@ -1,0 +1,183 @@
+// R&D (#621): how the highlight tags hold up on real demos, and the numbers
+// for the two that need tuning (flick shots, random kills). Reads files,
+// writes only the file it is told to, and prints no note, player or path.
+//
+//   node studio/scripts/tag_survey.mjs demos <project.dodstudio> <pattern> <list.txt>
+//     the project's POV demos that hold a highlight marked Keep whose note
+//     matches the pattern, one path per line, for highlight_probe
+//   node studio/scripts/tag_survey.mjs tags <scan.json>
+//     every tag on a copy_scan_dump scan, and the kills behind the rare ones
+//   node studio/scripts/tag_survey.mjs tune <project.dodstudio> <pattern> <probe.jsonl>
+//     the marked kills beside every other kill, from highlight_probe
+
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { highlightTags } from '../src/highlight_tags.js';
+import { weaponKind } from '../src/weapon_kinds.js';
+
+const [command, input, pattern, second] = process.argv.slice(2);
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+const NOTE = new RegExp(pattern || '$^', 'i');
+const isMarked = (s) => s.curation === 'Keep' && NOTE.test(s.notes || '');
+const fileName = (path) => String(path || '').split(/[\\/]/).pop();
+const clock = (secs) => {
+  const cs = Math.floor(secs * 100 + 1e-6);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${Math.floor(cs / 6000)}:${two(Math.floor(cs / 100) % 60)}:${two(cs % 100)}`;
+};
+const pct = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : '-');
+const quantile = (xs, q) => xs[Math.min(xs.length - 1, Math.floor(q * xs.length))];
+
+function demosCommand() {
+  const demos = readJson(input).demos.filter((d) => d.is_pov && (d.streaks || []).some(isMarked));
+  const there = demos.filter((d) => existsSync(d.path));
+  writeFileSync(second, `${there.map((d) => d.path).join('\n')}\n`);
+  console.log(`${there.length} demos listed, ${demos.length - there.length} not on disk`);
+}
+
+function tagsCommand() {
+  const counts = new Map();
+  const examples = new Map();
+  let highlights = 0;
+  let kills = 0;
+  const near = [];
+  for (const demo of readJson(input).demos) {
+    for (const s of demo.streaks || []) {
+      const whole = { ...s, start_index: 0, end_index: s.kills.length - 1 };
+      highlights += 1;
+      kills += s.kills.length;
+      for (const tag of highlightTags(whole)) {
+        const key = tag.id === 'snipe' ? tag.label : tag.id;
+        counts.set(key, (counts.get(key) || 0) + tag.count);
+      }
+      s.kills.forEach(([tick, time, weapon], i) => {
+        const one = { ...s, start_index: i, end_index: i };
+        const at = `${demo.name} ${clock(s.viewdemo_times?.[i] ?? time)} ${weapon}`;
+        const shot = s.shots?.[i];
+        const facts = shot ? `zoomed ${shot.zoomed}, quiet ${shot.quiet_before}/${shot.quiet_after} s, ${shot.distance ?? '?'} units` : 'no shot facts';
+        for (const tag of highlightTags(one)) {
+          if (!['noscope', 'snipe'].includes(tag.id)) continue;
+          examples.set(tag.id, [...(examples.get(tag.id) || []), `${at} (${facts})`]);
+        }
+        if (['automatic', 'pistol'].includes(weaponKind(weapon)) && shot && shot.quiet_before === null) near.push(`${at}: no round found`);
+        const next = s.kills[i + 1];
+        // A one-bullet double, or two kills so close that it matters which.
+        if (next && next[2] === weapon && ['rifle', 'pistol', 'automatic'].includes(weaponKind(weapon)) && Math.abs(next[1] - time) <= 0.12) {
+          examples.set('pairs', [...(examples.get('pairs') || []), `${at}: ticks ${tick} and ${next[0]}, ${(next[1] - time).toFixed(3)} s apart (${facts})`]);
+        }
+      });
+    }
+  }
+  console.log(`${highlights} highlights, ${kills} kills`);
+  [...counts].sort((a, b) => b[1] - a[1]).forEach(([key, n]) => console.log(`${key}: ${n}`));
+  for (const [key, lines] of examples) {
+    const step = Math.max(1, Math.floor(lines.length / 12));
+    console.log(`\n${key}: ${lines.length}, every ${step}${step === 1 ? '' : 'th'}`);
+    lines.filter((_, i) => i % step === 0).slice(0, key === 'pairs' ? 40 : 12).forEach((l) => console.log(`  ${l}`));
+  }
+  if (near.length) console.log(`\nautomatic and pistol kills with no round found: ${near.length}\n  ${near.slice(0, 8).join('\n  ')}`);
+}
+
+/** highlight_probe's kills, each with the project's label for its highlight. */
+function labelledKills() {
+  const projectDemos = new Map(readJson(input).demos.map((d) => [fileName(d.path).toLowerCase(), d]));
+  const kills = [];
+  let unmatched = 0;
+  for (const line of readFileSync(second, 'utf8').split('\n').filter(Boolean)) {
+    const probed = JSON.parse(line);
+    const demo = projectDemos.get(fileName(probed.path).toLowerCase());
+    const labels = [];
+    (demo?.streaks || []).forEach((s) => (s.viewdemo_times || []).forEach((t, i) => {
+      if (i < (s.start_index ?? 0) || i > (s.end_index ?? Infinity)) return;
+      const label = isMarked(s) ? 'random' : (s.curation || 'unmarked').toLowerCase();
+      labels.push({ t, label, alone: (s.end_index ?? 0) === (s.start_index ?? 0), used: false });
+    }));
+    for (const life of probed.lives) {
+      for (const k of life.kill_list) {
+        const label = labels.find((l) => !l.used && Math.abs(l.t - k.t) <= 0.06);
+        if (label) label.used = true;
+        const v = k.detail.view;
+        const kind = weaponKind({ ScopedK98: 'Scoped K98', LeeEnfield: 'Enfield', ScopedLeeEnfield: 'Scoped Enfield', M1911: 'Colt', M1Carbine: 'Carbine', M1A1Carbine: 'Carbine', Browning30Cal: '30 CAL', GreaseGun: 'Grease', ScopedFg42: 'Scoped FG42' }[k.weapon] || k.weapon);
+        if (!v || !['rifle', 'automatic', 'pistol'].includes(kind)) continue;
+        const zoom = v.fov > 1 && v.fov < 89 ? 90 / v.fov : 1;
+        kills.push({
+          demo: probed.demo, t: k.t, weapon: k.weapon, kind, label: label?.label || 'unlisted', alone: label?.alone ?? false,
+          aim: k.detail.aim_error, distance: k.detail.distance_m, speed: v.speed, sprint: v.buttons[2], ground: v.ground, sight: k.detail.sight,
+          seen: k.detail.seen_from_shot, exposed: k.detail.exposed_s, turn: v.turn250 * zoom, peak: v.peak * zoom, settled: v.settled, before: v.shots_before, scoped: v.scoped,
+        });
+      }
+    }
+    unmatched += labels.filter((l) => !l.used && l.label === 'random').length;
+  }
+  return { kills, unmatched };
+}
+
+function tuneCommand() {
+  const { kills, unmatched } = labelledKills();
+  const marked = kills.filter((k) => k.label === 'random');
+  const alone = marked.filter((k) => k.alone);
+  const others = kills.filter((k) => k.label !== 'random');
+  console.log(`${kills.length} gun kills; ${marked.length} in a highlight marked random (${alone.length} the only kill in it), ${unmatched} marked kills not found`);
+
+  const fields = ['aim', 'distance', 'speed', 'turn', 'peak', 'settled', 'before', 'exposed'];
+  console.log('\nfield: group n p10 p25 p50 p75 p90');
+  for (const field of fields) {
+    for (const [name, group] of [['random alone', alone], ['keep', kills.filter((k) => k.label === 'keep')], ['others', others]]) {
+      const xs = group.map((k) => k[field]).filter(Number.isFinite).sort((a, b) => a - b);
+      if (xs.length) console.log(`${field}: ${name} ${xs.length} ${[0.1, 0.25, 0.5, 0.75, 0.9].map((q) => Math.round(quantile(xs, q) * 100) / 100).join(' ')}`);
+    }
+  }
+  const sights = (group) => ['Clear', 'Object', 'World', null].map((s) => `${s} ${pct(group.filter((k) => k.sight === s).length, group.length)}`).join(', ');
+  console.log(`\nsight at the shot: random alone ${sights(alone)}; others ${sights(others)}`);
+
+  console.log('\nmarked kills: demo time weapon | aim off deg, m, units/s, sprint, ground, sight, seen, turn deg, peak, shots 3 s before, only kill');
+  marked.forEach((k) => console.log(`${k.demo} ${clock(k.t)} ${k.weapon} | ${k.aim ?? '?'} ${k.distance ?? '?'} ${k.speed} ${k.sprint ? 'S' : '-'} ${k.ground ? 'g' : 'air'} ${k.sight ?? '?'} ${k.seen || '?'} ${Math.round(k.turn)} ${Math.round(k.peak)} ${k.before} ${k.alone ? 'only' : ''}`));
+
+  // Rules of two or three signs together: how many marked kills each finds,
+  // and how many other kills it would tag too.
+  const signs = {
+    ...Object.fromEntries([4, 6, 8, 12].map((a) => [`aim>=${a}`, (k) => k.aim >= a])),
+    ...Object.fromEntries([100, 150, 200].map((s) => [`speed>=${s}`, (k) => k.speed >= s])),
+    ...Object.fromEntries([5, 10, 20].map((d) => [`m>=${d}`, (k) => k.distance >= d])),
+    hidden: (k) => k.sight === 'World' || k.sight === 'Object', 'just seen': (k) => k.exposed !== null && k.exposed <= 0.2, sprint: (k) => k.sprint, air: (k) => !k.ground,
+    'rifle or pistol': (k) => k.kind !== 'automatic', 'no spray': (k) => k.before < 6,
+  };
+  const names = Object.keys(signs);
+  const rules = [];
+  for (let a = 0; a < names.length; a += 1) {
+    for (let b = a; b < names.length; b += 1) {
+      for (let c = b; c < names.length; c += 1) {
+        const parts = [...new Set([names[a], names[b], names[c]])];
+        if (parts.length === 2 && b === a) continue; // a,a,c is a,c,c again
+        const hit = (k) => parts.every((p) => signs[p](k));
+        const found = alone.filter(hit).length;
+        const extra = others.filter(hit).length;
+        if (found) rules.push({ rule: parts.join(' + '), found, extra, score: found / alone.length - 4 * (extra / others.length) });
+      }
+    }
+  }
+  rules.sort((x, y) => y.score - x.score || x.rule.length - y.rule.length);
+  console.log('\nbest rules: marked kills found, other kills tagged too');
+  rules.slice(0, 25).forEach((r) => console.log(`${r.rule}: ${r.found}/${alone.length} (${pct(r.found, alone.length)}), ${r.extra}/${others.length} (${pct(r.extra, others.length)})`));
+
+  console.log('\nflick cutoffs: kills tagged, of them marked Keep');
+  for (const turn of [15, 20, 30, 40, 60]) {
+    for (const peak of [250, 400, 600]) {
+      const hits = kills.filter((k) => k.turn >= turn && k.peak >= peak);
+      console.log(`turn>=${turn} peak>=${peak}: ${hits.length} (${pct(hits.length, kills.length)}), keep ${hits.filter((k) => k.label === 'keep').length}`);
+    }
+  }
+  console.log('\nflick examples to watch, by how far the view swept in the last 0.25 s');
+  for (const [low, high] of [[15, 20], [20, 30], [30, 45], [45, 70], [70, 400]]) {
+    const band = kills.filter((k) => k.turn >= low && k.turn < high && k.peak >= 250 && k.settled < 100).sort((a, b) => a.turn - b.turn);
+    const step = Math.max(1, Math.floor(band.length / 4));
+    console.log(`${low} to ${high} degrees (${band.length}):`);
+    band.filter((_, i) => i % step === 0).slice(0, 4).forEach((k) => console.log(`  ${k.demo} ${clock(k.t)} ${k.weapon}: ${Math.round(k.turn)} degrees, ${Math.round(k.peak)}/s, ${k.distance ?? '?'} m, off by ${k.aim ?? '?'}`));
+  }
+}
+
+const commands = { demos: demosCommand, tags: tagsCommand, tune: tuneCommand };
+if (!commands[command] || !input) {
+  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl>');
+  process.exit(1);
+}
+commands[command]();
