@@ -1,7 +1,7 @@
 //! The Demo Auditor's Split tab (#624): find the demos in a folder that
 //! recorded more than one map, list each one's maps, and write the chosen
-//! maps out as demos of their own. The work is `native::demo_split` and
-//! `native::demo_maps_scan`; this is the IPC around it.
+//! maps out as demos of their own. The work is `native::demo_split`,
+//! `native::demo_split_run` and `native::demo_maps_scan`; this is the IPC around it.
 
 use lock_recover::lock_or_recover;
 use std::path::{Path, PathBuf};
@@ -9,8 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use native::demo_maps_scan::{DemoMaps, find_multi_map_demos};
-use native::demo_split::{
-    Keep, MapFailure, MapSegment, SplitProgress, Written, quick_demo_segments, split_file_report,
+use native::demo_split::{MapSegment, quick_demo_segments};
+use native::demo_split_run::{
+    Keep, MapFailure, SplitProgress, SplitReport, Written, split_file_report,
 };
 use native::demo_split_status::{SplitStatus, split_status};
 use tauri::{AppHandle, Emitter};
@@ -211,7 +212,7 @@ fn split_with_events(
     keep: Keep,
     map_dirs: &[PathBuf],
     cancel: &(dyn Fn() -> bool + Sync),
-) -> Result<native::demo_split::SplitReport, String> {
+) -> Result<SplitReport, String> {
     let started = std::time::Instant::now();
     let what = match &keep {
         Keep::These(maps) => crate::messages::split::ticked_maps(maps.len()),

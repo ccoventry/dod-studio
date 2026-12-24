@@ -126,6 +126,15 @@ pub(crate) fn ci_fixture() -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+/// `ci_fixture.dem` with its directory count zeroed, as a zero-filled
+/// directory reads (#2059's file shape, #2148).
+pub(crate) fn ci_fixture_with_an_empty_directory() -> Vec<u8> {
+    let mut bytes = ci_fixture();
+    let directory = usize::try_from(dod::le::i32_at(&bytes, 540).unwrap()).unwrap();
+    bytes[directory..directory + 4].copy_from_slice(&0i32.to_le_bytes());
+    bytes
+}
+
 /// `ci_fixture.dem` with a second `entity_state_t` description in its last
 /// network frame, carrying `weapon_data_t`'s fields: a demo whose table for one
 /// struct changes mid-file. It parses, but every entity delta re-encoded with

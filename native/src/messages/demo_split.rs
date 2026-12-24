@@ -1,4 +1,5 @@
-//! Errors of splitting a demo into one file per map (`demo_split.rs`).
+//! Errors of splitting a demo into one file per map (`demo_split.rs`,
+//! `demo_split_run.rs`).
 
 use std::fmt::Display;
 
@@ -28,7 +29,14 @@ pub fn map_did_not_read_back(part: usize, map: &str, err: impl Display) -> Strin
     format!("map {part} ({map}) did not read back: {err}")
 }
 
-/// The written part read back as other than exactly its one map.
+/// The written part read back as other than exactly its one map, so it is not
+/// saved.
 pub fn map_read_back_as_other_maps(part: usize, map: &str, maps: usize) -> String {
-    format!("map {part} ({map}) read back as {maps} map(s); nothing more was written")
+    format!("map {part} ({map}) read back as {maps} map(s); it was not saved")
+}
+
+/// Added to a split's error when some maps failed and others were written:
+/// `files` are the names of those, which sit next to the demo.
+pub fn still_written(files: &[String]) -> String {
+    format!(" (still written: {})", files.join(", "))
 }

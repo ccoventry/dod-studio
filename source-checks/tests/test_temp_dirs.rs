@@ -49,7 +49,6 @@ const KNOWN: &[(&str, usize)] = &[
     ("native/src/demo_bar_res.rs", 1),
     ("native/src/demo_maps_scan.rs", 1),
     ("native/src/demo_split_status.rs", 1),
-    ("native/src/demo_split_tests.rs", 3),
     ("native/src/hlcr/render_locate.rs", 1),
     ("native/src/hlcr/take_delete.rs", 1),
     ("native/src/hlcr/take_frames.rs", 1),

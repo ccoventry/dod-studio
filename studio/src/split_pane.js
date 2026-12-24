@@ -1,7 +1,7 @@
 // split_pane.js
 // The Demo Auditor's Split Maps tab (#624): every demo in the folder that
 // recorded more than one map, each map's length, and a button that writes
-// the ticked maps out as demos of their own (native::demo_split). Find shows
+// the ticked maps out as demos of their own (native::demo_split_run). Find shows
 // a bar through both its steps (finding the demos, then reading each one's
 // map lengths), and a demo's card appears once its lengths are in, ready to
 // use: nothing on it changes after it shows (#844). While a split runs, each

@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use native::demo_split::SplitReport;
+use native::demo_split_run::SplitReport;
 use native::utils::duration_text::duration_text;
 
 /// A multi-map scan starts.
@@ -104,7 +104,7 @@ pub fn split_failed(demo: impl Display, err: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use native::demo_split::{MapFailure, Written};
+    use native::demo_split_run::{MapFailure, Written};
 
     #[test]
     fn the_scan_lines_say_where_how_many_and_how_long() {
