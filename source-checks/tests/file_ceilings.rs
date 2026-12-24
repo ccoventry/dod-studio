@@ -56,8 +56,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // `remove_rows`, which counts a Queued row the remove commands and Delete
     // Take take out (20). Raised to 2122 by #2110: `RenderJobView::partial`
     // and its fill, which pass the scan's partial OBS take to the row (the
-    // reading is `native::obs::take_state::partial_take`'s).
-    ("studio/src-tauri/src/render_manager.rs", 2122),
+    // reading is `native::obs::take_state::partial_take`'s). Lowered to 2064
+    // by #2116, its size (2004) plus 3%, once the Render tab's row view
+    // (`RenderJobView` and `to_view`) moved to render_job_view.rs.
+    ("studio/src-tauri/src/render_manager.rs", 2064),
     // Raised from 1300 to 1325 by #1553: the queue scan's one line of the kept
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
@@ -81,15 +83,18 @@ const CEILINGS: &[(&str, usize)] = &[
     // even layout, Review's key handling, the batch runner and the sprays.
     ("goldsrc-hooks/src/deathmsg/font.rs", 1970),
     ("goldsrc-hooks/src/deathmsg/even.rs", 1325),
-    ("goldsrc-hooks/src/review_keys.rs", 1096),
+    // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
+    // 32-bit draw to review_keys_draw.rs.
+    ("goldsrc-hooks/src/review_keys.rs", 928),
     ("goldsrc-hooks/src/batch.rs", 1099),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
     ("goldsrc-hooks/src/demo_list_folders.rs", 1600),
     // Lowered from 1500 by #1400, which moved the Review tab's idle state
     // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
-    // load wait to review_load.rs.
-    ("goldsrc-hooks/src/review.rs", 1460),
+    // load wait to review_load.rs. Lowered to 1415 by #1601, which moved the
+    // queue file's parsing to review_queue_file.rs.
+    ("goldsrc-hooks/src/review.rs", 1415),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
     // switch loads goes to the switch; both are how a seek lands, this
@@ -104,12 +109,18 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app.
-    ("native/src/messages.rs", 2314),
+    ("native/src/messages.rs", 2237),
     ("native/src/decals/decal_probe.rs", 1763),
     ("native/src/obs/client.rs", 1271),
     ("native/src/hlcr/renderer.rs", 1199),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
+    // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
+    // job; the Undo log's journal lives in `demo_rename_journal.rs`. The
+    // review's round 3 cases (a journal another program holds open at the
+    // batch's end or at Undo, and the log read split by which journals it
+    // adds) took it over the prompt.
+    ("native/src/demo_rename.rs", 1050),
 ];
 
 #[test]

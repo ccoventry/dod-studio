@@ -199,11 +199,20 @@ export function buildReviewQueue(demos, checkedPaths, covers = REVIEW_COVERS.ALL
       const to = Math.min(streak.end_index ?? last, last);
       const from = Math.min(streak.start_index ?? 0, to);
       const hltv = isHltvHighlight(demo, streak);
+      // Each kill's time in the recording, which Highlight Details' Dur.
+      // column measures with, so the game's box says the same (#1601). None
+      // unless every kill has a number: a missing time would reach Rust as null
+      // and fail the whole queue, and a null one would count as 0; none lets
+      // the game use its own clock.
+      const seconds = kills.map((kill) => kill?.[1]);
       rows.push({
         demo: demo.path,
         key: streakUid(demo.path, streak),
-        player: hltv ? streak.target_player || '' : '',
+        // The game's box names whose highlight it is (#1601): the scan's
+        // player, or a POV demo's recorder for a highlight saved without one.
+        player: streak.target_player || (hltv ? '' : demo.recorder_name || ''),
         kill_times: times,
+        kill_seconds: seconds.every(Number.isFinite) ? seconds : [],
         from: from + 1,
         to: to + 1,
         answered: ANSWER_FOR_MARK[streak.curation] ?? null,

@@ -6,7 +6,9 @@
 // which owns the job list; the file's own format and writes are in
 // `render_autosave.rs`.
 
-use super::autosave::{autosave_path, sync_idle_autosave_to, write_autosave_to};
+use super::autosave::{
+    autosave_path, drop_cancelled_from_autosave_to, sync_idle_autosave_to, write_autosave_to,
+};
 use super::{RenderJobRuntime, RenderManager, requeue, settle_batch_state_to};
 use lock_recover::lock_or_recover;
 use native::hlcr::config::RenderConfig;
@@ -479,20 +481,49 @@ impl RenderManager {
         Ok(previous)
     }
 
-    /// After rows were cancelled or removed with no batch running: the file
+    /// After rows were cancelled or removed: with no batch running, the file
     /// keeps only what is still to render, and goes when nothing is, so a
     /// batch the user trimmed or cancelled is not offered back at the next
-    /// start. While a batch runs the scheduler's own end does this.
-    pub(super) fn sync_idle_autosave(&self) {
-        self.sync_idle_autosave_to(&autosave_path());
-    }
-
+    /// start. While a batch runs, the cancelled rows' entries leave the file,
+    /// so a close or crash before the batch ends does not offer them back
+    /// (#1916), and the scheduler's own end removes the file.
     pub(super) fn sync_idle_autosave_to(&self, path: &Path) {
         let jobs = lock_or_recover(&self.jobs);
+        self.sync_autosave_of(path, &jobs);
+    }
+
+    /// [`Self::sync_idle_autosave_to`] under the jobs lock its caller holds.
+    fn sync_autosave_of(&self, path: &Path, jobs: &[RenderJobRuntime]) {
         if self.is_rendering.load(Ordering::SeqCst) {
+            drop_cancelled_from_autosave_to(path, &self.render_session, jobs);
             return;
         }
         let config = lock_or_recover(&self.last_config).clone();
-        sync_idle_autosave_to(path, &self.render_session, &jobs, config.as_ref());
+        sync_idle_autosave_to(path, &self.render_session, jobs, config.as_ref());
+    }
+
+    /// Cancels the rows `pick` picks (`cancel_row`: a Queued one becomes
+    /// Cancelled, a Rendering one is asked to stop) and brings the recovery
+    /// file in line in the same jobs-lock hold, the owner's call on #1916, so
+    /// Studio closing between the two cannot leave a cancelled row to be
+    /// offered back. The Cancel commands all come through here. Returns how
+    /// many rows were cancelled, and how many of those were Queued.
+    pub(super) fn cancel_rows_to(
+        &self,
+        path: &Path,
+        pick: impl Fn(&RenderJobRuntime) -> bool,
+    ) -> (usize, usize) {
+        let mut jobs = lock_or_recover(&self.jobs);
+        let (mut cancelled, mut queued) = (0, 0);
+        for job in jobs.iter_mut().filter(|j| pick(j)) {
+            if let Some(was_queued) = self.cancel_row(job) {
+                cancelled += 1;
+                queued += usize::from(was_queued);
+            }
+        }
+        if cancelled > 0 {
+            self.sync_autosave_of(path, &jobs);
+        }
+        (cancelled, queued)
     }
 }
