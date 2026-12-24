@@ -34,7 +34,14 @@ impl Folders {
     fn analysed_as(&self, file: &Path, named: &Path) {
         let mut info = analysis::cache::FileInfo::of(named).unwrap();
         info.path = named.to_string_lossy().into_owned();
-        analysis::cache::store(&self.cache, file, &info, &analysis::Analysis::default()).unwrap();
+        analysis::cache::store(
+            &self.cache,
+            file,
+            analysis::cache::stamp(file).unwrap(),
+            &info,
+            &analysis::Analysis::default(),
+        )
+        .unwrap();
     }
 
     /// A copy of `original` under `root`, in a folder keyed by it and seeded

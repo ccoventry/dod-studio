@@ -243,7 +243,14 @@ fn the_analyzer_cache_entry_is_carried_both_ways() {
     let a = s.old("a.dem", 1);
     let (info, analysis) = crate::run_analyzer(&a).unwrap();
     assert_eq!(analysis.demo_info.network_protocol, 47);
-    analysis::cache::store(&s.analyzer, &a, &info, &analysis).unwrap();
+    analysis::cache::store(
+        &s.analyzer,
+        &a,
+        analysis::cache::stamp(&a).unwrap(),
+        &info,
+        &analysis,
+    )
+    .unwrap();
 
     let outcome = convert_all(
         &picks(&[&a]),

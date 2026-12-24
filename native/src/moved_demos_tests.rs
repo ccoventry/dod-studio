@@ -725,7 +725,14 @@ fn a_copy_in_each_protocol_goes_to_a_row_each() {
 fn moved_with_entry(root: &Path, old: &Path, new: &Path, content: &[u8]) -> RelocatedDemo {
     let demo = demo_at(old, content);
     let info = analysis::cache::FileInfo::of(old).unwrap();
-    analysis::cache::store(root, old, &info, &analysis::Analysis::default()).unwrap();
+    analysis::cache::store(
+        root,
+        old,
+        analysis::cache::stamp(old).unwrap(),
+        &info,
+        &analysis::Analysis::default(),
+    )
+    .unwrap();
     std::fs::rename(old, new).unwrap();
     RelocatedDemo {
         from: demo.path,

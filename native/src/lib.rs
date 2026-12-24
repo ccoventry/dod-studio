@@ -223,9 +223,14 @@ where
         return Ok((file_info, analysis, true));
     }
     let before_read = patch::entity_counts::FileId::of(demo_path);
+    // Taken before the read, so a file finished meanwhile isn't cached with
+    // the analysis of its first part (#1971).
+    let read_stamp = analysis::cache::stamp(demo_path);
     let (file_info, analysis) = run_analyzer_decoding(demo_path, sounds, progress_cb)?;
     counts.keep_analysed(demo_path, before_read.as_ref(), &analysis.demo_info);
-    store_in_analyzer_cache(root, demo_path, &file_info, &analysis);
+    if let Some(read_stamp) = read_stamp {
+        store_in_analyzer_cache(root, demo_path, read_stamp, &file_info, &analysis);
+    }
     Ok((file_info, analysis, false))
 }
 
@@ -298,12 +303,13 @@ fn sweep_stale_analyzer_caches_older_than(
     removed
 }
 
-/// Saves an analysis to the cache, and once per run clears out the folders
-/// older schemas left: nothing reads them again, and they had grown to
-/// hundreds of MB.
+/// Saves an analysis to the cache (`read_stamp`: `analysis::cache::store`'s),
+/// and once per run clears out the folders older schemas left: nothing reads
+/// them again, and they had grown to hundreds of MB.
 fn store_in_analyzer_cache(
     root: &std::path::Path,
     demo_path: &std::path::Path,
+    read_stamp: (u64, u64),
     file_info: &FileInfo,
     analysis: &Analysis,
 ) {
@@ -315,7 +321,7 @@ fn store_in_analyzer_cache(
         });
     });
     // Best-effort: a cache write failure must never fail the caller.
-    let _ = analysis::cache::store(root, demo_path, file_info, analysis);
+    let _ = analysis::cache::store(root, demo_path, read_stamp, file_info, analysis);
 }
 
 /// Moves a renamed demo's analyzer cache entry from `old_cache` (the entry's
@@ -350,18 +356,6 @@ pub fn move_analyzer_cache_entry(old_cache: &std::path::Path, new_demo: &std::pa
     {
         let _ = fs::remove_file(old_cache);
     }
-}
-
-/// Writes `analysis` (already computed by a folder scan, e.g.
-/// `scan_demo_for_highlights_with_analysis`) straight into the analyzer
-/// cache, so a later `run_analyzer_cached` call for the same demo hits the
-/// ~10-15ms cache path instead of re-parsing. Best-effort and silent on any
-/// failure — cache warming must never affect the caller's own result.
-pub fn warm_analyzer_cache(demo_path: &std::path::Path, analysis: &Analysis) {
-    let Ok(file_info) = FileInfo::of(demo_path) else {
-        return;
-    };
-    store_in_analyzer_cache(&analyzer_cache_root(), demo_path, &file_info, analysis);
 }
 
 static SESSION_HEADER_WRITTEN: std::sync::atomic::AtomicBool =
@@ -901,6 +895,36 @@ mod analyzer_cache_tests {
         assert_eq!(analysed_count(&dir, &demo, || ()), None, "from the cache");
     }
 
+    /// #1971: a demo still being copied when it is analysed, and finished
+    /// while it is parsed, is not cached with the half's damage under the
+    /// whole file's stamp; the next open reads the whole file.
+    #[test]
+    fn an_analysis_of_a_file_that_changed_while_it_was_read_is_not_cached() {
+        let dir = Scratch::new("analysis_changed_while_read");
+        let whole = test_support::ci_fixture();
+        let demo = dir.join("copying.dem");
+        fs::write(&demo, &whole[..whole.len() / 2]).unwrap();
+        let finish = || fs::write(&demo, &whole).unwrap();
+        let counts = patch::entity_counts::EntityCounts::at(&dir.join("counts"));
+        let ran = std::cell::Cell::new(false);
+        let root = dir.join("cache");
+        let (_, half, from_cache) =
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| {
+                if !ran.replace(true) {
+                    finish();
+                }
+            })
+            .unwrap();
+        assert!(!from_cache);
+        assert!(half.demo_info.damage.is_some(), "the half was read");
+        assert!(analysis::cache::load(&root, &demo).is_none());
+        let (_, read_again, from_cache) =
+            run_analyzer_cached_in(&root, &counts, &demo, analysis::Sounds::Skip, |_, _| ())
+                .unwrap();
+        assert!(!from_cache);
+        assert!(read_again.demo_info.damage.is_none());
+    }
+
     #[test]
     fn a_damaged_or_half_written_demos_analysis_keeps_no_count() {
         let dir = Scratch::new("analysis_damaged_count");
@@ -938,7 +962,8 @@ mod analyzer_cache_tests {
         let (file_info, mut stale, _) = run();
         assert!(stale.demo_info.damage.is_some());
         stale.demo_info.damage = None;
-        store_in_analyzer_cache(&root, &demo, &file_info, &stale);
+        let read_stamp = analysis::cache::stamp(&demo).unwrap();
+        store_in_analyzer_cache(&root, &demo, read_stamp, &file_info, &stale);
         let (_, fresh, from_cache) = run();
         assert!(!from_cache);
         assert!(fresh.demo_info.damage.is_some_and(|d| d.is_cut_off()));

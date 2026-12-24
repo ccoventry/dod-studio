@@ -671,8 +671,16 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
         .max(1)
 }
 
-/// Saves `analysis` as `demo_path`'s entry, and returns where. Best-effort:
-/// `None` on any failure, which must never fail the caller.
+/// Saves `analysis` as `demo_path`'s entry, and returns where. `read_stamp`
+/// is the demo's [`stamp`] taken before the bytes the analysis came from were
+/// read. Best-effort: `None` on any failure, which must never fail the
+/// caller, and when the file's stamp is no longer `read_stamp`.
+///
+/// A demo still being copied, downloaded or recorded can be finished while it
+/// is read: stamped after the read, the analysis of its first part would be
+/// kept as the finished file's, damaged or with highlights missing, until the
+/// file changed again (#1971). So the entry carries the stamp from before the
+/// read, and is only saved while the file still has it.
 ///
 /// The file is written beside its final name and then renamed over it, so
 /// Studio and the game writing the same demo at once, or one reading while
@@ -680,11 +688,15 @@ fn estimate_workers_for(cores: usize, demos: usize) -> usize {
 pub fn store(
     root: &Path,
     demo_path: &Path,
+    read_stamp: (u64, u64),
     file_info: &FileInfo,
     analysis: &Analysis,
 ) -> Option<PathBuf> {
+    if stamp(demo_path)? != read_stamp {
+        return None;
+    }
     let path = entry_path(root, demo_path)?;
-    write_entry(&path, stamp(demo_path)?, file_info, analysis)?;
+    write_entry(&path, read_stamp, file_info, analysis)?;
     Some(path)
 }
 
@@ -954,7 +966,14 @@ mod tests {
         std::fs::write(&demo, b"not really a demo").unwrap();
         let root = dir.join("cache");
         let info = FileInfo::of(&demo).unwrap();
-        let written = store(&root, &demo, &info, &Analysis::default()).unwrap();
+        let written = store(
+            &root,
+            &demo,
+            stamp(&demo).unwrap(),
+            &info,
+            &Analysis::default(),
+        )
+        .unwrap();
         assert!(written.starts_with(root.join(format!("v{SCHEMA_VERSION}"))));
         let (read, _) = load(&root, &demo).unwrap();
         assert_eq!(read.size_bytes, 17);
@@ -984,6 +1003,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #1971: the stamp from before the read no longer fits the file.
+    #[test]
+    fn an_analysis_of_a_file_that_changed_while_it_was_read_is_not_stored() {
+        let dir = scratch("changed_while_read");
+        let demo = dir.join("copying.dem");
+        std::fs::write(&demo, b"half a demo").unwrap();
+        let root = dir.join("cache");
+        let read_stamp = stamp(&demo).unwrap();
+        std::fs::write(&demo, b"half a demo, and the rest of it").unwrap();
+        let info = FileInfo::of(&demo).unwrap();
+        assert!(store(&root, &demo, read_stamp, &info, &Analysis::default()).is_none());
+        assert!(load(&root, &demo).is_none());
+        assert!(!is_fresh(&root, &demo));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A demo at `name` in `dir` with an entry under `root`.
     fn cached_demo(dir: &Path, root: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let demo = dir.join(name);
@@ -991,6 +1026,7 @@ mod tests {
         store(
             root,
             &demo,
+            stamp(&demo).unwrap(),
             &FileInfo::of(&demo).unwrap(),
             &Analysis::default(),
         )
@@ -1277,6 +1313,7 @@ mod tests {
         store(
             &root,
             &cached,
+            stamp(&cached).unwrap(),
             &FileInfo::of(&cached).unwrap(),
             &Analysis::default(),
         )
@@ -1733,6 +1770,7 @@ mod tests {
         store(
             &root,
             &fresh,
+            stamp(&fresh).unwrap(),
             &FileInfo::of(&fresh).unwrap(),
             &Analysis::default(),
         )
@@ -1759,6 +1797,7 @@ mod tests {
         store(
             &root,
             &current,
+            stamp(&current).unwrap(),
             &FileInfo::of(&current).unwrap(),
             &Analysis::default(),
         )
