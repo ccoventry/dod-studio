@@ -266,7 +266,7 @@ struct Totals {
     old: usize,
     old_only: usize,
     /// Kills with the rule's holes on another frame, by how many ms after the
-    /// kill (negative: before it). Up to 25 ms before, the rule counts them.
+    /// kill (negative: before it). Up to 45 ms before, in the packet before, the rule counts them.
     other_frame: BTreeMap<i64, usize>,
     /// Holes between the two players on the kill's frame, by how far off the
     /// line, in steps of 10 units.
