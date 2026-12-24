@@ -4,7 +4,9 @@
 // A demo cut off before its end (#1983), in the owner's words, the same
 // everywhere Studio says it. Why the console refuses one, and what else the
 // stock game does with it: docs/goldsrc_hw_dll_survey.md §14.2.
-const cutOffDamage = (clock) => `cut off at ${clock}. It plays up to there. Repair it if it won't open from the game's console.`;
+const cutOffPlays = (clock) => `cut off at ${clock}. It plays up to there.`;
+const CUT_OFF_REPAIR_IF = " Repair it if it won't open from the game's console.";
+const cutOffDamage = (clock) => `${cutOffPlays(clock)}${CUT_OFF_REPAIR_IF}`;
 export const cutOffDemo = (clock) => `Damaged demo: ${cutOffDamage(clock)}`;
 
 // What Highlight Details' damage line adds once it knows what Repair offers.
@@ -18,25 +20,42 @@ const DETAIL_OFFER = {
   running: ' Repairing...',
 };
 
+// A sentence's own full stop, added when the text (an error) has none.
+const sentence = (text) => {
+  const t = `${text ?? ''}`.trim();
+  return /[.!?]$/.test(t) ? t : `${t}.`;
+};
 // What the last repair of a demo still listed came to (#1974,
 // repair_status.js's `lastTry`), said in place of the offer: `tried` is
 // `{ verdict, name, gaps, endsEarly }` for a saved repair, `{ verdict:
-// 'refused', reasons }` or `{ verdict: 'failed', error }`.
+// 'refused', reasons }` or `{ verdict: 'failed', error }`. Only the
+// recording is known to be recovered, never that it holds highlights.
 const detailTried = (tried) => {
   switch (tried?.verdict) {
     case 'repaired':
       if (!tried.endsEarly) return ` Its repair is saved next to it as ${tried.name}.`;
       return tried.gaps > 0
-        ? ` Repair saved ${tried.name}: it gets some of them back, then the recording stops for good and the repair ends there.`
+        ? ` Repair saved ${tried.name}: it recovers some of the recording after this, then the recording stops for good and the repair ends there.`
         : ` Repair saved ${tried.name}, but the recording never resumes after this, so nothing after it could be recovered.`;
     case 'refused': return ` Repair couldn't fix it: the repaired copy failed a check (${(tried.reasons || []).join('; ')}), so nothing was saved.`;
-    case 'failed': return ` Repair failed: ${tried.error}`;
+    case 'failed': return ` Repair failed: ${sentence(tried.error)}`;
     default: return '';
   }
 };
-// The offer, or what the last repair came to once one was tried. Only an
+// The offer, or what the last repair came to once one was tried. Only the
 // offer is replaced: 'cannot', 'split' and 'running' say more than the try.
-const detailOffer = (offer, tried) => (tried && (offer === 'offered' || offer === 'cut_off') ? detailTried(tried) : (DETAIL_OFFER[offer] || ''));
+const detailOffer = (offer, tried) => (tried && offer === 'offered' ? detailTried(tried) : (DETAIL_OFFER[offer] || ''));
+// A demo cut off before its end (#1983): nothing follows the cut, so its
+// repair is for the console, whose playdemo refuses the file until then. A
+// tried repair takes the place of the "Repair it if" offer; a saved one did
+// what it was for.
+const cutOffOrTried = (clock, tried) => {
+  if (!tried) return cutOffDamage(clock);
+  const after = tried.verdict === 'repaired'
+    ? ` Its repair is saved next to it as ${tried.name}; that copy opens from the console.`
+    : detailTried(tried);
+  return `${cutOffPlays(clock)}${after}`;
+};
 
 // The offer before a batch or a preview (#1983), in the owner's words: Studio
 // plays a demo cut off before its end up to the cut, repaired or not.
@@ -94,7 +113,7 @@ export const REPAIR_STRINGS = {
   REPAIR: {
     TAB: 'Damaged Demos',
     TITLE: 'Damaged Demos',
-    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them, so more of it plays; where the recording never picks up again, the repair ends there. The repair is saved next to the original as <name>_repaired.dem; the original is never changed.',
+    HINT: 'A demo damaged on disk stops playing (or crashes the game) at its first gap. Repair cuts the gaps out and joins what reads after them; where the recording never picks up again, the repair ends there, and a repair that fails a check is not saved. One that passes is saved next to the original as <name>_repaired.dem; the original is never changed.',
     RECURSIVE: 'Include subfolders',
     FIND_BUTTON: 'Find Damaged Demos',
     CANCEL_BUTTON: 'Cancel',
@@ -213,10 +232,10 @@ export const REPAIR_STRINGS = {
     // (detailTried above). `part` is a group's `{ number, count, name }`.
     // Nothing follows a cut, so a cut-off demo's line has no highlights to miss.
     detailDamaged: (clock, offer, tried = null) => offer === 'cut_off'
-      ? `${cutOffDemo(clock)}${tried ? detailTried(tried) : ''}`
+      ? `Damaged demo: ${cutOffOrTried(clock, tried)}`
       : `Damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
     detailPartDamaged: ({ number, count, name }, clock, offer, tried = null) => offer === 'cut_off'
-      ? `Part ${number}/${count} (${name}) is damaged: ${cutOffDamage(clock)}${tried ? detailTried(tried) : ''}`
+      ? `Part ${number}/${count} (${name}) is damaged: ${cutOffOrTried(clock, tried)}`
       : `Part ${number}/${count} (${name}) is damaged at ${clock}: highlights after this aren't listed.${detailOffer(offer, tried)}`,
     detailAfterRoll: (count, seconds, repairFirst) => `${count} highlight${count === 1 ? ' ends' : 's end'} within ${seconds} s of the damage: a capture runs that long past its last kill (Stop Trail + Post-roll) and can stop short.${repairFirst ? ' Repair first.' : ''}`,
     // The game's damaged-demo notice (#1373, damaged_demo_toast.js).

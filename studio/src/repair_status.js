@@ -29,12 +29,15 @@
 // path came to (saved, saved but ending at a break the recording never
 // resumes after, refused, failed) is remembered for the session too
 // (`lastTry`), so Highlight Details says that rather than offering Repair
-// again as if it had never run (#1974).
+// again as if it had never run (#1974). A demo the queue scans again (added
+// back, or changed on disk) forgets it: the file or its repair may not be
+// what was tried any more.
 
 import { demoRepairable, logFrontendEvent } from './ipc_bridge.js';
 import { createCachedCheck } from './cached_check.js';
 import { isDamagedDemo } from './repair_view.js';
 import { fileNameOf, pathKey } from './path_display.js';
+import { isAlreadyRepairing } from './repair_error.js';
 import { STRINGS } from './strings.js';
 
 /** How long an answer is reused. A queued demo's bytes don't change; this
@@ -85,14 +88,15 @@ export function repairMaps(own, scanned) {
  *   ask(path) resolves native's `{ repairable, maps }`; now() the clock in
  *   ms (tests); log(line) where a damaged demo found unrepairable, or with
  *   maps past its damage, is said, once per path each.
- * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastTry(path), rememberTry(path, tried) }}
+ * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastTry(path), rememberTry(path, tried), forgetTry(path) }}
  *   `last`/`check`/`remember` as cached_check.js's, the answer a boolean
  *   (null while unknown); `lastMaps`/`checkMaps` the scan's map list (null
  *   while unknown) from the same call; `lastCutOff` whether the same call
  *   found the file cut off before its end (#1983). `checkMaps` logs, once per path, when
  *   the list turns `own`'s one map into several, since that adds Repair &
  *   Split. `lastTry` is what the last repair of `path` came to ([repairTry]),
- *   or null when none was tried; `rememberTry` stores it.
+ *   or null when none was tried; `rememberTry` stores it, `forgetTry`
+ *   drops it.
  */
 export function createRepairableCheck({ ask, now, log = () => {} }) {
   const tries = new Map();
@@ -133,6 +137,7 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
     lastCutOff: (path) => inner.last(path)?.cutOff === true,
     lastTry: (path) => tries.get(pathKey(path)) ?? null,
     rememberTry: (path, tried) => { tries.set(pathKey(path), tried); },
+    forgetTry: (path) => { tries.delete(pathKey(path)); },
     checkMaps: (path, own = []) => inner.check(path).then((answer) => {
       const maps = answer?.maps ?? null;
       const mine = Array.isArray(own) ? own : [];
@@ -189,9 +194,29 @@ export function noteRepairResult(path, result, status = repairableStatus) {
   if (tried) status.rememberTry(path, tried);
 }
 
+/** `err`'s text with the demo's whole path cut to its file name: the
+ *  backend's errors start with the path, and the line it goes on is already
+ *  about that demo. Pure. */
+export function repairErrorText(path, err) {
+  const text = `${err ?? ''}`.trim();
+  if (!path) return text;
+  const name = fileNameOf(path);
+  const forms = new Set([path, path.replace(/\//g, '\\'), path.replace(/\\/g, '/')]);
+  return [...forms].reduce((out, form) => out.split(form).join(name), text);
+}
+
 /** Remembers that a repair of the demo at `path` failed outright with `err`
  *  (it threw: the demo's start or the joined recording doesn't read), so
- *  Highlight Details says so in place of the offer (#1974). */
+ *  Highlight Details says so in place of the offer (#1974). A repair turned
+ *  away because one of the same demo was already running tried nothing, so
+ *  it leaves what was remembered. */
 export function noteRepairFailed(path, err, status = repairableStatus) {
-  status.rememberTry(path, { verdict: 'failed', error: `${err}` });
+  if (isAlreadyRepairing(err)) return;
+  status.rememberTry(path, { verdict: 'failed', error: repairErrorText(path, err) });
+}
+
+/** Forgets what the last repair of the demo at `path` came to: the queue
+ *  scanned it again, added back or changed on disk (#1974). */
+export function forgetRepairTry(path, status = repairableStatus) {
+  status.forgetTry(path);
 }
