@@ -2768,11 +2768,14 @@ tr.keyboard-selected {
   margin-top: 8px;
 }
 
+/* Its table has 9 columns: in a narrow window it scrolls inside the card, so
+   Show in folder can always be reached (#876). */
 .split-demo {
   border: 1px solid var(--border-color);
   border-radius: 4px;
   padding: 8px 10px;
   min-width: 0;
+  overflow-x: auto;
 }
 
 .split-demo-head {
@@ -2816,6 +2819,7 @@ tr.keyboard-selected {
 .split-map-done {
   color: var(--text-muted);
   font-size: 0.9em;
+  overflow-wrap: anywhere;
 }
 
 .split-done-chip {
@@ -2844,6 +2848,7 @@ tr.keyboard-selected {
 
 .split-reveal {
   font-size: 0.85em;
+  white-space: nowrap;
 }
 
 /* Each map's split, like a Render tab job (#876): status colours match it. */
@@ -2854,7 +2859,7 @@ tr.keyboard-selected {
 
 .split-maps tr[data-stage="finished"] .split-map-status { color: var(--ok); }
 .split-maps tr[data-stage="failed"] .split-map-status { color: var(--danger); }
-.split-maps tr[data-stage="cancelled"] .split-map-status { color: var(--text-muted); }
+.split-maps tr[data-stage="cancelled"] .split-map-status { color: var(--warn-cancelled); }
 .split-maps tr[data-stage="writing"] .split-map-status,
 .split-maps tr[data-stage="checking"] .split-map-status { color: var(--sky); }
 
