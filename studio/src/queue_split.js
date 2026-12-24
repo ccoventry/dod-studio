@@ -24,6 +24,7 @@ import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
 import { piecesNextTo } from './split_status.js';
 import { isRepairing } from './queue_repair_hint.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 /**
@@ -69,15 +70,17 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // highlights' work moves to them. Resolves whether it split: false too
   // when the pieces' scan was cancelled or failed, and the row stayed.
   // A second split of a demo already being split would write its pieces
-  // twice (#2065).
-  const splitting = new Set();
+  // twice (#2065). While it runs, the demo can't be removed (#2137). The
+  // job registry is the one record of both, matched by pathKey.
   async function splitQueuedDemo(demo, { update } = {}) {
-    if (splitting.has(demo.path)) return false;
-    splitting.add(demo.path);
+    if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) return false;
+    // Its events name the file it started on, whatever the row points at since.
+    const startedOn = demo.path;
+    const endJob = beginDemoJob(startedOn, DEMO_JOB.SPLIT);
     try {
       return await splitOne(demo, update);
     } finally {
-      splitting.delete(demo.path);
+      endJob();
     }
   }
 
@@ -94,7 +97,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     };
     report({ fraction: 0, stage: 'reading' });
     const unlisten = await listen('split_progress', (event) => {
-      if (event.payload?.path === demo.path) report(event.payload.progress);
+      if (event.payload?.path === startedOn) report(event.payload.progress);
     }).catch(() => () => {});
     let written;
     try {
@@ -148,14 +151,15 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // split or a Repair & Split leaves the row with its pieces on disk, and
   // splitting again would write a second set ("name (2).dem"). Refused
   // while a repair of the demo runs (queue_repair_hint.js): its scan would
-  // swap the same row out a second time.
+  // swap the same row out a second time. Runs as the demo's split job, so
+  // a second one, a Split, or a remove waits for it (#2137).
   async function addSplitPieces(demo, files) {
-    if (splitting.has(demo.path) || !files?.length) return false;
+    if (isDemoJobRunning(demo, DEMO_JOB.SPLIT) || !files?.length) return false;
     if (isRepairing(demo.path)) {
       logFrontendEvent(STRINGS.MAIN.queueAddPiecesBusyLog(fileNameOf(demo.path)));
       return false;
     }
-    splitting.add(demo.path);
+    const endJob = beginDemoJob(demo.path, DEMO_JOB.SPLIT);
     try {
       const name = fileNameOf(demo.path);
       const line = STRINGS.MAIN.queueAddPiecesHead(name);
@@ -167,7 +171,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
           endLog: STRINGS.MAIN.queueAddPiecesEndLog,
         });
     } finally {
-      splitting.delete(demo.path);
+      endJob();
     }
   }
 

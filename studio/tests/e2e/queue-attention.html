@@ -10,6 +10,8 @@
   the real question is covered by demo-groups.spec.js. The status caches
   answer from window.__splitAnswers, and window.__holdChecks parks their
   split checks until window.__release(from, to) lets them answer.
+  window.__beginJob(name, kind) holds a Split or Repair running for a demo
+  as queue_split.js and queue_repair.js do, until window.__endJob() (#2137).
 -->
 <html lang="en">
 <head>
@@ -55,6 +57,7 @@
     import { createQueueAttention } from '/src/queue_attention.js';
     import { splitStatus } from '/src/split_status.js';
     import { initMapWarnings, refreshMapWarnings } from '/src/map_warnings.js';
+    import { DEMO_JOB, beginDemoJob } from '/src/queue_demo_jobs.js';
 
     const demos = [
       { name: 'two_maps.dem', path: 'C:\\demos\\two_maps.dem', streaks: [], signon_maps: ['dod_anzio', 'dod_flash'] },
@@ -118,6 +121,9 @@
     window.__redraw = () => renderMasterList(demos, null, () => {});
     window.__reset = () => attention.reset();
     window.__release = (from, to) => window.__held.slice(from, to).forEach((go) => go());
+    window.__beginJob = (name, kind) => {
+      window.__endJob = beginDemoJob(demos.find((d) => d.name === name).path, DEMO_JOB[kind]);
+    };
     window.__checkMaps = () => refreshMapWarnings(['a.dem'], 'C:/Games/Half-Life/hl.exe');
     window.__redraw();
     window.__harnessReady = true;
