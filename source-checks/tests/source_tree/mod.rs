@@ -5,9 +5,8 @@
     reason = "test helpers outside a #[test], where clippy.toml's test allowance does not reach (#1179)"
 )]
 
-//! Shared by the source-tree standards tests (`test_attribute_scan.rs`,
-//! `file_ceilings.rs`, `demo_playing_check.rs`, `hook_threads.rs`,
-//! `console_windows.rs`, `engine_builds.rs`): finds the
+//! Shared by the source-tree standards tests (every `tests/*.rs` with
+//! `mod source_tree;`): finds the
 //! workspace's `.rs` files and reads them without comments and string
 //! contents, so brace counting and word searches are not fooled by `"{"` or a
 //! `// fn helper` note, and leaves out test modules and test files
