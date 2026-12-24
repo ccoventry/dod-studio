@@ -140,6 +140,331 @@ fn apply_and_undo_count_every_file_they_try() {
     assert!(dir.join("a.dem").exists());
 }
 
+/// The Undo log is saved as the batch goes, not once it ends, so a batch
+/// cut off partway (Studio closed, a crash) keeps the Undo for the renames
+/// it did; the batch still has one log (#1945).
+#[test]
+fn a_batch_cut_off_partway_keeps_the_undo_for_the_renames_done() {
+    let dir = Scratch::new("demo_rename_log_each");
+    let logs = dir.join("logs");
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    std::fs::write(dir.join("taken.dem"), b"t").unwrap();
+    let mut on_disk = Vec::new();
+    apply_reporting(
+        &[
+            pair(&dir, "a.dem", "x.dem"),
+            // Refused (never replaces a file): the log keeps the first.
+            pair(&dir, "b.dem", "taken.dem"),
+            pair(&dir, "b.dem", "y.dem"),
+        ],
+        &logs,
+        &dir.join("p47"),
+        &mut |_, _| on_disk.push(undoable(&logs).map(|b| b.count)),
+    );
+    assert_eq!(on_disk, vec![Some(1), Some(1), Some(2)]);
+    assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
+    let undone = undo_last(&logs, &dir.join("p47"));
+    assert_eq!(undone.renamed.len(), 2, "{undone:?}");
+    assert!(dir.join("a.dem").exists() && dir.join("b.dem").exists());
+}
+
+/// Every rename of a batch is in its Undo log as soon as it is done, however
+/// fast the batch goes, without rewriting the whole log each time: the first
+/// writes the log, the rest add a line to its journal, and the end writes
+/// the log whole and lets the journal go (#1945; a test cut a batch that
+/// saved every half second off with 38 renames unsaved).
+#[test]
+fn every_rename_is_in_the_undo_log_as_it_is_done_and_the_journal_goes_at_the_end() {
+    let dir = Scratch::new("demo_rename_log_journal");
+    let logs = dir.join("logs");
+    let pairs: Vec<RenamePair> = (0..60)
+        .map(|i| {
+            std::fs::write(dir.join(format!("d{i}.dem")), b"d").unwrap();
+            pair(&dir, &format!("d{i}.dem"), &format!("r{i}.dem"))
+        })
+        .collect();
+    let mut on_disk = Vec::new();
+    let mut journal_lines = Vec::new();
+    let outcome = apply_reporting(&pairs, &logs, &dir.join("p47"), &mut |_, _| {
+        on_disk.push(undoable(&logs).map(|b| b.count));
+        let log = undoable(&logs).map(|b| PathBuf::from(b.log)).unwrap();
+        journal_lines.push(read_journal(&journal_of(&log)).len());
+    });
+    assert_eq!(on_disk, (1..=60).map(Some).collect::<Vec<_>>());
+    // The log file itself holds the first rename; the journal the rest.
+    assert_eq!(journal_lines, (0..60).collect::<Vec<_>>());
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(60));
+    assert_eq!(outcome.renamed.len(), 60);
+    assert_eq!(std::fs::read_dir(&logs).unwrap().count(), 1);
+}
+
+/// A batch cut off before its end (Studio closed mid-batch) leaves its log
+/// and journal, and Undo puts back every rename in both, then lets the
+/// journal go (#1945). A line torn by the cut is skipped.
+#[test]
+fn undo_after_a_batch_cut_off_puts_back_the_journals_renames_too() {
+    let dir = Scratch::new("demo_rename_journal_cut_off");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    for name in ["a.dem", "b.dem", "c.dem"] {
+        std::fs::write(dir.join(name), name).unwrap();
+    }
+    let mut batch = BatchLog::new(&logs);
+    for (from, to) in [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")] {
+        std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+        batch.renamed(pair(&dir, from, to));
+    }
+    let log = batch.path.clone().unwrap();
+    // Cut off: no finish, and half a line from a write the cut stopped.
+    drop(batch);
+    let journal = journal_of(&log);
+    let mut torn = std::fs::read(&journal).unwrap();
+    torn.extend_from_slice(b"{\"from\":\"half");
+    std::fs::write(&journal, torn).unwrap();
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(3));
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed.len(), 3, "{undone:?}");
+    assert!(
+        ["a.dem", "b.dem", "c.dem"]
+            .iter()
+            .all(|n| dir.join(n).exists())
+    );
+    assert!(!journal.exists());
+    assert_eq!(undoable(&logs), None);
+}
+
+/// An Undo taken while a batch runs (another Studio open on the PC) is not
+/// overwritten by the batch's end (`finish`): the renames since go to a new log,
+/// and the next Undo puts back only those (#1945).
+#[test]
+fn an_undo_taken_mid_batch_is_not_overwritten() {
+    let dir = Scratch::new("demo_rename_undo_mid_batch");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    std::fs::write(dir.join("b.dem"), b"b").unwrap();
+    let mut undone_mid = None;
+    apply_reporting(
+        &[pair(&dir, "a.dem", "x.dem"), pair(&dir, "b.dem", "y.dem")],
+        &logs,
+        &records,
+        &mut |done, _| {
+            if done == 1 {
+                undone_mid = Some(undo_last(&logs, &records));
+            }
+        },
+    );
+    let undone_mid = undone_mid.unwrap();
+    assert_eq!(undone_mid.renamed, vec![pair(&dir, "x.dem", "a.dem")]);
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed, vec![pair(&dir, "y.dem", "b.dem")]);
+    assert!(undone.failed.is_empty(), "{undone:?}");
+    assert!(dir.join("a.dem").exists() && dir.join("b.dem").exists());
+    assert_eq!(undoable(&logs), None);
+}
+
+/// An Undo takes the journal aside before it reads it, so a line a batch in
+/// another Studio adds meanwhile goes to a new journal, which the Undo does
+/// not read and the batch's end keeps (#1945).
+#[test]
+fn a_journal_taken_aside_leaves_later_lines_to_a_new_journal() {
+    let dir = Scratch::new("demo_rename_journal_taken");
+    let logs = dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let log = write_log(
+        &logs,
+        &RenameLog {
+            created_unix_secs: 1,
+            renames: vec![pair(&dir, "a.dem", "x.dem")],
+            undone: false,
+            retrying: false,
+            folded: Vec::new(),
+        },
+    )
+    .unwrap();
+    append_to_journal(&journal_of(&log), &[pair(&dir, "b.dem", "y.dem")]).unwrap();
+    let taken = take_journal(&log).unwrap().unwrap();
+    append_to_journal(&journal_of(&log), &[pair(&dir, "c.dem", "z.dem")]).unwrap();
+    assert_eq!(
+        read_log_without_live_journal(&log).unwrap().renames,
+        vec![pair(&dir, "a.dem", "x.dem"), pair(&dir, "b.dem", "y.dem")]
+    );
+    assert_eq!(
+        read_journal(&journal_of(&log)),
+        vec![pair(&dir, "c.dem", "z.dem")]
+    );
+    assert_eq!(taken_journals(&log), vec![taken]);
+}
+
+/// A journal write that failed partway (a full disk, a network folder that
+/// dropped) leaves a torn line with no newline; the next write starts on a
+/// line of its own, so its first rename is still read (#1945 review).
+#[test]
+fn a_torn_journal_line_does_not_swallow_the_next_write() {
+    let dir = Scratch::new("demo_rename_journal_torn_write");
+    let journal = dir.join("rename_1_000.journal");
+    std::fs::write(&journal, b"{\"from\":\"a").unwrap();
+    let next = pair(&dir, "b.dem", "y.dem");
+    append_to_journal(&journal, std::slice::from_ref(&next)).unwrap();
+    assert_eq!(read_journal(&journal), vec![next]);
+}
+
+/// A batch's end that can't take its journal aside (another program holds
+/// it open without letting it move) leaves the log and journal as they are,
+/// so the Undo still counts each rename once (#1945 review).
+#[cfg(windows)]
+#[test]
+fn a_batch_end_that_cannot_take_the_journal_aside_counts_each_rename_once() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_journal_held_at_end");
+    let logs = dir.join("logs");
+    let renames = [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")];
+    let mut batch = BatchLog::new(&logs);
+    for (from, to) in renames {
+        std::fs::write(dir.join(from), from).unwrap();
+        std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+        batch.renamed(pair(&dir, from, to));
+    }
+    let log = batch.path.clone().unwrap();
+    // Readable, but not movable: a sharing violation.
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(journal_of(&log))
+        .unwrap();
+    assert_eq!(batch.finish(), Some(log));
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(renames.len()));
+    drop(held);
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(renames.len()));
+}
+
+/// A journal another program holds from before the batch's last rename to
+/// past its end can be neither added to nor taken aside: the renames it
+/// could not take go in a log of their own, so every rename keeps its Undo
+/// (#1945 review).
+#[cfg(windows)]
+#[test]
+fn a_journal_held_across_the_last_rename_keeps_its_undo_in_a_log_of_its_own() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_journal_held_last");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let renames = [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")];
+    let mut batch = BatchLog::new(&logs);
+    let mut held = None;
+    for (i, (from, to)) in renames.into_iter().enumerate() {
+        if i == 2 {
+            // Readable, but neither movable nor writable: a sharing violation.
+            let journal = journal_of(batch.path.as_ref().unwrap());
+            held = Some(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(1)
+                    .open(journal)
+                    .unwrap(),
+            );
+        }
+        std::fs::write(dir.join(from), from).unwrap();
+        std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+        batch.renamed(pair(&dir, from, to));
+    }
+    assert!(batch.finish().is_some());
+    drop(held);
+    let first = undo_last(&logs, &records);
+    let second = undo_last(&logs, &records);
+    assert_eq!(
+        first.renamed.len() + second.renamed.len(),
+        renames.len(),
+        "{first:?} {second:?}"
+    );
+    for (from, _) in renames {
+        assert!(dir.join(from).exists(), "{from}");
+    }
+    assert_eq!(undoable(&logs), None);
+}
+
+/// An Undo that can't take the batch's journal aside (another program holds
+/// it open) puts nothing back and reports each rename with why, so the page
+/// says so; the batch stays offered, and the next Undo puts it back (#1945
+/// review).
+#[cfg(windows)]
+#[test]
+fn an_undo_that_cannot_take_the_journal_aside_says_why_for_each_rename() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Scratch::new("demo_rename_journal_held_at_undo");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    let renames = [("a.dem", "x.dem"), ("b.dem", "y.dem"), ("c.dem", "z.dem")];
+    let mut batch = BatchLog::new(&logs);
+    for (from, to) in renames {
+        std::fs::write(dir.join(from), from).unwrap();
+        std::fs::rename(dir.join(from), dir.join(to)).unwrap();
+        batch.renamed(pair(&dir, from, to));
+    }
+    let log = batch.path.clone().unwrap();
+    // Cut off: no finish, so the journal is still there.
+    drop(batch);
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(journal_of(&log))
+        .unwrap();
+    let refused = undo_last(&logs, &records);
+    assert!(refused.renamed.is_empty(), "{refused:?}");
+    assert_eq!(refused.failed.len(), renames.len(), "{refused:?}");
+    assert!(
+        refused
+            .failed
+            .iter()
+            .all(|f| f.error == crate::messages::RENAME_UNDO_LOG_BUSY)
+    );
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(renames.len()));
+    assert!(dir.join("x.dem").exists());
+    drop(held);
+    let undone = undo_last(&logs, &records);
+    assert_eq!(undone.renamed.len(), renames.len(), "{undone:?}");
+    assert_eq!(undoable(&logs), None);
+}
+
+/// A taken journal the log names in `folded` (its removal failed after the
+/// log was saved) is not read again, so its renames are never undone twice
+/// (#1945).
+#[test]
+fn a_folded_journal_left_behind_is_not_read_again() {
+    let dir = Scratch::new("demo_rename_journal_folded");
+    let logs = dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let mut entry = RenameLog {
+        created_unix_secs: 1,
+        renames: vec![pair(&dir, "a.dem", "x.dem")],
+        undone: false,
+        retrying: true,
+        folded: Vec::new(),
+    };
+    let log = write_log(&logs, &entry).unwrap();
+    append_to_journal(&journal_of(&log), &[pair(&dir, "b.dem", "y.dem")]).unwrap();
+    let taken = take_journal(&log).unwrap().unwrap();
+    entry.folded.push(file_name(&taken));
+    save_log(&log, &entry).unwrap();
+    assert_eq!(
+        read_log(&log).unwrap().renames,
+        vec![pair(&dir, "a.dem", "x.dem")]
+    );
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+}
+
+/// A log folder that can't be made leaves the batch without an Undo, and
+/// renames the demos all the same; the activity log says why (#1945).
+#[test]
+fn a_log_folder_that_cannot_be_made_still_renames() {
+    let dir = Scratch::new("demo_rename_log_folder_is_a_file");
+    let logs = dir.join("logs");
+    std::fs::write(&logs, b"not a folder").unwrap();
+    std::fs::write(dir.join("a.dem"), b"a").unwrap();
+    let outcome = apply(&[pair(&dir, "a.dem", "x.dem")], &logs, &dir.join("p47"));
+    assert_eq!(outcome.renamed.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.log, None);
+    assert!(dir.join("x.dem").exists());
+}
+
 #[test]
 fn undo_reaches_the_batch_before_once_the_newest_is_undone() {
     let dir = Scratch::new("demo_rename_two_batches");
@@ -278,6 +603,55 @@ fn a_converted_demo_is_not_renamed_while_a_convert_runs() {
     drop(held);
     assert_eq!(outcome.failed.len(), 1);
     assert!(dir.join("match.dem").exists() && dir.join("match_p47.dem").exists());
+}
+
+/// While a convert holds the record lock, a demo no record names yet is
+/// not renamed either: the convert may be about to swap it, and its
+/// record entry would then stay on the old name (#1945).
+#[test]
+fn a_demo_no_record_names_is_not_renamed_while_a_convert_runs() {
+    let dir = Scratch::new("demo_rename_plain_locked");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("match.dem"), b"m").unwrap();
+    let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    drop(held);
+    assert_eq!(outcome.failed.len(), 1, "{outcome:?}");
+    assert_eq!(
+        outcome.failed[0].error,
+        crate::patch::protocol47_files::lock::LockError::Held.to_string()
+    );
+    assert!(dir.join("match.dem").exists() && !dir.join("final.dem").exists());
+    // Free, it is renamed.
+    let outcome = apply(&[pair(&dir, "match.dem", "final.dem")], &logs, &records);
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+}
+
+/// Every rename takes the record lock, also with no record folder yet (a
+/// first start, before recovery made it), and frees it once done (#1945).
+#[test]
+fn a_plain_rename_takes_the_lock_and_frees_it() {
+    let dir = Scratch::new("demo_rename_no_records");
+    let (logs, records) = (dir.join("logs"), dir.join("p47"));
+    std::fs::write(dir.join("x.dem"), b"x").unwrap();
+    let outcome = apply(&[pair(&dir, "x.dem", "y.dem")], &logs, &records);
+    assert!(outcome.failed.is_empty(), "{outcome:?}");
+    // Taken: the lock made its folder. Freed: it can be taken again.
+    assert!(
+        records
+            .join(crate::patch::protocol47_files::lock::LOCK_FILE)
+            .is_file()
+    );
+    assert!(crate::patch::protocol47_files::lock::try_hold(&records).is_ok());
+}
+
+/// A convert, Undo or recovery refused while a rename holds the lock names
+/// Rename Demos among what may hold it (#1945).
+#[test]
+fn the_lock_messages_name_rename_demos() {
+    use crate::messages::protocol47 as m;
+    assert!(m::LOCK_HELD.contains("Rename Demos"));
+    assert!(m::RECOVER_SKIPPED_LOCKED.contains("Rename Demos"));
 }
 
 /// A record entry naming `demo` (its kept original `kept`) in `records`,
@@ -461,8 +835,9 @@ fn a_rename_leaves_another_sticks_entry_at_the_same_path_alone() {
 }
 
 /// Rename's Undo refused for a pair it can still do later (a convert
-/// holds the record) keeps that pair on offer; a pair that can never
-/// go back (its file gone) is dropped, and the rest are undone (#1561).
+/// holds the record lock, which a plain rename waits for too, #1945)
+/// keeps that pair on offer; a pair that can never go back (its file
+/// gone) is dropped, and the rest are undone once the convert ends (#1561).
 #[test]
 fn a_rename_undo_refused_for_now_can_be_tried_again() {
     let dir = Scratch::new("demo_rename_undo_retry");
@@ -486,11 +861,17 @@ fn a_rename_undo_refused_for_now_can_be_tried_again() {
     let held = crate::patch::protocol47_files::lock::try_hold(&records).unwrap();
     let undone = undo_last(&logs, &records);
     drop(held);
-    assert_eq!(undone.renamed, vec![pair(&dir, "b.dem", "a.dem")]);
-    assert_eq!(undone.failed.len(), 2, "{undone:?}");
-    assert_eq!(undoable(&logs).map(|b| b.count), Some(1));
+    assert!(undone.renamed.is_empty(), "{undone:?}");
+    assert_eq!(undone.failed.len(), 3, "{undone:?}");
+    assert_eq!(undoable(&logs).map(|b| b.count), Some(2));
     let again = undo_last(&logs, &records);
-    assert_eq!(again.renamed, vec![pair(&dir, "final.dem", "match.dem")]);
+    assert_eq!(
+        again.renamed,
+        vec![
+            pair(&dir, "b.dem", "a.dem"),
+            pair(&dir, "final.dem", "match.dem")
+        ]
+    );
     assert_eq!(std::fs::read(dir.join("match.dem")).unwrap(), p48);
     assert_eq!(undoable(&logs), None);
 }

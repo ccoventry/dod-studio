@@ -32,6 +32,19 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older run, which nobody reads any more
+# (#2155). Pushes to dev each get a group of their own (the commit), so a dev
+# run is never cancelled or held back: each one saves the Rust cache PRs
+# restore.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every job sets timeout-minutes (#2155): without it a hang runs to GitHub's
+# 6-hour default (Frontend lint's unit tests on dev run 50123370396 held the
+# merge train for 45 minutes). Each limit is about 3x the job's longest run in
+# the 2026-12 dev and PR runs, at least 10 minutes; the Rust jobs allow for a
+# build with no cache (8-10 minutes, see `push:` above).
 jobs:
   # Which expensive jobs this run needs, from the files a PR changes
   # (.github/scripts/ci_changes.py has the areas and their reasons). A job whose
@@ -49,6 +62,7 @@ jobs:
   changes:
     name: Changed areas
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       rust: ${{ steps.areas.outputs.rust }}
       hooks: ${{ steps.areas.outputs.hooks }}
@@ -86,6 +100,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 30
     strategy:
       # Let every part finish, so one red run shows every failing part.
       fail-fast: false
@@ -109,9 +124,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/dev' }}
@@ -134,9 +151,9 @@ jobs:
       # 64-bit here only lengthened the slowest job.
       #
       # --lib --bins --tests: a plain `cargo test` also builds and links every
-      # example (114 R&D probes in native/ and analysis/), which run no tests;
-      # Clippy's --all-targets still checks that they compile. The doc tests
-      # (only dem-patch has any) run in a step of their own.
+      # example (the R&D probes in native/ and analysis/), which run no tests;
+      # Clippy's --all-targets still checks that they compile.
+      # The doc tests (only dem-patch has any) run in a step of their own.
       - name: cargo test (${{ matrix.part }})
         run: cargo test ${{ matrix.packages }} --lib --bins --tests --locked
 
@@ -154,10 +171,13 @@ jobs:
   source-checks:
     name: Source checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: cargo test (source-checks)
         run: cargo test -p source-checks --locked
@@ -171,6 +191,7 @@ jobs:
     needs: [changes, rust-tests-part]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Every part passed, or none was needed
         shell: bash
@@ -187,6 +208,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
@@ -205,8 +227,9 @@ jobs:
       #
       #   rustup toolchain install 1.98.1 --component clippy --profile minimal
       #   rustup run 1.98.1 cargo clippy --workspace --all-targets -- -D warnings
-      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.98.1
           components: clippy, rustfmt
 
       # First, and before the build: it needs no compile, so a formatting slip
@@ -216,7 +239,7 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all --check
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
@@ -251,6 +274,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.frontend == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -285,6 +309,7 @@ jobs:
     needs: [changes, frontend-tests-shard]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Every shard passed, or none was needed
         shell: bash
@@ -305,6 +330,7 @@ jobs:
   frontend-lint:
     name: Frontend lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: studio
@@ -334,6 +360,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.hooks == 'true') }}
     runs-on: windows-latest
+    timeout-minutes: 15
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -341,12 +368,13 @@ jobs:
       - uses: actions/checkout@v7
 
       # Pinned for clippy, as in the Clippy job; the tests run on it too.
-      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.98.1
           components: clippy
           targets: i686-pc-windows-msvc
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/dev' }}
 
@@ -366,6 +394,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.web_python == 'true') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -383,13 +412,16 @@ jobs:
       # ELF symbols, game_probe, name_hw_dll's map merge); all standard library
       # only, so a skip means a test lost its import and fails the step (#1780).
       # discover does not enter tools/hd/, whose tests need numpy, scipy and
-      # pillow (#1797). Runs on the runner's own python3, printed first.
+      # pillow (#1797), except test_setup_tools.py, which needs none: the HD
+      # tools download's https-only redirects (#2188). Runs on the runner's own
+      # python3, printed first.
       # `shell: bash` adds pipefail, so a failing test still fails through tee.
       - name: Hook tools tests
         shell: bash
         run: |
           python3 --version
           python3 -m unittest discover -s goldsrc-hooks/tools -p "test_*.py" 2>&1 | tee hook-tools-tests.log
+          python3 -m unittest discover -s goldsrc-hooks/tools/hd -p "test_setup_tools.py" 2>&1 | tee -a hook-tools-tests.log
           if grep -q "skipped=" hook-tools-tests.log; then
             echo "::error::a hook tools test was skipped; they need only the standard library"
             exit 1

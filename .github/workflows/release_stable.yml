@@ -37,6 +37,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 50
     steps:
       - name: Checkout main, or the release tag a manual run names
         uses: actions/checkout@v7
@@ -129,13 +130,15 @@ jobs:
       # results instead of running the Rust and frontend tests again (~2.5-10
       # min, #915): every required check of `main`'s ruleset must have passed on
       # this commit or on a commit with the same tree (its PR head; a merge
-      # commit has no CI of its own). It waits while a run is still going.
+      # commit has no CI of its own). It waits while a run is still going, at
+      # most 25 minutes: the wait plus the slowest build (17 min) stays under
+      # the job's 50-minute limit (#2155). CI's own jobs stop at 30.
       - name: Require passing CI on this commit
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.commit.outputs.SHA }}
-        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch main
+        run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch main --timeout 25
 
       # The Rust CI's Clippy and Hooks 32-bit jobs pin (ci.yml), so a release
       # is built by the compiler its code was checked with, and an old tag
