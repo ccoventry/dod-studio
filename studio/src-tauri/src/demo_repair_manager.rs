@@ -74,7 +74,7 @@ pub struct RepairResult {
     pub holes: Vec<Hole>,
     pub seconds_lost: f32,
     pub percent_kept: f32,
-    /// The recording never resumes after the last hole.
+    /// The recording could not be read to its end after the last hole.
     pub ends_at_last_hole: bool,
     /// Why a refused repair was not written, in words.
     pub reasons: Vec<String>,
