@@ -78,8 +78,8 @@
 //! starts at the draw time, from the pitch the engine drew there, which the
 //! camera is showing: so the camera turns a little faster than the line
 //! would from the message instead of stepping by the time already gone, and
-//! where he was turning just before, it goes on from where the engine
-//! carried him instead of turning back to the pitch sent (#1922).
+//! where the player was turning just before, it goes on from where the
+//! engine carried the view instead of turning back to the pitch sent (#1922).
 //! Otherwise the line starts at the message and the camera turns from the
 //! last real snapshot's history entry, as before. Where no zeroed snapshot
 //! is involved the drawn pitch is left exactly as the engine made it, so a
@@ -496,9 +496,9 @@ impl PronePitch {
                 // the camera would step by the slope over the time gone (6
                 // times the slope in one frame at `ex_interp 0`), nor from
                 // the pitch sent, which turned it back by up to a fifth of
-                // the last two's step (0.237 degrees where he had just looked
-                // up, #1922). Short of that entry it starts at the message,
-                // as it always did.
+                // the last two's step (0.237 degrees where the player had just
+                // looked up, #1922). Short of that entry it starts at the
+                // message, as it always did.
                 None => {
                     let past = self.drawn_past_newest(at);
                     let from = self.held.map(|(sent_at, pitch)| match past {

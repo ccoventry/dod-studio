@@ -1184,7 +1184,8 @@ fn a_crawl_going_on_after_a_pause_starts_from_the_pitch_the_engine_drew() {
     // the crawl went on were 0 (the crawl before the pause) and -1.19 view
     // degrees, the engine drew -1.42 past the pause's entry, and the line
     // started at -1.19: the camera turned back 0.237 degrees, 4 times the
-    // line's slope, in one frame. Here he goes on looking up the same way.
+    // line's slope, in one frame. Here the player goes on looking up the
+    // same way.
     let scene = |interp: f64, gap: fn(u32) -> f64| Scene {
         gap,
         sent: |i| match i {
@@ -1249,7 +1250,7 @@ fn a_crawl_going_on_after_a_pause_starts_from_the_pitch_the_engine_drew() {
 }
 
 #[test]
-fn a_crawl_starting_while_he_turns_starts_from_the_pitch_the_engine_drew() {
+fn a_crawl_starting_while_the_player_turns_starts_from_the_pitch_the_engine_drew() {
     // PC step 5 on #2313 (`wsod25_grp4_h2_hltv`, player 2 at 3:55:73): the
     // pitch was changing on the real snapshots just before the crawl, and
     // the line, started at the last pitch sent, turned back against itself
