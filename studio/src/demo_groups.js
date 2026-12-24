@@ -21,6 +21,7 @@ import { logFrontendEvent } from './ipc_bridge.js';
 import { setDemoGroupBadge, setQueueGroups, removeQueuedDemo } from './master_pane.js';
 import { createContextMenu } from './context_menu.js';
 import { isDemoTracked } from './take_index.js';
+import { busyRemoveText, demoJobOf } from './queue_demo_jobs.js';
 import { themedConfirm } from './themed_confirm.js';
 import { setDetailGroupParts } from './detail_pane.js';
 import { showToast } from './toast.js';
@@ -108,10 +109,21 @@ export function createDemoGroups({ getDemos, markDirty, renderQueue, isQuiet = (
   });
   setDetailGroupParts(viewOf);
 
-  // Every part leaves the queue; with work on any of them, asked first.
+  /** Whether a part has a Split or Repair running, with a toast saying so. */
+  function refuseBusyGroup(view) {
+    const busy = view.parts.filter((d) => demoJobOf(d));
+    if (busy.length) showToast(W.removeGroupRefused(busyRemoveText(busy)), 'warning', 8000);
+    return busy.length > 0;
+  }
+
+  // Every part leaves the queue; with work on any of them, asked first. A
+  // group with a part being split or repaired stays whole (#2137).
   async function removeGroup(view) {
+    if (refuseBusyGroup(view)) return;
     if (view.parts.some(isDemoTracked)
       && !(await themedConfirm(W.removeGroupConfirm(view.parts.length), { destructive: true }))) return;
+    // Split all may have started a part's split during the confirm.
+    if (refuseBusyGroup(view)) return;
     view.parts.forEach((d) => removeQueuedDemo(d));
   }
 
