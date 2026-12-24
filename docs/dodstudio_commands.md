@@ -159,6 +159,14 @@ The HD rows work the same on the pre-Anniversary and the 25th Anniversary
 Always a command rather than a cvar when it has subcommands or a variable
 argument count, which a cvar's single value can't hold.
 
+**Never in a recording.** The engine writes the name of a command that a
+client DLL added into a demo being recorded in live play, and playback runs it
+again. The hook takes its own commands out of that (`cmd_list.rs`, #1878), so
+no demo holds a `ds_` command. The game's own client commands are still
+recorded, as without the hook, and so are HLAE's `mirv_` commands, by name
+only: `mirv_fov 90` is stored as `mirv_fov`, without its value (seen on both
+engine builds, 2026-12-24).
+
 **Named parameters.** A command (or subcommand) that takes more than three
 values, or any optional ones, names its parameters: each value follows its
 name (`killer 3`, `at 7:42`, `id <player> in <demo> to <name>`), and the
@@ -446,7 +454,9 @@ after 20 s it plays on anyway; with Studio gone from the events pipe for
 10 s it ends the batch as the space hold does.
 Whenever a clip's recording stops, in this batch or a patched demo's, the
 hook sends one `CLIP_SUMMARY` line on the events pipe (and writes it to its
-own log): the clip's number, its demo time at record start and stop, the
+own log): the clip's number, its demo time at record start and stop (left
+out for a patched demo, whose `playdemo` doesn't run the demo player's clock;
+Studio then measures the take by its frames, #2227), the
 frames HLAE wrote to its take and which of its markers arrived; a clip cut
 short (a skipped demo, `stop`, Studio gone from a held batch) gets one
 without its stop. Studio writes

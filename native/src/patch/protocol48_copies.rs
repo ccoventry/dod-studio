@@ -374,7 +374,13 @@ mod tests {
     /// Gives `demo` a cache entry of its own, as a scan does.
     fn scanned(cache: &Path, demo: &Path) {
         let info = analysis::cache::FileInfo::of(demo).unwrap();
-        analysis::cache::store(cache, demo, &info, &analysis::Analysis::default()).unwrap();
+        analysis::cache::store(
+            cache,
+            demo,
+            &analysis::cache::DemoRead::now(demo, &info).unwrap(),
+            &analysis::Analysis::default(),
+        )
+        .unwrap();
     }
 
     /// The demo the copy Studio plays for `demo` leads back to.

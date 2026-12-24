@@ -207,6 +207,7 @@ pub(crate) fn add_commands(names: &[&str], function: engine::ConsoleCommandFn) {
     }
 }
 
+/// Registers one command, and keeps it out of demos recorded in live play.
 fn add_command(name: &str, function: engine::ConsoleCommandFn) {
     let Some(engfuncs) = engine::engfuncs() else {
         return;
@@ -218,6 +219,13 @@ fn add_command(name: &str, function: engine::ConsoleCommandFn) {
     // Leak intentionally: pfnAddCommand keeps this pointer for the life of the
     // engine session, the same lifetime as the DLL itself.
     std::mem::forget(c_name);
+    if !crate::cmd_list::keep_out_of_recordings(name, function) {
+        unsafe {
+            crate::debug::report(&format!(
+                "commands: {name} isn't on the engine's command list as ours, so a demo recorded in live play would hold it"
+            ))
+        };
+    }
 }
 
 #[cfg(test)]
