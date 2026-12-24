@@ -496,6 +496,23 @@ mod tests {
         assert_eq!(blocks[1].cut_by, None);
     }
 
+    /// #2271: a hook report that fails a clip OBS did not record doesn't
+    /// give it a verdict, so Last Batch reads Missing, not failed.
+    #[test]
+    fn a_clip_obs_did_not_record_gets_no_verdict_from_a_failing_report() {
+        let m = manifest("obs", &[None, None]);
+        let mut blocks = on_disk(&m);
+        let evidence = ClipEvidence {
+            reports: vec![report(2, "start=0 markers=START_RECORD")],
+            not_recorded: vec!["a_b1".into()],
+            ..ClipEvidence::default()
+        };
+        apply(&m, &mut blocks, &evidence);
+        assert_eq!(blocks[1].clip_verdict, None);
+        assert!(blocks[1].obs_not_recorded && !blocks[1].captured);
+        assert!(blocks[0].captured && blocks[0].clip_verdict.is_none());
+    }
+
     /// #1398's case S: the game's clip had no start, the take folder held
     /// something, and the highlights used to be marked Captured.
     #[test]
