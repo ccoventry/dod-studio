@@ -72,6 +72,36 @@ fn a_demo_with_a_hole_is_repaired_and_keeps_the_frames_around_it() {
     }
 }
 
+/// The entity deltas of `bytes` that build on a packet the file doesn't have,
+/// as [`crate::integrity`] finds them.
+fn deltas_on_missing_packets(bytes: &[u8]) -> usize {
+    use crate::integrity::{DeltaKind, check_delta_continuity};
+    let demo = dem::open_demo_from_bytes(bytes).expect("parses");
+    check_delta_continuity(&demo)
+        .broken
+        .iter()
+        .filter(|b| b.kind == DeltaKind::PacketEntities)
+        .count()
+}
+
+/// A hole of more than 3,000 packets: its ramp was capped there and skipped
+/// packets the ones after them built on, so the engine decoded those from a
+/// snapshot of long before, and `viewdemo` stopped at `m3_h1-1`'s third hole
+/// with "Server disconnected".
+#[test]
+fn a_long_hole_is_bridged_by_packets_that_build_on_ones_the_file_has() {
+    let original = crate::tests_fixture::fixture();
+    assert_eq!(deltas_on_missing_packets(&original), 0);
+    let outcome = repair(&damaged_fixture(original.len() / 4, 4_000_000)).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.joins.len(), 1, "{report:?}");
+    assert!(report.joins[0].ramp_frames > 3_000, "{report:?}");
+    assert_eq!(report.checks.discarded_packets, 0, "{report:?}");
+    assert_eq!(deltas_on_missing_packets(&bytes), 0);
+}
+
 /// Each network frame's `svc_time` (the server clock), in order.
 fn server_clock(bytes: &[u8]) -> Vec<(f32, f32)> {
     use dem::types::{EngineMessage, MessageData, NetMessage};
