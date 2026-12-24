@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { focusAfterPick, startAltMenuKeys, startOpenMenuKeys } from './app_menu.js';
+import { focusAfterPick, setMenuItemLabel, startAltMenuKeys, startOpenMenuKeys } from './app_menu.js';
 
 /** A key event as the page gets it: Node has Event but no KeyboardEvent. */
 function key(type, init) {
@@ -73,8 +73,9 @@ function row(label, { disabled = false, submenu = false } = {}) {
 /** A window with a menu's keys started on it and a list's own key handler
  *  after them, as master_pane.js and analyzer_browser.js add theirs. The
  *  menu is File's top level (`rows`), with Open Recent as its submenu row,
- *  until `inSubmenu` says the keys opened that. */
-function menuPage({ open = true, rows, activeElement, inSubmenu = false } = {}) {
+ *  until `inSubmenu` says the keys opened that. `dialogOpen` says whether a
+ *  dialog is up. */
+function menuPage({ open = true, rows, activeElement, inSubmenu = false, dialogOpen = () => false } = {}) {
   const items = rows ?? [row('New Session'), row('Load Session'), row('Open Recent', { submenu: true }), row('Save Session')];
   const doc = { activeElement: activeElement === undefined ? items[0] : activeElement };
   const win = new EventTarget();
@@ -92,7 +93,7 @@ function menuPage({ open = true, rows, activeElement, inSubmenu = false } = {}) 
     }),
     keysUsed: vi.fn(),
   };
-  startOpenMenuKeys({ win, doc, menu });
+  startOpenMenuKeys({ win, doc, menu, dialogOpen });
   const list = vi.fn();
   win.addEventListener('keydown', list);
   return { win, doc, items, menu, list };
@@ -125,12 +126,36 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     expect(event.defaultPrevented).toBe(false);
   });
 
+  it('Enter with the focus on none of the open level\'s items clicks nothing, the focused element included', () => {
+    // An empty Open Recent: its own row has the focus, and its rows are all greyed.
+    const items = [row('No recent sessions', { disabled: true }), row('Clear Recent', { disabled: true })];
+    const { win, list } = menuPage({ rows: items, activeElement: { submenuRow: true }, inSubmenu: true });
+    const event = key('keydown', { key: 'Enter' });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    items.forEach((r) => expect(r.click).not.toHaveBeenCalled());
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('Esc closes the menu and reaches nothing else', () => {
     const { win, menu, list } = menuPage();
     win.dispatchEvent(key('keydown', { key: 'Escape' }));
     expect(menu.close).toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
     expect(menu.keysUsed).not.toHaveBeenCalled();
+  });
+
+  it('a dialog over a menu left open closes the menu at the first key, which goes on to the dialog', () => {
+    const { win, items, menu, list } = menuPage({ dialogOpen: () => true });
+    for (const k of ['n', 'Enter', 'ArrowDown']) {
+      const event = key('keydown', { key: k });
+      win.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    items.forEach((r) => expect(r.click).not.toHaveBeenCalled());
+    expect(items[1].focus).not.toHaveBeenCalled();
+    expect(menu.close).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(3);
   });
 
   it('with no menu open the keys, letters included, go on to the page', () => {
@@ -274,5 +299,21 @@ describe('focusAfterPick (#2060)', () => {
     expect(back.focus).not.toHaveBeenCalled();
     const item = {};
     expect(() => focusAfterPick({ doc: { activeElement: item }, panel: { contains: (el) => el === item }, back: null })).not.toThrow();
+  });
+});
+
+describe('setMenuItemLabel (#2060)', () => {
+  it("writes into the item's label span, which keeps its letter, not over the item", () => {
+    const label = { textContent: 'Check for Updates' };
+    const item = { id: 'update-check-btn', textContent: 'untouched', querySelector: vi.fn(() => label) };
+    setMenuItemLabel(item, 'Update Available');
+    expect(item.querySelector).toHaveBeenCalledWith(':scope > .menu-label');
+    expect(label.textContent).toBe('Update Available');
+    expect(item.textContent).toBe('untouched');
+  });
+
+  it('an item with no label span throws, rather than losing its key unseen', () => {
+    const item = { id: 'update-check-btn', querySelector: () => null };
+    expect(() => setMenuItemLabel(item, 'Update Available')).toThrow(/update-check-btn/);
   });
 });

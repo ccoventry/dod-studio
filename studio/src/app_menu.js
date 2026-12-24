@@ -25,6 +25,22 @@ const MENU_KEYS_CLASS = 'menu-keys';
 // On Open Recent's row while the keys hold its submenu open (#2060).
 const SUBMENU_OPEN_CLASS = 'submenu-open';
 
+/** Sent on a `.menu-dropdown` each time it opens, from a click, the mouse
+ *  moving over from the other open menu, or Alt + its letter, so a menu's
+ *  contents can be brought up to date however it was opened (#2060). */
+export const MENU_OPEN_EVENT = 'menuopen';
+
+/** Writes `text` as a menu item's label: into its `.menu-label` span, whose
+ *  first letter is the item's key in the open menu, never over the item,
+ *  which would take the span and the key with it (#2060). Throws when the
+ *  item has no label span, so a broken item is found at once rather than
+ *  losing its key unseen. */
+export function setMenuItemLabel(item, text) {
+  const label = item.querySelector(':scope > .menu-label');
+  if (!label) throw new Error(`menu item #${item.id} has no .menu-label span`);
+  label.textContent = text;
+}
+
 /** Listens for Alt + a menu's letter on `win` and calls `openMenu(name)`,
  *  unless the focus is in a text field or a dialog is up. A dialog's `.modal`
  *  scrim covers the menu bar, so a menu opened there would sit unseen under
@@ -61,10 +77,16 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  Up and Down move through the open level's items, skipping greyed ones;
  *  Right or Enter on a submenu's row opens it, Left or Esc in a submenu goes
  *  back to its row, and Esc elsewhere closes the menu. Enter on any other
- *  item keeps its default, so the focused item clicks. A letter picks the
+ *  item keeps its default, so the focused item clicks; with the focus on none
+ *  of the open level's items (an empty Open Recent's own row, or the File
+ *  button the mouse clicked), Enter does nothing, rather than clicking
+ *  whatever holds the focus. A letter picks the
  *  item it starts (`rowForLetter`), however the menu was opened: a greyed
  *  item's letter does nothing, a submenu's opens it, and a letter no item
  *  starts does nothing. A letter typed into a text field stays the field's.
+ *  A dialog that comes up over a menu left open (a session opened from
+ *  Explorer while File is open) closes it at the first key, which then goes
+ *  on to the dialog; `dialogOpen` is for tests, as in startAltMenuKeys.
  *
  *  `menu` is the open menu as the keys see it: `rows()` gives the open
  *  level's rows (a submenu's, while one is open from the keys), or null when
@@ -73,12 +95,16 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  `leaveSubmenu()` closes an open submenu and says whether there was one;
  *  `keysUsed()` marks the menu as worked from the keys, so it shows its
  *  letters and puts the focus back after a pick. */
-export function startOpenMenuKeys({ win, doc, menu }) {
+export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDialogOpen(doc, win) }) {
   win.addEventListener(
     'keydown',
     (e) => {
       const rows = menu.rows();
       if (!rows) return;
+      if (dialogOpen()) {
+        menu.close();
+        return;
+      }
       const letter = isTextEntry(doc.activeElement) ? null : menuLetterFor(e);
       if (!letter && !OPEN_MENU_KEYS.has(e.key)) return;
       // Immediate, so a later capture listener on `win` doesn't hear it either.
@@ -112,7 +138,7 @@ function pickByLetter(rows, letter, menu) {
 function openMenuKey({ e, rows, doc, menu }) {
   const focused = rows.includes(doc.activeElement) ? doc.activeElement : null;
   if (e.key === 'Enter') {
-    if (focused && menu.openSubmenu(focused)) e.preventDefault();
+    if (!focused || menu.openSubmenu(focused)) e.preventDefault();
     return;
   }
   e.preventDefault();
@@ -178,9 +204,24 @@ export function initAppMenu() {
   function openSubmenu(row) {
     if (!row?.classList?.contains('menu-submenu')) return false;
     row.classList.add(SUBMENU_OPEN_CLASS);
-    const rows = openRows() ?? [];
-    menuItemAfter(rows.filter((r) => !r.disabled), null, 1)?.focus();
+    const enabled = (openRows() ?? []).filter((r) => !r.disabled);
+    // An empty list has no item to take the focus: the submenu's own row
+    // takes it, so the focus leaves the File item that had it and Enter
+    // can't click that (#2060).
+    (menuItemAfter(enabled, null, 1) ?? row).focus();
     return true;
+  }
+
+  /** The mouse moving onto another item of the menu closes a submenu the
+   *  keys opened, as in Windows. Where the keys were working in it, they go
+   *  on from the item under the mouse (the submenu's row when that item is
+   *  greyed): a focus left inside the submenu would keep it showing
+   *  (styles.css). */
+  function leaveSubmenuForMouse(hovered) {
+    const row = openSubmenuRow();
+    if (!row) return;
+    row.classList.remove(SUBMENU_OPEN_CLASS);
+    if (row.contains(document.activeElement)) (hovered.disabled ? row : hovered).focus();
   }
 
   function leaveSubmenu() {
@@ -189,6 +230,11 @@ export function initAppMenu() {
     row.classList.remove(SUBMENU_OPEN_CLASS);
     row.focus();
     return true;
+  }
+
+  function showMenu(menu) {
+    menu.classList.add('open');
+    menu.dispatchEvent(new Event(MENU_OPEN_EVENT));
   }
 
   function openByKey(name) {
@@ -200,7 +246,7 @@ export function initAppMenu() {
       const before = focusBeforeKeys ?? document.activeElement;
       closeAll();
       focusBeforeKeys = before;
-      menu.classList.add('open');
+      showMenu(menu);
     }
     menu.classList.add(MENU_KEYS_CLASS);
     // Alt + F again from inside Open Recent starts over at File's own items.
@@ -215,7 +261,7 @@ export function initAppMenu() {
       e.stopPropagation();
       const isOpen = menu.classList.contains('open');
       closeAll();
-      menu.classList.toggle('open', !isOpen);
+      if (!isOpen) showMenu(menu);
     });
     // Standard menu-bar behaviour: once any menu is open via a click,
     // moving the mouse onto a sibling menu's button switches which one is
@@ -225,12 +271,15 @@ export function initAppMenu() {
       const anotherIsOpen = [...menus].some((m) => m !== menu && m.classList.contains('open'));
       if (anotherIsOpen) {
         closeAll();
-        menu.classList.add('open');
+        showMenu(menu);
       }
     });
     // Any click inside the panel — including on an item — closes the menu
     // after the item's own listener (registered elsewhere) has run.
     const panel = menu.querySelector('.menu-dropdown-panel');
+    panel?.querySelectorAll(':scope > .menu-dropdown-item:not(.menu-submenu)').forEach((item) => {
+      item.addEventListener('mouseenter', () => leaveSubmenuForMouse(item));
+    });
     panel?.addEventListener('click', () => {
       const back = focusBeforeKeys;
       closeAll();

@@ -6,6 +6,7 @@ import { STRINGS } from './strings.js';
 import { showUpdateChip, updateButtonsView, RECHECK_MS } from './update_chip.js';
 import { updateDownloadLine, showBytes, showSliding } from './download_progress.js';
 import { showPendingNotes } from './whats_new.js';
+import { setMenuItemLabel } from './app_menu.js';
 
 function currentChannel() {
   return document.querySelector('#config-update-channel')?.value || 'stable';
@@ -33,17 +34,13 @@ function setFooterButtonState(updateAvailable, version = null) {
   showUpdateChip(found);
   const btn = document.querySelector('#update-check-btn');
   if (!btn) return;
-  // The label span, not the button: its first letter is the item's key in
-  // the open Help menu (app_menu.js, #2060), and a label written over the
-  // button would take the span, and the letter, with it.
-  const label = btn.querySelector('.menu-label') ?? btn;
   if (updateAvailable) {
-    label.textContent = STRINGS.FOOTER.UPDATE_AVAILABLE_BUTTON;
+    setMenuItemLabel(btn, STRINGS.FOOTER.UPDATE_AVAILABLE_BUTTON);
     btn.title = STRINGS.FOOTER.UPDATE_AVAILABLE_TITLE;
     btn.style.color = 'var(--ok-update)';
     btn.style.borderColor = 'var(--ok-update)';
   } else {
-    label.textContent = STRINGS.FOOTER.CHECK_UPDATES_BUTTON;
+    setMenuItemLabel(btn, STRINGS.FOOTER.CHECK_UPDATES_BUTTON);
     btn.title = STRINGS.FOOTER.CHECK_UPDATES_TITLE;
     btn.style.color = '';
     btn.style.borderColor = '';

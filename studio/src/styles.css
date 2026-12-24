@@ -226,7 +226,8 @@ body.alt-held .menu-dropdown-panel .menu-dropdown-item > .menu-label::first-lett
   color: var(--text-bright);
 }
 
-/* File → Open Recent (#935): a submenu that opens beside its row on hover. */
+/* File → Open Recent (#935): a submenu that opens beside its row on hover,
+   or from the keys (app_menu.js, #2060). */
 .menu-submenu {
   position: relative;
   cursor: default;
@@ -250,8 +251,9 @@ body.alt-held .menu-dropdown-panel .menu-dropdown-item > .menu-label::first-lett
 }
 
 /* Opened from the keys (app_menu.js, #2060), the submenu stays open until
-   Left or Esc takes the focus back to its row: the row itself takes the
-   focus then, so a :focus-within on the row would keep it open. */
+   Left or Esc takes the focus back to its row, or the mouse moves onto
+   another item: the row itself takes the focus then, so a :focus-within on
+   the row would keep it open. */
 .menu-submenu:hover .menu-submenu-panel,
 .menu-submenu.submenu-open .menu-submenu-panel,
 .menu-submenu-panel:focus-within {

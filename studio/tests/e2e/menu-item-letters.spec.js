@@ -1,25 +1,36 @@
 // An open menu's items are picked by their first letter (#2060): the real app
-// shell, with two recent sessions in File → Open Recent.
+// shell, with two recent sessions in File → Open Recent unless a test says
+// otherwise.
 import { test, expect, waitForBoot } from './fixtures.js';
 
 const GIB = 1024 ** 3;
+const MONDAY = 'D:/projects/monday.dodstudio';
+const TUESDAY = 'D:/projects/old/tuesday.dodstudio';
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript((gib) => {
+/** The app shell with `recent` in Open Recent. `files_exist` reports
+ *  `missing` gone; with `holdCheck` its answer for the recent list waits for
+ *  `window.__releaseCheck()`, as a slow drive does. */
+async function boot(page, { recent = [MONDAY, TUESDAY], missing = [], holdCheck = false } = {}) {
+  await page.addInitScript(({ gib, recent, missing, holdCheck }) => {
     window.__mockInvokeHandlers = {
       get_settings: () => ({
         setup_dismissed: true, pinned_folders: [], target_drives: [], render_export_dirs: [],
-        recent_projects: ['D:/projects/monday.dodstudio', 'D:/projects/old/tuesday.dodstudio'],
+        recent_projects: recent,
       }),
       calculate_export_pool_space: () => 10 * gib,
       system_memory_bytes: () => 16 * gib,
-      files_exist: ({ paths }) => paths.map(() => true),
+      files_exist: ({ paths }) => {
+        const answer = paths.map((p) => !missing.includes(p));
+        if (!holdCheck || !paths.some((p) => recent.includes(p))) return answer;
+        return new Promise((resolve) => { window.__releaseCheck = () => resolve(answer); });
+      },
       scan_demo_folders: () => [],
+      check_for_update: () => null,
     };
-  }, GIB);
+  }, { gib: GIB, recent, missing, holdCheck });
   await page.goto('/index.html');
   await waitForBoot(page);
-});
+}
 
 /** Whether the first letter of `selector`'s label is underlined. */
 const underlined = (page, selector) => page.evaluate((sel) => {
@@ -28,6 +39,7 @@ const underlined = (page, selector) => page.evaluate((sel) => {
 }, selector);
 
 test('Alt + H then A opens About, and the letters show while the keys opened the menu', async ({ page }) => {
+  await boot(page);
   await page.keyboard.press('Alt+h');
   const help = page.locator('.menu-dropdown[data-menu="help"]');
   await expect(help).toHaveClass(/open/);
@@ -38,6 +50,7 @@ test('Alt + H then A opens About, and the letters show while the keys opened the
 });
 
 test('a menu opened by a click takes the letters too, without underlining them', async ({ page }) => {
+  await boot(page);
   await page.locator('#help-menu-btn').click();
   const help = page.locator('.menu-dropdown[data-menu="help"]');
   await expect(help).toHaveClass(/open/);
@@ -47,6 +60,7 @@ test('a menu opened by a click takes the letters too, without underlining them',
 });
 
 test('O opens Open Recent with its rows numbered, Esc goes back to File, a second Esc closes it', async ({ page }) => {
+  await boot(page);
   await page.keyboard.press('Alt+f');
   const file = page.locator('.menu-dropdown[data-menu="file"]');
   await page.keyboard.press('o');
@@ -66,6 +80,7 @@ test('O opens Open Recent with its rows numbered, Esc goes back to File, a secon
 });
 
 test("a letter no item starts, and a greyed item's letter, leave the menu open and do nothing", async ({ page }) => {
+  await boot(page);
   await page.keyboard.press('Alt+f');
   const file = page.locator('.menu-dropdown[data-menu="file"]');
   await page.keyboard.press('x');
@@ -76,4 +91,86 @@ test("a letter no item starts, and a greyed item's letter, leave the menu open a
   await expect(file).toHaveClass(/open/);
   const opened = await page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'plugin:dialog|open'));
   expect(opened).toBe(false);
+});
+
+test('with no recent sessions, Alt + F, O, Enter starts no new session and leaves File open', async ({ page }) => {
+  await boot(page, { recent: [] });
+  await page.evaluate(() => {
+    window.__newSessionClicks = 0;
+    document.querySelector('#new-session-btn').addEventListener('click', () => { window.__newSessionClicks += 1; });
+  });
+  await page.keyboard.press('Alt+f');
+  await page.keyboard.press('o');
+  await expect(page.locator('#recent-projects-panel')).toBeVisible();
+  await expect(page.locator('#recent-projects-menu')).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.menu-dropdown[data-menu="file"]')).toHaveClass(/open/);
+  expect(await page.evaluate(() => window.__newSessionClicks)).toBe(0);
+  await expect(page.locator('#unsaved-changes-modal')).toBeHidden();
+});
+
+test('the mouse moving onto another File item closes a submenu the keys opened; hover alone still opens it', async ({ page }) => {
+  await boot(page);
+  await page.keyboard.press('Alt+f');
+  await page.keyboard.press('o');
+  const submenu = page.locator('#recent-projects-panel');
+  await expect(submenu).toBeVisible();
+
+  await page.locator('#save-project-btn').hover();
+  await expect(submenu).toBeHidden();
+  await expect(page.locator('#recent-projects-menu')).not.toHaveClass(/submenu-open/);
+  // The keys go on from the item under the mouse, as in Windows.
+  await expect(page.locator('#save-project-btn')).toBeFocused();
+
+  await page.locator('#recent-projects-menu').hover();
+  await expect(submenu).toBeVisible();
+});
+
+test('a row whose file is gone is dimmed when File opens from the keys, and the focused row keeps the focus', async ({ page }) => {
+  await boot(page, { missing: [TUESDAY], holdCheck: true });
+  await page.keyboard.press('Alt+f');
+  await page.keyboard.press('o');
+  const rows = page.locator('#recent-projects-panel .recent-project-item');
+  await expect(rows.nth(0)).toBeFocused();
+  await expect(rows.nth(1)).not.toHaveClass(/missing/);
+
+  // The check comes back after the keys reached the list.
+  await page.evaluate(() => window.__releaseCheck());
+  await expect(rows.nth(1)).toHaveClass(/missing/);
+  await expect(rows.nth(0)).not.toHaveClass(/missing/);
+  await expect(rows.nth(0)).toBeFocused();
+});
+
+test("Help's update item keeps its letter after the update check writes its label", async ({ page }) => {
+  await boot(page);
+  const modal = page.locator('#update-modal');
+  await page.keyboard.press('Alt+h');
+  await page.keyboard.press('c');
+  await expect(modal).toBeVisible();
+  // A local build's check writes Check for Updates back (updater_pane.js).
+  await page.locator('#check-updates-now-btn').click();
+  await expect.poll(() => page.evaluate(() => window.__mockInvocations.some((c) => c.cmd === 'check_for_update'))).toBe(true);
+  await page.locator('#update-modal-close-btn').click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('#update-check-btn > .menu-label')).toHaveText('Check for Updates');
+
+  await page.keyboard.press('Alt+h');
+  await page.keyboard.press('c');
+  await expect(modal).toBeVisible();
+});
+
+test('once an update is found, Alt + H, U opens the update window', async ({ page }) => {
+  await boot(page);
+  // A dev build never reports one (updater_pane.js): set the label as
+  // setFooterButtonState does when a check finds one.
+  await page.evaluate(async () => {
+    const { setMenuItemLabel } = await import('/src/app_menu.js');
+    const { STRINGS } = await import('/src/strings.js');
+    setMenuItemLabel(document.querySelector('#update-check-btn'), STRINGS.FOOTER.UPDATE_AVAILABLE_BUTTON);
+  });
+  await expect(page.locator('#update-check-btn > .menu-label')).toHaveText('Update Available');
+  await page.keyboard.press('Alt+h');
+  await page.keyboard.press('u');
+  await expect(page.locator('#update-modal')).toBeVisible();
 });

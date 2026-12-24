@@ -11,6 +11,7 @@ import { themedConfirm } from './themed_confirm.js';
 import { fileNameOf, folderOf, shortFolder, samePath } from './path_display.js';
 import { STRINGS } from './strings.js';
 import { recentRowKey } from './app_menu_logic.js';
+import { MENU_OPEN_EVENT } from './app_menu.js';
 
 export const RECENT_PROJECTS_CAP = 10;
 
@@ -68,8 +69,19 @@ export function createRecentProjects({
   const panel = document.querySelector('#recent-projects-panel');
   const row = document.querySelector('#recent-projects-menu');
 
+  /** Which row has the focus, by its path or id, or null when none does. */
+  function focusedRowKey() {
+    const active = document.activeElement;
+    if (!panel.contains(active)) return null;
+    return active.dataset?.path ?? (active.id || null);
+  }
+
   function render() {
     if (!panel) return;
+    // The missing-file check can land while the keys work the list (Alt + F,
+    // O, before the check is back): the same row keeps the focus rather than
+    // losing it to the page with the old rows (#2060).
+    const focusKey = focusedRowKey();
     panel.replaceChildren();
     if (recent.length === 0) {
       const empty = document.createElement('button');
@@ -112,6 +124,7 @@ export function createRecentProjects({
     clear.title = recent.length === 0 ? STRINGS.NAV.CLEAR_RECENT_EMPTY_TITLE : '';
     clear.addEventListener('click', () => clearRecent());
     panel.appendChild(clear);
+    if (focusKey) [...panel.children].find((el) => (el.dataset.path ?? el.id) === focusKey)?.focus();
   }
 
   /** Looks up which entries are gone and dims them. */
@@ -179,7 +192,9 @@ export function createRecentProjects({
   row?.addEventListener('click', (e) => {
     if (!e.composedPath().includes(panel)) e.stopPropagation();
   });
-  document.querySelector('#file-menu-btn')?.addEventListener('click', () => {
+  // However File opened: a click, the mouse from Help, or Alt + F, which
+  // reaches the rows from the keys too (app_menu.js, #2060).
+  row?.closest('.menu-dropdown')?.addEventListener(MENU_OPEN_EVENT, () => {
     refreshMissing();
   });
 
