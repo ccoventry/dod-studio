@@ -150,8 +150,9 @@ pub struct RepairReport {
     /// The damaged stretches found.
     pub holes: Vec<Hole>,
     /// The recording breaks once more after the last hole (or, with none,
-    /// once at all) and never resumes: the repair ends at that break, which
-    /// is not one of `holes`.
+    /// once at all) and the rest could not be read: the repair ends at that
+    /// break, which is not one of `holes`. The file may hold more recording
+    /// after it that does not parse, or nothing at all.
     pub ends_at_last_hole: bool,
     /// The places where undamaged stretches were joined.
     pub joins: Vec<JoinReport>,
