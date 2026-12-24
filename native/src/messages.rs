@@ -1573,8 +1573,9 @@ pub fn obs_take_state_not_recorded(path: impl Display, err: impl Display) -> Str
 // ── game_config/cfg_warn.rs: activity log (#237) ───────────────────
 
 /// The game-configs line: what the configs set (`found`), then what this
-/// capture takes for the decal ring (`ring`, one of the `GAME_CFGS_RING_*` /
-/// `game_cfgs_ring_*` clauses) and for the FOV (`fov`, likewise). A config's
+/// capture takes for the decal ring (`ring`, one of the `game_cfgs_ring_*`
+/// clauses, Initial Commands' `r_decals` included) and for the FOV (`fov`,
+/// likewise, unless Initial Commands state one). A config's
 /// readable `r_decals` is the ring because `init_commands::decal_pin` sends
 /// that same value again after the demo loads (loading one sets `r_decals` to
 /// `mp_decals`), so this line must not call it overridden (#2057).
@@ -1586,8 +1587,8 @@ pub fn decal_flush_game_cfgs_set_values(
     format!(
         "⚠️ **The game's own configs set values this pipeline depends on**: {found}. Nothing here \
          changes them — they are yours. `r_decals` decides how many decals the engine keeps, and \
-         the decal flush is sized to it; `mirv_fov` decides what counts as on screen. Unless \
-         Initial Commands state their own, {ring}; {fov}."
+         the decal flush is sized to it; `mirv_fov` decides what counts as on screen. For this \
+         capture, {ring}; unless Initial Commands state their own FOV, {fov}."
     )
 }
 
@@ -1615,6 +1616,16 @@ pub fn game_cfgs_ring_is_studios(ring: impl Display) -> String {
     format!(
         "the configs state no `r_decals` the pipeline can read, so the decal flush is sized to a \
          ring of {ring}"
+    )
+}
+
+/// The ring clause when Initial Commands state an `r_decals` the pipeline
+/// reads: Studio sends no `r_decals` of its own, and the flush is sized to
+/// theirs, `ring`, whatever the configs state (#2213's review).
+pub fn game_cfgs_ring_is_initial_commands(ring: impl Display) -> String {
+    format!(
+        "Initial Commands state `r_decals`, so Studio sends none of its own and the decal flush \
+         is sized to their ring of {ring}"
     )
 }
 

@@ -1,8 +1,8 @@
 //! Reporting what the game's own configs set that the pipeline depends on.
 
 use super::capture_fov::{capture_fov_resolved, fov_from_game_config};
-use super::decal_ring::ring_limit;
-use super::init_commands::{DecalPin, decal_pin_after_configs};
+use super::decal_ring::{ring_limit, ring_limit_stated_by_init};
+use super::init_commands::{DecalPin, decal_pin};
 use super::{cfg_scan, game_dir_for};
 use crate::messages;
 use crate::patch::types::PatcherConfig;
@@ -58,20 +58,23 @@ pub(crate) fn warn_about_game_cfgs(config: &PatcherConfig) {
 /// reads them. The scan lists every watched cvar a config sets, but a value
 /// such as `r_decals -1` or `mirv_fov 0` is no ring or FOV the pipeline reads,
 /// so Studio's own is used instead, and the line names it (#2057's review).
-/// A readable `r_decals` is named with the command that sends it again after
-/// the demo loads, the one [`decal_pin`](super::init_commands::decal_pin)
-/// adds when Initial Commands state none, since the line's ring clause is
-/// what happens unless they do. Reads the (cached) config scan. Never writes
-/// a file.
+/// The ring clause follows [`decal_pin`], the `r_decals` the batch really
+/// sends: a readable config value is named with the command that sends it
+/// again after the demo loads, and when Initial Commands state one, Studio
+/// sends none and the line names their ring, the one the flush is sized to.
+/// Reads the (cached) config scan. Never writes a file.
 fn game_cfgs_line(config: &PatcherConfig, found: &str) -> String {
-    let ring = match decal_pin_after_configs(config) {
+    let ring = match decal_pin(config) {
         Some(pin @ DecalPin::ConfigsValue(_)) => {
             messages::game_cfgs_ring_is_the_configs(pin.command())
         }
         Some(pin @ DecalPin::StudiosDefault(_)) => {
             messages::game_cfgs_ring_pinned_by_studio(pin.command())
         }
-        None => messages::game_cfgs_ring_is_studios(ring_limit(config)),
+        None => match ring_limit_stated_by_init(config) {
+            Some(ring) => messages::game_cfgs_ring_is_initial_commands(ring),
+            None => messages::game_cfgs_ring_is_studios(ring_limit(config)),
+        },
     };
     let fov = if fov_from_game_config(config).is_some() {
         messages::GAME_CFGS_FOV_IS_THE_CONFIGS.to_string()
@@ -142,6 +145,55 @@ mod tests {
         let line = game_cfgs_line(&config, "`r_decals 300.5` in `movie.cfg` line 1");
 
         assert!(line.contains("Studio sends `r_decals 300` again"), "{line}");
+    }
+
+    /// The line for a game whose `movie.cfg` states `movie_cfg`, with Initial
+    /// Commands `r_decals 64`, and the commands the batch sends.
+    fn line_with_initial_commands_r_decals_64(tag: &str, movie_cfg: &str) -> (String, Vec<String>) {
+        let (_root, mut config) = game_with_movie_cfg(tag, movie_cfg);
+        config.init_commands = vec!["r_decals 64".to_string()];
+        let found = format!("`{}` in `movie.cfg` line 1", movie_cfg.trim());
+        (
+            game_cfgs_line(&config, &found),
+            final_init_commands(&config),
+        )
+    }
+
+    /// The `r_decals` commands in `commands`.
+    fn r_decals_commands(commands: &[String]) -> Vec<&str> {
+        commands
+            .iter()
+            .map(String::as_str)
+            .filter(|c| c.starts_with("r_decals"))
+            .collect()
+    }
+
+    #[test]
+    fn the_game_cfgs_line_names_initial_commands_ring_over_a_readable_configs_r_decals() {
+        // #2213's review: Initial Commands' `r_decals 64` suppresses the pin,
+        // and the flush is sized to 64, so the config's 300 is never sent.
+        let (line, sent) =
+            line_with_initial_commands_r_decals_64("warn_ring_init_read", "r_decals 300\n");
+
+        assert!(!line.contains("`r_decals 300` again"), "{line}");
+        assert!(!line.contains("Studio adds"), "{line}");
+        assert!(
+            line.contains(&messages::game_cfgs_ring_is_initial_commands(64)),
+            "{line}"
+        );
+        assert!(line.contains("ring of 64"), "{line}");
+        assert_eq!(r_decals_commands(&sent), ["r_decals 64"]);
+    }
+
+    #[test]
+    fn the_game_cfgs_line_names_initial_commands_ring_over_an_unreadable_configs_r_decals() {
+        let (line, sent) =
+            line_with_initial_commands_r_decals_64("warn_ring_init_unread", "r_decals -1\n");
+
+        assert!(!line.contains("Studio adds"), "{line}");
+        assert!(!line.contains("again after the demo loads"), "{line}");
+        assert!(line.contains("ring of 64"), "{line}");
+        assert_eq!(r_decals_commands(&sent), ["r_decals 64"]);
     }
 
     #[test]

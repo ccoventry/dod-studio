@@ -375,7 +375,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let values = value_rules(ValueRuleInputs {
         game_dir: &dir,
         scan: &scan,
-        effective_commands: &effective_commands,
+        effective_commands: &value_rule_commands(&cfg),
         init_commands,
         scheduled_commands: &request.scheduled_commands,
         flagged: &flagged_cvars(&custom, &banned_scheduled),
@@ -643,11 +643,33 @@ fn flagged_cvars(
         .collect()
 }
 
+/// The Initial Commands the value rules and the setting values view weigh:
+/// [`final_init_commands`](crate::game_config::final_init_commands) without
+/// the `r_decals` it sends again for a start-up config's own readable value
+/// (`DecalPin::ConfigsValue`, #2057). That command restores the config's ring
+/// after the demo load resets it, so the config's own line already stands for
+/// it; weighed as Studio's own, it would set the config against itself (a
+/// `300.5` sent as 300, a `99999` sent as 4096) and blame Flush Decals for a
+/// value the configs chose (#2213's review). Studio's default pin, which no
+/// config states, stays in.
+fn value_rule_commands(cfg: &crate::patch::PatcherConfig) -> Vec<String> {
+    use crate::game_config::init_commands::{DecalPin, decal_pin};
+    let mut commands = crate::game_config::final_init_commands(cfg);
+    if let Some(pin @ DecalPin::ConfigsValue(_)) = decal_pin(cfg) {
+        let resent = pin.command();
+        if let Some(at) = commands.iter().rposition(|c| *c == resent) {
+            commands.remove(at);
+        }
+    }
+    commands
+}
+
 /// What [`value_rules`] reads.
 struct ValueRuleInputs<'a> {
     game_dir: &'a Path,
     scan: &'a crate::game_config::cfg_scan::CfgScan,
-    /// Initial Commands as the engine receives them, the app's own included.
+    /// Initial Commands as the engine receives them, the app's own included
+    /// but for a config's `r_decals` sent again ([`value_rule_commands`]).
     effective_commands: &'a [String],
     /// Initial Commands as the user typed them.
     init_commands: &'a [String],
@@ -716,7 +738,7 @@ pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForVie
     let dir = game_mod_dir(&request.game_path)?;
     let scan = crate::game_config::cfg_scan::scan(&dir);
     let cfg = pipeline_config(request);
-    let effective_commands = crate::game_config::final_init_commands(&cfg);
+    let effective_commands = value_rule_commands(&cfg);
     let command_texts: Vec<String> = request
         .scheduled_commands
         .iter()

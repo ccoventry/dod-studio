@@ -994,6 +994,53 @@ fn a_nonzero_r_decals_a_config_states_is_not_reported_as_a_flush_noop() {
 }
 
 #[test]
+fn a_fractional_configs_r_decals_sent_again_is_no_conflict() {
+    // #2213's review: Studio sends movie.cfg's `300.5` again as the 300 the
+    // game reads; that is the config's own ring, not a Studio setting.
+    let (_dir, game) = fake_game_with_r_decals("decal_resend_fraction", "300.5");
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
+}
+
+#[test]
+fn a_configs_r_decals_past_the_ceiling_sent_again_is_no_conflict() {
+    // `99999` is sent again as the 4096 the game clamps it to.
+    let (_dir, game) = fake_game_with_r_decals("decal_resend_ceiling", "99999");
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
+}
+
+#[test]
+fn two_configs_r_decals_sent_again_are_no_conflict_with_studio() {
+    // autoexec.cfg's 500 and movie.cfg's 300 differ only from each other: the
+    // value Studio sends again is the configs' own winner, so no row.
+    let root = Scratch::new(format_args!("cfgrep_decals_resend_two"));
+    let dod = root.join("dod");
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::write(dod.join("config.cfg"), "exec movie.cfg\n").unwrap();
+    std::fs::write(dod.join("movie.cfg"), "r_decals 300\n").unwrap();
+    std::fs::write(dod.join("autoexec.cfg"), "r_decals 500\n").unwrap();
+    let exe = root.join("hl.exe");
+    std::fs::write(&exe, b"").unwrap();
+    let game = exe.to_string_lossy().to_string();
+    let r = report_for(game, Vec::new(), Vec::new(), Some(120), Some(true), None);
+    assert!(conflict(&r, "r_decals").is_none(), "{:?}", r.conflicts);
+}
+
+#[test]
+fn initial_commands_r_decals_against_a_configs_is_still_a_conflict() {
+    // No value is sent again here (Initial Commands state one), and the
+    // user's 64 does beat the config's 300.
+    let (_dir, game) = fake_game_with_r_decals("decal_init_vs_config", "300");
+    let init = vec!["r_decals 64".to_string()];
+    let r = report_for(game, init, Vec::new(), Some(120), Some(true), None);
+    let row = conflict(&r, "r_decals").expect("a row for Initial Commands' 64");
+    let values = values_of(row);
+    assert!(values.iter().any(|(v, _)| *v == "64"), "{values:?}");
+    assert!(values.iter().any(|(v, _)| *v == "300"), "{values:?}");
+}
+
+#[test]
 fn a_zero_r_decals_is_not_reported_as_a_flush_noop_when_flush_is_off() {
     let (_dir, game) = fake_game("decal_noop_flush_off");
     let r = report_for(

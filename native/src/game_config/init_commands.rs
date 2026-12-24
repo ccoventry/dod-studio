@@ -101,20 +101,21 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     // the cvar happens to be — any smaller ring simply gets swept several times
     // over. Pinning then buys nothing and costs the precondition the rest of
     // this design works around: that nothing else may touch r_decals.
-    out.extend(decal_pin(config));
+    out.extend(decal_pin(config).map(DecalPin::command));
 
     out
 }
 
-/// The `r_decals` command [`final_init_commands`] adds for the decal flush, if
-/// it adds one (its comment says when): none with Flush Decals off or when
+/// The `r_decals` pin [`final_init_commands`] adds for the decal flush, if it
+/// adds one (its comment says when): none with Flush Decals off or when
 /// Initial Commands state a value, otherwise [`decal_pin_after_configs`].
-/// Reads the (cached) config scan. Never writes a file.
-pub(super) fn decal_pin(config: &PatcherConfig) -> Option<String> {
+/// [`DecalPin::command`] is the command sent. Reads the (cached) config scan.
+/// Never writes a file.
+pub(super) fn decal_pin(config: &PatcherConfig) -> Option<DecalPin> {
     if !config.decal_flush || super::ring_limit_stated_by_init(config).is_some() {
         return None;
     }
-    decal_pin_after_configs(config).map(|pin| pin.command())
+    decal_pin_after_configs(config)
 }
 
 /// Where the `r_decals` value [`decal_pin`] sends comes from.
@@ -159,7 +160,7 @@ pub(super) fn decal_pin_after_configs(config: &PatcherConfig) -> Option<DecalPin
 /// two kinds differ by, so it is added after the user's lines, as
 /// [`final_init_commands`] adds it, to each job without it.
 pub fn pin_decals_for_patched_batch(jobs: &mut [PatchJob], config: &PatcherConfig) {
-    let Some(pin) = decal_pin(config) else {
+    let Some(pin) = decal_pin(config).map(DecalPin::command) else {
         return;
     };
     for job in jobs.iter_mut().filter(|j| !j.init_commands.contains(&pin)) {
