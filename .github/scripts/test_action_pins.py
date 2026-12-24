@@ -82,7 +82,7 @@ class PinTests(unittest.TestCase):
 
     def test_rust_toolchain_always_names_its_toolchain(self):
         # Master's action requires `toolchain:`; naming it in every use also
-        # keeps a job meant for the pinned 1.98.1 from getting another Rust.
+        # keeps a job from getting another Rust than the pinned one.
         for path in FILES:
             lines = path.read_text(encoding="utf-8").split("\n")
             for i, line in enumerate(lines):
@@ -95,6 +95,16 @@ class PinTests(unittest.TestCase):
                     step.append(nxt)
                 with self.subTest(file=path.name, line=i + 1):
                     self.assertRegex("\n".join(step), r"(?m)^\s+toolchain: \S+$")
+
+    def test_every_job_uses_one_pinned_rust(self):
+        # What ships is built by the compiler its tests ran on (#2158): CI, the
+        # web analyzer and the releases move to a new Rust together or not at all.
+        versions = {}
+        for path in FILES:
+            for v in re.findall(r"(?m)^\s+toolchain: (\S+)$", path.read_text(encoding="utf-8")):
+                versions.setdefault(v, set()).add(path.name)
+        self.assertEqual(len(versions), 1, versions)
+        self.assertRegex(next(iter(versions)), r"^\d+\.\d+\.\d+$")
 
 
 class DependabotTests(unittest.TestCase):

@@ -126,7 +126,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: 1.98.1
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -177,7 +177,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: 1.98.1
 
       - name: cargo test (source-checks)
         run: cargo test -p source-checks --locked
@@ -212,18 +212,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Pinned, unlike the test job above, which stays on `stable` on purpose --
-      # a new Rust breaking the build is something we want to hear about. A lint
-      # gate is different: every Rust release ships new clippy lints, so
-      # `@stable` + `-D warnings` means a PR that was green yesterday goes red
-      # today with nobody having touched the code. That happened on the first
-      # run of this job (PR #232): local clippy was 1.96.1, CI's stable had
+      # Every job here, and both release workflows, use this one Rust, so what
+      # ships is built by the compiler its tests ran on (#2158). A lint gate
+      # needs the pin for its own sake too: every Rust release ships new clippy
+      # lints, so `stable` + `-D warnings` means a PR that was green yesterday
+      # goes red today with nobody having touched the code. That happened on the
+      # first run of this job (PR #232): local clippy was 1.96.1, CI's stable had
       # moved to 1.98.1, and `chunks_exact_to_as_chunks` -- new in 1.98 -- failed
       # it in eleven places.
       #
-      # Bumping this is a deliberate act: raise the version, run it, fix or
-      # allow what the new release found, in its own commit. To reproduce a
-      # failure locally without changing your default toolchain:
+      # Bumping it is a deliberate act: raise it in every workflow at once
+      # (docs/ci_rules.md), run it, fix or allow what the new release found, in
+      # its own PR. To reproduce a failure locally without changing your default
+      # toolchain:
       #
       #   rustup toolchain install 1.98.1 --component clippy --profile minimal
       #   rustup run 1.98.1 cargo clippy --workspace --all-targets -- -D warnings
@@ -367,7 +368,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Pinned for clippy, as in the Clippy job; the tests run on it too.
+      # The same Rust as every other job (see Clippy above).
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.1

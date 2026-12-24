@@ -140,8 +140,8 @@ jobs:
           SHA: ${{ steps.commit.outputs.SHA }}
         run: python .github/scripts/require_ci_passed.py --sha "$SHA" --branch main --timeout 25
 
-      # The Rust CI's Clippy and Hooks 32-bit jobs pin (ci.yml), so a release
-      # is built by the compiler its code was checked with, and an old tag
+      # The one Rust every CI job uses too (ci.yml), so a release
+      # is built by the compiler its tests ran on, and an old tag
       # rebuilds with the same one (#2158).
       - name: Install Rust
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
