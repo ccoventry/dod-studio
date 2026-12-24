@@ -70,6 +70,15 @@ function row(label, { disabled = false, submenu = false } = {}) {
   return { label, disabled, submenu, click: vi.fn(), focus: vi.fn() };
 }
 
+/** An element in a menu: its own button (File or Help) or an item in its
+ *  panel, as `closest` and `classList` find them. */
+function menuThing(where) {
+  return {
+    closest: (sel) => (sel === '.menu-dropdown' ? {} : null),
+    classList: { contains: (name) => where === 'button' && name === 'menu-dropdown-btn' },
+  };
+}
+
 /** A window with a menu's keys started on it and a list's own key handler
  *  after them, as master_pane.js and analyzer_browser.js add theirs. The
  *  menu is File's top level (`rows`), with Open Recent as its submenu row,
@@ -85,6 +94,7 @@ function menuPage({ open = true, rows, activeElement, inSubmenu = false, dialogO
     rows: () => (isOpen ? items : null),
     labelOf: (r) => r.label,
     close: vi.fn(() => { isOpen = false; }),
+    closeForDialog: vi.fn(() => { isOpen = false; }),
     openSubmenu: vi.fn((r) => !!r?.submenu),
     leaveSubmenu: vi.fn(() => {
       const was = sub;
@@ -137,6 +147,14 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
+  it("Enter on a menu's own button keeps its default, so it closes that menu or switches to it, as Space does", () => {
+    const { win, list } = menuPage({ activeElement: menuThing('button') });
+    const event = key('keydown', { key: 'Enter' });
+    win.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('Esc closes the menu and reaches nothing else', () => {
     const { win, menu, list } = menuPage();
     win.dispatchEvent(key('keydown', { key: 'Escape' }));
@@ -154,8 +172,33 @@ describe('an open menu owns the arrows, Enter and Esc (#2060)', () => {
     }
     items.forEach((r) => expect(r.click).not.toHaveBeenCalled());
     expect(items[1].focus).not.toHaveBeenCalled();
-    expect(menu.close).toHaveBeenCalledTimes(1);
+    expect(menu.closeForDialog).toHaveBeenCalledTimes(1);
+    expect(menu.close).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalledTimes(3);
+  });
+
+  it("a dialog's first key lets go of a menu item's or button's focus and puts it nowhere, so Enter clicks nothing", () => {
+    // The mouse opened File (its button has the focus), or Alt + F did (New Session has it).
+    for (const where of ['button', 'item']) {
+      const active = { ...menuThing(where), blur: vi.fn() };
+      const { win, items, menu, doc } = menuPage({ activeElement: active, dialogOpen: () => true });
+      const event = key('keydown', { key: 'Enter' });
+      win.dispatchEvent(event);
+      expect(menu.closeForDialog).toHaveBeenCalledTimes(1);
+      expect(menu.close).not.toHaveBeenCalled();
+      expect(active.blur).toHaveBeenCalledTimes(1);
+      items.forEach((r) => expect(r.focus).not.toHaveBeenCalled());
+      expect(doc.activeElement).toBe(active);
+      expect(event.defaultPrevented).toBe(false);
+    }
+  });
+
+  it("a dialog's first key leaves a focus outside the menus alone", () => {
+    const active = { closest: () => null, blur: vi.fn() };
+    const { win, menu } = menuPage({ activeElement: active, dialogOpen: () => true });
+    win.dispatchEvent(key('keydown', { key: 'Enter' }));
+    expect(menu.closeForDialog).toHaveBeenCalled();
+    expect(active.blur).not.toHaveBeenCalled();
   });
 
   it('with no menu open the keys, letters included, go on to the page', () => {

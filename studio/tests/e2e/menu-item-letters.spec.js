@@ -110,6 +110,57 @@ test('with no recent sessions, Alt + F, O, Enter starts no new session and leave
   await expect(page.locator('#unsaved-changes-modal')).toBeHidden();
 });
 
+test("Enter on File's own button closes File, as Space does", async ({ page }) => {
+  await boot(page);
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  await page.locator('#file-menu-btn').click();
+  await expect(file).toHaveClass(/open/);
+  await expect(page.locator('#file-menu-btn')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(file).not.toHaveClass(/open/);
+});
+
+test('a dialog over a menu left open: Enter neither opens File again nor clicks a control behind the dialog', async ({ page }) => {
+  await boot(page);
+  // A page control to hold the focus before Alt + F, and click counts for it and New Session.
+  await page.evaluate(() => {
+    window.__clicks = { behind: 0, newSession: 0 };
+    const behind = document.createElement('button');
+    behind.id = 'behind-dialog-btn';
+    behind.textContent = 'Behind';
+    behind.addEventListener('click', () => { window.__clicks.behind += 1; });
+    document.body.appendChild(behind);
+    document.querySelector('#new-session-btn').addEventListener('click', () => { window.__clicks.newSession += 1; });
+  });
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  const modal = page.locator('#unsaved-changes-modal');
+  // As a session opened from Explorer brings up the prompt, with no click.
+  const showModal = () => modal.evaluate((m) => { m.style.display = 'flex'; });
+
+  // File opened by a click: the focus is on File's own button.
+  await page.locator('#file-menu-btn').click();
+  await expect(file).toHaveClass(/open/);
+  await showModal();
+  await page.keyboard.press('Enter');
+  await expect(file).not.toHaveClass(/open/);
+  await expect(page.locator('#file-menu-btn')).not.toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(file).not.toHaveClass(/open/);
+  await expect(modal).toBeVisible();
+
+  // File opened by Alt + F from a page control: New Session has the focus.
+  await modal.evaluate((m) => { m.style.display = 'none'; });
+  await page.locator('#behind-dialog-btn').focus();
+  await page.keyboard.press('Alt+f');
+  await expect(page.locator('#new-session-btn')).toBeFocused();
+  await showModal();
+  await page.keyboard.press('Enter');
+  await expect(file).not.toHaveClass(/open/);
+  await expect(modal).toBeVisible();
+  await expect(page.locator('#behind-dialog-btn')).not.toBeFocused();
+  expect(await page.evaluate(() => window.__clicks)).toEqual({ behind: 0, newSession: 0 });
+});
+
 test('the mouse moving onto another File item closes a submenu the keys opened; hover alone still opens it', async ({ page }) => {
   await boot(page);
   await page.keyboard.press('Alt+f');

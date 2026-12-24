@@ -77,21 +77,27 @@ export function startAltMenuKeys({ win, doc, openMenu, dialogOpen = () => isAnyD
  *  Up and Down move through the open level's items, skipping greyed ones;
  *  Right or Enter on a submenu's row opens it, Left or Esc in a submenu goes
  *  back to its row, and Esc elsewhere closes the menu. Enter on any other
- *  item keeps its default, so the focused item clicks; with the focus on none
- *  of the open level's items (an empty Open Recent's own row, or the File
- *  button the mouse clicked), Enter does nothing, rather than clicking
- *  whatever holds the focus. A letter picks the
- *  item it starts (`rowForLetter`), however the menu was opened: a greyed
- *  item's letter does nothing, a submenu's opens it, and a letter no item
- *  starts does nothing. A letter typed into a text field stays the field's.
+ *  item keeps its default, so the focused item clicks. So does Enter on a
+ *  menu's own button (File or Help), which closes that menu or switches to
+ *  it, as Space does. With the focus anywhere else (an empty Open Recent's
+ *  own row, or a page control), Enter does nothing, rather than clicking
+ *  whatever holds the focus. A letter picks the item it starts
+ *  (`rowForLetter`), however the menu was opened: a greyed item's letter
+ *  does nothing, a submenu's opens it, and a letter no item starts does
+ *  nothing. A letter typed into a text field stays the field's.
  *  A dialog that comes up over a menu left open (a session opened from
  *  Explorer while File is open) closes it at the first key, which then goes
- *  on to the dialog; `dialogOpen` is for tests, as in startAltMenuKeys.
+ *  on to the dialog. The focus is not put back, and a focus left on a menu's
+ *  button or item lets go, so neither Enter nor Space can open the menu
+ *  again or click a control behind the dialog; `dialogOpen` is for tests, as
+ *  in startAltMenuKeys.
  *
  *  `menu` is the open menu as the keys see it: `rows()` gives the open
  *  level's rows (a submenu's, while one is open from the keys), or null when
  *  no menu is open; `labelOf(row)` reads a row's label; `close()` closes the
- *  menu; `openSubmenu(row)` opens a submenu's row and says whether it did;
+ *  menu and puts the focus back after the keys worked it;
+ *  `closeForDialog()` closes it and leaves the focus where it is;
+ *  `openSubmenu(row)` opens a submenu's row and says whether it did;
  *  `leaveSubmenu()` closes an open submenu and says whether there was one;
  *  `keysUsed()` marks the menu as worked from the keys, so it shows its
  *  letters and puts the focus back after a pick. */
@@ -102,7 +108,9 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
       const rows = menu.rows();
       if (!rows) return;
       if (dialogOpen()) {
-        menu.close();
+        const active = doc.activeElement;
+        menu.closeForDialog();
+        if (isInMenu(active)) active.blur?.();
         return;
       }
       const letter = isTextEntry(doc.activeElement) ? null : menuLetterFor(e);
@@ -126,6 +134,16 @@ export function startOpenMenuKeys({ win, doc, menu, dialogOpen = () => isAnyDial
   );
 }
 
+/** Whether `el` is a menu's own button or inside a menu's panel. */
+function isInMenu(el) {
+  return !!el?.closest?.('.menu-dropdown');
+}
+
+/** Whether `el` is a menu's own button, File or Help. */
+function isMenuButton(el) {
+  return !!el?.classList?.contains('menu-dropdown-btn');
+}
+
 /** Runs the item `letter` picks in `rows`: opens it when it is a submenu's
  *  row, else clicks it. A greyed item, or no item, does nothing. */
 function pickByLetter(rows, letter, menu) {
@@ -138,7 +156,7 @@ function pickByLetter(rows, letter, menu) {
 function openMenuKey({ e, rows, doc, menu }) {
   const focused = rows.includes(doc.activeElement) ? doc.activeElement : null;
   if (e.key === 'Enter') {
-    if (!focused || menu.openSubmenu(focused)) e.preventDefault();
+    if (focused ? menu.openSubmenu(focused) : !isMenuButton(doc.activeElement)) e.preventDefault();
     return;
   }
   e.preventDefault();
@@ -300,6 +318,7 @@ export function initAppMenu() {
         closeAll();
         if (panel) focusAfterPick({ doc: document, panel, back });
       },
+      closeForDialog: closeAll,
       openSubmenu,
       leaveSubmenu,
       keysUsed,
