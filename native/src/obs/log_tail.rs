@@ -415,6 +415,21 @@ mod tests {
         );
         let m = parse_marker("[dod-studio] DEMO_ENTITY_LIMIT\t12.00\tentity_limit").unwrap();
         assert_eq!(m.kind, MarkerKind::Other);
+        // A POV demo that stopped under forced HLTV (#2297).
+        let m = parse_marker(
+            "[dod-studio] DEMO_FORCED_HLTV\t336.53\tillegible_message\tC:\\x y\\a.dem",
+        )
+        .unwrap();
+        assert_eq!(m.kind, MarkerKind::Other);
+        assert_eq!(
+            m.label.split('\t').collect::<Vec<_>>(),
+            [
+                "DEMO_FORCED_HLTV",
+                "336.53",
+                "illegible_message",
+                "C:\\x y\\a.dem"
+            ]
+        );
     }
 
     /// Starting mid-file is the whole point: an existing log is history, and
