@@ -17,6 +17,9 @@ const FRAME_HEADER_SIZE: usize = 9;
 /// then the message length.
 const NETMSG_INFO_SIZE: usize = 464;
 const NETWORK_HEADER_ALIGNMENT: usize = 468;
+/// Where in a network frame's body its `incoming_sequence` is: the first of
+/// the seven sequence numbers that end the fixed part.
+const INCOMING_SEQUENCE_POS: usize = 436;
 /// No real message is longer than this; a longer length is a damaged header.
 const MAX_PAYLOAD: usize = 2_097_152;
 /// A frame of a fixed-size type (anything but a network message) this long has
@@ -104,6 +107,14 @@ pub(crate) fn frame_time(bytes: &[u8], at: usize) -> Option<f32> {
 pub(crate) fn frame_type(bytes: &[u8], at: usize) -> Option<u8> {
     let t = *bytes.get(at)?;
     (t <= 9 || t == LAST_IN_SEGMENT).then_some(t)
+}
+
+/// The `incoming_sequence` of the frame at `at`, when it is a network frame.
+pub(crate) fn incoming_sequence(bytes: &[u8], at: usize) -> Option<i32> {
+    matches!(bytes.get(at), Some(0 | 1))
+        .then(|| u32_at(bytes, at + FRAME_HEADER_SIZE + INCOMING_SEQUENCE_POS))
+        .flatten()
+        .map(|sequence| sequence as i32)
 }
 
 /// The end of the frame starting at `at`, or `None` when no frame starts

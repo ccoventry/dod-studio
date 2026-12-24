@@ -248,8 +248,8 @@ where
 ///
 /// Nor is one with damage before the first frame: a copy that stopped at full
 /// size has zeros for a directory, which read as an empty demo before #2059.
-/// Only a copy that holds nothing but its header reads as empty now, and
-/// reading that again takes no time.
+/// Only a file that is nothing but a header reads as empty now, and reading
+/// that again takes no time.
 fn cached_before_cut_off_was_noted(analysis: &Analysis, path: &std::path::Path) -> bool {
     match &analysis.demo_info.damage {
         None => matches!(hl_demo_auditor::repair::lost_directory_in(path), Ok(true)),

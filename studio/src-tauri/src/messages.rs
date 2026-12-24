@@ -654,6 +654,19 @@ pub fn demo_not_settled(demo: &str, why: native::patch::settled_demo::NotSettled
     }
 }
 
+/// A demo whose end is zeros (#2059), when the copy without them couldn't be
+/// made.
+pub fn demo_zeros_not_left_out(demo: &str, why: impl Display) -> String {
+    format!(
+        "{demo} stops partway and the rest of the file is empty, which the game would take minutes to read, and no copy without that part could be made: {why}. \
+         Or repair the demo (its Damaged · Repair button) and play the repaired one."
+    )
+}
+
+/// What a Launch Preview says when it plays a copy without the zeros the demo
+/// ends in (#2059).
+pub const PREVIEW_PLAYS_WITHOUT_ZEROS: &str = "This demo stops partway and the rest of the file is empty, so the preview plays a copy without the empty part. The original is unchanged.";
+
 /// What a Launch Preview says when it plays a trimmed copy.
 pub fn preview_plays_trimmed_copy(engine: &native::patch::trimmed_copies::Engine) -> String {
     format!(

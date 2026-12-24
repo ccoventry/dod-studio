@@ -449,8 +449,8 @@ fn a_whole_demo_still_open_for_writing_is_refused_until_it_is_closed() {
 
 /// A download that set its size first, then filled in under the same
 /// modified time: the same name before and after. Half written, it reads as
-/// a demo cut off where its zeros start (#2059), which plays up to there as
-/// any damaged demo does, and its count is of that part only, so not kept.
+/// a demo cut off where its zeros start (#2059), which plays up to there from
+/// a copy, and its count is of that part only, so not kept.
 #[test]
 fn a_demo_whose_tail_is_not_written_yet_keeps_no_count() {
     let p = Played::new("tail_unwritten");
@@ -458,7 +458,8 @@ fn a_demo_whose_tail_is_not_written_yet_keeps_no_count() {
     let mut half_written = whole.clone();
     half_written[whole.len() / 2..].fill(0);
     p.write(&half_written, at);
-    assert_eq!(p.prepare(256).0, Ok(Playable::Original));
+    let played = p.prepare(256).0;
+    assert!(matches!(played, Ok(Playable::Copy { .. })), "{played:?}");
     assert!(p.keeps_nothing());
     p.write(&whole, at);
     assert_eq!(p.prepare(256), (Ok(Playable::Original), true));

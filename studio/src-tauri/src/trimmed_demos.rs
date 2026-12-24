@@ -16,6 +16,7 @@ use native::patch::settled_demo::CheckedDemos;
 use native::patch::trimmed_copies::{
     self, Engine, KEEP_COPIES, Playable, Progress, prepare_playable,
 };
+use native::patch::zero_tail_copies;
 use tauri::Emitter;
 
 use crate::capture_batch_end::PreGameEnd;
@@ -82,6 +83,9 @@ fn cannot_play_line(
         }
         TrimError::NoFrames => crate::messages::demo_could_not_be_read(&file_name(demo), e),
         TrimError::NotSettled(why) => crate::messages::demo_not_settled(&file_name(demo), *why),
+        TrimError::ZerosNotLeftOut(why) => {
+            crate::messages::demo_zeros_not_left_out(&file_name(demo), why)
+        }
         _ => crate::messages::demo_cannot_be_trimmed(&file_name(demo), engine, e, trimmed_for),
     }
 }
@@ -256,10 +260,15 @@ pub fn for_preview(
             // The copy was just stamped used, so it is the newest and stays;
             // a running batch's copies are pinned.
             prune(&trimmed_copies::copies_root(), KEEP_COPIES);
+            let copy_line = if zero_tail_copies::is_one(&path) {
+                crate::messages::PREVIEW_PLAYS_WITHOUT_ZEROS.to_string()
+            } else {
+                crate::messages::preview_plays_trimmed_copy(&engine)
+            };
             Ok(PreviewSource {
                 trimmed: Some(path),
                 originals,
-                copy_line: Some(crate::messages::preview_plays_trimmed_copy(&engine)),
+                copy_line: Some(copy_line),
             })
         }
         Err(line) => {
@@ -516,6 +525,26 @@ mod tests {
         }
         let repairable = line(ANNIVERSARY_PACKET_ENTITIES, true);
         assert!(!repairable.contains("can't be played"), "{repairable}");
+    }
+
+    /// A demo that ends in zeros (#2059) isn't over any limit, so a copy of it
+    /// that couldn't be made says nothing of entities or other installs.
+    #[test]
+    fn no_room_for_a_copy_without_zeros_says_nothing_of_entities() {
+        let demo = TempDemo::new("no_room_zeros.dem");
+        let e = TrimError::ZerosNotLeftOut(Box::new(TrimError::NoRoom {
+            folder: PathBuf::from("X:/copies"),
+            free_bytes: 0,
+            needed_bytes: 1,
+        }));
+        for limit in [PRE_ANNIVERSARY_PACKET_ENTITIES, ANNIVERSARY_PACKET_ENTITIES] {
+            let line = cannot_play_line(&demo.path, &engine(limit), &e, TrimmedFor::Capture);
+            assert!(line.contains("free some space there"), "{line}");
+            assert!(line.contains("Damaged · Repair"), "{line}");
+            for wrong in ["entities", "install", "trimmed"] {
+                assert!(!line.contains(wrong), "{line}");
+            }
+        }
     }
 
     #[test]

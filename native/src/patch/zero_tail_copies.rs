@@ -10,7 +10,8 @@
 //!
 //! The copies live among the trimmed ones (`trimmed_copies::copies_root`),
 //! which prunes and pins them, and through which a request from the game
-//! finds the original again (`copy_origin`). The folder's name holds where the
+//! finds the original again (`copy_origin`). The folder's name says it is one of
+//! these ([`is_one`]) and holds where the
 //! zeros start: two stopped copies of one demo share its size and its header,
 //! which are the rest of the key.
 
@@ -52,20 +53,37 @@ pub(super) fn copy_without_zeros(
     };
     let is_there = std::fs::metadata(&path).is_ok_and(|m| m.len() == zeros_from as u64);
     if !is_there {
-        check_room(&path, zeros_from as u64)?;
-        store_copy(&path, &bytes[..zeros_from], NO_MAP_TAG)?;
-        crate::log_markdown(&crate::messages::trimmed_copies::zeros_left_out(
-            demo.file_name().unwrap_or_default().to_string_lossy(),
-            path.display(),
-        ));
+        check_room(&path, zeros_from as u64)
+            .and_then(|()| store_copy(&path, &bytes[..zeros_from], NO_MAP_TAG))
+            .map_err(|e| TrimError::ZerosNotLeftOut(Box::new(e)))?;
     }
-    if needs_seed(&folders.analyzer, demo, &path) {
-        let peak = analysis::cache::load(&folders.analyzer, demo)
-            .and_then(|(_, analysis)| analysis.demo_info.peak_packet_entities);
+    crate::log_markdown(&crate::messages::trimmed_copies::zeros_left_out(
+        demo.file_name().unwrap_or_default().to_string_lossy(),
+        path.display(),
+    ));
+    if needs_seed(&folders.analyzer, demo, &path)
+        && let Some((_, read)) = analysis::cache::load(&folders.analyzer, demo)
+        // An entry from before #2059 says the demo is empty, or read nothing
+        // of it: the copy doesn't take that over.
+        && read.demo_info.damage.as_ref().is_some_and(|d| d.frame_index > 0)
+    {
+        let peak = read.demo_info.peak_packet_entities;
         seed_analysis(&folders.analyzer, demo, &path, peak);
     }
     mark_used(&path);
     Ok(Some((path, !is_there)))
+}
+
+/// What the folder of each of these copies starts with; the trimmed ones' start
+/// with `v`.
+const FOLDER_PREFIX: &str = "cut-";
+
+/// Whether `copy`, which `prepare_playable` gave to play, is a demo without its
+/// zeros and not a trimmed one: nothing of the recording is left out.
+pub fn is_one(copy: &Path) -> bool {
+    copy.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|f| f.to_string_lossy().starts_with(FOLDER_PREFIX))
 }
 
 /// Where `demo`'s copy that ends at `zeros_from` goes under `root`.
@@ -73,7 +91,7 @@ fn copy_path(root: &Path, demo: &Path, zeros_from: usize) -> Option<PathBuf> {
     let key = crate::utils::demo_hasher::demo_key_text(demo)?;
     let stem = demo.file_stem()?.to_string_lossy();
     Some(
-        root.join(format!("cut-{zeros_from}-{key}"))
+        root.join(format!("{FOLDER_PREFIX}{zeros_from}-{key}"))
             .join(format!("{stem}{COPY_SUFFIX}.dem")),
     )
 }
@@ -90,10 +108,14 @@ fn ends_in_zeros(demo: &Path) -> std::io::Result<bool> {
     Ok(tail.iter().all(|&b| b == 0))
 }
 
-/// Where the zeros a stopped copy ends in start in the demo `bytes`.
+/// Where the zeros a stopped copy ends in start in the demo `bytes`. A file
+/// that also ends before its directory (one that grew in steps while it was
+/// copied) has no directory to go by, as a recording that never finished.
 fn zeros_from(bytes: &[u8]) -> Option<usize> {
     let offset = le_i32(bytes, crate::patch::DIRECTORY_OFFSET_POS).ok()?;
-    dem::demo_parser::zeros_from_a_stopped_copy(bytes, usize::try_from(offset).ok()?)
+    let offset = usize::try_from(offset).ok()?;
+    let in_file = if offset < bytes.len() { offset } else { 0 };
+    dem::demo_parser::zeros_from_a_stopped_copy(bytes, in_file)
 }
 
 #[cfg(test)]
@@ -131,7 +153,7 @@ mod tests {
         let zeros_from = zeros_from(&bytes).unwrap();
         assert!((4_999_900..=5_000_000).contains(&zeros_from));
         let (copy, made) = copy_of(&folders, &demo).unwrap();
-        assert!(made);
+        assert!(made && is_one(&copy));
         assert_eq!(std::fs::read(&copy).unwrap(), bytes[..zeros_from]);
         assert_eq!(std::fs::read(&demo).unwrap(), bytes, "never touched");
         assert_eq!(copy_of(&folders, &demo), Some((copy, false)));
@@ -162,6 +184,16 @@ mod tests {
         assert!(!folders.copies.exists());
     }
 
+    #[test]
+    fn a_stopped_copy_that_is_shorter_than_its_directory_offset_gets_one_too() {
+        let dir = Scratch::new("zero_tail_short");
+        let folders = folders(&dir);
+        let (demo, bytes) = stopped_at(&dir, 5_000_000);
+        std::fs::write(&demo, &bytes[..bytes.len() * 3 / 4]).unwrap();
+        let (copy, _) = copy_of(&folders, &demo).unwrap();
+        assert!(std::fs::metadata(copy).unwrap().len() <= 5_000_000);
+    }
+
     /// The analyzer cache entry names the demo the copy was made from, which
     /// is how a request from the game finds it (`copy_origin`).
     #[test]
@@ -171,14 +203,20 @@ mod tests {
         let (demo, _) = stopped_at(&dir, 5_000_000);
         let info = analysis::cache::FileInfo::of(&demo).unwrap();
         let read = analysis::cache::DemoRead::now(&demo, &info).unwrap();
-        analysis::cache::store(
-            &folders.analyzer,
-            &demo,
-            &read,
-            &analysis::Analysis::default(),
-        )
-        .unwrap();
+        let mut analysis = analysis::Analysis::default();
+        let store = |a: &_| analysis::cache::store(&folders.analyzer, &demo, &read, a).unwrap();
+        store(&analysis);
         let (copy, _) = copy_of(&folders, &demo).unwrap();
+        assert!(
+            analysis::cache::load(&folders.analyzer, &copy).is_none(),
+            "an entry that read nothing isn't taken over"
+        );
+        analysis.demo_info.damage = Some(analysis::DemoDamage {
+            frame_index: 100,
+            ..Default::default()
+        });
+        store(&analysis);
+        copy_of(&folders, &demo).unwrap();
         let roots = crate::patch::copy_origin::CopyRoots {
             converted: dir.join("converted"),
             trimmed: folders.copies.clone(),

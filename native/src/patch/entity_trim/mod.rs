@@ -107,6 +107,9 @@ pub enum TrimError {
         free_bytes: u64,
         needed_bytes: u64,
     },
+    /// The copy without the zeros the demo ends in (`zero_tail_copies`) couldn't
+    /// be made: nothing to do with its entities.
+    ZerosNotLeftOut(Box<TrimError>),
     Cancelled,
 }
 
@@ -154,6 +157,7 @@ impl std::fmt::Display for TrimError {
                 *free_bytes,
                 *needed_bytes,
             )),
+            TrimError::ZerosNotLeftOut(why) => write!(f, "{why}"),
             TrimError::Cancelled => write!(f, "cancelled"),
         }
     }
