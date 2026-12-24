@@ -61,6 +61,15 @@ pub fn identity_of(file: &File) -> Option<FileIdentity> {
     })
 }
 
+/// Whether two paths open one file, as far as the system says: `false` too
+/// when either can't be opened or has no identity.
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (File::open(a), File::open(b)) else {
+        return false;
+    };
+    matches!((identity_of(&a), identity_of(&b)), (Some(a), Some(b)) if a == b)
+}
+
 /// Whether `path` is written as a network path (`\\server\share\…`, `\\?\`
 /// or not). A mapped drive letter is one only once it is resolved.
 pub fn is_network_path(path: &Path) -> bool {

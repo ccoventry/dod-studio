@@ -20,6 +20,7 @@ fn plan_about(
             taken,
             about,
             real: &|p| p.to_path_buf(),
+            same_file: &|_, _| false,
             bin: &|_, _| BinAnswer::Kept,
             free_bytes,
         },
@@ -1244,6 +1245,7 @@ fn a_destination_reached_by_another_path_knows_its_own_demos() {
             taken: &nothing_exists,
             about: &|_| About::Ordinary,
             real: &mapped,
+            same_file: &|_, _| false,
             bin: &|_, _| BinAnswer::Kept,
             free_bytes: u64::MAX,
         },
@@ -1291,6 +1293,38 @@ fn a_linked_destination_moves_nothing_that_is_in_it() {
     }
 }
 
+/// The destination is also shared on the network and was picked that way; a
+/// hard link stands in for the share.
+#[test]
+fn a_demo_that_is_the_destinations_own_file_is_not_moved_beside_itself() {
+    let dir = Scratch::new("consolidate_own_share");
+    let folders = Folders::new(&dir);
+    let (audited, shared) = (dir.join("audited"), dir.join("shared"));
+    std::fs::create_dir_all(&audited).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(audited.join("m.dem"), b"m").unwrap();
+    std::fs::hard_link(audited.join("m.dem"), shared.join("m.dem")).unwrap();
+    // Another demo of a name that is taken there is numbered as ever.
+    std::fs::write(audited.join("n.dem"), b"n").unwrap();
+    std::fs::write(shared.join("n.dem"), b"another").unwrap();
+    let req = Request {
+        destination: text(&shared),
+        keep: ["m.dem", "n.dem"]
+            .map(|name| demo(&text(&audited.join(name)), 1))
+            .to_vec(),
+        ..Request::default()
+    };
+    let plan = plan_on_disk(&req, &folders.records).unwrap();
+    assert_eq!(plan.already_there, 1);
+    assert_eq!(
+        targets(&plan),
+        [(
+            text(&audited.join("n.dem")).as_str(),
+            text(&shared.join("n_2.dem")).as_str()
+        )]
+    );
+}
+
 #[test]
 fn a_copy_the_recycle_bin_would_not_keep_stays() {
     let copy = |path: &str| AuditedDemo {
@@ -1311,6 +1345,7 @@ fn a_copy_the_recycle_bin_would_not_keep_stays() {
             taken: &nothing_exists,
             about: &|_| About::Ordinary,
             real: &|p| p.to_path_buf(),
+            same_file: &|_, _| false,
             bin: &|p, size| match text(p) {
                 p if p.contains("UNC") => BinAnswer::NoBin,
                 p if p.starts_with("E:") => BinAnswer::BinTooSmall,

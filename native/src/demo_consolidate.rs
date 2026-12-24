@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::messages::consolidate as msg;
 use crate::patch::protocol47_files::{kept, lock, record, swap};
+use crate::sys::file_identity::is_same_file;
 use crate::sys::recycle_bin::{Recycled, recycle_until};
 use crate::sys::recycle_bin_check::{BinAnswer, BinCheck};
 use crate::sys::windows_drive::resolve_links;
@@ -174,6 +175,8 @@ pub struct Disk<'a> {
     /// Where a path really is, links and mapped drives followed: the audit's
     /// paths come that way, the destination as it was picked.
     pub real: &'a dyn Fn(&Path) -> PathBuf,
+    /// Whether the two paths are one file.
+    pub same_file: &'a dyn Fn(&Path, &Path) -> bool,
     /// What becomes of a file of this size in the Recycle Bin, with the ones
     /// asked about before.
     pub bin: &'a dyn Fn(&Path, u64) -> BinAnswer,
@@ -288,6 +291,14 @@ pub fn plan(req: &Request, disk: &Disk<'_>) -> Result<Plan, String> {
     }
     for demo in to_move {
         let wanted = target_for(&demo.path, &dest, req.layout, &roots);
+        // The destination picked as `\\MYPC\Demos` and audited as `C:\Demos`:
+        // no resolving makes the paths equal, and the demo would move beside
+        // itself as `_2`. One in a subfolder there isn't seen: it moves up
+        // into the destination like any other demo.
+        if (disk.taken)(&wanted) && (disk.same_file)(Path::new(&demo.path), &wanted) {
+            out.already_there += 1;
+            continue;
+        }
         let originals = listed.originals.get(&comparable(&demo.path));
         plan_move(
             demo,
@@ -416,6 +427,7 @@ pub fn plan_on_disk(req: &Request, convert_records: &Path) -> Result<Plan, Strin
             },
             about: &|p| teller.about(p),
             real: &resolve_links,
+            same_file: &is_same_file,
             bin: &|p, size| bins.borrow_mut().count_in(p, size),
             // An unreadable drive never blocks the move.
             free_bytes: crate::sys::disk::get_available_bytes(&dest).unwrap_or(u64::MAX),
