@@ -91,6 +91,18 @@ describe('boot watchdog', () => {
     expect(h.lines).toEqual([W.TEXT.stuckAgain(20, 76), W.TEXT.startedAfterReload(30000)]);
   });
 
+  it('raises the resource timing buffer past the default 250, so every script a boot loads is counted (#1957)', () => {
+    const sizes = [];
+    W.raiseTimingBuffer({ setResourceTimingBufferSize: (n) => sizes.push(n) });
+    expect(sizes).toEqual([W.TIMING_BUFFER_ENTRIES]);
+    expect(W.TIMING_BUFFER_ENTRIES).toBeGreaterThan(322);
+  });
+
+  it('a webview without the timing buffer API still starts the watchdog', () => {
+    expect(() => W.raiseTimingBuffer({})).not.toThrow();
+    expect(() => W.raiseTimingBuffer(undefined)).not.toThrow();
+  });
+
   it('a start that finishes while the reload line is going out stays', async () => {
     const h = harness();
     for (const t of h.timers) { t.live = false; t.fn(); }

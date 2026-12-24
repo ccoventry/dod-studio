@@ -7,7 +7,8 @@
 //! is, by its full path, when the hook DLL can open it that way (#779); for
 //! an older DLL it is copied into the game's folder for the batch
 //! (`source_copies`). A demo over the engine's entity limit plays from its
-//! trimmed copy (`trimmed_demos`, #207).
+//! trimmed copy (`trimmed_demos`, #207), and a protocol-47 demo, which
+//! `viewdemo` refuses, from its converted copy (`protocol48_demos`, #1549).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ fn batch_file_path() -> PathBuf {
 /// The game folder for `config` (`dod`, or the Game Folder setting, #402).
 fn dod_dir(config: &PatcherConfig) -> Result<PathBuf, String> {
     native::shared::paths::mod_dir_for_exe(Path::new(&config.game_path))
-        .ok_or_else(|| format!("{} has no folder", config.game_path))
+        .ok_or_else(|| crate::messages::hook_batch::game_path_has_no_folder(&config.game_path))
 }
 
 /// Reads again every demo whose highlights have kills but no demo-player
@@ -63,12 +64,43 @@ pub fn refresh_viewdemo_times(app: &tauri::AppHandle, streaks: &mut [CaptureStre
 /// Writes the hook's batch file for `jobs` and returns it with the copies it
 /// plays from, or says why this batch has to be patched instead. Nothing is
 /// copied for a batch that then can't run this way. A demo in `trimmed` (the
-/// original's path to its trimmed copy, #207) is played from the copy.
+/// original's path to the copy that plays: trimmed, #207, or converted from
+/// protocol 47, #1549, `protocol48_demos::plays_from`) is played from the copy.
 pub fn prepare(
     jobs: &[PatchJob],
     streaks: &[CaptureStreak],
     config: &PatcherConfig,
     trimmed: &HashMap<String, PathBuf>,
+) -> Result<RuntimeBatch, String> {
+    prepare_as(jobs, streaks, config, trimmed, batch_file_path(), |text| {
+        text
+    })
+}
+
+/// [`prepare`] for Watch in Game (#2113): the same batch without its
+/// recording lines (`native::patch::watch_batch::watch_file`), in a file of
+/// its own, so a watch never overwrites a capture's.
+pub fn prepare_watch(
+    jobs: &[PatchJob],
+    streaks: &[CaptureStreak],
+    config: &PatcherConfig,
+    trimmed: &HashMap<String, PathBuf>,
+) -> Result<RuntimeBatch, String> {
+    let path = native::shared::paths::get_appdata_dir().join(native::patch::watch_batch::FILE_NAME);
+    prepare_as(jobs, streaks, config, trimmed, path, |text| {
+        native::patch::watch_batch::watch_file(&text)
+    })
+}
+
+/// [`prepare`], writing to `path` the batch file `shape` makes of a
+/// capture's.
+fn prepare_as(
+    jobs: &[PatchJob],
+    streaks: &[CaptureStreak],
+    config: &PatcherConfig,
+    trimmed: &HashMap<String, PathBuf>,
+    path: PathBuf,
+    shape: impl FnOnce(String) -> String,
 ) -> Result<RuntimeBatch, String> {
     let Some(dll) = config.goldsrc_hooks_dll() else {
         return Err(crate::messages::preview::HOOK_DLL_NOT_INSTALLED_FOR_BATCH.into());
@@ -133,7 +165,8 @@ pub fn prepare(
         &play_as,
         // OBS records in real time: each clip waits for it to start (#1109).
         config.capture_mode == native::patch::CaptureMode::Obs,
-    )?;
+    )
+    .map(shape)?;
     if !copies.is_empty() {
         let needed: u64 = copies.iter().map(|c| c.bytes).sum();
         let free = native::sys::disk::get_available_bytes(&dod_dir);
@@ -142,7 +175,6 @@ pub fn prepare(
         native::patch::source_copies::copy_all(&copies)
             .map_err(crate::messages::failed_to_copy_demos_for_batch)?;
     }
-    let path = batch_file_path();
     if let Err(e) = std::fs::write(&path, text) {
         native::patch::source_copies::remove_all(copies.iter().map(|c| c.copy.as_path()));
         return Err(crate::messages::preview::could_not_write_batch_file(

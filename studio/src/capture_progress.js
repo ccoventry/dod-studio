@@ -60,8 +60,10 @@ export function captureStepView(p) {
       return { fill, slideTo: p.measured === false ? inShare(share, of(Math.floor(index) + 1)) : null };
     }
     case 'trimming':
-      // A trimmed copy being made (#207): its line has the percent, and a
-      // patched batch fills the same share afterwards, so it only slides.
+    case 'converting':
+      // A trimmed copy (#207) or a protocol-47 demo's converted copy (#1549)
+      // being made: its line has the percent, and a patched batch fills the
+      // same share afterwards, so it only slides.
       return { fill: 0, slideTo: CAPTURE_SHARES.preparing[1] };
     case 'starting':
     case 'loading':
@@ -88,10 +90,12 @@ export function heldView(view, shown) {
 
 /// The line a batch ends on, from its last `capture_status` (`running:
 /// false`) and how long it ran: "Done in …" with the clips that landed, the
-/// error, or "Cancelled", as the toasts say.
+/// error, or "Cancelled", as the toasts say. A cancel before the game started
+/// keeps the step's own line ("Capture cancelled before the game started. ...").
 export function endLine(p, ms) {
   if (p?.error) return STRINGS.CAPTURE.captureErrorStatusText(p.status || STRINGS.CAPTURE.CAPTURE_ERROR_TEXT_DEFAULT);
-  if (p?.status === 'Cancelled') return STRINGS.CAPTURE.CANCELLED;
+  if (isCancel(p)) return p.status || STRINGS.CAPTURE.CANCELLED;
+  if (p?.stopped_for === 'room') return STRINGS.CAPTURE.STOPPED_FOR_ROOM;
   return STRINGS.CAPTURE_PROGRESS.done(durationTextMs(ms), p?.clips_captured ?? null, p?.clips_total ?? null, p?.clips_short ?? 0);
 }
 
@@ -110,10 +114,29 @@ export function completedToast(p) {
   return { text: STRINGS.CAPTURE.BATCH_COMPLETED_TOAST, type: 'success' };
 }
 
+/// The toast for a batch that ended before its end without a failure:
+/// `kind` is `endKind`'s 'cancelled' (the player pressed Cancel) or
+/// 'room_stop' (Render While Capturing ended it for lack of room, #1685).
+/// `{ text, type, ms }`; `ms` is how long it stays, absent for the default.
+export function stopToast(kind, p) {
+  if (kind === 'room_stop') {
+    return { text: STRINGS.RENDER_WHILE_CAPTURING.stoppedToast(p?.stopped_clip, p?.stopped_why), type: 'warning', ms: 15000 };
+  }
+  return { text: STRINGS.CAPTURE.BATCH_CANCELLED_TOAST, type: 'info' };
+}
+
 /// How a batch ended, for the activity log and Last Batch.
 export function endKind(p) {
   if (p?.error) return 'error';
-  return p?.status === 'Cancelled' ? 'cancelled' : 'completed';
+  // Render While Capturing ended it for lack of room, which is not a Cancel (#1685).
+  if (p?.stopped_for === 'room') return 'room_stop';
+  return isCancel(p) ? 'cancelled' : 'completed';
+}
+
+/// The player cancelled the batch: every cancel's last report carries
+/// `cancelled`, whichever step it stopped in and whatever its line says (#1888).
+function isCancel(p) {
+  return p?.cancelled === true;
 }
 
 /// The footer's line and bar. `update(payload)` for every running report
@@ -180,7 +203,7 @@ export function createCaptureProgress({ statusEl, container, now = () => Date.no
       const fill = container?.querySelector('.progress-bar-fill');
       const kind = endKind(p);
       if (fill && kind === 'completed') fill.style.width = '100%';
-      if (fill && kind === 'cancelled') fill.style.width = '0%';
+      if (fill && (kind === 'cancelled' || kind === 'room_stop')) fill.style.width = '0%';
       setStatusLine(statusEl, endLine(p, ms));
       if (wasRunning) {
         log(STRINGS.CAPTURE_PROGRESS.endLog(kind, durationTextMs(ms), p?.clips_captured, p?.clips_total ?? null, p?.clips_short ?? 0));

@@ -6,8 +6,30 @@
 // A test controls what a command resolves to via `window.__mockInvokeHandlers`
 // (set through `page.addInitScript`/`page.evaluate` before the call happens),
 // and can inspect what was actually called via `window.__mockInvocations`.
+import { unknownCommands } from './registered_commands.js';
+
 window.__mockInvocations = window.__mockInvocations || [];
 window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+
+// A handler for a command lib.rs doesn't register is never called in the
+// built app, so a spec that stubs a renamed or removed command would pass
+// against a stale name (#2170). Each such name is thrown once, outside the
+// call (a bridge `.catch` would swallow it), which fixtures.js's `pageerror`
+// watch turns into a failed test.
+// Both lists come from lib.rs through vite.config.e2e.js's `define`.
+const COMMANDS = new Set(__E2E_REGISTERED_COMMANDS__);
+const PLUGINS = new Set(__E2E_REGISTERED_PLUGINS__);
+const reportedUnknown = new Set();
+function refuseUnknownHandlers() {
+  const names = [...Object.keys(DEFAULT_HANDLERS), ...Object.keys(window.__mockInvokeHandlers)];
+  for (const name of unknownCommands(names, COMMANDS, PLUGINS)) {
+    if (reportedUnknown.has(name)) continue;
+    reportedUnknown.add(name);
+    setTimeout(() => {
+      throw new Error(`e2e mock: a handler for '${name}', which src-tauri/src/lib.rs doesn't register`);
+    });
+  }
+}
 
 // What the boot-time commands answer when a test did not stub them: the empty
 // answer of the real command, so a pane that reads the result (`.map`, `.demos`,
@@ -25,6 +47,7 @@ const DEFAULT_HANDLERS = {
 };
 
 export function invoke(cmd, args) {
+  refuseUnknownHandlers();
   window.__mockInvocations.push({ cmd, args });
   const handler = window.__mockInvokeHandlers[cmd] || DEFAULT_HANDLERS[cmd];
   if (handler) {

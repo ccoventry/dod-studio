@@ -82,6 +82,13 @@ export const WORKSPACE_STRINGS = {
     CLEAR_ALL_BUTTON: 'Clear All',
     CLEAR_ALL_TITLE_TOOLTIP: 'Remove every demo matching the current search — the whole queue if search is empty.',
     SELECT_ALL_CB_TITLE: 'Select/deselect all visible demos',
+    // A group heading's own box (#2063) and a shift-click over a range of rows (#2064).
+    ROW_CHECK_TITLE: 'Tick this demo. Shift-click another box to tick or untick every demo between the two.',
+    rowCheckLabel: (demoName) => `Select ${demoName}`,
+    HEADING_CHECK_TITLE: 'Tick or untick every demo shown in this group',
+    headingCheckLabel: (heading) => `Select every demo in ${heading}`,
+    headingCheckLog: (heading, count, ticked) => `[queue] Group box: ${ticked ? 'ticked' : 'unticked'} ${count} demos under "${heading}"`,
+    rangeCheckLog: (count, ticked) => `[queue] Shift-click: ${ticked ? 'ticked' : 'unticked'} ${count} demos in a row`,
     TABLE_HEADER_DEMO_FILE: 'Demo File',
     TABLE_HEADER_HIGHLIGHTS: 'Highlights',
     TABLE_HEADER_SELECTED: 'Selected',
@@ -173,6 +180,31 @@ export const WORKSPACE_STRINGS = {
     NO_BACKUP_NAME: 'no backup could be made without overwriting an earlier one',
     noMigrationStep: (schema) => `This build has no way to update a project from format ${schema}.`,
   },
+  // Settings values this build can't read (settings_unread_notice.js, #1623).
+  SETTINGS_UNREAD: {
+    // The extra option of a select whose saved value this version doesn't offer.
+    // `label` is the option in use; the saved value is the other version's.
+    keptOption: (label, saved) => `${label} (in use; "${saved}" is saved by another version)`,
+    // The control each setting that can fail to parse is shown by.
+    LABELS: {
+      obs_recording_quality: 'OBS recording quality',
+      ffmpeg_capture_codec: 'Capture codec',
+      update_channel: 'Update channel',
+      render_codec: 'Render codec',
+      finish_codec_obs: 'Finish clips codec (OBS)',
+      finish_codec_video: 'Finish clips codec (direct to video)',
+      finish_codec_frames: 'Finish clips codec (frames)',
+      dem_open_target: '.dem files open in',
+      review_covers: 'Review covers',
+      review_order: 'Review order',
+    },
+    toast: (names, count) =>
+      `${count === 1 ? 'A saved setting' : `${count} saved settings`} couldn't be read by this version and show${count === 1 ? 's' : ''} the default: ${names}. ${count === 1 ? 'It stays' : 'They stay'} in the settings file until you change ${count === 1 ? 'it' : 'them'}.`,
+    // The whole settings file couldn't be read, so Studio started with a new
+    // install's settings (#1820). The activity log names the file and its copy.
+    RESET_TOAST:
+      "Studio's settings file couldn't be read, so your settings were reset to a new install's. The activity log says where a copy of the old file is kept.",
+  },
   // After a .json project loads (#528, project_convert.js).
   PROJECT_CONVERT: {
     TITLE: 'Switch to .dodstudio?',
@@ -255,12 +287,19 @@ export const WORKSPACE_STRINGS = {
         + `Use Locate… on ${one ? 'its row' : 'their rows'} in the Master Demo Queue${found > 0 ? ', or Use found copy,' : ''} first.${searchStopped ? ` ${SEARCH_STOPPED_NOTE}` : ''}`;
     },
     foundCopiesGoneToast: (names) =>
-      `No longer where it was found: ${names.join(', ')}. Use Locate… to pick it.`,
+      `Not used: ${names.join(', ')}. Since ${names.length === 1 ? 'it was' : 'they were'} found, the file${names.length === 1 ? '' : 's'} moved, changed or became another row's. Use Locate… to pick ${names.length === 1 ? 'it' : 'them'}.`,
     // #21: a scanned demo that is an identical copy of one already queued.
     identicalCopiesToast: (pairs) => {
       const shown = pairs.slice(0, 3).map(([copy, original]) => `${copy} (same as ${original})`).join(', ');
       const more = pairs.length > 3 ? ` and ${pairs.length - 3} more` : '';
       return `Skipped ${pairs.length} identical cop${pairs.length === 1 ? 'y' : 'ies'} of a demo already in the queue: ${shown}${more}.`;
+    },
+    // #1553: a protocol-47 original Studio kept beside its converted demo
+    // (`<name>_p47.dem`) is never added: the converted demo plays in the game.
+    keptOriginalsToast: (entries) => {
+      const shown = entries.slice(0, 3).map(({ name, partner, queued }) => `${name} (${queued ? `${partner} is in the queue` : `add ${partner}`})`).join(', ');
+      const more = entries.length > 3 ? ` and ${entries.length - 3} more` : '';
+      return `Not added: the protocol-47 original${entries.length === 1 ? '' : 's'} Studio kept when it converted ${entries.length === 1 ? 'a demo' : 'demos'} in place: ${shown}${more}. The converted demo is the same recording and plays in the game.`;
     },
     IDENTICAL_COPIES_TITLE: 'Already in the queue',
     IDENTICAL_COPIES_MESSAGE: "These files are identical copies of demos already in the queue, under another name. They weren't added as new rows, which would capture every highlight twice.",
@@ -357,6 +396,8 @@ export const WORKSPACE_STRINGS = {
 
     // The queue's progress line through a scan (#951): queue_progress.js.
     SCAN_STARTING: 'Looking for demos…',
+    // A split's scan waiting its turn behind another scan (#1734).
+    SCAN_WAITING: 'Waiting for the scan before it to finish…',
     // Opening a project, on the queue's line (#958).
     OPENING_PROJECT: 'Opening the project…',
     CHECKING_PROJECT_DEMOS: "Checking the project's demos are where they were…",
@@ -373,9 +414,10 @@ export const WORKSPACE_STRINGS = {
       const n = (x) => Number(x || 0).toLocaleString('en-US');
       return `Checking which demos are new: ${n(done)} of ${n(total)}`;
     },
-    scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0 } = {}) => {
+    scanDoneLine: (elapsed, { added = 0, rescanned = 0, unchanged = 0, leftOut = 0, replaced = 0 } = {}) => {
       const parts = [
-        added > 0 && `${added} demo${added === 1 ? '' : 's'} added`,
+        added > 0 && `${added} demo${added === 1 ? '' : 's'} added${replaced > 0 ? ` (${replaced} in the project replaced)` : ''}`,
+        leftOut > 0 && `${leftOut} cop${leftOut === 1 ? 'y' : 'ies'} not added`,
         rescanned > 0 && `${rescanned} rescanned`,
         unchanged > 0 && `${unchanged} already in the queue`,
       ].filter(Boolean);
@@ -410,6 +452,7 @@ export const WORKSPACE_STRINGS = {
         : 'Scan cancelled, nothing added',
     scanErrorToast: (err) => `Error: ${err}`,
     scanErrorStatus: (err) => `Could not scan: ${err}`,
+    scanRedrawFailedLog: (err) => `Could not redraw the queue after a failed scan: ${err}`,
 
     EXPORT_POOL_FREE_DEFAULT: 'Capture Output Free: 0.0 GB',
     exportPoolFree: (gb) => `Capture Output Free: ${gb} GB`,
@@ -453,8 +496,8 @@ export const WORKSPACE_STRINGS = {
     MESSAGE: 'These sessions have demos an older DoD Studio scanned. Rescan them all now? Each session is backed up first (a .before-rescan copy beside it), then rescanned and saved. Marks, notes, status and kill ranges are carried over.',
     SKIP_HINT: 'This takes a while: “Skip for now” leaves a session until you next open it.',
     RESCAN_ALL: 'Rescan all',
-    NOT_NOW: 'Not now',
     CANCEL: 'Cancel',
+    NOT_NOW: 'Not now',
     SKIP: 'Skip for now',
     SKIPPED: 'Skipped',
     TIME_PENDING: 'working out how long…',
@@ -488,5 +531,44 @@ export const WORKSPACE_STRINGS = {
     SAVE_FAILED: "the session wasn't saved",
     SESSION_CHANGED: 'another session was opened while it scanned',
     SCAN_RUNNING_TOAST: 'A scan is running: rescan recent sessions once it ends.',
+  },
+  // ── demo_groups.js: one half split where the recorder crashed and
+  //    reconnected, kept together as a demo group (#1646)
+  DEMO_GROUPS: {
+    GROUP: 'Group',
+    NOT_NOW_TITLE: 'Not now: asked again when the project is opened again.',
+    NEVER: 'Never for these',
+    // Ungroup on the group's queue row (#2065).
+    UNGROUP_BUTTON: 'Ungroup',
+    UNGROUP_TITLE: 'Split this half back into separate demos. It is not offered again. Right-click a demo to group it later.',
+    groupedToast: (count) => `Grouped ${count} demos as one half. Right-click one to ungroup.`,
+    ungroupedToast: (count) => `Ungrouped ${count} demos.`,
+    badge: (part, count) => `Part ${part}/${count}`,
+    badgeTitle: (names) => `One half split by reconnects, kept as a group:\n${names.join('\n')}`,
+    // A group shown as one demo (#1646 part 2): the queue row, its toggle,
+    // and the part each highlight comes from in Highlight Details.
+    groupName: (firstName, count) => `${firstName} + ${count - 1} more (one half in ${count} parts)`,
+    SHOW_PARTS: 'Show the parts',
+    HIDE_PARTS: 'Hide the parts',
+    partChip: (part, count) => `part ${part}/${count}`,
+    partChipTitle: (name) => `From ${name}: captured from this file`,
+    attention: (n) => `${n} part${n === 1 ? '' : 's'} to check`,
+    ATTENTION_TITLE: 'A part shows a warning on its own row (missing, damaged, or another problem): open the group to see it.',
+    partsNotQueued: (n) => `· ${n} part${n === 1 ? '' : 's'} not in the queue`,
+    CHECK_TITLE: 'Tick every part of this half (for Clear Selected)',
+    // Launch Preview on a group plays one part (#1646).
+    previewPartToast: (name) => `Previewing ${name}, one part of the group.`,
+    previewPartLog: (name, count) => `[demo groups] Launch Preview plays one part of a ${count}-part group: ${name}`,
+    // Right-click menu items on a queue row, and on a group's row.
+    MENU_UNGROUP: 'Ungroup this half',
+    MENU_GROUP: 'Group the parts of this half',
+    MENU_REMOVE_GROUP: 'Remove all parts from Queue',
+    groupMenuLabel: (name) => `Actions for ${name}`,
+    removeGroupConfirm: (count) => `Remove all ${count} parts from the queue? Some have work on them (marks, notes, captures). The files stay on disk.`,
+    // Activity log (#873).
+    offerLog: (names, confidence, reason) => `[demo groups] offered (${confidence}): ${names.join(', ')} (${reason})`,
+    goneLog: (names) => `[demo groups] not saved: a part left the queue while asked about ${names.join(', ')}`,
+    NOT_NOW_LOG: 'not now',
+    decidedLog: (decision, names) => `[demo groups] ${decision}: ${names.join(', ')}`,
   },
 };

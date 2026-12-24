@@ -27,7 +27,7 @@ export const DEMO_PLACEHOLDERS = placeholderNames('demo');
 
 /** About the recording player, so only a POV demo has them: an HLTV
  *  template that uses one is refused, and its chips leave them out. */
-export const POV_ONLY = new Set([
+const POV_ONLY = new Set([
   'name', 'full_name', 'kills', 'deaths', 'faction', 'enemy_faction', 'team_name', 'opponent',
 ]);
 
@@ -99,14 +99,15 @@ export function renameProgressView(kind, p, count = 0) {
 export function renameDoneLine(kind, outcome, secs) {
   const count = outcome?.renamed?.length ?? 0;
   const failed = outcome?.failed?.length ?? 0;
+  const givenUp = outcome?.given_up?.length ?? 0;
   const line = kind === 'undo' ? STRINGS.DEMO_RENAME.putBackIn(count, secs) : STRINGS.DEMO_RENAME.renamedIn(count, secs);
-  return failed ? line + STRINGS.DEMO_RENAME.notRenamed(failed) : line;
+  return line + (failed ? STRINGS.DEMO_RENAME.notRenamed(failed) : '') + (givenUp ? STRINGS.DEMO_RENAME.givenUp(givenUp) : '');
 }
 
 /** A file name made plain: letters, digits, `-` and `_` only. Anything
  *  else (spaces, brackets, `#`, emoji) becomes `_`, accents are dropped,
  *  runs of `_` collapse, and none is left at either end. */
-export function plainName(name) {
+function plainName(name) {
   return String(name ?? '')
     .normalize('NFKD')
     .replace(/\p{M}/gu, '')

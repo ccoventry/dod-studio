@@ -97,7 +97,7 @@ fn wanted() -> bool {
 }
 
 /// Whether one of the game's own windows (the game, its console) is in front.
-fn game_in_front() -> bool {
+pub(crate) fn game_in_front() -> bool {
     let fg = unsafe { GetForegroundWindow() };
     if fg.is_null() {
         return false;

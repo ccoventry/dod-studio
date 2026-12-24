@@ -116,7 +116,7 @@ fn listing_finds_demos_in_name_order_and_skips_system_folders() {
         std::slice::from_ref(&root),
         true,
         &mut list,
-        &std::sync::atomic::AtomicBool::new(false),
+        &|| false,
         &mut |folders, demos| last = (folders, demos),
     );
     assert!(listing.listed);
@@ -131,13 +131,14 @@ fn cancel_stops_the_listing_and_says_so() {
     let scratch = Scratch::new("list_scan_cancel");
     let root = drive_like(&scratch);
     let cancel = std::sync::atomic::AtomicBool::new(false);
+    let cancelled = || cancel.load(std::sync::atomic::Ordering::SeqCst);
     let mut list = Vec::new();
     let mut calls = 0;
     let listing = list_scan_demos(
         std::slice::from_ref(&root),
         true,
         &mut list,
-        &cancel,
+        &cancelled,
         &mut |_, _| {
             calls += 1;
             // The first call is the start line; cancel on the next.
@@ -157,7 +158,7 @@ fn cancel_stops_the_listing_and_says_so() {
             std::slice::from_ref(&root),
             true,
             &mut list,
-            &cancel,
+            &cancelled,
             &mut |_, _| {}
         )
         .listed
@@ -168,13 +169,7 @@ fn cancel_stops_the_listing_and_says_so() {
 /// Lists `dirs` with nothing cancelled; the demos relative to `root`.
 fn list_rel(root: &Path, dirs: &[PathBuf], subfolders: bool) -> (Vec<String>, Listing) {
     let mut list = Vec::new();
-    let listing = list_scan_demos(
-        dirs,
-        subfolders,
-        &mut list,
-        &std::sync::atomic::AtomicBool::new(false),
-        &mut |_, _| {},
-    );
+    let listing = list_scan_demos(dirs, subfolders, &mut list, &|| false, &mut |_, _| {});
     let mut rel: Vec<String> = list
         .iter()
         .map(|p| {
@@ -305,10 +300,13 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
         },
     ];
     let mut reported = Vec::new();
-    let (keep, keys, unchanged, copies) =
-        skip_known(vec![a, b.clone(), c.clone()], &known, &mut |done, total| {
-            reported.push((done, total))
-        });
+    let (keep, keys, unchanged, copies) = skip_known(
+        vec![a, b.clone(), c.clone()],
+        &known,
+        &|| false,
+        &mut |done, total| reported.push((done, total)),
+    )
+    .unwrap();
 
     // Each key read is reported, so the queue's line moves while a big
     // folder's keys are read.
@@ -317,6 +315,27 @@ fn a_known_unchanged_demo_is_skipped_and_a_changed_one_is_not() {
     assert_eq!(keep, vec![b.clone(), c.clone()]);
     assert_eq!(keys, vec![demo_file_key(&b), demo_file_key(&c)]);
     assert!(copies.is_empty());
+}
+
+/// Cancel during the "checking which demos are already queued" step ends it
+/// at the file where the stop was asked, not after the whole folder (#1992):
+/// the step returns nothing and no further file is keyed.
+#[test]
+fn cancel_stops_keying_at_the_file_it_was_asked_on() {
+    let scratch = Scratch::new("skip_cancel");
+    let files: Vec<PathBuf> = (0..10)
+        .map(|i| {
+            let p = scratch.path().join(format!("d{i}.dem"));
+            std::fs::write(&p, format!("HLDEMO demo {i}")).unwrap();
+            p
+        })
+        .collect();
+    let keyed = std::cell::Cell::new(0u32);
+    let out = skip_known(files, &[], &|| keyed.get() >= 3, &mut |done, _| {
+        keyed.set(done)
+    });
+    assert!(out.is_none());
+    assert_eq!(keyed.get(), 3, "no file past the stop is keyed");
 }
 
 /// A copy of a queued demo, and a second copy within the scan, are
@@ -348,8 +367,10 @@ fn identical_copies_are_skipped_before_parsing() {
             queued.clone(),
         ],
         &known,
+        &|| false,
         &mut |_, _| {},
-    );
+    )
+    .unwrap();
 
     assert_eq!(keep, vec![fresh.clone()]);
     assert_eq!(unchanged, 1);
@@ -360,295 +381,28 @@ fn identical_copies_are_skipped_before_parsing() {
                 path: copy.to_string_lossy().into_owned(),
                 same_as: queued.to_string_lossy().into_owned(),
                 queued: true,
+                kept_original: false,
             },
             ScanCopy {
                 path: fresh_copy.to_string_lossy().into_owned(),
                 same_as: fresh.to_string_lossy().into_owned(),
                 queued: false,
+                kept_original: false,
             },
         ]
     );
 }
 
 #[test]
-fn a_moved_demo_is_found_by_its_key_in_a_subfolder() {
-    let scratch = Scratch::new("locate_moved");
-    let old = scratch.path().join("old");
-    let new = scratch.path().join("archive").join("2026");
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::create_dir_all(&new).unwrap();
-    let moved = old.join("match.dem");
-    let kept = old.join("kept.dem");
-    std::fs::write(&moved, b"HLDEMO the moved one").unwrap();
-    std::fs::write(&kept, b"HLDEMO still here").unwrap();
-    let key = demo_file_key(&moved).unwrap();
-    std::fs::rename(&moved, new.join("renamed.dem")).unwrap();
-    // Same size, different content: must not be taken for it.
-    std::fs::write(new.join("decoy.dem"), b"HLDEMO the moved two").unwrap();
-
-    let demos = vec![
-        KnownDemo {
-            path: moved.to_string_lossy().into_owned(),
-            file_key: key,
-        },
-        KnownDemo {
-            path: kept.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&kept).unwrap(),
-        },
-    ];
-    let mut searched = Vec::new();
-    let found = locate_missing_demos(&demos, &[scratch.path().to_path_buf()], &mut |n| {
-        searched.push(n)
-    });
-
-    assert_eq!(found.len(), 1, "only the missing demo is reported");
-    // The page is told once, before the walk, how many it looks for.
-    assert_eq!(searched, vec![1]);
-    assert_eq!(found[0].path, moved.to_string_lossy());
-    assert_eq!(
-        found[0].candidate.as_deref(),
-        Some(new.join("renamed.dem").to_string_lossy().as_ref())
-    );
-}
-
-/// A big folder listed first (a whole `dod/`) must not use up the entry
-/// budget before a demo one folder down from its old place is reached:
-/// the live failure that broke #477's test.
-#[test]
-fn a_nearby_move_is_found_even_behind_a_big_folder() {
-    let scratch = Scratch::new("locate_budget");
-    let big = scratch.path().join("big");
-    let mut deep = big.clone();
-    for level in 0..4 {
-        deep = deep.join(format!("level{level}"));
-        std::fs::create_dir_all(&deep).unwrap();
-        for i in 0..20 {
-            std::fs::write(deep.join(format!("f{i}.txt")), b"x").unwrap();
-        }
-    }
-    let project = scratch.path().join("project");
-    std::fs::create_dir_all(project.join("subfolder")).unwrap();
-    let moved = project.join("match.dem");
-    std::fs::write(&moved, b"HLDEMO moved one level down").unwrap();
-    let key = demo_file_key(&moved).unwrap();
-    std::fs::rename(&moved, project.join("subfolder").join("match.dem")).unwrap();
-
-    let demos = vec![KnownDemo {
-        path: moved.to_string_lossy().into_owned(),
-        file_key: key,
-    }];
-    // 30 entries: the big tree has 84, the project folder 1, then its
-    // subfolder 1. Depth-first from `big` spent them all first.
-    let limits = LocateLimits {
-        max_entries: 30,
-        ..LOCATE_LIMITS
-    };
-    let found = locate_missing_demos_within(
-        &demos,
-        &[project.clone(), big],
-        limits,
-        &mut || std::time::Duration::ZERO,
-        &mut |_| {},
-    );
-    assert_eq!(
-        found[0].candidate.as_deref(),
-        Some(
-            project
-                .join("subfolder")
-                .join("match.dem")
-                .to_string_lossy()
-                .as_ref()
-        )
-    );
-}
-
-/// A demo `levels` folders below the search folder, searched with the
-/// real limits and a clock that never runs out.
-fn search_levels_down(name: &str, levels: usize) -> MissingDemo {
-    let scratch = Scratch::new(name);
-    let original = scratch.path().join("match.dem");
-    std::fs::write(&original, b"HLDEMO the one that moved").unwrap();
-    let key = demo_file_key(&original).unwrap();
-    let mut dir = scratch.path().to_path_buf();
-    for level in 0..levels {
-        dir = dir.join(format!("level{level}"));
-    }
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::rename(&original, dir.join("match.dem")).unwrap();
-    let demos = vec![KnownDemo {
-        path: original.to_string_lossy().into_owned(),
-        file_key: key,
-    }];
-    let mut found = locate_missing_demos_within(
-        &demos,
-        &[scratch.path().to_path_buf()],
-        LOCATE_LIMITS,
-        &mut || std::time::Duration::ZERO,
-        &mut |_| {},
-    );
-    found.remove(0)
-}
-
-#[test]
-fn a_demo_three_folders_down_is_found() {
-    let found = search_levels_down("locate_depth3", 3);
-    assert!(found.candidate.is_some(), "{found:?}");
-    assert!(!found.search_stopped_early);
-}
-
-#[test]
-fn a_demo_four_folders_down_is_not_found() {
-    let found = search_levels_down("locate_depth4", 4);
-    assert!(found.candidate.is_none(), "{found:?}");
-}
-
-#[test]
-fn the_time_budget_stops_the_search_and_says_so() {
-    let scratch = Scratch::new("locate_time");
-    let original = scratch.path().join("match.dem");
-    std::fs::write(&original, b"HLDEMO the one that moved").unwrap();
-    let key = demo_file_key(&original).unwrap();
-    std::fs::create_dir_all(scratch.path().join("sub")).unwrap();
-    std::fs::rename(&original, scratch.path().join("sub").join("match.dem")).unwrap();
-    let demos = vec![KnownDemo {
-        path: original.to_string_lossy().into_owned(),
-        file_key: key,
-    }];
-    // The clock starts past the budget: nothing is read.
-    let found = locate_missing_demos_within(
-        &demos,
-        &[scratch.path().to_path_buf()],
-        LOCATE_LIMITS,
-        &mut || LOCATE_TIME_BUDGET,
-        &mut |_| {},
-    );
-    assert!(found[0].candidate.is_none());
-    assert!(found[0].search_stopped_early);
-    // With time left, the same search finds it and does not say stopped.
-    let found = locate_missing_demos_within(
-        &demos,
-        &[scratch.path().to_path_buf()],
-        LOCATE_LIMITS,
-        &mut || LOCATE_TIME_BUDGET / 2,
-        &mut |_| {},
-    );
-    assert!(found[0].candidate.is_some());
-    assert!(!found[0].search_stopped_early);
-}
-
-#[test]
-fn a_demo_replaced_in_place_is_changed_and_an_untouched_one_is_not() {
-    let scratch = Scratch::new("changed_demos");
-    let same = scratch.path().join("same.dem");
-    let replaced = scratch.path().join("replaced.dem");
-    std::fs::write(&same, b"HLDEMO the scanned file").unwrap();
-    std::fs::write(&replaced, b"HLDEMO the scanned file, too").unwrap();
-    let demos = vec![
-        KnownDemo {
-            path: same.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&same).unwrap(),
-        },
-        KnownDemo {
-            path: replaced.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&replaced).unwrap(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "1-00".into(),
-        },
-    ];
-    std::fs::write(&replaced, b"HLDEMO a different, shorter one").unwrap();
-    assert_eq!(
-        changed_demos_with_progress(&demos, |_, _| {}),
-        vec![replaced.to_string_lossy().into_owned()]
-    );
-}
-
-#[test]
-fn the_changed_demo_check_counts_every_demo_it_reads() {
-    let scratch = Scratch::new("changed_count");
-    let same = scratch.path().join("same.dem");
-    std::fs::write(&same, b"HLDEMO the scanned one").unwrap();
-    let demos = vec![
-        KnownDemo {
-            path: same.to_string_lossy().into_owned(),
-            file_key: demo_file_key(&same).unwrap(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "1-00".into(),
-        },
-    ];
-    let mut seen = Vec::new();
-    let changed = changed_demos_with_progress(&demos, |done, total| seen.push((done, total)));
-    assert!(changed.is_empty());
-    assert_eq!(seen, vec![(1, 2), (2, 2)]);
-}
-
-#[test]
-fn the_changed_demo_count_is_throttled_but_always_ends_on_the_last() {
+fn a_count_is_throttled_but_always_ends_on_the_last() {
     use std::sync::atomic::AtomicU32;
     let last = AtomicU32::new(u32::MAX);
-    assert!(changed_progress_due(&last, 0, 1, 10));
-    assert!(!changed_progress_due(&last, 10, 2, 10));
-    assert!(!changed_progress_due(&last, 32, 3, 10));
-    assert!(changed_progress_due(&last, 33, 4, 10));
+    assert!(count_progress_due(&last, 0, 1, 10));
+    assert!(!count_progress_due(&last, 10, 2, 10));
+    assert!(!count_progress_due(&last, 32, 3, 10));
+    assert!(count_progress_due(&last, 33, 4, 10));
     // The last demo goes out however soon after the one before.
-    assert!(changed_progress_due(&last, 34, 10, 10));
-}
-
-#[test]
-fn a_missing_demo_with_no_key_or_no_match_is_reported_without_a_candidate() {
-    let scratch = Scratch::new("locate_none");
-    std::fs::write(scratch.path().join("other.dem"), b"HLDEMO other").unwrap();
-    let gone = scratch.path().join("gone.dem");
-    let demos = vec![
-        KnownDemo {
-            path: gone.to_string_lossy().into_owned(),
-            file_key: String::new(),
-        },
-        KnownDemo {
-            path: scratch
-                .path()
-                .join("gone2.dem")
-                .to_string_lossy()
-                .into_owned(),
-            file_key: "999-0000000000000000".to_string(),
-        },
-    ];
-    let mut searched = Vec::new();
-    let found = locate_missing_demos(&demos, &[scratch.path().to_path_buf()], &mut |n| {
-        searched.push(n)
-    });
-    assert_eq!(found.len(), 2);
-    assert!(found.iter().all(|m| m.candidate.is_none()), "{found:?}");
-    // Only the demo with a key can be looked for (#958).
-    assert_eq!(searched, vec![1]);
-}
-
-#[test]
-fn nothing_missing_means_no_search_to_report() {
-    let scratch = Scratch::new("locate_present");
-    let here = scratch.path().join("here.dem");
-    std::fs::write(&here, b"HLDEMO here").unwrap();
-    let demos = vec![KnownDemo {
-        path: here.to_string_lossy().into_owned(),
-        file_key: demo_file_key(&here).unwrap(),
-    }];
-    let mut searched = Vec::new();
-    let found = locate_missing_demos(&demos, &[scratch.path().to_path_buf()], &mut |n| {
-        searched.push(n)
-    });
-    assert!(found.is_empty());
-    assert!(searched.is_empty());
+    assert!(count_progress_due(&last, 34, 10, 10));
 }
 
 #[test]
@@ -715,4 +469,66 @@ fn the_frontend_mirrors_the_highlights_version() {
         js.contains(&line),
         "studio/src/scan_version.js must say `{line}`"
     );
+}
+
+/// A queued demo converted in place from protocol 47 (#1553) is neither
+/// changed for Start Capture nor scanned again: the same recording with other
+/// protocol fields.
+#[test]
+fn a_demo_converted_in_place_from_protocol_47_is_not_changed() {
+    let scratch = Scratch::new("converted_in_place");
+    let demo = scratch.path().join("old.dem");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-fixtures/ci_fixture.dem"
+    );
+    let p48 = std::fs::read(fixture).unwrap();
+    let p47 = native::patch::protocol47::with_protocol_swapped(&p48).unwrap();
+    std::fs::write(&demo, &p47).unwrap();
+    let known = vec![KnownDemo {
+        path: demo.to_string_lossy().into_owned(),
+        file_key: demo_file_key(&demo).unwrap(),
+    }];
+    std::fs::write(&demo, &p48).unwrap();
+    assert_ne!(demo_file_key(&demo).unwrap(), known[0].file_key);
+    assert!(crate::changed_demos::changed_demos_with_progress(&known, |_, _| {}).is_empty());
+    let (keep, _, unchanged, _) =
+        skip_known(vec![demo.clone()], &known, &|| false, &mut |_, _| {}).unwrap();
+    assert!(keep.is_empty());
+    assert_eq!(unchanged, 1);
+}
+
+/// A folder scanned for the first time after an in-place convert lists the
+/// recording once: the kept `_p47` original is a copy of its converted demo,
+/// not a second demo. One that only has the name is a demo like any other.
+#[test]
+fn a_kept_original_is_a_copy_of_its_converted_demo() {
+    let scratch = Scratch::new("kept_original_copy");
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-fixtures/ci_fixture.dem"
+    );
+    let p48 = std::fs::read(fixture).unwrap();
+    let p47 = native::patch::protocol47::with_protocol_swapped(&p48).unwrap();
+    let (demo, kept) = (
+        scratch.path().join("old.dem"),
+        scratch.path().join("old_p47.dem"),
+    );
+    std::fs::write(&demo, &p48).unwrap();
+    std::fs::write(&kept, &p47).unwrap();
+    let lone = scratch.path().join("lone_p47.dem");
+    std::fs::write(&lone, &p47[..p47.len() - 1]).unwrap();
+    let (keep, _, _, copies) = skip_known(
+        vec![demo.clone(), kept.clone(), lone.clone()],
+        &[],
+        &|| false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(keep, vec![demo.clone(), lone]);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].path, kept.to_string_lossy());
+    assert_eq!(copies[0].same_as, demo.to_string_lossy());
+    assert!(!copies[0].queued);
+    assert!(copies[0].kept_original);
 }

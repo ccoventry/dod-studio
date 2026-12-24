@@ -8,7 +8,8 @@
 //! Every life with a kill is listed. A POV demo lists only the recording
 //! player's (the footage follows no one else), named in a greyed-out Player
 //! box. An HLTV demo lists everyone's, the Player box narrows them, and Go
-//! also puts the camera on the streak's player (`ds_spec_target`).
+//! also puts the camera on the streak's player, in first person (`spec_mode 4`
+//! and `ds_spec_target`).
 //! The hint line under the list says when there is nothing to list, and why;
 //! how far the analysis has got is the loading strip's and the progress bar's.
 
@@ -441,17 +442,41 @@ unsafe extern "thiscall" fn on_command(this: *mut c_void, raw: *const c_char) {
     }
 }
 
-/// What Go runs: the seek, then the camera onto the streak's player when the
-/// row names one. The camera command rides on the seek and runs once it has
-/// landed: a long seek steps there over a few hundred frames, and the player
-/// may only exist once it has caught up (#596).
+/// What Go runs: the seek, then the camera onto the streak's player in first
+/// person when the row names one, as Review does. An HLTV demo's camera
+/// starts in chase and nothing else sets the mode, so without `spec_mode 4`
+/// the streak plays from behind the player. The camera line rides on the
+/// seek and runs once it has landed: a long seek steps there over a few
+/// hundred frames, and the player may only exist once it has caught up
+/// (#596). It is quoted so the console keeps its `;` among the seek's
+/// arguments instead of running the second command before the seek lands.
 fn go_line(secs: &str, target: Option<&str>) -> String {
     match target.filter(|t| !t.is_empty()) {
         Some(number) => format!(
-            "{} {secs} {} {number}\n",
+            "{} {secs} \"spec_mode 4; {} {number}\"\n",
             crate::demo_seek::SEEK_TO_NAME,
             crate::spectator_follow::TARGET_NAME
         ),
         None => format!("{} {secs}\n", crate::demo_seek::SEEK_TO_NAME),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_hltv_row_lands_in_first_person_on_its_player() {
+        assert_eq!(
+            go_line("596.66", Some("9")),
+            "ds_demo_seek_to 596.66 \"spec_mode 4; ds_spec_target 9\"\n"
+        );
+    }
+
+    #[test]
+    fn a_pov_row_only_seeks() {
+        for target in [None, Some("")] {
+            assert_eq!(go_line("596.66", target), "ds_demo_seek_to 596.66\n");
+        }
     }
 }

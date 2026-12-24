@@ -6,10 +6,10 @@ fn scratch(name: &str) -> Scratch {
     Scratch::new(format_args!("renderer_test_{name}"))
 }
 
-fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: &str) -> ClipData {
+fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: ClipType) -> ClipData {
     ClipData {
         take_folder: String::new(),
-        clip_type: clip_type.to_string(),
+        clip_type,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "t".to_string(),
@@ -20,6 +20,7 @@ fn sized_clip(width: u32, height: u32, frame_count: usize, clip_type: &str) -> C
         video_file: None,
         alpha_folder: None,
         clip_name: None,
+        partial: None,
     }
 }
 
@@ -144,52 +145,205 @@ fn a_folder_full_by_the_usual_margin_is_not_held_back_by_the_setting() {
     );
 }
 
+/// Records that a render of `clip` in `codec` (no custom arguments), its
+/// frames read at `fps`, wrote `bytes`.
+fn learn(clip: &ClipData, codec: RenderCodec, fps: u32, bytes: u64) {
+    let key = rate_key(clip, codec, "", fps).expect("a clip with a size and frames");
+    record_output_size(key, clip.frame_count, bytes);
+}
+
 /// #120: the first clip of a kind reserves the raw estimate; once one
 /// has finished, later ones reserve its real rate plus the margin,
 /// never more than raw, and only for the same codec and frame size.
 #[test]
 fn reservations_learn_from_finished_renders() {
     // Frame sizes no other test uses, since the rates are session-wide.
-    let first = sized_clip(1234, 567, 100, "single");
+    let first = sized_clip(1234, 567, 100, ClipType::Single);
     let raw = 1234 * 567 * 3 * 100;
     assert_eq!(
-        job_reservation_estimate(&first, RenderCodec::H264Software, ""),
+        reservation_at_rate(&first, RenderCodec::H264Software, "", 300),
         raw
     );
 
-    record_output_size(&first, RenderCodec::H264Software, "", 1_000_000);
-    let later = sized_clip(1234, 567, 200, "single");
+    learn(&first, RenderCodec::H264Software, 300, 1_000_000);
+    let later = sized_clip(1234, 567, 200, ClipType::Single);
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::H264Software, ""),
-        (1_000_000.0 / 100.0 * LEARNED_RATE_MARGIN * 200.0) as u64
+        reservation_at_rate(&later, RenderCodec::H264Software, "", 300),
+        (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // A smaller clip never lowers the rate that's kept.
-    record_output_size(&first, RenderCodec::H264Software, "", 10);
+    learn(&first, RenderCodec::H264Software, 300, 10);
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::H264Software, ""),
-        (1_000_000.0 / 100.0 * LEARNED_RATE_MARGIN * 200.0) as u64
+        reservation_at_rate(&later, RenderCodec::H264Software, "", 300),
+        (1_000_000.0 / 100.0 * INTER_FRAME_RATE_MARGIN * 200.0) as u64
     );
     // Another codec, frame size, custom args or the HUD stream: raw.
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::ProRes, ""),
+        reservation_at_rate(&later, RenderCodec::ProRes, "", 300),
         raw * 2
     );
-    let hud = sized_clip(1234, 567, 200, "hud_only");
+    let hud = sized_clip(1234, 567, 200, ClipType::HudOnly);
     assert_eq!(
-        job_reservation_estimate(&hud, RenderCodec::H264Software, ""),
+        reservation_at_rate(&hud, RenderCodec::H264Software, "", 300),
         raw * 2
     );
-    record_output_size(&first, RenderCodec::Custom, "-c:v mpeg4", 1_000);
+    let custom = rate_key(&first, RenderCodec::Custom, "-c:v mpeg4", 300).unwrap();
+    record_output_size(custom, first.frame_count, 1_000);
     assert_eq!(
-        job_reservation_estimate(&later, RenderCodec::Custom, "-c:v ffv1"),
+        reservation_at_rate(&later, RenderCodec::Custom, "-c:v ffv1", 300),
         raw * 2
     );
     // Never above raw, however much a render wrote.
-    let big = sized_clip(1234, 568, 10, "single");
-    record_output_size(&big, RenderCodec::DnxHr, "", u64::MAX / 4);
+    let big = sized_clip(1234, 568, 10, ClipType::Single);
+    learn(&big, RenderCodec::DnxHr, 300, u64::MAX / 4);
     assert_eq!(
-        job_reservation_estimate(&big, RenderCodec::DnxHr, ""),
+        reservation_at_rate(&big, RenderCodec::DnxHr, "", 300),
         1234 * 568 * 3 * 10
+    );
+}
+
+/// A constant-quality inter-frame codec's size follows the clip, so its
+/// learned rate gets more head-room than an intra codec's (#1853): NVENC
+/// at QP 15 wrote 1.84x more on one 1440p 300 fps clip than on others.
+#[test]
+fn a_constant_qp_codec_reserves_more_headroom_than_an_intra_one() {
+    // A frame size no other test uses, since the rates are session-wide.
+    let clip = sized_clip(1238, 573, 100, ClipType::Single);
+    for codec in [
+        RenderCodec::NvencH264,
+        RenderCodec::NvencHevc,
+        RenderCodec::DnxHr,
+    ] {
+        learn(&clip, codec, 300, 100_000);
+    }
+    let nvenc = reservation_at_rate(&clip, RenderCodec::NvencH264, "", 300);
+    assert_eq!(
+        nvenc,
+        reservation_at_rate(&clip, RenderCodec::NvencHevc, "", 300)
+    );
+    let intra = reservation_at_rate(&clip, RenderCodec::DnxHr, "", 300);
+    assert_eq!(intra, (1000.0 * LEARNED_RATE_MARGIN * 100.0).ceil() as u64);
+    // Room for the 1.84x spread measured, past the intra margin.
+    assert!(nvenc as f64 >= 1000.0 * 1.84 * 100.0, "{nvenc}");
+    assert!(nvenc > intra);
+}
+
+/// #1918: an inter-frame codec writes far more per frame at 60 fps than at
+/// 300, so a rate learned from a 300 fps render is not used for a 60 fps
+/// job at the same frame size, which keeps the raw estimate until a 60 fps
+/// render finishes; nor does a ProRes profile borrow across rates.
+#[test]
+fn a_learned_rate_at_300_fps_is_not_borrowed_for_60_fps() {
+    // A frame size no other test uses, since the rates are session-wide.
+    let clip = sized_clip(1240, 575, 100, ClipType::Single);
+    let raw = 1240 * 575 * 3 * 100;
+    learn(&clip, RenderCodec::NvencH264, 300, 100_000);
+    learn(&clip, RenderCodec::ProRes, 300, 100_000);
+    let learned = (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64;
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 300),
+        learned
+    );
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 60),
+        raw
+    );
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::ProRes422, "", 60),
+        raw,
+        "no ProRes profile borrows a rate learned at another frame rate"
+    );
+    // A 60 fps render teaches the 60 fps rate, and leaves the 300 fps one.
+    learn(&clip, RenderCodec::NvencH264, 60, 400_000);
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 60),
+        (4000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64
+    );
+    assert_eq!(
+        reservation_at_rate(&clip, RenderCodec::NvencH264, "", 300),
+        learned
+    );
+}
+
+/// An NVENC H.264 job for a 100-frame take in `take_folder` at `width` x
+/// `height`, with Render Settings' Source FPS at 300 and resumable renders
+/// off, exporting to `export_dir`.
+fn nvenc_job(take_folder: &Path, export_dir: &Path, width: u32, height: u32) -> RenderJob {
+    let clip = ClipData {
+        frame_count: 100,
+        width,
+        height,
+        ..take_clip(take_folder)
+    };
+    let config = RenderConfig {
+        target_codec: RenderCodec::NvencH264,
+        resumable_renders: false,
+        ..source_copy_config(export_dir)
+    };
+    let (tx, _rx) = mpsc::channel();
+    RenderJob::new(
+        "0".to_string(),
+        clip,
+        config,
+        tx,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+/// Ends `job`'s render as FFmpeg's end does, its file `bytes` long.
+fn end_render(job: &RenderJob, export_dir: &Path, bytes: usize) {
+    let output = OutputNaming::new(job).reserve(job, export_dir, ".mp4");
+    std::fs::write(&output.partial, vec![0u8; bytes]).unwrap();
+    super::ffmpeg_run::name_output(job, &output).expect("the render is named");
+}
+
+/// Writes the take's `dodstudio_take.json`, captured at `capture_fps`.
+fn write_take_file(take_folder: &Path, capture_fps: i32) {
+    let meta = crate::hlcr::take_meta::SessionMeta::new("s", capture_fps);
+    crate::hlcr::take_meta::write(take_folder, &meta).unwrap();
+}
+
+/// #1918 review: a take whose file says 60 fps, rendered with Render
+/// Settings at 300, is read at 60, so its render's end learns the 60 fps
+/// rate, its drive routing reserves it, and the estimate the footer and the
+/// room before a batch ask for, given the setting, finds it; 300 stays raw.
+#[tokio::test]
+async fn a_take_recorded_at_60_fps_is_learned_and_reserved_at_60_with_a_setting_of_300() {
+    let root = scratch("rate_at_recorded_fps");
+    let (take_folder, export_dir) = take_dirs(&root);
+    write_take_file(&take_folder, 60);
+    let job = nvenc_job(&take_folder, &export_dir, 1244, 579);
+    let clip = job.clip.clone();
+    let raw = 1244 * 579 * 3 * 100;
+    end_render(&job, &export_dir, 100_000);
+    let learned = (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64;
+    let nvenc = RenderCodec::NvencH264;
+    assert_eq!(reservation_at_rate(&clip, nvenc, "", 60), learned);
+    assert_eq!(reservation_at_rate(&clip, nvenc, "", 300), raw);
+    assert_eq!(job_reservation_estimate(&clip, nvenc, "", 300), learned);
+    let ledger = Arc::new(Mutex::new(HashMap::new()));
+    let room = reserve_room(&job, &ledger).await;
+    assert!(room.is_some(), "room on the test drive");
+    assert_eq!(ledger.lock().unwrap().values().sum::<u64>(), learned);
+}
+
+/// #1918 review: a take rendered while its capture batch still runs has no
+/// take file when its render starts (#2010), so its frames are read at
+/// Render Settings' rate; a file written during the render does not move
+/// what the render's end learns to the recorded rate.
+#[test]
+fn a_take_file_written_during_the_render_leaves_the_rate_it_learns() {
+    let root = scratch("rate_file_written_late");
+    let (take_folder, export_dir) = take_dirs(&root);
+    let job = nvenc_job(&take_folder, &export_dir, 1246, 581);
+    write_take_file(&take_folder, 60);
+    end_render(&job, &export_dir, 100_000);
+    let learned = (1000.0 * INTER_FRAME_RATE_MARGIN * 100.0).ceil() as u64;
+    let nvenc = RenderCodec::NvencH264;
+    assert_eq!(reservation_at_rate(&job.clip, nvenc, "", 300), learned);
+    assert_eq!(
+        reservation_at_rate(&job.clip, nvenc, "", 60),
+        1246 * 581 * 3 * 100
     );
 }
 
@@ -198,42 +352,42 @@ fn reservations_learn_from_finished_renders() {
 #[test]
 fn a_prores_profile_borrows_another_profiles_rate_until_it_has_its_own() {
     // A frame size no other test uses, since the rates are session-wide.
-    let clip = sized_clip(1236, 571, 100, "single");
+    let clip = sized_clip(1236, 571, 100, ClipType::Single);
     let raw = 1236 * 571 * 3 * 100;
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
+        reservation_at_rate(&clip, RenderCodec::ProResLt, "", 300),
         raw
     );
     // HQ wrote 1000 bytes a frame.
-    record_output_size(&clip, RenderCodec::ProRes, "", 100_000);
+    learn(&clip, RenderCodec::ProRes, 300, 100_000);
     let expect = |ratio: f64| (1000.0 * ratio * LEARNED_RATE_MARGIN * 100.0).ceil() as u64;
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProRes, ""),
+        reservation_at_rate(&clip, RenderCodec::ProRes, "", 300),
         expect(1.0)
     );
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProRes422, ""),
-        expect(0.67)
+        reservation_at_rate(&clip, RenderCodec::ProRes422, "", 300),
+        expect(0.72)
     );
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
-        expect(0.47)
+        reservation_at_rate(&clip, RenderCodec::ProResLt, "", 300),
+        expect(0.42)
     );
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProRes4444, ""),
-        expect(1.5)
+        reservation_at_rate(&clip, RenderCodec::ProRes4444, "", 300),
+        expect(1.35)
     );
     // LT's own measured rate wins over the borrowed one.
-    record_output_size(&clip, RenderCodec::ProResLt, "", 30_000);
+    learn(&clip, RenderCodec::ProResLt, 300, 30_000);
     assert_eq!(
-        job_reservation_estimate(&clip, RenderCodec::ProResLt, ""),
+        reservation_at_rate(&clip, RenderCodec::ProResLt, "", 300),
         (300.0 * LEARNED_RATE_MARGIN * 100.0).ceil() as u64
     );
     // Not for another codec, nor the HUD stream.
-    assert_eq!(job_reservation_estimate(&clip, RenderCodec::DnxHr, ""), raw);
-    let hud = sized_clip(1236, 571, 100, "hud_only");
+    assert_eq!(reservation_at_rate(&clip, RenderCodec::DnxHr, "", 300), raw);
+    let hud = sized_clip(1236, 571, 100, ClipType::HudOnly);
     assert_eq!(
-        job_reservation_estimate(&hud, RenderCodec::ProRes422, ""),
+        reservation_at_rate(&hud, RenderCodec::ProRes422, "", 300),
         raw
     );
 }
@@ -309,7 +463,7 @@ async fn prores_choices_render_with_their_profile() {
         let clip = ClipData {
             clip_name: Some(codec.to_str_id().to_string()),
             take_folder: take_folder.to_string_lossy().into_owned(),
-            clip_type: "single".to_string(),
+            clip_type: ClipType::Single,
             img_folder: "all".to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "t".to_string(),
@@ -319,6 +473,7 @@ async fn prores_choices_render_with_their_profile() {
             date: "-".to_string(),
             video_file: Some("video.avi".to_string()),
             alpha_folder: None,
+            partial: None,
         };
         let config = RenderConfig {
             ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
@@ -391,6 +546,7 @@ fn source_copy_config(export_dir: &Path) -> RenderConfig {
         clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
+        segment_runners: Default::default(),
     }
 }
 
@@ -425,7 +581,7 @@ async fn skip_copies_the_source_video_into_the_export_pool() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -435,6 +591,7 @@ async fn skip_copies_the_source_video_into_the_export_pool() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -479,7 +636,7 @@ async fn a_render_with_no_export_folder_is_refused() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "no-export-take".to_string(),
@@ -489,6 +646,7 @@ async fn a_render_with_no_export_folder_is_refused() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
     let mut config = source_copy_config(&root);
     config.export_directories.clear();
@@ -534,7 +692,7 @@ async fn a_clip_name_names_the_file_and_never_overwrites() {
     let clip = ClipData {
         clip_name: Some("anzio_krod_4k".to_string()),
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -544,6 +702,7 @@ async fn a_clip_name_names_the_file_and_never_overwrites() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     for _ in 0..2 {
@@ -573,7 +732,7 @@ fn a_clip_name_is_cut_to_fit_a_longer_export_folder() {
     let long = PathBuf::from(format!("E:/{}", "f".repeat(100)));
     let clip = ClipData {
         clip_name: Some(long_name.clone()),
-        ..sized_clip(1, 1, 1, "single")
+        ..sized_clip(1, 1, 1, ClipType::Single)
     };
     let room = name_room(short, "-sound", true, ".mov");
     let stem = clip_file_stem(&clip, "-sound", true, room).unwrap();
@@ -606,7 +765,7 @@ fn the_reserved_and_partial_names_are_the_cut_clip_name() {
     let folder = root.join("f".repeat(OUTPUT_PATH_LIMIT - used - 60));
     let clip = ClipData {
         clip_name: Some("x".repeat(200)),
-        ..sized_clip(1, 1, 1, "single")
+        ..sized_clip(1, 1, 1, ClipType::Single)
     };
     let (tx, _rx) = mpsc::channel();
     let job = RenderJob::new(
@@ -657,7 +816,7 @@ async fn skip_is_refused_for_a_hud_clip() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "hud_only".to_string(),
+        clip_type: ClipType::HudOnly,
         img_folder: "hudcolor".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -667,6 +826,7 @@ async fn skip_is_refused_for_a_hud_clip() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: Some("hudalpha".to_string()),
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -701,7 +861,7 @@ async fn a_clip_with_no_audio_source_at_all_is_refused() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -711,6 +871,7 @@ async fn a_clip_with_no_audio_source_at_all_is_refused() {
         date: "-".to_string(),
         video_file: None,
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -746,7 +907,7 @@ async fn skip_is_refused_when_the_source_video_is_missing() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "demo-take-obs".to_string(),
@@ -757,6 +918,7 @@ async fn skip_is_refused_when_the_source_video_is_missing() {
         // Claims a video that was never written.
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -796,7 +958,7 @@ async fn skip_is_refused_when_the_clip_still_has_a_separate_wav() {
     let clip = ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: Some("sound.wav".to_string()),
         base_name: "demo-take".to_string(),
@@ -806,6 +968,7 @@ async fn skip_is_refused_when_the_clip_still_has_a_separate_wav() {
         date: "-".to_string(),
         video_file: Some("video.mp4".to_string()),
         alpha_folder: None,
+        partial: None,
     };
 
     let (tx, rx) = mpsc::channel();
@@ -892,7 +1055,7 @@ fn take_clip(take_folder: &Path) -> ClipData {
     ClipData {
         clip_name: None,
         take_folder: take_folder.to_string_lossy().into_owned(),
-        clip_type: "single".to_string(),
+        clip_type: ClipType::Single,
         img_folder: "all".to_string(),
         wav_file: None,
         base_name: "t".to_string(),
@@ -902,6 +1065,7 @@ fn take_clip(take_folder: &Path) -> ClipData {
         date: "-".to_string(),
         video_file: None,
         alpha_folder: None,
+        partial: None,
     }
 }
 
@@ -928,6 +1092,7 @@ fn describe(updates: &[RenderUpdate]) -> Vec<String> {
             RenderUpdate::Speed(id, s) => format!("{id} speed {s}"),
             RenderUpdate::Status(id, s) => format!("{id} status {s}"),
             RenderUpdate::OutputPath(id, _) => format!("{id} output"),
+            RenderUpdate::Resumed(id, resumed) => format!("{id} resumed {resumed}"),
             RenderUpdate::Finished(id, ok, err) => {
                 format!("{id} finished {ok} {}", err.as_deref().unwrap_or("-"))
             }
@@ -976,7 +1141,7 @@ async fn refusals_before_any_work_send_one_finished_with_their_text() {
     .await;
     only_refusal(
         &updates,
-        &format!("FFmpeg not found at: {}", missing_ffmpeg.display()),
+        &crate::messages::render::ffmpeg_not_found_at(missing_ffmpeg.display()),
     );
 
     // Skip never runs FFmpeg, so a bad path doesn't stop it; the missing
@@ -1000,7 +1165,7 @@ async fn refusals_before_any_work_send_one_finished_with_their_text() {
     );
 
     let mut hud = take_clip(&take_folder);
-    hud.clip_type = "hud_only".to_string();
+    hud.clip_type = ClipType::HudOnly;
     hud.video_file = Some("video.avi".to_string());
     let updates = run(hud, h264("ffmpeg"), false).await;
     only_refusal(
@@ -1016,7 +1181,7 @@ async fn refusals_before_any_work_send_one_finished_with_their_text() {
 
     std::fs::write(take_folder.join("sound.wav"), b"wav").unwrap();
     let mut hud = with_wav.clone();
-    hud.clip_type = "hud_only".to_string();
+    hud.clip_type = ClipType::HudOnly;
     hud.video_file = Some("video.avi".to_string());
     let updates = run(hud, source_copy_config(&export_dir), false).await;
     only_refusal(
@@ -1171,9 +1336,16 @@ fn real_ffmpeg() -> PathBuf {
 
 /// A 10-frame BMP take with a sound.wav, made by FFmpeg.
 fn make_bmp_take(ffmpeg: &Path, take_folder: &Path) {
+    make_bmp_take_sized(ffmpeg, take_folder, "64x48");
+}
+
+/// [`make_bmp_take`] at a frame size: NVENC refuses frames as small as
+/// 64x48.
+fn make_bmp_take_sized(ffmpeg: &Path, take_folder: &Path, size: &str) {
     let made = std::process::Command::new(ffmpeg)
         .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-        .args(["-i", "testsrc2=size=64x48:rate=30:duration=0.334"])
+        .arg("-i")
+        .arg(format!("testsrc2=size={size}:rate=30:duration=0.334"))
         .args(["-frames:v", "10", "-start_number", "0"])
         .arg(take_folder.join("all").join("%05d.bmp"))
         .status()
@@ -1286,6 +1458,41 @@ async fn an_ffmpeg_render_reports_progress_then_finishes() {
         "{text:?}"
     );
     assert_eq!(files_in(&export_dir), vec!["bmp_take.mp4"]);
+}
+
+/// A whole render job finishes with each codec #1853 and #1854 changed:
+/// ProRes through `prores_aw`, both NVENC choices at constant QP. Needs an
+/// NVIDIA GPU as well as FFmpeg.
+#[tokio::test]
+#[ignore = "needs FFmpeg (DOD_FFMPEG) and an NVIDIA GPU"]
+async fn a_render_job_finishes_with_prores_aw_and_both_nvenc_choices() {
+    let ffmpeg = real_ffmpeg();
+    for (codec, file) in [
+        (RenderCodec::ProRes422, "take.mov"),
+        (RenderCodec::NvencH264, "take.mp4"),
+        (RenderCodec::NvencHevc, "take.mp4"),
+    ] {
+        let root = scratch(&format!("ffmpeg_codec_{}", codec.to_str_id()));
+        let (take_folder, export_dir) = take_dirs(&root);
+        make_bmp_take_sized(&ffmpeg, &take_folder, "320x240");
+        let mut clip = take_clip(&take_folder);
+        clip.wav_file = Some("sound.wav".to_string());
+        clip.frame_count = 10;
+        clip.clip_name = Some("take".to_string());
+        let config = RenderConfig {
+            ffmpeg_path: ffmpeg.to_string_lossy().into_owned(),
+            target_codec: codec,
+            fps: 30,
+            ..source_copy_config(&export_dir)
+        };
+        let text = describe(&run(clip, config, false).await);
+        assert_eq!(
+            text.last().map(String::as_str),
+            Some("7 finished true -"),
+            "{codec:?}: {text:?}"
+        );
+        assert_eq!(files_in(&export_dir), vec![file], "{codec:?}");
+    }
 }
 
 /// FFmpeg failing after it has started writing (a broken frame halfway,
@@ -1471,4 +1678,59 @@ fn an_ffmpeg_that_is_not_there_is_logged_as_unread() {
         "{line}"
     );
     assert!(line.ends_with("; resumable renders off"), "{line}");
+}
+
+/// #1739: Uncompressed RGB writes the raw frames themselves, so its
+/// reservation must cover a real file: frames, sound, chunk headers, the
+/// index and row padding (66 px rows pad 2 bytes). Skipped (passes) where
+/// no FFmpeg runs.
+#[test]
+fn uncompressed_rgb_reservation_covers_the_real_file() {
+    let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
+        eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
+        return;
+    };
+    let dir = scratch("uncompressed_rgb_reservation");
+    let wav = dir.join("take.wav");
+    let made = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+        .args(["-i", "sine=duration=2:sample_rate=48000", "-ac", "2"])
+        .arg(&wav)
+        .status()
+        .expect("FFmpeg starts");
+    assert!(made.success(), "FFmpeg failed to write {}", wav.display());
+    let mut clip = sized_clip(66, 50, 60, ClipType::Single);
+    clip.take_folder = dir.to_string_lossy().into_owned();
+    clip.wav_file = Some("take.wav".to_string());
+    let config = RenderConfig {
+        target_codec: RenderCodec::UncompressedRgb,
+        ..RenderConfig::default()
+    };
+    let e = ffmpeg_args::encode_settings(false, &config).unwrap();
+    let out = dir.join("clip.avi");
+    let rendered = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+        .args(["-i", "testsrc2=size=66x50:rate=30", "-i"])
+        .arg(&wav)
+        .args(["-frames:v", "60"])
+        .args(&e.video_args)
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&out)
+        .status()
+        .expect("FFmpeg starts");
+    assert!(
+        rendered.success(),
+        "FFmpeg failed to write {}",
+        out.display()
+    );
+    let real = std::fs::metadata(&out).unwrap().len();
+    let reserved = job_reservation_estimate(&clip, RenderCodec::UncompressedRgb, "", 300);
+    assert!(
+        reserved >= real,
+        "reserved {reserved} bytes for a {real}-byte file"
+    );
+    assert!(
+        real > 66 * 50 * 3 * 60,
+        "the file ({real}) is bigger than its raw frames, or this test proves nothing"
+    );
 }

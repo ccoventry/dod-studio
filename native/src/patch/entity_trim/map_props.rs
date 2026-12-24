@@ -26,7 +26,7 @@ impl MapProps {
         let (offset, length) = dod::map_entities::lump_span(bsp, LUMP_MODELS)?;
         let models = bsp
             .get(offset..offset.saturating_add(length))
-            .ok_or("the models lump runs past the end of the file")?;
+            .ok_or(crate::messages::bsp::MODELS_LUMP_PAST_END)?;
         // `as_chunks` hands out whole 64-byte models, so every read below is
         // inside its chunk; a partial model at the end is left out.
         let centres = models
@@ -48,8 +48,8 @@ impl MapProps {
     /// [`MapProps::parse`] of the file at `path`.
     pub fn from_file(path: &std::path::Path) -> Result<Self, String> {
         let bytes =
-            std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
-        Self::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+            std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
+        Self::parse(&bytes).map_err(|e| crate::messages::path_failed(path.display(), e))
     }
 
     /// The class of the entity drawing brush model `*n`.

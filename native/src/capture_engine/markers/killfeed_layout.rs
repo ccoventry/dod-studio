@@ -3,8 +3,10 @@
 //! layout shows, and every clip the batch records has it.
 //!
 //! The hook sends `[dod-studio] KILLFEED_LAYOUT`, then tab-separated: the
-//! state (`default`, `even`, `waiting`) and, for `waiting`, `reason=`,
-//! `style=` and `why=` fields (`goldsrc-hooks`' `deathmsg/layout_report.rs`
+//! state (`default`, `even`, `waiting`), for `even` and `waiting` the
+//! `atlas=` the hook draws or tried (#2086: overrides, the style's own or
+//! the shared one) and `passed=` when that load passed an atlas over (no HD
+//! frames this session), and for `waiting` `reason=`, `style=` and `why=` fields (`goldsrc-hooks`' `deathmsg/layout_report.rs`
 //! documents them). It sends one per change, and again at each batch's
 //! start. Unknown fields are skipped, so either side can add one; a hook DLL
 //! from before #1339 never sends the line.
@@ -19,14 +21,27 @@ const LABEL: &str = "KILLFEED_LAYOUT";
 pub(super) enum KillfeedLayout {
     /// `layout default`: the game's own, as asked.
     Default,
-    /// `layout even`, drawing.
-    Even,
+    /// `layout even`, drawing from `atlas` (empty from a hook before #2086);
+    /// `passed` names an atlas the hook passed over for having no HD frames
+    /// this session (empty: none), so the clips have another kill feed than
+    /// a build just made.
+    Even { atlas: String, passed: String },
     /// `layout even` asked for, the game's own showing.
     Waiting {
         reason: String,
         style: String,
         why: String,
+        atlas: String,
     },
+}
+
+/// The `key=value` fields after the state, unknown keys skipped.
+fn field<'a>(fields: &[&'a str], key: &str) -> &'a str {
+    fields
+        .iter()
+        .filter_map(|f| f.split_once('='))
+        .find(|(k, _)| k.trim() == key)
+        .map_or("", |(_, v)| v.trim())
 }
 
 /// The report in `label` (the text after the tag), if it is one.
@@ -35,38 +50,35 @@ pub(super) fn parse(label: &str) -> Option<KillfeedLayout> {
     if fields.next()?.trim() != LABEL {
         return None;
     }
-    match fields.next()?.trim() {
+    let state = fields.next()?.trim();
+    let fields: Vec<&str> = fields.collect();
+    let get = |key: &str| field(&fields, key).to_string();
+    match state {
         "default" => Some(KillfeedLayout::Default),
-        "even" => Some(KillfeedLayout::Even),
-        "waiting" => {
-            let (mut reason, mut style, mut why) = (String::new(), String::new(), String::new());
-            for field in fields {
-                let Some((key, value)) = field.split_once('=') else {
-                    continue;
-                };
-                let value = value.trim().to_string();
-                match key.trim() {
-                    "reason" => reason = value,
-                    "style" => style = value,
-                    "why" => why = value,
-                    _ => {}
-                }
-            }
-            Some(KillfeedLayout::Waiting { reason, style, why })
-        }
+        "even" => Some(KillfeedLayout::Even {
+            atlas: get("atlas"),
+            passed: get("passed"),
+        }),
+        "waiting" => Some(KillfeedLayout::Waiting {
+            reason: get("reason"),
+            style: get("style"),
+            why: get("why"),
+            atlas: get("atlas"),
+        }),
         _ => None,
     }
 }
 
 impl KillfeedLayout {
     /// What is wrong and the step that fixes it, for a `waiting` report.
-    fn reason_text(reason: &str, style: &str, why: &str) -> String {
+    fn reason_text(reason: &str, style: &str, why: &str, atlas: &str) -> String {
         match reason {
             "files" => msg::files(why),
             "hd_off" => msg::HD_OFF.to_string(),
-            "no_hd" => msg::no_hd(style),
+            "no_hd" => msg::no_hd(style, atlas),
             "no_names" => msg::NO_NAMES.to_string(),
             "no_hooks" => msg::NO_HOOKS.to_string(),
+            "slots" => msg::SLOTS.to_string(),
             other => msg::unknown(other),
         }
     }
@@ -75,8 +87,14 @@ impl KillfeedLayout {
     /// when there is nothing to warn about (and a shown one goes).
     pub(super) fn warning(&self) -> Option<String> {
         match self {
-            KillfeedLayout::Waiting { reason, style, why } => {
-                Some(msg::warning(&Self::reason_text(reason, style, why)))
+            KillfeedLayout::Waiting {
+                reason,
+                style,
+                why,
+                atlas,
+            } => Some(msg::warning(&Self::reason_text(reason, style, why, atlas))),
+            KillfeedLayout::Even { atlas, passed } if !passed.is_empty() => {
+                Some(msg::passed_over_warning(atlas, passed))
             }
             _ => None,
         }
@@ -86,11 +104,16 @@ impl KillfeedLayout {
     pub(super) fn log_line(&self) -> String {
         match self {
             KillfeedLayout::Default => msg::DEFAULT_LAYOUT_LOG_LINE.to_string(),
-            KillfeedLayout::Even => msg::EVEN_DRAWS_LOG_LINE.to_string(),
-            KillfeedLayout::Waiting { reason, style, why } => {
+            KillfeedLayout::Even { atlas, passed } => msg::even_draws_log_line(atlas, passed),
+            KillfeedLayout::Waiting {
+                reason,
+                style,
+                why,
+                atlas,
+            } => {
                 // The hook's words are the reason itself for `files`.
                 let words = if reason == "files" { "" } else { why };
-                msg::waiting_log_line(&Self::reason_text(reason, style, why), style, words)
+                msg::waiting_log_line(&Self::reason_text(reason, style, why, atlas), style, words)
             }
         }
     }
@@ -135,6 +158,7 @@ mod tests {
         assert!(warn("no_hd").contains("HD_STYLE=anime"));
         assert!(warn("no_names").contains("hud.txt"));
         assert!(warn("no_hooks").contains("icon draw"));
+        assert!(warn("slots").contains("Start the game again"));
         assert!(warn("something_new").contains("(something_new)"));
         // The `files` reason is the hook's words already: not said twice.
         let files = parse("KILLFEED_LAYOUT\twaiting\treason=files\twhy=gone").unwrap();
@@ -144,11 +168,84 @@ mod tests {
     #[test]
     fn the_layout_drawing_or_default_clears_the_warning() {
         let even = parse("KILLFEED_LAYOUT\teven").unwrap();
-        assert_eq!(even, KillfeedLayout::Even);
+        assert_eq!(
+            even,
+            KillfeedLayout::Even {
+                atlas: String::new(),
+                passed: String::new()
+            }
+        );
         assert_eq!(even.warning(), None);
         assert!(even.log_line().contains("the even layout draws"));
         let default = parse("KILLFEED_LAYOUT\tdefault\tnew=1").unwrap();
         assert_eq!(default.warning(), None);
+    }
+
+    /// The atlas the hook draws (#2086) reaches the activity log, and a
+    /// waiting overrides atlas names its own fix, not a style's build.
+    #[test]
+    fn the_atlas_is_named_and_the_overrides_one_gets_its_own_fix() {
+        let even =
+            parse("KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed_ultrasharp").expect("a report");
+        assert_eq!(
+            even,
+            KillfeedLayout::Even {
+                atlas: "dodstudio_killfeed_ultrasharp".to_string(),
+                passed: String::new()
+            }
+        );
+        assert_eq!(even.warning(), None);
+        assert!(
+            even.log_line()
+                .contains("from dodstudio_killfeed_ultrasharp.spr")
+        );
+        let over = parse(
+            "KILLFEED_LAYOUT\twaiting\treason=no_hd\tstyle=anime\tatlas=dodstudio_killfeed_overrides\twhy=x",
+        )
+        .expect("a report");
+        let warning = over.warning().expect("a warning");
+        assert!(warning.contains("--to-overrides"), "{warning}");
+        assert!(!warning.contains("HD_STYLE=anime"), "{warning}");
+        let own = parse(
+            "KILLFEED_LAYOUT\twaiting\treason=no_hd\tstyle=anime\tatlas=dodstudio_killfeed_anime\twhy=x",
+        )
+        .unwrap();
+        assert!(own.warning().unwrap().contains("HD_STYLE=anime"));
+    }
+
+    /// A load that passed a newer atlas over (built while the game was
+    /// open) is logged and warned about: the batch's clips keep the old kill
+    /// feed (#2093's round 3).
+    #[test]
+    fn a_passed_over_atlas_is_logged_and_warned() {
+        let even = parse(
+            "KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed\tpassed=dodstudio_killfeed_ultrasharp",
+        )
+        .expect("a report");
+        let line = even.log_line();
+        assert!(line.contains("from dodstudio_killfeed.spr"), "{line}");
+        assert!(
+            line.contains("dodstudio_killfeed_ultrasharp has no HD frames"),
+            "{line}"
+        );
+        let warning = even.warning().expect("a warning");
+        assert!(
+            warning.contains("dodstudio_killfeed_ultrasharp"),
+            "{warning}"
+        );
+        assert!(warning.contains("restarts"), "{warning}");
+        // A frozen atlas whose frames were deleted is the older look, not a
+        // newer one (#2093's round 4).
+        let frozen = parse(
+            "KILLFEED_LAYOUT\teven\tatlas=dodstudio_killfeed_ultrasharp\tpassed=dodstudio_killfeed_overrides",
+        )
+        .expect("a report");
+        let warning = frozen.warning().expect("a warning");
+        assert!(
+            warning.contains("dodstudio_killfeed_overrides"),
+            "{warning}"
+        );
+        assert!(!warning.contains("newer"), "{warning}");
     }
 
     #[test]

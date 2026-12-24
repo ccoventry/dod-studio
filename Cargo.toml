@@ -42,7 +42,6 @@ serde = { version = "1.0.217", features = ["derive"] }
 serde_json = "1.0.141"
 tabled = "0.20.0"
 tokio = "1.46.1"
-log = "0.4"
 dirs = "5.0"
 # Process lookups go through native::sys::process and the disk-headroom query
 # through native::sys::disk (which has a test against a real drive), so a
@@ -104,6 +103,10 @@ unnecessary_unwrap = "allow"
 # file root.
 unwrap_used = "warn"
 expect_used = "warn"
+# Four or more `bool` parameters make a call read as `f(true, false, true,
+# false)`: name them with an options struct or small enums (#1812;
+# docs/coding_standards.md). Clippy's default limit, 3 bools, is the gate.
+fn_params_excessive_bools = "warn"
 
 [patch.crates-io]
 dem = { path = "./dem-patch" }

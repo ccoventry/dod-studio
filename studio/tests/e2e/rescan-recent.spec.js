@@ -36,6 +36,7 @@ const rows = (page) => page.locator('.rescan-recent-row');
 test('lists each recent session with its outdated demos and time, and a missing file as skipped', async ({ page }) => {
   await gotoHarness(page, TWO);
   await openFromMenu(page);
+  await expect(page.locator('#rescan-recent-cancel-btn')).toHaveText('Not now');
   await expect(rows(page)).toHaveCount(3);
   await expect(rows(page).nth(0)).toContainText('wsod25.json');
   await expect(rows(page).nth(0)).toContainText('2 demos · About 6 s: 2 need a full read.');
@@ -78,7 +79,8 @@ test('Rescan all backs up, rescans and saves each session, with one bar and a li
   const backups = Object.keys(after).filter((p) => p.includes('.before-rescan-'));
   expect(backups).toHaveLength(2);
   // The first save in the new format backs each one up as well.
-  expect(Object.keys(after).filter((p) => p.includes('.before-v2-'))).toHaveLength(2);
+  // Any `v<N>`, so a schema bump doesn't need this test edited (#1646).
+  expect(Object.keys(after).filter((p) => /\.before-v\d+-/.test(p))).toHaveLength(2);
   const saved = JSON.parse(after['D:/p/wsod25.json']);
   const v = await currentVersion(page);
   expect(saved.demos.map((d) => d.highlights_version)).toEqual([v, v]);
@@ -116,6 +118,10 @@ test('unsaved changes are asked about first, and Cancel there rescans nothing', 
   await page.locator('#rescan-recent-start-btn').click();
   await expect(page.locator('#unsaved-changes-modal')).toBeVisible();
   await expect(page.locator('#rescan-recent-modal')).toBeHidden();
+  // Nothing closes here: neutral wording, and the line names the open session (#1747).
+  await expect(page.locator('#unsaved-changes-target')).toHaveText('Save writes to monday.json.');
+  await expect(page.locator('#unsaved-changes-save-btn')).toHaveText('Save');
+  await expect(page.locator('#unsaved-changes-discard-btn')).toHaveText("Don't Save");
   await page.locator('#unsaved-changes-cancel-btn').click();
   expect(await page.evaluate(() => window.__scans)).toEqual([]);
   expect(Object.keys(await files(page))).toHaveLength(2);

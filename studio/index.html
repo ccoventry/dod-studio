@@ -53,6 +53,7 @@
                 <button class="menu-dropdown-item" id="update-check-btn" data-str="FOOTER.CHECK_UPDATES_BUTTON" data-str-title="FOOTER.CHECK_UPDATES_TITLE" title="Check for app updates">Check for Updates</button>
                 <!-- #1013: whats_new.js. -->
                 <button class="menu-dropdown-item" id="whats-new-menu-btn" data-str="WHATS_NEW.MENU_ITEM" data-str-title="WHATS_NEW.MENU_ITEM_TITLE">What's New</button>
+                <button class="menu-dropdown-item" id="report-menu-btn" data-str="REPORT.MENU_ITEM" data-str-title="REPORT.MENU_ITEM_TITLE">Report a problem / Suggest something…</button>
                 <button class="menu-dropdown-item" id="view-logs-btn" data-str="FOOTER.VIEW_LOGS_BUTTON" data-str-title="FOOTER.VIEW_LOGS_TITLE" title="Open today's activity log in Explorer">View Logs</button>
                 <button class="menu-dropdown-item" id="setup-menu-btn" data-str="SETUP.MENU_ITEM" data-str-title="SETUP.MENU_ITEM_TITLE">Setup…</button>
                 <button class="menu-dropdown-item" id="about-menu-btn" data-str="NAV.ABOUT_MENU">About</button>
@@ -106,6 +107,7 @@
               <div class="row-inputs">
                 <button id="add-files-btn" data-str="WORKSPACE.ADD_FILES_BUTTON">+ Add Demo Files</button>
                 <button id="add-folder-btn" data-str="WORKSPACE.ADD_FOLDER_BUTTON">+ Add Folder</button>
+                <button id="find-by-player-btn" data-str="FIND_BY_PLAYER.BUTTON" data-str-title="FIND_BY_PLAYER.BUTTON_TITLE">+ Find by Player</button>
                 <label class="scan-subfolders" data-str-title="WORKSPACE.INCLUDE_SUBFOLDERS_TITLE" title="Ticked: + Add Folder also reads the demos in the folder's subfolders, up to 6 levels down. Unticked: only the demos directly in the folder.">
                   <input type="checkbox" id="scan-include-subfolders" checked />
                   <span data-str="WORKSPACE.INCLUDE_SUBFOLDERS_LABEL">Include subfolders</span>
@@ -219,10 +221,18 @@
                 <span data-str="WORKSPACE.TRACKED_ONLY_LABEL">Tracked only</span>
               </label>
             </div>
-            <!-- Populated by map_warnings.js when a scanned demo needs a map
-                 that is missing or is a different build than it was recorded
-                 on. Stays hidden when the library is complete. -->
-            <div id="map-warning-banner" hidden></div>
+            <!-- missing_demos.js: how many demos are missing, and Look again (#1964). -->
+            <div id="missing-demos-line" class="missing-demos-line" hidden></div>
+            <!-- The needs-attention bar (#2065), filled by queue_attention.js;
+                 hidden while nothing needs attention. Review & fix opens the
+                 window at the end of this page. -->
+            <div id="queue-attention-bar" class="queue-attention-bar" hidden>
+              <span id="queue-attention-text" class="queue-attention-bar-text"></span>
+              <button id="queue-attention-review-btn" class="primary-btn queue-attention-review-btn" data-str="QUEUE_ATTENTION.BAR_BUTTON" data-str-title="QUEUE_ATTENTION.BAR_BUTTON_TITLE">Review &amp; fix</button>
+            </div>
+            <!-- map_warnings.js: which queued demos play on an old map build
+                 from Studio's map builds (#1547). -->
+            <div id="map-builds-note" class="map-builds-note" hidden></div>
             <!-- Setup checklist (#599), setup_card.js: shown while something
                  Start needs is missing; it stands in for the empty queue. -->
             <div id="setup-card" class="setup-card" hidden></div>
@@ -268,6 +278,19 @@
                 <button id="view-telemetry-btn" disabled data-str="HIGHLIGHTS.VIEW_TELEMETRY_BUTTON">View Match Telemetry</button>
               </div>
             </div>
+            <!-- A Launch Preview getting its demo ready: copy_progress.js (#1962). -->
+            <div id="preview-progress" class="preview-progress" role="status" hidden>
+              <div class="scan-status-row">
+                <span id="preview-progress-spinner" class="spinner" style="display: none;"></span>
+                <p id="preview-progress-text" class="status-indicator"></p>
+              </div>
+              <div id="preview-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            </div>
+            <!-- Watch in Game and Test Capture's steps: watch_in_game.js (#2113). -->
+            <div id="watch-progress" class="preview-progress" role="status" hidden>
+              <p id="watch-progress-text" class="status-indicator"></p>
+              <div id="watch-progress-bar" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            </div>
             <div id="detail-streaks-container">
               <p class="placeholder-text" style="color: var(--text-muted);" data-str="HIGHLIGHTS.EMPTY_SELECT_DEMO">Select a demo in the Master List to view its killstreak details.</p>
             </div>
@@ -309,6 +332,8 @@
                 <button id="hl-browse-btn" data-str="CAPTURE_CONFIG.BROWSE_BUTTON">Browse</button>
               </div>
               <div id="hl-path-warning" class="path-warning" style="display: none;"></div>
+              <!-- An engine build the hook DLL wasn't checked against (engine_build_warning.js). -->
+              <div id="hl-build-warning" class="path-warning" style="display: none;"></div>
               <!-- The <mod> of -game <mod> (#402): game_folder_ui.js lists the
                    folders beside hl.exe, or disables the list when it can't. -->
               <div class="input-row" data-str-title="CAPTURE_CONFIG.GAME_FOLDER_TIP" title="The folder beside hl.exe that DoD Studio starts with -game">
@@ -630,7 +655,7 @@
                   <!-- Separate from the `r_decals` init command, which says how
                        many decals the engine keeps. This says whether the
                        pipeline sweeps them between clips. -->
-                  <input type="checkbox" id="config-decal-flush" checked />
+                  <input type="checkbox" id="config-decal-flush" />
                   <label for="config-decal-flush" data-str="CAPTURE_CONFIG.DECAL_FLUSH_LABEL" data-str-title="CAPTURE_CONFIG.DECAL_FLUSH_TITLE">Flush Decals Between Clips</label>
                 </div>
                 <div class="control-group">
@@ -651,15 +676,8 @@
                   <label for="config-auto-clear-logs" data-str="CAPTURE_CONFIG.AUTO_CLEAR_LOGS_LABEL">Auto-clear Logs</label>
                 </div>
                 <div class="control-group">
-                  <input type="checkbox" id="config-auto-clear-previews" />
-                  <label for="config-auto-clear-previews" data-str="CAPTURE_CONFIG.AUTO_CLEAR_PREVIEWS_LABEL">Auto-clear Previews</label>
-                </div>
-                <div class="control-group">
                   <input type="checkbox" id="config-auto-clear-temp-demos" checked />
                   <label for="config-auto-clear-temp-demos" data-str="CAPTURE_CONFIG.AUTO_CLEAR_TEMP_DEMOS_LABEL">Auto-clear Temp Demos</label>
-                </div>
-                <div class="control-group">
-                  <button id="open-clear-previews-btn" data-str="CAPTURE_CONFIG.CLEAR_PREVIEWS_BUTTON">Clear Previews...</button>
                 </div>
               </div>
               <div class="input-row">
@@ -717,6 +735,8 @@
               <div id="init-commands-list" class="list-editor-list"></div>
               <button id="add-init-command-btn" data-str="CAPTURE_CONFIG.ADD_INIT_COMMAND_BUTTON">+ Add Initial Command</button>
               <button id="import-cfg-btn" data-str="CAPTURE_CONFIG.IMPORT_CFG_BUTTON">Import Config...</button>
+              <!-- #478: setting_values.js. Read-only. -->
+              <button id="setting-values-btn" data-str="CAPTURE_CONFIG.SETTING_VALUES_BUTTON" data-str-title="CAPTURE_CONFIG.SETTING_VALUES_BUTTON_TITLE">Show Setting Values...</button>
 
               <div class="input-row" style="margin-top: 16px;">
                 <strong data-str="CAPTURE_CONFIG.CUSTOM_COMMANDS_LABEL">Scheduled Commands (run relative to each highlight):</strong>
@@ -784,13 +804,15 @@
                   <select id="render-codec-select">
                     <option value="prores_422" data-str="RENDER.CODEC_PRORES_422">ProRes 422 (2/3 the size of HQ)</option>
                     <option value="prores" data-str="RENDER.CODEC_PRORES">ProRes 422 HQ</option>
-                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (half the size of HQ)</option>
-                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (1.5x the size of HQ)</option>
+                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (about 2/5 the size of HQ)</option>
+                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (about 1.3x the size of HQ)</option>
                     <option value="dnxhr" data-str="RENDER.CODEC_DNXHR">DNxHR HQ</option>
                     <option value="huffyuv" data-str="RENDER.CODEC_HUFFYUV">HuffYUV (Lossless, AVI)</option>
-                    <option value="uncompressed" data-str="RENDER.CODEC_UNCOMPRESSED">Uncompressed (AVI, huge)</option>
+                    <option value="uncompressed" data-str="RENDER.CODEC_UNCOMPRESSED">Uncompressed 4:2:2 (AVI, huge)</option>
+                    <option value="uncompressed_rgb" data-str="RENDER.CODEC_UNCOMPRESSED_RGB">Uncompressed RGB (AVI, 1.5x the size of 4:2:2)</option>
                     <option value="h264" data-str="RENDER.CODEC_H264">H.264 (Software, MP4)</option>
                     <option value="h264_nvenc" data-str="RENDER.CODEC_H264_NVENC">H.264 (NVENC GPU, MP4)</option>
+                    <option value="hevc_nvenc" data-str="RENDER.CODEC_HEVC_NVENC">HEVC (NVENC GPU, MP4)</option>
                     <option value="custom" data-str="RENDER.CODEC_CUSTOM">Custom (paste FFmpeg args)</option>
                   </select>
                   <!-- Filled from the selected codec by codec_hint.js. -->
@@ -859,12 +881,14 @@
                     <option value="render_tab" data-str="FINISH.CODEC_RENDER_TAB">Same as the Codec setting above</option>
                     <option value="prores_422" data-str="RENDER.CODEC_PRORES_422">ProRes 422 (2/3 the size of HQ)</option>
                     <option value="prores" data-str="RENDER.CODEC_PRORES">ProRes 422 HQ</option>
-                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (half the size of HQ)</option>
-                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (1.5x the size of HQ)</option>
+                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (about 2/5 the size of HQ)</option>
+                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (about 1.3x the size of HQ)</option>
                     <option value="dnxhr" data-str="RENDER.CODEC_DNXHR">DNxHR HQ</option>
                     <option value="h264" data-str="RENDER.CODEC_H264">H.264 (Software, MP4)</option>
                     <option value="h264_nvenc" data-str="RENDER.CODEC_H264_NVENC">H.264 (NVENC GPU, MP4)</option>
+                    <option value="hevc_nvenc" data-str="RENDER.CODEC_HEVC_NVENC">HEVC (NVENC GPU, MP4)</option>
                   </select>
+                  <p id="config-finish-codec-obs-hint" class="setting-hint" hidden></p>
                 </div>
                 <div class="control-group">
                   <label for="config-finish-codec-video" data-str="FINISH.CODEC_VIDEO_LABEL" data-str-title="FINISH.CODEC_TITLE">Video clips:</label>
@@ -872,12 +896,14 @@
                     <option value="render_tab" data-str="FINISH.CODEC_RENDER_TAB">Same as the Codec setting above</option>
                     <option value="prores_422" data-str="RENDER.CODEC_PRORES_422">ProRes 422 (2/3 the size of HQ)</option>
                     <option value="prores" data-str="RENDER.CODEC_PRORES">ProRes 422 HQ</option>
-                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (half the size of HQ)</option>
-                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (1.5x the size of HQ)</option>
+                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (about 2/5 the size of HQ)</option>
+                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (about 1.3x the size of HQ)</option>
                     <option value="dnxhr" data-str="RENDER.CODEC_DNXHR">DNxHR HQ</option>
                     <option value="h264" data-str="RENDER.CODEC_H264">H.264 (Software, MP4)</option>
                     <option value="h264_nvenc" data-str="RENDER.CODEC_H264_NVENC">H.264 (NVENC GPU, MP4)</option>
+                    <option value="hevc_nvenc" data-str="RENDER.CODEC_HEVC_NVENC">HEVC (NVENC GPU, MP4)</option>
                   </select>
+                  <p id="config-finish-codec-video-hint" class="setting-hint" hidden></p>
                 </div>
                 <div class="control-group">
                   <label for="config-finish-codec-frames" data-str="FINISH.CODEC_FRAMES_LABEL" data-str-title="FINISH.CODEC_TITLE">Frame sequence clips:</label>
@@ -885,12 +911,14 @@
                     <option value="render_tab" data-str="FINISH.CODEC_RENDER_TAB">Same as the Codec setting above</option>
                     <option value="prores_422" data-str="RENDER.CODEC_PRORES_422">ProRes 422 (2/3 the size of HQ)</option>
                     <option value="prores" data-str="RENDER.CODEC_PRORES">ProRes 422 HQ</option>
-                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (half the size of HQ)</option>
-                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (1.5x the size of HQ)</option>
+                    <option value="prores_lt" data-str="RENDER.CODEC_PRORES_LT">ProRes 422 LT (about 2/5 the size of HQ)</option>
+                    <option value="prores_4444" data-str="RENDER.CODEC_PRORES_4444">ProRes 4444 (about 1.3x the size of HQ)</option>
                     <option value="dnxhr" data-str="RENDER.CODEC_DNXHR">DNxHR HQ</option>
                     <option value="h264" data-str="RENDER.CODEC_H264">H.264 (Software, MP4)</option>
                     <option value="h264_nvenc" data-str="RENDER.CODEC_H264_NVENC">H.264 (NVENC GPU, MP4)</option>
+                    <option value="hevc_nvenc" data-str="RENDER.CODEC_HEVC_NVENC">HEVC (NVENC GPU, MP4)</option>
                   </select>
+                  <p id="config-finish-codec-frames-hint" class="setting-hint" hidden></p>
                 </div>
               </div>
               <!-- "Render while capturing" (#861) — render_while_capturing.js.
@@ -1070,8 +1098,20 @@
               <button id="export-vegas-edl-btn" data-str="RENDER.EXPORT_EDL_BUTTON" data-str-title="RENDER.EXPORT_EDL_TITLE">Export VEGAS EDL…</button>
               <button id="export-project-edl-btn" data-str="RENDER.EXPORT_PROJECT_EDL_BUTTON" data-str-title="RENDER.EXPORT_PROJECT_EDL_TITLE">Export Project to VEGAS…</button>
               <button id="find-moved-videos-btn" data-str="RENDER.FIND_MOVED_BUTTON" data-str-title="RENDER.FIND_MOVED_TITLE">Find Moved Videos</button>
-              <button id="vegas-script-install-btn" data-str="RENDER.VEGAS_SCRIPT_BUTTON" data-str-title="RENDER.VEGAS_SCRIPT_TITLE">Add Nameplate Script to VEGAS</button>
+              <button id="vegas-script-install-btn" data-str="RENDER.VEGAS_SCRIPT_BUTTON" data-str-title="RENDER.VEGAS_SCRIPT_TITLE">Add Scripts to VEGAS</button>
+              <!-- #1527: one-off clean-up of folders holding only dodstudio_take.json. -->
+              <button id="tidy-take-folders-btn" data-str="RENDER.TIDY_TAKES_BUTTON" data-str-title="RENDER.TIDY_TAKES_TITLE">Tidy Take Folders…</button>
             </div>
+            <div id="take-tidy-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            <p id="take-tidy-status" class="combine-plan" aria-live="polite"></p>
+            <button id="take-tidy-cancel-btn" data-str="RENDER.TIDY_TAKES_CANCEL_BUTTON" hidden>Cancel</button>
+            <!-- #1514: relink a VEGAS project made before the clips moved. -->
+            <div class="action-row" style="margin-top: 4px; align-items: center; gap: 6px;">
+              <button id="vegas-relink-export-btn" data-str="RENDER.RELINK_EXPORT_BUTTON" data-str-title="RENDER.RELINK_EXPORT_TITLE">Export VEGAS Relink List…</button>
+              <button id="vegas-relink-backup-btn" data-str="RENDER.RELINK_BACKUP_BUTTON" data-str-title="RENDER.RELINK_BACKUP_TITLE">From a Project Backup…</button>
+            </div>
+            <div id="vegas-relink-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+            <p id="vegas-relink-status" class="combine-plan" aria-live="polite"></p>
             <div id="export-project-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
             <p id="export-project-status" class="combine-plan" aria-live="polite"></p>
             <div id="find-moved-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
@@ -1302,6 +1342,51 @@
                       </tr>
                     </thead>
                     <tbody id="repair-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <!-- Old protocol-47 demos (#1553): p47_convert_pane.js. Listed by the
+                 same Find; converted in place, the original kept as <name>_p47.dem. -->
+            <div class="egui-panel" style="margin-top: 10px;">
+              <div class="panel-header">
+                <h3 data-str="P47.TITLE">Old Protocol-47 Demos</h3>
+              </div>
+              <div class="panel-body">
+                <p class="split-hint" data-str="P47.HINT"></p>
+                <div class="row-inputs">
+                  <button id="p47-convert-btn" class="primary-btn" disabled data-str="P47.CONVERT_BUTTON">Convert Checked</button>
+                  <button id="p47-undo-last-btn" disabled data-str="P47.UNDO_LAST_BUTTON">Undo Last Convert</button>
+                  <button id="p47-cancel-btn" disabled data-str="P47.CANCEL_BUTTON">Cancel</button>
+                </div>
+                <div id="p47-progress" class="split-progress" style="display: none;"><div class="progress-bar-container"><div class="progress-bar-fill" style="width: 0%;"></div></div><span class="split-progress-text"></span></div>
+                <p id="p47-status" class="status-indicator"></p>
+                <div id="p47-waiting" class="status-indicator" hidden></div>
+                <div class="table-wrapper" style="max-height: max(200px, calc(50vh - 200px));">
+                  <table id="p47-table" class="analyzer-table repair-table">
+                    <thead>
+                      <tr>
+                        <th><input type="checkbox" id="p47-select-all" checked /></th>
+                        <th data-str="P47.COL_DEMO">Demo</th>
+                        <th data-str="P47.COL_SIZE">Size</th>
+                        <th data-str="P47.COL_NOTE">Already converted</th>
+                        <th data-str="P47.COL_RESULT">Convert</th>
+                      </tr>
+                    </thead>
+                    <tbody id="p47-body"></tbody>
+                  </table>
+                </div>
+                <h4 id="p47-converted-title" data-str="P47.CONVERTED_TITLE" hidden>Converted here</h4>
+                <div class="table-wrapper" id="p47-converted-wrap" hidden>
+                  <table class="analyzer-table repair-table">
+                    <thead>
+                      <tr>
+                        <th data-str="P47.COL_DEMO">Demo</th>
+                        <th data-str="P47.COL_KEPT">Original kept as</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody id="p47-converted-body"></tbody>
                   </table>
                 </div>
               </div>
@@ -1950,6 +2035,7 @@
               <div id="analyzer-multimap-banner" class="analyzer-warning-banner analyzer-multimap-banner" hidden></div>
               <div id="analyzer-damage-banner" class="analyzer-warning-banner" hidden></div>
               <div id="analyzer-camera-banner" class="analyzer-warning-banner" hidden></div>
+              <div id="analyzer-map-build-banner" class="analyzer-warning-banner" hidden></div>
               <div id="analyzer-tab-content" class="analyzer-tab-content">
                 <p class="analyzer-empty" data-str="ANALYZER.EMPTY_PICK_DEMO">Pick a folder and demo on the left, browse for a file, or select one from the Workspace and click "View Match Telemetry".</p>
               </div>
@@ -1988,6 +2074,8 @@
           <p id="obs-drop-rate" class="status-text" hidden></p>
           <!-- The kill feed's even layout can't draw in the batch's game (#1339). -->
           <p id="killfeed-layout-warning" class="status-text" hidden></p>
+          <!-- Demos the game's batch skipped, and why (#2025). -->
+          <p id="skipped-demos-warning" class="status-text" hidden></p>
           <p id="disk-space-warning-banner" style="display: none; color: var(--danger); font-weight: 600; white-space: pre-line;"></p>
           <div id="capture-progress-container" class="progress-bar-container" style="display: none;">
             <div id="capture-progress-bar" class="progress-bar-fill"></div>
@@ -2053,7 +2141,6 @@
         </p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="process-modal-force-relaunch-btn" class="primary-btn" data-str="PROCESS_DETECTOR_MODAL.FORCE_RELAUNCH_BUTTON">Force Relaunch</button>
-          <button id="process-modal-copy-command-btn" data-str="PROCESS_DETECTOR_MODAL.COPY_VIEW_COMMAND_BUTTON">Copy View Command</button>
           <button id="process-modal-cancel-btn" data-str="PROCESS_DETECTOR_MODAL.CANCEL_BUTTON">Cancel</button>
         </div>
       </div>
@@ -2067,6 +2154,7 @@
       <div class="modal-content" style="max-width: 480px; padding: 20px;">
         <h2 id="clear-all-title" data-str="CLEAR_ALL_MODAL.TITLE_DEFAULT">Clear All Demos</h2>
         <p id="clear-all-summary"></p>
+        <p id="clear-all-target"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="clear-all-save-first-btn" class="primary-btn" data-str="CLEAR_ALL_MODAL.SAVE_SESSION_FIRST_BUTTON">Save Session First</button>
           <button id="clear-all-confirm-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="CLEAR_ALL_MODAL.CLEAR_ANYWAY_DEFAULT">Clear Anyway</button>
@@ -2082,6 +2170,7 @@
       <div class="modal-content" style="max-width: 480px; padding: 20px;">
         <h2 id="unsaved-changes-title" data-str="UNSAVED_CHANGES_MODAL.TITLE">Unsaved Changes</h2>
         <p id="unsaved-changes-summary" data-str="UNSAVED_CHANGES_MODAL.MESSAGE">DoD Studio has unsaved changes. Save your session before closing?</p>
+        <p id="unsaved-changes-target"></p>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
           <button id="unsaved-changes-save-btn" class="primary-btn" data-str="UNSAVED_CHANGES_MODAL.SAVE_BUTTON">Save & Close</button>
           <button id="unsaved-changes-discard-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" data-str="UNSAVED_CHANGES_MODAL.DISCARD_BUTTON">Close Without Saving</button>
@@ -2161,6 +2250,40 @@
       </div>
     </div>
 
+    <!-- The setting values view (#478): setting_values.js fills it. -->
+    <div id="setting-values-modal" class="modal" style="display: none;">
+      <div class="modal-content setting-values-content">
+        <h2 data-str="SETTING_VALUES.TITLE">Setting Values</h2>
+        <p class="setting-values-source"></p>
+        <div class="setting-values-notes"></div>
+        <div class="setting-values-controls">
+          <label data-str-title="SETTING_VALUES.ONLY_CHANGED_TITLE"><input type="checkbox" id="setting-values-only-changed" /> <span data-str="SETTING_VALUES.ONLY_CHANGED_LABEL">Only settings changed from their default</span></label>
+          <input type="text" id="setting-values-search" data-str-placeholder="SETTING_VALUES.SEARCH_PLACEHOLDER" placeholder="Filter by name" style="width: 200px;" />
+        </div>
+        <div class="setting-values-legend"></div>
+        <div class="setting-values-table-wrap">
+          <table class="setting-values-table">
+            <thead>
+              <tr>
+                <th data-str="SETTING_VALUES.COLUMN_SETTING">Setting</th>
+                <th class="setting-values-col-value" data-str="SETTING_VALUES.COLUMN_VALUE">Value</th>
+                <th data-str="SETTING_VALUES.COLUMN_DEFAULT">Default</th>
+                <th data-str="SETTING_VALUES.COLUMN_SET_BY">Set by</th>
+                <th class="setting-values-col-other" data-str="SETTING_VALUES.COLUMN_ALSO">Also stated</th>
+              </tr>
+            </thead>
+            <tbody class="setting-values-body"></tbody>
+          </table>
+        </div>
+        <div class="setting-values-count"></div>
+        <div class="setting-values-not-settings" hidden></div>
+        <div style="display: flex; gap: 8px; margin-top: 12px; justify-content: flex-end;">
+          <button id="setting-values-refresh" data-str="SETTING_VALUES.REFRESH_BUTTON">Refresh</button>
+          <button id="setting-values-close" data-str="SETTING_VALUES.CLOSE_BUTTON">Close</button>
+        </div>
+      </div>
+    </div>
+
     <div id="render-error-log-modal" class="modal" style="display: none;">
       <div class="modal-content" style="max-width: 640px; padding: 20px;">
         <h2 id="render-error-log-title" data-str="ERROR_LOG_MODAL.TITLE_DEFAULT">FFmpeg Error Log</h2>
@@ -2187,37 +2310,75 @@
       </div>
     </div>
 
-    <!-- Clear Previews — audits <hl>/dod for orphaned *_preview.dem bookmark
-         previews (identified by their hidden .dodstudio_preview sidecar) and
-         lets the user purge them. -->
-    <div id="clear-previews-modal" class="modal" style="display: none;">
-      <div class="modal-content" style="max-width: 640px; padding: 20px;">
-        <div class="panel-header flex-between">
-          <h2 data-str="CLEAR_PREVIEWS_MODAL.TITLE">Clear Previews</h2>
-          <button id="clear-previews-select-all-btn" data-str="CLEAR_PREVIEWS_MODAL.SELECT_ALL_BUTTON">Select All</button>
+    <!-- Review & fix (#2065): every demo that needs something, grouped by
+         issue; filled by queue_attention.js. The maps part is map_warnings.js's:
+         populated when a scanned demo needs a map that is missing or is a
+         different build than it was recorded on, hidden when the library is
+         complete. -->
+    <div id="queue-attention-modal" class="modal" style="display: none;">
+      <div class="modal-content find-by-player queue-attention-window" style="max-width: 980px; padding: 20px;">
+        <h2 data-str="QUEUE_ATTENTION.TITLE">Needs attention</h2>
+        <p class="status-text" data-str="QUEUE_ATTENTION.INTRO"></p>
+        <div class="queue-attention-body">
+          <div id="map-warning-banner" hidden></div>
+          <div id="queue-attention-rows"></div>
+          <p id="queue-attention-clear" class="status-text" hidden data-str="QUEUE_ATTENTION.ALL_CLEAR"></p>
         </div>
-        <p id="clear-previews-status" class="status-text" data-str="CLEAR_PREVIEWS_MODAL.SCANNING_STATUS">Scanning for orphaned preview demos...</p>
-        <div class="table-wrapper" style="max-height: 360px;">
-          <table id="clear-previews-table">
+        <div class="find-by-player-actions find-by-player-footer">
+          <button id="queue-attention-close-btn" data-str="QUEUE_ATTENTION.CLOSE">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Find by Player (#2061): every demo a player is in, under the
+         project's folders and any added; filled by find_by_player.js. -->
+    <div id="find-by-player-modal" class="modal" style="display: none;">
+      <div class="modal-content find-by-player" style="max-width: 980px; padding: 20px;">
+        <h2 data-str="FIND_BY_PLAYER.TITLE">Find by Player</h2>
+        <p class="status-text" data-str="FIND_BY_PLAYER.INTRO"></p>
+        <div class="find-by-player-grid">
+          <label for="find-by-player-query" data-str="FIND_BY_PLAYER.QUERY_LABEL">Player</label>
+          <input type="text" id="find-by-player-query" spellcheck="false" data-str-placeholder="FIND_BY_PLAYER.QUERY_PLACEHOLDER" />
+        </div>
+        <div class="find-by-player-kinds">
+          <label><input type="checkbox" class="find-by-player-kind" value="recorded" checked /> <span data-str="FIND_BY_PLAYER.KIND_RECORDED"></span></label>
+          <label><input type="checkbox" class="find-by-player-kind" value="inHltv" checked /> <span data-str="FIND_BY_PLAYER.KIND_IN_HLTV"></span></label>
+          <label><input type="checkbox" class="find-by-player-kind" value="inPov" /> <span data-str="FIND_BY_PLAYER.KIND_IN_POV"></span></label>
+        </div>
+        <div class="panel-header flex-between">
+          <h3 data-str="FIND_BY_PLAYER.FOLDERS_LABEL">Folders</h3>
+          <button id="find-by-player-add-folder-btn" data-str="FIND_BY_PLAYER.ADD_FOLDER_BUTTON">Add Folder…</button>
+        </div>
+        <ul id="find-by-player-folders" class="find-by-player-folders"></ul>
+        <label class="find-by-player-cloud"><input type="checkbox" id="find-by-player-cloud" /> <span data-str="FIND_BY_PLAYER.CLOUD_LABEL"></span></label>
+        <div class="find-by-player-actions">
+          <button id="find-by-player-search-btn" data-str="FIND_BY_PLAYER.SEARCH_BUTTON">Search</button>
+          <button id="find-by-player-cancel-btn" disabled data-str="FIND_BY_PLAYER.CANCEL_BUTTON">Cancel</button>
+          <span id="find-by-player-status" class="status-text"></span>
+        </div>
+        <div id="find-by-player-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+        <p id="find-by-player-match-legend" class="status-text find-by-player-match-legend" hidden data-str="FIND_BY_PLAYER.MATCH_LEGEND"></p>
+        <div class="table-wrapper find-by-player-table-wrap">
+          <table id="find-by-player-table">
             <thead>
               <tr>
                 <th></th>
-                <th data-str="CLEAR_PREVIEWS_MODAL.TABLE_HEADER_FILE">File</th>
-                <th data-str="CLEAR_PREVIEWS_MODAL.TABLE_HEADER_SIZE">Size</th>
-                <th data-str="CLEAR_PREVIEWS_MODAL.TABLE_HEADER_MODIFIED">Modified</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_TYPE">Type</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_MAP">Map</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_LENGTH">Length</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_AS">Their name</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_FILE">File</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_IN_PROJECT">In project</th>
+                <th data-str="FIND_BY_PLAYER.HEADER_MATCH" data-str-title="FIND_BY_PLAYER.MATCH_TITLE">Same match</th>
               </tr>
             </thead>
-            <tbody id="clear-previews-body">
-              <tr>
-                <td colspan="4" class="table-empty" data-str="CLEAR_PREVIEWS_MODAL.SCANNING_ROW">Scanning...</td>
-              </tr>
-            </tbody>
+            <tbody id="find-by-player-body"></tbody>
           </table>
         </div>
-        <div id="clear-previews-footer" style="padding: 4px 8px; font-size: 11px; color: var(--text-muted); border-top: 1px solid var(--border-color);" data-str="CLEAR_PREVIEWS_MODAL.FOOTER_DEFAULT">Found: 0 | Reclaimable: 0.00 GB</div>
-        <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end; flex-wrap: wrap;">
-          <button id="clear-previews-delete-btn" style="color: var(--danger-hot); border-color: var(--danger-hot);" disabled data-str="CLEAR_PREVIEWS_MODAL.DELETE_SELECTED_BUTTON">Delete Selected</button>
-          <button id="clear-previews-close-btn" data-str="CLEAR_PREVIEWS_MODAL.CLOSE_BUTTON">Close</button>
+        <div class="find-by-player-actions find-by-player-footer">
+          <button id="find-by-player-select-new-btn" disabled data-str="FIND_BY_PLAYER.SELECT_NEW_BUTTON" data-str-title="FIND_BY_PLAYER.SELECT_NEW_TITLE">Select all not in project</button>
+          <button id="find-by-player-add-btn" disabled>Add to Project</button>
+          <button id="find-by-player-close-btn" data-str="FIND_BY_PLAYER.CLOSE_BUTTON">Close</button>
         </div>
       </div>
     </div>
@@ -2294,7 +2455,6 @@
         </div>
         <!-- #1013: the pending update's notes, whats_new.js showPendingNotes. -->
         <div id="update-modal-notes" class="update-modal-notes" hidden>
-          <h3 data-str="WHATS_NEW.PENDING_TITLE">What's in it</h3>
           <div id="update-modal-notes-body" class="release-notes"></div>
         </div>
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
@@ -2338,6 +2498,62 @@
         <div style="display: flex; gap: 8px; margin-top: 16px; justify-content: flex-end;">
           <button id="whats-new-fetch-btn" data-str="WHATS_NEW.FETCH_BUTTON" data-str-title="WHATS_NEW.FETCH_TITLE" hidden>Read GitHub's list</button>
           <button id="whats-new-close-btn" data-str="UPDATE_MODAL.CLOSE_BUTTON">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Report a problem / Suggest something (#934), report_problem.js: the
+         file and version lists are drawn by the module. -->
+    <div id="report-modal" class="modal" style="display: none;">
+      <div class="modal-content report-content" role="dialog" aria-labelledby="report-title">
+        <h2 id="report-title" data-str="REPORT.TITLE">Report a problem or suggest something</h2>
+        <div class="report-scroll">
+          <fieldset class="report-choice">
+            <legend data-str="REPORT.KIND_LABEL">This is</legend>
+            <label><input type="radio" name="report-kind" value="problem" checked /> <span data-str="REPORT.KIND_PROBLEM">A problem</span></label>
+            <label><input type="radio" name="report-kind" value="suggestion" /> <span data-str="REPORT.KIND_SUGGESTION">A suggestion</span></label>
+          </fieldset>
+          <fieldset class="report-choice" id="report-where">
+            <legend data-str="REPORT.WHERE_LABEL">Where did it happen?</legend>
+            <label><input type="radio" name="report-where" value="studio" checked /> <span data-str="REPORT.WHERE_STUDIO">In Studio</span></label>
+            <label><input type="radio" name="report-where" value="game" /> <span data-str="REPORT.WHERE_GAME">In the game</span></label>
+            <label><input type="radio" name="report-where" value="capture" /> <span data-str="REPORT.WHERE_CAPTURE">A capture or a render</span></label>
+          </fieldset>
+          <label class="report-label" for="report-description" data-str="REPORT.DESCRIPTION_LABEL">What happened, or what would you like?</label>
+          <textarea id="report-description" class="report-description" rows="6"></textarea>
+          <h3 data-str="REPORT.FILES_LABEL">Attach</h3>
+          <ul id="report-files" class="report-files"></ul>
+          <!-- Looking for the logs / none found: drawn by report_problem.js. -->
+          <p id="report-files-status" class="status-text" hidden></p>
+          <h3 data-str="REPORT.VERSIONS_LABEL">Always included</h3>
+          <ul id="report-versions" class="report-versions"></ul>
+          <p class="report-privacy" data-str="REPORT.PRIVACY"></p>
+          <!-- Whether Studio asks to report a crash it finds (crash_notice.js). -->
+          <fieldset class="report-choice" id="report-crash-prompt">
+            <legend data-str="REPORT.CRASH_PROMPT_LABEL">After a crash</legend>
+            <label><input type="radio" name="report-crash-prompt" value="ask" checked /> <span data-str="REPORT.CRASH_PROMPT_ASK">Ask me to report it</span></label>
+            <label><input type="radio" name="report-crash-prompt" value="off" /> <span data-str="REPORT.CRASH_PROMPT_OFF">Don't ask</span></label>
+          </fieldset>
+          <div id="report-progress" class="report-progress" hidden>
+            <div class="progress-bar-container"><div class="progress-bar-fill"></div></div>
+            <p id="report-progress-text" class="status-text"></p>
+          </div>
+          <div id="report-saved" class="report-saved" hidden>
+            <p id="report-saved-text"></p>
+            <p id="report-files-gone" class="report-too-big" hidden></p>
+            <p id="report-too-big" class="report-too-big" hidden></p>
+            <div class="report-send-buttons">
+              <button id="report-github-btn" data-str="REPORT.GITHUB_BUTTON" data-str-title="REPORT.GITHUB_TITLE">Open a GitHub issue</button>
+              <button id="report-other-way-btn" data-str="REPORT.OTHER_WAY_BUTTON" data-str-title="REPORT.OTHER_WAY_TITLE">Show the file and copy the text</button>
+            </div>
+            <p class="report-public" data-str="REPORT.GITHUB_PUBLIC"></p>
+            <p id="report-next" class="report-next"></p>
+          </div>
+        </div>
+        <div class="report-footer">
+          <button id="report-new-btn" class="report-new-btn" data-str="REPORT.NEW_BUTTON" data-str-title="REPORT.NEW_TITLE" hidden>Start a new report</button>
+          <button id="report-close-btn" data-str="REPORT.CLOSE_BUTTON">Close</button>
+          <button id="report-save-btn" class="primary-btn" data-str="REPORT.SAVE_BUTTON" disabled>Save report…</button>
         </div>
       </div>
     </div>

@@ -11,7 +11,7 @@ import { BYTES_PER_MB, BYTES_PER_GB, BYTES_PER_TB } from './byte_size.js';
 export const SETUP_STEPS = ['hl', 'hlae', 'ffmpeg', 'captures', 'renders', 'demos'];
 
 /** The steps Start Capture Batch needs; the others are optional. */
-export const REQUIRED_STEPS = ['hl', 'hlae', 'captures'];
+const REQUIRED_STEPS = ['hl', 'hlae', 'captures'];
 
 /**
  * Whether `hlPath` is the hl.exe in Steam's own `steamapps/common/Half-Life`

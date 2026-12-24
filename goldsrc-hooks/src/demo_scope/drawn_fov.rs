@@ -73,6 +73,16 @@ fn entry_site() -> Result<usize, String> {
     Ok(found)
 }
 
+/// `gHUD.m_iFOV`'s address (the zoom DoD's scope is drawn for), scanning
+/// `client.dll` the first time. Read only: nothing is patched.
+pub(crate) fn hud_fov_address() -> Result<usize, String> {
+    entry_site()?;
+    match HUD_FOV_ADDRESS.load(Ordering::Acquire) {
+        0 => Err("the HUD's FOV operand is empty".to_string()),
+        at => Ok(at),
+    }
+}
+
 /// Points the test's `in_fov` read at [`DRAWN_FOV`] (`drawn`, a POV demo)
 /// or back at `in_fov`. Returns whether it wrote.
 pub(super) fn point(drawn: bool) -> Result<bool, String> {
@@ -91,8 +101,9 @@ pub(super) fn point(drawn: bool) -> Result<bool, String> {
 /// tangent terms, to the zoom than to an unzoomed 90. A zoomed frame is
 /// `hud_fov` wide, or a little wider when the engine widens it for the
 /// screen (`gl_widescreen_yfov`); an unzoomed one is 90 or wider (HLAE's
-/// `mirv_fov 105`).
-fn drawn_zoomed(hud_fov: i32, drawn_tan: f32) -> bool {
+/// `mirv_fov 105`). `ds_view_gun_fov` asks the same of the gun's frame
+/// (#1407).
+pub(crate) fn drawn_zoomed(hud_fov: i32, drawn_tan: f32) -> bool {
     if !(1..90).contains(&hud_fov) || !drawn_tan.is_finite() || drawn_tan <= 0.0 {
         return false;
     }

@@ -4,6 +4,13 @@ use std::path::{Path, PathBuf};
 /// Name of this app's directory under `%APPDATA%`.
 pub const APPDATA_DIR_NAME: &str = "dod-studio";
 
+/// The environment variable every game launch passes [`get_appdata_dir`] in,
+/// so the hook DLL reads and writes the files it shares with Studio in this
+/// Studio's folder, a test Studio's included (#1923). Mirrors
+/// `goldsrc-hooks/src/data_folder.rs`' `DATA_DIR_ENV`; a test checks they
+/// agree.
+pub const HOOK_DATA_DIR_ENV: &str = "DOD_STUDIO_DATA_DIR";
+
 /// What it was called before #257. Migrated from, never written to.
 pub const LEGACY_APPDATA_DIR_NAME: &str = "dod-tools";
 
@@ -92,7 +99,7 @@ impl AppDataMigration {
 /// Moves `%APPDATA%\dod-tools`'s contents into `%APPDATA%\dod-studio` (#257).
 ///
 /// Moves **entry by entry** rather than renaming the directory, which matters
-/// more than it looks: any binary that logs -- `preview_cli`, a test, the
+/// more than it looks: any binary that logs -- `dod-studio-cli`, a test, the
 /// companion DLL -- creates `dod-studio/logs` the first time it runs. A
 /// whole-directory rename would see the destination already exists, decline,
 /// and strand `settings.json` in the old folder forever. Per-entry means the
@@ -182,8 +189,11 @@ fn merge_dir_entries(
     }
 }
 
-/// Extension of the hidden sidecar that marks a `_preview.dem` as this app's.
-pub const PREVIEW_SIDECAR_EXT: &str = "dodstudio_preview";
+/// Extension of the hidden sidecar that marks a `_preview.dem` an older Studio
+/// patched for Launch Preview as this app's. Only [`remove_old_previews`]
+/// reads it, to clear those copies off players' disks; nothing writes one
+/// (#2269).
+const PREVIEW_SIDECAR_EXT: &str = "dodstudio_preview";
 
 /// The pre-#257 spelling. Read, never written.
 ///
@@ -198,9 +208,6 @@ pub const PREVIEW_SIDECAR_EXT: &str = "dodstudio_preview";
 const LEGACY_PREVIEW_SIDECAR_EXT: &str = "dodtools_preview";
 
 /// The sidecar beside `demo` in whichever spelling it uses, if one exists.
-///
-/// New sidecars are always written as [`PREVIEW_SIDECAR_EXT`]; this is only
-/// about reading what is already there.
 pub fn preview_sidecar(demo: &Path) -> Option<PathBuf> {
     for ext in [PREVIEW_SIDECAR_EXT, LEGACY_PREVIEW_SIDECAR_EXT] {
         let candidate = demo.with_extension(ext);
@@ -300,19 +307,13 @@ static GAME_FOLDER: std::sync::RwLock<String> = std::sync::RwLock::new(String::n
 /// engine reads differently from the folder we write to.
 pub fn validate_game_folder(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
-        return Err(
-            "The game folder is empty: it is the folder beside hl.exe, such as dod".to_string(),
-        );
+        return Err(crate::messages::game_folder::empty());
     }
     if name != name.trim() {
-        return Err(format!(
-            "The game folder \"{name}\" starts or ends with a space; the engine would not find it"
-        ));
+        return Err(crate::messages::game_folder::edge_space(name));
     }
     if name == "." || name == ".." || name.contains("..") {
-        return Err(format!(
-            "The game folder \"{name}\" contains \"..\": give the name of a folder beside hl.exe"
-        ));
+        return Err(crate::messages::game_folder::has_dots(name));
     }
     let bad = |c: char| {
         matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
@@ -320,14 +321,12 @@ pub fn validate_game_folder(name: &str) -> Result<(), String> {
             || c.is_whitespace()
     };
     if let Some(c) = name.chars().find(|&c| bad(c)) {
-        return Err(format!(
-            "The game folder \"{name}\" contains \"{c}\": give just the name of a folder beside hl.exe, such as dod"
-        ));
+        return Err(crate::messages::game_folder::bad_character(name, c));
     }
     if name.starts_with(['-', '+']) {
-        return Err(format!(
-            "The game folder \"{name}\" starts with \"{}\", which the engine reads as another launch option",
-            &name[..1]
+        return Err(crate::messages::game_folder::looks_like_option(
+            name,
+            &name[..1],
         ));
     }
     Ok(())
@@ -486,8 +485,21 @@ pub fn remove_console_log(game_root: &Path) {
     let _ = std::fs::remove_file(console_log_path(game_root));
 }
 
+/// Which of a batch's scratch files [`clear_capture_scratch`] removes: the
+/// Auto-clear checkboxes, and "keep a local copy of the patched demos".
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScratchClear {
+    pub auto_clear_logs: bool,
+    pub auto_clear_temp_demos: bool,
+    pub save_local_patched_copy: bool,
+}
+
+/// What the log calls [`remove_old_previews`] when a file stays behind.
+const OLD_PREVIEWS: &str = "Clearing old Launch Preview copies";
+
 /// Every scratch file a capture batch leaves in the game folder, cleared
-/// according to the four auto-clear settings.
+/// according to the three auto-clear settings, and the old Launch Preview
+/// copies ([`remove_old_previews`]) whatever they say.
 ///
 /// `game_root` is the folder holding `hl.exe`; the batch writes into it and
 /// into its game folder ([`mod_dir`], `dod/` by default). Nothing here is fatal — a capture that finished
@@ -502,13 +514,12 @@ pub fn remove_console_log(game_root: &Path) {
 /// files; adding a scratch file to one and forgetting the other left it in the
 /// user's game folder with no error and no log line. Add new scratch filenames
 /// here and both paths get them.
-pub fn clear_capture_scratch(
-    game_root: &Path,
-    auto_clear_logs: bool,
-    auto_clear_temp_demos: bool,
-    auto_clear_previews: bool,
-    save_local_patched_copy: bool,
-) {
+pub fn clear_capture_scratch(game_root: &Path, clear: ScratchClear) {
+    let ScratchClear {
+        auto_clear_logs,
+        auto_clear_temp_demos,
+        save_local_patched_copy,
+    } = clear;
     let dod_dir = mod_dir(game_root);
 
     if auto_clear_logs {
@@ -556,41 +567,67 @@ pub fn clear_capture_scratch(
         }
     }
 
-    if auto_clear_previews {
-        // Only a `_preview.dem` with its hidden `.dodstudio_preview` sidecar is
-        // ours. A demo the user named that way themselves has no sidecar and is
-        // left alone.
-        for scan_dir in [dod_dir.clone(), game_root.to_path_buf()] {
-            let Ok(entries) = std::fs::read_dir(scan_dir) else {
+    remove_old_previews(game_root, &[]);
+}
+
+/// Removes the `<stem>_preview.dem` copies an older Studio patched for Launch
+/// Preview, with their hidden sidecars, from the game folder and the folder
+/// above it. Launch Preview plays the demo itself (#2269), so nothing reads
+/// these copies; they go at every batch's end and every preview. `keep` are
+/// the demos a preview is about to play, which stay even when one is such a
+/// copy. Returns how many went.
+pub fn remove_old_previews(game_root: &Path, keep: &[&Path]) -> usize {
+    let dod_dir = mod_dir(game_root);
+    let keep: Vec<PathBuf> = keep.iter().map(|k| same_file_key(k)).collect();
+    let mut removed = 0;
+    // Only a `_preview.dem` with its hidden `.dodstudio_preview` sidecar is
+    // ours. A demo the user named that way themselves has no sidecar and is
+    // left alone.
+    for scan_dir in [dod_dir, game_root.to_path_buf()] {
+        let Ok(entries) = std::fs::read_dir(scan_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            // The name first: the folder can hold thousands of demos, and the
+            // name costs no read of the disk.
+            let named = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("_preview.dem"));
+            if !named || !path.is_file() || keep.contains(&same_file_key(&path)) {
+                continue;
+            }
+            let Some(sidecar) = preview_sidecar(&path) else {
                 continue;
             };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let Some(filename) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                if !filename.ends_with("_preview.dem") {
-                    continue;
-                }
-                let Some(sidecar) = preview_sidecar(&path) else {
-                    continue;
-                };
-                // Order matters, and the sidecar goes second on purpose. The
-                // sidecar is the *only* thing marking this demo as ours; drop
-                // it while the demo itself is still on disk and the demo can
-                // never be recognised for cleanup again, so it would sit in
-                // the game folder forever. Removing it only once the demo is
-                // actually gone means a failure here is retried next batch
-                // instead of becoming permanent.
-                if remove_scratch_file(&path, "Auto-clear Previews") {
-                    remove_scratch_file(&sidecar, "Auto-clear Previews");
-                }
+            // Order matters, and the sidecar goes second on purpose. The
+            // sidecar is the *only* thing marking this demo as ours; drop
+            // it while the demo itself is still on disk and the demo can
+            // never be recognised for cleanup again, so it would sit in
+            // the game folder forever. Removing it only once the demo is
+            // actually gone means a failure here is retried next batch
+            // instead of becoming permanent.
+            if remove_scratch_file(&path, OLD_PREVIEWS) {
+                remove_scratch_file(&sidecar, OLD_PREVIEWS);
+                removed += 1;
             }
         }
     }
+    if removed > 0 {
+        crate::log_markdown(&crate::messages::old_previews_removed(
+            removed,
+            game_root.display(),
+        ));
+    }
+    removed
+}
+
+/// `path` in a form two names of one file share: resolved, and lower-cased,
+/// as Windows names are. A path that can't be resolved is compared as given.
+fn same_file_key(path: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    PathBuf::from(resolved.to_string_lossy().to_lowercase())
 }
 
 /// Removes one scratch file, retrying, and says so in the app log if it still
@@ -658,6 +695,24 @@ fn bundled_hooks_dll_in(install_dir: &std::path::Path) -> std::path::PathBuf {
     }
 }
 
+/// `path` with every `.` dropped and every `..` taken back a folder, as the
+/// game names a demo from its own folder (`dod/../../demos/a.dem`) and the
+/// Master Demo Queue lists it plainly. Lexical: nothing is read from disk.
+pub fn without_dots(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 #[path = "paths_tests.rs"]
 mod tests;
@@ -681,8 +736,8 @@ mod tests;
 ///   once per console line, so outside the microseconds of a single line
 ///   there is no handle to wait on at all.
 /// * The `.cfg` files are read whole and released; nothing keeps them open.
-/// * `_preview.dem` files belong to a separate preview session, not to the
-///   capture batch whose guard runs this.
+/// * An old `_preview.dem` copy ([`remove_old_previews`]) is held only by a
+///   game that plays it, never by the capture batch whose guard runs this.
 ///
 /// Every scratch file goes through this anyway -- `remove_scratch_file` is a
 /// thin reporting wrapper over it. When the file is not locked, which per the
@@ -713,8 +768,8 @@ pub fn remove_file_retrying(path: &Path) -> Option<std::io::Error> {
 }
 
 #[cfg(test)]
-#[path = "paths_auto_clear_previews_tests.rs"]
-mod auto_clear_previews_tests;
+#[path = "paths_old_previews_tests.rs"]
+mod old_previews_tests;
 
 #[cfg(test)]
 #[path = "paths_remove_file_retrying_tests.rs"]

@@ -98,7 +98,9 @@ pub struct CaptureSettings {
 
 impl CaptureSettings {
     /// The settings `config` captures with, hash filled in. Reads the game's
-    /// configs (cached) when Initial Commands don't state the field of view.
+    /// configs when Initial Commands don't state the field of view (the
+    /// start-up configs cached; a config an Initial `exec` runs read once
+    /// while a batch holds it, else fresh: `hold_followed_execs`).
     pub fn from_config(config: &PatcherConfig, app_version: &str) -> Self {
         let mut settings = Self {
             hash: String::new(),
@@ -140,7 +142,7 @@ impl CaptureSettings {
     pub fn hash_of(&self) -> String {
         format!(
             "v{HASH_VERSION}-{:016x}",
-            fnv1a64(self.hashed_text().as_bytes())
+            analysis::fnv1a::fnv1a_hash(self.hashed_text().as_bytes())
         )
     }
 
@@ -233,14 +235,6 @@ fn hook_label(config: &PatcherConfig) -> String {
         (None, Some(file)) => file,
         _ => dll.display().to_string(),
     }
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-    bytes
-        .iter()
-        .fold(OFFSET, |hash, &b| (hash ^ u64::from(b)).wrapping_mul(PRIME))
 }
 
 #[cfg(test)]

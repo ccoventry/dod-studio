@@ -24,9 +24,22 @@ import { durationTextMs } from './time_format.js';
 export const SKIP_OVER_SECS = 60;
 /** The start-up offer needs this many sessions to rescan: one alone is
  *  covered by its own prompt when it opens. The File menu item takes one. */
-export const MIN_SESSIONS_AT_STARTUP = 2;
+const MIN_SESSIONS_AT_STARTUP = 2;
 /** Each session's backup: `<name>.before-rescan-<date>.json`. */
 const RESCAN_BACKUP = { label: 'rescan', extension: 'json' };
+
+// ── Whether a run is opening and rescanning sessions right now ─────────────
+
+let running = false;
+
+/** True while the batch opens, rescans and saves sessions, so questions
+ *  about the open session wait (demo_groups.js, review_library.js, #1663):
+ *  they would open over sessions the user isn't looking at. Module-level, so
+ *  main.js can hand it to factories wired before this one, whose calls can
+ *  come before this one is declared. */
+export function isRescanRecentRunning() {
+  return running;
+}
 
 // ── Which update the start-up offer last ran for (settings file) ────────────
 
@@ -214,9 +227,9 @@ export function createRescanRecent({
   const startBtn = document.querySelector('#rescan-recent-start-btn');
   const cancelBtn = document.querySelector('#rescan-recent-cancel-btn');
 
-  // An offer or run is under way (one at a time); `running`: the run itself.
+  // An offer or run is under way (one at a time); `running` (module-level):
+  // the run itself.
   let busy = false;
-  let running = false;
   let stopRequested = false;
   let currentIndex = 0;
   // The session being rescanned's place in the bar, for scan_progress.
@@ -225,9 +238,11 @@ export function createRescanRecent({
 
   listen('scan_progress', (event) => {
     const p = event.payload || {};
-    if (!scanning || !(p.total > 0)) return;
+    // Only this session's own scan draws on the bar (#1737); `id` is set once
+    // the queue's scan starts, after any scan ahead of it has ended.
+    if (!scanning || p.scan_id !== scanning.id || !(p.total > 0)) return;
     setFraction(overallFraction(scanning.weights, scanning.i, 0.05 + (0.9 * (p.scanned || 0)) / p.total));
-  }).catch(() => {});
+  }).catch(() => {}); // a progress listener that fails to attach only leaves the bar still
 
   function setFraction(f) {
     if (fillEl) fillEl.style.width = `${Math.round(f * 1000) / 10}%`;
@@ -374,7 +389,7 @@ export function createRescanRecent({
       scan: async (paths) => {
         scanning = { weights, i: currentIndex };
         try {
-          return await scan(paths);
+          return await scan(paths, { onScanId: (id) => { if (scanning) scanning.id = id; } });
         } finally {
           scanning = null;
         }
@@ -393,7 +408,9 @@ export function createRescanRecent({
     if (stepEl) stepEl.textContent = S.STEP_REOPEN;
     if (cancelBtn) cancelBtn.disabled = true;
     // Back to what was open before: that session as saved (rescanned, if it
-    // was in the list), or the blank queue.
+    // was in the list), or the blank queue. No longer running, so its
+    // questions (demo groups) are asked again (#1663).
+    running = false;
     if (prior) await session.loadProjectFile(prior, { rescanOffer: false });
     else await session.newSession({ quiet: true });
     showToast(S.doneToast(result.done, result.total, result.failed), result.failed > 0 ? 'warning' : 'success', 8000);

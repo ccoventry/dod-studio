@@ -1,6 +1,6 @@
 //! What the DoD Studio window's Settings tab lists (#899): every `ds_*`
 //! setting a player would change, grouped under the area its name says
-//! (`ds_hud_...` under HUD, CLAUDE.md "Console names"), and the two game
+//! (`ds_hud_...` under HUD, docs/hook_setting_rules.md "Console names"), and the two game
 //! cvars the tab always had.
 //!
 //! [`AREAS`] is the one list. `ui/Settings.res` is generated from it (the
@@ -18,8 +18,10 @@
 //! with a few values ([`Kind::Choice`]) or the HD styles built on disk
 //! ([`Kind::Styles`]).
 
-// The window is 32-bit only; a host build compiles the list for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use crate::names::console_name;
 
@@ -73,7 +75,7 @@ const fn choice(
 /// One heading and its rows. `pair` puts the next area beside this one, a
 /// column each, for two short areas. The DLL reads only the rows; the rest
 /// is the layout's.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(test), allow(dead_code, reason = "the DLL reads only the rows"))]
 pub struct Area {
     /// The heading's control name, `Heading<key>`.
     pub key: &'static str,
@@ -107,6 +109,14 @@ const OWN_BLOOD: &[(&str, &str)] = &[
     ("2", "Most"),
     ("3", "Nearly all"),
     ("4", "All"),
+];
+const GUN_FOV: &[(&str, &str)] = &[
+    ("0", "The view's own"),
+    ("70", "70 (bigger)"),
+    ("80", "80"),
+    ("90", "90"),
+    ("100", "100"),
+    ("110", "110 (smaller)"),
 ];
 const FAST_LOAD: &[(&str, &str)] = &[
     ("0", "Off (slowest)"),
@@ -147,6 +157,11 @@ pub const AREAS: &[Area] = &[
                 "a spectated first-person view looks like the player's own recording.",
             ),
             check(
+                console_name!("spec_skip_recorded_gun_resets"),
+                "Skip the demo's gun resets",
+                "with Match on: a demo recorded on an HLTV no longer snaps the gun to idle mid-animation.",
+            ),
+            check(
                 console_name!("spec_deathcam"),
                 "Show the player's death cam",
                 "when the watched player dies, show the death cam their own recording shows.",
@@ -155,6 +170,21 @@ pub const AREAS: &[Area] = &[
                 console_name!("spec_hide_bars"),
                 "Hide the spectator bars",
                 "hide the spectator bars and everything on them.",
+            ),
+            check(
+                console_name!("spec_hud_below_bar"),
+                "HUD below the spectator bar",
+                "the objectives, timer, kill feed and minimap sit below the bar, not over it.",
+            ),
+            check(
+                console_name!("spec_fix_chase_culling"),
+                "Chase cameras show everyone",
+                "the chase cameras draw the players and models the game culls from the wrong spot.",
+            ),
+            check(
+                console_name!("spec_fix_stuck_pitch"),
+                "Fix the view stuck level",
+                "first person looks up and down whatever demo played before this one.",
             ),
             check(
                 console_name!("spec_hide_text"),
@@ -175,7 +205,7 @@ pub const AREAS: &[Area] = &[
             choice(
                 console_name!("spec_xray_show"),
                 "X-ray",
-                "players behind walls glow in their team's colour while a demo plays, like CS:GO's GOTV.",
+                "players behind walls, crates and doors show through them as soft shapes in their team's colour while a demo plays, like CS:GO's GOTV.",
                 XRAY,
             ),
         ],
@@ -197,14 +227,41 @@ pub const AREAS: &[Area] = &[
                 "hide the crosshair and keep it hidden.",
             ),
             check(
+                console_name!("hud_ignore_pov_map_keys"),
+                "Ignore a POV demo's map keys",
+                "the recorder's +map presses can't hide the crosshair and the flag row.",
+            ),
+            check(
+                console_name!("hud_hide_weapon_list"),
+                "Hide the weapon list (fast switch)",
+                "with hud_fastswitch 1, the weapon list doesn't show while a demo plays.",
+            ),
+            check(
+                console_name!("hud_crosshair_pixel_perfect"),
+                "Pixel-perfect crosshair",
+                // Short enough for the help line (see the test); the scaled-up
+                // case is in Commands.txt and the docs (#1740).
+                "at scale 1 gl_spriteblend does nothing; bold look: off",
+            ),
+            check(
+                console_name!("hud_crosshair_follow_dynamic"),
+                "Moving POV crosshair",
+                "POV demos: the red crosshair opens while the recorder runs.",
+            ),
+            check(
                 console_name!("hud_hide_voice_menus"),
                 "Hide the voice-command menus",
                 "hide the numbered voice-command and hand-signal menus a POV demo's player opened.",
             ),
             check(
-                console_name!("hud_hide_hints"),
-                "Hide the hints and MG prompt",
-                "hide the auto-help hint box in the top-left corner and the machine gun's 'Deploy... to Reload!' prompt.",
+                console_name!("hud_hide_mg_hint"),
+                "Hide the MG reload prompt",
+                "hide the machine gun's 'Deploy... to Reload!' prompt.",
+            ),
+            check(
+                console_name!("hud_hints_follow_ah"),
+                "Demo hints follow my _ah",
+                "_ah 0 hides a demo's hint box; off: hints show as recorded.",
             ),
             check(
                 console_name!("hud_hide_teammate_info"),
@@ -266,7 +323,7 @@ pub const AREAS: &[Area] = &[
                 "the gun in first person.",
             ),
             check(
-                console_name!("view_use_cl_bob"),
+                console_name!("view_follow_cl_bob"),
                 "Bob by your own cl_bob",
                 "the view and gun bob by your cl_bob settings, not the recorded bob.",
             ),
@@ -285,6 +342,17 @@ pub const AREAS: &[Area] = &[
                 "Own blood",
                 "show the player's own blood when they're hit (All is blocky up close).",
                 OWN_BLOOD,
+            ),
+            choice(
+                console_name!("view_gun_fov"),
+                "Gun field of view",
+                "draw the gun at its own field of view; the world keeps the view's.",
+                GUN_FOV,
+            ),
+            check(
+                console_name!("view_fix_dark_sprites"),
+                "Fix dark sprites",
+                "gl_spriteblend 0 at the first load no longer darkens sprites; set before a demo.",
             ),
         ],
     },
@@ -330,6 +398,26 @@ pub const AREAS: &[Area] = &[
                 console_name!("map_apply_lighting"),
                 "Apply map light files",
                 "relight the boxes and lamps dodstudio_maps\\<map>_light.txt lists.",
+            ),
+            check(
+                console_name!("map_fix_old_build"),
+                "Fix demos on an older map build",
+                "demos recorded on an older build of the map: draw each piece the demo spawned, hide what today's map no longer has.",
+            ),
+            check(
+                console_name!("map_fix_dark_first_load"),
+                "Fix the dark first demo",
+                "pre-Anniversary: the session's first demo is no longer far too dark; acts as a map loads.",
+            ),
+            check(
+                console_name!("map_relight_on_gamma"),
+                "Gamma changes relight the map",
+                "pre-Anniversary: a brightness, gamma or lightgamma change relights the map at once.",
+            ),
+            check(
+                console_name!("map_fix_forcehltv_models"),
+                "Map models with dem_forcehltv",
+                "a POV demo played as HLTV draws the map's own models (sandbags, banisters).",
             ),
         ],
     },
@@ -400,6 +488,11 @@ pub const AREAS: &[Area] = &[
                 console_name!("demo_show_load_progress"),
                 "Show how far a demo has loaded",
                 "the VCR bar shows how far a loading demo has got.",
+            ),
+            check(
+                console_name!("demo_forcehltv_now"),
+                "dem_forcehltv switches the demo now",
+                "dem_forcehltv typed while a demo plays loads it again as HLTV (or POV) and goes back to the same time.",
             ),
             choice(
                 console_name!("demo_fast_load"),
@@ -768,6 +861,26 @@ mod tests {
     const SETTINGS_RES: &str = include_str!("../ui/Settings.res");
     const COMMANDS_TXT: &str = include_str!("../ui/Commands.txt");
 
+    #[test]
+    fn the_pixel_perfect_help_fits_the_help_line() {
+        // The help line is the window's 560 px less its margins, about 536
+        // px; measured on PRE, its font averages 5.8 px a character, so 92
+        // characters fit, the cvar's name and ": " included (#1740: the
+        // gl_spriteblend note must not be cut off).
+        let row = AREAS
+            .iter()
+            .flat_map(|area| area.rows)
+            .find(|row| row.cvar == console_name!("hud_crosshair_pixel_perfect"))
+            .unwrap();
+        let line = format!("{}: {}", row.cvar, row.help);
+        assert!(
+            line.chars().count() <= 92,
+            "{} characters: {line}",
+            line.chars().count()
+        );
+        assert!(row.help.contains("gl_spriteblend does nothing"), "{line}");
+    }
+
     /// `ui/Settings.res` is [`settings_res`]'s output. Run with
     /// `DS_WRITE_SETTINGS_RES=1` to write it after changing [`AREAS`].
     #[test]
@@ -801,6 +914,251 @@ mod tests {
             .collect()
     }
 
+    /// Every change the hook makes to a demo's picture or sound, each with its
+    /// own switch, registered at `0` (#1822, docs/hook_setting_rules.md "Stock look by
+    /// default"), except the fault fixes ([`FAULT_FIXES`], `lightmap_gamma`
+    /// #1933 and `spectator_stuck_pitch` #1958): each with
+    /// its `NAME` as `commands/install.rs` spells it and the setting static it
+    /// hands the cvar to.
+    const OPT_IN_FIXES: [(&str, &str, &str); 4] = [
+        (
+            crate::missing_shots::NAME,
+            "missing_shots::NAME",
+            "missing_shots::SETTING",
+        ),
+        (
+            crate::spectator_hud::NAME,
+            "crate::spectator_hud::NAME",
+            "crate::spectator_hud::SETTING",
+        ),
+        (
+            crate::pov_map_keys::NAME,
+            "crate::pov_map_keys::NAME",
+            "crate::pov_map_keys::SETTING",
+        ),
+        (
+            crate::weapon_list::NAME,
+            "crate::weapon_list::NAME",
+            "crate::weapon_list::SETTING",
+        ),
+    ];
+
+    /// The fixes for faults nobody would choose: on by default, each keeping
+    /// its switch (#2042), in the same form as
+    /// [`OPT_IN_FIXES`]. The recorded gun resets' cvar is read only while
+    /// `ds_spec_match_pov` drives the view, so match POV switches that one.
+    const FAULT_FIXES: [(&str, &str, &str); 7] = [
+        (
+            crate::anim_fix::RECORDED_RESETS_NAME,
+            "crate::anim_fix::RECORDED_RESETS_NAME",
+            "crate::anim_fix::SKIP_RECORDED_RESETS",
+        ),
+        (
+            crate::strafe_twitch::NAME,
+            "crate::strafe_twitch::NAME",
+            "crate::strafe_twitch::FIX_MODEL_FLICKER",
+        ),
+        (
+            crate::map_old_build::NAME,
+            "crate::map_old_build::NAME",
+            "crate::map_old_build::SETTING",
+        ),
+        (
+            crate::sprite_blend::NAME,
+            "crate::sprite_blend::NAME",
+            "crate::sprite_blend::SETTING",
+        ),
+        (
+            crate::lightmap_rebuild::NAME,
+            "crate::lightmap_rebuild::NAME",
+            "crate::lightmap_rebuild::SETTING",
+        ),
+        (
+            crate::spectator_chase_pvs::NAME,
+            "crate::spectator_chase_pvs::NAME",
+            "crate::spectator_chase_pvs::SETTING",
+        ),
+        (
+            crate::env_models::NAME,
+            "crate::env_models::NAME",
+            "crate::env_models::SETTING",
+        ),
+    ];
+
+    /// The list above is typed by hand; this holds it to what `install`
+    /// registers, so none of them can drift back to on (#1822).
+    #[test]
+    fn the_opt_in_fixes_register_at_0() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, spelled, _) in OPT_IN_FIXES {
+            assert!(
+                registration(&source, spelled, "0").is_some(),
+                "install.rs does not register {name} at 0: every change to a demo's picture or sound is opt-in (#1822)"
+            );
+        }
+    }
+
+    /// #2042's fault fixes register at their saved value, whose default is
+    /// `1`, so a fresh install has them on and a saved `0` is in force from
+    /// the first frame (#2043 review: registered at a plain `1`, a saved `0`
+    /// reached them only through the command buffer, after the first frame
+    /// had read them and written the relight's calls into `hw.dll`).
+    #[test]
+    fn the_fault_fixes_register_at_1() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, spelled, _) in FAULT_FIXES {
+            let found = registration(&source, spelled, "1");
+            assert!(
+                found.is_some(),
+                "install.rs does not register {name} at 1: a fault fix is on by default (#2042)"
+            );
+            assert_ne!(
+                found,
+                Some(format!("register({spelled},\"1\")")),
+                "install.rs registers {name} at a plain 1: register it at its saved value (studio_panel::start_value) so a saved 0 holds from the first frame"
+            );
+            assert!(
+                !OPT_IN_FIXES.iter().any(|(n, _, _)| *n == name),
+                "{name} is listed as both"
+            );
+        }
+    }
+
+    /// The dark first demo is a fault, not a look: the fix builds the first
+    /// map's lightmaps from the gamma the player's own config sets, as every
+    /// later map is built, so it is on without a saved value (#1933). It
+    /// stays a setting, and a saved `0` still turns it off.
+    #[test]
+    fn the_dark_first_demo_fix_is_on_by_default() {
+        assert!(
+            !OPT_IN_FIXES
+                .iter()
+                .any(|(n, _, _)| *n == crate::lightmap_gamma::NAME)
+        );
+        let start = crate::studio_panel::READ_AT_START
+            .iter()
+            .find(|(n, _)| *n == crate::lightmap_gamma::NAME)
+            .map(|(_, d)| *d);
+        assert_eq!(start, Some("1"));
+        assert!(crate::lightmap_gamma::SETTING.on());
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            source.contains(
+                "letlightmap_gamma=crate::studio_panel::start_value(crate::lightmap_gamma::NAME);\
+                 ifletSome(cvar)=register(crate::lightmap_gamma::NAME,&lightmap_gamma){\
+                 crate::lightmap_gamma::SETTING.set_cvar(cvar);"
+            ),
+            "install.rs registers the dark-first-demo fix at its saved value and hands the cvar to its setting"
+        );
+    }
+
+    /// An HLTV view stuck level is a fault, not a look: the fix leaves the
+    /// view a session that played no POV demo has, so it is on until the
+    /// player turns it off (#1958).
+    #[test]
+    fn the_stuck_pitch_fix_is_on_by_default() {
+        assert!(
+            !OPT_IN_FIXES
+                .iter()
+                .any(|(n, _, _)| *n == crate::spectator_stuck_pitch::NAME)
+        );
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            source.contains(
+                "ifletSome(cvar)=register(crate::spectator_stuck_pitch::NAME,\"1\"){\
+                 crate::spectator_stuck_pitch::SETTING.set_cvar(cvar);"
+            ),
+            "install.rs registers the stuck-pitch fix at 1 and hands the cvar to its setting"
+        );
+    }
+
+    /// How install.rs registers a fix at `value`, whitespace removed: at
+    /// `"<value>"`, or at its saved value (`studio_panel::start_value`) when
+    /// the default `READ_AT_START` gives it is `value`. `None` when neither.
+    fn registration(source: &str, spelled: &str, value: &str) -> Option<String> {
+        let plain = format!("register({spelled},\"{value}\")");
+        if source.contains(&plain) {
+            return Some(plain);
+        }
+        let start = format!("=crate::studio_panel::start_value({spelled});");
+        let at = source.find(&start)?;
+        let var = source[..at].rsplit("let").next()?;
+        let saved = format!("register({spelled},&{var})");
+        let name = OPT_IN_FIXES
+            .iter()
+            .chain(&FAULT_FIXES)
+            .find(|(_, s, _)| *s == spelled)
+            .map(|(n, _, _)| *n)?;
+        let default = crate::studio_panel::READ_AT_START
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, d)| *d)?;
+        (default == value && source.contains(&saved)).then_some(saved)
+    }
+
+    /// A cvar registered but never handed to its setting leaves the setting
+    /// on its default whatever the player types (#1755's review: nothing
+    /// caught it for `ds_spec_skip_recorded_gun_resets`).
+    #[test]
+    fn every_opt_in_fix_gets_its_cvar() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let opt_in = OPT_IN_FIXES.iter().map(|fix| (fix, "0"));
+        for (&(name, spelled, setting), value) in
+            opt_in.chain(FAULT_FIXES.iter().map(|fix| (fix, "1")))
+        {
+            let call = format!(
+                "={}{{",
+                registration(&source, spelled, value)
+                    .unwrap_or_else(|| panic!("install.rs registers {name}"))
+            );
+            let at = source
+                .find(&call)
+                .unwrap_or_else(|| panic!("install.rs registers {name} in `if let`"));
+            let pointer = source[..at]
+                .rsplit("ifletSome(")
+                .next()
+                .and_then(|rest| rest.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("{name}'s cvar pointer"));
+            assert!(
+                source[at + call.len()..].starts_with(&format!("{setting}.set_cvar({pointer});")),
+                "install.rs does not hand {name}'s cvar to {setting}"
+            );
+        }
+    }
+
+    /// The in-game Commands tab said the hint hiding was "on by default"
+    /// after #1770 made it `0`, and four fixes said so until #1822 made them
+    /// `0`: none of the opt-in fixes may say it.
+    #[test]
+    fn commands_txt_never_says_an_opt_in_fix_is_on_by_default() {
+        let mut name = "";
+        for line in COMMANDS_TXT.lines() {
+            if let Some(entry) = line.strip_prefix("  ").filter(|l| !l.starts_with(' ')) {
+                name = entry.split(' ').next().unwrap_or_default();
+            } else if line.contains("(on by default)") {
+                assert!(
+                    !OPT_IN_FIXES.iter().any(|&(fix, _, _)| fix == name),
+                    "Commands.txt says {name} is on by default: it is off (#1822)"
+                );
+            }
+        }
+    }
+
     /// A setting a PR adds to `Commands.txt` needs a row here (or a reason
     /// in [`LEFT_OUT`]), so the tab never falls behind again.
     #[test]
@@ -822,7 +1180,7 @@ mod tests {
             );
         }
         assert!(row(console_name!("spec_lock")).is_none());
-        assert!(row(console_name!("hud_hide_hints")).is_some());
+        assert!(row(console_name!("hud_hide_mg_hint")).is_some());
     }
 
     /// Each row's area is the word after the prefix, as the names are

@@ -34,13 +34,14 @@ use std::path::Path;
 
 use analysis::fnv1a::Fnv1a;
 
-use super::ffmpeg_args::{Encode, audio_codec_args, tag_args};
+use super::ffmpeg_args::{Encode, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
 use crate::hlcr::config::RenderCodec;
-use crate::hlcr::scanner::ClipData;
+use crate::hlcr::scanner::{ClipData, ClipType};
 
-/// Seconds of take per segment. At the measured ~15x real time for a
-/// 2560x1440 300 fps take to ProRes 422 (a 10 s clip in about 2.5 min), a
-/// segment is about 2.5 min of work: the most a stop can lose. Each segment
+/// Seconds of take per segment. A 10 s segment of a 2560x1440 300 fps take
+/// to ProRes 422 through `prores_aw` is about 39 s of work with three renders
+/// at once (3.9x the footage, #1816's bench; `prores_ks` took 10.7x, about
+/// 1.8 min), less for a render alone: the most a stop can lose. Each segment
 /// costs one more FFmpeg start and one read of the wav, well under a second,
 /// and the join is a stream copy.
 pub(super) const SEGMENT_SECONDS: u32 = 10;
@@ -153,6 +154,7 @@ fn joins_cleanly(codec: RenderCodec, is_hud: bool) -> bool {
                 | RenderCodec::DnxHr
                 | RenderCodec::HuffYuv
                 | RenderCodec::Uncompressed
+                | RenderCodec::UncompressedRgb
         )
 }
 
@@ -221,7 +223,7 @@ impl SegmentArgs<'_> {
         }
         // `plan` refuses a take without a wav, so there is one here.
         let wav = self.clip.wav_file.as_deref().unwrap_or("sound.wav");
-        args.extend(["-thread_queue_size", "512", "-i", wav].map(str::to_string));
+        args.extend(["-i", wav].map(str::to_string));
         args.extend([
             "-filter_complex".to_string(),
             self.graph(pictures.len()),
@@ -257,7 +259,7 @@ impl SegmentArgs<'_> {
     fn picture_inputs(&self) -> Vec<String> {
         let clip = self.clip;
         let mut folders = vec![clip.img_folder.as_str()];
-        if clip.clip_type == "hud_only" {
+        if clip.clip_type == ClipType::HudOnly {
             // Older autosaves predate the field; see `input_args`.
             folders.push(clip.alpha_folder.as_deref().unwrap_or("hudalpha"));
         }
@@ -278,17 +280,9 @@ impl SegmentArgs<'_> {
         let mut args: Vec<String> = Vec::new();
         match self.plan.pictures {
             Pictures::Sequence => {
-                args.extend(
-                    [
-                        "-probesize",
-                        "32",
-                        "-analyzeduration",
-                        "0",
-                        "-thread_queue_size",
-                        "512",
-                    ]
-                    .map(str::to_string),
-                );
+                // No input `-thread_queue_size`: FFmpeg 9 refuses it on an
+                // input.
+                args.extend(["-probesize", "32", "-analyzeduration", "0"].map(str::to_string));
                 args.extend([
                     "-start_number".to_string(),
                     start.to_string(),
@@ -312,7 +306,7 @@ impl SegmentArgs<'_> {
     fn graph(&self, pictures: usize) -> String {
         let segment = self.segment;
         let picture = if pictures == 2 {
-            "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge"
+            HUD_ALPHA_MERGE
         } else {
             "[0:v]null"
         };
@@ -443,7 +437,7 @@ pub(super) fn segment_key(clip: &ClipData, settings: &KeySettings) -> SegmentKey
 pub(super) fn take_key(clip: &ClipData) -> String {
     hex(&[
         &clip.take_folder,
-        &clip.clip_type,
+        clip.clip_type.as_str(),
         &clip.img_folder,
         clip.alpha_folder.as_deref().unwrap_or(""),
         clip.wav_file.as_deref().unwrap_or(""),
@@ -529,17 +523,19 @@ mod tests {
             RenderCodec::DnxHr,
             RenderCodec::HuffYuv,
             RenderCodec::Uncompressed,
+            RenderCodec::UncompressedRgb,
         ] {
             assert!(plan(&facts(codec, 9000)).is_some(), "{codec:?}");
         }
     }
 
-    /// H.264 renders carry AAC sound, which drifts at every join; Custom
-    /// can be anything.
+    /// H.264 and HEVC renders carry AAC sound, which drifts at every join;
+    /// Custom can be anything.
     #[test]
-    fn h264_custom_and_skip_render_in_one_piece() {
+    fn h264_hevc_custom_and_skip_render_in_one_piece() {
         for codec in [
             RenderCodec::NvencH264,
+            RenderCodec::NvencHevc,
             RenderCodec::H264Software,
             RenderCodec::Custom,
             RenderCodec::SourceCopy,
@@ -610,11 +606,34 @@ mod tests {
         assert_eq!(FrameRate { num: 1, den: 100 }.frames_in(10), 1);
     }
 
+    /// Segment folders a half-done render left behind are found again after
+    /// the enum change: the take key is the hash of the same text as before
+    /// (#1811), `hud_only` and `single` as spelled on disk.
+    #[test]
+    fn the_take_key_hashes_the_old_text_spelling_of_the_clip_type() {
+        for (hud, text) in [(true, "hud_only"), (false, "single")] {
+            let c = clip(Some("video.avi"), hud);
+            let by_text = hex(&[
+                &c.take_folder,
+                text,
+                &c.img_folder,
+                c.alpha_folder.as_deref().unwrap_or(""),
+                c.wav_file.as_deref().unwrap_or(""),
+                c.video_file.as_deref().unwrap_or(""),
+            ]);
+            assert_eq!(take_key(&c), by_text, "{text}");
+        }
+    }
+
     fn clip(video: Option<&str>, hud: bool) -> ClipData {
         ClipData {
             clip_name: None,
             take_folder: "D:/takes/s/take0000".to_string(),
-            clip_type: if hud { "hud_only" } else { "single" }.to_string(),
+            clip_type: if hud {
+                ClipType::HudOnly
+            } else {
+                ClipType::Single
+            },
             img_folder: if hud { "hudcolor" } else { "all" }.to_string(),
             wav_file: Some("sound.wav".to_string()),
             base_name: "t".to_string(),
@@ -624,6 +643,7 @@ mod tests {
             date: "-".to_string(),
             video_file: video.map(str::to_string),
             alpha_folder: hud.then(|| "hudalpha".to_string()),
+            partial: None,
         }
     }
 
@@ -639,6 +659,7 @@ mod tests {
             clip_tag: None,
             resumable_renders: true,
             live_thread_share: Default::default(),
+            segment_runners: Default::default(),
         }
     }
 
@@ -653,7 +674,7 @@ mod tests {
 
     fn args_line(clip: &ClipData, pictures: Pictures, index: usize) -> String {
         let config = config(RenderCodec::ProRes422);
-        let encode = encode_settings(clip.clip_type == "hud_only", &config).unwrap();
+        let encode = encode_settings(clip.clip_type == ClipType::HudOnly, &config).unwrap();
         let plan = plan_of(pictures);
         let out = PathBuf::from("seg").join("0001.partial.seg");
         SegmentArgs {
@@ -675,10 +696,10 @@ mod tests {
         assert_eq!(
             line,
             format!(
-                "-y -hide_banner -probesize 32 -analyzeduration 0 -thread_queue_size 512 -start_number 300 -framerate 300 -i all/%05d.bmp \
-                 -thread_queue_size 512 -i sound.wav \
+                "-y -hide_banner -probesize 32 -analyzeduration 0 -start_number 300 -framerate 300 -i all/%05d.bmp \
+                 -i sound.wav \
                  -filter_complex [0:v]null,trim=end_frame=300[v];[1:a]atrim=start=1.000000:end=2.000000,asetpts=PTS-STARTPTS[a] -map [v] -map [a] \
-                 -c:v prores_ks -profile:v standard -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
+                 -c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le -threads 4 -c:a pcm_s16le -progress pipe:1 -loglevel error -f mov {}",
                 out.display()
             )
         );
@@ -688,9 +709,7 @@ mod tests {
     fn a_video_segment_seeks_a_quarter_frame_before_its_first_frame() {
         let line = args_line(&clip(Some("video.avi"), false), Pictures::Video, 2);
         assert!(
-            line.starts_with(
-                "-y -hide_banner -ss 1.999167 -i all/video.avi -thread_queue_size 512 -i sound.wav"
-            ),
+            line.starts_with("-y -hide_banner -ss 1.999167 -i all/video.avi -i sound.wav"),
             "{line}"
         );
         assert!(line.contains("atrim=start=2.000000:end=3.000000"), "{line}");
@@ -706,11 +725,13 @@ mod tests {
     fn a_hud_segment_starts_both_streams_and_merges_the_alpha_before_the_cut() {
         let line = args_line(&clip(Some("video.avi"), true), Pictures::Video, 1);
         assert!(
-            line.contains("-ss 0.999167 -i hudcolor/video.avi -ss 0.999167 -i hudalpha/video.avi -thread_queue_size 512 -i sound.wav"),
+            line.contains(
+                "-ss 0.999167 -i hudcolor/video.avi -ss 0.999167 -i hudalpha/video.avi -i sound.wav"
+            ),
             "{line}"
         );
         assert!(
-            line.contains("[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge,trim=end_frame=300[v];[2:a]atrim="),
+            line.contains("[1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge,trim=end_frame=300[v];[2:a]atrim="),
             "{line}"
         );
         assert!(

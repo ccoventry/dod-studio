@@ -61,6 +61,7 @@ def find_all(code, pattern):
 def main():
     dll = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DLL
     gate_src = (SRC / "spectator_input_gate.rs").read_text(encoding="utf-8")
+    hud_src = (SRC / "spectator_target.rs").read_text(encoding="utf-8")
     buttons_src = (SRC / "spectator_buttons.rs").read_text(encoding="utf-8")
     pe = pefile.PE(str(dll))
     text = next(s for s in pe.sections if s.Name.rstrip(b"\0") == b".text")
@@ -76,13 +77,13 @@ def main():
         return hits[0]
 
     function = unique("spectator_buttons PATTERN", rust_string(buttons_src, "const PATTERN: &str"))
-    call = unique("OBJECT_PATTERN", rust_string(gate_src, "const OBJECT_PATTERN: &str"))
+    call = unique("OBJECT_PATTERN", rust_string(hud_src, "const OBJECT_PATTERN: &str"))
     test = unique("GATE_PATTERN", rust_string(gate_src, "const GATE_PATTERN: &str"))
     if None in (function, call, test):
         print("\n".join(failures))
         return 1
 
-    rel_at = rust_int(gate_src, "CALL_REL_AT")
+    rel_at = rust_int(hud_src, "CALL_REL_AT")
     rel = struct.unpack_from("<i", code, call + rel_at)[0]
     if call + rel_at + 4 + rel != function:
         failures.append("OBJECT_PATTERN's call does not reach HandleButtonsDown")

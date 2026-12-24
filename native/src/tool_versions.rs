@@ -12,7 +12,7 @@ use crate::patch::types::PatcherConfig;
 /// at `game_exe`. An empty path is never looked up (a bare file name would
 /// be searched along the DLL search path); a missing file reads as `None`.
 /// Reads `hw.dll` (a few MB), so call it off the main thread.
-fn versions(hlae_exe: &Path, game_exe: &Path) -> (Option<String>, Option<&'static str>) {
+pub(crate) fn versions(hlae_exe: &Path, game_exe: &Path) -> (Option<String>, Option<&'static str>) {
     let hlae = if hlae_exe.as_os_str().is_empty() || !hlae_exe.is_file() {
         None
     } else {
@@ -34,12 +34,13 @@ pub fn hlae_launch_line(hlae_exe: &Path, game_exe: &Path) -> String {
 }
 
 /// Logs HLAE's and the game engine's builds once, just before `config`'s
-/// launch starts HLAE.
+/// launch starts HLAE, and, the first time this session, that the engine is
+/// a build the hook wasn't checked against
+/// ([`crate::sys::engine_build::log_unsupported_once`]).
 pub fn log_hlae_launch(config: &PatcherConfig) {
-    crate::log_markdown(&hlae_launch_line(
-        Path::new(&config.hlae_path),
-        Path::new(&config.game_path),
-    ));
+    let game_exe = Path::new(&config.game_path);
+    crate::log_markdown(&hlae_launch_line(Path::new(&config.hlae_path), game_exe));
+    log_unsupported_engine(game_exe);
 }
 
 /// Logs the same for a batch that runs in a game that was already open.
@@ -51,6 +52,13 @@ pub fn log_reused_game(config: &PatcherConfig) {
         hlae.as_deref(),
         engine,
     ));
+    log_unsupported_engine(game_exe);
+}
+
+fn log_unsupported_engine(game_exe: &Path) {
+    if !game_exe.as_os_str().is_empty() {
+        crate::sys::engine_build::log_unsupported_once(game_exe);
+    }
 }
 
 #[cfg(test)]

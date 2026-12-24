@@ -1,6 +1,6 @@
 use super::*;
 use crate::hlcr::take_meta;
-use crate::test_support::Scratch;
+use crate::test_support::{Scratch, test_ffmpeg};
 use std::sync::atomic::Ordering;
 
 /// Trimmed from a real run over a 19.33 s, 300 fps HLAE take.
@@ -321,22 +321,6 @@ fn progress_lines_give_seconds_done() {
     assert_eq!(progress_secs("frame=10"), None);
 }
 
-/// FFmpeg for the tests that need it: `DODSTUDIO_TEST_FFMPEG`, else
-/// `ffmpeg` on PATH. `None` when neither runs.
-fn test_ffmpeg() -> Option<PathBuf> {
-    let candidate = std::env::var_os("DODSTUDIO_TEST_FFMPEG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("ffmpeg"));
-    std::process::Command::new(&candidate)
-        .arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .ok()
-        .filter(|s| s.success())
-        .map(|_| candidate)
-}
-
 /// A take made with FFmpeg: 6 s of moving test picture with 2 s of black
 /// in it and a 2.5 s still at the end, and a silent `sound.wav`. Skipped
 /// (passes) where no FFmpeg runs.
@@ -507,4 +491,61 @@ async fn real_takes() {
             Err(e) => println!("  error: {e}"),
         }
     }
+}
+
+#[test]
+fn check_timeout_keeps_the_floor_for_a_short_take() {
+    assert_eq!(check_timeout(0), CHECK_TIMEOUT_FLOOR);
+    // Fewer frames than one second of the allowance add nothing.
+    assert_eq!(check_timeout(1), CHECK_TIMEOUT_FLOOR);
+}
+
+#[test]
+fn check_timeout_grows_with_a_long_take() {
+    // 27,000 frames (90 s at 300 fps) at the 2 fps allowance: 3 h 45 min more.
+    assert_eq!(
+        check_timeout(27_000),
+        CHECK_TIMEOUT_FLOOR + Duration::from_secs(13_500)
+    );
+    assert!(check_timeout(60_000) > check_timeout(27_000));
+}
+
+#[test]
+fn expected_frames_counts_a_sequence_and_a_video() {
+    let seq = StreamMedia::Sequence(vec![PathBuf::from("0.bmp"), PathBuf::from("1.bmp")]);
+    assert_eq!(expected_frames(&seq, Some(99.0), Some(300.0)), 2);
+    let video = StreamMedia::Video(PathBuf::from("v.avi"));
+    assert_eq!(expected_frames(&video, Some(90.0), Some(300.0)), 27_000);
+    // Rate not reported: assume the usual capture rate.
+    assert_eq!(expected_frames(&video, Some(10.0), None), 3_000);
+    assert_eq!(expected_frames(&video, Some(10.0), Some(f64::NAN)), 3_000);
+    assert_eq!(expected_frames(&video, None, Some(60.0)), 0);
+}
+
+#[test]
+fn check_timeout_has_a_ceiling() {
+    assert_eq!(check_timeout(u64::MAX), CHECK_TIMEOUT_CEILING);
+    // A broken probe length: a huge product saturates, never panics.
+    let video = StreamMedia::Video(PathBuf::from("v.avi"));
+    let frames = expected_frames(&video, Some(f64::MAX), Some(300.0));
+    assert_eq!(check_timeout(frames), CHECK_TIMEOUT_CEILING);
+}
+
+#[test]
+fn pass_timeout_uses_the_frames_of_the_media() {
+    let video = StreamMedia::Video(PathBuf::from("v.avi"));
+    assert_eq!(
+        pass_timeout(&video, Some(90.0), Some(300.0)),
+        check_timeout(27_000)
+    );
+    // The video's own rate, not an assumed one.
+    assert_eq!(
+        pass_timeout(&video, Some(90.0), Some(1000.0)),
+        check_timeout(90_000)
+    );
+    let seq = StreamMedia::Sequence(vec![PathBuf::from("0.bmp"); 1]);
+    assert_eq!(
+        pass_timeout(&seq, Some(999.0), Some(1000.0)),
+        CHECK_TIMEOUT_FLOOR
+    );
 }

@@ -1,11 +1,9 @@
-// Fixed-width slices of the demo bytes; error paths for these are tracked on #1179.
-#![allow(clippy::unwrap_used)]
-
 // patch/scanner.rs
 // Life-bounded highlight scanner, HLTV detection, and the check that a
 // scanned demo is still the same file when a batch starts.
 // Every function here performs std::fs I/O — native-only.
 
+use crate::patch::le_bytes::{le_f32, le_i32, le_u32};
 use crate::patch::types::{CaptureStreak, HighlightStatus};
 use crate::patch::{MAX_PAYLOAD_LIMIT_BYTES, NETWORK_HEADER_ALIGNMENT, SCANNER_SECTION_BOUNDARY};
 
@@ -65,11 +63,8 @@ fn leading_frame_times(
     let mut stopped = false;
     let mut truncated = false;
     if bytes.len() >= crate::patch::DEMO_HEADER_SIZE {
-        let directory_offset = i32::from_le_bytes(
-            bytes[crate::patch::DIRECTORY_OFFSET_POS..crate::patch::DEMO_HEADER_SIZE]
-                .try_into()
-                .unwrap(),
-        ) as usize;
+        let directory_offset =
+            le_i32(bytes, crate::patch::DIRECTORY_OFFSET_POS).map_err(|e| e.to_string())? as usize;
         let mut pos = crate::patch::DEMO_HEADER_SIZE;
         let full_end = if directory_offset > 0 && directory_offset <= file_len {
             directory_offset
@@ -91,7 +86,7 @@ fn leading_frame_times(
                 break;
             }
             if type_byte != 255 {
-                let time = f32::from_le_bytes(bytes[pos + 1..pos + 5].try_into().unwrap());
+                let time = le_f32(bytes, pos + 1).map_err(|e| e.to_string())?;
                 frame_times.push(time);
             }
             pos += crate::patch::FRAME_HEADER_SIZE;
@@ -101,11 +96,8 @@ fn leading_frame_times(
                     if pos + total_fixed_size > end {
                         break;
                     }
-                    let len = i32::from_le_bytes(
-                        bytes[pos + crate::patch::NETMSG_INFO_SIZE..pos + total_fixed_size]
-                            .try_into()
-                            .unwrap(),
-                    ) as usize;
+                    let len = le_i32(bytes, pos + crate::patch::NETMSG_INFO_SIZE)
+                        .map_err(|e| e.to_string())? as usize;
                     if len > MAX_PAYLOAD_LIMIT_BYTES {
                         return Err(crate::messages::scanner_alignment_lost(len, pos));
                     }
@@ -120,15 +112,14 @@ fn leading_frame_times(
                     if pos + 8 > end {
                         break;
                     }
-                    let len =
-                        u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+                    let len = le_u32(bytes, pos + 4).map_err(|e| e.to_string())? as usize;
                     pos += 24 + len;
                 }
                 9 => {
                     if pos + 4 > end {
                         break;
                     }
-                    let len = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+                    let len = le_u32(bytes, pos).map_err(|e| e.to_string())? as usize;
                     pos += 4 + len;
                 }
                 _ => {
@@ -362,11 +353,13 @@ pub fn check_sources_unchanged(streaks: &[CaptureStreak]) -> Result<(), String> 
             .file_name()
             .unwrap_or(path.as_os_str())
             .to_string_lossy();
-        let Some(key) = crate::utils::demo_hasher::demo_key_text(path) else {
-            return Err(crate::messages::source_demo_unreadable(name));
-        };
-        if key != expected {
-            return Err(crate::messages::source_demo_changed(name));
+        // A demo converted from protocol 47 in place (#1553), or put back by
+        // Undo, is the same recording with other protocol fields: every tick
+        // still lines up.
+        match crate::utils::demo_hasher::is_same_recording(path, expected) {
+            None => return Err(crate::messages::source_demo_unreadable(name)),
+            Some(false) => return Err(crate::messages::source_demo_changed(name)),
+            Some(true) => {}
         }
     }
     Ok(())
@@ -441,6 +434,27 @@ mod source_check_tests {
             err.contains("match.dem") && err.contains("Scan it again"),
             "{}",
             err
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A demo converted from protocol 47 in place keeps its path but not its
+    /// key: the batch still runs, since only protocol fields changed (#1553).
+    #[test]
+    fn a_demo_converted_in_place_from_protocol_47_still_passes() {
+        let dir = temp_dir("converted");
+        let demo = dir.join("match.dem");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../test-fixtures/ci_fixture.dem"
+        );
+        let p48 = std::fs::read(fixture).unwrap();
+        let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
+        let scanned = key_text(demo_key_of_head(&p47, p47.len() as u64));
+        std::fs::write(&demo, &p48).unwrap();
+        assert_eq!(
+            check_sources_unchanged(&[streak_for(&demo, Some(scanned))]),
+            Ok(())
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -568,7 +582,7 @@ mod tests {
     /// players_who_left -- --ignored --nocapture`; without it, the KTP demo
     /// it was found with is looked for in the Downloads folder.
     #[test]
-    #[ignore]
+    #[ignore = "needs the KTP HLTV demo most players left: DOD_HLTV_DISCONNECT_DEMO or the Downloads folder"]
     fn the_highlights_of_players_who_left_are_kept() {
         let path = std::env::var_os("DOD_HLTV_DISCONNECT_DEMO")
             .map(std::path::PathBuf::from)
@@ -704,7 +718,7 @@ mod tests {
     /// `dod` folder, up to 50 POV demos: `cargo test -p native --lib
     /// pov_highlight_counts -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "reads up to 50 POV demos: DOD_ANALYSIS_DEMOS or the PRE install's dod folder"]
     fn pov_highlight_counts_are_unchanged() {
         let dir = std::env::var_os("DOD_ANALYSIS_DEMOS")
             .map(std::path::PathBuf::from)

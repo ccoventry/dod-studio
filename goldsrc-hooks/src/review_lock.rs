@@ -23,8 +23,10 @@
 //! (its tabs' Go / Load / Goto handlers) refuse on [`locked`] as well, since a
 //! list's double-click doesn't check whether it is enabled.
 
-// Its callers are the 32-bit window's; a host build compiles it for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "its callers are the 32-bit window's")
+)]
 
 pub mod console;
 

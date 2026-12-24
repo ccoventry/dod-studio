@@ -107,6 +107,7 @@ async function runRenames(kind, count, run, toast) {
     followRenames(outcome.renamed);
     if (outcome.renamed.length) showToast(toast(outcome.renamed.length), 'success');
     reportFailures(outcome.failed);
+    reportGivenUp(outcome.given_up ?? []);
   } catch {
     // ipc_bridge already said why.
   } finally {
@@ -346,6 +347,13 @@ function reportFailures(failed) {
   showToast(STRINGS.DEMO_RENAME.failedToast(failed.length, `${first.from}: ${first.error}`), 'error');
 }
 
+/** Renames Undo gave up putting back: their demos keep their new names. */
+function reportGivenUp(givenUp) {
+  if (!givenUp.length) return;
+  const first = givenUp[0];
+  showToast(STRINGS.DEMO_RENAME.givenUpToast(givenUp.length, `${fileNameOf(first.to)} (was ${fileNameOf(first.from)})`), 'warning');
+}
+
 async function applyRenames() {
   const pairs = renamePairs(rows);
   if (!pairs.length) return;
@@ -404,7 +412,7 @@ export function initDemoRenamePane({ projectTeams, onChange } = {}) {
   $('#rename-list-btn')?.addEventListener('click', listDemos);
   $('#rename-cancel-btn')?.addEventListener('click', () => {
     cancelRequested = true;
-    demoRenameCancel().catch(() => {});
+    demoRenameCancel().catch(() => {}); // best-effort cancel: the job ends or fails by itself, nothing to add
   });
   $('#rename-apply-btn')?.addEventListener('click', applyRenames);
   $('#rename-undo-btn')?.addEventListener('click', undoLast);

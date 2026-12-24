@@ -4,18 +4,13 @@
 // the groups. auditor_pane.js and audit_folders.js do the DOM.
 import { STRINGS } from './strings.js';
 import { againstLastRun, lastRunKey } from './progress_view.js';
-import { fileNameOf } from './path_display.js';
+import { fileNameOf, shownPath } from './path_display.js';
 import { gbOrMbText } from './byte_size.js';
 
 const comparable = (p) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 
-/// A path as Explorer shows it: no `\\?\` (or `\\?\UNC\`) prefix, which the
-/// key pass's canonical paths carry.
-export function shownPath(path) {
-  if (path.startsWith('\\\\?\\UNC\\')) return `\\\\${path.slice(8)}`;
-  if (path.startsWith('\\\\?\\')) return path.slice(4);
-  return path;
-}
+// The key pass's canonical paths carry `\\?\`; its tests import it from here.
+export { shownPath };
 
 /// `folders` plus `picked`, without blanks or a folder already there
 /// (case-insensitive, trailing separator ignored).

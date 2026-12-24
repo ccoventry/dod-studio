@@ -18,6 +18,7 @@ import { STRINGS } from './strings.js';
 import { themedConfirm } from './themed_confirm.js';
 import { showToast } from './toast.js';
 import { renderSizeText } from './byte_size.js';
+import { DELETE_TAKE_OWNER } from './take_delete.js';
 
 export const AFTER_FINISH = { KEEP: 'keep', RECYCLE: 'recycle', DELETE: 'delete' };
 
@@ -51,6 +52,16 @@ export function settingHint(choice, whenNeeded) {
 /** Turning permanent deletion on asks first; leaving it on, or loading it, doesn't. */
 export function needsConfirm(previous, next) {
   return next === AFTER_FINISH.DELETE && previous !== AFTER_FINISH.DELETE;
+}
+
+/**
+ * Whether a `take_cleanup_done` payload reports anything: deleted, failed or
+ * short. A held capture's room request can end with nothing to report about
+ * once a second, only to take its progress bar down (#1684); that one needs no
+ * free-space figure read again.
+ */
+export function cleanupReportedAnything(payload) {
+  return (payload?.deleted?.length || 0) > 0 || (payload?.failed?.length || 0) > 0 || !!payload?.short;
 }
 
 /** The progress line for a `take_cleanup_progress` payload. */
@@ -139,17 +150,34 @@ export function createTakeCleanupSetting({ confirm, render, onChange }) {
 
 /**
  * Subscribes to the backend's reports. `showProgress(progress | null)` paints
- * the bar; `toast(message, level)` shows the end.
+ * the bar; `toast(message, level)` shows the end. `deleteTakeOwnsBar()` says
+ * a Delete Take the user started is running: the bar is shared, and while it
+ * runs clean-up neither paints it nor takes it down, so a held capture's room
+ * request can't hide the user's delete (#1684).
  */
-export function createTakeCleanupReports({ listen: subscribe, showProgress, toast, formatSize }) {
+export function createTakeCleanupReports({
+  listen: subscribe, showProgress, toast, formatSize, deleteTakeOwnsBar = () => false,
+}) {
   subscribe('take_cleanup_progress', (event) => {
     const progress = event?.payload;
-    if (progress?.step) showProgress(progress);
+    if (progress?.step && !deleteTakeOwnsBar()) showProgress(progress);
   });
   subscribe('take_cleanup_done', (event) => {
-    showProgress(null);
+    if (!deleteTakeOwnsBar()) showProgress(null);
     const result = doneToast(event?.payload, formatSize);
     if (result) toast(result.message, result.level);
+  });
+}
+
+/**
+ * Calls `onFreed()` after each clean-up report that deleted, failed or fell
+ * short, for figures that read the drives again (the Capture tab's "Capture
+ * Output Free"). An empty report, a held capture's room request that found
+ * nothing to delete, reads nothing (#1684).
+ */
+export function onTakesFreedSpace(subscribe, onFreed) {
+  subscribe('take_cleanup_done', (event) => {
+    if (cleanupReportedAnything(event?.payload)) onFreed();
   });
 }
 
@@ -159,6 +187,9 @@ let setting = null;
 // Settings load before the page wiring runs (main.js's boot order), so a
 // value loaded early waits here for initTakeCleanup.
 let loaded = { choice: AFTER_FINISH.KEEP, whenNeeded: false };
+/** A saved choice this build doesn't have (a newer Studio's), which runs as
+ *  Keep and is saved back until the user picks one (#1580). */
+let keptChoice = null;
 
 function sizeText(bytes) {
   return renderSizeText(bytes, 2);
@@ -197,7 +228,7 @@ function showProgress(progress) {
 /** What settings_sync.js saves. */
 export function getTakeCleanupSetting() {
   const { choice, whenNeeded } = setting ? setting.get() : loaded;
-  return { take_after_finish: choice, take_delete_only_when_space_needed: whenNeeded };
+  return { take_after_finish: keptChoice ?? choice, take_delete_only_when_space_needed: whenNeeded };
 }
 
 /** Whether the current setting makes room before a capture (capture_pane.js's launch guard). */
@@ -209,6 +240,7 @@ export function takeCleanupMakesRoom() {
 /** What settings_sync.js loads. */
 export function setTakeCleanupSetting(choice, whenNeeded) {
   loaded = { choice: normalizeChoice(choice), whenNeeded: !!whenNeeded };
+  keptChoice = typeof choice === 'string' && choice && choice !== loaded.choice ? choice : null;
   setting?.set(loaded.choice, loaded.whenNeeded);
 }
 
@@ -225,7 +257,7 @@ export function initTakeCleanup({ onSettingsChange } = {}) {
   setting.set(loaded.choice, loaded.whenNeeded);
 
   document.querySelector('#config-take-after-finish')
-    ?.addEventListener('change', (e) => { setting.choose(e.target.value); });
+    ?.addEventListener('change', (e) => { keptChoice = null; setting.choose(e.target.value); });
   document.querySelector('#config-take-delete-when-needed')
     ?.addEventListener('change', (e) => setting.setWhenNeeded(e.target.checked));
 
@@ -235,5 +267,6 @@ export function initTakeCleanup({ onSettingsChange } = {}) {
     showProgress,
     toast: (message, level) => showToast(message, level, level === 'success' ? 6000 : 10000),
     formatSize: sizeText,
+    deleteTakeOwnsBar: () => document.querySelector('#render-take-delete-progress')?.dataset.owner === DELETE_TAKE_OWNER,
   });
 }

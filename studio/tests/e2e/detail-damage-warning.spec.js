@@ -1,0 +1,216 @@
+// Highlight Details' damaged-demo warning (#1668) -- driven against
+// tests/e2e/detail-damage-warning.html. See tests/e2e/README.md.
+import { test, expect } from './fixtures.js';
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/tests/e2e/detail-damage-warning.html');
+  await page.waitForFunction(() => window.__harnessReady === true);
+});
+
+const warning = (page) => page.locator('#detail-streaks-container .detail-damage-warning');
+const note = (page) => warning(page).locator('.detail-damage-afterroll');
+const show = (page, name) => page.evaluate((n) => window.__show(n), name);
+const repairBtn = (page) => warning(page).locator('.damaged-repair-btn', { hasText: /^Repair$/ });
+// Holds a repair open until `window.__release()`.
+const holdRepairs = (page) => page.evaluate(() => {
+  window.__gate = new Promise((resolve) => { window.__release = resolve; });
+});
+
+test('a whole demo shows no warning', async ({ page }) => {
+  await show(page, 'whole');
+  await expect(warning(page)).toHaveCount(0);
+  await expect(page.locator('#detail-streaks-table')).toBeVisible();
+});
+
+test('a damaged demo says where, above the list, with a Repair that repairs it', async ({ page }) => {
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText("Damaged at 5:00: highlights after this aren't listed. Repair to see them.");
+  const above = await page.evaluate(() => {
+    const w = document.querySelector('.detail-damage-warning');
+    const t = document.querySelector('#detail-streaks-table');
+    return !!(w.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(above).toBe(true);
+  await repairBtn(page).click();
+  await expect.poll(() => page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
+});
+
+test('the note counts highlights a capture (Stop Trail + Post-roll) runs into the damage from', async ({ page }) => {
+  await show(page, 'broken');
+  await expect(note(page)).toHaveText('2 highlights end within 5 s of the damage: a capture runs that long past its last kill (Stop Trail + Post-roll) and can stop short. Repair first.');
+  // Changing a setting on the Configuration tab redraws the pane: 0 + 2 s reaches only the last one.
+  await page.fill('#config-record-stop-trail', '0');
+  await expect(note(page)).toHaveText(/^1 highlight ends within 2 s of the damage/);
+  await page.fill('#config-post-roll', '0');
+  await expect(note(page)).toHaveCount(0);
+});
+
+test('a blank Post-roll counts as capture reads it, 1 s; a long decimal is rounded', async ({ page }) => {
+  await page.fill('#config-record-stop-trail', '0.5');
+  await page.fill('#config-post-roll', '');
+  await show(page, 'broken');
+  await expect(note(page)).toHaveText(/^1 highlight ends within 1\.5 s of the damage/);
+  await page.fill('#config-post-roll', '1.2999999');
+  await expect(note(page)).toHaveText(/^1 highlight ends within 1\.8 s of the damage/);
+});
+
+test('the count leaves out highlights the Player filter hides', async ({ page }) => {
+  await show(page, 'hltv');
+  await expect(note(page)).toHaveText(/^1 highlight ends within 5 s/);
+  await page.selectOption('#detail-player-filter', 'Early');
+  await expect(warning(page)).toBeVisible();
+  await expect(note(page)).toHaveCount(0);
+});
+
+test('a damaged demo with no highlights still warns', async ({ page }) => {
+  await show(page, 'empty');
+  await expect(warning(page)).toContainText('Damaged at 0:20');
+  await expect(page.locator('#detail-streaks-container')).toContainText('No highlights detected in this demo.');
+});
+
+test('damage Repair cannot fix does not tell the user to repair', async ({ page }) => {
+  await show(page, 'empty');
+  await expect(warning(page)).toContainText("Repair can't fix this damage.");
+  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
+});
+
+test('a demo already repaired and split says so, not "Repair"', async ({ page }) => {
+  await show(page, 'multi');
+  await expect(warning(page)).toContainText('Its repair is already split next to it.');
+  await expect(warning(page)).not.toContainText('Repair to see them');
+});
+
+test('a group names the part by number and file, and repairs that one', async ({ page }) => {
+  await show(page, 'half2');
+  await expect(warning(page).locator('.detail-damage-line')).toHaveCount(1);
+  await expect(warning(page)).toContainText("Part 2/2 (half2.dem) is damaged at 2:05: highlights after this aren't listed. Repair to see them.");
+  await repairBtn(page).click();
+  await expect.poll(() => page.evaluate(() => window.__repaired)).toEqual(['half2.dem']);
+});
+
+test('a redraw during a repair keeps one bar and no enabled button, and a second click starts nothing', async ({ page }) => {
+  await show(page, 'broken');
+  await holdRepairs(page);
+  await repairBtn(page).click();
+  await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
+  await show(page, 'broken'); // anything that redraws the pane
+  await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(1);
+  expect(await warning(page).locator('button:enabled:visible').count()).toBe(0);
+  // A button that missed the running state (disabled and hidden) cannot be
+  // clicked by hand, so enable it and click from the page: the job guard alone
+  // must refuse the second start.
+  await page.evaluate(() => {
+    const b = document.querySelector('.detail-damage-warning .damaged-repair-btn');
+    b.disabled = false; b.hidden = false; b.click();
+  });
+  expect(await page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
+  await page.evaluate(() => window.__release());
+  await expect(warning(page).locator('.multimap-split-progress')).toHaveCount(0);
+  await expect(repairBtn(page)).toBeEnabled();
+});
+
+test("the queue row's hint and the pane's share one running state, and Repair & Split refuses a second start", async ({ page }) => {
+  await page.evaluate(() => window.__rowHint('multi'));
+  // A demo with two maps that is not already split: use the pane's own hint for it.
+  await page.evaluate(() => { window.__demos.multi.path = 'C:/demos/two.dem'; });
+  await page.evaluate(() => window.__rowHint('multi'));
+  await show(page, 'multi');
+  const row = page.locator('#row-host .damaged-repair-hint').last();
+  await expect(row.locator('button', { hasText: 'Repair & Split' })).toBeVisible();
+  await holdRepairs(page);
+  await row.locator('button', { hasText: 'Repair & Split' }).click();
+  // The pane's hint (a different DOM node, same path) shows the bar too.
+  await expect(page.locator('#detail-streaks-container .multimap-split-progress')).toHaveCount(1);
+  await expect(row.locator('.multimap-split-progress')).toHaveCount(1);
+  expect(await page.evaluate(() => window.__repaired)).toEqual(['multi.dem (split)']);
+  await page.evaluate(() => window.__release());
+  await expect(row.locator('.multimap-split-progress')).toHaveCount(0);
+  await expect(page.locator('#detail-streaks-container .multimap-split-progress')).toHaveCount(0);
+});
+
+test('after a repair that found nothing to cut out, the pane stops offering Repair', async ({ page }) => {
+  await show(page, 'broken');
+  await expect(repairBtn(page)).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.demo_repairable = () => ({ repairable: false, maps: ['dod_anzio'] });
+  });
+  // The verdict is remembered by the repair job; here the 30 s cache answer is what it reads.
+  await page.evaluate(async () => {
+    const { noteRepairResult } = await import('/src/repair_status.js');
+    window.__repaired = [];
+    window.__gate = Promise.resolve().then(() => noteRepairResult('C:/demos/broken.dem', { verdict: 'not_damaged' }));
+  });
+  await repairBtn(page).click();
+  await expect(warning(page)).toContainText("Repair can't fix this damage.");
+  await expect(warning(page).locator('.damaged-repair-hint')).toBeHidden();
+});
+
+test('in a narrow pane the line, the button and the note stay inside the box, above the table', async ({ page }) => {
+  await page.evaluate(() => { document.querySelector('#detail-streaks-container').style.width = '320px'; });
+  await show(page, 'half2');
+  await show(page, 'broken');
+  const fit = await page.evaluate(() => {
+    const box = document.querySelector('.detail-damage-warning');
+    const table = document.querySelector('#detail-streaks-table');
+    const b = box.getBoundingClientRect();
+    const inside = [...box.querySelectorAll('span, button, .detail-damage-afterroll')].every((el) => {
+      const r = el.getBoundingClientRect();
+      return r.left >= b.left - 1 && r.right <= b.right + 1;
+    });
+    return { inside, above: b.bottom <= table.getBoundingClientRect().top + 1 };
+  });
+  expect(fit).toEqual({ inside: true, above: true });
+});
+
+test('the clicked hint is always in its own job, even after many hints were built for the path', async ({ page }) => {
+  await page.evaluate(() => window.__manyHints('broken', 9));
+  await holdRepairs(page);
+  const a = page.locator('#hint-a');
+  const b = page.locator('#hint-b');
+  await a.locator('.damaged-repair-btn').first().click();
+  await expect(a.locator('.multimap-split-progress')).toHaveCount(1);
+  await expect(b.locator('.multimap-split-progress')).toHaveCount(1);
+  expect(await a.locator('button:enabled:visible').count()).toBe(0);
+  expect(await page.evaluate(() => window.__repaired)).toEqual(['broken.dem']);
+  await page.evaluate(() => window.__release());
+  await expect(a.locator('.multimap-split-progress')).toHaveCount(0);
+  await expect(a.locator('.damaged-repair-btn').first()).toBeEnabled();
+});
+
+test('typing in Post-roll rebuilds the pane only when it shows a damage warning', async ({ page }) => {
+  await show(page, 'whole');
+  await page.evaluate(() => { window.__tableBefore = document.querySelector('#detail-streaks-table'); });
+  await page.fill('#config-post-roll', '3');
+  expect(await page.evaluate(() => window.__tableBefore === document.querySelector('#detail-streaks-table'))).toBe(true);
+  await show(page, 'broken');
+  await page.evaluate(() => { window.__tableBefore = document.querySelector('#detail-streaks-table'); });
+  await page.fill('#config-post-roll', '1');
+  expect(await page.evaluate(() => window.__tableBefore === document.querySelector('#detail-streaks-table'))).toBe(false);
+});
+
+test('a pane redrawn mid-repair says Repairing, not "Repair to see them"', async ({ page }) => {
+  await show(page, 'broken');
+  await holdRepairs(page);
+  await repairBtn(page).click();
+  await expect(warning(page)).toContainText('Repairing...');
+  await show(page, 'broken');
+  await expect(warning(page)).toContainText('Repairing...');
+  await expect(warning(page)).not.toContainText('Repair to see them');
+  await expect(note(page)).not.toContainText('Repair first');
+  await page.evaluate(() => window.__release());
+  await expect(warning(page)).toContainText('Repair to see them');
+});
+
+test('a repair handler that throws is logged, not left unhandled, and the buttons come back', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await show(page, 'broken');
+  await page.evaluate(() => { window.__rejectRepair = true; });
+  await repairBtn(page).click();
+  await expect(repairBtn(page)).toBeEnabled();
+  const logged = await page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'log_frontend_event').map((c) => c.args.message));
+  expect(logged.some((l) => l.includes('Could not repair broken.dem') && l.includes('scan failed'))).toBe(true);
+  expect(errors).toEqual([]);
+});

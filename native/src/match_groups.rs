@@ -2,14 +2,18 @@
 //! for the `{match}` and `{half}` placeholders and the Master Queue's match
 //! grouping (#685). The rules are `analysis::group_matches`'s; this side
 //! loads the analyses, numbers the matches and flattens the result for the
-//! frontend.
+//! frontend. The same pass finds the halves split by a reconnect
+//! (`analysis::find_half_parts`, #1646), for Studio's demo groups.
 //!
 //! A match's number is its place by date: the match whose earliest demo
 //! file is oldest is match 1. Undated demos come after dated ones, and ties
 //! go by the order the demos were given in, so a list grouped twice numbers
 //! the same way.
 
-use analysis::{Analysis, HalfReason, MatchGroup, group_matches, trim_for_grouping};
+use analysis::{
+    Analysis, HalfReason, MatchGroup, PartsConfidence, find_half_parts, group_matches,
+    trim_for_grouping,
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -47,12 +51,29 @@ pub struct MatchSummary {
     pub halves: Vec<HalfSummary>,
 }
 
+/// Demos that are one half split where the recording player crashed and
+/// reconnected (#1646, `analysis::find_half_parts`): the parts' paths,
+/// first part first.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SplitHalf {
+    pub paths: Vec<String>,
+    pub map: String,
+    pub recorder_name: String,
+    pub server: Option<String>,
+    pub confidence: PartsConfidence,
+    /// What each join saw, for a tooltip or the activity log.
+    pub reason: String,
+}
+
 /// Every demo's match and half, and every match, in number order.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct Grouping {
     pub matches: Vec<MatchSummary>,
     /// In the order the demos were given in.
     pub demos: Vec<DemoMatch>,
+    /// The split halves among the demos, in the order of each one's first
+    /// part in the input.
+    pub split_halves: Vec<SplitHalf>,
 }
 
 /// The order to number `groups` in (indices into `groups`): by the earliest
@@ -74,7 +95,8 @@ pub fn match_order(groups: &[MatchGroup<usize>], modified: &[Option<u64>]) -> Ve
 }
 
 /// Groups `demos` (`(path, analysis, file modified time in Unix seconds)`)
-/// into numbered matches.
+/// into numbered matches, and finds the halves among them split by a
+/// reconnect (`split_halves`).
 pub fn group_demos(demos: &[(String, &Analysis, Option<u64>)]) -> Grouping {
     let input: Vec<(usize, &Analysis, Option<u64>)> = demos
         .iter()
@@ -122,6 +144,25 @@ pub fn group_demos(demos: &[(String, &Analysis, Option<u64>)]) -> Grouping {
     }
     // Every demo lands in a group, so none is missing here.
     out.demos = per_demo.into_iter().flatten().collect();
+    let started = std::time::Instant::now();
+    let found = find_half_parts(&input);
+    crate::log_markdown(&crate::messages::demo_groups::split_halves_searched(
+        demos.len(),
+        found.len(),
+        found.iter().map(|h| h.parts.len()).sum(),
+        started.elapsed().as_millis(),
+    ));
+    out.split_halves = found
+        .into_iter()
+        .map(|h| SplitHalf {
+            paths: h.parts.iter().map(|&i| path(i)).collect(),
+            map: h.map,
+            recorder_name: h.recorder_name,
+            server: h.server,
+            confidence: h.confidence,
+            reason: h.reason,
+        })
+        .collect();
     out
 }
 
@@ -263,6 +304,8 @@ mod tests {
         assert_eq!(grouping.demos[0].path, path);
         // A lone recording of a bot game: no half signal.
         assert_eq!(grouping.demos[0].half, None);
+        // One demo is never a split half.
+        assert!(grouping.split_halves.is_empty());
     }
 
     #[test]

@@ -70,6 +70,15 @@ pub fn map_stem(file: &str) -> String {
         .to_string()
 }
 
+/// The header's map-name field as text: up to its first NUL, as the engine
+/// reads it. HLAE's demo tools leave their watermark text after the NUL
+/// (#1541), so trimming only the trailing NULs kept it and the map read as
+/// `dod_railroad\0anced Effects...`.
+fn header_map(field: &[u8]) -> String {
+    let name = field.split(|&b| b == 0).next().unwrap_or_default();
+    String::from_utf8_lossy(name).into_owned()
+}
+
 fn c_string(bytes: &[u8], at: usize, max: usize) -> Option<(&[u8], usize)> {
     let rest = bytes.get(at..)?;
     let end = rest.iter().take(max + 1).position(|&b| b == 0)?;
@@ -132,7 +141,7 @@ pub fn header_protocol(bytes: &[u8]) -> Option<i32> {
     if bytes.get(..8)? != b"HLDEMO\0\0" {
         return None;
     }
-    Some(i32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?))
+    dod::le::i32_at(bytes, 12)
 }
 
 fn server_info(frame: &Frame) -> Option<&dem::types::SvcServerInfo> {
@@ -177,13 +186,36 @@ fn starts(demo: &Demo) -> Vec<(usize, usize)> {
     out
 }
 
-/// The maps of a parsed demo.
+/// A directory entry's type for playback frames (`DEMO_NORMAL`).
+const PLAYBACK_ENTRY: i32 = 1;
+
+/// Where the last map ends: the last playback entry, given every entry's
+/// type in order, or the last entry when none is one. HLAE's demo tools add
+/// a 9-byte entry of type 2 after the playback one, read as garbage from the
+/// original directory (#1541); ending there gave the map a length of 0 and
+/// counted that entry's frames for the playback's.
+fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
+    let mut last = None;
+    let mut count = 0;
+    for (i, kind) in types.enumerate() {
+        count = i + 1;
+        if kind == PLAYBACK_ENTRY {
+            last = Some(i);
+        }
+    }
+    last.unwrap_or(count.saturating_sub(1))
+}
+
+/// The maps of a parsed demo: none for a demo whose directory lists no
+/// entries, which the strict parse accepts from a zero-filled directory
+/// (#2059's file shape; #2148).
 pub fn segments(demo: &Demo) -> Vec<MapSegment> {
+    let Some(first) = demo.directory.entries.first() else {
+        return Vec::new();
+    };
     let starts = starts(demo);
-    let header_map = String::from_utf8_lossy(&demo.header.map_name.0)
-        .trim_end_matches('\0')
-        .to_string();
-    let last = demo.directory.entries.len().saturating_sub(1);
+    let header_map = header_map(&demo.header.map_name.0);
+    let last = last_playback_entry(demo.directory.entries.iter().map(|e| e.type_));
     let end_of = |i: usize| -> (usize, usize) {
         starts.get(i + 1).copied().unwrap_or((
             last,
@@ -218,7 +250,7 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
             };
             let end = end_of(i);
             let frames = if i == 0 {
-                demo.directory.entries[0].frames.len() + if end.0 >= 1 { end.1 } else { 0 }
+                first.frames.len() + if end.0 >= 1 { end.1 } else { 0 }
             } else {
                 end.1.saturating_sub(fi)
             };
@@ -350,18 +382,14 @@ pub fn extract(
 
     let info = server_info(&map_frames[0])?;
     let map = map_stem(&String::from_utf8_lossy(&info.map_file_name));
+    out.header.map_checksum = if map == header_map(&demo.header.map_name.0) {
+        demo.header.map_checksum
+    } else {
+        bsp_checksum(&map).unwrap_or(0)
+    };
     let mut name = map.into_bytes();
     name.resize(demo.header.map_name.0.len().max(260), 0);
     out.header.map_name.0 = name;
-    let header_map = String::from_utf8_lossy(&demo.header.map_name.0)
-        .trim_end_matches('\0')
-        .to_string();
-    out.header.map_checksum =
-        if map_stem(&String::from_utf8_lossy(&info.map_file_name)) == header_map {
-            demo.header.map_checksum
-        } else {
-            bsp_checksum(&map_stem(&String::from_utf8_lossy(&info.map_file_name))).unwrap_or(0)
-        };
     out.directory.entries = vec![
         entry_like(&demo.directory.entries[0], loading, false),
         entry_like(playback, frames, true),
@@ -418,12 +446,12 @@ fn read_error(bytes: &[u8], err: impl std::fmt::Display) -> String {
 /// the full parse when the walk can't read a frame.
 pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> {
     let bytes =
-        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     match quick_segments(&bytes) {
         Some(segs) => Ok(segs),
         None => {
             let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-            Ok(segments(&demo))
+            found_segments(&demo)
         }
     }
 }
@@ -440,30 +468,29 @@ struct QuickFrame {
 /// for a `SvcServerInfo` as [`quick_maps`] recognises one. `None` when a
 /// frame can't be walked.
 pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
-    let i32_at = |at: usize| -> Option<i32> {
-        Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
-    };
+    let i32_at = |at: usize| dod::le::i32_at(bytes, at);
     let protocol = header_protocol(bytes)?;
     // As `segments` reads the parsed header's map_name.
-    let header_map = String::from_utf8_lossy(bytes.get(16..276)?)
-        .trim_end_matches('\0')
-        .to_string();
+    let header_map = header_map(bytes.get(16..276)?);
     let header_crc = i32_at(536)? as u32;
     let directory = usize::try_from(i32_at(540)?).ok()?;
-    let count = usize::try_from(i32_at(directory)?).ok()?;
-    if count == 0 || count > 1024 {
+    let count = i32_at(directory)?;
+    if !(1..=crate::patch::MAX_DIR_ENTRIES).contains(&count) {
         return None;
     }
+    let count = usize::try_from(count).ok()?;
     let mut needle = vec![SVC_SERVERINFO];
     needle.extend_from_slice(&protocol.to_le_bytes());
     let mut entries: Vec<Vec<QuickFrame>> = Vec::with_capacity(count);
+    let mut types = Vec::with_capacity(count);
     for e in 0..count {
         let entry = directory + 4 + e * 92;
+        types.push(i32_at(entry)?);
         let mut at = usize::try_from(i32_at(entry + 84)?).ok()?;
         let mut frames = Vec::new();
         loop {
             let kind = *bytes.get(at)?;
-            let time = f32::from_le_bytes(bytes.get(at + 1..at + 5)?.try_into().ok()?);
+            let time = dod::le::f32_at(bytes, at + 1)?;
             let body = at + 9;
             let (next, signon) = match kind {
                 0 | 1 => {
@@ -492,7 +519,8 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
         }
         entries.push(frames);
     }
-    Some(segments_from_frames(&entries, header_map, header_crc))
+    let last = last_playback_entry(types.into_iter());
+    Some(segments_from_frames(&entries, last, header_map, header_crc))
 }
 
 /// The map a network message signs on to, when it carries a `SvcServerInfo`
@@ -517,7 +545,7 @@ fn signon_in(msg: &[u8], needle: &[u8]) -> Option<(String, u32)> {
         };
         let map_file = String::from_utf8_lossy(map_file);
         if map_file.starts_with("maps/") && map_file.ends_with(".bsp") {
-            let crc = u32::from_le_bytes(msg.get(start + 9..start + 13)?.try_into().ok()?);
+            let crc = dod::le::u32_at(msg, start + 9)?;
             return Some((map_stem(&map_file), crc));
         }
     }
@@ -526,8 +554,10 @@ fn signon_in(msg: &[u8], needle: &[u8]) -> Option<(String, u32)> {
 
 /// [`segments`]' rules over walked frames: the first map starts at entry 0,
 /// frame 0 and is the header's; a later one at each signon past entry 0.
+/// The last map ends with entry `last` ([`last_playback_entry`]).
 fn segments_from_frames(
     entries: &[Vec<QuickFrame>],
+    last: usize,
     header_map: String,
     header_crc: u32,
 ) -> Vec<MapSegment> {
@@ -539,7 +569,6 @@ fn segments_from_frames(
             }
         }
     }
-    let last = entries.len().saturating_sub(1);
     let end_of = |i: usize| -> (usize, usize) {
         starts
             .get(i + 1)
@@ -585,9 +614,20 @@ fn segments_from_frames(
 /// The maps of the demo at `path`, from a full parse.
 pub fn demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, String> {
     let bytes =
-        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes(&bytes).map_err(|e| read_error(&bytes, e))?;
-    Ok(segments(&demo))
+    found_segments(&demo)
+}
+
+/// [`segments`], or an error for a demo whose directory lists no entries:
+/// its signons still mark it as multi-map (the scan reads the bytes, not the
+/// directory), so "no maps" would read as a split with nothing in it
+/// (#2148).
+fn found_segments(demo: &Demo) -> Result<Vec<MapSegment>, String> {
+    if demo.directory.entries.is_empty() {
+        return Err(crate::messages::demo_split::demo_directory_is_empty());
+    }
+    Ok(segments(demo))
 }
 
 /// One demo a split wrote.
@@ -687,6 +727,15 @@ pub struct SplitReport {
 }
 
 impl SplitReport {
+    /// Why each map that failed did, on one line.
+    pub fn errors(&self) -> String {
+        self.failed
+            .iter()
+            .map(|f| f.error.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     /// The written maps and whether Cancel stopped it, or an error naming
     /// every map that failed, for callers that treat any failure as the
     /// split's. The other maps still run, so the error also names the files
@@ -696,12 +745,7 @@ impl SplitReport {
         if self.failed.is_empty() {
             return Ok((self.written, self.cancelled));
         }
-        let mut error = self
-            .failed
-            .iter()
-            .map(|f| f.error.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
+        let mut error = self.errors();
         if !self.written.is_empty() {
             let names: Vec<String> = self
                 .written
@@ -781,12 +825,12 @@ fn save_new(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<std::path
                     Err(e) => {
                         drop(file);
                         let _ = std::fs::remove_file(&path);
-                        Err(format!("could not write {}: {e}", path.display()))
+                        Err(crate::messages::could_not_write(path.display(), e))
                     }
                 };
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("could not write {}: {e}", path.display())),
+            Err(e) => return Err(crate::messages::could_not_write(path.display(), e)),
         }
     }
     unreachable!("an unused name")
@@ -894,7 +938,7 @@ pub fn split_file_report(
     cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<SplitReport, String> {
     let bytes =
-        std::fs::read(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+        std::fs::read(path).map_err(|e| crate::messages::could_not_read(path.display(), e))?;
     let demo = dem::open_demo_from_bytes_with_progress(&bytes, &mut |read, total| {
         progress(SplitProgress {
             fraction: READ_SHARE * read as f32 / total.max(1) as f32,
@@ -911,7 +955,7 @@ pub fn split_file_report(
         })
     })
     .map_err(|e| read_error(&bytes, e))?;
-    let segs = segments(&demo);
+    let segs = found_segments(&demo)?;
     let mut keep: Vec<usize> = match keep {
         Keep::These(k) => k.to_vec(),
         Keep::AtLeast(min) => keep_at_least(&segs, min),
@@ -919,7 +963,9 @@ pub fn split_file_report(
     // A map asked for twice is written once.
     let mut seen = std::collections::HashSet::new();
     keep.retain(|i| seen.insert(*i));
-    let dir = path.parent().ok_or("the demo has no folder")?;
+    let dir = path
+        .parent()
+        .ok_or_else(crate::messages::demo_split::demo_has_no_folder)?;
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -940,14 +986,7 @@ pub fn split_file_report(
         done: 0,
     });
     let report = |k: usize, i: usize, stage, fraction, outcome: Option<&MapOutcome>| {
-        reporter.lock().unwrap_or_else(|p| p.into_inner()).map(
-            k,
-            i,
-            &map_name(i),
-            stage,
-            fraction,
-            outcome,
-        );
+        lock_recover::lock_or_recover(&reporter).map(k, i, &map_name(i), stage, fraction, outcome);
     };
     for (k, &i) in keep.iter().enumerate() {
         report(k, i, "waiting", 0.0, None);
@@ -966,7 +1005,7 @@ pub fn split_file_report(
             return Job::Settled(
                 k,
                 i,
-                MapOutcome::Failed(format!("the demo has no map {}", i + 1)),
+                MapOutcome::Failed(crate::messages::demo_split::demo_has_no_map(i + 1)),
             );
         };
         report(k, i, "writing", 0.0, None);
@@ -974,7 +1013,10 @@ pub fn split_file_report(
             return Job::Settled(
                 k,
                 i,
-                MapOutcome::Failed(format!("map {} ({}) could not be cut out", i + 1, seg.map)),
+                MapOutcome::Failed(crate::messages::demo_split::map_could_not_be_cut_out(
+                    i + 1,
+                    &seg.map,
+                )),
             );
         };
         match part.write_to_bytes_reusing_source_cancellable(&bytes, cancel) {
@@ -1001,15 +1043,19 @@ pub fn split_file_report(
         }) {
             Ok(back) => back,
             Err(e) => {
-                return MapOutcome::Failed(format!("map {} ({map}) did not read back: {e}", i + 1));
+                return MapOutcome::Failed(crate::messages::demo_split::map_did_not_read_back(
+                    i + 1,
+                    &map,
+                    e,
+                ));
             }
         };
         let back_segs = segments(&back);
         if back_segs.len() != 1 || back_segs[0].map != map {
-            return MapOutcome::Failed(format!(
-                "map {} ({map}) read back as {} map(s)",
+            return MapOutcome::Failed(crate::messages::demo_split::map_read_back_as_other_maps(
                 i + 1,
-                back_segs.len()
+                &map,
+                back_segs.len(),
             ));
         }
         if cancel() {

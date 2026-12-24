@@ -41,11 +41,14 @@
 //! of the camera's shake).
 //!
 //! So while a dropped shake runs, [`unshake`] (called from the override's
-//! redirected call) rebuilds the recorded view's eye from what the live
-//! `V_CalcRefdef` put on top of its own eye, which never saw the shake:
-//! `vieworg = recorded simorg + viewheight + (live vieworg - live simorg -
-//! live viewheight)`. The live offset keeps the stair smoothing; its sideways
-//! bob is scaled to the recorder's, learnt from the frames outside shakes
+//! redirected call) rebuilds the recorded view's eye from the recorded body:
+//! `vieworg = recorded simorg + viewheight + bob + stair smoothing`. The
+//! stair smoothing is the recorder's, worked out again on the recorded body
+//! (`stair_smoothing.rs`, #1745), since the live `V_CalcRefdef`'s runs on the
+//! live body, which steps, ducks and leaves the ground on other frames than
+//! the recorded one. The bob is the sideways part of
+//! what the live `V_CalcRefdef` put on top of its own eye, which never saw
+//! the shake, scaled to the recorder's, learnt from the frames outside shakes
 //! (recorded over live bob), so a recorder who played without bob gets none
 //! for that second either. The roll gets the same treatment, and the gun
 //! moves by 0.9 of the camera's correction. It leaves the view alone while
@@ -63,8 +66,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use crate::engine::{self, UserMsgHookFn};
 use crate::names::console_name;
-use crate::pov_live_bob::View;
+use crate::pov_live_bob::{NUDGE, View};
 use crate::setting::Cvar;
+use crate::stair_smoothing::{self, RecordedFrames, Sample, Stair};
 
 pub const FLASH_NAME: &str = console_name!("view_hide_headshot_red_screen");
 pub const SHAKE_NAME: &str = console_name!("view_hide_screen_shake");
@@ -105,6 +109,9 @@ const MARGIN: f32 = 0.1;
 /// Room on top of the shake's own reach for what else the eye offset holds
 /// (bob, stair smoothing).
 const SLACK: f32 = 8.0;
+/// The `waterlevel` from which `V_CalcRefdef` adds its water offset to the
+/// eye (`client.dll+0x4f545`).
+const IN_WATER: i32 = 2;
 /// How much of the camera's shake `V_CalcRefdef` gives the gun.
 const GUN_SHARE: f32 = 0.9;
 
@@ -196,6 +203,11 @@ fn learn(sums: [f32; 2], live: &View, recorded: &View) -> [f32; 2] {
     ]
 }
 
+/// The recorder's stair smoothing worked out on the rendered frames
+/// (`stair_smoothing::carry`), for when the demo's recorded frames are not to
+/// hand: `oldz` and its time, as f32 bits.
+static STAIR: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
 /// The client clock at the last [`unshake`], as f32 bits.
 static LAST_NOW: AtomicU32 = AtomicU32::new(0);
 /// The most the clock moves between two frames of one demo played on; at
@@ -222,15 +234,26 @@ fn bob_scale(sums: [f32; 2]) -> f32 {
     }
 }
 
-/// The recorded view without the shake: (vieworg, gun shift, roll), or
-/// `None` to leave the frame as recorded. `bob_scale` scales the live
-/// sideways bob into the recorder's.
-fn correction(
-    live: &View,
-    recorded: &View,
+/// What [`correction`] rebuilds the recorded eye with besides the two views.
+#[derive(Clone, Copy, Debug)]
+struct Rebuild {
+    /// The shake's amplitude: how far the shaken eye can be off.
     amplitude: f32,
+    /// The recorder's sideways bob over the live one ([`bob_scale`]).
     bob_scale: f32,
-) -> Option<([f32; 3], [f32; 3], f32)> {
+    /// The recorder's stair smoothing on this frame: the eye's height under
+    /// the body, 0 or below (`stair_smoothing`).
+    stair: f32,
+}
+
+/// The recorded view without the shake: (vieworg, gun shift, roll), or
+/// `None` to leave the frame as recorded.
+fn correction(live: &View, recorded: &View, rebuild: Rebuild) -> Option<([f32; 3], [f32; 3], f32)> {
+    let Rebuild {
+        amplitude,
+        bob_scale,
+        stair,
+    } = rebuild;
     if !alive(recorded) || !alive(live) {
         return None;
     }
@@ -242,6 +265,13 @@ fn correction(
     let side = dot(offset, live.right) * (bob_scale - 1.0);
     for (o, r) in offset.iter_mut().zip(live.right) {
         *o += r * side;
+    }
+    // Only the live bob is taken across: the height is the recorder's own
+    // stair smoothing, the live one's being a frame off (#1745). In water
+    // the live height stays, for the water offset the client adds there
+    // (`stair_smoothing`'s header).
+    if recorded.waterlevel < IN_WATER {
+        offset[2] = NUDGE + stair;
     }
     let vieworg = [0, 1, 2].map(|i| recorded.simorg[i] + recorded.viewheight[i] + offset[i]);
     let fix = [0, 1, 2].map(|i| vieworg[i] - recorded.vieworg[i]);
@@ -256,6 +286,87 @@ fn correction(
     Some((vieworg, fix.map(|v| v * GUN_SHARE), roll))
 }
 
+/// What the stair smoothing reads off a recorded view; `own_eye` says it is
+/// the recorder's own living eye (not dead, spectating or watching a
+/// teammate).
+fn stair_sample(recorded: &View, own_eye: bool) -> Sample {
+    Sample {
+        time: recorded.time,
+        body: recorded.simorg,
+        eye_below: recorded.vieworg[2] - recorded.simorg[2] - recorded.viewheight[2] - NUDGE,
+        onground: recorded.onground != 0,
+        own_eye,
+        // Past the end of `View`; the recorded frames read it from the file.
+        smoothing: false,
+    }
+}
+
+/// What a rendered frame works its stair smoothing out from.
+#[derive(Clone, Copy)]
+struct StairFrame<'a> {
+    /// The recorded view the demo view override put in place.
+    view: &'a View,
+    /// The demo's recorded frames, once read.
+    frames: Option<&'a RecordedFrames>,
+    /// First person on a teammate (`g_iUser1`): the eye is not the
+    /// recorder's.
+    spectating: bool,
+    /// The clock carries on from the last frame (no seek, restart or other
+    /// demo between).
+    same_demo: bool,
+    /// A shake is being taken out of this frame.
+    shaking: bool,
+}
+
+/// The stair part of [`unshake`]: the rendered frames' state carried on by
+/// one frame, and, on a frame whose shake is taken out, the smoothing to
+/// draw and where it came from. The recorded frames are looked up by the
+/// recorded view's own time and body, which are what the demo player handed
+/// over.
+fn stair_at(state: Stair, frame: StairFrame) -> (Stair, Option<(f32, StairSource)>) {
+    let own_eye = alive(frame.view) && !frame.spectating;
+    let sample = stair_sample(frame.view, own_eye);
+    let (state, rendered) = stair_smoothing::carry(state, &sample, frame.same_demo, frame.shaking);
+    if frame.spectating || !frame.shaking {
+        return (state, None);
+    }
+    let recorded = frame
+        .frames
+        .and_then(|f| f.at(frame.view.time, frame.view.simorg));
+    (state, Some(pick_stair(recorded, rendered)))
+}
+
+/// [`stair_at`] on the state kept in [`STAIR`].
+fn carry_recorders_stair(frame: StairFrame) -> Option<(f32, StairSource)> {
+    let [oldz, time] = STAIR
+        .each_ref()
+        .map(|s| f32::from_bits(s.load(Ordering::Relaxed)));
+    let (state, stair) = stair_at(Stair { oldz, time }, frame);
+    for (slot, value) in STAIR.iter().zip([state.oldz, state.time]) {
+        slot.store(value.to_bits(), Ordering::Relaxed);
+    }
+    stair
+}
+
+/// Where a frame's stair smoothing came from, for the log line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StairSource {
+    /// The demo's recorded frames (`stair_smoothing::RecordedFrames`).
+    Recorded,
+    /// Worked out on the rendered frames ([`carry_recorders_stair`]).
+    Rendered,
+}
+
+/// The recorder's stair smoothing at this rendered frame: from the demo's
+/// recorded frames when they have it, else as worked out on the rendered
+/// frames.
+fn pick_stair(recorded: Option<f32>, rendered: f32) -> (f32, StairSource) {
+    match recorded {
+        Some(stair) => (stair, StairSource::Recorded),
+        None => (rendered, StairSource::Rendered),
+    }
+}
+
 /// Takes a dropped shake out of the recorded view the demo view override
 /// just put in place (`pov_live_bob::after_override`). `live` is the view as
 /// the live `V_CalcRefdef` left it, before the override.
@@ -264,6 +375,44 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
         return;
     }
     let now = live.time;
+    let (window, same_demo) = shake_window(now);
+    let sums = bob_sums(same_demo);
+    let shaking = in_window(window, now);
+    // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
+    // theirs while `simorg` is still the recorder's body, so neither the bob
+    // nor a shake can be measured from it (as `pov_live_bob::decide`).
+    let spectating = crate::spectator_target::mode().is_some_and(|mode| mode != 0);
+    // Asked every frame, so the demo is read before its first shake.
+    let timeline = crate::lookahead::recorded(f64::from(now));
+    let stair = carry_recorders_stair(StairFrame {
+        view,
+        frames: timeline.as_deref().map(|t| &t.recorder),
+        spectating,
+        same_demo,
+        shaking,
+    });
+    if spectating {
+        return;
+    }
+    let Some((stair, source)) = stair else {
+        // No shake: the bob is learnt.
+        for (slot, value) in BOB_SUMS.iter().zip(learn(sums, live, view)) {
+            slot.store(value.to_bits(), Ordering::Relaxed);
+        }
+        return;
+    };
+    let rebuild = Rebuild {
+        amplitude: window[2],
+        bob_scale: bob_scale(sums),
+        stair,
+    };
+    take_out(live, view, gun, rebuild, source);
+}
+
+/// The shake window as of `now`, with the shake the engine dropped since the
+/// last frame added, stored for the next; and whether the clock carries on
+/// from the last frame (else the window starts over).
+fn shake_window(now: f32) -> ([f32; 3], bool) {
     let pending = PENDING.swap(0, Ordering::Relaxed);
     let pending = if fresh(
         CALCS.load(Ordering::Relaxed),
@@ -286,7 +435,12 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
     for (slot, value) in WINDOW.iter().zip(window) {
         slot.store(value.to_bits(), Ordering::Relaxed);
     }
-    let sums = if same_demo {
+    (window, same_demo)
+}
+
+/// The learnt bob sums ([`learn`]), cleared when the clock did not carry on.
+fn bob_sums(same_demo: bool) -> [f32; 2] {
+    if same_demo {
         BOB_SUMS
             .each_ref()
             .map(|s| f32::from_bits(s.load(Ordering::Relaxed)))
@@ -295,26 +449,65 @@ pub(crate) fn unshake(live: &View, view: &mut View, gun: &mut [f32; 3]) {
             slot.store(0, Ordering::Relaxed);
         }
         [0.0; 2]
-    };
-    // Spectating a teammate in first person (`g_iUser1`): the recorded eye is
-    // theirs while `simorg` is still the recorder's body, so neither the bob
-    // nor a shake can be measured from it (as `pov_live_bob::decide`).
-    if crate::spectator_target::mode().is_some_and(|mode| mode != 0) {
-        return;
     }
-    if !in_window(window, now) {
-        for (slot, value) in BOB_SUMS.iter().zip(learn(sums, live, view)) {
-            slot.store(value.to_bits(), Ordering::Relaxed);
-        }
-        return;
+}
+
+/// Puts the rebuilt eye (and the gun's share of the move) in place of the
+/// shaken one, and logs the frame for `ds_debug_log_view_bob`.
+fn take_out(
+    live: &View,
+    view: &mut View,
+    gun: &mut [f32; 3],
+    rebuild: Rebuild,
+    source: StairSource,
+) {
+    let stair = rebuild.stair;
+    let fixed = correction(live, view, rebuild);
+    if crate::pov_live_bob::logging() {
+        log_frame(
+            live,
+            view,
+            (stair, source),
+            fixed.map(|(vieworg, _, _)| vieworg),
+        );
     }
-    if let Some((vieworg, gun_shift, roll)) = correction(live, view, window[2], bob_scale(sums)) {
+    if let Some((vieworg, gun_shift, roll)) = fixed {
         view.vieworg = vieworg;
         view.viewangles[2] = roll;
         for i in 0..3 {
             gun[i] += gun_shift[i];
         }
     }
+}
+
+/// `ds_debug_log_view_bob`'s line for a frame inside a shake: the eye's
+/// height over `simorg + viewheight` as recorded (shaken), as the live view
+/// has it (a frame off the recorded body, #1745), the recorder's stair
+/// smoothing and where it came from (`recorded` frames or `rendered` ones),
+/// and the rebuilt height (`none` when the frame was left alone).
+fn log_frame(
+    live: &View,
+    recorded: &View,
+    (stair, source): (f32, StairSource),
+    fixed: Option<[f32; 3]>,
+) {
+    let height = |org: f32| org - recorded.simorg[2] - recorded.viewheight[2] - NUDGE;
+    let drawn = fixed.map_or("none".to_string(), |v| format!("{:+.2}", height(v[2])));
+    let source = match source {
+        StairSource::Recorded => "recorded",
+        StairSource::Rendered => "rendered",
+    };
+    crate::pov_live_bob::log(&format!(
+        "{}: shake t {:.3} body {:.2} viewheight {:.2} onground {} health {} eye recorded {:+.2} live {:+.2} stair {stair:+.2} ({source}) drawn {drawn}",
+        crate::pov_live_bob::LOG_NAME,
+        recorded.time,
+        recorded.simorg[2],
+        recorded.viewheight[2],
+        recorded.onground,
+        recorded.health,
+        height(recorded.vieworg[2]),
+        eye_offset(live)[2] - NUDGE,
+    ));
 }
 
 /// Whether a `ScreenFade` payload is the head-hit flash: (128,0,0) with flags
@@ -436,194 +629,5 @@ pub fn poll() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::pov_live_bob::NUDGE;
-
-    fn fade(duration: u16, hold: u16, flags: i16, rgba: [u8; 4]) -> Vec<u8> {
-        let mut v = Vec::new();
-        v.extend_from_slice(&duration.to_le_bytes());
-        v.extend_from_slice(&hold.to_le_bytes());
-        v.extend_from_slice(&flags.to_le_bytes());
-        v.extend_from_slice(&rgba);
-        v
-    }
-
-    #[test]
-    fn the_red_flash_is_recognised() {
-        assert!(is_head_hit_flash(&fade(12288, 8192, 0, [128, 0, 0, 200])));
-    }
-
-    #[test]
-    fn the_black_fades_pass() {
-        // The respawn clear and the end-of-map fade.
-        assert!(!is_head_hit_flash(&fade(4, 0, 0, [0, 0, 0, 0])));
-        assert!(!is_head_hit_flash(&fade(4096, 61440, 5, [0, 0, 0, 0])));
-        // Red but with flags set: not the server's flash.
-        assert!(!is_head_hit_flash(&fade(12288, 8192, 1, [128, 0, 0, 200])));
-        assert!(!is_head_hit_flash(&[128, 0, 0]));
-    }
-
-    fn view(vieworg: [f32; 3], simorg: [f32; 3], roll: f32) -> View {
-        View {
-            vieworg,
-            viewangles: [10.0, 90.0, roll],
-            forward: [0.0, 1.0, 0.0],
-            right: [1.0, 0.0, 0.0],
-            up: [0.0, 0.0, 1.0],
-            frametime: 0.01,
-            time: 5.0,
-            intermission: 0,
-            paused: 0,
-            spectator: 0,
-            onground: 1,
-            waterlevel: 0,
-            simvel: [0.0; 3],
-            simorg,
-            viewheight: [0.0, 0.0, 22.0],
-            idealpitch: 0.0,
-            cl_viewangles: [10.0, 90.0, 0.0],
-            health: 100,
-            crosshairangle: [0.0; 3],
-            viewsize: 120.0,
-            punchangle: [0.0; 3],
-            maxclients: 32,
-            viewentity: 3,
-            playernum: 2,
-        }
-    }
-
-    #[test]
-    fn the_blast_shake_decodes() {
-        // The DoD blast: amplitude 0xffff (just under 16), 1 s.
-        let (amplitude, duration) = decode(u32::from_le_bytes([0xff, 0xff, 0x00, 0x10]));
-        assert!((amplitude - 16.0).abs() < 0.01 && (duration - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn the_window_opens_stretches_and_shuts() {
-        let shut = [0.0; 3];
-        assert!(!in_window(shut, 0.05), "no shake yet");
-        let open = advance(shut, 10.0, Some((16.0, 1.0)));
-        assert_eq!(open, [10.0, 11.0, 16.0]);
-        assert!(in_window(open, 10.0) && in_window(open, 11.05));
-        // The client clock stepping back just after the shake came in.
-        assert!(in_window(open, 9.9));
-        assert!(!in_window(open, 11.2) && !in_window(open, 9.0));
-        // A second blast half way through runs the window on.
-        assert_eq!(advance(open, 10.5, Some((8.0, 1.0))), [10.0, 11.5, 16.0]);
-        // One after the first ended starts a new window.
-        assert_eq!(advance(open, 20.0, Some((8.0, 1.0))), [20.0, 21.0, 8.0]);
-        assert_eq!(advance(open, 10.5, None), open);
-        assert_eq!(advance(open, 10.5, Some((0.0, 1.0))), open);
-    }
-
-    #[test]
-    fn the_shaken_view_goes_back_to_the_live_offset() {
-        // Live: the eye plus a stair-smoothing dip of 3 and the nudge.
-        let live = view([100.0, 200.0, 319.0 + NUDGE], [100.0, 200.0, 300.0], 0.5);
-        // Recorded: a few units of interpolation away, shaken by (5, -4, 6)
-        // and 2 degrees of roll.
-        let recorded = view([107.0, 196.0, 331.0], [102.0, 200.0, 303.0], 2.0);
-        let (vieworg, gun, roll) = correction(&live, &recorded, 16.0, 1.0).unwrap();
-        let want = [102.0, 200.0, 322.0 + NUDGE];
-        for i in 0..3 {
-            assert!((vieworg[i] - want[i]).abs() < 1e-4, "{vieworg:?}");
-            let fix = want[i] - recorded.vieworg[i];
-            assert!((gun[i] - 0.9 * fix).abs() < 1e-4, "{gun:?}");
-        }
-        assert!((roll - 0.5).abs() < 1e-5, "{roll}");
-    }
-
-    #[test]
-    fn a_dead_or_far_off_view_is_left_alone() {
-        let live = view([0.0, 0.0, 22.0], [0.0; 3], 0.0);
-        let mut dead = view([5.0, 0.0, 22.0], [0.0; 3], 0.0);
-        dead.health = 0;
-        assert!(correction(&live, &dead, 16.0, 1.0).is_none());
-        let mut spectating = view([5.0, 0.0, 22.0], [0.0; 3], 0.0);
-        spectating.spectator = 1;
-        assert!(correction(&live, &spectating, 16.0, 1.0).is_none());
-        // Further off than a 16-unit shake can reach: not the shake.
-        let far = view([60.0, 0.0, 22.0], [0.0; 3], 0.0);
-        assert!(correction(&live, &far, 16.0, 1.0).is_none());
-        assert!(correction(&live, &view([20.0, 0.0, 22.0], [0.0; 3], 0.0), 16.0, 1.0).is_some());
-    }
-
-    #[test]
-    fn a_live_view_away_from_the_eye_is_not_used() {
-        let recorded = view([5.0, 0.0, 22.0], [0.0; 3], 0.0);
-        // The live view already in the death view, 30 units off the eye.
-        let off = view([-12.0, -27.0, 18.0], [0.0; 3], 0.0);
-        assert!(correction(&off, &recorded, 16.0, 1.0).is_none());
-        let mut dead = view([0.0, 0.0, 22.0], [0.0; 3], 0.0);
-        dead.health = -36;
-        assert!(correction(&dead, &recorded, 16.0, 1.0).is_none());
-        // A stair-smoothing dip is fine.
-        let dip = view([0.0, 0.0, 6.0], [0.0; 3], 0.0);
-        assert!(correction(&dip, &recorded, 16.0, 1.0).is_some());
-    }
-
-    #[test]
-    fn the_live_bob_is_scaled_to_the_recorders() {
-        // Live bob 1 unit along `right` (+x).
-        let live = view([1.0, 0.0, 22.0], [0.0; 3], 0.0);
-        let recorded = view([4.0, 3.0, 25.0], [0.0; 3], 0.0);
-        let (none, _, _) = correction(&live, &recorded, 16.0, 0.0).unwrap();
-        assert!(none[0].abs() < 1e-5, "{none:?}");
-        let (half, _, _) = correction(&live, &recorded, 16.0, 0.5).unwrap();
-        assert!((half[0] - 0.5).abs() < 1e-5, "{half:?}");
-
-        // A recorder with no bob, then one with half the viewer's.
-        let flat = view([0.0, 0.0, 22.0], [0.0; 3], 0.0);
-        let halfway = view([0.5, 0.0, 22.0], [0.0; 3], 0.0);
-        let mut sums = [0.0; 2];
-        for _ in 0..200 {
-            sums = learn(sums, &live, &flat);
-        }
-        assert!(bob_scale(sums).abs() < 1e-3);
-        for _ in 0..2000 {
-            sums = learn(sums, &live, &halfway);
-        }
-        assert!((bob_scale(sums) - 0.5).abs() < 1e-2, "{}", bob_scale(sums));
-        // No live bob to compare with: none.
-        assert_eq!(bob_scale([0.0; 2]), 0.0);
-        // A NaN view is skipped, not summed in for good.
-        let mut broken = live;
-        broken.vieworg[0] = f32::NAN;
-        let kept = learn(sums, &broken, &halfway);
-        assert_eq!(kept, sums);
-        assert_eq!(learn(sums, &live, &broken), sums);
-    }
-
-    #[test]
-    fn a_jump_in_the_clock_is_another_demo() {
-        assert!(continues(10.0, 10.01));
-        // Paused: the clock stands still.
-        assert!(continues(10.0, 10.0));
-        // A restart, a seek back, a demo whose clock starts later.
-        assert!(!continues(10.0, 0.5));
-        assert!(continues(10.0, 10.0 - 0.01), "settling back a little");
-        assert!(continues(10.0, 10.0 - 0.14), "as measured in game");
-        assert!(!continues(10.0, 9.0));
-        assert!(!continues(10.0, 250.0));
-        assert!(!continues(10.0, f32::NAN));
-    }
-
-    #[test]
-    fn a_shake_left_over_from_an_hltv_demo_is_stale() {
-        // Dropped this frame, taken by the override one view later.
-        assert!(fresh(101, 100));
-        // Across the counter's wrap.
-        assert!(fresh(2, u32::MAX));
-        // Dropped where no override ran, seconds of frames ago.
-        assert!(!fresh(5000, 100));
-    }
-
-    #[test]
-    fn roll_wraps() {
-        assert!((wrap(350.0) + 10.0).abs() < 1e-4);
-        assert!((wrap(-190.0) - 170.0).abs() < 1e-4);
-        assert!((wrap(3.0) - 3.0).abs() < 1e-6);
-    }
-}
+#[path = "screen_effects_tests.rs"]
+mod tests;

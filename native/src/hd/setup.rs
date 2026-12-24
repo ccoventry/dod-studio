@@ -5,11 +5,12 @@
 //! `REALESRGAN` at [`upscaler_exe`]) -- and, when there is no usable Python
 //! on the PC, the app's own copy of one (see [`super::python`]).
 //!
-//! Safe to run again: anything already there is skipped. Every download goes
-//! to a `.part` file first and is renamed only once complete, so a cancelled
-//! or failed run never leaves a truncated model that looks installed.
+//! Safe to run again: anything already there is skipped. Every download is
+//! checked against its SHA-256 (#2148) and goes to a `.part` file first,
+//! renamed only once complete, so a cancelled or failed run never leaves a
+//! truncated model that looks installed.
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -17,21 +18,61 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 
 use super::python;
+use crate::utils::download::{Control, DownloadError, STALL_LIMIT};
 
 /// The same release `setup_tools.py` fetches. The zip has no top folder: the
 /// `.exe`, its DLLs and the `realesrgan-x4plus` models unpack straight into
 /// the destination.
 pub const REALESRGAN_ZIP_URL: &str = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
-const UPSCAYL: &str = "https://raw.githubusercontent.com/upscayl/upscayl/main/resources/models/";
-const CUSTOM: &str = "https://raw.githubusercontent.com/upscayl/custom-models/main/models/";
+/// The zip's SHA-256. It holds the `.exe` the build runs, so a zip that isn't
+/// this one is refused before anything is unpacked (#2148).
+const REALESRGAN_ZIP_SHA256: &str =
+    "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d";
+/// The two Upscayl repositories at a fixed commit, not a branch, so the
+/// files behind these URLs never change under [`MODELS`]' hashes (#2148).
+const UPSCAYL: &str = "https://raw.githubusercontent.com/upscayl/upscayl/a00d55fee90e0f9435d5eaa86e76700df8199af8/resources/models/";
+const CUSTOM: &str = "https://raw.githubusercontent.com/upscayl/custom-models/4b6d2cfa59c7442af115dfc6e50fd8d7d40b96ef/models/";
 
-/// The models not in the zip: (base URL, model file stem), as `setup_tools.py`.
-pub const MODELS: [(&str, &str); 4] = [
-    (UPSCAYL, "ultrasharp-4x"),
-    (UPSCAYL, "remacri-4x"),
-    (CUSTOM, "4x_NMKD-Siax_200k"),
-    (CUSTOM, "RealESRGAN_General_x4_v3"),
+/// The models not in the zip: (base URL, model file stem, SHA-256 of its
+/// `.param` and `.bin` at the commits [`UPSCAYL`] and [`CUSTOM`] pin), as
+/// `setup_tools.py`. A file whose hash differs is never kept (#2148).
+pub const MODELS: [(&str, &str, [&str; 2]); 4] = [
+    (
+        UPSCAYL,
+        "ultrasharp-4x",
+        [
+            "0136ca83686809a8f17f7111f11b951e8db93610e24b7f4137c9ffe4dbc4a806",
+            "fb3e279d40d4cddb44db4e684d59e68d0aa39852c8cc14dc3f23ccc7e6eee9c1",
+        ],
+    ),
+    (
+        UPSCAYL,
+        "remacri-4x",
+        [
+            "859ecba5b3592ecf3e76c93bed65e9f627b5236dd696aae5a84ecf8c93ab65ce",
+            "a43be595c0d743314c30b50fe7ef188be0c61cc55c46ce81adb79ba4b3c3fb7a",
+        ],
+    ),
+    (
+        CUSTOM,
+        "4x_NMKD-Siax_200k",
+        [
+            "519bffb4912e295155d3cb5d6a29639d217ccca55f80962d8f677ef777a65b7a",
+            "b2abdffa30fb15be752ac681e0c0edf8b543745c33a989aadc9d7d3394dd3110",
+        ],
+    ),
+    (
+        CUSTOM,
+        "RealESRGAN_General_x4_v3",
+        [
+            "22174924330297357434ad21ed0af7f4b820008d2a502b492754d130d4142714",
+            "85ee266b632a765a725425ba6a5620c088c8aa2939a03063b2d83b3462724cc1",
+        ],
+    ),
 ];
+
+/// A model's two files, in [`MODELS`]' hash order.
+const MODEL_EXTENSIONS: [&str; 2] = ["param", "bin"];
 
 const EXE_NAME: &str = "realesrgan-ncnn-vulkan.exe";
 
@@ -117,19 +158,20 @@ fn jobs(hd_tools: &Path, need_upscaler: bool, need_python: bool) -> Vec<Job> {
             url: REALESRGAN_ZIP_URL.to_string(),
             target: dir.join("realesrgan-ncnn-vulkan.zip"),
             unpack_to: Some(dir.clone()),
-            sha256: None,
+            sha256: Some(REALESRGAN_ZIP_SHA256),
             staged: false,
         });
     }
-    for (base, model) in MODELS {
-        for ext in ["param", "bin"] {
-            let target = dir.join("models").join(format!("{model}.{ext}"));
+    for (base, model, sums) in MODELS {
+        for (ext, sha256) in MODEL_EXTENSIONS.into_iter().zip(sums) {
+            let file = format!("{model}.{ext}");
+            let target = dir.join("models").join(&file);
             if need_upscaler && !target.is_file() {
                 jobs.push(Job {
-                    url: format!("{base}{model}.{ext}"),
+                    url: format!("{base}{file}"),
                     target,
                     unpack_to: None,
-                    sha256: None,
+                    sha256: Some(sha256),
                     staged: false,
                 });
             }
@@ -232,7 +274,8 @@ pub fn run(
 }
 
 /// Streams `url` to `<target>.part`, then renames it into place -- only if
-/// its SHA-256 is `sha256`, when one is given.
+/// its SHA-256 is `sha256`, when one is given. A server that goes quiet for
+/// [`STALL_LIMIT`] is given up, and a Cancel answers at once (#1640).
 fn download(
     url: &str,
     target: &Path,
@@ -240,13 +283,17 @@ fn download(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<(), String> {
-    let mut response = crate::utils::http::get(url)?;
-    let total = response
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok());
+    download_with_stall(url, target, sha256, cancel, STALL_LIMIT, progress)
+}
 
+fn download_with_stall(
+    url: &str,
+    target: &Path,
+    sha256: Option<&str>,
+    cancel: &AtomicBool,
+    stall: Duration,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), String> {
     let part = target.with_extension(format!(
         "{}.part",
         target
@@ -256,32 +303,34 @@ fn download(
     ));
     let mut file =
         std::fs::File::create(&part).map_err(|e| crate::messages::labeled(part.display(), e))?;
-    let mut reader = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_DOWNLOAD_BYTES)
-        .reader();
+    let mut hasher = Sha256::new();
+    let mut done = 0u64;
+    let mut total = None;
 
+    let is_cancelled = || cancel.load(Ordering::Relaxed);
     let result = (|| {
-        let mut chunk = vec![0u8; 64 * 1024];
-        let mut done = 0u64;
-        let mut hasher = Sha256::new();
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(crate::messages::HD_SETUP_CANCELLED.to_string());
-            }
-            let n = reader
-                .read(&mut chunk)
-                .map_err(|e| crate::messages::labeled(url, e))?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&chunk[..n])
-                .map_err(|e| crate::messages::labeled(part.display(), e))?;
-            hasher.update(&chunk[..n]);
-            done += n as u64;
-            progress(done, total);
-        }
+        crate::utils::download::download_to(
+            url,
+            MAX_DOWNLOAD_BYTES,
+            Control {
+                stall,
+                is_cancelled: &is_cancelled,
+            },
+            &mut |stated| total = stated,
+            &mut |chunk| {
+                hasher.update(chunk);
+                file.write_all(chunk)
+                    .map_err(|e| crate::messages::labeled(part.display(), e))
+            },
+            &mut |len, stated| {
+                done += len;
+                progress(done, stated);
+            },
+        )
+        .map_err(|e| match e {
+            DownloadError::Cancelled => crate::messages::HD_SETUP_CANCELLED.to_string(),
+            other => other.to_string(),
+        })?;
         if let Some(total) = total
             && done != total
         {
@@ -289,7 +338,7 @@ fn download(
         }
         if let Some(want) = sha256 {
             let got: String = hasher
-                .finalize()
+                .finalize_reset()
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect();
@@ -382,6 +431,148 @@ mod tests {
     use super::*;
     use crate::test_support::Scratch;
 
+    fn part_of(target: &Path) -> PathBuf {
+        target.with_extension("bin.part")
+    }
+
+    fn sha_of(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn a_download_lands_in_place_checked_and_leaves_no_part_file() {
+        use crate::test_support::http_server::{headers, serve};
+        let dir = Scratch::new("hd_dl_ok");
+        let target = dir.join("model.bin");
+        let data = vec![9u8; 150_000];
+        let served = data.clone();
+        let url = serve(move |mut s| {
+            headers(&mut s, served.len());
+            let _ = s.write_all(&served);
+        });
+        let mut last = (0, None);
+        download_with_stall(
+            &url,
+            &target,
+            Some(&sha_of(&data)),
+            &AtomicBool::new(false),
+            Duration::from_secs(5),
+            &mut |done, total| last = (done, total),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), data);
+        assert!(!part_of(&target).exists());
+        assert_eq!(last, (150_000, Some(150_000)));
+    }
+
+    #[test]
+    fn a_wrong_checksum_keeps_nothing() {
+        use crate::test_support::http_server::{headers, serve};
+        let dir = Scratch::new("hd_dl_sum");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 10);
+            let _ = s.write_all(&[1u8; 10]);
+        });
+        let err = download_with_stall(
+            &url,
+            &target,
+            Some("00"),
+            &AtomicBool::new(false),
+            Duration::from_secs(5),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("not the expected file"), "{err}");
+        assert!(!target.exists() && !part_of(&target).exists());
+    }
+
+    /// The server sends part of the file, then goes quiet without closing.
+    #[test]
+    fn a_stalled_server_is_given_up_and_its_part_file_removed() {
+        use crate::test_support::http_server::{headers, hold, serve};
+        let dir = Scratch::new("hd_dl_stall");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 1_000_000);
+            let _ = s.write_all(&[7u8; 1000]);
+            hold(s);
+        });
+        let started = std::time::Instant::now();
+        let err = download_with_stall(
+            &url,
+            &target,
+            None,
+            &AtomicBool::new(false),
+            Duration::from_millis(300),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("sent nothing"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!target.exists() && !part_of(&target).exists());
+    }
+
+    /// A reply that states a size and ends short fails and keeps nothing:
+    /// at no bytes and at half. Guards the size check against a ureq that
+    /// stops erroring on a short body.
+    #[test]
+    fn a_reply_cut_short_keeps_nothing() {
+        use crate::test_support::http_server::{headers, serve};
+        for sent in [0usize, 500] {
+            let dir = Scratch::new("hd_dl_short");
+            let target = dir.join("model.bin");
+            let url = serve(move |mut s| {
+                headers(&mut s, 1000);
+                let _ = s.write_all(&vec![1u8; sent]);
+            });
+            let result = download_with_stall(
+                &url,
+                &target,
+                None,
+                &AtomicBool::new(false),
+                Duration::from_secs(5),
+                &mut |_, _| {},
+            );
+            assert!(result.is_err(), "{sent} bytes sent");
+            assert!(!target.exists() && !part_of(&target).exists());
+        }
+    }
+
+    #[test]
+    fn a_cancel_mid_stall_answers_at_once_and_removes_the_part_file() {
+        use crate::test_support::http_server::{headers, hold, serve};
+        use std::sync::Arc;
+        let dir = Scratch::new("hd_dl_cancel");
+        let target = dir.join("model.bin");
+        let url = serve(|mut s| {
+            headers(&mut s, 1_000_000);
+            hold(s);
+        });
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flip = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            flip.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let err = download_with_stall(
+            &url,
+            &target,
+            None,
+            &cancel,
+            Duration::from_secs(30),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, crate::messages::HD_SETUP_CANCELLED);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!target.exists() && !part_of(&target).exists());
+    }
+
     #[test]
     fn an_empty_folder_needs_the_zip_and_both_halves_of_every_model() {
         let tools = Scratch::new("hd_setup_jobs");
@@ -392,6 +583,36 @@ mod tests {
         assert!(jobs[0].unpack_to.is_some() && jobs[0].url == REALESRGAN_ZIP_URL);
         assert!(jobs.iter().all(|j| j.url.starts_with("https://")));
         assert!(jobs[1..].iter().all(|j| j.unpack_to.is_none()));
+    }
+
+    /// Every file the upscaler needs is checked against a hash before it is
+    /// kept or unpacked (#2148), as the Python and its wheels already were.
+    #[test]
+    fn every_upscaler_download_has_a_checksum() {
+        let tools = Scratch::new("hd_setup_sums");
+        let jobs = jobs(&tools, true, true);
+        assert!(!jobs.is_empty());
+        for job in &jobs {
+            let sum = job
+                .sha256
+                .unwrap_or_else(|| panic!("{} has no SHA-256", job.url));
+            assert!(
+                sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{}",
+                job.url
+            );
+        }
+    }
+
+    /// A branch can change under a pinned hash; a commit can't.
+    #[test]
+    fn the_model_urls_name_a_commit_not_a_branch() {
+        for base in [UPSCAYL, CUSTOM] {
+            let commit = base
+                .split('/')
+                .find(|part| part.len() == 40 && part.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(commit.is_some(), "{base}");
+        }
     }
 
     #[test]
@@ -421,9 +642,15 @@ mod tests {
         let (head, tail) = REALESRGAN_ZIP_URL.split_at(REALESRGAN_ZIP_URL.rfind('/').unwrap() + 1);
         assert!(flat.contains(head) && flat.contains(tail));
         assert!(script.contains(UPSCAYL) && script.contains(CUSTOM));
-        for (base, model) in MODELS {
+        assert!(script.contains(REALESRGAN_ZIP_SHA256));
+        for (base, model, sums) in MODELS {
             let var = if base == UPSCAYL { "UPSCAYL" } else { "CUSTOM" };
             assert!(script.contains(&format!("({var}, \"{model}\")")), "{model}");
+            // And the script checks the same hashes.
+            for (ext, sum) in MODEL_EXTENSIONS.into_iter().zip(sums) {
+                let line = format!("\"{model}.{ext}\": \"{sum}\"");
+                assert!(script.contains(&line), "{line}");
+            }
         }
     }
 
@@ -435,7 +662,7 @@ mod tests {
             if let Some(model) = style.model
                 && model != "realesrgan-x4plus"
             {
-                assert!(MODELS.iter().any(|(_, m)| *m == model), "{model}");
+                assert!(MODELS.iter().any(|(_, m, _)| *m == model), "{model}");
             }
         }
     }
@@ -485,7 +712,7 @@ mod tests {
         assert_eq!(steps_seen.len(), outcome.fetched.len());
         assert!(upscaler_exe(&dir).is_file());
         assert!(model_present(&dir, "realesrgan-x4plus"), "from the zip");
-        for (_, model) in MODELS {
+        for (_, model, _) in MODELS {
             assert!(model_present(&dir, model), "{model}");
         }
         // Nothing half-written left behind, and the zip is gone.
@@ -509,7 +736,7 @@ mod tests {
         let dir = realesrgan_dir(&tools);
         std::fs::create_dir_all(dir.join("models")).unwrap();
         std::fs::write(upscaler_exe(&dir), b"").unwrap();
-        for (_, model) in MODELS {
+        for (_, model, _) in MODELS {
             for ext in ["param", "bin"] {
                 std::fs::write(dir.join(format!("models/{model}.{ext}")), b"").unwrap();
             }
@@ -597,7 +824,7 @@ mod tests {
         let dir = realesrgan_dir(&tools);
         std::fs::create_dir_all(dir.join("models")).unwrap();
         std::fs::write(upscaler_exe(&dir), b"").unwrap();
-        for (_, model) in MODELS {
+        for (_, model, _) in MODELS {
             for ext in ["param", "bin"] {
                 std::fs::write(dir.join(format!("models/{model}.{ext}")), b"").unwrap();
             }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { STRINGS } from './strings.js';
 import {
-  teamColor, teamLabel, durSecs, formatGameTime, formatDuration,
+  teamColor, teamLabel, durSecs, formatGameTime, formatDuration, demoPlaybackSecs,
   isConnected, playerClientId, mortalityLifespans, groupConsecutiveWeapons,
 } from './analyzer_report_logic.js';
 
@@ -37,6 +37,29 @@ describe('time text', () => {
   it('formatDuration is the shared durationText', () => {
     expect(formatDuration(65)).toBe(formatDuration(65));
     expect(typeof formatDuration(3700)).toBe('string');
+  });
+});
+
+describe('demo duration', () => {
+  // test-fixtures/ci_fixture.dem as analyze_demo_full reports it: the frames
+  // play 308.70 s, the server clock it ends on reads 612.23 s.
+  const fixture = {
+    demo_info: { playback_time: 308.7 },
+    state: { current_time: { viewdemo_offset: { secs: 612, nanos: 230000000 } } },
+  };
+
+  it('is how long the frames play, not the server clock the demo ends on', () => {
+    expect(demoPlaybackSecs(fixture.demo_info)).toBeCloseTo(308.7, 2);
+    expect(formatDuration(demoPlaybackSecs(fixture.demo_info))).toBe(formatDuration(308.7));
+  });
+
+  it('is unknown when the frames carry no time', () => {
+    // A damaged copy whose frame times are all ~0 (playback_time 0 or 0.001).
+    expect(demoPlaybackSecs({ playback_time: 0 })).toBeNull();
+    expect(demoPlaybackSecs({ playback_time: 0.001 })).toBeNull();
+    expect(demoPlaybackSecs({ playback_time: NaN })).toBeNull();
+    expect(demoPlaybackSecs({})).toBeNull();
+    expect(demoPlaybackSecs(null)).toBeNull();
   });
 });
 

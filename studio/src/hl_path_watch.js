@@ -1,11 +1,13 @@
 // hl_path_watch.js
 // Everything that reads Configuration's hl.exe path: the map-warning banner,
-// the Commands tab's config warnings and the Master Queue's
-// packet-entity marks (#207). Kept out of main.js, which only wires (#683).
+// the Commands tab's config warnings, the Master Queue's packet-entity marks
+// (#207) and the unsupported-engine-build line. Kept out of main.js, which
+// only wires (#683).
 
 import { initMapWarnings } from './map_warnings.js';
 import { refreshInitCommandWarnings } from './capture_pane.js';
 import { refreshPacketEntityLimit } from './packet_entity_limit.js';
+import { refreshEngineBuildWarning } from './engine_build_warning.js';
 
 /** The hl.exe path as typed now. */
 export const readHlPath = () => document.querySelector('#hl-path-input')?.value?.trim() || '';
@@ -25,4 +27,8 @@ export function startHlPathWatch({ renderQueue }) {
   const markDemosOverLimit = () => refreshPacketEntityLimit(hlPathInput.value.trim()).then(renderQueue);
   markDemosOverLimit();
   hlPathInput.addEventListener('change', markDemosOverLimit);
+  // An engine build the hook DLL wasn't checked against gets a line under the field.
+  const warnAboutBuild = () => refreshEngineBuildWarning(hlPathInput.value.trim());
+  warnAboutBuild();
+  hlPathInput.addEventListener('change', warnAboutBuild);
 }

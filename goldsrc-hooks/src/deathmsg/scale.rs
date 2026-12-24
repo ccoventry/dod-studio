@@ -75,9 +75,10 @@
 //! forwarded call and a four-instruction stub per line, and draws exactly
 //! what the game does.
 
-// The patching runs only in the 32-bit DLL; a host build (workspace clippy,
-// tests) keeps the tables and helpers for the unit tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code, unused_imports))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the patching is 32-bit only")
+)]
 
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
@@ -629,6 +630,13 @@ mod hook {
             bottom: r.bottom,
         };
         let (rect, game_rect) = (wrect(b.rect), wrect(game));
+        // A rule naming the shared atlas hides the even feed whatever atlas
+        // draws it (#2086); `draw_holes_instead` checks the drawn one's path.
+        if super::super::even::atlas_hidden(super::super::even::sprite_path(), |p| {
+            crate::hide_asset::should_hide(p, crate::hide_asset::DrawnAs::HudSprite)
+        }) {
+            return;
+        }
         let draw = || unsafe {
             crate::hud_sprites::draw_holes_instead(
                 super::super::even::handle(),

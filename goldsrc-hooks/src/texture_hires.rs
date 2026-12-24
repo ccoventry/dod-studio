@@ -243,6 +243,7 @@
 //! kind rests on the offline reading of both builds above, not yet on a live
 //! test.
 
+use analysis::fnv1a::fnv1a32;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -558,6 +559,37 @@ static ACTIVE_STYLE: RwLock<String> = RwLock::new(String::new());
 /// Hash of the style cvar's text as last seen by [`poll_hd`], so a frame
 /// where it hasn't changed costs a hash and nothing else.
 static STYLE_SEEN: AtomicU32 = AtomicU32::new(0);
+/// Moves each time the style cvar's text changes, so what loads files of
+/// the style can check whether [`style_in_force`] changed (`deathmsg::even`
+/// loads the new style's kill-feed atlas, #2086).
+static STYLE_GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// A number that moves each time the style cvar's text changes.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill-feed atlas follows it")
+)]
+pub(crate) fn style_generation() -> u32 {
+    STYLE_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Whether the sprite folders, as this session indexed them for the style in
+/// force (overrides included), hold an HD file for the sprite frame uploaded
+/// as `sprites/<sprite>.spr_<frame>` with these pixels: what that frame's
+/// upload will find. The index is read once per style per session, so a file
+/// written since is not in it. `deathmsg::even` asks before it hands the
+/// engine a kill-feed atlas (#2086); a load-time call, never per frame.
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit kill-feed atlas asks")
+)]
+pub(crate) fn sprite_frame_listed(sprite: &str, frame: usize, indices: &[u8], pal: &[u8]) -> bool {
+    let stem = file_stem_name(&format!("{sprite}_{frame}"));
+    SPRITE_INDEX
+        .get(build_sprite_index)
+        .files
+        .contains_key(&(stem, fnv1a32(&[indices, pal])))
+}
 
 /// `ds_hd_enabled`: HD replacements on (1) or off (0). Same timing as the
 /// style: a change applies to what loads next.
@@ -666,7 +698,10 @@ fn style_label() -> String {
 /// The styles built on disk: every folder name under each kind's folder in
 /// `dodstudio_hd` (`world/ultrasharp`, `detail/remacri`, ...) that a style
 /// name may be, `overrides` included; the Settings tab's style list (#899).
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Settings tab calls it")
+)]
 pub(crate) fn built_styles() -> Vec<String> {
     let root = hd_base().join("dodstudio_hd");
     let kinds = std::fs::read_dir(&root).into_iter().flatten().flatten();
@@ -679,7 +714,10 @@ pub(crate) fn built_styles() -> Vec<String> {
 }
 
 /// The style in use now, as the cvar asks for it.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Settings tab calls it")
+)]
 pub(crate) fn current_style() -> String {
     chosen_style()
 }
@@ -743,6 +781,9 @@ pub fn poll_hd() {
         let hash = fnv1a32(&[bytes]);
         if STYLE_SEEN.swap(hash, Ordering::AcqRel) != hash {
             let chosen = chosen_style();
+            // Also before any HD file loaded: what follows the style
+            // compares the name it loaded for.
+            STYLE_GENERATION.fetch_add(1, Ordering::Relaxed);
             let changed = ACTIVE_STYLE.write().ok().is_some_and(|mut s| {
                 let was = std::mem::replace(&mut *s, chosen.clone());
                 !was.is_empty() && was != chosen
@@ -1212,7 +1253,10 @@ fn find_precache_table() -> Option<usize> {
     (table != 0).then_some(table)
 }
 
-fn precache_table() -> Option<usize> {
+/// The address of `cl.model_precache` (`PRECACHE_SLOTS` model pointers, null
+/// where the demo's list has none), found once; `None` when it couldn't be.
+/// Reading it loads nothing, unlike `GetModelByIndex` (`map_old_build`).
+pub(crate) fn precache_table() -> Option<usize> {
     match PRECACHE_TABLE.load(Ordering::Acquire) {
         0 => {
             // Not until the client has asked for the studio API; only a
@@ -1525,19 +1569,6 @@ static DECAL_INDEX: Cached<Index> = Cached::new();
 struct Index {
     dir: PathBuf,
     files: HashMap<(String, u32), PathBuf>,
-}
-
-/// FNV-1a, 32-bit, over `parts` in order. Must match the texture pipeline's
-/// Python implementation byte for byte.
-fn fnv1a32(parts: &[&[u8]]) -> u32 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for part in parts {
-        for &b in *part {
-            hash ^= b as u32;
-            hash = hash.wrapping_mul(0x0100_0193);
-        }
-    }
-    hash
 }
 
 /// The HD key of a texture: its replacement's file name without `.tga`,
@@ -2535,6 +2566,9 @@ fn spray_upload(
 /// live: `[ebp+8]` .. `[ebp+0x28]` are its nine arguments, and `record` its
 /// `gltexture_t` (`esi`).
 unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const AtomicUsize {
+    // A map load with HD textures can draw no frame for longer than the hang
+    // reporter waits; this tells it the engine is still loading (`hang.rs`).
+    crate::hang::note_texture_load();
     let arg = |offset: usize| unsafe { (frame.add(offset) as *const u32).read_unaligned() };
     let name_ptr = arg(0x08) as *const std::ffi::c_char;
     let texture_type = arg(0x0c);
@@ -2611,6 +2645,13 @@ unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const Atomi
         GLT_SPRITE | GLT_HUDSPRITE => sprite_frame_name(&identifier),
         _ => identifier.to_string(),
     };
+    // A kill-feed atlas claims its slot whether its frame has an HD file or
+    // not, so the even layout tells "no HD files" from "too many atlases".
+    if texture_type == GLT_HUDSPRITE
+        && let Some((sprite, _)) = crate::hud_sprite_edges::atlas_frame_of(&name)
+    {
+        crate::hud_sprite_edges::note_atlas(sprite);
+    }
     let log = LOG_TEXTURE_LOADS.load(Ordering::Relaxed);
     let skip = |miss: Miss, why: &str| {
         if log {
@@ -2773,8 +2814,8 @@ unsafe extern "C" fn decide(frame: *const u8, record: *const u8) -> *const Atomi
     if let Some(sheet) = soft_sheet {
         crate::hud_sprite_edges::mark_soft(sheet);
     }
-    if let Some(frame) = atlas_frame {
-        crate::hud_sprite_edges::mark_atlas_soft(frame);
+    if let Some((sprite, frame)) = atlas_frame {
+        crate::hud_sprite_edges::mark_atlas_soft(sprite, frame);
     }
 
     replaced.fetch_add(1, Ordering::Relaxed);

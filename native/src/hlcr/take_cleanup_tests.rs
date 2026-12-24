@@ -338,6 +338,127 @@ fn only_finished_idle_takes_are_found_oldest_first() {
     assert_eq!(found[0].take_folder, newer);
 }
 
+/// A partial OBS take (#2110) rendered by hand is finished by its history,
+/// and still never goes by itself: not after its clip finished, not to make
+/// room. A whole take beside it does.
+#[test]
+fn a_partial_obs_take_is_kept_however_its_render_went() {
+    use crate::obs::take_state::{self, ObsTakeState, PartialTake};
+    let capture = Scratch::new("take_cleanup_partial");
+    let a = rendered(&capture, "a.mov");
+    let b = rendered(&capture, "b.mov");
+    let c = rendered(&capture, "c.mov");
+    let finished = |out: &str| vec![attempt("all", 100, RenderOutcome::Finished, out)];
+    let salvaged = take_with_history(&capture, "chain_01_b0", finished(&a));
+    let late = take_with_history(&capture, "chain_01_b1", finished(&b));
+    let whole = take_with_history(&capture, "chain_01_b2", finished(&c));
+    let unrendered = take_with_history(&capture, "chain_01_b3", Vec::new());
+    let d = rendered(&capture, "d.mov");
+    let not_stopped = take_with_history(&capture, "chain_01_b4", finished(&d));
+    take_state::save(
+        not_stopped.parent().unwrap(),
+        ObsTakeState {
+            recording: true,
+            ..ObsTakeState::default()
+        },
+    );
+    take_state::save(
+        salvaged.parent().unwrap(),
+        ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        },
+    );
+    take_state::save(
+        late.parent().unwrap(),
+        ObsTakeState {
+            started_late_ms: Some(605),
+            ..ObsTakeState::default()
+        },
+    );
+    let is_file = |p: &str| Path::new(p).is_file();
+
+    assert_eq!(
+        kept_after_finish(&salvaged, is_file),
+        Some(KeptAfterFinish::Partial(PartialTake::Salvaged))
+    );
+    assert_eq!(
+        kept_after_finish(&late, is_file),
+        Some(KeptAfterFinish::Partial(PartialTake::StartedLate {
+            ms: 605
+        }))
+    );
+    assert_eq!(
+        kept_after_finish(&not_stopped, is_file),
+        Some(KeptAfterFinish::Partial(PartialTake::NotStopped))
+    );
+    assert_eq!(kept_after_finish(&whole, is_file), None);
+    assert_eq!(
+        kept_after_finish(&unrendered, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+
+    let dirs = vec![capture.path().to_path_buf()];
+    let found: Vec<_> = finished_takes(&dirs, &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect();
+    assert_eq!(found, vec![whole]);
+}
+
+/// Review of #2114: making room never picks a partial take. With only a
+/// partial take finished on the short drive nothing is chosen; with a whole
+/// one beside it, only the whole one goes.
+#[test]
+fn making_room_passes_over_a_partial_take() {
+    use crate::obs::take_state::{self, ObsTakeState};
+    let capture = Scratch::new("take_cleanup_plan_partial");
+    let a = rendered(&capture, "a.mov");
+    let partial = take_with_history(
+        &capture,
+        "chain_01_b0",
+        vec![attempt("all", 100, RenderOutcome::Finished, &a)],
+    );
+    take_state::save(
+        partial.parent().unwrap(),
+        ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        },
+    );
+    let dirs = vec![capture.path().to_path_buf()];
+    let plan = plan_room(
+        &need(&capture, 1000),
+        &dirs,
+        &HashSet::new(),
+        |_| Some(500),
+        |_| {},
+    );
+    assert!(
+        matches!(plan, RoomPlan::Short { .. }),
+        "the partial take is not room: {plan:?}"
+    );
+
+    let b = rendered(&capture, "b.mov");
+    let whole = take_with_history(
+        &capture,
+        "chain_01_b1",
+        vec![attempt("all", 200, RenderOutcome::Finished, &b)],
+    );
+    let plan = plan_room(
+        &need(&capture, 1000),
+        &dirs,
+        &HashSet::new(),
+        |_| Some(500),
+        |_| {},
+    );
+    let RoomPlan::Delete(chosen) = plan else {
+        panic!("expected the whole take to go, got {plan:?}");
+    };
+    let folders: Vec<_> = chosen.iter().map(|d| d.take_folder.clone()).collect();
+    assert_eq!(folders, vec![whole]);
+}
+
 /// A HUD pair's take holds both halves on disk, so both must be finished
 /// even when the Render tab only listed the main row.
 #[test]
@@ -428,6 +549,13 @@ fn room_too_short_for_the_segments_is_made_for_the_clip_alone() {
 /// Each test take is 1000 bytes on disk (a 100-byte wav, a 900-byte frame).
 const TAKE_BYTES: u64 = 1000;
 
+/// What deleting a test take frees: the take and, since its block folder
+/// goes whole (#1527), the history file beside it.
+fn freed_by(take: &Path) -> u64 {
+    let history = take.parent().unwrap().join(take_meta::TAKE_FILE);
+    TAKE_BYTES + std::fs::metadata(history).unwrap().len()
+}
+
 #[test]
 fn room_is_made_by_the_oldest_finished_takes_only_as_far_as_needed() {
     let capture = Scratch::new("take_cleanup_plan");
@@ -464,7 +592,11 @@ fn room_is_made_by_the_oldest_finished_takes_only_as_far_as_needed() {
     };
     let folders: Vec<_> = chosen.iter().map(|d| d.take_folder.clone()).collect();
     assert_eq!(folders, vec![oldest, second]);
-    assert!(chosen.iter().all(|d| d.size_bytes == TAKE_BYTES));
+    assert!(
+        chosen
+            .iter()
+            .all(|d| d.size_bytes == freed_by(&d.take_folder))
+    );
 }
 
 #[test]
@@ -534,7 +666,7 @@ fn nothing_is_planned_when_every_finished_take_is_still_not_enough() {
     else {
         panic!("expected short, got {plan:?}");
     };
-    assert_eq!((needed_bytes, available_bytes), (10_000, TAKE_BYTES));
+    assert_eq!((needed_bytes, available_bytes), (10_000, freed_by(&take)));
     assert_eq!(moved_takes, 0);
     assert!(take.join("sound.wav").is_file(), "planning deletes nothing");
 }

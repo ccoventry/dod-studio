@@ -49,9 +49,6 @@
 //! `GOLDSRC_HOOKS_ALLOW_CONNECT=1` leaves all four commands as the engine has
 //! them, for someone who knowingly tests on their own server.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::ffi::{CStr, CString};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
@@ -303,7 +300,7 @@ unsafe fn guard(command: Command, real: &AtomicUsize) {
         argument.as_deref(),
         approved,
         Session::current(),
-        playing_demo(),
+        engine::playing_demo(),
     ) {
         Action::Refuse => {
             refuse(
@@ -372,14 +369,28 @@ fn start_check(command: Command, address: String) {
         "DoD Studio is checking whether {address} is an HLTV proxy before joining...\n"
     ));
     unsafe { crate::debug::report(&format!("connect_guard: checking `{line}`")) };
-    std::thread::spawn(move || {
-        let answer = server_query::query(&address, QUERY_TIMEOUT);
+    let asked = address.clone();
+    let spawned = crate::threads::spawn("ds_connect_check", move || {
+        let answer = server_query::query(&asked, QUERY_TIMEOUT);
         if let Ok(mut check) = CHECK.lock()
             && let Some(check) = check.as_mut()
         {
             check.answer = Some(answer);
         }
     });
+    if let Err(e) = spawned {
+        // An unchecked server is refused, as any failed check is, and the
+        // slot is freed: no answer would ever come to clear it, and every
+        // later connect would be told a check is still running.
+        if let Ok(mut check) = CHECK.lock() {
+            *check = None;
+        }
+        refuse(
+            command,
+            Some(&address),
+            &format!("DoD Studio could not start the check ({e})"),
+        );
+    }
 }
 
 /// Acts on a finished check: reissues the command, approved, or refuses it.
@@ -466,13 +477,6 @@ fn command_argument() -> Option<String> {
 fn join_tokens<S: AsRef<str>>(tokens: &[S]) -> Option<String> {
     let joined: String = tokens.iter().map(AsRef::as_ref).collect();
     (!joined.is_empty()).then_some(joined)
-}
-
-fn playing_demo() -> bool {
-    engine::engfuncs().is_some_and(|engfuncs| {
-        let api = engfuncs.p_demo_api;
-        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
-    })
 }
 
 unsafe extern "C" fn wrapped_connect() {
@@ -664,5 +668,19 @@ mod tests {
         // The developer's env var stays out of a player's console.
         assert!(!message.contains(ALLOW_ENV));
         assert!(message.ends_with('\n'));
+    }
+
+    /// A check whose thread didn't start refuses the server, as any failed
+    /// check does, and frees the slot (#2168): the next connect starts a
+    /// check of its own instead of being told one is still running.
+    #[test]
+    fn a_check_whose_thread_did_not_start_frees_the_slot() {
+        let check = || start_check(Command::Connect, "127.0.0.1:27020".to_string());
+        let ((), refused) = crate::threads::failing(check);
+        assert_eq!(refused, 1);
+        assert!(CHECK.lock().unwrap().is_none());
+        let ((), refused) = crate::threads::failing(check);
+        assert_eq!(refused, 1, "the next connect started a check");
+        assert!(CHECK.lock().unwrap().is_none());
     }
 }

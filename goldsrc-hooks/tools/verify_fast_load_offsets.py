@@ -44,6 +44,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_7561  # noqa: E402
+
 try:
     import pefile
     import capstone
@@ -132,8 +135,19 @@ def text(ins):
 
 
 def main() -> int:
+    extra = build_7561.take()
     arg = sys.argv[1] if len(sys.argv) > 1 else None
     dll = ANNIVERSARY_DLL if arg == "--anniversary" else Path(arg) if arg else DEFAULT_DLL
+    code = verify(dll)
+    if extra:
+        print(f"\n==== {build_7561.NAME} ====")
+        code = max(code, verify(build_7561.dll(extra, "Core.dll")))
+    else:
+        build_7561.skipped()
+    return code
+
+
+def verify(dll) -> int:
     if not dll.is_file():
         return print(f"no Core.dll at {dll}") or 2
 

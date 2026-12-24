@@ -22,11 +22,15 @@ export function statusCounts(streaks) {
   });
 }
 
-/** The Review column's parts, in display order: unmarked first. */
-export function reviewCounts(streaks) {
+/** The Review column's parts, in display order: unmarked first.
+ *  `isRepeat(streak)` marks the highlights another copy of their recording
+ *  holds (#1584): Review leaves them out, so they aren't counted unmarked.
+ *  `markOf(streak)` is the mark Review reads (its own, or one shown from
+ *  another copy). */
+export function reviewCounts(streaks, isRepeat = () => false, markOf = (s) => s.curation) {
   const list = streaks || [];
   return [null, CURATION.KEEP, CURATION.MAYBE, CURATION.SKIP].map((mark) => {
-    const count = list.filter((s) => (s.curation || null) === mark).length;
+    const count = list.filter((s) => (markOf(s) || null) === mark && (mark || !isRepeat(s))).length;
     const key = mark || 'Unmarked';
     return { key, count, color: reviewCountColor(key, count), label: STRINGS.WORKSPACE.COUNT_LABELS[key] };
   });
@@ -66,7 +70,7 @@ export function countsCell(parts) {
  * Fills a header's legend (`.count-legend` inside the th) with the parts'
  * short letters in their colours, never greyed: P / C / R, – / K / M / S.
  */
-export function fillLegend(el, parts) {
+function fillLegend(el, parts) {
   if (!el) return;
   el.textContent = '';
   const full = parts.map((p) => ({ ...p, color: p.key in STATUS_COLORS ? STATUS_COLORS[p.key] : REVIEW_COLORS[p.key] }));

@@ -2,8 +2,10 @@
 //! it without touching what it points at.
 //!
 //! Studio no longer makes one for a user (the Link Folder to Game button went
-//! in #779); what is left is the folder-walk tests, which need a real link to
-//! prove a walk skips it. It is made through the Win32 reparse-point call rather
+//! in #779). The folder-walk tests need a real link to prove a walk skips it,
+//! and a Render While Capturing batch writes each clip through a link of its
+//! own that Studio may point at another drive before the clip starts
+//! (#1489, [`repoint`]). It is made through the Win32 reparse-point call rather
 //! than `cmd /c mklink /J`: `cmd` misreads `&`, `^` and `%` in a folder name,
 //! and the call needs no admin rights on NTFS.
 //!
@@ -38,6 +40,50 @@ pub fn plain_canonical(path: &Path) -> std::io::Result<PathBuf> {
 /// Makes `link` a junction to `target`, an existing folder on a local drive.
 /// `link` must not exist yet.
 pub fn create(link: &Path, target: &Path) -> std::io::Result<()> {
+    let text = local_target(target)?;
+    std::fs::create_dir(link)?;
+    if let Err(e) = win::set_mount_point(link, &text) {
+        let _ = std::fs::remove_dir(link);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// A folder a junction can point at, checked and in the form the link's
+/// reparse data holds ([`link_target`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkTarget(String);
+
+/// `target` as a junction can point at it: an existing folder on a local
+/// drive. Reads the drive (it resolves the full path), so it can wait on one
+/// that is asleep; [`repoint`] then only writes the link (#1489).
+pub fn link_target(target: &Path) -> std::io::Result<LinkTarget> {
+    local_target(target).map(LinkTarget)
+}
+
+/// Points the existing junction at `link` at `target` instead, by rewriting
+/// its reparse data in place: the link never goes missing in between, so
+/// nothing that opens a path through it can find a plain empty name there
+/// and make a real folder of it (#1489). Touches only the link, never the
+/// target's drive. Refuses a path that is not a junction.
+pub fn repoint(link: &Path, target: &LinkTarget) -> std::io::Result<()> {
+    if !is_junction(link) {
+        return Err(not_a_link(link));
+    }
+    win::set_mount_point(link, &target.0)
+}
+
+/// The error for a path [`repoint`] or [`remove`] refuses.
+fn not_a_link(path: &Path) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        crate::messages::not_a_folder_link(path.display()),
+    )
+}
+
+/// `target`'s plain full path, checked to be a folder a junction can point
+/// at: one that exists, on a local drive.
+fn local_target(target: &Path) -> std::io::Result<String> {
     let target = plain_canonical(target)?;
     let text = target.to_string_lossy();
     if text.starts_with(r"\\") {
@@ -52,12 +98,7 @@ pub fn create(link: &Path, target: &Path) -> std::io::Result<()> {
             format!("{text} is not a folder"),
         ));
     }
-    std::fs::create_dir(link)?;
-    if let Err(e) = win::set_mount_point(link, &text) {
-        let _ = std::fs::remove_dir(link);
-        return Err(e);
-    }
-    Ok(())
+    Ok(text.into_owned())
 }
 
 /// Where the junction at `path` points, as a plain path, or `None` when
@@ -80,10 +121,7 @@ pub fn is_junction(path: &Path) -> bool {
 /// it, stays. Refuses a path that is not a junction.
 pub fn remove(link: &Path) -> std::io::Result<()> {
     if !is_junction(link) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("{} is not a folder link", link.display()),
-        ));
+        return Err(not_a_link(link));
     }
     std::fs::remove_dir(link)
 }
@@ -170,7 +208,8 @@ mod win {
         out.extend_from_slice(&value.to_le_bytes());
     }
 
-    /// Writes mount-point reparse data on the empty folder `link`:
+    /// Writes mount-point reparse data on the folder `link`, an empty one or
+    /// a junction whose target it replaces:
     /// `REPARSE_DATA_BUFFER` with `MountPointReparseBuffer`, the substitute
     /// name `\??\<target>` and the print name `<target>`, both nul-terminated.
     pub fn set_mount_point(link: &Path, target: &str) -> std::io::Result<()> {
@@ -325,6 +364,55 @@ mod tests {
 
         assert!(std::fs::symlink_metadata(&link).is_err(), "link gone");
         assert_eq!(std::fs::read(target.join("sub/m1.dem")).unwrap(), b"demo");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #1489: a link re-pointed in place reads through to its new folder,
+    /// and a file opened through it before stays where it was opened.
+    #[test]
+    fn a_repointed_junction_reads_through_to_its_new_target() {
+        let root = scratch("junction_repoint");
+        let first = root.join("drive a");
+        let second = root.join("drive b");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        let link = root.join("_take_x");
+        create(&link, &first).unwrap();
+        let mut open = std::fs::File::create(link.join("before.bin")).unwrap();
+
+        repoint(&link, &link_target(&second).unwrap()).unwrap();
+        std::io::Write::write_all(&mut open, b"old").unwrap();
+        drop(open);
+        std::fs::write(link.join("after.bin"), b"new").unwrap();
+
+        assert_eq!(
+            super::target(&link).unwrap(),
+            plain_canonical(&second).unwrap()
+        );
+        assert_eq!(std::fs::read(first.join("before.bin")).unwrap(), b"old");
+        assert_eq!(std::fs::read(second.join("after.bin")).unwrap(), b"new");
+        assert!(!first.join("after.bin").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repoint_refuses_a_real_folder_and_a_missing_target_names_nothing() {
+        let root = scratch("junction_repoint_refuse");
+        let real = root.join("real");
+        let target = root.join("target");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        let refused = repoint(&real, &link_target(&target).unwrap()).unwrap_err();
+        assert!(refused.to_string().contains("real"), "{refused}");
+        assert!(!is_junction(&real), "a real folder stays one");
+        let link = root.join("link");
+        create(&link, &target).unwrap();
+        // A missing folder is refused before any link is touched.
+        assert!(link_target(&root.join("missing")).is_err());
+        assert_eq!(
+            super::target(&link).unwrap(),
+            plain_canonical(&target).unwrap()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

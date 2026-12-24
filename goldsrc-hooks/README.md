@@ -12,15 +12,21 @@ The DLL reads the game folder from the game's own `-game <folder>` (Studio's
 Game Folder setting, #402; `src/game_folder.rs`), so under `-game dod_movies`
 they are `dod_movies`, `dod_movies_addon` and `dod_movies_downloads`.
 
-**Match POV** (`ds_spec_match_pov 1`, on by default;
-`GOLDSRC_HOOKS_SPEC_MATCH_POV=0` starts a session with it off): one switch for
+**Match POV** (`ds_spec_match_pov 1`, off by default, #1770;
+`GOLDSRC_HOOKS_SPEC_MATCH_POV=1` starts a session with it on): one switch for
 making a spectated first-person view look like the player's own recording.
 Four things come on together, and anything else of that kind joins this
 switch rather than adding a command:
 
 - **Viewmodel animations**: the first-person weapon fires, reloads and draws,
   the MG42/MG34/BAR/Bren use the right bipod family, and grenades play the pin
-  pull, the throw, and the catch and wind-up of a primed one. See
+  pull, the throw, and the catch and wind-up of a primed one. A demo recorded
+  by a spectator's client on an HLTV proxy also holds that client's own resets
+  of the gun to idle, which would cut those animations short, and match POV
+  drops them (#1768, #2042; its cvar `ds_spec_skip_recorded_gun_resets` is
+  `1` by default and read only while match POV drives the view, so `0` only
+  brings the resets back for a diagnosis) (in a POV demo forced to HLTV, only while the view
+  is on someone other than its recorder). See
   `docs/goldsrc_hltv_animation_fix.md`.
 - **Spectator crosshair**: drawn from `sprites/customXHair.spr`, using the same
   tile `cl_xhair_style` gives the POV view (for style 0, POV's red crosshair,
@@ -47,7 +53,7 @@ switch rather than adding a command:
   back up as theirs does, read ahead in the demo file too (#1154). See
   `src/spectator_gun.rs`.
 
-**Missing gunshots** (`ds_sound_restore_gunshots 1`, on by default; its own
+**Missing gunshots** (`ds_sound_restore_gunshots 1`, off by default, #1822; its own
 switch since #1036, because POV demos lose them too): an HLTV demo has no fire
 event for about 60% of the rounds fired in some recordings, and a POV demo for
 about 1 in 7 of the other players' rounds, so they play with no sound, flash
@@ -139,18 +145,20 @@ is the complete list):
   which `V_CalcRefdef` never reaches for a spectator. A movie wants it, a
   shoutcast does not, so it is not part of `spec_match_pov`. See
   `docs/goldsrc_spectator_camera.md`.
-- **Model flicker fix** (`ds_player_fix_model_flicker 1`, on by default): in
+- **Model flicker fix** (`ds_player_fix_model_flicker`, on by default as a
+  fault fix, #2042): in
   an HLTV demo under `viewdemo` above the packet rate, the client clock steps
   back about 1 ms on some frames, and a strafing player's model turns round
   for that frame, so his upper body flickers. This draws each player model at
-  the last place it was shown until the clock catches up (#927). A bug in how
+  the last place it was shown until the clock catches up (#927), unless he
+  moved too far from it for a step back (a seek: #1827). A bug in how
   the game draws, not a difference in what HLTV records, so it is not part of
   `spec_match_pov`. See `src/strafe_twitch.rs`.
 - **Overview map icons** (`ds_hud_overview_players 0-4`): which players the
   overview map shows -- the game's own (the watched player's team), everyone,
   the other team, only the player being watched, or nobody. A detour on the
   map's one team test in `client.dll`; see `src/overview_players.rs`.
-- **Sniper scope in demos** (`ds_hud_show_scope 1`, on by default): the game turns
+- **Sniper scope in demos** (`ds_hud_show_scope 1`, off by default, #1770): the game turns
   the scope off for demo playback; this turns it back on, so a POV demo shows
   it whenever the recorder zoomed, and in-eye it is the watched player's rifle
   rather than the Springfield DoD always picks there. Two one-byte patches in
@@ -184,6 +192,20 @@ is the complete list):
   `message` the loaded map's own entities declare (read from the map's BSP once
   per level). Same prepend/forward hook as `ds_hud_deathmsg`; nothing is
   patched. See the module doc in `src/map_text.rs` (issue #287).
+- **Old map builds** (`ds_map_fix_old_build`, on by default as a fault fix,
+  #2042): a demo
+  (in practice an HLTV one) recorded on an older build of its map draws each
+  brush entity with the piece of today's map its spawn bounds fit, and hides
+  one that fits none, instead of black boxes over triggers and solid water
+  where the map's pieces were renumbered. Demo playback only, POV and HLTV
+  alike; live play is never changed, and a demo on the map's own build is
+  left as it is: nothing changes unless at least two entities fit a piece at
+  another number. Decided once per demo from the engine's own copy of the map
+  and the demo's baselines, and applied in `HUD_AddEntity` by setting the
+  entity's model each frame; no code is patched. Only drawing changes: the
+  chase camera and the client's traces still collide with the demo's pieces.
+  The hook log counts what it did per demo. See `src/map_old_build.rs` and
+  `dod/src/brush_pieces.rs` (#1540).
 - **HLTV text** (`ds_spec_hide_hltv_messages 1`): drops the text an HLTV
   proxy puts on screen during playback -- "You're watching HLTV. Visit
   www.valvesoftware.com", about once a minute, and a proxy operator's own
@@ -266,7 +288,12 @@ is the complete list):
   (`ds_ui_viewdemo_in_panel 1`), `viewdemo` opens it on Playback and parks
   the bar off screen. A Console tab holds the real console's history and
   input line, and the console key opens it (`ds_ui_console_in_panel 1`,
-  also on by default; `0` brings back the stock console).
+  also on by default; `0` brings back the stock console). On a GameUI.dll
+  build the window wasn't checked against it can't open, so the console key
+  and `viewdemo` leave the stock console and VCR bar in use and say why once
+  a session, with the DLL's timestamp and size
+  (`src/studio_panel/unavailable.rs`). `GOLDSRC_HOOKS_DEBUG_PANEL_UNKNOWN_GAMEUI=1`
+  is a diagnostic that makes the window treat a known build that way.
   A Highlights tab lists the playing demo's streaks, from Studio's analyzer
   cache or analysed in the game (`src/streaks.rs`, which links the `analysis`
   crate; a demo too big for the game's address space is refused, not tried).
@@ -282,8 +309,8 @@ is the complete list):
 - **Commands from Studio** (on by default): the game serves a local named
   pipe, `\\.\pipe\dodstudio-hl-<pid>`, and runs each line Studio writes
   to it as a console command on the next frame. Launch Preview uses it when
-  the game is already open, sending `viewdemo <demo>_preview` instead of
-  asking to relaunch. Remote clients are refused and only the same Windows
+  the game is already open, sending `viewdemo` the demo and opening the
+  Highlights tab instead of asking to relaunch. Remote clients are refused and only the same Windows
   user can write to it; `GOLDSRC_HOOKS_REMOTE=0` turns it off. See
   `src/remote.rs` and `native/src/sys/game_remote.rs`.
 - **Events to Studio** (on by default): a second pipe,
@@ -295,6 +322,20 @@ is the complete list):
   connects are sent when it does. `GOLDSRC_HOOKS_EVENTS=0` turns it off, and
   Studio then reads the log as before. See `src/events.rs` and
   `native/src/obs/pipe_tail.rs`.
+- **Setting values to Studio** (on with the command pipe): a third pipe,
+  `\\.\pipe\dodstudio-hl-<pid>-cvars`, answers each connection with every
+  cvar and its value, read on the engine's thread at the next `HUD_Frame`
+  from `cl_enginefunc_t` slot 101 (no per-build address; checked on both
+  `hw.dll`s and build 7561's by `tools/verify_cmd_list_slots.py`). Under the
+  fallback timer nothing is read and Studio is told the game is busy.
+  Capture > Commands' Show Setting Values lists them (issue #478). Reading
+  changes nothing in the game. A cvar whose name holds `password`, `passwd`,
+  `rcon` or `secret` (`sv_logsecret`), or has `pw`, `pwd`, `pass`, `key` or
+  `token` as one of its `_`-separated words, or that the game flags protected
+  or privileged, is sent without its value.
+  Only the game's own user and SYSTEM may open the pipe (`src/pipe_security.rs`).
+  `GOLDSRC_HOOKS_REMOTE=0` turns it off too.
+  See `src/cvar_list.rs` and `native/src/sys/game_cvars.rs`.
 - **Batch end without Studio** (with the events pipe): if a batch's
   `BATCH_COMPLETE` goes by and no Studio is reading the events pipe five
   seconds later -- Studio was closed mid-batch -- the game runs `quit` itself
@@ -305,20 +346,44 @@ is the complete list):
   copy of the name, so the DLL wraps both engine commands to note it; the
   wrap goes through the SDK's command-list functions, with no per-build
   address. See `src/demo_reload.rs`.
+- **`dem_forcehltv` takes effect now** (`ds_demo_forcehltv_now 1`, off by
+  default): `dem_forcehltv 1` (or `0`) typed while a `viewdemo` demo plays
+  loads that demo again as HLTV (or POV), held still through the load, and
+  seeks back to the same time, pause and speed, in-eye on the recording
+  player going to HLTV. The game reads the value only when a demo loads.
+  Not during a review or a capture batch, not for an HLTV demo. See
+  `src/forcehltv_now.rs`. Under `dem_forcehltv 1` the player who holds the
+  viewer's slot no longer resets the spectator camera with every packet
+  (`src/forcehltv_camera.rs`, on by default,
+  `GOLDSRC_HOOKS_FORCEHLTV_CAMERA=0` turns it off).
 - **Review highlights** (`ds_demo_review`, #623): plays each highlight
   DoD Studio queued at normal speed, pauses at its end for an answer, and
   sends each Yes/Maybe/No, kill range and note back to Studio on the
   events pipe. Pause and speed go through `DemoPlayer.dll`'s `SetPaused` and
   `SetTimeScale`, checked by `tools/verify_demo_seek_offsets.py`. See
-  `src/review.rs`. The answer comes from keys on the game screen (Y M N R B Space S,
+  `src/review.rs`; a review of the demo the player has already read seeks
+  in it instead of loading it again, matched by `GetFileName`
+  (`src/demo_player_file.rs`, #1400), one still loading is waited for
+  (#1578), and the Review tab's From the start /
+  From here live in `src/review_ask.rs`. The answer comes from keys on the game screen (Y M N R B Space S,
   ESC for the Review tab), while a highlight plays (#1141) or at its end,
   through `client.dll`'s `HUD_Key_Event`, with a box
-  drawn from `HUD_Redraw` saying which highlight plays, whose, its kill range
-  (with the scan's in grey beside it when it was changed) and its whole
-  note, labels and values in two colours (#660, #1399, #1437,
-  `src/review_keys.rs`, `src/review_header.rs`); Up and Down step the speed
-  through 0.25x to 4x while it plays (`src/review_speed.rs`).
-  `ds_ui_review_keys 0` pauses on the Review tab instead.
+  drawn from `HUD_Redraw` saying which highlight plays, whose, from which
+  demo file, its kill range (with the scan's in grey beside it when it was
+  changed) and how long it lasts, and its whole note, labels and values in
+  two colours (#660, #1399, #1437, #1601, `src/review_keys.rs`,
+  `src/review_keys_draw.rs`, `src/review_header.rs`; where the review is,
+  demo and highlight and overall, in `src/review_progress.rs`, #1583); Up and
+  Down step the speed through 0.25x to 4x while it plays
+  (`src/review_speed.rs`), and PgDn and PgUp jump to the next or previous
+  demo (#1601). The queue file Studio writes is read in
+  `src/review_queue_file.rs`.
+  `ds_ui_review_keys 0` pauses on the Review tab instead. A load past a
+  minute says so on the box and the tab, and one still loading after three
+  is stopped (`disconnect`) and ends the review (#1994), except at the
+  engine's own load pace (`ds_demo_fast_load 0`, or a build the fast-load patch does
+  not fit), which the slow line names and the review waits on; the `viewdemo` line
+  and the load wait live in `src/review_load.rs`.
 - **Refuses to join a server, except an HLTV proxy** (on by default):
   `connect` and `listen` first ask the address what it is (`A2S_INFO`, off
   the game thread, `src/server_query.rs`) and only join an HLTV proxy that
@@ -348,6 +413,64 @@ bootstrap. Each feature is driven by its `ds_*` cvar or command (see
 [`docs/dodstudio_commands.md`](../docs/dodstudio_commands.md)); a few also have
 a `GOLDSRC_HOOKS_*` environment variable that sets the startup state.
 
+## Engine builds
+
+The hook runs on the pre-Anniversary (2020) and 25th Anniversary engines, and,
+best effort, on the older pre-Anniversary 2017 build (Half-Life build 7561),
+which some movie installs still use: what isn't mapped for it refuses. It is
+the 2020 code at other addresses (its `client.dll` is byte-identical): the
+modules keyed on a DLL's identity (`studio_panel`, `vcr_sync`,
+`engine_buttons`, `demo_list_folders`, `demo_other_drives`, `window_layout`,
+`map_light`, `demo_seek`) and a few pinned engine signatures (`engine_center_print`,
+`plugin_text`, `lightmap_rebuild`, `lightmap_gamma`, the damaged-demo centre
+print, `anim_fix`'s `demo_weapon_anim`, `gun_fov`) carry an entry for it, and the rest find it by their pre-Anniversary
+signatures. No install here has it, so its entries are checked against a
+tester's DLLs: the verify scripts take `--build-7561 <folder>` (or
+`DODSTUDIO_BUILD_7561`) and otherwise say they skipped it
+(`tools/build_7561.py`). `docs/features.md` §10 lists what differs there.
+
+## Threads and locks
+
+Almost everything here runs on the engine's thread: `commands::poll` from
+`HUD_Frame`, the render and engine detours, console commands and user-message
+handlers. A lock only that thread takes never waits, so most of the crate's
+`Mutex`es are fine on the frame path (#1808 audited all of them). Other threads
+are few, and each does its slow part (a file, a pipe, a UDP query, a demo read)
+before it takes a lock, then holds it for one store:
+
+- **Workers that hand a result back:** the look-ahead read (`lookahead`), the
+  spray lambda read (`spray_lambda`), the HLTV spray builder (`spray_hltv`),
+  the streaks analysis (`streaks`), the review ask (`review_ask`), the
+  protocol-47 ask (`old_protocol`), the connect check (`connect_guard`), folder
+  counts (`folder_counts`) and the demo span read (`studio_panel/hook/load_progress`).
+  Where the engine thread reads one every frame it uses `try_lock`/`try_read`
+  and skips that frame when the worker holds it, except `spray_hltv`'s table,
+  which only the engine thread writes, so its blocking read never waits (a
+  second writer would break that). The engine thread's blocking takes are on events (a command, a demo picked, a folder listed, a table
+  change), where the wait is at most the worker's one store.
+- **Threads that share no lock with the frame path:** the pipe servers
+  (`remote`, `events`, `cvar_list`: channels and atomics; `cvar_list`'s
+  watcher only cancels its server's blocked write), the hang watchdog, the frame-times writer,
+  the rosters fill, the damaged-demo walk and tell, the crash dump writer
+  (`crash_dump`: events and atomics; the faulting thread only stores and
+  waits), the DllMain worker
+  (`lib.rs`), the protocol-47 answer reader (`old_protocol`), and
+  `debug::report`, which any thread may call (one append, no lock).
+- **`patch::WRITE_LOCK`** is shared on purpose with the HLAE window watch
+  (`hlae_window`): every code write goes through it (CLAUDE.md, "One thread
+  patches the game").
+- **The fallback timer** (`engine/frame.rs`) runs the per-frame callbacks only
+  when the `HUD_Frame` hook never landed; it then shares the engine thread's
+  locks, a degraded start the log names.
+
+A new thread follows the same pattern: do the slow work outside the lock, hand
+the result over with one store (or a channel), and read it from the frame path
+with `try_lock`/`try_read`, never a blocking `lock`. Start it with
+`crate::threads::spawn` (a `std::thread::Builder::spawn`, never
+`std::thread::spawn` or `std::thread::scope`, which panic and end the game when
+Windows can't make the thread), log the error and undo what was set up for it
+(`source-checks/tests/hook_threads.rs`, #2168).
+
 ## Building
 
 DoD 1.3 (and the whole GoldSrc engine) is **32-bit**, so this must be built
@@ -366,7 +489,9 @@ loaded into a running game is too late to do anything (see below).
 git commit, plus `dirty` and the UTC build time when the crates it is built
 from have uncommitted changes. The hook logs it at start (`goldsrc-hooks
 build ...`), and Studio reads it from the file and from a running game's copy
-to tell two builds at one path apart before reusing the game (#1143).
+to tell two builds at one path apart before reusing the game (#1143). The DLL
+also carries `cvar_defaults.tsv` as text (`src/cvar_defaults.rs`), which Studio
+looks for the same two ways before it shows a `ds_` setting's default (#1980).
 
 ## Testing manually
 
@@ -397,10 +522,28 @@ Studio and `tools/game_probe.py` do:
 
    `-addons` lets the game read the DoD Studio menu entry the DLL writes into
    `dod_addon`.
+
+   Adding `-ds_crash_test` to `-cmdLine` crashes the game on purpose about
+   300 frames after it reaches the main menu (`src/crash_test.rs`), to check
+   the crash recorder's `CRASH:` block and its dump on an install. Studio
+   never adds it.
 3. Check `%APPDATA%\dod-studio\logs\dodstudio_goldsrc_hooks_<YYYYMMDD>.log`
    for its own diagnostics (it never pops a dialog: it is meant to run inside
    an unattended capture pipeline). `ds_debug_status` in the console lists
    what installed.
+
+   In that path, `%APPDATA%\dod-studio` stands for the hook's data folder:
+   the one Studio passes in `DOD_STUDIO_DATA_DIR` on every launch (its own
+   app data folder, so a test Studio's game uses the test folder), and
+   `%APPDATA%\dod-studio` itself only when nothing is passed.
+   The hook keeps every file it shares with Studio there (window layout,
+   Demos tab state, players table, analyzer cache, frame times) and names it
+   near the top of each session's log (`data folder: ...`;
+   `src/data_folder.rs`, #1923). `DOD_STUDIO_LOG_DIR` still moves the log
+   alone. Each Studio keeps its own analyzer cache: a game whose Studio has
+   closed, or one started without Studio (`game_probe.py`), asks whichever
+   Studio is open, and when that Studio's result lands in another folder the
+   game analyses the demo itself.
 
 **Loading the DLL into a game that is already running does not work**, which
 is why no injector ships with it (#784). The DLL loads and its worker thread
@@ -421,7 +564,7 @@ it launches the game the way Studio does (HLAE plus this DLL, windowed,
 remote pipe, waits, `waitfor`/`expect` checks against the console and hook
 logs, and screenshots (a frame recorded by HLAE, so the game can stay behind
 other windows). It always ends the game it started. Reports and screenshots
-go to `local/game-probe/<timestamp>/`.
+go to `game-probe/<timestamp>/` under the folder named by the `DS_TEST_OUT` environment variable (default: `dodstudio-tests` in the system temp folder), or to `--out`.
 
 It refuses to run unless Steam is signed into the one account in-game tests
 may use -- named in a local file outside the repo,
@@ -499,27 +642,62 @@ Studio's game pipe, which shows a toast with Repair
 (`src/demo_damage/tell.rs`). It only reads. On by default;
 `GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off.
 
-`src/pov_map_keys.rs` makes `+map` and `+mapzoom` do nothing while a POV demo
-plays (#1441). The recorder's presses replay there and cycle the viewer's
-`_cl_minimap`; the map never draws in POV playback (#897), so all that shows
-is the full map's side effects: no crosshair and no flag row, for the rest of
-the session. Wrapped through the command list, no code patch. On by default;
-`GOLDSRC_HOOKS_POV_MAP_KEYS=0` turns it off.
+`src/old_protocol.rs` plays DoD Studio's converted copy of a 2004-era
+protocol-47 demo started with `viewdemo` (the in-game Load Demo window, the
+Demos tab, the console), which the demo player's `Core.dll` refuses (#1549,
+`docs/goldsrc_protocol_47.md`). `demo_reload`'s `viewdemo` wrapper hands it
+each named `viewdemo` first: it reads the first 16 bytes of the file the name
+opens, and for a protocol-47 demo runs no `viewdemo`, asks Studio over its game
+pipe for the copy (`convert <path>`) on a thread of its own, and plays the copy
+on a later frame. Without Studio, or when the copy can't be made, the console
+says why and a centre print points there. No engine code is patched.
+
+### Picture fixes, off by default (#1822)
+
+Each changes what a demo looks like, so each has its own cvar, `0` by default
+(docs/hook_setting_rules.md, "Stock look by default"). The environment variable beside it takes
+the fix out of the session for a diagnosis, whatever the cvar says.
+`docs/dodstudio_commands.md` has each in full.
+
+| Module | cvar | What `1` does | Session off switch |
+| --- | --- | --- | --- |
+| `src/spectator_hud.rs` | `ds_spec_hud_below_bar` | While spectating, the objectives, their timer, the kill feed and the minimap sit below the spectator bar instead of under it. | none |
+| `src/pov_map_keys.rs` | `ds_hud_ignore_pov_map_keys` | `+map` and `+mapzoom` do nothing while a POV demo plays (#1441): the recorder's presses would cycle the viewer's `_cl_minimap`, and the map never draws in POV playback (#897), so all that shows is the full map's side effects, no crosshair and no flag row, for the rest of the session. Wrapped through the command list, no code patch. | `GOLDSRC_HOOKS_POV_MAP_KEYS=0` |
+| `src/weapon_list.rs` | `ds_hud_hide_weapon_list` | With `hud_fastswitch 1`, no weapon list while a demo plays (#1032). | none |
+
+### Fault fixes, on by default (#1933, #1958, #2042)
+
+Each changes the picture, but fixes a fault nobody would choose rather than a
+look, so its cvar is `1` by default (docs/hook_setting_rules.md, "Stock look by default"). A
+saved `0` (the Settings tab's `settings.cfg`, or a config) still turns it off.
+
+| Module | cvar | What `1` does | Session off switch |
+| --- | --- | --- | --- |
+| `src/lightmap_gamma.rs` | `ds_map_fix_dark_first_load` | PRE: the session's first demo has the lighting every later demo has (#365). Read as a map loads. | `GOLDSRC_HOOKS_LIGHTMAP_GAMMA=0` |
+| `src/spectator_stuck_pitch.rs` | `ds_spec_fix_stuck_pitch` | An HLTV demo's first-person view no longer stays level after a POV demo that ended with its recorder dead (#1958). No code patch; `tools/verify_stuck_pitch_offsets.py`. | none |
+| `src/sprite_blend.rs` | `ds_view_fix_dark_sprites` | No dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds; reaches sprites loaded after it is set, so it is read at start-up from `settings.cfg`. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
+| `src/strafe_twitch.rs` | `ds_player_fix_model_flicker` | An HLTV demo's strafing players' models no longer flicker round for a frame (#927). | none |
+| `src/spectator_chase_pvs.rs` | `ds_spec_fix_chase_culling` | An HLTV demo's chase cameras draw the players and models the engine culled from the map's origin (#918). | `GOLDSRC_HOOKS_CHASE_PVS=0` |
+| `src/env_models.rs` | `ds_map_fix_forcehltv_models` | A POV demo played as HLTV draws the map's own models. | `GOLDSRC_HOOKS_ENV_MODELS=0` |
+| `src/map_old_build.rs` | `ds_map_fix_old_build` | A demo recorded on an older build of its map draws each piece it spawned, and hides what today's map no longer has (#1540). | none |
+| `src/lightmap_rebuild.rs` | `ds_map_relight_on_gamma` | PRE: a gamma change relights the map (#662). | `GOLDSRC_HOOKS_LIGHTMAP_REBUILD=0` |
+| `src/anim_fix/recorded_resets.rs` | `ds_spec_skip_recorded_gun_resets` | With `ds_spec_match_pov` driving the view, the gun resets a spectator's recording holds are dropped (#1768). Read only then, so match POV switches it; `0` is for a diagnosis. | none |
 
 ### Always-on crash guards
 
 Each is on by default, because it only acts where the game would otherwise
-crash. Set the variable to `0` to turn it off.
+crash. Set the variable to `0` to turn it off, where the row names one.
 
 | Module | Stops | Off switch |
 | --- | --- | --- |
 | `src/tempent_fix.rs` | `client.dll+0x225cc` crash: DoD writes into a temporary effect entity the engine never gave it (#374). `ds_debug_status` shows how many effects it skipped. | `GOLDSRC_HOOKS_TEMPENT_FIX=0` |
 | `src/hull_trace_guard.rs` | `hw.dll+0x6c839` stack-overflow crash from a previous map's collision data after `playdemo` (#384). Both engine builds. | `GOLDSRC_HOOKS_HULL_TRACE_GUARD=0` |
+| `src/hltv_print_fix.rs` | `ucrtbase.dll` crash reading a small address at a `viewdemo` load with `developer` on (25th Anniversary): the engine prints a demo's `TextMsg` text as a format string, so a `%s` in it reads the stack (#1851). Every engine build patched, 7561 included (`tools/verify_hltv_print_offsets.py`). With `developer` on, such text prints as recorded; the pre-Anniversary build used to print stack data in its place (#1927). `crash_report.py` names the crash. | `GOLDSRC_HOOKS_HLTV_PRINT_FIX=0` |
 | `src/demoplayer_dict_cache.rs` | `DemoPlayer.dll+0x48e0` crash on a second `viewdemo` of an HLTV demo in one session (25th Anniversary): the demo player's event dictionary grows and keeps a lookup cache that points into the freed array (part of #1392). Both builds patched (`tools/verify_demoplayer_dict_cache_offsets.py`). `ds_debug_status` shows how often it cleared the cache. | `GOLDSRC_HOOKS_DEMOPLAYER_CACHE_FIX=0` |
 | `src/map_file_leak.rs` | `Fatal Error: COM_LoadFile: not enough space for maps/<map>.bsp`, or a silent exit, after about 30 map loads on the pre-Anniversary build: DoD's client leaks a copy of every map's `.bsp` (#1232). `ds_debug_status` shows how many it freed. | `GOLDSRC_HOOKS_MAP_FILE_LEAK_FIX=0` |
 | `src/pmove_guard.rs` | `hw.dll+0x3a77c` crash when the session's first demo sends `InitHUD` before the engine's `pmove` pointer is set (#546). | `GOLDSRC_HOOKS_PMOVE_GUARD=0` |
-| `src/sprite_blend.rs` | Dark, dotted crosshair and sprites after `gl_spriteblend 0` at the first sprite load (#467). Both builds. | `GOLDSRC_HOOKS_SPRITEBLEND_FIX=0` |
+| `src/spec_mode_guard.rs` | `client.dll+0x888a9` crash: `spec_mode` with no map loaded, where DoD's client takes the map's base name from an empty one (#1965). The command does nothing then and says why in the console and the hook log. | none |
 
 A crash inside the game leaves no dump, WER record or event-log entry, because
 GoldSrc installs its own unhandled-exception filter. `src/crash.rs` logs the
-faulting address as `module+RVA` so a crash is diagnosable from the log alone. Each distinct breakpoint (`int3`, `0x80000003`) address also gets one `BREAKPOINT:` line, up to 8: usually harmless, but if the game exits with that code, the last one says where. A panic in this DLL ends the game through `panic = "abort"`, which skips that handler, so `src/panic_log.rs` writes a `PANIC:` line (message, source file and line, thread) first. A freeze leaves only Windows' "not responding", so `src/hang.rs` watches for the engine thread drawing no frame for 20 s (`ds_debug_hang_report_seconds`, `0` off) and then logs where it is stuck as a `HANG:` block (`module+offset` frames), writes a minidump to `%APPDATA%\dod-studio\logs\dumps\`, and logs `HANG-END:` if frames come back; it only reads and never ends the game. `tools/crash_report.py` summarises every crash and freeze on record: grouped by where it happened, with what led up to it, which map was loaded, the engine's own fatal errors from `qconsole.log`, and which crashes are already known.
+faulting address as `module+RVA` so a crash is diagnosable from the log alone. A crash nothing handles also gets a minidump, `crash_<date>_<time>_<pid>.dmp` in `%APPDATA%\dod-studio\logs\dumps\` (one per session, the newest 5 kept): `src/crash_dump.rs` puts an unhandled-exception filter in front of GoldSrc's, so a fault the engine handles never gets one. The pre-Anniversary engine's own handler takes a crash on its thread before that filter, so a fatal-looking fault on the engine's thread is dumped where it is first seen, and the dump is deleted (with a `CRASH:` line saying so) if the game then draws another frame, at most 3 times a session; and its own thread writes the dump while the faulting thread waits, named on a `CRASH:   dump` line that ends with the fault the dump is of (the `CRASH:` block above it may be an earlier fault's, since that block is written only for the first 8 fatal-looking faults). Crash and freeze dumps are small (stacks, modules, the memory the stacks point into and the memory-region list, a few MB, with no environment or command line), enough for a stack trace and well under the 40 MB Sentry takes. With the `DOD_STUDIO_DETAILED_DUMPS` environment variable set to `1` (`setx`, then restart Studio, which hands the game its environment) they also hold the modules' data sections and the process blocks (about 42 MB), for the developer's own PC. Each distinct breakpoint (`int3`, `0x80000003`) address also gets one `BREAKPOINT:` line, up to 8: usually harmless, but if the game exits with that code, the last one says where. A panic in this DLL ends the game through `panic = "abort"`, which skips that handler, so `src/panic_log.rs` writes a `PANIC:` line (message, source file and line, thread) first. A freeze leaves only Windows' "not responding", so `src/hang.rs` watches for the engine thread drawing no frame for 20 s (`ds_debug_hang_report_seconds`, `0` off) and then logs where it is stuck as a `HANG:` block (`module+offset` frames), writes a minidump to `%APPDATA%\dod-studio\logs\dumps\`, and logs `HANG-END:` if frames come back; a stall where the engine is still loading textures (a first map with HD textures) gets a `SLOW-LOAD:` line instead, with no dump, until no texture has arrived for the threshold or the stall has lasted 6 thresholds. It only reads and never ends the game. `tools/crash_report.py` summarises every crash and freeze on record: grouped by where it happened (a crash inside one of Windows' own modules, the C runtime's included, by the module and its known issue when it has one, else by its first frame outside them, since Windows' offsets move with its updates and the stack is a scan that can hold data words, #1997), with what led up to it, which map was loaded, the engine's own fatal errors from `qconsole.log`, and which crashes are already known.

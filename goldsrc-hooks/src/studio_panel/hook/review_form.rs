@@ -179,7 +179,10 @@ unsafe fn reason_to_close(vgui: &Vgui, vp: Vpanel) -> Option<&'static str> {
     }
 }
 
-/// Whether a demo is in the player and read.
+/// Whether a demo is in the player and read. Not `engine::playing_demo`
+/// (#1932): this asks the `viewdemo` player's own clock, which also says
+/// whether the demo is still being read; the form's load-ended check needs
+/// that, and the demo API's `IsPlayingback` does not tell it.
 fn demo_playing() -> bool {
     crate::demo_seek::clock().is_some_and(|c| c.active && !c.loading)
 }

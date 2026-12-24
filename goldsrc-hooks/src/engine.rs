@@ -42,12 +42,13 @@
 //!
 //! - `"F"` (secured builds, what DoD 1.3 actually uses) -- we return our own
 //!   wrapper, which calls the real `F` to let it fill the caller's
-//!   `cldll_func_t` table, then swaps ten of its 43 slots for our
+//!   `cldll_func_t` table, then swaps twelve of its 43 slots for our
 //!   trampolines before handing it back to the engine.
 //! - `"Initialize"` / `"HUD_Frame"` / `"HUD_AddEntity"` / `"HUD_Redraw"` /
-//!   `"HUD_Key_Event"` / `"HUD_DirectorMessage"` /
-//!   `"HUD_GetStudioModelInterface"` (classic non-secured builds) -- we
-//!   return the trampoline directly.
+//!   `"HUD_Key_Event"` / `"V_CalcRefdef"` / `"HUD_DrawNormalTriangles"` /
+//!   `"HUD_DrawTransparentTriangles"` / `"HUD_Shutdown"` /
+//!   `"HUD_DirectorMessage"` / `"HUD_GetStudioModelInterface"` (classic
+//!   non-secured builds) -- we return the trampoline directly.
 //!
 //! Either way the trampolines receive what we need as ordinary arguments:
 //! `Initialize` hands us `pEnginefuncs`, `HUD_GetStudioModelInterface` hands
@@ -70,11 +71,15 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 pub(crate) use client_cmd::{client_cmd, client_gengfuncs, patch_gengfuncs_slot};
 pub use client_exports::{client_shut_down, set_on_engine_ready};
-pub(crate) use frame::hud_frame_driving;
+pub(crate) use frame::on_engine_thread;
 pub use frame::{client_time, engine_client_time, set_per_frame_callback, set_per_frame_prologue};
-// Only 32-bit code calls it, as its own `allow(dead_code)` says.
-#[cfg_attr(not(target_arch = "x86"), allow(unused_imports))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(unused_imports, reason = "only the 32-bit kill feed calls it")
+)]
 pub use loader::create_interface;
+#[cfg(test)]
+pub(crate) use loader::set_client_module_for_test;
 pub use loader::{client_module_base, engine_module_base, install};
 pub use sdk::*;
 
@@ -95,6 +100,88 @@ pub fn engfuncs() -> Option<&'static ClEngineFuncsPartial> {
     }
 }
 
+/// Whether a demo is playing (`playdemo` or `viewdemo`): the demo API's
+/// `IsPlayingback`. `false` before the engine table is captured. The one
+/// place the hook asks this (#1932; a source check keeps copies out).
+///
+/// Call it on the engine's thread, as every caller does: the engine's flag
+/// is read without a lock. It takes no lock itself (one atomic load and one
+/// engine call), so it is fine per frame and per entity drawn. It says
+/// nothing about a `viewdemo` demo still being read: for "loaded and
+/// running", ask the demo player's clock (`demo_seek::clock()`).
+pub fn playing_demo() -> bool {
+    engfuncs().is_some_and(|engfuncs| {
+        let api = engfuncs.p_demo_api;
+        // Safety: the engine's own demo API table, for the session.
+        !api.is_null() && unsafe { ((*api).is_playingback)() } != 0
+    })
+}
+
+/// Whether a demo is playing as HLTV: a real HLTV demo, or a POV demo with
+/// `dem_forcehltv 1` (the client is spectator-only). `IsSpectateOnly` is
+/// asked first. Engine thread, like [`playing_demo`].
+pub fn spectating_a_demo() -> bool {
+    let Some(engfuncs) = engfuncs() else {
+        return false;
+    };
+    // Safety: the engine's own function, called on its thread.
+    let spectate_only = unsafe { (engfuncs.is_spectate_only)() } != 0;
+    spectate_only && playing_demo()
+}
+
+/// The local player's `cl_entity_t` (`gEngfuncs.GetLocalPlayer`), or `None`
+/// before the first level of a session. Every caller goes through this: it
+/// is the one place that knows the engine's quirk (#1783).
+///
+/// `GetLocalPlayer` returns `cl_entities + (cl.playernum + 1) * 3000` with no
+/// check (pre-Anniversary `hw.dll+0xc640`, 25th Anniversary `+0x196080`).
+/// `cl_entities` is null from engine start until the first serverinfo
+/// allocates it, and `cl.playernum` is only written after that allocation, so
+/// before the first level the result is exactly `0xbb8`, not null: a null
+/// check lets it through and the read takes the game down (`dem_forcehltv 1`
+/// typed before the first demo). `GetEntityByIndex(0)` (pre `+0xc680`,
+/// Anniversary `+0x1960b0`) returns `cl_entities` only while
+/// `0 < cl.max_edicts`, else null, so it is non-null exactly when the array
+/// exists, and then the local player is an entry of it. Two engine calls,
+/// no system call, so it is cheap enough for per-icon callers.
+///
+/// The reference is valid for this call on the engine's thread only: the
+/// engine frees and re-allocates the array at every serverinfo. Read what
+/// you need and drop it; never store it.
+pub fn local_player() -> Option<&'static ClEntityS> {
+    let engfuncs = engfuncs()?;
+    // Safety: the engine's own accessors, called on the engine thread; both
+    // compute a pointer and read nothing.
+    let (array, local) = unsafe {
+        (
+            (engfuncs.get_entity_by_index)(0) as usize,
+            (engfuncs.get_local_player)() as usize,
+        )
+    };
+    entity_at(array, local)
+}
+
+/// Windows maps nothing in a process's first 64 KB.
+const NEVER_MAPPED: usize = 0x1_0000;
+
+/// The local player at `local`, given `GetEntityByIndex(0)`'s `array`: only
+/// when the array exists and `local` is an entry past its start.
+fn entity_at(array: usize, local: usize) -> Option<&'static ClEntityS> {
+    if array < NEVER_MAPPED || local <= array {
+        return None;
+    }
+    // Safety: an entry of the engine's live entity array (above), read on
+    // the engine thread within this call.
+    Some(unsafe { &*(local as *const ClEntityS) })
+}
+
+/// Points [`engfuncs`] at a table a test built, or back at nothing, so the
+/// registration code can run against a fake engine (#1771).
+#[cfg(test)]
+pub(crate) fn set_engfuncs_for_test(table: *mut ClEngineFuncsPartial) {
+    ENGFUNCS.store(table, Ordering::Release);
+}
+
 /// Returns the captured studio-model engine interface, once the engine has
 /// called `client.dll`'s `HUD_GetStudioModelInterface` through our trampoline.
 /// `None` before that.
@@ -105,5 +192,38 @@ pub fn engine_studio() -> Option<&'static EngineStudioApiPartial> {
     } else {
         // Safety: same guarantee as `engfuncs()` above.
         Some(unsafe { &*ptr })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Before the first level: no array, and `GetLocalPlayer` gives slot 0
+    /// off a null base. Reading it was the #1783 crash.
+    #[test]
+    fn with_no_entity_array_the_local_player_is_not_read() {
+        assert!(entity_at(0, 0xbb8).is_none());
+    }
+
+    #[test]
+    fn a_null_local_player_is_not_read() {
+        assert!(entity_at(0, 0).is_none());
+    }
+
+    #[test]
+    fn a_local_player_outside_the_array_is_not_read() {
+        assert!(entity_at(0x0200_0000, 0xbb8).is_none());
+    }
+
+    #[test]
+    fn the_local_player_in_a_live_array_is_read() {
+        // Safety: a plain `repr(C)` mirror of integers, floats and pointers,
+        // for which all zeroes is a valid value.
+        let mut entities: Vec<ClEntityS> = (0..2).map(|_| unsafe { std::mem::zeroed() }).collect();
+        entities[1].index = 1;
+        let array = entities.as_ptr() as usize;
+        let local = std::ptr::from_ref::<ClEntityS>(&entities[1]) as usize;
+        assert_eq!(entity_at(array, local).map(|e| e.index), Some(1));
     }
 }

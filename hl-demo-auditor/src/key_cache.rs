@@ -188,6 +188,18 @@ impl KeyCache {
         }
     }
 
+    /// The demos remembered with key `(size, head)`, by their canonical
+    /// paths: where to look for a demo by its contents (the protocol-47
+    /// convert's twin search, #1553). An entry may be stale, so a caller
+    /// confirms each one by reading it.
+    pub fn demos_with_key(&self, size: u64, head: u64) -> Vec<PathBuf> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.size == size && e.head == head)
+            .map(|(path, _)| PathBuf::from(path))
+            .collect()
+    }
+
     /// What is remembered about `path`, if it still holds for `stamp`.
     pub fn entry(&self, path: &Path, stamp: Stamp) -> Option<KeyEntry> {
         self.entries

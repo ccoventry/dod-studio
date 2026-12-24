@@ -20,8 +20,10 @@
 //! hand values between those calls; what is asked every frame is an atomic
 //! load (CLAUDE.md's rule for per-frame code).
 
-// The window is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "the window is 32-bit only")
+)]
 
 use lock_recover::write_or_recover;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,7 +35,7 @@ use std::time::{Duration, Instant};
 pub(crate) struct FormView {
     /// Studio's key for the highlight: a save for another one is dropped.
     pub key: String,
-    /// "Highlight 3 of 12 | m00cat | 4 kills".
+    /// "Demo 3 of 10, highlight 2 of 5 | m00cat | 4 kills" ([`title`]).
     pub title: String,
     /// The kill range, from 1.
     pub from: usize,
@@ -365,9 +367,117 @@ pub(crate) fn check_boxes(boxes: &[(&str, BoxFont)]) -> BoxCheck {
     }
 }
 
+/// The most characters in the form's title: its label is 500 pixels, a
+/// little narrower than the Review tab's 520-pixel heading (about 85).
+const FORM_TITLE_CHARS: usize = 80;
+/// Fewer characters than this left for the player, and the title leaves
+/// the name out rather than show a stub of it.
+const FORM_PLAYER_MIN: usize = 6;
+const FORM_TITLE_SEP: &str = " | ";
+
+/// The form's title for highlight `h` at `progress`: "Demo 2 of 3,
+/// highlight 1 of 4 | m00cat | 4 kills", its place in the words of
+/// `review_progress` (#1583). The player's name is the part cut short to fit
+/// [`FORM_TITLE_CHARS`].
+pub(crate) fn title(
+    h: &crate::review::Highlight,
+    progress: &crate::review_progress::Progress,
+) -> String {
+    let place = crate::review_progress::place_text(progress);
+    let mut tail = vec![match h.kills.len() {
+        1 => "1 kill".to_string(),
+        n => format!("{n} kills"),
+    }];
+    if let Some(v) = h.verdict {
+        tail.push(format!("answered {}", v.word()));
+    }
+    let used: usize = std::iter::once(&place)
+        .chain(&tail)
+        .map(|part| part.chars().count() + FORM_TITLE_SEP.len())
+        .sum();
+    let room = FORM_TITLE_CHARS.saturating_sub(used);
+    let mut parts = vec![place];
+    parts.extend(cut_to(h.player.trim(), room));
+    parts.extend(tail);
+    parts.join(FORM_TITLE_SEP)
+}
+
+/// `text` in at most `room` characters, whole when it fits, else cut short
+/// with `...`; `None` when it is empty or would be cut to less than
+/// [`FORM_PLAYER_MIN`] characters (#1624: a short name that fits is kept
+/// however little room there is).
+fn cut_to(text: &str, room: usize) -> Option<String> {
+    const DOTS: &str = "...";
+    if text.is_empty() {
+        return None;
+    }
+    if text.chars().count() <= room {
+        return Some(text.to_string());
+    }
+    if room < FORM_PLAYER_MIN {
+        return None;
+    }
+    let kept: String = text.chars().take(room - DOTS.len()).collect();
+    Some(format!("{}{DOTS}", kept.trim_end()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_room_for_a_stub_of_the_name_leaves_it_out() {
+        assert_eq!(cut_to("m00cat", FORM_PLAYER_MIN - 1), None);
+        assert_eq!(cut_to("", 40), None);
+        assert_eq!(cut_to("gorilla", 6).as_deref(), Some("gor..."));
+    }
+
+    /// `title` itself with a five-digit review answered, which leaves 3
+    /// characters for the player (#1624).
+    #[test]
+    fn a_title_with_little_room_keeps_a_name_that_fits_and_drops_one_that_does_not() {
+        use crate::review::{Highlight, Verdict};
+        use crate::review_progress::{DemoPlace, Progress};
+        let progress = Progress {
+            place: DemoPlace {
+                demo: 99_999,
+                demos: 99_999,
+                in_demo: 99_999,
+                of_demo: 99_999,
+            },
+            overall: 99_999,
+            total: 99_999,
+            left: 5,
+        };
+        let by = |player: &str| Highlight {
+            demo: "a.dem".to_string(),
+            key: "0".to_string(),
+            player: player.to_string(),
+            kills: vec![1.0, 2.0],
+            from: 1,
+            to: 2,
+            verdict: Some(Verdict::No),
+            note: String::new(),
+            spectate: None,
+            details: Vec::new(),
+            kill_seconds: Vec::new(),
+        };
+        let short = title(&by("ski"), &progress);
+        assert!(short.contains(" | ski | "), "{short}");
+        assert!(short.chars().count() <= FORM_TITLE_CHARS, "{short}");
+        let long = title(&by("skillful"), &progress);
+        assert!(!long.contains("ski"), "{long}");
+        assert!(long.chars().count() <= FORM_TITLE_CHARS, "{long}");
+    }
+
+    #[test]
+    fn a_short_name_that_fits_stays_whatever_the_room_left() {
+        assert_eq!(cut_to("ski", FORM_PLAYER_MIN - 1).as_deref(), Some("ski"));
+        assert_eq!(cut_to("ski", 3).as_deref(), Some("ski"));
+        // One character short, and under the minimum: left out, not cut to a stub.
+        assert_eq!(cut_to("ski", 2), None);
+        assert_eq!(cut_to("ski", 0), None);
+    }
 
     /// `ReviewForm.res`'s rows: title, Kills / from / to / count, Note / box,
     /// hint and buttons. The boxes are 24 px tall; the Kills boxes' font is

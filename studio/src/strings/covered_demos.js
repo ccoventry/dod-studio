@@ -1,0 +1,102 @@
+// strings/covered_demos.js: the app's text for demos that are copies of others in the project.
+// Part of the STRINGS catalog that ../strings.js assembles (#604).
+
+/** How many demos a message names before it counts the rest. */
+const NAMED_MAX = 3;
+
+/** "a", "a and b", "a, b and c". */
+function nameList(names) {
+  if (names.length < 2) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** The first few entries as `text` words them, then how many more. */
+function firstFew(entries, text) {
+  const more = entries.length - NAMED_MAX;
+  return entries.slice(0, NAMED_MAX).map(text).join(', ') + (more > 0 ? ` and ${more} more` : '');
+}
+
+/** What each part of a highlight's work (covered_demo_work.js's WORK) is called. */
+const WORK_PART_NAMES = {
+  mark: 'Review mark', skip: 'tick over the Skip mark', note: 'note', range: 'Kill Range', clipName: 'clip name', status: 'status', tick: 'Skip mark over the tick',
+};
+const partNames = (parts) => nameList(parts.map((p) => WORK_PART_NAMES[p]));
+/** The same parts as the saved Review marks had them: there the Skip mark
+ *  itself gave way to a tick. */
+const savedPartNames = (parts) => nameList(parts.map((p) => (p === 'skip' ? 'Skip mark' : WORK_PART_NAMES[p])));
+
+/** "kill 2" or "kills 2-3", from 0-based kill numbers. */
+const killsText = ({ start, end }) => (start === end ? `kill ${start + 1}` : `kills ${start + 1}-${end + 1}`);
+
+const movedNote = (moved) => (moved > 0 ? `; moved the work on ${moved} of them` : '');
+
+const highlightsText = (n) => (n === 1 ? '1 highlight' : `${n} highlights`);
+
+/** What became of the work on demos that left: `moved` and `keptOut` count
+ *  the highlights some of it moved from, and stayed behind on, `overruled`
+ *  those whose status replaced the staying copy's. */
+function workNote({ overruled = 0, ...work } = {}) {
+  return movedOrKeptOut(work)
+    + (overruled > 0 ? ` On ${highlightsText(overruled)} the status is now the one from the copy that left, which was captured or rendered.` : '');
+}
+
+function movedOrKeptOut({ moved = 0, keptOut = 0 }) {
+  const on = highlightsText(keptOut);
+  if (keptOut > 0 && moved > 0) return ` Your work moved over, but on ${on} part of it didn't, because the copy that stays has its own: the activity log says what.`;
+  if (keptOut > 0) return ` Your work on ${on} didn't move over, because the copy that stays has its own: the activity log says what it was.`;
+  return moved > 0 ? ' Your work moved over.' : '';
+}
+
+export const COVERED_DEMOS_STRINGS = {
+  // Demos that are copies of others in the project (#1963, queue_covered_demos.js).
+  // Each `entries` item is `{ name, keepers }`: the copy's name, and the names
+  // of the demos its highlights are in.
+  COVERED_DEMOS: {
+    LOOKING: 'Looking for copies of the same recording…',
+    leftOutToast: (entries, work) => (entries.length === 1
+      ? `${entries[0].name} wasn't added: all its highlights are in ${nameList(entries[0].keepers)}.`
+      : `${entries.length} demos weren't added, because all their highlights are in another copy: ${firstFew(entries, ({ name, keepers }) => `${name} (in ${nameList(keepers)})`)}.`)
+      + workNote(work),
+    replacedToast: (entries, work) => (entries.length === 1
+      ? `${nameList(entries[0].keepers)} replaced ${entries[0].name} in the project: it's the same recording and has all its highlights.`
+      : `${entries.length} demos in the project were replaced by the copies you added: ${firstFew(entries, ({ name, keepers }) => `${name} (now ${nameList(keepers)})`)}.`)
+      + workNote(work),
+    OFFER_TITLE: 'Copies of the same recording',
+    offerMessage: (n) => (n === 1
+      ? '1 demo is a copy of another: all its highlights are in a demo that stays. Remove it from the project?'
+      : `${n} demos are copies of others: all their highlights are in demos that stay. Remove them from the project?`),
+    // Each entry's two lines: the copy that goes, and the demo(s) that stay
+    // with its highlights. `kept` is `[{ folder, name }]`, `name` null when the
+    // kept copy has the same file name.
+    offerRemoveLine: (folder, missing) => `Remove: ${folder}${missing ? ' (its file is missing)' : ''}`,
+    offerKeepLine: (kept, highlights) => `Keep: ${nameList(kept.map(({ folder, name }) => (name ? `${name} in ${folder}` : `${folder} (same name)`)))}`
+      + ` · ${highlights === 1 ? 'its 1 highlight is there' : `all ${highlights} highlights are there`}`,
+    offerPathsTitle: (path, keptPaths) => `Remove: ${path}\n${keptPaths.map((p) => `Keep: ${p}`).join('\n')}`,
+    OFFER_FOOTER: "Your marks, notes, Kill Ranges, ticks, clip names and statuses move to the demo that stays. No file is deleted. If you keep them, you won't be asked about these again.",
+    OFFER_REMOVE: 'Remove from project',
+    OFFER_KEEP: 'Keep them',
+    KEPT_TOAST: "Kept. You won't be asked about these copies again in this project.",
+    removedToast: (n, work) => `Removed ${n} ${n === 1 ? 'copy' : 'copies'} from the project; no file was deleted.${workNote(work)}`,
+    HELD_TOAST: "Nothing was removed: a batch or a review is using these demos. You'll be asked again when the project is next opened.",
+    OFFER_NOTHING_TOAST: 'Nothing was removed: the demos or their files changed while the question was open.',
+    // The activity log.
+    settledLog: (leftOut, replaced, ms) => `[copies] of the demos just added, ${leftOut} left out as copies; ${replaced} already in the project replaced (${ms} ms)`,
+    leftOutLog: (path, highlights, keepers, worked) => `[copies] not added: ${path}, its ${highlights} highlight(s) are all in ${nameList(keepers)}${movedNote(worked)}`,
+    leftOutRestLog: (entries) => `[copies] also not added: ${entries.map(({ name, keepers }) => `${name} (in ${nameList(keepers)})`).join(', ')}`,
+    replacedLog: (path, highlights, keepers, worked) => `[copies] replaced: ${path}, its ${highlights} highlight(s) are all in ${nameList(keepers)}${movedNote(worked)}`,
+    removedLog: (path, highlights, keepers, worked) => `[copies] removed from the project: ${path}, its ${highlights} highlight(s) are all in ${nameList(keepers)}${movedNote(worked)}`,
+    behindLog: (time, player, keeper, parts, work) => `[copies]   ${time} ${player}: ${keeper} kept its own ${partNames(parts)}. The copy that left had: ${work}`,
+    overruledLog: (time, player, keeper, { status, byHand, now, clip }) => `[copies]   ${time} ${player}: the status in ${keeper} was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as in the copy that left${clip ? `, with the Kill Range of its clip: ${killsText(clip)} instead of every kill` : ''}`,
+    clipRangeBehindLog: (time, player, keeper, clip) => `[copies]   ${time} ${player}: the clip from the copy that left has ${killsText(clip)}, not the Kill Range ${keeper} kept`,
+    savedGaveWayLog: (time, player, keeper, parts, work) => `[copies]   ${time} ${player}: the project's work replaced the ${savedPartNames(parts)} saved earlier for ${keeper}. Saved was: ${work}`,
+    identicalLeftOutLog: (n, copy, original) => `[copies] ${n} identical cop${n === 1 ? 'y' : 'ies'} of a demo that was itself left out or replaced, not added (${copy}, the same file as ${original}${n === 1 ? '' : ', first'})`,
+    offerLog: (n, ms) => `[copies] asking whether to remove ${n} demo(s) that are copies of others (${ms} ms)`,
+    offerChangedLog: (n) => `[copies] ${n} of them no longer covered by the time the question was answered: left in`,
+    keptLog: (n) => `[copies] kept ${n} demo(s) that are copies of others; not asked about again in this project`,
+    OFFER_STALE_LOG: '[copies] the question about copies was answered after another project took their place: nothing kept or removed',
+    HELD_LOG: '[copies] not asking about copies in this project now: a batch or a review may still use their highlights',
+    HELD_AFTER_YES_LOG: '[copies] no copy removed: a batch or a review that started while the question was open may still use their highlights',
+    DISK_UNREAD_LOG: "[copies] could not check the copies' files on disk: no demo was left out or removed",
+    failedLog: (err) => `[copies] could not look for copies among the demos just added: ${err}`,
+  },
+};

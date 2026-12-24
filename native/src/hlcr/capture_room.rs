@@ -23,7 +23,7 @@ pub struct PendingTake {
     /// Its clip file's size once its render finished, `None` before.
     pub output_bytes: Option<u64>,
     /// Whether the render writes its clip to the same drive as the take, so
-    /// the clip eats into what deleting the take frees.
+    /// a clip still to be written eats into what deleting the take frees.
     pub output_on_same_drive: bool,
     /// Whether the take goes once its render verifies: "After a clip is
     /// finished" deletes it for good. Keep and the Recycle Bin free nothing.
@@ -36,20 +36,35 @@ pub struct PendingTake {
 }
 
 impl PendingTake {
+    /// A take whose clip is finished and which take clean-up deletes as soon
+    /// as its room is asked for ("Only when space is needed"). Its clip is
+    /// written, so all of it comes free.
+    pub fn kept(raw_bytes: u64) -> Self {
+        Self {
+            raw_bytes,
+            output_bytes: Some(0),
+            output_on_same_drive: false,
+            deleted_after_render: true,
+            render_coming: true,
+        }
+    }
+
     /// What deleting this take after its render frees on the drive, with
     /// `output_ratio` (clip bytes per take byte) standing in for a clip not
     /// written yet. `None` when that can't be known yet.
+    ///
+    /// A clip already written is on the drive and in its free space, so
+    /// deleting its take frees the whole take; pricing it at take minus clip
+    /// understated what a delete frees, and a hold asked clean-up a second
+    /// time a look later (#1684).
     fn frees(&self, output_ratio: Option<f64>) -> Option<u64> {
         if !self.deleted_after_render || !self.render_coming {
             return Some(0);
         }
-        if !self.output_on_same_drive {
+        if !self.output_on_same_drive || self.output_bytes.is_some() {
             return Some(self.raw_bytes);
         }
-        let output = match self.output_bytes {
-            Some(bytes) => bytes,
-            None => (self.raw_bytes as f64 * output_ratio?).ceil() as u64,
-        };
+        let output = (self.raw_bytes as f64 * output_ratio?).ceil() as u64;
         Some(self.raw_bytes.saturating_sub(output))
     }
 }
@@ -59,12 +74,15 @@ impl PendingTake {
 /// for about 10 s while a scan the user started holds the queue.
 pub const QUEUE_GRACE: Duration = Duration::from_secs(120);
 
-/// How long a take whose renders all finished still counts on being
-/// deleted: take cleanup deletes it at once, or, with "Only when space is
-/// needed", the hold's own `make_room` does within a second or two. One
-/// still there after this was declined (rendered from outside the
-/// Destinations folders, a render file missing, no room plan that frees
-/// enough), so it never goes from here (#1438).
+/// How long a take whose renders all finished counts on being deleted with
+/// nothing else known about it: take cleanup deletes it at once. One still
+/// there after this was declined (rendered from outside the Destinations
+/// folders, a render file missing), so it never goes from here (#1438).
+///
+/// With "Only when space is needed" a finished take stays until it is asked
+/// for, so its age says nothing: past this, a caller about to call a clip
+/// one that can't fit asks what clean-up would delete and counts that
+/// ([`PendingTake::kept`], #1489).
 pub const FINISHED_GRACE: Duration = Duration::from_secs(60);
 
 /// What is known about one take's render, for [`render_coming`].
@@ -113,26 +131,40 @@ pub const STOP_DEBOUNCE: Duration = Duration::from_secs(20);
 /// and going.
 pub const FREEING_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Whether a held batch that can't fit has stayed that way long enough to
-/// stop.
-#[derive(Debug, Clone, Default)]
+/// Whether a held batch has had a reason to stop for long enough to act on
+/// it: it can't fit ([`STOP_DEBOUNCE`], the default), or nothing renders.
+#[derive(Debug, Clone)]
 pub struct StopDebounce {
-    /// When the current run of "can't fit" began, and the free space then.
+    /// How long the reason must last.
+    lasts: Duration,
+    /// When the reason's current run began, and the free space then.
     since: Option<(Instant, u64)>,
 }
 
+impl Default for StopDebounce {
+    fn default() -> Self {
+        Self::lasting(STOP_DEBOUNCE)
+    }
+}
+
 impl StopDebounce {
-    /// One look: `cannot_fit` from [`decide`], `free` the drive's free bytes.
-    /// True once it has been unable to fit for [`STOP_DEBOUNCE`] with free
-    /// space not rising by [`FREEING_BYTES`].
-    pub fn should_stop(&mut self, cannot_fit: bool, free: u64, now: Instant) -> bool {
-        if !cannot_fit {
+    /// One whose reason must last `lasts`.
+    pub fn lasting(lasts: Duration) -> Self {
+        Self { lasts, since: None }
+    }
+
+    /// One look: `reason` to stop, `free` the drive's free bytes. True once
+    /// every look for long enough had the reason, with free space not rising
+    /// by [`FREEING_BYTES`]. A look on which the batch may not stop has no
+    /// reason: the time before it could stop never counts.
+    pub fn should_stop(&mut self, reason: bool, free: u64, now: Instant) -> bool {
+        if !reason {
             self.since = None;
             return false;
         }
         match self.since {
             Some((at, base)) if free <= base.saturating_add(FREEING_BYTES) => {
-                now.saturating_duration_since(at) >= STOP_DEBOUNCE
+                now.saturating_duration_since(at) >= self.lasts
             }
             _ => {
                 self.since = Some((now, free));
@@ -170,7 +202,7 @@ impl RoomInputs<'_> {
 
     /// What the pending takes free once rendered and deleted, and whether any
     /// of them can't be priced yet (no render finished to learn from).
-    fn reclaimable(&self) -> (u64, bool) {
+    pub fn reclaimable(&self) -> (u64, bool) {
         let mut total = 0u64;
         let mut unknown = false;
         for take in self.pending {
@@ -223,20 +255,39 @@ pub fn decide(inputs: &RoomInputs) -> RoomDecision {
     }
 }
 
-/// While held: whether the batch may go on. It needs the next clip's room,
-/// plus, while renders can still free more, one more clip's worth, so it
-/// doesn't stop again right after the next clip. With nothing left to free,
-/// the next clip's room alone is enough.
-pub fn may_resume(inputs: &RoomInputs) -> bool {
+/// While held: what the drive must have free for the batch to go on. The
+/// next clip's room, plus, while renders and deletes can still free more,
+/// one more clip's worth, so it doesn't stop again right after the next
+/// clip. With nothing left to free, the next clip's room alone. A take that
+/// can't be priced yet asks for the whole extra clip, as its render teaches
+/// the price.
+///
+/// The extra is capped at what the pending takes can still free. That cap
+/// never changes when a hold resumes ([`may_resume`] answers the same with
+/// or without it: while anything is left to free, the drive can't reach the
+/// cap without reaching the whole clip). It sizes what the hold asks take
+/// clean-up for: no more than deleting and rendering can reach (#1684).
+///
+/// The hold's watcher resumes at this figure and asks take clean-up ("Only
+/// when space is needed") to make room up to it. Were the two figures
+/// different, clean-up would stop deleting short of what the release waits
+/// for, the kept takes would stay, and the hold would wait for room nothing
+/// was asked to make (#1684).
+pub fn resume_bytes(inputs: &RoomInputs) -> u64 {
     let needed = inputs.needed_bytes();
-    if inputs.free_bytes < needed {
-        return false;
-    }
     let (reclaimable, unknown) = inputs.reclaimable();
-    if reclaimable == 0 && !unknown {
-        return true;
-    }
-    inputs.free_bytes >= needed.saturating_add(inputs.next_clip_bytes)
+    let extra = if unknown {
+        inputs.next_clip_bytes
+    } else {
+        let reachable = inputs.free_bytes.saturating_add(reclaimable);
+        inputs.next_clip_bytes.min(reachable.saturating_sub(needed))
+    };
+    needed.saturating_add(extra)
+}
+
+/// While held: whether the batch may go on ([`resume_bytes`]).
+pub fn may_resume(inputs: &RoomInputs) -> bool {
+    inputs.free_bytes >= resume_bytes(inputs)
 }
 
 /// About how long a hold lasts: the bytes still short over what renders free
@@ -249,39 +300,44 @@ pub fn hold_seconds(short_bytes: u64, freed_bytes_per_sec: Option<f64>) -> Optio
 /// What a clip is expected to need, learned from the takes this batch has
 /// already recorded.
 ///
-/// The planner's figure (`estimate_batch_capture_bytes`) is a fixed rate per
+/// The planner's figure (`CaptureBlock::planned_bytes`) is a fixed rate per
 /// pixel: the uncompressed size for frame sequences, a lossless-video guess for
-/// Video mode (#1103). Once a take has landed, its bytes per recorded frame
-/// give a closer figure; the largest seen, plus a margin, since footage
-/// varies (smoke and fast motion compress worse). Never above the planner's:
-/// the planner placed each block against its own figure, so a larger one
-/// could hold for room the drive never had. In Video mode that cap can trim
-/// the margin (1.66 B/px seen x 1.5 is above #1103's 2 B/px);
-/// `MIN_DRIVE_HEADROOM_BYTES` covers the difference.
+/// Video mode (#1103). Once a take has landed, what it wrote against what the
+/// planner priced it at gives a closer figure; the largest such share seen,
+/// plus a margin, since footage varies (smoke and fast motion compress
+/// worse). Never above the planner's: the planner placed each block against
+/// its own figure, so a larger one could hold for room the drive never had.
+/// In Video mode that cap can trim the margin (1.66 B/px seen x 1.5 is above
+/// #1103's 2 B/px); `MIN_DRIVE_HEADROOM_BYTES` covers the difference.
+///
+/// It learns against the planner's figure rather than per demo tick: a
+/// second of a 25 fps demo is 25 ticks and of a 100 fps demo 100, but both
+/// record the same frames, so a rate per tick learned from one demo
+/// under-counted a clip of the other (#1497).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipSizeModel {
-    bytes_per_frame: Option<f64>,
+    /// The largest take bytes per planned byte seen.
+    share_of_planned: Option<f64>,
 }
 
 /// Head-room over the largest take rate seen.
 pub const CLIP_SIZE_MARGIN: f64 = 1.5;
 
 impl ClipSizeModel {
-    /// A take of `frames` frames wrote `bytes`.
-    pub fn learn(&mut self, bytes: u64, frames: u64) {
-        if bytes == 0 || frames == 0 {
+    /// A take the planner priced at `planned_bytes` wrote `bytes`.
+    pub fn learn(&mut self, bytes: u64, planned_bytes: u64) {
+        if bytes == 0 || planned_bytes == 0 {
             return;
         }
-        let rate = bytes as f64 / frames as f64;
-        self.bytes_per_frame = Some(self.bytes_per_frame.map_or(rate, |r| r.max(rate)));
+        let share = bytes as f64 / planned_bytes as f64;
+        self.share_of_planned = Some(self.share_of_planned.map_or(share, |s| s.max(share)));
     }
 
-    /// The expected bytes of a clip of `frames` frames the planner priced at
-    /// `planned_bytes`.
-    pub fn estimate(&self, frames: u64, planned_bytes: u64) -> u64 {
-        match self.bytes_per_frame {
-            Some(rate) => {
-                ((rate * CLIP_SIZE_MARGIN * frames as f64).ceil() as u64).min(planned_bytes)
+    /// The expected bytes of a clip the planner priced at `planned_bytes`.
+    pub fn estimate(&self, planned_bytes: u64) -> u64 {
+        match self.share_of_planned {
+            Some(share) => {
+                ((share * CLIP_SIZE_MARGIN * planned_bytes as f64).ceil() as u64).min(planned_bytes)
             }
             None => planned_bytes,
         }
@@ -391,24 +447,19 @@ mod tests {
         );
     }
 
+    /// #1684: a clip already written to the take's drive is in its free space
+    /// already, so deleting the take frees all of it, whatever the clip's size.
     #[test]
-    fn a_clip_written_to_the_same_drive_eats_into_what_its_take_frees() {
+    fn a_take_whose_clip_is_written_frees_the_whole_take() {
         let mut t = take(10 * GB);
         t.output_on_same_drive = true;
         t.output_bytes = Some(7 * GB);
-        // Frees 3 GB, short 4 GB.
-        assert_eq!(
-            decide(&inputs(16 * GB, 5 * GB, &[t.clone()])),
-            RoomDecision::CannotFit {
-                short_bytes: 4 * GB
-            }
-        );
-        t.output_bytes = Some(5 * GB);
+        assert_eq!(t.frees(None), Some(10 * GB));
         assert_eq!(
             decide(&inputs(16 * GB, 5 * GB, &[t])),
             RoomDecision::Hold {
                 short_bytes: 4 * GB,
-                reclaimable_bytes: 5 * GB
+                reclaimable_bytes: 10 * GB
             }
         );
     }
@@ -573,6 +624,71 @@ mod tests {
         assert!(!may_resume(&inputs(19 * GB, 5 * GB, &[])));
     }
 
+    /// #1684: takes kept after their render ("Only when space is needed";
+    /// `take` is one) ask for the extra clip's worth only as far as deleting
+    /// them can reach.
+    #[test]
+    fn kept_takes_ask_for_the_extra_clip_they_can_free() {
+        let pending = [take(3 * GB)];
+        let i = inputs(20 * GB, 5 * GB, &pending);
+        assert_eq!(i.needed_bytes(), 20 * GB);
+        // Free + what the kept take frees reaches 23 GB: the extra is 3 GB,
+        // not the whole 5 GB clip nothing would ever free.
+        assert_eq!(resume_bytes(&i), 23 * GB);
+        assert!(!may_resume(&i));
+        assert!(may_resume(&inputs(23 * GB, 5 * GB, &[])));
+        // Plenty to free: the whole extra clip.
+        let pending = [take(10 * GB)];
+        assert_eq!(resume_bytes(&inputs(20 * GB, 5 * GB, &pending)), 25 * GB);
+    }
+
+    /// Deletable takes while still short of the bare need: the figure is the
+    /// need plus what they can free beyond it, up to a clip.
+    #[test]
+    fn deletable_takes_short_of_the_need_ask_for_need_plus_extra() {
+        let pending = [take(2 * GB), take(2 * GB)];
+        let i = inputs(17 * GB, 5 * GB, &pending);
+        assert_eq!(resume_bytes(&i), 21 * GB);
+        assert!(!may_resume(&i));
+        assert!(matches!(decide(&i), RoomDecision::Hold { .. }));
+    }
+
+    /// Exactly the room asked for goes on, a byte less doesn't.
+    #[test]
+    fn exactly_enough_room_goes_on() {
+        let pending = [take(10 * GB)];
+        assert!(may_resume(&inputs(25 * GB, 5 * GB, &pending)));
+        assert!(!may_resume(&inputs(25 * GB - 1, 5 * GB, &pending)));
+        assert!(may_resume(&inputs(20 * GB, 5 * GB, &[])));
+    }
+
+    /// Nothing deletable and short: no extra to wait for, and `decide` says
+    /// it can't fit, so the hold stops clearly rather than waiting.
+    #[test]
+    fn nothing_deletable_and_short_cannot_fit() {
+        let mut gone = take(10 * GB);
+        gone.render_coming = false;
+        let i = inputs(18 * GB, 5 * GB, std::slice::from_ref(&gone));
+        assert_eq!(resume_bytes(&i), 20 * GB);
+        assert!(!may_resume(&i));
+        assert_eq!(
+            decide(&i),
+            RoomDecision::CannotFit {
+                short_bytes: 2 * GB
+            }
+        );
+        // With the need met and nothing to free, it goes on.
+        assert!(may_resume(&inputs(20 * GB, 5 * GB, &[gone])));
+    }
+
+    /// A take that can't be priced yet asks for the whole extra clip.
+    #[test]
+    fn an_unpriced_take_asks_for_the_whole_extra_clip() {
+        let mut unpriced = take(GB);
+        unpriced.output_on_same_drive = true;
+        assert_eq!(resume_bytes(&inputs(20 * GB, 5 * GB, &[unpriced])), 25 * GB);
+    }
+
     #[test]
     fn a_hold_lasts_the_shortfall_over_the_rate_renders_free_space() {
         assert_eq!(hold_seconds(4 * GB, Some(GB as f64 / 2.0)), Some(8.0));
@@ -583,14 +699,29 @@ mod tests {
     #[test]
     fn the_clip_size_learns_from_landed_takes_and_never_passes_the_planner() {
         let mut model = ClipSizeModel::default();
-        assert_eq!(model.estimate(1000, 9 * GB), 9 * GB);
-        model.learn(GB, 1000);
-        model.learn(GB / 2, 1000);
-        // The largest rate, 1 MB per frame, times the margin.
-        assert_eq!(model.estimate(2000, 9 * GB), 3 * GB);
-        assert_eq!(model.estimate(20_000, 9 * GB), 9 * GB);
+        assert_eq!(model.estimate(9 * GB), 9 * GB);
+        model.learn(GB, 4 * GB);
+        model.learn(GB / 2, 4 * GB);
+        // The largest share, a quarter of the planned bytes, times the margin.
+        assert_eq!(model.estimate(8 * GB), 3 * GB);
         model.learn(0, 0);
-        assert_eq!(model.estimate(2000, 9 * GB), 3 * GB);
+        model.learn(GB, 0);
+        assert_eq!(model.estimate(8 * GB), 3 * GB);
+        // Never above the planner's figure.
+        model.learn(3 * GB, 4 * GB);
+        assert_eq!(model.estimate(8 * GB), 8 * GB);
+    }
+
+    /// #1497: a take from a 100 fps demo (1000 ticks for 10 s) teaches
+    /// nothing about ticks of a 25 fps demo (250 ticks for 10 s). Both 10 s
+    /// clips are planned at 4 GB; the first wrote 2 GB, so the second is
+    /// expected at about the same, not at a quarter of it, which a rate per
+    /// demo tick gave (0.75 GB).
+    #[test]
+    fn a_take_from_one_demo_rate_prices_a_clip_of_another_by_the_plan() {
+        let mut model = ClipSizeModel::default();
+        model.learn(2 * GB, 4 * GB);
+        assert_eq!(model.estimate(4 * GB), 3 * GB);
     }
 
     #[test]

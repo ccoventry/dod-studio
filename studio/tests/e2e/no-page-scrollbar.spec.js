@@ -4,7 +4,7 @@
 // Master Queue's badge row included (#46). Drives the real app shell against
 // mocked IPC.
 import { readFileSync } from 'node:fs';
-import { test, expect } from './fixtures.js';
+import { test, expect, waitForBoot } from './fixtures.js';
 import { bootWithDemos, makeRenderJobs } from './sizing-data.js';
 
 const SIZES = [
@@ -26,6 +26,7 @@ for (const size of SIZES) {
           };
         });
         await page.goto('/index.html');
+        await waitForBoot(page);
         await page.locator(`.nav-tab-btn[data-nav="${tab}"]`).click();
         await page.waitForTimeout(150);
         const overflow = await page.evaluate(() => {

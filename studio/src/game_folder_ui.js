@@ -53,7 +53,7 @@ function showWarning(message, reveal = '', label = '') {
     btn.className = 'path-warning-action';
     btn.textContent = label;
     btn.title = reveal;
-    btn.addEventListener('click', () => revealInExplorer(reveal).catch(() => {}));
+    btn.addEventListener('click', () => revealInExplorer(reveal).catch(() => {})); // revealInExplorer already toasts and logs the failure
     el.append(' ', btn);
   }
   el.style.display = message ? '' : 'none';

@@ -72,6 +72,8 @@ use crate::{
 
 mod install;
 mod poll;
+#[cfg(test)]
+mod registration_tests;
 mod status;
 
 pub use install::install;
@@ -309,13 +311,26 @@ mod tests {
             crate::spectator_text::NAME,
             crate::plugin_text::NAME,
             crate::teammate_info::NAME,
+            crate::mg_reload_hint::NAME,
+            crate::chat_position::NAME,
             crate::hint_panel::NAME,
             crate::strafe_twitch::NAME,
             missing_shots::NAME,
             crate::own_blood::NAME,
+            crate::gun_fov::NAME,
             crate::map_weather::NAME,
             crate::map_wind::NAME,
             crate::nameplates::NAME,
+            crate::map_old_build::NAME,
+            crate::lightmap_gamma::NAME,
+            crate::lightmap_rebuild::NAME,
+            crate::env_models::NAME,
+            crate::spectator_hud::NAME,
+            crate::spectator_chase_pvs::NAME,
+            crate::spectator_stuck_pitch::NAME,
+            crate::pov_map_keys::NAME,
+            crate::sprite_blend::NAME,
+            crate::weapon_list::NAME,
         ];
         let mut all: Vec<String> = Vec::new();
         for entry in std::fs::read_dir("src")
@@ -363,5 +378,48 @@ mod tests {
                 "{name} is named after its subject, not the action it performs"
             );
         }
+    }
+
+    /// The settings that change what a demo shows, so `install` registers
+    /// them at `0` as the game plays a demo (#1770): each name with the
+    /// default it must be registered with, as the source spells both.
+    const STOCK_LOOK: [(&str, &str); 5] = [
+        (
+            "crate::chat_position::NAME",
+            "crate::chat_position::DEFAULT",
+        ),
+        (
+            "crate::mg_reload_hint::NAME",
+            "crate::mg_reload_hint::DEFAULT",
+        ),
+        ("crate::hint_panel::NAME", "crate::hint_panel::DEFAULT"),
+        ("crate::demo_scope::NAME", "crate::demo_scope::DEFAULT"),
+        ("pov_gap::NAME", "pov_gap::DEFAULT"),
+    ];
+
+    /// `install` is not callable from a test (it needs the engine), so its
+    /// source is read: each setting above registers once, with its module's
+    /// `DEFAULT`, which that module's own test pins to `0`. #1770's review
+    /// put a use site back to `"1"` and every test still passed.
+    #[test]
+    fn the_stock_look_settings_register_with_their_tested_default() {
+        let source: String = include_str!("commands/install.rs")
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        for (name, default) in STOCK_LOOK {
+            let call = format!("register({name},");
+            assert_eq!(
+                source.matches(&call).count(),
+                1,
+                "install.rs registers {name} once"
+            );
+            let at = source.find(&call).expect("counted above") + call.len();
+            let argument = source[at..].split(')').next().unwrap_or_default();
+            assert_eq!(argument, default, "{name} registers with {default}");
+        }
+        // Match POV registers at the level `worker_thread` started it at,
+        // which `lib.rs`'s tests pin to off.
+        assert!(source.contains("register(SPEC_MATCH_POV_NAME,&anim_fix::level().to_string())"));
     }
 }

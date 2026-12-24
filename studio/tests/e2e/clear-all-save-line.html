@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<!--
+  Harness for the tracked-work prompt Clear All, Clear Selected and a tracked
+  row's delete button share (queue_actions.js, #1747): the modal and
+  requestTrackedClearConfirmation, with the line naming the project Save
+  Session First writes taken from window.__line.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>queue_actions.js harness</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <div id="clear-all-modal" class="modal" style="display: none;">
+    <h2 id="clear-all-title"></h2>
+    <p id="clear-all-summary"></p>
+    <p id="clear-all-target"></p>
+    <button id="clear-all-save-first-btn">Save Session First</button>
+    <button id="clear-all-confirm-btn">Clear Anyway</button>
+    <button id="clear-all-cancel-btn">Cancel</button>
+  </div>
+  <script type="module">
+    import { createQueueActions } from '/src/queue_actions.js';
+    window.__line = 'Save writes to monday.dodstudio.';
+    const { requestTrackedClearConfirmation } = createQueueActions({
+      getDemos: () => [],
+      replaceDemos: () => {},
+      saveProjectSession: async () => true,
+      saveTargetLine: () => window.__line,
+    });
+    window.__ask = () => { window.__answer = requestTrackedClearConfirmation(
+      [{ path: 'C:/demos/a.dem', streaks: [] }], { title: 'Clear All Demos', verb: 'removes' }); };
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

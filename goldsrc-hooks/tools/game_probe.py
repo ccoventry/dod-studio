@@ -67,7 +67,14 @@ always ends the game it started, and only that one.
                                 back to normal speed (gives up after `secs`, default 300)
     spectate <index> [tries]    step the in-eye camera (+attack) to the player
                                 with that entity index; reads the animation fix's
-                                log, so it needs ds_spec_match_pov 1
+                                log, so it sets ds_spec_match_pov 1 first (off by
+                                default since #1770); set it back after if needed
+
+`waitfor`, `expect` and `expect_not` read the hook log too, and the hook's start-up
+line ("demo_damage: watching Host_EndGame (+0x...) and Host_Error (+0x...)") names
+both engine functions within a second of launch. To match the engine's own end or
+error, write `Host_EndGame:` / `Host_Error:` with the colon, as play_through.py's
+END_WAIT does (#2069).
 
 Examples:
 
@@ -89,7 +96,9 @@ cuts its launch command line at every '-'; `--at-launch` plays a copy named
 dodstudio_probe.dem instead, deleted afterwards.
 
 The report (report.md + report.json) and screenshots go to
-local/game-probe/<timestamp>/. Exit code 0 when every expect passed and the
+<test folder>/game-probe/<timestamp>/, where the test folder is
+the DS_TEST_OUT environment variable, else the system temp
+folder's dodstudio-tests. Exit code 0 when every expect passed and the
 game neither crashed nor exited early; 1 otherwise; 2 when it refused to run.
 Needs Pillow for screenshots.
 """
@@ -102,11 +111,17 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
-import winreg
-from ctypes import wintypes
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+# The probe drives the game through Win32 and only runs on Windows; these are
+# kept behind the check so its unit tests import on CI's Linux runner (#1780).
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    import winreg
+    from ctypes import wintypes
 
 
 STEAM = Path(r"C:\Program Files (x86)\Steam\steamapps\common")
@@ -196,6 +211,10 @@ def resolve_paths(args):
 
 
 def preflight(args):
+    # Off Windows the module still imports (for its unit tests), so refuse here
+    # rather than fail later on a name the Windows-only setup never made.
+    if not WINDOWS:
+        raise Refused("game_probe drives the game through Win32 and only runs on Windows")
     args.account_label = check_account()
     if pids_named("hl.exe"):
         raise Refused("hl.exe is already running; the probe never touches a game it didn't start")
@@ -220,11 +239,33 @@ class Tail:
             return f.read().decode("utf-8", "replace")
 
 
+def hook_data_dir(env=os.environ):
+    """The hook's data folder, as `goldsrc-hooks/src/data_folder.rs` resolves it:
+    `DOD_STUDIO_DATA_DIR` when it is a full Windows path (#1923), else
+    %APPDATA%\\dod-studio."""
+    passed = env.get("DOD_STUDIO_DATA_DIR")
+    if passed and PureWindowsPath(passed).is_absolute():
+        return Path(passed)
+    return APPDATA
+
+
 def hook_log_path():
-    return APPDATA / "logs" / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
+    """The hook's log for today. `DOD_STUDIO_LOG_DIR`, which the launched game inherits,
+    moves it (and the hang reporter's dumps) out of the user's own logs folder, as
+    `goldsrc-hooks/src/debug.rs` does, so a test run's output stays in its test folder.
+    Without it the log is in the hook's data folder (`hook_data_dir`)."""
+    redirected = os.environ.get("DOD_STUDIO_LOG_DIR")
+    folder = Path(redirected) if redirected else hook_data_dir() / "logs"
+    return folder / f"dodstudio_goldsrc_hooks_{datetime.now():%Y%m%d}.log"
 
 
 # ── The game ─────────────────────────────────────────────────────────────────
+
+def play_command(play, demo):
+    """`playdemo "<demo>"`: quoted, because the console splits an unquoted name at
+    every space (a `../Half-Life - POST.../x` path played nothing, #1671)."""
+    return f'{play} "{demo}"'
+
 
 def send_commands(pid, commands, timeout=30):
     """Writes console commands to the hook's remote pipe, retrying while the
@@ -244,6 +285,8 @@ def send_commands(pid, commands, timeout=30):
 
 DEMO_TIME = re.compile(r"\[demo\s+(\d+\.\d+)\]")
 SPECTATING = re.compile(r"now spectating idx (\d+)")
+# What `spectate` reads is logged only while this is on.
+SPECTATE_NEEDS = "ds_spec_match_pov 1"
 
 
 def demo_time(pid, hooklog):
@@ -274,9 +317,33 @@ def fast_forward(pid, hooklog, target, timeout):
         send_commands(pid, ["host_framerate 0"], timeout=5)
 
 
+def wait_for_new_spectating_line(hooklog, seen_before, polls=20):
+    """Waits up to about 2 s for a "now spectating" line past the first
+    `seen_before`. The fix logs only when the watched player changes, so a
+    camera still on the player it last logged writes nothing new: the wait
+    then ends and the last line already in the log stands."""
+    for _ in range(polls):
+        if len(SPECTATING.findall(hooklog.text())) > seen_before:
+            return
+        time.sleep(0.1)
+
+
 def spectate(pid, hooklog, index, tries):
     """Steps the spectator camera with +attack until the animation fix logs
-    that it is in-eye on `index`. Returns an error or None."""
+    that it is in-eye on `index`. Returns an error or None.
+
+    The animation fix logs only while `ds_spec_match_pov` is on, which is off
+    by default since #1770, so this turns it on first; without it every try
+    would read "last seen: none", which looks like a camera problem.
+
+    The fix logs on a later game frame than the one the cvar lands on, so
+    this waits for that line before the first step; reading the log at once
+    would find nothing and step a camera already on `index` off it."""
+    seen_before = len(SPECTATING.findall(hooklog.text()))
+    err = send_commands(pid, [SPECTATE_NEEDS], timeout=5)
+    if err:
+        return f"could not set `{SPECTATE_NEEDS}`, which `spectate` needs: {err}"
+    wait_for_new_spectating_line(hooklog, seen_before)
     for _ in range(tries):
         seen_now = SPECTATING.findall(hooklog.text())
         if seen_now and int(seen_now[-1]) == index:
@@ -289,8 +356,9 @@ def spectate(pid, hooklog, index, tries):
     return f"never reached player {index} (last seen: {seen_now[-1] if seen_now else 'none'})"
 
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+if WINDOWS:
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
 
 def screenshot(pid, path, timeout=15):
@@ -669,12 +737,13 @@ def window_state(pid):
             f"foreground={user32.GetForegroundWindow() == hwnd}, {mouse_capture(hwnd)}")
 
 
-class GUITHREADINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
-                ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
-                ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
-                ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
-                ("rcCaret", wintypes.RECT)]
+if WINDOWS:
+    class GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("hwndActive", wintypes.HWND), ("hwndFocus", wintypes.HWND),
+                    ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND),
+                    ("rcCaret", wintypes.RECT)]
 
 
 def mouse_capture(hwnd):
@@ -710,12 +779,19 @@ def find_new_hl(before, timeout=45):
     return None
 
 
+def default_test_out():
+    # Outside the repo so a probe's screenshots never land in a checkout.
+    env = os.environ.get("DS_TEST_OUT")
+    return (Path(env) if env else Path(tempfile.gettempdir()) / "dodstudio-tests").resolve()
+
+
 # ── Run ──────────────────────────────────────────────────────────────────────
 
 def run(args):
     install, hl, hlae, afx, dll = preflight(args)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = Path(args.out or REPO / "local" / "game-probe" / stamp)
+    # Absolute: the game resolves mirv_movie_filename against its own folder, Python against its cwd.
+    out = Path(args.out or default_test_out() / "game-probe" / stamp).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
     console = Tail(install / "qconsole.log")
@@ -770,7 +846,7 @@ def run(args):
         if args.demo and not args.at_launch:
             # Through the pipe, not `+playdemo` on the command line: the engine
             # splits its command line at every '-', which cuts most demo names.
-            err = send_commands(pid, [f"{args.play} {args.demo}"], timeout=60)
+            err = send_commands(pid, [play_command(args.play, args.demo)], timeout=60)
             if err:
                 report["error"] = f"could not start the demo: {err}"
                 return report, out
@@ -1007,7 +1083,7 @@ def main():
     p.add_argument("--game", default="dod",
                    help="the -game folder beside hl.exe (default dod; a copy such as dod_movies, #402)")
     p.add_argument("--addons", action="store_true",
-                   help="add -addons, so dod_addon is read (as Studio does once #412 is merged)")
+                   help="add -addons, so dod_addon is read (as Studio does since #412)")
     p.add_argument("--keep-console", action="store_true",
                    help="leave the console as it is before each grab (default: hideconsole first, #894)")
     p.add_argument("--demoedit", action="store_true",
@@ -1019,7 +1095,7 @@ def main():
                         "-dodstudio_start_behind and +ds_capture_stay_behind 1 (#1059)")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
-    p.add_argument("--out", help="report folder (default: local/game-probe/<timestamp>)")
+    p.add_argument("--out", help="report folder (default: $DS_TEST_OUT/game-probe/<timestamp>, else <system temp>/dodstudio-tests/game-probe/<timestamp>)")
     p.add_argument("--check", action="store_true", help="only run the refusal checks")
     args = p.parse_args()
     try:

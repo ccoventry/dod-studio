@@ -45,27 +45,37 @@
 //!
 //! First person and free roaming already keep `simorg` on the camera, and a
 //! POV demo or a game joined as a player is not spectate-only, so all of
-//! those are left alone. On by default, since it only restores what the camera can see;
-//! `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for a session.
+//! those are left alone.
+//!
+//! Its own switch, [`NAME`], on by default: players vanishing around a chase
+//! camera because the game culls from the map's origin are a fault nobody
+//! would choose, not a look (#2042, docs/hook_setting_rules.md "Stock look by default"). Read every
+//! frame, so it can be switched mid-demo. `GOLDSRC_HOOKS_CHASE_PVS=0` turns it
+//! off for a session, whatever the cvar says.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::engine::{self, RefParamsPartial};
+use crate::names::console_name;
+use crate::setting::Setting;
 
-/// Whether to act at all -- `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off.
+/// The switch: 1 culls a chase camera's entities from the camera.
+pub const NAME: &str = console_name!("spec_fix_chase_culling");
+
+/// The cvar, or its default (on) when it could not be registered.
+pub static SETTING: Setting = Setting::new(NAME, true);
+
+/// Whether to act at all -- `GOLDSRC_HOOKS_CHASE_PVS=0` turns it off for the
+/// session, whatever [`SETTING`] says.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Whether the first chase frame has been reported, so it is said once.
 static REPORTED: AtomicBool = AtomicBool::new(false);
 
-/// `g_iUser1` for the two chase cameras.
-const OBS_CHASE_LOCKED: i32 = 1;
-const OBS_CHASE_FREE: i32 = 2;
-
 /// Whether this view's `simorg` should be the camera: the main view of a
 /// chase camera in an HLTV demo.
 fn culls_from_camera(spectate_only: bool, mode: Option<i32>, main_view: bool) -> bool {
-    spectate_only && main_view && matches!(mode, Some(OBS_CHASE_LOCKED | OBS_CHASE_FREE))
+    spectate_only && main_view && crate::spectator_target::is_chase(mode)
 }
 
 /// Whether this call of `V_CalcRefdef` is for the main view: the engine
@@ -83,7 +93,7 @@ pub unsafe fn is_main_view(pparams: *const RefParamsPartial) -> bool {
 /// Safety: `pparams` is the engine's `ref_params_s` for this view, valid for
 /// the call, or null.
 pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial, main_view: bool) {
-    if pparams.is_null() || !ENABLED.load(Ordering::Relaxed) {
+    if pparams.is_null() || !ENABLED.load(Ordering::Relaxed) || !SETTING.on() {
         return;
     }
     let Some(engfuncs) = engine::engfuncs() else {
@@ -109,17 +119,23 @@ pub unsafe fn after_calc_refdef(pparams: *mut RefParamsPartial, main_view: bool)
 mod tests {
     use super::*;
 
+    /// A fault fix, on by default (#2042).
+    #[test]
+    fn on_by_default() {
+        assert!(SETTING.fallback.load(Ordering::Relaxed));
+    }
+
     #[test]
     fn only_the_main_view_of_a_chase_camera_in_an_hltv_demo() {
-        assert!(culls_from_camera(true, Some(OBS_CHASE_LOCKED), true));
-        assert!(culls_from_camera(true, Some(OBS_CHASE_FREE), true));
+        assert!(culls_from_camera(true, Some(1), true));
+        assert!(culls_from_camera(true, Some(2), true));
         // First person and free roaming keep simorg on the camera themselves.
         for mode in [None, Some(0), Some(3), Some(4)] {
             assert!(!culls_from_camera(true, mode, true), "{mode:?}");
         }
         // A picture-in-picture inset is not the camera the frame is cut from.
-        assert!(!culls_from_camera(true, Some(OBS_CHASE_LOCKED), false));
+        assert!(!culls_from_camera(true, Some(1), false));
         // A POV demo or a live game: not spectate-only.
-        assert!(!culls_from_camera(false, Some(OBS_CHASE_LOCKED), true));
+        assert!(!culls_from_camera(false, Some(1), true));
     }
 }

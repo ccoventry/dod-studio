@@ -47,6 +47,7 @@ pub fn install() {
     add_command(crate::demo_reload::NAME, crate::demo_reload::command);
     crate::demo_reload::install();
     crate::connect_guard::install();
+    crate::spec_mode_guard::install();
     crate::events::install();
     // The rest of what a review locks is wrapped by its poll as it appears.
     crate::review_lock::console::install();
@@ -59,6 +60,9 @@ pub fn install() {
     add_command(crate::batch::NAME, crate::batch::command);
     add_command(crate::spray::NAME, crate::spray::command);
     add_command(crate::player_names::NAME, crate::player_names::command);
+    // Renamed `ds_` names: deprecated commands that pass their arguments on
+    // to the new name (#1877), or only print it when its meaning changed.
+    crate::old_name_notice::install();
 
     // Standalone, like `ds_hd_enabled`: the seek reads it when it runs,
     // so it needs no poll.
@@ -93,6 +97,11 @@ pub fn install() {
     if let Some(cvar) = register(demo_list_folders::COUNT_SUBFOLDERS.name, "0") {
         demo_list_folders::COUNT_SUBFOLDERS.set_cvar(cvar);
     }
+    // Off by default (see forcehltv_now's module doc); read when
+    // dem_forcehltv runs, so it needs no poll.
+    if let Some(cvar) = register(crate::forcehltv_now::NAME, "0") {
+        crate::forcehltv_now::SETTING.set_cvar(cvar);
+    }
     // On by default (#798); read by fast_load::poll each frame.
     if let Some(cvar) = register(crate::fast_load::NAME, "1") {
         crate::fast_load::SETTING.set_cvar(cvar);
@@ -103,8 +112,8 @@ pub fn install() {
 
     // Standalone, like `ds_hd_enabled`: window_layout reads them where
     // it walks the windows, so they need no poll here.
-    // Both on by default: a window you can resize and that opens where you
-    // left it is a win for everyone.
+    // Both on by default: they change only DoD Studio's own window, nothing
+    // about what a demo looks or sounds like (#1740).
     if let Some(cvar) = register(window_layout::RESIZABLE_NAME, "1") {
         window_layout::RESIZABLE.set_cvar(cvar);
     }
@@ -194,10 +203,19 @@ pub fn install() {
     if let Some(teammate_info) = register(crate::teammate_info::NAME, "0") {
         crate::teammate_info::CVAR.set(teammate_info);
     }
-    // On by default: the hint panel is the recorder's own tutorial and
-    // covers a corner of the shot (#286).
-    if let Some(hints) = register(crate::hint_panel::NAME, "1") {
-        crate::hint_panel::CVAR.set(hints);
+    // The chat where the game puts it unless asked (#1740, part of #266).
+    if let Some(chat) = register(crate::chat_position::NAME, crate::chat_position::DEFAULT) {
+        crate::chat_position::CVAR.set(chat);
+    }
+    // Off by default (#1770); `1` hides the recorder's own MG reload prompt
+    // (#342).
+    if let Some(mg_hint) = register(crate::mg_reload_hint::NAME, crate::mg_reload_hint::DEFAULT) {
+        crate::mg_reload_hint::CVAR.set(mg_hint);
+    }
+    // Off by default: a demo shows its recorded hint box as stock; `1` lets
+    // the viewer's `_ah` decide (#1819).
+    if let Some(follow_ah) = register(crate::hint_panel::NAME, crate::hint_panel::DEFAULT) {
+        crate::hint_panel::CVAR.set(follow_ah);
     }
     if let Some(voice_menus) = register(crate::voice_menus::NAME, "0") {
         crate::voice_menus::CVAR.set(voice_menus);
@@ -226,19 +244,29 @@ pub fn install() {
     if let Some(speaker) = register(crate::overview_speaker::NAME, "0") {
         crate::overview_speaker::CVAR.set(speaker);
     }
-    // On by default: a model turned round for a frame is wrong in any demo
-    // (#927).
-    if let Some(flicker) = register(crate::strafe_twitch::NAME, "1") {
+    // On by default, a fault fix (#2042): `1` holds a model the game turns
+    // round for a frame (#927), which nobody would choose to see. Like every
+    // fault fix, registered at its saved value (`studio_panel::READ_AT_START`).
+    let flicker = crate::studio_panel::start_value(crate::strafe_twitch::NAME);
+    if let Some(flicker) = register(crate::strafe_twitch::NAME, &flicker) {
         crate::strafe_twitch::FIX_MODEL_FLICKER.set_cvar(flicker);
     }
-    // On by default: a round fired in view should be heard (#1036). One
-    // switch for every gunshot path, read by `missing_shots::poll` and
-    // `pov_recorder_shots::poll` themselves; `2` also logs every round.
-    if let Some(restore) = register(missing_shots::NAME, "1") {
+    // On by default (#2042): `1` drops a reset recorded for another player's
+    // weapon switch (#1768). Read only while match POV drives the view, so
+    // match POV switches it; `0` keeps the recorded resets, for a diagnosis.
+    let skip = crate::studio_panel::start_value(crate::anim_fix::RECORDED_RESETS_NAME);
+    if let Some(skip) = register(crate::anim_fix::RECORDED_RESETS_NAME, &skip) {
+        crate::anim_fix::SKIP_RECORDED_RESETS.set_cvar(skip);
+    }
+    // Off by default (#1822); `1` plays the rounds a demo left silent
+    // (#1036). One switch for every gunshot path, read by
+    // `missing_shots::poll` and `pov_recorder_shots::poll` themselves; `2`
+    // also logs every round.
+    if let Some(restore) = register(missing_shots::NAME, "0") {
         missing_shots::SETTING.set_cvar(restore);
     }
-    // On by default: a demo then shows the sniper scope the player saw.
-    if let Some(scope) = register(crate::demo_scope::NAME, "1") {
+    // Off by default (#1770); `1` shows the sniper scope the player saw.
+    if let Some(scope) = register(crate::demo_scope::NAME, crate::demo_scope::DEFAULT) {
         crate::demo_scope::CVAR.set(scope);
     }
     if let Some(background) = register(crate::run_in_background::NAME, "0") {
@@ -254,6 +282,10 @@ pub fn install() {
         crate::hang::CVAR.set(hang);
     }
     crate::hang::start();
+    add_command(
+        crate::hang::test_command::NAME,
+        crate::hang::test_command::command,
+    );
     if let Some(cloak) = register(crate::hlae_window::CLOAK_NAME, "0") {
         crate::hlae_window::CLOAK_CVAR.set(cloak);
     }
@@ -266,17 +298,32 @@ pub fn install() {
     if let Some(blood) = register(crate::own_blood::NAME, "0") {
         crate::own_blood::CVAR.set(blood);
     }
+    if let Some(gun_fov) = register(crate::gun_fov::NAME, "0") {
+        crate::gun_fov::CVAR.set(gun_fov);
+    }
     if let Some(info) = register(crate::nameplates::NAME, "0") {
         crate::nameplates::CVAR.set(info);
     }
-    // Off by default: a glow through every wall changes the whole picture
+    // Off by default: players shown through every wall change the whole picture
     // (#1297).
     if let Some(xray) = register(crate::spec_xray::NAME, "0") {
         crate::spec_xray::XRAY.set_cvar(xray);
     }
     {
         use crate::crosshair_outline as outline;
+        use crate::crosshair_scale as scale;
+        use crate::pov_crosshair_gap as pov_gap;
         use crate::spec_xray::colour;
+        if let Some(pixel_perfect) =
+            register(scale::PIXEL_PERFECT.name, scale::PIXEL_PERFECT_DEFAULT)
+        {
+            scale::PIXEL_PERFECT.set_cvar(pixel_perfect);
+        }
+        // Off by default: a moving crosshair changes a POV demo's look
+        // (#1823).
+        if let Some(dynamic) = register(pov_gap::NAME, pov_gap::DEFAULT) {
+            pov_gap::DYNAMIC.set_cvar(dynamic);
+        }
         if let Some(size) = register(outline::SIZE_NAME, "0") {
             outline::SIZE.set(size);
         }
@@ -303,6 +350,55 @@ pub fn install() {
     // On by default: a map without a light file is left alone (#1312).
     if let Some(cvar) = register(crate::map_light::NAME, "1") {
         crate::map_light::SETTING.set_cvar(cvar);
+    }
+    // On by default, a fault fix (#2042); `1` redraws a demo recorded on an
+    // older build of its map (#1540).
+    let old_build = crate::studio_panel::start_value(crate::map_old_build::NAME);
+    if let Some(cvar) = register(crate::map_old_build::NAME, &old_build) {
+        crate::map_old_build::SETTING.set_cvar(cvar);
+    }
+    // Every change to a demo's picture is opt-in, each with its own switch
+    // (#1822), except the fault fixes, on by default and still switches: the
+    // dark first demo (#1933, `READ_AT_START`), the stuck pitch (#1958), and
+    // #2042's relight on a gamma change, map models under `dem_forcehltv`,
+    // chase culling and dark sprites (`READ_AT_START`).
+    // Each is read where its fix acts: the lightmap detour and
+    // flush at a map load or gamma change, the sprite upload patch by
+    // `sprite_blend::poll`, the rest every frame. The fault fixes start at
+    // their saved value (`studio_panel::READ_AT_START`): the saved settings
+    // are otherwise applied at the first frame, after a demo named at launch
+    // has loaded its map and after that frame has read each of them.
+    let lightmap_gamma = crate::studio_panel::start_value(crate::lightmap_gamma::NAME);
+    if let Some(cvar) = register(crate::lightmap_gamma::NAME, &lightmap_gamma) {
+        crate::lightmap_gamma::SETTING.set_cvar(cvar);
+    }
+    let relight = crate::studio_panel::start_value(crate::lightmap_rebuild::NAME);
+    if let Some(cvar) = register(crate::lightmap_rebuild::NAME, &relight) {
+        crate::lightmap_rebuild::SETTING.set_cvar(cvar);
+    }
+    let env_models = crate::studio_panel::start_value(crate::env_models::NAME);
+    if let Some(cvar) = register(crate::env_models::NAME, &env_models) {
+        crate::env_models::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::spectator_hud::NAME, "0") {
+        crate::spectator_hud::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::spectator_stuck_pitch::NAME, "1") {
+        crate::spectator_stuck_pitch::SETTING.set_cvar(cvar);
+    }
+    let chase = crate::studio_panel::start_value(crate::spectator_chase_pvs::NAME);
+    if let Some(cvar) = register(crate::spectator_chase_pvs::NAME, &chase) {
+        crate::spectator_chase_pvs::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::pov_map_keys::NAME, "0") {
+        crate::pov_map_keys::SETTING.set_cvar(cvar);
+    }
+    let sprite_blend = crate::studio_panel::start_value(crate::sprite_blend::NAME);
+    if let Some(cvar) = register(crate::sprite_blend::NAME, &sprite_blend) {
+        crate::sprite_blend::SETTING.set_cvar(cvar);
+    }
+    if let Some(cvar) = register(crate::weapon_list::NAME, "0") {
+        crate::weapon_list::SETTING.set_cvar(cvar);
     }
     for family in crate::map_sounds::Family::ALL {
         if let Some(mute) = register(family.setting(), "0") {

@@ -18,7 +18,7 @@ which only `client.dll` calls through. It also reads the other engine modules
 against their `.so`: `DemoPlayer.dll` with `demoplayer.so` (it has RTTI).
 
 `--check` measures the result against functions this project located in
-`hw.dll` by hand (`KNOWN`, from `docs/goldsrc_hw_dll_survey.md` and the
+`hw.dll` by hand (`KNOWN` in `hw_dll_known.py`, from `docs/goldsrc_hw_dll_survey.md` and the
 `goldsrc-hooks` modules' per-build tables): a hit is a known function the map
 names correctly, a miss one it names wrongly.
 
@@ -41,60 +41,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import name_client_dll  # noqa: E402
+from engine_map_merge import check_merged, merge_maps  # noqa: E402
 from name_client_dll import LinuxLibrary, WindowsDll, write_map  # noqa: E402
 
-# Functions located in `hw.dll` by hand, with where each was found. Names are
-# the Linux build's (`CL_Parse_Time` is `svc_time`'s handler).
-KNOWN = {
-    "pre": {
-        "Cbuf_Init": 0x272B0,  # survey §3.1
-        "CL_Disconnect": 0x17850,  # survey §2
-        "CL_CheckGameDirectory": 0x1C2A0,  # game_dir_check.rs
-        "CL_ParseServerMessage": 0x1D300,  # survey §7
-        "CL_ParsePacketEntities": 0x12D90,  # survey §8
-        "CL_PlayDemo_f": 0x105FD,  # survey §14.9 landmarks
-        "CL_ViewDemo_f": 0x1093D,
-        "CL_TimeDemo_f": 0x10B1D,
-        "CL_ParseStaticSound": 0x1CA90,  # map_sounds.rs
-        "CL_HudMessage": 0x19AB0,  # survey §7 (#677)
-        "CL_Parse_Time": 0x1D930,  # svc table, survey §7
-        "CL_Parse_Version": 0x1DBE0,
-        "CL_Parse_Disconnect": 0x1DA30,
-        "CL_Parse_StuffText": 0x1E1A0,
-        "CL_Parse_LightStyle": 0x1E280,
-        "ClientDLL_Key_Event": 0xB960,  # demo_console_keys.rs
-        "Con_ToggleConsole_f": 0x2C690,  # demo_console_keys.rs
-        "SCR_CenterPrint": 0x4BA90,  # survey §7 (#677)
-        "V_ScreenShake": 0xC24E0,  # hltv_fov / view modules
-        "V_CheckGamma": 0xC19B0,  # lightmap_gamma.rs
-        "R_DecalInit": 0x49DA0,  # decals.rs
-        "R_DecalUnlink": 0x49E80,  # decals.rs
-        "R_BuildLightMap": 0x47390,  # lightmap_gamma.rs
-        "Mod_LoadBrushModel": 0x41BB0,  # map_entities.rs
-        "Mod_LoadEntities": 0x40A20,  # map_entities.rs
-        "PM_RecursiveHullCheck": 0x6C830,  # hull_trace_guard.rs
-        "PM_PlayerTraceEx": 0x6BF00,  # hull_trace_guard.rs
-        "PM_HullPointContents": 0x6B810,  # hull_trace_guard.rs
-    },
-    "anniversary": {
-        "CL_PlayDemo_f": 0x199890,  # survey §14.9 landmarks
-        "CL_ViewDemo_f": 0x19C590,
-        "CL_TimeDemo_f": 0x19C530,
-        "CL_ParseStaticSound": 0x1A8410,
-        "CL_HudMessage": 0x1A30A0,
-        "ClientDLL_Key_Event": 0x1971B0,
-        "Con_ToggleConsole_f": 0x1BC360,
-        "SCR_CenterPrint": 0x24CDE0,
-        "V_ScreenShake": 0x2322C0,
-        "R_DecalInit": 0x2484D0,
-        "R_DecalUnlink": 0x2492A0,
-        "R_BuildLightMap": 0x247B50,
-        "Mod_LoadBrushModel": 0x23F060,
-        "Mod_LoadEntities": 0x23FF90,
-        "PM_RecursiveHullCheck": 0x1E2540,
-        "SV_RecursiveHullCheck": 0x237540,
-    },
-}
+from hw_dll_known import KNOWN  # noqa: E402
 
 
 class EngineDll(WindowsDll):
@@ -273,52 +223,6 @@ def self_named_agreement(names):
         else:
             disagree.append((rva, name, sorted(claimed)))
     return agree, disagree
-
-
-# The Linux build's name for a `KNOWN` function that has another there: the hand name
-# `PM_PlayerTraceEx` is `_PM_PlayerTrace`, and `CL_CheckGameDirectory` is inlined into the
-# function that builds the map-cycle hints (its strings sit in that one body).
-LINUX_NAME = {"PM_PlayerTraceEx": "_PM_PlayerTrace", "CL_CheckGameDirectory": "CL_BuildMapCycleListHints"}
-
-
-def base_name(name):
-    """`name` without GCC's clone suffixes (`.part.3`, `.constprop.1`, `.isra.0`)."""
-    return re.sub(r"(\.(part|constprop|isra|cold)\.\d+)+$", "", name)
-
-
-def merge_maps(maps):
-    """Combine per-`.so` maps `{rva: name}`, the first listed winning.
-
-    Returns (merged `{rva: (name, index of the map it came from)}`, disagreements
-    `[(rva, [name per map that names it])]` where two maps name one rva differently).
-    """
-    merged, disagreements = {}, []
-    for rva in sorted({r for m in maps for r in m}):
-        given = [(i, m[rva]) for i, m in enumerate(maps) if rva in m]
-        merged[rva] = (given[0][1], given[0][0])
-        if len({base_name(n) for _i, n in given}) > 1:
-            disagreements.append((rva, [n for _i, n in given]))
-    return merged, disagreements
-
-
-def check_merged(merged, known):
-    """[(name, known rva, verdict)] for a merged map: `hit`, `wrong` or `unnamed`.
-
-    `wrong`: the known rva carries another name, or the name sits on another rva.
-    """
-    by_name = {}
-    for rva, (name, _i) in merged.items():
-        by_name.setdefault(base_name(name), []).append(rva)
-    out = []
-    for name, rva in sorted(known.items(), key=lambda kv: kv[1]):
-        name = LINUX_NAME.get(name, name)
-        if rva in merged and base_name(merged[rva][0]) == name:
-            out.append((name, rva, "hit"))
-        elif rva in merged or name in by_name:
-            out.append((name, rva, "wrong"))
-        else:
-            out.append((name, rva, "unnamed"))
-    return out
 
 
 def report_one(args, so_path):

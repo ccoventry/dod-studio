@@ -48,9 +48,15 @@ pub async fn find_multi_map_demos_cmd(
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let folder = PathBuf::from(&folder);
         if !folder.is_dir() {
-            return Err(format!("{} is not a folder", folder.display()));
+            let why = crate::messages::not_a_folder(folder.display());
+            native::log_markdown(&crate::messages::split::scan_failed(&why));
+            return Err(why);
         }
         let started = std::time::Instant::now();
+        native::log_markdown(&crate::messages::split::scan_started(
+            folder.display(),
+            recursive,
+        ));
         let last = AtomicU32::new(0);
         let mut progress = |done: usize, total: usize, demo: &Path| {
             let now = started.elapsed().as_millis() as u32;
@@ -68,13 +74,19 @@ pub async fn find_multi_map_demos_cmd(
                 }),
             );
         };
-        Ok(find_multi_map_demos(
+        let found = find_multi_map_demos(
             &folder,
             recursive,
             &native::analyzer_cache_root(),
             &cancel,
             &mut progress,
-        ))
+        );
+        native::log_markdown(&crate::messages::split::scan_ended(
+            found.len(),
+            started.elapsed().as_secs_f64(),
+            cancel.load(Ordering::Relaxed),
+        ));
+        Ok(found)
     }))
     .await
 }
@@ -201,9 +213,14 @@ fn split_with_events(
     cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<native::demo_split::SplitReport, String> {
     let started = std::time::Instant::now();
+    let what = match &keep {
+        Keep::These(maps) => crate::messages::split::ticked_maps(maps.len()),
+        Keep::AtLeast(secs) => crate::messages::split::maps_of_at_least(*secs),
+    };
+    native::log_markdown(&crate::messages::split::split_started(path, &what));
     let last = AtomicU32::new(0);
     let mut stages = StageChanges::default();
-    split_file_report(
+    let result = split_file_report(
         Path::new(path),
         keep,
         map_dirs,
@@ -220,7 +237,13 @@ fn split_with_events(
             );
         },
         cancel,
-    )
+    );
+    native::log_markdown(&crate::messages::split::end_line(
+        path,
+        &result,
+        started.elapsed().as_secs_f64(),
+    ));
+    result
 }
 
 /// The stage each map (by its `part`; 0 is the read) was last sent at.

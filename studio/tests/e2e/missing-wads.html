@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!--
+  Harness for missing_wads.js and the Maps needed banner's WAD rows (#1592):
+  the themed confirm, `window.__confirm(paths)` running confirmMissingWads
+  with the answer in #result, and the banner. The backend's
+  demo_missing_wads, check_demo_maps and fetch_missing_wads are
+  window.__mockInvokeHandlers; fetch_missing_wads waits for `window.__finishWads()`.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>missing_wads.js test harness</title>
+</head>
+<body>
+  <div id="result"></div>
+  <div id="map-warning-banner" hidden></div>
+  <div id="themed-confirm-modal" class="modal" style="display: none;">
+    <h2 id="themed-confirm-title">Confirm</h2>
+    <p id="themed-confirm-message"></p>
+    <button id="themed-confirm-ok-btn">Confirm</button>
+    <button id="themed-confirm-cancel-btn">Cancel</button>
+  </div>
+  <script type="module">
+    import { initThemedConfirm } from '/src/themed_confirm.js';
+    import { confirmMissingWads } from '/src/missing_wads.js';
+    import { initMapWarnings, refreshMapWarnings } from '/src/map_warnings.js';
+
+    const GAME = 'C:/Games/Half-Life/hl.exe';
+    // The jobs each Get WADs and each Cancel named; a Cancel answers the
+    // download in hand with every WAD left out, as the backend does (#1616).
+    window.__jobs = { get: [], cancel: [] };
+    window.__mockInvokeHandlers.fetch_missing_wads = ({ wads, job }) =>
+      new Promise((resolve) => {
+        window.__jobs.get.push(job);
+        window.__finishWads = () => resolve(wads.map((name) => ({ name, source: 'copy', from: 'C:/PRE/dod/' + name, installedPath: 'C:/POST/dod_addon/' + name, error: null, cancelled: false })));
+        window.__cancelWads = () => resolve(wads.map((name) => ({ name, source: null, error: 'cancelled', cancelled: true })));
+      });
+    // A map download that waits until its Cancel (#1641 review).
+    let stopMap = null;
+    window.__mockInvokeHandlers.download_map = () => new Promise((resolve, reject) => {
+      stopMap = () => reject({ message: 'Download cancelled', cancelled: true });
+      window.__finishMap = () => resolve({ alreadyCorrect: false, replacedPath: null });
+    });
+    window.__mockInvokeHandlers.cancel_map_download = () => stopMap?.();
+    window.__mockInvokeHandlers.cancel_wad_download = ({ job }) => {
+      window.__jobs.cancel.push(job);
+      window.__cancelWads?.();
+    };
+    initThemedConfirm();
+    initMapWarnings(() => GAME, { mapBuildActions: {} });
+    window.__confirm = async (paths) => {
+      document.querySelector('#result').textContent = String(await confirmMissingWads(paths, GAME));
+    };
+    window.__banner = (paths) => refreshMapWarnings(paths, GAME);
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

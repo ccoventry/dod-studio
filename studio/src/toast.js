@@ -7,19 +7,25 @@ export function toastLogLine(message, type = 'info') {
   return `[toast ${type}] ${String(message).replace(/\s*\n\s*/g, ' ').trim()}`;
 }
 
+/** The message each toast on screen was shown with: a sticky toast's
+ *  `textContent` also holds its × button, so it can't be compared (#1835). */
+const toastMessages = new WeakMap();
+
 /**
- * `action` ({ label, onClick }) adds a button to the toast, e.g. Undo.
- * Clicking it runs onClick and dismisses the toast at once.
+ * `action` ({ label, onClick }) adds a button to the toast, e.g. Undo;
+ * `actions` adds several, in order (a question with Yes / Not now / Never,
+ * #1646). Clicking one runs its onClick and dismisses the toast at once.
  * Every toast is also written to the activity log (#873).
  * The same text and kind already on screen isn't shown a second time (#1097).
  * `sticky` keeps it up until its action or its close button is clicked
  * (`duration` is then ignored), for one the user has to act on (#1373).
  */
-export function showToast(message, type = 'info', duration = 3000, { action, sticky = false } = {}) {
+export function showToast(message, type = 'info', duration = 3000, { action, actions, sticky = false } = {}) {
+  const buttons = actions || (action ? [action] : []);
   let container = document.querySelector('#toast-container');
   const className = `toast toast-${type}`;
-  if (!action && container && [...container.children].some(
-    (t) => t.className === className && t.textContent === String(message),
+  if (!buttons.length && container && [...container.children].some(
+    (t) => t.className === className && toastMessages.get(t) === String(message),
   )) return;
 
   logFrontendEvent(toastLogLine(message, type));
@@ -34,6 +40,7 @@ export function showToast(message, type = 'info', duration = 3000, { action, sti
   const toast = document.createElement('div');
   toast.className = className;
   toast.textContent = message;
+  toastMessages.set(toast, String(message));
 
   let bg = 'var(--info-bright)';
   if (type === 'success') bg = 'var(--ok)';
@@ -42,7 +49,7 @@ export function showToast(message, type = 'info', duration = 3000, { action, sti
 
   toast.style.cssText = `background: ${bg}; color: var(--text-strong); padding: 10px 16px; border-radius: 4px; font-family: sans-serif; font-size: 14px; box-shadow: 0 4px 12px var(--shade-30); transition: all 0.3s ease; opacity: 1;`;
 
-  if (action) {
+  for (const action of buttons) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = action.label;

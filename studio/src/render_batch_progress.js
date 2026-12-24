@@ -78,17 +78,25 @@ export function scanEndLine(summary, ms) {
 export function createRenderBatch({ redraw = () => {}, log = () => {}, now = () => Date.now() } = {}) {
   const current = new Set();
   let last = new Set();
+  // The last status seen for each row of the batch, so the end line can still
+  // count a row Clear Queue removed before the batch's end arrived (#2009).
+  const seen = new Map();
   const clock = createClock({ redraw, now });
   return {
     add(ids) {
       for (const id of ids) {
         if (current.size === 0) {
           last = new Set();
+          seen.clear();
           clock.start();
           log(STRINGS.RENDER.batchStartLog());
         }
         current.add(id);
       }
+    },
+    /// Notes each batch row's status from a jobs snapshot.
+    observe(jobs) {
+      for (const j of rowsOf(jobs, current)) seen.set(j.id, j.status);
     },
     running: () => current.size > 0,
     ids: () => current,
@@ -109,7 +117,19 @@ export function createRenderBatch({ redraw = () => {}, log = () => {}, now = () 
       last = new Set(current);
       current.clear();
       const rows = rowsOf(jobs, last);
-      const count = (status) => rows.filter((j) => j.status === status).length;
+      const live = new Set(rows.map((j) => j.id));
+      // A row gone from the list (Clear Queue) counts as it stood last: one
+      // that had not finished was stopped or never ran, so it is cancelled.
+      // That counts rows that never started, which the scheduler's own end
+      // line (renders that ended) leaves out, so the two lines can differ
+      // in `cancelled` (#2009).
+      const statuses = rows.map((j) => j.status);
+      for (const id of last) {
+        if (live.has(id) || !seen.has(id)) continue;
+        const status = seen.get(id);
+        statuses.push(status === JOB_STATUS.FINISHED || status === JOB_STATUS.ERROR ? status : JOB_STATUS.CANCELLED);
+      }
+      const count = (status) => statuses.filter((s) => s === status).length;
       const result = {
         rows,
         ms,

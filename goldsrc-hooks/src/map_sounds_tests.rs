@@ -57,7 +57,7 @@ fn the_runtime_classification_matches_the_offline_table() {
 /// keeps it, and the offline example's `parse_entities` on the `.bsp`.
 /// `DOD_MAPS_DIR`, or the pre-Anniversary install's `dod\maps`.
 #[test]
-#[ignore = "needs a folder of real maps"]
+#[ignore = "needs a folder of real maps: DOD_MAPS_DIR or the PRE install's dod\\maps"]
 fn every_installed_map_classifies_the_same_both_ways() {
     let dir = std::env::var_os("DOD_MAPS_DIR")
         .map(std::path::PathBuf::from)
@@ -212,20 +212,6 @@ fn malformed_entity_text_gives_nothing_without_panicking() {
     for end in (0..ANZIO.len()).step_by(7) {
         let _ = classify(&ANZIO.as_bytes()[..end]);
     }
-}
-
-#[test]
-fn a_c_string_is_read_up_to_its_nul() {
-    let buf = b"maps/dod_anzio.bsp\0after".to_vec();
-    assert_eq!(
-        read_c_string(buf.as_ptr() as usize, 64).as_deref(),
-        Some(&b"maps/dod_anzio.bsp"[..])
-    );
-    // No NUL within the limit.
-    assert_eq!(read_c_string(buf.as_ptr() as usize, 5), None);
-    // Null and unmapped memory.
-    assert_eq!(read_c_string(0, 64), None);
-    assert_eq!(read_c_string(0x10, 64), None);
 }
 
 #[test]
@@ -444,4 +430,14 @@ fn each_build_has_two_static_calls_and_one_dynamic() {
         assert_eq!(kinds.iter().filter(|k| **k == Kind::Static).count(), 2);
         assert_eq!(kinds.iter().filter(|k| **k == Kind::Dynamic).count(), 1);
     }
+}
+
+/// Only a dynamic sound starting reaches anim_fix: a stop carries the same
+/// sample and is no catch (#1817's review).
+#[test]
+fn only_a_dynamic_sound_starting_is_handed_on() {
+    assert!(hands_on(Kind::Dynamic, 0));
+    assert!(hands_on(Kind::Dynamic, 0x6));
+    assert!(!hands_on(Kind::Dynamic, SND_STOP));
+    assert!(!hands_on(Kind::Static, 0));
 }

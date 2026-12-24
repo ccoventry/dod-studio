@@ -1,12 +1,12 @@
 // analyzer_report_logic.js
 // Pure helpers of the Demo Analyzer's report tabs: team colours and labels,
-// durations, clock text, mortality spans. No DOM, no Tauri, so the web
-// analyzer can share them (#238) and Vitest can pin their output.
+// durations, clock text, mortality spans. No DOM, no Tauri: the web
+// analyzer shares them (#238) and Vitest pins their output.
 
-import { STRINGS } from './strings.js';
+import { ANALYZER_STRINGS as STRINGS } from './strings/analyzer.js';
 import { durationText } from './time_format.js';
 
-export const TEAM_COLORS = {
+const TEAM_COLORS = {
   Allies: '#4caf50',
   British: '#daa520',
   Axis: '#e05252',
@@ -29,6 +29,23 @@ export function durSecs(d) { return d ? (d.secs || 0) + (d.nanos || 0) / 1e9 : 0
 
 export function formatDuration(totalSecs) {
   return durationText(totalSecs);
+}
+
+/** Playback shorter than this is a damaged copy's frames (all ~0 s), not a
+ *  length: no real demo plays under a second. */
+const MIN_PLAYBACK_SECS = 1;
+
+/** How long the demo plays in the game's demo player, in seconds, or null
+ *  when its frames carry no time (a damaged copy whose frame times are all
+ *  ~0). It is `demo_info.playback_time`, the frames' own clock, never the
+ *  server clock (`svc_time`) the demo ends on: that one counts from the map's
+ *  start, so it overshoots by however long the server ran before the
+ *  recording began (37:43 for a 36:45 scrim), and a demo that spans a map
+ *  change or reconnect ends on the new map's clock (0:52 for a 21:32 POV
+ *  demo). */
+export function demoPlaybackSecs(demoInfo) {
+  const secs = demoInfo && demoInfo.playback_time;
+  return Number.isFinite(secs) && secs >= MIN_PLAYBACK_SECS ? secs : null;
 }
 
 export function formatGameTime(totalSecs) {

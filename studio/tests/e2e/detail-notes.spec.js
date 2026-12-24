@@ -25,7 +25,10 @@ test.describe('Highlight Details notes', () => {
     const th = page.locator('#detail-streaks-table th.col-notes');
     await expect(th).toHaveText('Notes');
     const width = await th.evaluate((el) => el.getBoundingClientRect().width);
-    expect(width).toBeGreaterThan(300);
+    // The Kills column's 5rem reserve (styles.css) takes 22 px of the room here:
+    // 317 without it, 295 with it. The Try column's two buttons (#2113) take
+    // 34 px more: 261.
+    expect(width).toBeGreaterThan(250);
   });
 
   test('typing updates the highlight, and a newline stays in the note', async ({ page }) => {

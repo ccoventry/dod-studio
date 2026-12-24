@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { previewKey, frameLabel, passProgress, createTakePreview, PREVIEW_STATE, RECHECK_MS, RETRY_MS } from './take_preview.js';
+import { previewKey, frameLabel, passProgress, createTakePreview, sheetFailedText, PREVIEW_STATE, RECHECK_MS, RETRY_MS } from './take_preview.js';
 
 const job = (over = {}) => ({ id: '0', take_folder: 'D:/caps/s/chain_01_b0/take0000', stream_folder: 'all', ...over });
 
@@ -11,6 +11,11 @@ describe('take pictures (#1069)', () => {
     expect(previewKey(job())).toBe('D:/caps/s/chain_01_b0/take0000|all');
     expect(previewKey(job({ stream_folder: '' }))).toBe('');
     expect(previewKey(job({ take_folder: '' }))).toBe('');
+  });
+
+  it('a contact sheet stopped by its take being deleted says so, not "cancelled" (#2013)', () => {
+    expect(sheetFailedText('cancelled')).toBe('The pictures stopped because this take is being deleted.');
+    expect(sheetFailedText('disk gone')).toBe("Couldn't show the pictures: disk gone");
   });
 
   it('captions a frame with what is known of it', () => {

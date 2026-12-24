@@ -135,8 +135,10 @@ fn located(name: &str) -> Located {
 
 /// The file `name` would open, found now and not logged: for lists of
 /// demos (the Demos tab's rows) rather than the one playing.
-// The Demos tab is x86-only.
-#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#[cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only the 32-bit Demos tab calls it")
+)]
 pub(crate) fn file_for(name: &str) -> PathBuf {
     locate(name).unwrap_or_else(|_| in_game_folder(name))
 }
@@ -149,7 +151,10 @@ pub(crate) struct RowFiles(std::collections::HashMap<String, PathBuf>);
 
 impl RowFiles {
     /// The file row `name` opens: remembered, else `find`'s answer.
-    #[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_arch = "x86"),
+        allow(dead_code, reason = "only the 32-bit Demos tab calls it")
+    )]
     pub(crate) fn file(&mut self, name: &str, find: impl FnOnce(&str) -> PathBuf) -> PathBuf {
         self.0
             .entry(name.to_string())
@@ -158,13 +163,19 @@ impl RowFiles {
     }
 
     /// Forgets one row, whose remembered file has gone (moved meanwhile).
-    #[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_arch = "x86"),
+        allow(dead_code, reason = "only the 32-bit Demos tab calls it")
+    )]
     pub(crate) fn drop_row(&mut self, name: &str) {
         self.0.remove(name);
     }
 
     /// Forgets every row: the list is filled again.
-    #[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+    #[cfg_attr(
+        not(target_arch = "x86"),
+        allow(dead_code, reason = "only the 32-bit Demos tab calls it")
+    )]
     pub(crate) fn clear(&mut self) {
         self.0.clear();
     }
@@ -181,6 +192,12 @@ fn in_game_folder(name: &str) -> PathBuf {
 /// `demo_reload` on every `playdemo`/`viewdemo`.
 pub(crate) fn forget() {
     PLAYS.fetch_add(1, Ordering::AcqRel);
+}
+
+/// How many plays [`forget`] has counted: a new number is a new play, even
+/// of the same name.
+pub(crate) fn plays() -> u64 {
+    PLAYS.load(Ordering::Acquire)
 }
 
 /// [`playing`]'s lookup: `cache` when it holds `name` for this `play`, else

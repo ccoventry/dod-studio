@@ -43,9 +43,6 @@
 //! `Host_NextDemo` queues `playdemo %s` as console text (pre-Anniversary
 //! `hw.dll+0x5d035`, Anniversary `+0x1ce6a9`), which runs the wrapped command.
 
-// Only the 32-bit build installs anything; a host check still compiles it.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
-
 use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -143,13 +140,18 @@ fn try_wrap() -> bool {
 }
 
 unsafe extern "C" fn wrapped_playdemo() {
+    let named = !crate::cmd_list::args().is_empty();
+    if named {
+        // A protocol-47 demo's copy still on its way is no longer wanted.
+        crate::old_protocol::demo_command_started();
+    }
     if let Some(name) = remember("playdemo") {
         crate::map_cfgs::before_demo(&name);
     }
-    let named = !crate::cmd_list::args().is_empty();
     unsafe { call_real(&REAL_PLAYDEMO) };
     if named {
         crate::demo_seek::demo_started(crate::demo_seek::DemoCommand::Playdemo);
+        crate::forcehltv_now::other_demo_command();
     }
 }
 
@@ -161,6 +163,23 @@ unsafe extern "C" fn wrapped_viewdemo() {
     if crate::cmd_list::args().is_empty() && crate::studio_panel::viewdemo_in_panel() {
         unsafe { call_real(&REAL_VIEWDEMO) };
         crate::studio_panel::bare_viewdemo();
+        return;
+    }
+    // viewdemo refuses a protocol-47 demo: it plays Studio's converted copy
+    // instead, once Studio has made it (#1549). The copy's own viewdemo
+    // comes back through here.
+    if crate::cmd_list::args()
+        .first()
+        .is_some_and(|name| crate::old_protocol::take_over_viewdemo(name.trim()))
+    {
+        return;
+    }
+    // A dem_forcehltv switch's own reload that another demo's load overtook
+    // would load the old demo over it.
+    if crate::cmd_list::args()
+        .first()
+        .is_some_and(|name| crate::forcehltv_now::swallows(name.trim()))
+    {
         return;
     }
     let name = remember("viewdemo");
@@ -178,6 +197,11 @@ unsafe extern "C" fn wrapped_viewdemo() {
     crate::demoplayer_dict_cache::keep_installed();
     // A seek later on this command line waits for this demo to load (#928).
     crate::demo_seek::demo_started(crate::demo_seek::DemoCommand::Viewdemo);
+    // Notes the dem_forcehltv this demo was loaded with, and moves a
+    // dem_forcehltv switch on (its own reload) or drops it (another demo).
+    if let Some(name) = &name {
+        crate::forcehltv_now::demo_loaded(name);
+    }
     // ds_ui_viewdemo_in_panel: the DoD Studio window stands in for the bar.
     crate::studio_panel::after_viewdemo();
 }
@@ -187,6 +211,7 @@ unsafe extern "C" fn wrapped_viewdemo() {
 unsafe extern "C" fn wrapped_timedemo() {
     if !crate::cmd_list::args().is_empty() {
         LAST.with(|last| *last.borrow_mut() = Last::Forgotten);
+        crate::forcehltv_now::other_demo_command();
     }
     unsafe { call_real(&REAL_TIMEDEMO) };
 }
@@ -283,6 +308,16 @@ pub fn current_demo() -> Option<String> {
     last_played().map(|(_, name)| name)
 }
 
+/// The console line that loads the last demo again with `viewdemo`, when
+/// that is how it was played (`forcehltv_now`: `dem_forcehltv` means nothing
+/// to `playdemo`).
+pub fn viewdemo_again() -> Option<String> {
+    match last_played()? {
+        ("viewdemo", name) => replay_line("viewdemo", &name),
+        _ => None,
+    }
+}
+
 /// `ds_demo_reload`: runs the last `playdemo`/`viewdemo` again.
 pub unsafe extern "C" fn command() {
     let last = last_played();
@@ -343,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launch_preview_command_line_gives_its_demo() {
+    fn a_viewdemo_command_line_gives_its_demo() {
         let line = "hl.exe -game dod -insecure -demoedit -windowed -w 1280 -h 720 \
                     -afxForceAlpha8 1 -condebug \
                     +viewdemo k4_ktps9w1_gskill_allies_preview";

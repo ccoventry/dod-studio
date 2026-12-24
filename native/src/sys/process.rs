@@ -97,6 +97,39 @@ pub fn games_in(sys: &System) -> Vec<GameProcess> {
         .collect()
 }
 
+/// One game and the process that started it, as Windows recorded it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameAndParent {
+    pub game: GameProcess,
+    /// The parent's pid. Windows keeps it after the parent exits, so the
+    /// HLAE launcher that started a game still names it once it has gone.
+    pub parent: Option<u32>,
+}
+
+/// Every game in `sys`, with its start time and parent (#1627).
+pub fn games_and_parents_in(sys: &System) -> Vec<GameAndParent> {
+    named_with_parents_in(sys, &[GAME_EXE])
+}
+
+/// Every process in `sys` named one of `names`, with its start time and
+/// parent. The parent comes from the process list (Toolhelp's
+/// `th32ParentProcessID` in sysinfo 0.39), which keeps naming a parent that
+/// has exited: the launch error-box watcher relies on that to know a game as
+/// its launcher's after HLAE is gone.
+pub fn named_with_parents_in(sys: &System, names: &[&str]) -> Vec<GameAndParent> {
+    sys.processes()
+        .values()
+        .filter(|p| is_named(p, names))
+        .map(|p| GameAndParent {
+            game: GameProcess {
+                pid: p.pid().as_u32(),
+                started: p.start_time(),
+            },
+            parent: p.parent().map(|pp| pp.as_u32()),
+        })
+        .collect()
+}
+
 /// Every running game, with its start time.
 pub fn games() -> Vec<GameProcess> {
     games_in(&snapshot())
@@ -113,16 +146,96 @@ pub fn injector_pids_in(sys: &System, launcher_pid: u32) -> Vec<u32> {
     children_named_in(sys, &["injector.exe"], launcher_pid)
 }
 
-/// Asks Windows to end process `pid` (`taskkill /F /PID`).
-pub fn kill_pid(pid: u32) {
-    std::process::Command::new("taskkill")
-        .args(["/F", "/PID", &pid.to_string()])
-        .output()
-        .ok();
+/// How long an ended process has to leave the process list: `taskkill /F`
+/// returns once Windows accepts the request, not when the process is gone.
+pub const KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// Ends `pid` and polls the process list until it is gone, for at most
+/// `wait`. True when it is gone (a pid that was not running counts), false
+/// when it was still listed after `wait`.
+pub fn kill_pid_and_wait(pid: u32, wait: Duration) -> bool {
+    kill_pid(pid);
+    let mut sys = snapshot();
+    wait_until(wait, Duration::from_millis(50), || {
+        refresh(&mut sys);
+        sys.process(Pid::from_u32(pid)).is_none()
+    })
 }
 
-/// Every running game with its image path and command line, which say what
-/// it was launched with (#666). Those are read for the games alone: reading
+/// Calls `is_done` now and every `step` until it says true or `wait` has
+/// passed: true when it said true.
+fn wait_until(wait: Duration, step: Duration, mut is_done: impl FnMut() -> bool) -> bool {
+    let since = Instant::now();
+    loop {
+        if is_done() {
+            return true;
+        }
+        if since.elapsed() >= wait {
+            return false;
+        }
+        std::thread::sleep(step);
+    }
+}
+
+/// Asks Windows to end process `pid` (`taskkill /F /PID`), with no console
+/// window, and logs a refusal of a process still running (#2148): a game
+/// taskkill can't end is left running after its batch, and the log is where
+/// that shows. A game already ending refuses too (Windows won't end a process
+/// that is terminating), and is gone a moment later, so it isn't logged.
+pub fn kill_pid(pid: u32) {
+    let mut cmd = std::process::Command::new("taskkill");
+    cmd.args(["/F", "/PID", &pid.to_string()]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(super::CREATE_NO_WINDOW);
+    }
+    let still_running = || {
+        let mut sys = snapshot();
+        refresh(&mut sys);
+        sys.process(Pid::from_u32(pid)).is_some()
+    };
+    let why = match cmd.output() {
+        Ok(out) => taskkill_refusal(
+            out.status.code(),
+            &String::from_utf8_lossy(&out.stderr),
+            still_running,
+        ),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(why) = why {
+        crate::log_markdown(&crate::messages::taskkill_failed(pid, why));
+    }
+}
+
+/// taskkill's exit code for a process that isn't running: the usual case
+/// for a game that closed on its own moments before, and no failure.
+const TASKKILL_NOT_FOUND: i32 = 128;
+
+/// Why a taskkill that ended with `code` and printed `stderr` did not end a
+/// process `still_running` says is there, or `None` when it did, the process
+/// was already gone, or it is gone now. The exit code is always given: the
+/// message is in the PC's own language, and may not decode as UTF-8.
+fn taskkill_refusal(
+    code: Option<i32>,
+    stderr: &str,
+    still_running: impl FnOnce() -> bool,
+) -> Option<String> {
+    if matches!(code, Some(0 | TASKKILL_NOT_FOUND)) || !still_running() {
+        return None;
+    }
+    let code = code.map_or_else(|| "no exit code".to_string(), |c| format!("exit code {c}"));
+    let text = stderr.trim();
+    Some(if text.is_empty() {
+        code
+    } else {
+        format!("{text} ({code})")
+    })
+}
+
+/// Every running game with its image path, command line and environment,
+/// which say what it was launched with (#666; the environment carries the
+/// hook's data folder, #1923). Those are read for the games alone: reading
 /// them opens each process, which is not worth doing for every one.
 pub fn running_games() -> Vec<crate::patch::launch_settings::RunningGame> {
     launches_of(&[GAME_EXE])
@@ -144,7 +257,8 @@ pub(crate) fn launches_of(names: &[&str]) -> Vec<crate::patch::launch_settings::
         true,
         ProcessRefreshKind::nothing()
             .with_exe(UpdateKind::Always)
-            .with_cmd(UpdateKind::Always),
+            .with_cmd(UpdateKind::Always)
+            .with_environ(UpdateKind::Always),
     );
     pids.iter()
         .filter_map(|pid| sys.process(*pid))
@@ -159,6 +273,7 @@ pub(crate) fn launches_of(names: &[&str]) -> Vec<crate::patch::launch_settings::
             // Read by `launch_settings::check_running_game`, only when Studio
             // launches with a hook DLL.
             hook: Default::default(),
+            data_dir: crate::patch::launch_settings::hook_data_dir_in(p.environ()),
         })
         .collect()
 }
@@ -197,6 +312,40 @@ pub fn close_game(pid: u32, timeout: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_for_a_process_to_go_stops_at_the_cap() {
+        let step = Duration::from_millis(5);
+        let mut looks = 0;
+        assert!(wait_until(Duration::from_secs(5), step, || {
+            looks += 1;
+            looks == 3
+        }));
+        assert_eq!(looks, 3);
+        let started = Instant::now();
+        assert!(!wait_until(Duration::from_millis(60), step, || false));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// The pid is gone from the list when the call returns, not just asked
+    /// to end (#1624).
+    #[test]
+    fn an_ended_process_is_gone_when_the_call_returns() {
+        let child = std::process::Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("ping starts");
+        let pid = child.id();
+        // Closes Studio's handle: an open one keeps a dead process's pid.
+        drop(child);
+        assert!(snapshot().process(Pid::from_u32(pid)).is_some());
+        assert!(kill_pid_and_wait(pid, KILL_WAIT));
+        assert!(snapshot().process(Pid::from_u32(pid)).is_none());
+        // Already gone: true at once.
+        assert!(kill_pid_and_wait(pid, KILL_WAIT));
+    }
 
     /// The test binary itself is a running process, found by its own name.
     #[test]
@@ -250,5 +399,83 @@ mod tests {
         assert!(!children_named_in(&sys, &[&name], me).contains(&me));
         assert!(children_named_in(&sys, &["no-such-process-dodstudio.exe"], parent).is_empty());
         assert!(pids_named_in(&sys, &[&name]).contains(&me));
+    }
+
+    /// The parent and start time read with a process are the ones Windows
+    /// has for it (#1627): the test binary and the process that ran it.
+    #[test]
+    fn reads_a_process_with_its_parent_and_start_time() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_string_lossy().into_owned();
+        let sys = snapshot();
+        let me = std::process::id();
+        let found = named_with_parents_in(&sys, &[&name]);
+        let mine = found
+            .iter()
+            .find(|p| p.game.pid == me)
+            .expect("the test process is listed");
+        let process = sys.process(sysinfo::Pid::from_u32(me)).unwrap();
+        assert_eq!(mine.parent, process.parent().map(|p| p.as_u32()));
+        assert!(mine.parent.is_some());
+        assert!(mine.game.started > 0);
+        assert!(games_and_parents_in(&sys).iter().all(|g| g.game.pid != me));
+    }
+
+    #[test]
+    fn a_taskkill_refusal_is_reported_and_a_process_already_gone_is_not() {
+        let running = || true;
+        assert_eq!(taskkill_refusal(Some(0), "", running), None);
+        assert_eq!(
+            taskkill_refusal(
+                Some(TASKKILL_NOT_FOUND),
+                "ERROR: The process \"42\" not found.",
+                running
+            ),
+            None
+        );
+        assert_eq!(
+            taskkill_refusal(Some(1), "ERROR: Access is denied.\r\n", running).as_deref(),
+            Some("ERROR: Access is denied. (exit code 1)")
+        );
+        assert_eq!(
+            taskkill_refusal(Some(1), "  ", running).as_deref(),
+            Some("exit code 1")
+        );
+        assert_eq!(
+            taskkill_refusal(None, "", running).as_deref(),
+            Some("no exit code")
+        );
+    }
+
+    /// A process already terminating refuses taskkill and is gone a moment
+    /// later: nothing to report.
+    #[test]
+    fn a_refusal_of_a_process_now_gone_is_not_reported() {
+        assert_eq!(
+            taskkill_refusal(Some(1), "ERROR: Access is denied.", || false),
+            None
+        );
+    }
+
+    /// The exit code [`kill_pid`] reads as "already gone" is the one taskkill
+    /// gives for a pid that isn't running.
+    #[cfg(windows)]
+    #[test]
+    fn taskkill_says_128_for_a_process_that_is_not_running() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "exit", "0"])
+            .creation_flags(super::super::CREATE_NO_WINDOW)
+            .spawn()
+            .expect("cmd starts");
+        let pid = child.id();
+        child.wait().expect("cmd ends");
+        drop(child);
+        let out = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .creation_flags(super::super::CREATE_NO_WINDOW)
+            .output()
+            .expect("taskkill runs");
+        assert_eq!(out.status.code(), Some(TASKKILL_NOT_FOUND));
     }
 }

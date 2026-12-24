@@ -15,6 +15,7 @@ static EXTRA_SEARCH_PATHS: RwLock<Vec<std::path::PathBuf>> = RwLock::new(Vec::ne
 #[cfg(target_arch = "wasm32")]
 include!(concat!(env!("OUT_DIR"), "/embedded_localizations.rs"));
 
+/// The language name the localization files are read for, `english` unless changed.
 pub fn get_active_language() -> &'static str {
     *read_or_recover(&ACTIVE_LANGUAGE)
 }
@@ -59,6 +60,7 @@ pub fn add_localization_search_path(dir: std::path::PathBuf) {
     *write_or_recover(&LOCALIZATIONS) = None;
 }
 
+/// Looks `key` up in the game's localization files of the active language, or returns `None` when it has no entry.
 pub fn translate_key(key: &str) -> Option<String> {
     let lookup_key = normalize_key(key);
 

@@ -124,6 +124,7 @@ export const SETUP_STRINGS = {
     FFMPEG_PICK_FIRST: 'Pick ffmpeg.exe above first, then point HLAE at it.',
     FFMPEG_CHECKING: 'Checking…',
     FFMPEG_MISSING: "HLAE can't find FFmpeg yet.",
+    ffmpegStaleIni: (ini, target) => `HLAE reads ${ini}, which points at ${target}, and that file isn't there. Fix the path or delete the ini.`,
     FFMPEG_LINK_NOTE: 'Windows may ask for permission if HLAE is in a protected folder.',
     FFMPEG_NEEDS_HLAE: 'Set HLAE first (the step before this one); then this step can check for FFmpeg.',
 

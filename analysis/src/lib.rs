@@ -1,4 +1,9 @@
+//! Turns a Day of Defeat demo into match analytics: players, kills, rounds, flag captures, chat, scoreboards and highlights.
+#![warn(missing_docs)]
 mod british;
+/// Every brush entity's spawn baseline, for matching a demo against a map
+/// build (#1540).
+pub mod brush_baselines;
 /// The on-disk analysis cache Studio and the hook DLL share (#565).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cache;
@@ -15,6 +20,7 @@ pub mod entity_replay;
 mod finalization;
 /// The 64-bit FNV-1a every crate hashes demo keys and file names with.
 pub mod fnv1a;
+mod half_parts;
 mod headshot;
 /// What a highlight is, and whose, for every list of them (#573).
 pub mod highlights;
@@ -43,6 +49,7 @@ mod tests_old_server_build;
 #[cfg(test)]
 mod tests_sounds;
 mod time;
+mod travel;
 #[cfg(not(target_arch = "wasm32"))]
 mod utf16;
 mod weapon_names;
@@ -78,18 +85,21 @@ use std::time::Duration;
 pub(crate) use crate::demo_info::{is_hltv_demo, is_hltv_message};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::localization::add_localization_search_path;
-pub use crate::weapon_names::{all_weapon_display_names, weapon_display_name};
+pub use crate::weapon_names::{
+    WEAPON_UNKNOWN, all_weapon_display_names, weapon_display_name, weapon_label,
+};
 pub use crate::{
     capture_area::{
         AreaVisit, AttackerCount, Capping, CaptureAreas, FlagTag, KillAreaTags, flag_tags_of,
     },
     chat::{ChatMessage, ChatType, translate_system_message},
     clock_offset::{ClockOffset, MIN_PAIRS, is_same_half, kill_clock_offset},
+    half_parts::{HalfParts, PartsConfidence, find_half_parts},
     headshot::{Headshot, headshot_of},
     localization::{get_active_language, set_active_language, translate_key},
     match_group::{
-        Half, HalfCall, HalfReason, MatchGroup, MatchHalf, MatchTeam, Side, find_demo,
-        group_matches, half_of, trim_for_grouping,
+        Half, HalfCall, HalfReason, MIN_SHARE, MatchGroup, MatchHalf, MatchTeam, Side, find_demo,
+        group_matches, half_of, name_key, trim_for_grouping,
     },
     mortality::{Mortality, MortalityChange, MortalityState},
     objective::{
@@ -101,6 +111,7 @@ pub use crate::{
     position::{KillPosition, PlayerPose},
     round::Round,
     team_tag::{TeamTag, detect_team_tag, team_tags},
+    travel::Travel,
 };
 pub use crate::{
     demo_info::{DemoDamage, DemoInfo},
@@ -109,16 +120,23 @@ pub use crate::{
 };
 pub use dod::{Team, Weapon};
 
+/// One step of a demo walk, handed to every analyzer in turn.
 #[derive(Debug)]
 pub enum AnalyzerEvent<'a> {
+    /// The walk is about to start.
     Initialization,
+    /// The walk has ended; analyzers settle their totals.
     Finalization,
 
+    /// A demo frame was read.
     Frame(&'a Frame),
+    /// An engine message from the frame was decoded.
     EngineMessage(&'a EngineMessage),
+    /// A mod user message from the frame was decoded.
     UserMessage(UserMessage),
 }
 
+/// Everything the analyzers learned while walking one demo.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AnalyzerState {
     clan_match_detection: ClanMatchDetection,
@@ -127,11 +145,17 @@ pub struct AnalyzerState {
     /// sequence). Unlike `clan_match_detection`, this flag is never cleared, so
     /// demos recorded *after* the match went live still report correctly.
     pub clan_match_detected: bool,
+    /// Whether the demo shows the match going live (the scoreboard resetting to zero).
     pub match_start_witnessed: bool,
+    /// Frame index at which the match went live, when it was witnessed.
     pub match_start_tick: Option<i32>,
+    /// The demo began after the match had already started.
     pub started_late: bool,
+    /// The demo stopped before the match ended.
     pub ended_early: bool,
+    /// The first time-left value the server sent.
     pub first_time_left: Option<std::time::Duration>,
+    /// The last time-left value the server sent.
     pub last_time_left: Option<std::time::Duration>,
     /// The demo kept recording through a level change, to another map or
     /// the same one; everything from there on is ignored, as the game's
@@ -143,19 +167,32 @@ pub struct AnalyzerState {
     /// means "not recorded", not "no maps".
     #[serde(default)]
     pub signon_maps: Vec<String>,
+    /// The map of the first signon.
     pub initial_map_name: Option<String>,
+    /// The demo clock at the last frame read.
     pub current_time: GameTime,
 
+    /// Index of the last frame read.
     pub frame_index: usize,
+    /// Every player seen in the demo.
     pub players: Vec<Player>,
+    /// Every round seen in the demo, in order.
     pub rounds: Vec<Round>,
+    /// Both teams' scores.
     pub team_scores: TeamScores,
+    /// Every chat and system message, in order.
     pub chat_messages: Vec<ChatMessage>,
+    /// Slot of the player who recorded a POV demo.
     pub pov_player_index: Option<u8>,
+    /// The recorder's own shot, reload and damage counts.
     pub pov_stats: PovStats,
+    /// The HLTV proxy's name, in an HLTV demo.
     pub hltv_name: Option<String>,
+    /// Whether the Allies play the British side in this demo.
     pub allies_are_british: bool,
+    /// The server's hostname.
     pub server_name: Option<String>,
+    /// The server's address, from the hostname, a stuffed console command (`SvcStuffText`) or a console command frame.
     pub server_address: Option<String>,
     /// Every kill, with where both players stood (#448). Defaulted so a
     /// cache entry written before it existed still loads.
@@ -204,13 +241,18 @@ fn scaled(done: usize, total: usize, from: usize, to: usize) -> usize {
 /// reading sounds must switch the default to `Decode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sounds {
+    /// Decode the sound messages.
     Decode,
+    /// Skip the sound messages.
     Skip,
 }
 
+/// The result of analysing one demo.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Analysis {
+    /// What the demo's header and directory say.
     pub demo_info: DemoInfo,
+    /// What the analyzers learned from walking it.
     pub state: AnalyzerState,
 }
 
@@ -332,6 +374,9 @@ impl Analysis {
         Self { demo_info, state }
     }
 
+    /// Analyses the demo file bytes in `value`, skipping progress reports.
+    ///
+    /// Returns the error text when the bytes are not a demo that parses.
     pub fn try_from_bytes(value: &[u8]) -> Result<Self, String> {
         Self::try_from_bytes_with_progress(value, |_, _| {})
     }
@@ -465,6 +510,7 @@ fn release_frames(demo: Demo) {
 }
 
 impl AnalyzerState {
+    /// Whether the demo is a clan match.
     pub fn is_clan_match(&self) -> bool {
         self.clan_match_detected
     }

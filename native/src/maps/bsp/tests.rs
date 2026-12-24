@@ -575,7 +575,8 @@ fn each_way_a_map_is_refused_has_its_own_error() {
 #[test]
 fn a_missing_map_file_is_a_read_error_with_its_io_cause() {
     use std::error::Error;
-    let path = std::env::temp_dir().join("dod_studio_no_such_map_1382.bsp");
+    let folder = crate::test_support::Scratch::absent("no_such_map_1382");
+    let path = folder.join("no_such_map.bsp");
 
     let loaded = Bsp::from_file(&path).err().unwrap();
     assert!(matches!(loaded, BspError::Read { .. }));

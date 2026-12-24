@@ -42,9 +42,10 @@
 //! call still goes to the empty function. `tools/verify_engine_buttons.py`
 //! checks every address against both movie installs.
 
-// The addresses are only used by the 32-bit build; a host build compiles them
-// for the tests alone.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(dead_code, reason = "only 32-bit code uses the addresses")
+)]
 
 use std::sync::atomic::AtomicBool;
 
@@ -65,7 +66,7 @@ pub struct GameUiBuild {
     pub panel_on_command: usize,
 }
 
-pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
+pub const GAMEUI_BUILDS: [GameUiBuild; 3] = [
     GameUiBuild {
         name: "pre-Anniversary",
         time_date_stamp: 0x5f28_cefc,
@@ -79,6 +80,13 @@ pub const GAMEUI_BUILDS: [GameUiBuild; 2] = [
         size_of_image: 0xd_f000,
         call_site: 0x5_4832,
         panel_on_command: 0x1_c570,
+    },
+    GameUiBuild {
+        name: "pre-Anniversary 2017 (7561)",
+        time_date_stamp: 0x595f_b3ff,
+        size_of_image: 0xe_2000,
+        call_site: 0x4_cf7d,
+        panel_on_command: 0x4_69a0,
     },
 ];
 
@@ -151,7 +159,7 @@ mod hook {
         let build = GAMEUI_BUILDS
             .iter()
             .find(|b| identity == Some((b.time_date_stamp, b.size_of_image)))
-            .ok_or("GameUI.dll is a build this was not checked against")?;
+            .ok_or_else(|| crate::pe::unknown_build("GameUI.dll", identity))?;
         let site = base + build.call_site;
         let original = base + build.panel_on_command;
         // Safety: inside the identified image; checked before anything is written.
@@ -235,9 +243,16 @@ mod tests {
 
     #[test]
     fn the_builds_are_told_apart() {
-        assert_ne!(
-            GAMEUI_BUILDS[0].time_date_stamp,
-            GAMEUI_BUILDS[1].time_date_stamp
-        );
+        for (i, a) in GAMEUI_BUILDS.iter().enumerate() {
+            for b in &GAMEUI_BUILDS[i + 1..] {
+                assert_ne!(
+                    (a.time_date_stamp, a.size_of_image),
+                    (b.time_date_stamp, b.size_of_image),
+                    "{} and {}",
+                    a.name,
+                    b.name
+                );
+            }
+        }
     }
 }
