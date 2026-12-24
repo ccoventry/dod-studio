@@ -1013,7 +1013,7 @@ test.describe('start-up recovery dialog', () => {
       job({ id: '2', status: 'Queued' }),
     ]);
     await expect(page.locator('#render-jobs-tbody tr[data-job-id]')).toHaveCount(3);
-    await expect(page.locator('#render-status')).toHaveText('Status: Render batch recovered — 2 take(s) queued');
+    await expect(page.locator('#render-status')).toHaveText('Status: Render batch recovered — 2 takes queued');
     await expect(page.locator('#toast-container')).toContainText('Recovered 1 completed, 2 pending render job(s).');
   });
 

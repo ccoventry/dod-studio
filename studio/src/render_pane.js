@@ -65,6 +65,7 @@ import { startTakePreview } from './take_preview.js';
 import { startTakeChecks } from './take_checks.js';
 import { fillNameCell } from './partial_take.js';
 import { renderSizeText } from './byte_size.js';
+import { counted, plural } from './plural.js';
 
 /** How often the crash-recovery prompt looks again while another dialog is open. */
 const STARTUP_PROMPT_POLL_MS = 500;
@@ -1090,9 +1091,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
       if (!queued) return;
       cancelQueuedBtn.disabled = true;
-      logFrontendEvent(`[render] Cancel Queued clicked with ${queued} queued row(s)`);
+      logFrontendEvent(`[render] Cancel Queued clicked with ${queued} queued ${plural(queued, 'row', 'rows')}`);
       cancelQueuedRenderJobs()
-        .then((n) => logFrontendEvent(`[render] Cancel Queued: ${n} row(s) cancelled`))
+        .then((n) => logFrontendEvent(`[render] Cancel Queued: ${counted(n, 'row', 'rows')} cancelled`))
         .catch((err) => {
           console.error('IPC Execution Error (cancelQueuedRenderJobs):', err);
           logFrontendEvent(`[render] Cancel Queued failed: ${err}`);

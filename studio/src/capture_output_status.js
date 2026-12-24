@@ -5,6 +5,7 @@
 // guard's banner uses, so the row and the banner never disagree.
 
 import { STRINGS } from './strings.js';
+import { counted } from './plural.js';
 
 const S = STRINGS.CAPTURE_CONFIG;
 
@@ -110,7 +111,7 @@ export function createCaptureOutputStatus({ getPaths, diagnose, container, log }
       if (run !== generation) return;
       for (const d of diagnostics) known.set(d.path, d);
       const bad = diagnostics.filter((d) => rowStatusFor(d).tone === 'bad').length;
-      log?.(`Capture Output: checked ${paths.length} folder(s), ${bad} with a problem, in ${Math.round(performance.now() - started)} ms`);
+      log?.(`Capture Output: checked ${counted(paths.length, 'folder', 'folders')}, ${bad} with a problem, in ${Math.round(performance.now() - started)} ms`);
     } catch (err) {
       if (run !== generation) return;
       for (const p of paths) known.set(p, null);

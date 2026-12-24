@@ -355,7 +355,7 @@ describe('the question when a project opens', () => {
     expect([a.path, b.path]).toEqual(['E:/a.dem', 'E:/b.dem']);
     expect(left).toBe(0);
     expect(refreshQueue).toHaveBeenCalledWith(true);
-    expect(names()).toBe('Updated the location of 2 moved demo(s).');
+    expect(names()).toBe('Updated the location of 2 moved demos.');
   });
 
   it('a file that changed while it was open is not used, and is named', async () => {
@@ -390,7 +390,7 @@ describe('the question when a project opens', () => {
       return false;
     });
     expect(await setUp(demos).checkMissingDemos('C:/p.dodstudio', [])).toBe(2);
-    expect(names()).toContain('1 demo(s) in this project could not be found: b.dem.');
+    expect(names()).toContain('1 demo in this project could not be found: b.dem. Its highlights can\'t be captured until it\'s back.');
   });
 
   it('does not count a row that left while its file was read again', async () => {
@@ -512,7 +512,7 @@ describe('identical copies from scans that end close together (#2130)', () => {
     await Promise.all([first, second]);
     expect([a.path, b.path]).toEqual(['E:/split/a_1.dem', 'E:/split/b_1.dem']);
     expect(refreshQueue).toHaveBeenCalledExactlyOnceWith(true);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 2 moved demo(s).', 'success');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 2 moved demos.', 'success');
   });
 
   it('Keep leaves both rows as they are, and both splits go on', async () => {
@@ -555,7 +555,7 @@ describe('identical copies from scans that end close together (#2130)', () => {
     await asked;
     expect([a.path, b.path]).toEqual(['C:/old/a.dem', 'E:/split/b_1.dem']);
     expect(renameDemoInTakeIndex).toHaveBeenCalledTimes(1);
-    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 1 moved demo(s).', 'success');
+    expect(showToast).toHaveBeenCalledExactlyOnceWith('Updated the location of 1 moved demo.', 'success');
   });
 
   it("one scan's copies notice and another scan's switch question wait for each other, and both scans go on", async () => {

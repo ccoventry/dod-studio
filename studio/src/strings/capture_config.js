@@ -2,6 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { DEFAULT_AGR_FPS } from '../agr_rate.js';
+import { counted } from '../plural.js';
 
 // Demos Review's left-out line names before "and N more".
 const REVIEW_LEFT_OUT_NAMED = 3;
@@ -383,7 +384,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     SETTING_VALUES_BUTTON: 'Show Setting Values...',
     SETTING_VALUES_BUTTON_TITLE:
       'Lists every setting, its value, its default and where the value comes from: live from the game while one DoD Studio started is open, or from your config files when it is closed.',
-    importedCfgToast: (n) => `Imported ${n} command(s) from the config.`,
+    importedCfgToast: (n) => `Imported ${counted(n, 'command', 'commands')} from the config.`,
     IMPORTED_CFG_EMPTY_TOAST: 'That config had no commands to import.',
     // Both lists on this tab are custom commands; only one is scheduled, so
     // that is what the label says. Paired with INIT_COMMANDS_LABEL's "once at
@@ -972,7 +973,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     HIDDEN_SOURCE: 'The value is hidden, so it can\'t be matched to what sets it',
     startSets: (stated) => `A newly started game sets ${stated}`,
     startSetsHidden: (where) => `A newly started game sets it: ${where}`,
-    shown: (shown, total) => `${shown} of ${total} setting(s) shown.`,
+    shown: (shown, total) => `${shown} of ${counted(total, 'setting', 'settings')} shown.`,
     notSettings: (names) =>
       `Also in your configs or lists, but with no value to show here, because they are commands and not settings (like HLAE's mirv_fov), or the game doesn't know the name: ${names.join(', ')}`,
     failed: (err) => `Couldn't list the setting values: ${err}`,

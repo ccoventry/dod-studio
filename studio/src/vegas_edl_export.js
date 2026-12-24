@@ -13,6 +13,7 @@ import { edlDefaultPath, EDL_SAVE_FILTER } from './vegas_edl.js';
 import { clipManifest, manifestPathFor, nameplateCount } from './clip_manifest.js';
 import { useAsName, nameplatePath } from './player_alias.js';
 import { fileNameOf } from './path_display.js';
+import { counted } from './plural.js';
 
 /**
  * The length of each file in `paths` as FFmpeg reads it (the Combine Clips
@@ -87,7 +88,7 @@ async function exportEdl(jobs, ffmpegPath, project) {
  */
 async function finishExport({ path, clips, skipped, project }) {
   const manifest = await saveManifest(path, clips, project);
-  logFrontendEvent(`Exported VEGAS EDL: ${clips.length} clips, ${skipped} left out`);
+  logFrontendEvent(`Exported VEGAS EDL: ${counted(clips.length, 'clip', 'clips')}, ${skipped} left out`);
   showToast(STRINGS.RENDER.exportEdlDone(clips.length, skipped, nameplateCount(manifest)), 'success');
 }
 

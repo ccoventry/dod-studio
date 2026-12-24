@@ -3,14 +3,16 @@
 // and what the check for moved or changed demos found. One line per action,
 // with counts; the paths are the ones the user picked.
 
+import { counted, plural } from './plural.js';
+
 /** A project file was written. */
 export function projectSavedLine(path, demoCount) {
-  return `[project] saved ${path}: ${demoCount} demo(s)`;
+  return `[project] saved ${path}: ${counted(demoCount, 'demo', 'demos')}`;
 }
 
 /** A project file was opened. */
 export function projectOpenedLine(path, demoCount) {
-  return `[project] opened ${path}: ${demoCount} demo(s)`;
+  return `[project] opened ${path}: ${counted(demoCount, 'demo', 'demos')}`;
 }
 
 /** A project file could not be written or opened. */
@@ -28,7 +30,7 @@ export function batchHeldLine() {
 
 /** The batch ended: how long it held the project, and what was turned away. */
 export function batchReleasedLine(elapsedMs, refused) {
-  return `[project] the batch ended after ${elapsedMs} ms: released, ${refused} attempt(s) refused`;
+  return `[project] the batch ended after ${elapsedMs} ms: released, ${counted(refused, 'attempt', 'attempts')} refused`;
 }
 
 /** A project change was turned away during a batch. */
@@ -38,8 +40,8 @@ export function batchRefusedLine() {
 
 /** What the search for a project's missing demos found. */
 export function missingDemosLine(checked, missing, foundElsewhere) {
-  if (missing === 0) return `[project] all ${checked} demo(s) are where the project says`;
-  return `[project] ${missing} of ${checked} demo(s) are missing, ${foundElsewhere} found elsewhere`;
+  if (missing === 0) return `[project] all ${checked} ${plural(checked, 'demo is', 'demos are')} where the project says`;
+  return `[project] ${missing} of ${counted(checked, 'demo', 'demos')} ${plural(missing, 'is', 'are')} missing, ${foundElsewhere} found elsewhere`;
 }
 
 /**
@@ -50,13 +52,13 @@ export function missingDemosLine(checked, missing, foundElsewhere) {
  */
 export function demoFilesRecheckedLine({ checked, gone, back, found, elapsedMs }) {
   const few = (names) => (names.length > 0 && names.length <= 3 ? ` (${names.join(', ')})` : '');
-  return `[project] looked at ${checked} demo file(s) again in ${elapsedMs} ms: `
+  return `[project] looked at ${checked} demo ${plural(checked, 'file', 'files')} again in ${elapsedMs} ms: `
     + `${gone.length} gone${few(gone)}, ${found} of them found elsewhere; ${back.length} back${few(back)}`;
 }
 
 /** Review reached a demo whose file is missing and the user skipped it. */
 export function reviewSkippedMissingLine(name, remaining) {
-  return `[review] skipped ${name}: its file is missing; reviewing the other ${remaining} demo(s)`;
+  return `[review] skipped ${name}: its file is missing; reviewing the other ${counted(remaining, 'demo', 'demos')}`;
 }
 
 /** What the user chose for a missing demo when Review reached it. */
@@ -66,7 +68,7 @@ export function reviewMissingChoiceLine(name, choice) {
 
 /** Demos replaced on disk since they were scanned. */
 export function changedDemosLine(count, willRescan) {
-  return `[project] ${count} demo(s) changed since they were scanned${willRescan ? ', rescanning' : ', left as they are'}`;
+  return `[project] ${counted(count, 'demo', 'demos')} changed since ${plural(count, 'it was', 'they were')} scanned${willRescan ? ', rescanning' : `, left as ${plural(count, 'it is', 'they are')}`}`;
 }
 
 /** A finished render was added to the project's record of its videos (#1264). */
@@ -76,28 +78,28 @@ export function renderRecordedLine(takeKey, outputPath) {
 
 /** What opening a project picked up from its take folders' render histories. */
 export function rendersPickedUpLine(takes, added, elapsedMs) {
-  return `[project] read the render history of ${takes} take folder(s): ${added} video(s) new to the project (${elapsedMs} ms)`;
+  return `[project] read the render history of ${takes} take ${plural(takes, 'folder', 'folders')}: ${counted(added, 'video', 'videos')} new to the project (${elapsedMs} ms)`;
 }
 
 /** The renders opening found were the only change, so they were saved with
  *  the open (#1345). */
 export function rendersSavedOnOpenLine(path, added, marked) {
-  return `[project] saved ${path} with the ${added} video(s) found in its take folders; ${marked} highlight(s) now Rendered`;
+  return `[project] saved ${path} with the ${counted(added, 'video', 'videos')} found in its take folders; ${counted(marked, 'highlight', 'highlights')} now Rendered`;
 }
 
 /** The take folders' render histories could not be read. */
 export function rendersPickUpFailedLine(takes) {
-  return `[project] could not read the render history of ${takes} take folder(s)`;
+  return `[project] could not read the render history of ${takes} take ${plural(takes, 'folder', 'folders')}`;
 }
 
 /** The whole-project VEGAS export began (#1264). */
 export function projectEdlStartLine(total, chosen, scope) {
-  return `[project] exporting VEGAS EDL: ${chosen} of ${total} recorded video(s) (${scope})`;
+  return `[project] exporting VEGAS EDL: ${chosen} of ${total} recorded ${plural(total, 'video', 'videos')} (${scope})`;
 }
 
 /** The whole-project VEGAS export finished. */
 export function projectEdlExportedLine(count, scope, missing, skipped, ms) {
-  return `[project] exported VEGAS EDL of ${count} video(s) (${scope}): ${missing} missing, ${skipped} left out, ${ms} ms`;
+  return `[project] exported VEGAS EDL of ${counted(count, 'video', 'videos')} (${scope}): ${missing} missing, ${skipped} left out, ${ms} ms`;
 }
 
 /** The whole-project VEGAS export ended without writing an EDL: `why` is
@@ -105,7 +107,7 @@ export function projectEdlExportedLine(count, scope, missing, skipped, ms) {
  *  `cancelled` (the save dialog). */
 export function projectEdlNotWrittenLine(why, chosen, scope, ms) {
   const reason = {
-    missing: `none of the ${chosen} video(s) found`,
+    missing: `none of the ${counted(chosen, 'video', 'videos')} found`,
     unreadable: `FFmpeg could not read the length of any video found`,
     cancelled: 'the save dialog was cancelled',
   }[why] || why;
@@ -124,13 +126,13 @@ export function projectBackedUpLine(backup, elapsedMs) {
 
 /** The one-time summary of a project's first save in a newer format. */
 export function projectUpdatedLine(path, { clips, takesFound, takesNotFound }, backup) {
-  const takes = takesFound === null ? 'takes not checked' : `${takesFound} take(s) found, ${takesNotFound} not found`;
-  return `[project] updated ${path}: ${clips} clip(s), ${takes}, backup ${backup}`;
+  const takes = takesFound === null ? 'takes not checked' : `${counted(takesFound, 'take', 'takes')} found, ${takesNotFound} not found`;
+  return `[project] updated ${path}: ${counted(clips, 'clip', 'clips')}, ${takes}, backup ${backup}`;
 }
 
 /** A project from a newer build opened: its unknown data is kept, unused. */
 export function projectNewerLine(path, schema, keptKeys) {
-  return `[project] ${path} is format ${schema}, newer than this build: keeping ${keptKeys} unknown key(s)`;
+  return `[project] ${path} is format ${schema}, newer than this build: keeping ${keptKeys} unknown ${plural(keptKeys, 'key', 'keys')}`;
 }
 
 /** A save refused because the file needs a newer build to save over it. */

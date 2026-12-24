@@ -34,7 +34,7 @@ describe('createVegasRelinkExport', () => {
     expect(await exporter.run()).toBe(true);
     expect(written(io).moves).toEqual([{ from: 'E:/a.mov', to: 'H:/movie/a.mov', why: 'moved' }]);
     expect(written(io).reused).toEqual([]);
-    expect(io.log).toHaveBeenLastCalledWith(expect.stringContaining('1 moved, 0 name(s) reused by more than one video, 0 new file(s) not there'));
+    expect(io.log).toHaveBeenLastCalledWith(expect.stringContaining('1 moved, 0 names reused by more than one video, 0 new files not there'));
     expect(io.toast).toHaveBeenLastCalledWith(expect.stringContaining('Relink list saved (1 moved video)'), 'success');
     expect(io.progress.hide).toHaveBeenCalledTimes(1);
   });
@@ -52,7 +52,7 @@ describe('createVegasRelinkExport', () => {
     const list = written(io);
     expect(list.moves.map((m) => m.from)).toEqual(['E:/x.mov', 'E:/y.mov']);
     expect(list.reused).toEqual([{ path: 'H:/R03.mov', could_be: ['H:/R03.mov', 'H:/R04.mov'] }]);
-    expect(io.log).toHaveBeenLastCalledWith(expect.stringContaining('2 moved, 1 name(s) reused'));
+    expect(io.log).toHaveBeenLastCalledWith(expect.stringContaining('2 moved, 1 name reused'));
     expect(io.toast).toHaveBeenLastCalledWith(expect.stringContaining('1 file name was used by more than one video'), 'info');
   });
 
@@ -104,7 +104,7 @@ describe('createVegasRelinkExport', () => {
     expect(io.write).toHaveBeenCalledTimes(1);
     expect(io.write.mock.calls[0][0]).toBe('H:/movie/list.relink.json');
     expect(written(io).moves).toContainEqual({ from: 'D:/old/a_2.mov', to: 'E:/a_2.mov', why: 'moved' });
-    expect(io.log).toHaveBeenCalledWith(expect.stringContaining('backup read: 1 render(s) matched, 0 not in this project'));
+    expect(io.log).toHaveBeenCalledWith(expect.stringContaining('backup read: 1 render matched, 0 not in this project'));
   });
 
   it('from a backup: a cancelled pick or an unreadable file saves nothing', async () => {

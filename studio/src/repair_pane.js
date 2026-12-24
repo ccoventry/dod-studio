@@ -21,6 +21,7 @@ import { sizeText } from './analyzer_damage.js';
 import { repairProgressBar, repairResultText, repairGapsTitle, breaksAtCell } from './repair_view.js';
 import { repairThenSplit } from './repair_split.js';
 import { setRepairTabBusy, isOtherPaneBusy, onRepairTabBusyChange } from './repair_tab_busy.js';
+import { plural } from './plural.js';
 
 /** Wires the tab. Needs nothing from main.js: it reads the page's Target
  *  Folder and talks to the backend itself. */
@@ -140,7 +141,7 @@ export function createRepairPane() {
       return;
     }
     const started = Date.now();
-    logFrontendEvent(`[repair] Auditor: repairing ${picked.length} checked demo(s)`);
+    logFrontendEvent(`[repair] Auditor: repairing ${picked.length} checked ${plural(picked.length, 'demo', 'demos')}`);
     let done = 0;
     cancelBtn.disabled = false;
     for (const [i, d] of picked.entries()) {
@@ -149,7 +150,7 @@ export function createRepairPane() {
     }
     cancelBtn.disabled = true;
     status.textContent = R.repairedN(done, picked.length);
-    logFrontendEvent(`[repair] Auditor: ${done} of ${picked.length} checked demo(s) repaired in ${durationTextMs(Date.now() - started)}`);
+    logFrontendEvent(`[repair] Auditor: ${done} of ${picked.length} checked ${plural(picked.length, 'demo', 'demos')} repaired in ${durationTextMs(Date.now() - started)}`);
   });
 
   /// Adds `d`'s row: tick, name (with a chip when a repair was saved

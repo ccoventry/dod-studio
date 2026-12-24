@@ -1,6 +1,8 @@
 // strings/render.js: the app's text for Render Studio, finishing clips and take cleanup.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
+import { counted, plural } from '../plural.js';
+
 export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
@@ -316,14 +318,14 @@ export const RENDER_STRINGS = {
     requiredEstimatedFooter: (gb) => `Required (Over-estimated): ${gb} GB`,
     REQUIRED_ESTIMATED_FOOTER_TITLE: "A loose upper bound, not a tight prediction — most codecs compress well below this, and it can't be known ahead of time how much. Covers every job that hasn't finished yet (Queued + Rendering).",
     REQUIRED_ESTIMATED_DEFAULT: 'Required (Over-estimated): 0.00 GB',
-    recoveredJobsToast: (completed, pending) => `Recovered ${completed} completed, ${pending} pending render job(s).`,
+    recoveredJobsToast: (completed, pending) => `Recovered ${completed} completed, ${pending} pending render ${plural(pending, 'job', 'jobs')}.`,
     // #1658: the FFmpeg picked in Configuration > Paths is not there.
     ffmpegPickMissing: (picked, using) => using
       ? `The FFmpeg picked in Configuration > Paths isn't there (${picked}); using ${using}. Pick it again there.`
       : `The FFmpeg picked in Configuration > Paths isn't there (${picked}) and no other FFmpeg was found. Pick it again there.`,
     recoverFailed: (err) => `Failed to recover render batch: ${err}`,
     STATUS_RECOVERING: 'Status: Recovering the render batch…',
-    recoveredStatus: (queued) => `Status: Render batch recovered — ${queued} take(s) queued`,
+    recoveredStatus: (queued) => `Status: Render batch recovered — ${counted(queued, 'take', 'takes')} queued`,
     // #954: the batch line counts only this batch's rows.
     renderingLine: (n, total) => `Rendering ${n} of ${total}`,
     doneIn: (duration, parts) => `Done in ${duration}: ${parts}`,
@@ -351,7 +353,7 @@ export const RENDER_STRINGS = {
     // The line under the field that is wrong (#25), where a toast used to be the only word.
     RENDER_DIR_FIELD_EMPTY: 'Add the folder your captures are written to, so Scan for Takes has somewhere to look.',
     EXPORT_DIR_FIELD_EMPTY: 'Add an export folder: finished clips are written there, and Start Render Batch stays off until you do.',
-    scanCompleteStatus: (count) => `Status: Scan complete — ${count} take(s) found`,
+    scanCompleteStatus: (count) => `Status: Scan complete — ${counted(count, 'take', 'takes')} found`,
     // What a scan changed in the queue (#772); render_scan_summary.js joins them.
     scanNewTakes: (n) => (n === 1 ? '1 new take' : `${n} new takes`),
     scanRefreshed: (n) => `${n} refreshed`,
@@ -370,7 +372,7 @@ export const RENDER_STRINGS = {
     renderBatchError: (err) => `Error executing render batch: ${err}`,
     CANCELLING_RENDER_BATCH: 'Cancelling render batch...',
     nvencWarning: (n) => `${n} concurrent NVENC renders may exceed your GPU's encoder session limit (often 3-5 on consumer GeForce cards). If renders start failing, lower Max Concurrent Renders.`,
-    highlightsMarkedRendered: (n) => `${n} highlight(s) marked Rendered.`,
+    highlightsMarkedRendered: (n) => `${counted(n, 'highlight', 'highlights')} marked Rendered.`,
     UNKNOWN_SOURCE_FOLDER: '(unknown)',
   },
   // ── Finishing clips after a capture batch (#440) + finish_clips.js ───────
@@ -531,7 +533,7 @@ export const RENDER_STRINGS = {
     },
     KEEP_OPEN_BUTTON: 'Keep Studio open',
     logLine: (running, closed, combining = false) =>
-      `Close asked while ${running} render(s)${combining ? ' and a combine' : ''} ran: ${closed ? 'closed, stopping them' : 'kept Studio open'}`,
+      `Close asked while ${counted(running, 'render', 'renders')}${combining ? ' and a combine' : ''} ran: ${closed ? `closed, stopping ${plural(running + (combining ? 1 : 0), 'it', 'them')}` : 'kept Studio open'}`,
   },
   // ── combine_clips.js: Render Studio's Combine Clips (#107) ──────────────
   COMBINE: {

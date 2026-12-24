@@ -19,6 +19,7 @@ import {
   relinkMap, moveCounts, relinkDefaultPath, RELINK_SAVE_FILTER,
 } from './vegas_relink_map.js';
 import { fileNameOf } from './path_display.js';
+import { counted, plural } from './plural.js';
 
 /** The bar's view for a step that can't be counted. */
 const stepView = (text) => ({ pct: 0, indeterminate: true, text });
@@ -115,7 +116,7 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
         end(`the backup ${backupPath} could not be read: ${err?.message || err}`);
         return false;
       }
-      io.log(`[vegas-relink] backup read: ${backupCounts.matched} render(s) matched, ${backupCounts.unmatched} not in this project`);
+      io.log(`[vegas-relink] backup read: ${counted(backupCounts.matched, 'render', 'renders')} matched, ${backupCounts.unmatched} not in this project`);
       if (backupCounts.matched === 0) {
         io.toast(R.RELINK_BACKUP_NO_MATCH, 'info');
         end("none of the backup's renders are in this project");
@@ -151,8 +152,8 @@ export function createVegasRelinkExport({ getTakeIndex, io = defaultIo }) {
       return false;
     }
     const counts = moveCounts(moves, reused);
-    const missingNote = checkFailed ? 'the new files could not be checked' : `${missingTargets} new file(s) not there`;
-    io.log(`[vegas-relink] saved ${path}: ${counts.moved} moved, ${counts.reused} name(s) reused by more than one video, ${missingNote}, in ${io.now() - started} ms`);
+    const missingNote = checkFailed ? 'the new files could not be checked' : `${missingTargets} new ${plural(missingTargets, 'file', 'files')} not there`;
+    io.log(`[vegas-relink] saved ${path}: ${counts.moved} moved, ${counts.reused} ${plural(counts.reused, 'name', 'names')} reused by more than one video, ${missingNote}, in ${io.now() - started} ms`);
     const clean = !checkFailed && missingTargets === 0 && counts.reused === 0;
     io.toast(R.relinkDone({ ...counts, missingTargets, checkFailed }), clean ? 'success' : 'info');
     return true;
