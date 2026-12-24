@@ -159,6 +159,20 @@ pub(super) fn sound_export_default(config: &PatcherConfig) -> Option<String> {
     studio_command(stated_sound_export(config).as_ref())
 }
 
+/// Studio's command when all it does is send a config's own value again
+/// ([`RESEND_CONFIG_VALUE`]), else `None`. It changes nothing the configs
+/// set, so the Commands tab's conflict rule doesn't count it as Studio's.
+pub(super) fn resent_config_command(config: &PatcherConfig) -> Option<String> {
+    if config.capture_mode == CaptureMode::Obs {
+        return None;
+    }
+    let stated = stated_sound_export(config)?;
+    match stated.source {
+        SoundExportSource::Config { .. } => studio_command(Some(&stated)),
+        _ => None,
+    }
+}
+
 /// What Studio sends for what the user states: its own value when nothing
 /// does, the config's own value again when only a config does
 /// ([`RESEND_CONFIG_VALUE`]), and nothing when Initial Commands do.

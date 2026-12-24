@@ -359,10 +359,14 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let Some(dir) = game_mod_dir(&request.game_path) else {
         return CfgReport::default();
     };
-    let scan = crate::game_config::cfg_scan::scan(&dir);
-    let config_cfg_writable = config_cfg_is_writable(&dir);
     let cfg = pipeline_config(&request);
+    // One read of each config for the whole report, so its rows and Studio's
+    // own lines agree, and a running batch's read when one holds the folder.
+    let _read_once = crate::game_config::hold_followed_execs(&cfg);
+    let scan = crate::game_config::cfg_scan::scan_cached(&dir);
+    let config_cfg_writable = config_cfg_is_writable(&dir);
     let effective_commands = crate::game_config::final_init_commands(&cfg);
+    let rule_commands = without_resent_sound_export(&effective_commands, &cfg);
     let init_commands = &request.init_commands;
     let command_texts: Vec<String> = request
         .scheduled_commands
@@ -375,7 +379,7 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
     let values = value_rules(ValueRuleInputs {
         game_dir: &dir,
         scan: &scan,
-        effective_commands: &effective_commands,
+        effective_commands: &rule_commands,
         init_commands,
         scheduled_commands: &request.scheduled_commands,
         flagged: &flagged_cvars(&custom, &banned_scheduled),
@@ -402,6 +406,25 @@ pub fn cfg_report(request: CfgReportRequest) -> CfgReport {
         renamed: renamed_everywhere(&scan, &values.exec_renamed, init_commands, &command_texts),
         config_cfg_writable,
     }
+}
+
+/// `effective_commands` without Studio's copy of a config's own
+/// `mirv_movie_export_sound` (`sound_export::resent_config_command`), for
+/// the value rules: it changes nothing the configs set, so a conflict
+/// between the user's own files stays theirs and unreported (#2300). The
+/// setting values view still lists it.
+fn without_resent_sound_export(
+    effective_commands: &[String],
+    cfg: &crate::patch::PatcherConfig,
+) -> Vec<String> {
+    let resent = crate::game_config::sound_export::resent_config_command(cfg);
+    let typed = cfg.init_commands.len();
+    effective_commands
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| *i < typed || resent.as_ref() != Some(*c))
+        .map(|(_, c)| c.clone())
+        .collect()
 }
 
 /// The `hl.exe` a configured game path names, without the spaces or quotes a
@@ -712,8 +735,10 @@ pub(crate) struct StatedForView {
 pub(crate) fn stated_for_view(request: &CfgReportRequest) -> Option<StatedForView> {
     use crate::game_config::cfg_scan::{StatedValue, ValueSource, assigned_cvar, stated_values};
     let dir = game_mod_dir(&request.game_path)?;
-    let scan = crate::game_config::cfg_scan::scan(&dir);
     let cfg = pipeline_config(request);
+    // One read of each config, as in `cfg_report`.
+    let _read_once = crate::game_config::hold_followed_execs(&cfg);
+    let scan = crate::game_config::cfg_scan::scan_cached(&dir);
     let effective_commands = crate::game_config::final_init_commands(&cfg);
     let command_texts: Vec<String> = request
         .scheduled_commands

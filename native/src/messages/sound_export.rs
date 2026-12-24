@@ -14,14 +14,15 @@ pub fn config_line(file: impl Display, line: usize) -> String {
 }
 
 /// Where a value came from, for a config an `exec` in Initial Commands runs
-/// in a Seek Between Clips batch.
+/// in a Seek Between Clips batch. The `exec` in brackets, so the sentence it
+/// sits in still reads.
 pub fn exec_line(file: impl Display, line: usize, exec: impl Display) -> String {
-    format!("`{file}` line {line}, run by `{exec}` in Initial Commands")
+    format!("`{file}` line {line} (run by `{exec}` in Initial Commands)")
 }
 
 /// Where a value came from, for a Scheduled Command before each highlight.
 pub fn scheduled_before(offset_seconds: f32) -> String {
-    format!("Scheduled Commands, {offset_seconds} s before each highlight")
+    format!("Scheduled Commands ({offset_seconds} s before each highlight)")
 }
 
 /// What sound export gives a take, by capture mode: AGR mode puts the sound
@@ -50,7 +51,7 @@ pub fn on_as_stated(cvar: &str, value: &str, source: impl Display) -> String {
 /// The user's own value turns sound export off, and Studio keeps it.
 pub fn off(cvar: &str, value: &str, source: impl Display, agr: bool) -> String {
     let lost = if agr {
-        "no `.agr` gets its sound beside it, and Blender imports the clip silent"
+        "no `.agr` gets its sound beside it as a `.wav`"
     } else {
         "no take gets a `sound.wav`, and Render Studio lists only takes with sound"
     };

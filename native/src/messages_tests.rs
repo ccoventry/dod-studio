@@ -660,20 +660,19 @@ fn sound_export_lines_keep_their_wording() {
             false
         ),
         "⚠️ **No sound in this batch's takes**: `mirv_movie_export_sound 0` in `quiet.cfg` line \
-         1, run by `exec quiet.cfg` in Initial Commands turns HLAE's sound export off, so no take \
-         gets a `sound.wav`, and Render Studio lists only takes with sound. Studio keeps the \
-         value as set. To record sound, remove that line or set it to 1."
+         1 (run by `exec quiet.cfg` in Initial Commands) turns HLAE's sound export off, so no \
+         take gets a `sound.wav`, and Render Studio lists only takes with sound. Studio keeps \
+         the value as set. To record sound, remove that line or set it to 1."
     );
     assert_eq!(
         off(cvar, "0", INITIAL_COMMANDS, true),
         "⚠️ **No sound in this batch's takes**: `mirv_movie_export_sound 0` in Initial Commands \
-         turns HLAE's sound export off, so no `.agr` gets its sound beside it, and Blender imports \
-         the clip silent. Studio keeps the value as set. To record sound, remove that line or set \
-         it to 1."
+         turns HLAE's sound export off, so no `.agr` gets its sound beside it as a `.wav`. Studio \
+         keeps the value as set. To record sound, remove that line or set it to 1."
     );
     assert_eq!(
         scheduled_before(2.5),
-        "Scheduled Commands, 2.5 s before each highlight"
+        "Scheduled Commands (2.5 s before each highlight)"
     );
     assert_eq!(
         agr_sound_missing("t1", "D:/c"),

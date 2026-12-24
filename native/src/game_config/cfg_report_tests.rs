@@ -1419,3 +1419,121 @@ fn the_old_bob_name_is_named_with_its_new_name() {
         ]
     );
 }
+
+// ── Studio's copy of a config's sound export value (#2300) ─────────────────
+
+/// `config.cfg` sets `mirv_movie_export_sound` to `config` and then execs
+/// `movie.cfg`, which sets it to `movie`.
+fn fake_game_with_sound_export(tag: &str, config: &str, movie: &str) -> (Scratch, String) {
+    let root = Scratch::new(format_args!("cfgrep_sound_{tag}"));
+    let dod = root.join("dod");
+    std::fs::create_dir_all(&dod).unwrap();
+    std::fs::write(
+        dod.join("config.cfg"),
+        format!("mirv_movie_export_sound {config}\nexec movie.cfg\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dod.join("movie.cfg"),
+        format!("mirv_movie_export_sound {movie}\n"),
+    )
+    .unwrap();
+    let exe = root.join("hl.exe");
+    std::fs::write(&exe, b"").unwrap();
+    (root, exe.to_string_lossy().to_string())
+}
+
+fn sound_report(game: String, init: &[&str]) -> CfgReport {
+    report_for(
+        game,
+        init.iter().map(|s| s.to_string()).collect(),
+        vec![],
+        Some(120),
+        Some(true),
+        Some(true),
+    )
+}
+
+#[test]
+fn studio_sending_a_config_s_own_sound_value_again_is_no_conflict() {
+    // Only the user's own files disagree: Studio's resent 1 changes nothing.
+    let (_root, game) = fake_game_with_sound_export("resent", "0", "1");
+    let r = sound_report(game.clone(), &[]);
+    assert!(
+        conflict(&r, "mirv_movie_export_sound").is_none(),
+        "{:?}",
+        r.conflicts
+    );
+    // Show Setting Values still lists Studio's line.
+    let view = stated_for_view(&CfgReportRequest {
+        game_path: game,
+        init_commands: vec![],
+        scheduled_commands: vec![],
+        capture_fps: Some(120),
+        decal_flush: Some(true),
+        hook_runs_batch: Some(true),
+    })
+    .expect("game folder");
+    let (_, pool) = view
+        .pool
+        .iter()
+        .find(|(cvar, _)| cvar.eq_ignore_ascii_case("mirv_movie_export_sound"))
+        .expect("a pool row");
+    let app: Vec<&str> = pool
+        .iter()
+        .filter(|v| v.source == crate::game_config::cfg_scan::ValueSource::App)
+        .map(|v| v.value.as_str())
+        .collect();
+    assert_eq!(app, ["1"]);
+}
+
+#[test]
+fn an_initial_sound_value_against_a_config_s_is_still_a_conflict() {
+    let (_root, game) = fake_game_with_sound_export("initial", "1", "1");
+    let r = sound_report(game, &["mirv_movie_export_sound 0"]);
+    assert!(
+        conflict(&r, "mirv_movie_export_sound").is_some(),
+        "{:?}",
+        r.conflicts
+    );
+}
+
+#[test]
+fn a_report_reads_each_config_once_while_a_batch_holds_the_folder() {
+    let (root, game) = fake_game_with_sound_export("held", "1", "1");
+    let cfg = crate::patch::PatcherConfig {
+        game_path: game.clone(),
+        hook_runs_batch: true,
+        ..Default::default()
+    };
+    let hold = crate::game_config::hold_followed_execs(&cfg);
+    // The batch's first read, which the hold keeps; the scan itself is not
+    // looked at here.
+    let _ = crate::game_config::cfg_scan::scan_cached(&root.join("dod"));
+    std::fs::write(
+        root.join("dod").join("movie.cfg"),
+        "mirv_movie_export_sound 0\n",
+    )
+    .unwrap();
+    // The batch's held read, made before the save: the configs' 1 and 1,
+    // against an Initial 0.
+    let r = sound_report(game.clone(), &["mirv_movie_export_sound 0"]);
+    let row = conflict(&r, "mirv_movie_export_sound").expect("Initial 0 against the configs");
+    let config_values: Vec<&str> = row
+        .values
+        .iter()
+        .filter(|v| v.kind == "config")
+        .map(|v| v.value.as_str())
+        .collect();
+    assert_eq!(config_values, ["1", "1"], "the batch's own read");
+    drop(hold);
+    let r = sound_report(game, &["mirv_movie_export_sound 0"]);
+    let row = conflict(&r, "mirv_movie_export_sound").expect("a fresh read still conflicts");
+    let config_values: Vec<&str> = row
+        .values
+        .iter()
+        .filter(|v| v.kind == "config")
+        .map(|v| v.value.as_str())
+        .collect();
+    assert_eq!(config_values, ["1", "0"], "fresh outside the hold");
+}

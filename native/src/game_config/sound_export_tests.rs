@@ -303,7 +303,7 @@ fn the_off_warning_names_the_file_an_initial_exec_runs() {
     );
     let text = line(CaptureMode::FrameSequence, Some(&off)).unwrap();
     assert!(
-        text.contains("`quiet.cfg` line 1, run by `exec quiet.cfg` in Initial Commands"),
+        text.contains("`quiet.cfg` line 1 (run by `exec quiet.cfg` in Initial Commands) turns"),
         "{text}"
     );
     assert!(
@@ -321,6 +321,10 @@ fn the_off_warning_in_agr_mode_names_the_agr_s_sound() {
         "{text}"
     );
     assert!(!text.contains("Render Studio"), "{text}");
+    assert!(
+        !text.contains("Blender"),
+        "the Blender page never reads the .wav: {text}"
+    );
 }
 
 #[test]
@@ -336,7 +340,7 @@ fn a_scheduled_before_decides_what_recording_sees() {
     let text = sound_export_line(CaptureMode::FrameSequence, Some(&on), &found).unwrap();
     assert!(text.starts_with("⚠️ **No sound"), "{text}");
     assert!(
-        text.contains("Scheduled Commands, 2 s before each highlight"),
+        text.contains("Scheduled Commands (2 s before each highlight)"),
         "{text}"
     );
     // And a scheduled 1 over a config's 0 records sound.
@@ -381,4 +385,38 @@ fn the_line_for_a_config_reads_its_scheduled_commands_too() {
         ..config_for(&exe, &[])
     };
     assert!(line_for(&config).unwrap().starts_with("⚠️ **No sound"));
+}
+
+/// `config.cfg` runs after `autoexec.cfg` (`docs/goldsrc_dod_quirks.md`,
+/// Command Precedence), so its 0 is what the game ends on, and Studio must
+/// send that 0, never autoexec's 1. Studio sends the config's value again
+/// every batch, so the order of `cfg_scan`'s entry list decides what the
+/// game gets. Draft #2308 puts that list in run order; until it lands this
+/// branch still reads `config.cfg` first.
+#[test]
+#[ignore = "passes once #2308 (start-up configs in run order) is merged; remove this line then"]
+fn a_config_cfg_0_after_an_autoexec_cfg_1_is_never_overridden() {
+    let (root, exe) = fake_game(
+        "sound_autoexec_then_config",
+        "mirv_movie_export_sound 0\n",
+        None,
+    );
+    std::fs::write(
+        root.join("dod").join("autoexec.cfg"),
+        "mirv_movie_export_sound 1\n",
+    )
+    .unwrap();
+    let config = config_for(&exe, &[]);
+    assert_eq!(
+        stated_sound_export(&config).map(|s| s.source),
+        Some(SoundExportSource::Config {
+            file: "config.cfg".to_string(),
+            line: 1,
+        })
+    );
+    assert_eq!(
+        sound_export_default(&config).as_deref(),
+        Some("mirv_movie_export_sound 0"),
+        "the 0 the game ends on stands"
+    );
 }
