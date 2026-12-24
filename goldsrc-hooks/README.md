@@ -565,6 +565,7 @@ remote pipe, waits, `waitfor`/`expect` checks against the console and hook
 logs, and screenshots (a frame recorded by HLAE, so the game can stay behind
 other windows). It always ends the game it started. Reports and screenshots
 go to `game-probe/<timestamp>/` under the folder named by the `DS_TEST_OUT` environment variable (default: `dodstudio-tests` in the system temp folder), or to `--out`.
+The game gets `dod-studio\` in that run folder as the hook's data folder (`DOD_STUDIO_DATA_DIR`), so its log, players table, analyzer cache and window layout stay out of the user's own `%APPDATA%\dod-studio`, and it reads no Studio settings from there; `--owner-data`, or `DOD_STUDIO_DATA_DIR` already set to a full path, keeps the folder that would be used without the probe (#2038).
 
 It refuses to run unless Steam is signed into the one account in-game tests
 may use -- named in a local file outside the repo,

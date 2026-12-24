@@ -387,7 +387,7 @@ Command-line only: `setup_tools.py`, the per-type scripts, `--also` and `--extra
 | Demo type | "HLTV" if any HLTV message or camera-moving director command appears, else "POV". DoD Studio's own injected commands don't count, so a patched batch copy stays POV (#351), and so do the bookmarks of a Launch Preview copy from before #2269. |
 | Kill positions | Where both players stood at each kill, and the distance between them, from a replay of the entity snapshots (#448). The recording player's own position comes from its client data. On a POV demo, enemies out of the recorder's view have no position. |
 
-Analyses are cached as JSON in `%APPDATA%\dod-studio\analyzer_cache\v<N>\`, keyed by path and invalidated by size and modified time.
+Analyses are cached as JSON in `%APPDATA%\dod-studio\analyzer_cache\v<N>\`, keyed by path and invalidated by size and modified time. A demo pointed at its moved file (same file key) takes its entry with it, from an older schema folder too, and its match and half come back without a scan (#1973).
 
 ### 7.3 Highlights
 
