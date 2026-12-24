@@ -277,15 +277,16 @@ pub fn plays_primer(hook_dll: bool) -> bool {
 /// Side effects, in the game's folder: removes the previous batch's cfg
 /// files, writes `dodstudio_helper.cfg`, makes the `_route_<N>` junctions
 /// (or, when each clip routes through its own, its `_take_<demo>_b<N>`
-/// link, [`live_routes`]) and the session folders, and in AGR mode every
-/// block's take folder.
+/// link, [`live_routes`]) and the session folders (neither in OBS mode,
+/// [`RouteLinks`]), and in AGR mode every block's take folder.
 /// Logs a warning for rolls shorter than the capture needs, a note for each
 /// Scheduled Command that runs during fast-forward and each post-roll cut at
 /// a demo's end.
 ///
 /// Errors when `game_path` has no parent folder or `primary_media_dir` is
-/// unset (`NotFound`), when a block fits on no capture drive, and when a
-/// folder or the helper cfg can't be made.
+/// unset (`NotFound`), when a block fits on no capture drive, when a
+/// `_route_<N>` name beside the game is taken by a real folder or a file
+/// (#2350), and when a folder or the helper cfg can't be made.
 pub fn build_batch_queue(
     raw_streaks: Vec<CaptureStreak>,
     config: &PatcherConfig,
@@ -296,34 +297,46 @@ pub fn build_batch_queue(
         config,
         global_arrays,
         alloc::plannable_free_bytes,
+        RouteLinks::Make,
     )
+}
+
+/// Whether a batch's build makes the folder links beside `hl.exe` that the
+/// game records through: each capture drive's `_route_<N>`
+/// ([`make_route_junctions`]), or a live batch's per-clip links
+/// ([`make_take_links`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RouteLinks {
+    /// A capture batch: they are made, except in OBS mode, where OBS writes
+    /// its own file and the game records nothing through them.
+    Make,
+    /// A batch that records nothing (Watch in Game): none is made, so a real
+    /// folder of a link's name beside the game neither stops it nor is
+    /// touched.
+    None,
 }
 
 /// [`build_batch_queue`] for a batch that records nothing: Watch in Game
 /// (#2113), which plays a highlight as its capture would. The plan is the
 /// capture's, but no drive needs room for a take, so none is refused for
-/// lack of it, and the `_route_<N>` junctions and session folders the plan
-/// made under `config.capture_directories` (which the caller points at a
-/// scratch folder of its own) are taken out again at once: the watch's batch
-/// file has no line that records through them (`patch::watch_batch`).
+/// lack of it, and no folder link is made beside the game
+/// ([`RouteLinks::None`]): the watch's batch file has no line that records
+/// through one (`patch::watch_batch`). So a real `_route_<N>` folder there
+/// (#2350) neither stops a watch nor is touched by it.
 pub fn build_watch_queue(
     raw_streaks: Vec<CaptureStreak>,
     config: &PatcherConfig,
 ) -> Result<Vec<PatchJob>, std::io::Error> {
     // Room on every drive, far from overflowing any sum the planner makes.
     const ROOM: u64 = u64::MAX / 4;
-    let planned = build_batch_queue_with(
+    build_batch_queue_with(
         raw_streaks,
         config,
         &std::collections::HashMap::new(),
         |_| Some(ROOM),
-    );
-    let root = game_root(config);
-    for idx in 0..config.capture_directories.len() {
-        let _ = std::fs::remove_dir(root.join(drive_route(idx)));
-    }
-    remove_take_links(&root);
-    planned.map(|(jobs, _)| jobs)
+        RouteLinks::None,
+    )
+    .map(|(jobs, _)| jobs)
 }
 
 /// [`build_batch_queue`] with each capture directory's free bytes read from
@@ -334,6 +347,7 @@ pub(super) fn build_batch_queue_with(
     config: &PatcherConfig,
     global_arrays: &std::collections::HashMap<std::path::PathBuf, std::sync::Arc<Vec<f32>>>,
     free_of: impl FnMut(&std::path::Path) -> Option<u64>,
+    route_links: RouteLinks,
 ) -> Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>), std::io::Error> {
     let passes = plan_batch(&raw_streaks, config);
     warn_short_rolls(config);
@@ -407,13 +421,23 @@ pub(super) fn build_batch_queue_with(
         .iter()
         .flat_map(|j| j.blocks.iter().map(|b| b.drive_index))
         .collect();
-    if batch_live {
-        make_take_links(&jobs)?;
-        crate::log_markdown(&crate::messages::live_routes_on(
-            jobs.iter().map(|j| j.blocks.len()).sum(),
-        ));
-    } else {
-        make_route_junctions(config, &utilized_drives)?;
+    // OBS mode records through no link: the game only echoes a marker at a
+    // block's start and OBS writes its own file (`helper_cfg`).
+    let route_links = match route_links {
+        RouteLinks::Make if config.capture_mode == crate::patch::CaptureMode::Obs => {
+            RouteLinks::None
+        }
+        other => other,
+    };
+    match route_links {
+        RouteLinks::None => {}
+        RouteLinks::Make if batch_live => {
+            make_take_links(&jobs)?;
+            crate::log_markdown(&crate::messages::live_routes_on(
+                jobs.iter().map(|j| j.blocks.len()).sum(),
+            ));
+        }
+        RouteLinks::Make => make_route_junctions(config, &utilized_drives)?,
     }
     make_agr_take_folders(config, &jobs)?;
     write_helper_cfg(&dod_dir, &helper_cfg)?;

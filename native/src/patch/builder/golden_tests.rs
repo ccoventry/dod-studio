@@ -213,6 +213,7 @@ pub(super) fn build_golden_batch(
         config,
         &std::collections::HashMap::new(),
         |_| Some(CAPTURE_DRIVE_FREE),
+        RouteLinks::Make,
     )
     .expect("the golden batch builds")
 }
@@ -385,6 +386,7 @@ fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
         &config,
         &std::collections::HashMap::new(),
         |_| Some(0),
+        RouteLinks::Make,
     );
     assert!(refused.is_err(), "a capture with no room is refused");
 
@@ -401,8 +403,51 @@ fn a_watch_plans_the_captures_batch_without_room_and_leaves_no_junction() {
         .unwrap()
     };
     assert_eq!(file(&jobs), file(&captured), "the same plan as a capture");
-    // The capture planned just above made its junction again: a watch's
-    // own build takes it out.
+    // The capture planned just above made its junction (a capture batch's
+    // guard unlinks it at the batch's end); a watch makes none of its own.
+    let route = root.join("game").join(drive_route(0));
+    crate::sys::junction::remove(&route).unwrap();
     build_watch_queue(streaks, &config).unwrap();
-    assert!(!root.join("game").join(drive_route(0)).exists());
+    assert!(!route.exists());
+}
+
+/// #2350: Watch in Game records nothing, so it makes no `_route_<N>` link,
+/// and a real `_route_0` with a file in it and an empty real `_route_1`
+/// neither stop it nor are touched. (It used to be refused with a capture
+/// batch's message, and its clean-up deleted the empty folder.)
+#[test]
+fn a_watch_plans_past_a_real_route_folder_and_leaves_it() {
+    let root = Scratch::new("batch_watch_real_route");
+    let mut config = config(&root, CaptureMode::FrameSequence);
+    config.capture_directories = vec![root.join("takes"), root.join("takes_2")];
+    let full = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&full).unwrap();
+    let take = full.join("take.avi");
+    std::fs::write(&take, b"take").unwrap();
+    let empty = root.join("game").join(drive_route(1));
+    std::fs::create_dir_all(&empty).unwrap();
+
+    build_watch_queue(payload(), &config).expect("a watch plans past the folders");
+
+    assert_eq!(std::fs::read(&take).unwrap(), b"take");
+    assert!(!crate::sys::junction::is_junction(&full));
+    assert!(empty.is_dir(), "an empty real folder stays too");
+}
+
+/// #2350: an OBS-mode batch records through no `_route_<N>` link (the game
+/// only echoes a marker, and OBS writes its own file), so a real `_route_0`
+/// with a file in it doesn't stop it and stays as it was.
+#[test]
+fn an_obs_batch_builds_past_a_real_route_folder_and_leaves_it() {
+    let root = Scratch::new("batch_obs_real_route");
+    let config = config(&root, CaptureMode::Obs);
+    let route = root.join("game").join(drive_route(0));
+    std::fs::create_dir_all(&route).unwrap();
+    let take = route.join("take.avi");
+    std::fs::write(&take, b"take").unwrap();
+
+    build_golden_batch(&payload(), &config);
+
+    assert_eq!(std::fs::read(&take).unwrap(), b"take");
+    assert!(!crate::sys::junction::is_junction(&route));
 }

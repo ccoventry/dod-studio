@@ -3161,8 +3161,56 @@ fn a_stale_route_junction_is_replaced() {
     crate::sys::junction::remove(&route).unwrap();
 }
 
+/// A `_route_0` junction whose target is gone (a crashed batch's, whose
+/// session folder was removed since) is still a junction: it is replaced,
+/// not taken for a real folder, which would stop every batch.
+#[cfg(windows)]
+#[test]
+fn a_route_junction_whose_target_is_gone_is_replaced() {
+    let root = Scratch::new("route_dangling_link");
+    let config = route_config(&root);
+    let old = root.join("caps").join("old");
+    std::fs::create_dir_all(&old).unwrap();
+    let route = root.join("game").join("_route_0");
+    crate::sys::junction::create(&route, &old).unwrap();
+    std::fs::remove_dir_all(&old).unwrap();
+
+    make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap();
+
+    std::fs::write(root.join("caps").join("session_1").join("take.avi"), b"x").unwrap();
+    assert!(
+        route.join("take.avi").is_file(),
+        "the link points at the new session"
+    );
+    crate::sys::junction::remove(&route).unwrap();
+}
+
+/// A session folder that can't be made (here the capture directory is a
+/// file) stops the build with an error naming it, and no `_route_0` is
+/// made: a link to a folder that isn't there would lose that drive's takes
+/// with nothing in the log.
+#[cfg(windows)]
+#[test]
+fn a_session_folder_that_cant_be_made_stops_the_build() {
+    let root = Scratch::new("route_no_session_folder");
+    let config = route_config(&root);
+    std::fs::write(root.join("caps"), b"not a folder").unwrap();
+
+    let err = make_route_junctions(&config, &std::collections::HashSet::from([0])).unwrap_err();
+
+    let session = std::path::absolute(root.join("caps"))
+        .unwrap()
+        .join("session_1");
+    assert!(
+        err.to_string().contains(&session.display().to_string()),
+        "the error names the folder: {err}"
+    );
+    assert!(std::fs::symlink_metadata(root.join("game").join("_route_0")).is_err());
+}
+
 /// #2350: the workspace's guard leaves a real `_route_N` folder, with takes
-/// in it or empty, alone when the batch ends, and still unlinks a junction.
+/// in it or empty, alone when the batch ends, and still unlinks a junction,
+/// one whose target is gone too.
 #[cfg(windows)]
 #[test]
 fn the_workspace_guard_leaves_a_real_route_folder_alone() {
@@ -3177,12 +3225,17 @@ fn the_workspace_guard_leaves_a_real_route_folder_alone() {
     crate::sys::junction::create(&link, &target).unwrap();
     let empty = game.join("_route_2");
     std::fs::create_dir_all(&empty).unwrap();
+    let gone = root.join("gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    let dangling = game.join("_route_3");
+    crate::sys::junction::create(&dangling, &gone).unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
 
     drop(WorkspaceGuard {
         session_junction: game.join("session_junction"),
         exit_trigger: game.join("exit_trigger"),
         pool_junctions: vec![],
-        route_junctions: vec![real.clone(), link.clone(), empty.clone()],
+        route_junctions: vec![real.clone(), link.clone(), empty.clone(), dangling.clone()],
         scratch: crate::shared::paths::ScratchClear::default(),
     });
 
@@ -3190,4 +3243,8 @@ fn the_workspace_guard_leaves_a_real_route_folder_alone() {
     assert!(empty.is_dir(), "an empty real folder is not removed either");
     assert!(!link.exists(), "the junction is unlinked");
     assert!(target.is_dir(), "what the junction pointed at stays");
+    assert!(
+        std::fs::symlink_metadata(&dangling).is_err(),
+        "a junction whose target is gone is unlinked"
+    );
 }

@@ -64,7 +64,7 @@ fn unlink_batch_link(path: &std::path::Path) {
     match std::fs::symlink_metadata(path) {
         Ok(_) if crate::sys::junction::is_junction(path) => {
             if let Err(e) = crate::sys::junction::remove(path) {
-                crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
+                crate::log_markdown(&crate::messages::batch_links::cleanup_link_failed(
                     path.display(),
                     e,
                 ));
@@ -74,7 +74,7 @@ fn unlink_batch_link(path: &std::path::Path) {
             path.display(),
         )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => crate::log_markdown(&crate::messages::cleanup_pool_junction_failed(
+        Err(e) => crate::log_markdown(&crate::messages::batch_links::cleanup_link_failed(
             path.display(),
             e,
         )),
@@ -88,9 +88,12 @@ fn unlink_batch_link(path: &std::path::Path) {
 /// from an earlier batch is replaced.
 ///
 /// Errors, before any link is made, when a `_route_<N>` name is taken by a
-/// real folder (empty or not) or a file ([`clear_route_link`]), and when a
-/// capture directory's path can't be made absolute. A junction that fails to
-/// link is only logged (#1915), since its drive's takes won't arrive.
+/// real folder (empty or not), a file or another kind of link
+/// ([`clear_route_link`]), when a capture directory's path can't be made
+/// absolute, and when a session folder can't be made (a link to a folder
+/// that isn't there would lose that drive's takes unseen). A junction that
+/// fails to link is only logged (#1915), since its drive's takes won't
+/// arrive.
 pub(super) fn make_route_junctions(
     config: &PatcherConfig,
     drives: &std::collections::HashSet<usize>,
@@ -109,6 +112,9 @@ pub(super) fn make_route_junctions(
     for (junction_path, _) in &routes {
         clear_route_link(junction_path)?;
     }
+    // Every session folder is made next, so one that can't be stops the
+    // batch with no link of this batch made either.
+    let mut links = Vec::with_capacity(routes.len());
     for (junction_path, out_dir) in routes {
         let absolute_drive = std::path::absolute(out_dir)?;
         let session_dir = if !config.session_id.is_empty() {
@@ -116,11 +122,15 @@ pub(super) fn make_route_junctions(
         } else {
             absolute_drive
         };
-
-        if !session_dir.exists() {
-            let _ = std::fs::create_dir_all(&session_dir);
-        }
-
+        std::fs::create_dir_all(&session_dir).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                crate::messages::batch_links::session_folder_not_made(session_dir.display(), &e),
+            )
+        })?;
+        links.push((junction_path, session_dir));
+    }
+    for (junction_path, session_dir) in links {
         if let Err(e) = link_junction(&junction_path, &session_dir) {
             crate::log_markdown(&e.line(&junction_path, &session_dir));
         }
@@ -129,12 +139,13 @@ pub(super) fn make_route_junctions(
 }
 
 /// Clears the name `path` for a `_route_<N>` link: a junction left from an
-/// earlier batch is unlinked (what it points at stays), and nothing there is
-/// fine. A real folder, empty or not, or a file is refused with an error
-/// naming it and is never removed: the game makes such a folder when it
-/// records through a missing link, so it may hold takes, and with it in the
-/// way every take of the batch would land there and be reported failed
-/// (#2350).
+/// earlier batch is unlinked (what it points at stays, and a junction whose
+/// target is gone is still one), and nothing there is fine. A real folder,
+/// empty or not, a file or another kind of link (a directory symlink, which
+/// Studio never makes) is refused with an error naming it and is never
+/// removed: the game makes such a folder when it records through a missing
+/// link, so it may hold takes, and with it in the way every take of the
+/// batch would land there and be reported failed (#2350).
 fn clear_route_link(path: &std::path::Path) -> std::io::Result<()> {
     let not_cleared = |e: std::io::Error| {
         std::io::Error::new(

@@ -2003,13 +2003,6 @@ pub fn cleanup_session_junction_failed(
     format!("[cleanup] Failed to remove session_junction {path}: {why}")
 }
 
-pub fn cleanup_pool_junction_failed(
-    path: impl std::fmt::Display,
-    why: impl std::fmt::Display,
-) -> String {
-    format!("[cleanup] Failed to remove pool junction {path}: {why}")
-}
-
 pub fn cleanup_exit_trigger_failed(
     path: impl std::fmt::Display,
     why: impl std::fmt::Display,
