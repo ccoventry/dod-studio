@@ -295,6 +295,7 @@ export const CAPTURE_CONFIG_STRINGS = {
     OUTPUT_DIR_PLACEHOLDER: 'Capture output directory path...',
     // The chip at the end of each Capture Output row (#25).
     OUTPUT_ROW_CHECKING: 'Checking…',
+    outputRowsCheckedLog: (folders, bad, ms) => `Capture Output: checked ${counted(folders, 'folder', 'folders')}, ${bad} with a problem, in ${ms} ms`,
     OUTPUT_ROW_OK: 'Found',
     OUTPUT_ROW_WILL_BE_CREATED: 'Will be created',
     OUTPUT_ROW_WILL_BE_CREATED_TITLE: 'This folder does not exist yet, but its drive does, so it is created when a capture first writes to it. Check the spelling if you meant an existing folder.',

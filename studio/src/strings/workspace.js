@@ -344,7 +344,7 @@ export const WORKSPACE_STRINGS = {
     // What a rescan did with the highlights' work (rescan_carry.js).
     rescanCarryToast: (kept, total) => kept === total
       ? `Rescan kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
-      : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the new scan; their marks and notes are listed in the activity log (View Logs).`,
+      : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the new scan; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
     rescanCarryLog: (kept, total, demos) => `[rescan] kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')} across ${counted(demos, 'demo', 'demos')}`,
     rescanDemoLog: (name) => `[rescan] ${name}:`,
     rescanNarrowedLog: (time, player) => `[rescan]   ${time} ${player}: the new scan splits its Kill Range over two highlights; kept on the one holding most of its kills`,
@@ -360,7 +360,7 @@ export const WORKSPACE_STRINGS = {
     // What happened to the original's highlight work (split_carry.js).
     splitCarryToast: (name, kept, total) => kept === total
       ? `${name}: kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
-      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the split demos; their marks and notes are listed in the activity log (View Logs).`,
+      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the split demos; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
     splitCarryLog: (name, kept, total, pieces) => `[split] ${name} -> ${pieces.join(', ')}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     splitNarrowedLog: (time, player, piece) => `[split]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
     splitUncarriedLog: (time, player, timeline, reason, work) => `[split]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
@@ -475,14 +475,12 @@ export const WORKSPACE_STRINGS = {
     CLEAR_ALL_ANYWAY: 'Clear All Anyway',
     REMOVE_ANYWAY: 'Remove Anyway',
     CLEAR_ANYWAY_DEFAULT: 'Clear Anyway',
-    DEMO_SINGULAR: 'demo',
-    DEMO_PLURAL: 'demos',
     VERB_REMOVES: 'removes',
-    clearSummaryTracked: (verb, count, plural, trackedCount) => `This ${verb} ${count} ${plural} — ${trackedCount} of them have tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.`,
-    clearSummaryUntracked: (verb, count, plural) => `This ${verb} ${count} ${plural}. None currently have tracked work on them. This cannot be undone.`,
+    clearSummaryTracked: (verb, count, trackedCount) => `This ${verb} ${counted(count, 'demo', 'demos')} — ${plural(count, 'it has', `${trackedCount} of them ${plural(trackedCount, 'has', 'have')}`)} tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.`,
+    clearSummaryUntracked: (verb, count) => `This ${verb} ${counted(count, 'demo', 'demos')}. ${plural(count, 'It has no tracked work on it.', 'None currently have tracked work on them.')} This cannot be undone.`,
 
     NO_DEMOS_SELECTED: 'No demos selected — check rows in the queue first.',
-    allSelectedHiddenToast: (count) => `All ${count} selected ${plural(count, 'demo is', 'demos are')} hidden by the current search — nothing visible to remove.`,
+    allSelectedHiddenToast: (count) => `${plural(count, 'The selected demo is', `All ${count} selected demos are`)} hidden by the current search — nothing visible to remove.`,
     hiddenCheckedNote: (count) => ` (${count} other selected ${plural(count, 'demo', 'demos')} hidden by the search filter ${plural(count, 'was', 'were')} left untouched)`,
     removeSelectedConfirm: (count, hiddenNote) => `Remove ${count} selected ${plural(count, 'demo', 'demos')} from the queue?${hiddenNote}`,
     removedSelectedToast: (savedFirst, count, hiddenNote) => `${savedFirst ? 'Saved, then removed' : 'Removed'} ${counted(count, 'demo', 'demos')} from the queue.${hiddenNote}`,

@@ -1,7 +1,7 @@
 // strings/repair.js: the app's text for splitting and repairing demo files.
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
-import { counted } from '../plural.js';
+import { counted, plural } from '../plural.js';
 
 // A demo cut off before its end (#1983), in the owner's words, the same
 // everywhere Studio says it. Why the console refuses one, and what else the
@@ -100,6 +100,9 @@ export const REPAIR_STRINGS = {
     NOTHING_TICKED: 'Tick at least one demo to repair.',
     repairingN: (i, n, name) => `Repairing ${i} of ${n}: ${name}`,
     repairedN: (done, n) => `Repaired ${done} of ${n} demo${n === 1 ? '' : 's'}.`,
+    // repair_pane.js's activity-log lines for a run over the ticked demos.
+    auditorRepairStartLog: (n) => `[repair] Auditor: repairing ${n} checked ${plural(n, 'demo', 'demos')}`,
+    auditorRepairDoneLog: (done, n, elapsed) => `[repair] Auditor: ${done} of ${n} checked ${plural(n, 'demo', 'demos')} repaired in ${elapsed}`,
     // A repair's progress line, one per step (analysis::repair::RepairStep).
     STEP: {
       finding_holes: 'Finding the gaps',
@@ -173,7 +176,7 @@ export const REPAIR_STRINGS = {
     queueNotSaved: (name, why) => `${name} was not repaired: ${why}`,
     carryToast: (name, kept, total) => kept === total
       ? `${name}: kept the marks, notes, status and kill ranges of all ${total} highlight${total === 1 ? '' : 's'} with work on them.`
-      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the repaired demo; their marks and notes are listed in the activity log (View Logs).`,
+      : `${name}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the repaired demo; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
     carryLog: (name, kept, total, repaired) => `[repair] ${name} -> ${repaired}: kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}`,
     narrowedLog: (time, player, piece) => `[repair]   ${time} ${player}: its Kill Range spans two highlights in ${piece}; kept on the one holding most of its kills`,
     uncarriedLog: (time, player, timeline, reason, work) => `[repair]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,

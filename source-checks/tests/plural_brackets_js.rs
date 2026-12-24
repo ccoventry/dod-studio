@@ -194,14 +194,20 @@ fn strings(src: &str) -> Strings {
     }
 }
 
-/// Byte offsets in `text` of a letter followed by `(s)`, `(es)` or `(ies)`.
+/// Byte offsets in `text` (one string, or one stretch of template text) of
+/// `(s)`, `(es)` or `(ies)`, in any case, after a letter or at the text's
+/// start: there the word is in the code before it (`${kind}(s)`,
+/// `'demo' + '(s)'`).
 fn bracketed_plurals(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     for (i, _) in text.match_indices('(') {
         let rest = &text[i..];
-        let bracketed = ["(s)", "(es)", "(ies)"].iter().any(|f| rest.starts_with(f));
-        if bracketed && i > 0 && bytes[i - 1].is_ascii_alphabetic() {
+        let bracketed = ["(s)", "(es)", "(ies)"].iter().any(|f| {
+            rest.get(..f.len())
+                .is_some_and(|p| p.eq_ignore_ascii_case(f))
+        });
+        if bracketed && (i == 0 || bytes[i - 1].is_ascii_alphabetic()) {
             out.push(i);
         }
     }
@@ -262,6 +268,10 @@ fn finds_bracketed_plurals_in_strings_and_templates() {
     assert_eq!(find_hits("const a = \"a match(es)\";"), vec![1]);
     assert_eq!(find_hits("const a = `\n${n} entr(ies)`;"), vec![2]);
     assert_eq!(find_hits("const a = `${f(`${n} take(s)`)}`;"), vec![1]);
+    assert_eq!(find_hits("const a = `${n} ${kind}(s)`;"), vec![1]);
+    assert_eq!(find_hits("const a = 'demo' + '(s)';"), vec![1]);
+    assert_eq!(find_hits("const a = 'Take(S)';"), vec![1]);
+    assert_eq!(find_hits("const a = 'MATCH(ES)';"), vec![1]);
 }
 
 #[test]

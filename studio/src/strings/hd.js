@@ -61,9 +61,9 @@ export const HD_STRINGS = {
     // Asset types, as the hook's folder names.
     TYPE_NAMES: { world: 'Map textures', models: 'Model skins', sprites: 'Sprites', decals: 'Decals', detail: 'Detail textures', sky: 'Skies' },
     NOTHING_BUILT: 'Nothing yet',
-    cellSummary: (files, size) => `${counted(files.toLocaleString(), 'file', 'files')}, ${size}`,
+    cellSummary: (files, size) => `${files.toLocaleString()} ${plural(files, 'file', 'files')}, ${size}`,
     // #426: how much of the game a style covers.
-    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${counted(most.toLocaleString(), 'file', 'files')}, ${size}`,
+    cellSummaryOf: (files, most, size) => `${files.toLocaleString()} of ${most.toLocaleString()} ${plural(most, 'file', 'files')}, ${size}`,
     CELL_OF_TITLE: 'Fewer files than the fullest style has for this type. Wherever this style has none, the game shows the stock texture.',
     largestSize: (width, height) => `up to ${width}×${height}`,
     LARGEST_SIZE_TITLE: "The size of this style's biggest file of this type.",

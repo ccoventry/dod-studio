@@ -115,6 +115,11 @@ export const RENDER_STRINGS = {
     RELINK_NOT_A_PROJECT: 'not a project file',
     relinkBackupFailed: (path, err) => `Couldn't read ${path} as a project file: ${err}`,
     relinkWriteFailed: (err) => `Couldn't save the relink list: ${err}`,
+    // vegas_relink_export.js's activity-log lines.
+    relinkBackupReadLog: (matched, unmatched) => `[vegas-relink] backup read: ${counted(matched, 'render', 'renders')} matched, ${unmatched} not in this project`,
+    RELINK_TARGETS_UNCHECKED_NOTE: 'the new files could not be checked',
+    relinkTargetsMissingNote: (missing) => `${missing} new ${plural(missing, 'file', 'files')} not there`,
+    relinkSavedLog: (path, moved, reused, missingNote, ms) => `[vegas-relink] saved ${path}: ${moved} moved, ${reused} ${plural(reused, 'name', 'names')} reused by more than one video, ${missingNote}, in ${ms} ms`,
     relinkDone: ({ moved, reused = 0, missingTargets = 0, checkFailed = false }) => {
       const parts = [`${moved} moved video${moved === 1 ? '' : 's'}`];
       const notes = [];
@@ -126,6 +131,7 @@ export const RENDER_STRINGS = {
     exportEdlProbing: (count) => `Reading the length of ${count} video${count === 1 ? '' : 's'} for the EDL…`,
     exportEdlDone: (count, skipped, nameplates = 0) => `EDL saved (${count} clip${count === 1 ? '' : 's'}${nameplates > 0 ? `, ${nameplates} with a nameplate` : ''}${skipped > 0 ? `, ${skipped} left out: FFmpeg couldn't read the length` : ''})`,
     exportEdlFailed: (err) => `Couldn't save the EDL: ${err}`,
+    exportEdlLog: (clips, skipped) => `Exported VEGAS EDL: ${counted(clips, 'clip', 'clips')}, ${skipped} left out`,
     // #429: the clip manifest beside the EDL, for the nameplate script.
     exportManifestFailed: (err) => `The EDL is saved, but the clip list for the nameplate script isn't: ${err}`,
     CODEC_HUFFYUV: 'HuffYUV (Lossless, AVI)',
@@ -178,6 +184,8 @@ export const RENDER_STRINGS = {
     CANCEL_SELECTED_TITLE: 'Stop the ticked rows that are rendering or queued.',
     cancelQueued: (n) => `Cancel Queued (${n})`,
     CANCEL_QUEUED_TITLE: 'Stop every row that is waiting to render. Rows already rendering keep going.',
+    cancelQueuedClickedLog: (queued) => `[render] Cancel Queued clicked with ${queued} queued ${plural(queued, 'row', 'rows')}`,
+    cancelQueuedDoneLog: (n) => `[render] Cancel Queued: ${counted(n, 'row', 'rows')} cancelled`,
     retrySelected: (n) => `Retry (${n})`,
     RETRY_SELECTED_TITLE: 'Queue the ticked rows that finished, failed or were cancelled again.',
     removeSelected: (n) => `Remove (${n})`,

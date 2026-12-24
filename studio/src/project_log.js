@@ -40,7 +40,7 @@ export function batchRefusedLine() {
 
 /** What the search for a project's missing demos found. */
 export function missingDemosLine(checked, missing, foundElsewhere) {
-  if (missing === 0) return `[project] all ${checked} ${plural(checked, 'demo is', 'demos are')} where the project says`;
+  if (missing === 0) return `[project] ${plural(checked, 'the 1 demo is', `all ${checked} demos are`)} where the project says`;
   return `[project] ${missing} of ${counted(checked, 'demo', 'demos')} ${plural(missing, 'is', 'are')} missing, ${foundElsewhere} found elsewhere`;
 }
 

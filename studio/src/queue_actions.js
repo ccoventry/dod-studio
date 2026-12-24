@@ -85,7 +85,6 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
 
   function requestTrackedClearConfirmation(targets, { title, verb, filterNote, confirmLabel }) {
     const trackedCount = targets.filter(isDemoTracked).length;
-    const plural = targets.length === 1 ? STRINGS.MAIN.DEMO_SINGULAR : STRINGS.MAIN.DEMO_PLURAL;
     const titleEl = document.querySelector('#clear-all-title');
     if (titleEl) titleEl.textContent = title;
     const confirmBtnEl = document.querySelector('#clear-all-confirm-btn');
@@ -93,8 +92,8 @@ export function createQueueActions({ getDemos, replaceDemos, saveProjectSession,
     const summaryEl = document.querySelector('#clear-all-summary');
     if (summaryEl) {
       summaryEl.textContent = (trackedCount > 0
-        ? STRINGS.MAIN.clearSummaryTracked(verb, targets.length, plural, trackedCount)
-        : STRINGS.MAIN.clearSummaryUntracked(verb, targets.length, plural)
+        ? STRINGS.MAIN.clearSummaryTracked(verb, targets.length, trackedCount)
+        : STRINGS.MAIN.clearSummaryUntracked(verb, targets.length)
       ) + (filterNote || '');
     }
     // Save Session First writes the open project, so it says which (#1747).

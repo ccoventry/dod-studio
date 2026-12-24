@@ -20,9 +20,11 @@ const CATALOG = [
   ['MAIN.relocatedDemosToast', (n) => [n], 'Updated the location of 1 moved demo.', 'Updated the location of 2 moved demos.'],
   ['MAIN.missingDemosToast', (n) => [names(n)], '1 demo in this project could not be found: a.dem. Its highlights can\'t be captured until it\'s back.', '2 demos in this project could not be found: a.dem, b.dem. Their highlights can\'t be captured until they\'re back.'],
   ['MAIN.leftMissingToast', (n) => [names(n)], 'Left 1 moved demo as missing: a.dem. Each row has a Use found copy button.', 'Left 2 moved demos as missing: a.dem, b.dem. Each row has a Use found copy button.'],
-  ['MAIN.rescanCarryToast', (n) => [0, n], 'Rescan kept the work on 0 of 1 highlight. The other 1 couldn\'t be found in the new scan; their marks and notes are listed in the activity log (View Logs).', 'Rescan kept the work on 0 of 2 highlights. The other 2 couldn\'t be found in the new scan; their marks and notes are listed in the activity log (View Logs).'],
+  ['MAIN.rescanCarryToast', (n) => [0, n], 'Rescan kept the work on 0 of 1 highlight. The other 1 couldn\'t be found in the new scan; its marks and notes are listed in the activity log (View Logs).', 'Rescan kept the work on 0 of 2 highlights. The other 2 couldn\'t be found in the new scan; their marks and notes are listed in the activity log (View Logs).'],
+  ['MAIN.rescanCarryToast', (n) => [2, n + 2], 'Rescan kept the work on 2 of 3 highlights. The other 1 couldn\'t be found in the new scan; its marks and notes are listed in the activity log (View Logs).', 'Rescan kept the work on 2 of 4 highlights. The other 2 couldn\'t be found in the new scan; their marks and notes are listed in the activity log (View Logs).'],
   ['MAIN.rescanCarryLog', (n) => [0, n, n], '[rescan] kept the work on 0 of 1 highlight across 1 demo', '[rescan] kept the work on 0 of 2 highlights across 2 demos'],
-  ['MAIN.splitCarryToast', (n) => ['m.dem', 0, n], 'm.dem: kept the work on 0 of 1 highlight. The other 1 couldn\'t be found in the split demos; their marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 0 of 2 highlights. The other 2 couldn\'t be found in the split demos; their marks and notes are listed in the activity log (View Logs).'],
+  ['MAIN.splitCarryToast', (n) => ['m.dem', 0, n], 'm.dem: kept the work on 0 of 1 highlight. The other 1 couldn\'t be found in the split demos; its marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 0 of 2 highlights. The other 2 couldn\'t be found in the split demos; their marks and notes are listed in the activity log (View Logs).'],
+  ['MAIN.splitCarryToast', (n) => ['m.dem', 2, n + 2], 'm.dem: kept the work on 2 of 3 highlights. The other 1 couldn\'t be found in the split demos; its marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 2 of 4 highlights. The other 2 couldn\'t be found in the split demos; their marks and notes are listed in the activity log (View Logs).'],
   ['MAIN.splitCarryLog', (n) => ['m.dem', 0, n, ['m_1.dem', 'm_2.dem']], '[split] m.dem -> m_1.dem, m_2.dem: kept the work on 0 of 1 highlight', '[split] m.dem -> m_1.dem, m_2.dem: kept the work on 0 of 2 highlights'],
   ['MAIN.captureFirstMapOnly', (n) => [n], '[capture] Capturing only the first map of 1 demo that recorded more than one map; split it to capture the maps after it', '[capture] Capturing only the first map of 2 demos that recorded more than one map; split them to capture the maps after it'],
   ['MAIN.skippedDemosToast', (n) => [skipped(n)], '1 demo could not be read and was skipped: a.dem (too short)', '2 demos could not be read and were skipped: a.dem (too short); b.dem (too short)'],
@@ -32,17 +34,21 @@ const CATALOG = [
   ['MAIN.filterScopeNote', (n) => [0, n], ' (search filter active — only considered 0 of 1 demo in the queue)', ' (search filter active — only considered 0 of 2 demos in the queue)'],
   ['MAIN.removedUntrackedToast', (n) => [n, '', ''], 'Removed 1 untracked demo.', 'Removed 2 untracked demos.'],
   ['MAIN.clearUntrackedLog', (n) => [n, '', '', 'a.dem'], '[queue] Clear Untracked: removed 1 demo. — a.dem', '[queue] Clear Untracked: removed 2 demos. — a.dem'],
-  ['MAIN.allSelectedHiddenToast', (n) => [n], 'All 1 selected demo is hidden by the current search — nothing visible to remove.', 'All 2 selected demos are hidden by the current search — nothing visible to remove.'],
+  ['MAIN.allSelectedHiddenToast', (n) => [n], 'The selected demo is hidden by the current search — nothing visible to remove.', 'All 2 selected demos are hidden by the current search — nothing visible to remove.'],
   ['MAIN.hiddenCheckedNote', (n) => [n], ' (1 other selected demo hidden by the search filter was left untouched)', ' (2 other selected demos hidden by the search filter were left untouched)'],
   ['MAIN.removeSelectedConfirm', (n) => [n, ''], 'Remove 1 selected demo from the queue?', 'Remove 2 selected demos from the queue?'],
   ['MAIN.removedSelectedToast', (n) => [false, n, ''], 'Removed 1 demo from the queue.', 'Removed 2 demos from the queue.'],
   ['MAIN.clearSelectedLog', (n) => [n, '', '', 'a.dem'], '[queue] Clear Selected: removed 1 demo. — a.dem', '[queue] Clear Selected: removed 2 demos. — a.dem'],
+  ['MAIN.clearSummaryUntracked', (n) => ['removes', n], 'This removes 1 demo. It has no tracked work on it. This cannot be undone.', 'This removes 2 demos. None currently have tracked work on them. This cannot be undone.'],
+  ['MAIN.clearSummaryTracked', (n) => ['removes', n, n], 'This removes 1 demo — it has tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.', 'This removes 2 demos — 2 of them have tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.'],
+  ['MAIN.clearSummaryTracked', (n) => ['removes', 3, n], 'This removes 3 demos — 1 of them has tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.', 'This removes 3 demos — 2 of them have tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost. This cannot be undone.'],
   ['MAIN.removeAllConfirm', (n) => [n, ''], 'Remove 1 demo from the queue? It has no tracked work on it.', 'Remove 2 demos from the queue? None have tracked work on them.'],
   ['MAIN.clearedAllToast', (n) => [false, n, ''], 'Cleared 1 demo from the queue.', 'Cleared 2 demos from the queue.'],
   ['MAIN.clearAllLog', (n) => [n, '', '', 'a.dem'], '[queue] Clear All: removed 1 demo. — a.dem', '[queue] Clear All: removed 2 demos. — a.dem'],
   ['RESCAN_RECENT.doneLog', (n) => ['p', n, '1 s', 'b'], '[rescan] p: 1 demo rescanned in 1 s and saved (backup: b)', '[rescan] p: 2 demos rescanned in 1 s and saved (backup: b)'],
   ['RESCAN_RECENT.stoppedLog', (n) => [n], '[rescan] stopped by Cancel; 1 session left as it was', '[rescan] stopped by Cancel; 2 sessions left as they were'],
   ['CAPTURE_CONFIG.importedCfgToast', (n) => [n], 'Imported 1 command from the config.', 'Imported 2 commands from the config.'],
+  ['CAPTURE_CONFIG.outputRowsCheckedLog', (n) => [n, 0, 5], 'Capture Output: checked 1 folder, 0 with a problem, in 5 ms', 'Capture Output: checked 2 folders, 0 with a problem, in 5 ms'],
   ['SETTING_VALUES.shown', (n) => [0, n], '0 of 1 setting shown.', '0 of 2 settings shown.'],
   ['COVERED_DEMOS.leftOutLog', (n) => ['a.dem', n, ['b.dem'], 0], '[copies] not added: a.dem, its 1 highlight is in b.dem', '[copies] not added: a.dem, its 2 highlights are all in b.dem'],
   ['COVERED_DEMOS.replacedLog', (n) => ['a.dem', n, ['b.dem'], 0], '[copies] replaced: a.dem, its 1 highlight is in b.dem', '[copies] replaced: a.dem, its 2 highlights are all in b.dem'],
@@ -76,6 +82,12 @@ const CATALOG = [
   ['RENDER.recoveredStatus', (n) => [n], 'Status: Render batch recovered — 1 take queued', 'Status: Render batch recovered — 2 takes queued'],
   ['RENDER.scanCompleteStatus', (n) => [n], 'Status: Scan complete — 1 take found', 'Status: Scan complete — 2 takes found'],
   ['RENDER.highlightsMarkedRendered', (n) => [n], '1 highlight marked Rendered.', '2 highlights marked Rendered.'],
+  ['RENDER.cancelQueuedClickedLog', (n) => [n], '[render] Cancel Queued clicked with 1 queued row', '[render] Cancel Queued clicked with 2 queued rows'],
+  ['RENDER.cancelQueuedDoneLog', (n) => [n], '[render] Cancel Queued: 1 row cancelled', '[render] Cancel Queued: 2 rows cancelled'],
+  ['RENDER.exportEdlLog', (n) => [n, 0], 'Exported VEGAS EDL: 1 clip, 0 left out', 'Exported VEGAS EDL: 2 clips, 0 left out'],
+  ['RENDER.relinkBackupReadLog', (n) => [n, 0], '[vegas-relink] backup read: 1 render matched, 0 not in this project', '[vegas-relink] backup read: 2 renders matched, 0 not in this project'],
+  ['RENDER.relinkTargetsMissingNote', (n) => [n], '1 new file not there', '2 new files not there'],
+  ['RENDER.relinkSavedLog', (n) => ['r.json', 3, n, 'x', 5], '[vegas-relink] saved r.json: 3 moved, 1 name reused by more than one video, x, in 5 ms', '[vegas-relink] saved r.json: 3 moved, 2 names reused by more than one video, x, in 5 ms'],
   ['RENDER_CLOSE_MODAL.logLine', (n) => [n, true], 'Close asked while 1 render ran: closed, stopping it', 'Close asked while 2 renders ran: closed, stopping them'],
   ['REPORT.filesGoneLog', (n) => [n], 'Report a problem: 1 ticked file was gone when saving; the report says so', 'Report a problem: 2 ticked files were gone when saving; the report says so'],
   ['CAPTURE.takesFoundMissing', (n) => [0, n, { missing: n }], '0/1 take found on disk — 1 missing.', '0/2 takes found on disk — 2 missing.'],
@@ -96,7 +108,10 @@ const CATALOG = [
   ['ANALYZER.killMapCoverage', (n) => [0, n], '0 of 1 death shown.', '0 of 2 deaths shown.'],
   ['SPLIT.readingLengths', (n) => [0, n, 'a.dem'], 'Reading map lengths: 0 of 1 demo (a.dem)', 'Reading map lengths: 0 of 2 demos (a.dem)'],
   ['SPLIT.cancelledListed', (n) => [0, n], 'Cancelled: 0 of 1 demo with more than one map listed.', 'Cancelled: 0 of 2 demos with more than one map listed.'],
-  ['REPAIR.carryToast', (n) => ['m.dem', 0, n], 'm.dem: kept the work on 0 of 1 highlight. The other 1 couldn\'t be found in the repaired demo; their marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 0 of 2 highlights. The other 2 couldn\'t be found in the repaired demo; their marks and notes are listed in the activity log (View Logs).'],
+  ['REPAIR.carryToast', (n) => ['m.dem', 0, n], 'm.dem: kept the work on 0 of 1 highlight. The other 1 couldn\'t be found in the repaired demo; its marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 0 of 2 highlights. The other 2 couldn\'t be found in the repaired demo; their marks and notes are listed in the activity log (View Logs).'],
+  ['REPAIR.carryToast', (n) => ['m.dem', 2, n + 2], 'm.dem: kept the work on 2 of 3 highlights. The other 1 couldn\'t be found in the repaired demo; its marks and notes are listed in the activity log (View Logs).', 'm.dem: kept the work on 2 of 4 highlights. The other 2 couldn\'t be found in the repaired demo; their marks and notes are listed in the activity log (View Logs).'],
+  ['REPAIR.auditorRepairStartLog', (n) => [n], '[repair] Auditor: repairing 1 checked demo', '[repair] Auditor: repairing 2 checked demos'],
+  ['REPAIR.auditorRepairDoneLog', (n) => [0, n, '1 s'], '[repair] Auditor: 0 of 1 checked demo repaired in 1 s', '[repair] Auditor: 0 of 2 checked demos repaired in 1 s'],
   ['REPAIR.carryLog', (n) => ['m.dem', 0, n, 'm_fixed.dem'], '[repair] m.dem -> m_fixed.dem: kept the work on 0 of 1 highlight', '[repair] m.dem -> m_fixed.dem: kept the work on 0 of 2 highlights'],
   ['HD.cellSummary', (n) => [n, '2 MB'], '1 file, 2 MB', '2 files, 2 MB'],
   ['HD.cellSummaryOf', (n) => [0, n, '2 MB'], '0 of 1 file, 2 MB', '0 of 2 files, 2 MB'],
@@ -113,7 +128,7 @@ const PROJECT_LOG_LINES = [
   ['projectSavedLine', (n) => ['p.dodstudio', n], '[project] saved p.dodstudio: 1 demo', '[project] saved p.dodstudio: 2 demos'],
   ['projectOpenedLine', (n) => ['p.dodstudio', n], '[project] opened p.dodstudio: 1 demo', '[project] opened p.dodstudio: 2 demos'],
   ['batchReleasedLine', (n) => [5, n], '[project] the batch ended after 5 ms: released, 1 attempt refused', '[project] the batch ended after 5 ms: released, 2 attempts refused'],
-  ['missingDemosLine', (n) => [n, 0, 0], '[project] all 1 demo is where the project says', '[project] all 2 demos are where the project says'],
+  ['missingDemosLine', (n) => [n, 0, 0], '[project] the 1 demo is where the project says', '[project] all 2 demos are where the project says'],
   ['missingDemosLine', (n) => [3, n, 0], '[project] 1 of 3 demos is missing, 0 found elsewhere', '[project] 2 of 3 demos are missing, 0 found elsewhere'],
   ['missingDemosLine', (n) => [n, n, 0], '[project] 1 of 1 demo is missing, 0 found elsewhere', '[project] 2 of 2 demos are missing, 0 found elsewhere'],
   ['demoFilesRecheckedLine', (n) => [{ checked: n, gone: [], back: [], found: 0, elapsedMs: 5 }], '[project] looked at 1 demo file again in 5 ms: 0 gone, 0 of them found elsewhere; 0 back', '[project] looked at 2 demo files again in 5 ms: 0 gone, 0 of them found elsewhere; 0 back'],
@@ -133,6 +148,20 @@ describe('catalog text with a count (#2302)', () => {
   it.each(CATALOG)('%s says the word that fits 1 and 2', (path, args, one, two) => {
     expect(at(path)(...args(1))).toBe(one);
     expect(at(path)(...args(2))).toBe(two);
+  });
+});
+
+describe('a count shown with toLocaleString (#2302)', () => {
+  it('picks the word by the number, not its formatted text', () => {
+    const toLocaleString = Number.prototype.toLocaleString;
+    // ar-EG writes 1 as "١", which Number() reads as NaN.
+    Number.prototype.toLocaleString = function arabic() { return String(this).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]); };
+    try {
+      expect(STRINGS.HD.cellSummary(1, '2 MB')).toBe('١ file, 2 MB');
+      expect(STRINGS.HD.cellSummaryOf(0, 1, '2 MB')).toBe('٠ of ١ file, 2 MB');
+    } finally {
+      Number.prototype.toLocaleString = toLocaleString;
+    }
   });
 });
 
