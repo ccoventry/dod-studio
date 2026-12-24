@@ -17,9 +17,10 @@
 //! render stored, or for an older build's render its start), so a new
 //! recording or another take at a cleaned-up take's path never reads as its
 //! render. Nor is an OBS take that is not the whole clip
-//! (`obs::take_state::PartialTake`: a late start, a failed stop, a recording
-//! Studio never saw stop, or a state file that can't be read, #2110),
-//! however its render went: only the user deletes that one.
+//! (`obs::take_state::PartialTake`: a late start, the batch's end cutting the
+//! clip (#2115), a failed stop, a recording Studio never saw stop, or a state
+//! file that can't be read, #2110), however its render went: only the user
+//! deletes that one.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
