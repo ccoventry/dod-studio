@@ -1,7 +1,13 @@
 // Tests for src/envelope.mjs. Run with: node --test "relay/tests/*.test.mjs"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BadEnvelope, MAX_ATTACHMENTS, MAX_EVENT_BYTES, checkEnvelope } from '../src/envelope.mjs';
+import {
+  BadEnvelope,
+  MAX_ATTACHMENTS,
+  MAX_CLIENT_REPORT_BYTES,
+  MAX_EVENT_BYTES,
+  checkEnvelope,
+} from '../src/envelope.mjs';
 import { EVENT_ID, attachmentItem, envelope, eventItem } from './report.mjs';
 
 const text = (value) => new TextEncoder().encode(value);
@@ -37,13 +43,13 @@ test('a missing or malformed event ID is refused', () => {
 test('exactly one event is needed', () => {
   refuses(envelope([]), /no event/);
   refuses(envelope([attachmentItem()]), /no event/);
-  refuses(envelope([eventItem(), eventItem()]), /more than one event/);
+  refuses(envelope([eventItem(), eventItem()]), /more than 1 event/);
 });
 
 test('attachments stop at the limit', () => {
   const attachments = (count) => Array.from({ length: count }, () => attachmentItem());
   assert.equal(checkEnvelope(envelope([eventItem(), ...attachments(MAX_ATTACHMENTS)])), EVENT_ID);
-  refuses(envelope([eventItem(), ...attachments(MAX_ATTACHMENTS + 1)]), /too many attachments/);
+  refuses(envelope([eventItem(), ...attachments(MAX_ATTACHMENTS + 1)]), /more than 10 attachment/);
 });
 
 test('an event stops at the size Sentry takes', () => {
@@ -51,8 +57,16 @@ test('an event stops at the size Sentry takes', () => {
   refuses(envelope([eventItem('x'.repeat(MAX_EVENT_BYTES + 1))]), /event too large/);
 });
 
+test("the crate's note of lost reports is accepted beside an event, once and small", () => {
+  const note = (size = 2) => eventItem('x'.repeat(size), { type: 'client_report' });
+  assert.equal(checkEnvelope(envelope([eventItem(), attachmentItem(), note()])), EVENT_ID);
+  refuses(envelope([eventItem(), note(), note()]), /more than 1 client_report/);
+  refuses(envelope([eventItem(), note(MAX_CLIENT_REPORT_BYTES + 1)]), /client_report too large/);
+  refuses(envelope([note()]), /no event/);
+});
+
 test('items Studio never sends are refused', () => {
-  for (const type of ['transaction', 'session', 'client_report', 'constructor', undefined]) {
+  for (const type of ['transaction', 'session', 'constructor', undefined]) {
     refuses(envelope([eventItem(), eventItem('{}', { type })]), /item type/);
   }
   refuses(envelope([eventItem(), attachmentItem('x', { attachment_type: 'event.view_hierarchy' })]), /attachment type/);

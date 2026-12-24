@@ -13,15 +13,20 @@ import { senderKey } from './caps.mjs';
 export const REPORT_PATH = '/api/1/envelope/';
 
 /**
- * Studio's logs are cut to 8 MB each and compress about tenfold; Sentry takes
- * 40 MB. Kept lower than that because the relay holds the report in memory
- * (128 MB, shared by the requests running at once).
+ * Room for a crash dump and every log compressed (four at most, cut to 8 MB
+ * each). Well under Sentry's 40 MB because the relay holds the report in memory
+ * (128 MB, shared by the requests running at once), and so that no report takes
+ * more than a third of the day's cap.
  */
-export const MAX_REPORT_BYTES = 20 * 1024 * 1024;
+export const MAX_REPORT_BYTES = 10 * 1024 * 1024;
 
 const SENTRY_CLIENT = 'dod-studio-relay/1';
 const SENTRY_TIMEOUT_MS = 60 * 1000;
-const RETRY_WHEN_NOT_READY_SECONDS = 3600;
+const RETRY_WHEN_NOT_SET_UP_SECONDS = 3600;
+const RETRY_WHEN_NOT_COUNTED_SECONDS = 60;
+const COUNT_ATTEMPTS = 2;
+/** Stands in for the sender's address, which Cloudflare might otherwise add. */
+const NO_ADDRESS = '0.0.0.0';
 /** How Sentry tells the `sentry` crate to slow down. */
 const RATE_LIMIT_HEADERS = ['Retry-After', 'X-Sentry-Rate-Limits'];
 
@@ -35,12 +40,16 @@ export async function handleRequest(request, env, sendToSentry = fetch) {
   if (pathname === '/') return statusPage(request, sentry !== null);
   if (pathname !== REPORT_PATH) return refuse(404, 'not_found');
   if (request.method !== 'POST') return refuse(405, 'post_only', { Allow: 'POST' });
-  if (!sentry) return refuse(503, 'not_set_up', retryAfter(RETRY_WHEN_NOT_READY_SECONDS));
+  if (!sentry) return refuse(503, 'not_set_up', retryAfter(RETRY_WHEN_NOT_SET_UP_SECONDS));
 
   const wrongHeader = checkHeaders(request.headers);
   if (wrongHeader) return wrongHeader;
+  // Counted before it is read, so a sender over a cap costs no memory.
+  const declared = Number(request.headers.get('Content-Length'));
+  const overCap = await takeFromCaps(request, env, declared);
+  if (overCap) return overCap;
   const body = await request.arrayBuffer();
-  if (body.byteLength > MAX_REPORT_BYTES) return refuse(413, 'too_large');
+  if (body.byteLength !== declared) return refuse(400, 'wrong_length');
 
   let eventId;
   try {
@@ -49,9 +58,6 @@ export async function handleRequest(request, env, sendToSentry = fetch) {
     if (error instanceof BadEnvelope) return refuse(400, 'bad_report', {}, { reason: error.reason });
     throw error;
   }
-
-  const overCap = await takeFromCaps(request, env, body.byteLength);
-  if (overCap) return overCap;
   return forward(body, eventId, sentry, sendToSentry);
 }
 
@@ -68,29 +74,33 @@ function checkHeaders(headers) {
   if (headers.has('Origin')) return refuse(403, 'not_from_browsers');
   // The checks read the envelope as it is.
   if (headers.has('Content-Encoding')) return refuse(415, 'no_content_encoding');
-  const declared = headers.get('Content-Length');
-  if (declared === null) return refuse(411, 'length_required');
-  if (Number(declared) > MAX_REPORT_BYTES) return refuse(413, 'too_large');
+  const length = headers.get('Content-Length');
+  if (!/^\d+$/.test(length ?? '')) return refuse(411, 'length_required');
+  if (Number(length) > MAX_REPORT_BYTES) return refuse(413, 'too_large');
   return null;
 }
 
 /** Counts the report. Returns the refusal when it is over a cap, else null. */
 async function takeFromCaps(request, env, bytes) {
   const sender = senderKey(request.headers.get('CF-Connecting-IP'));
-  let waitSeconds;
-  try {
-    // One object for every sender, so the day's total is one count.
-    waitSeconds = await env.REPORT_CAPS.getByName('all').take(sender, bytes);
-  } catch {
-    // Without a count nothing would protect the quota, so the report waits.
-    return refuse(503, 'caps_unavailable', retryAfter(RETRY_WHEN_NOT_READY_SECONDS));
+  for (let attempt = 1; attempt <= COUNT_ATTEMPTS; attempt += 1) {
+    try {
+      // One object for every sender, so the day's total is one count.
+      const waitSeconds = await env.REPORT_CAPS.getByName('all').take(sender, bytes);
+      return waitSeconds > 0 ? refuse(429, 'too_many_reports', retryAfter(waitSeconds)) : null;
+    } catch {
+      // Cloudflare restarts these objects now and then, and a second call finds
+      // the new one, so one failure means nothing yet.
+    }
   }
-  return waitSeconds > 0 ? refuse(429, 'too_many_reports', retryAfter(waitSeconds)) : null;
+  // Without a count nothing would protect the quota, so the report waits.
+  return refuse(503, 'caps_unavailable', retryAfter(RETRY_WHEN_NOT_COUNTED_SECONDS));
 }
 
 /**
  * Sends the report to Sentry. Only the body goes on: none of the sender's
- * headers do, their address included.
+ * headers do, their address included. Redirects are not followed, since the key
+ * would go with them.
  */
 async function forward(body, eventId, sentry, sendToSentry) {
   let answer;
@@ -99,6 +109,7 @@ async function forward(body, eventId, sentry, sendToSentry) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-sentry-envelope',
+        'CF-Connecting-IP': NO_ADDRESS,
         'X-Sentry-Auth': `Sentry sentry_version=7, sentry_client=${SENTRY_CLIENT}, sentry_key=${sentry.key}`,
       },
       body,

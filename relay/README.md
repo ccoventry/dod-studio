@@ -6,26 +6,28 @@ Nothing sends to it yet: Studio's Send button is a later step of #2147.
 
 ## What it takes
 
-`POST /api/1/envelope/`, which is where the `sentry` crate posts with the DSN `https://<anything>@<relay address>/1`. The body is one Sentry envelope: one event, and up to 10 attachments (files or a minidump). Anything else is refused.
+`POST /api/1/envelope/`, which is where the `sentry` crate posts with the DSN `https://<anything>@<relay address>/1`. The body is one Sentry envelope: one event, up to 10 attachments (files or a minidump), and the crate's own small note of reports it lost, if any. Anything else is refused.
 
 | Limit | Value | Where |
 |---|---|---|
-| One report | 20 MB | `src/relay.mjs` |
+| One report | 10 MB | `src/relay.mjs` |
 | One event | 1 MB | `src/envelope.mjs` |
-| One sender | 5 reports a minute | `src/caps.mjs` |
-| Everyone together | 100 reports and 100 MB a day (UTC) | `src/caps.mjs` |
+| One sender | 5 reports and 10 MB in 10 minutes | `src/caps.mjs` |
+| Everyone together | 100 reports and 30 MB a day (UTC) | `src/caps.mjs` |
 
-The daily cap is what protects Sentry's free quota (5,000 errors and 1 GB of attachments a month) from junk: the relay's address is in a public app, so anyone can post to it. Someone who fills the cap also stops real reports until midnight UTC; Save report still works then.
+The daily cap is what protects Sentry's free quota (5,000 errors and 1 GB of attachments a month) from junk: the relay's address is in a public app, so anyone can post to it. Someone who fills the cap also stops real reports until midnight UTC; Save report still works then. A sender is an IPv4 address or an IPv6 /64.
 
 A refusal is JSON with a fixed `error` word (`src/relay.mjs`), and a `Retry-After` header when waiting helps.
 
 What the code that sends to it has to do:
 - **Set a `User-Agent`.** Cloudflare's Browser Integrity Check, always on for `workers.dev`, can refuse a request without one before the relay runs ([workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)). `reqwest` sends none by default.
-- **Compress the logs before attaching them,** so a report with every log fits in 20 MB. The request itself must not be compressed.
+- **Compress the logs before attaching them,** so a report with every log fits in 10 MB. The request itself must not be compressed.
+- **Read the answer itself, and keep the report unless it is a 200.** The crate's own transports only log what they were told, so they can't say whether a report arrived.
+- **Leave the crate's sessions and tracing off,** as they are by default. Both add things the relay refuses.
 
 ## What it keeps
 
-- **Sender's address:** counted in memory for a minute at most. It is not stored, logged or passed to Sentry.
+- **Sender's address:** counted in memory for 10 minutes at most. It is not stored or logged, and Sentry gets `0.0.0.0` in its place.
 - **Stored:** the day's number of reports and bytes, nothing else.
 - **Logs:** off (`observability` in `wrangler.toml`).
 
@@ -37,21 +39,21 @@ Everything runs on Cloudflare's free plan, and works in a phone's browser. Menu 
 2. **Same page, Create application > GitHub:** connect GitHub, give it only this repository, and pick it.
 3. **On the set-up page:**
    - Project name: `dod-studio-relay`
-   - Branch: `dev`
+   - Branch: `dev`. Cloudflare picks `main` by itself, which has no `relay/` until a release; if the page has no branch field, let the first build fail, set **Settings > Build > Branch control** to `dev`, and retry the build.
    - Root directory: `relay`
    - Build command: empty
    - Deploy command: `npx wrangler@4.177.0 deploy`
-   - Builds for other branches: off
+   - Preview builds (other branches): off
 
    Then **Save and Deploy**.
-4. **Sentry, Settings > Projects > the project > Client Keys (DSN):** copy the DSN.
+4. **Sentry, Settings > Projects > the project > Security & Privacy:** turn on **Prevent Storing of IP Addresses**, and leave the data scrubbers on and **Store Minidumps As Attachments** off. Then, under **Client Keys (DSN)**, copy the DSN.
 5. **Cloudflare, the `dod-studio-relay` Worker > Settings > Variables and Secrets > Add:** type **Secret**, name `SENTRY_DSN`, value the DSN. Then **Deploy**.
-6. **Open the relay's address:** it says `"ready":true` once the DSN is in and reads as one.
+6. **Open the relay's address,** `https://dod-studio-relay.<your subdomain>.workers.dev`: it says `"ready":true` once the DSN is in and reads as one.
 7. **The Worker's Settings > Build > Build watch paths:** include `relay/*` only, so other pushes don't redeploy it.
 
 From a PC instead of steps 2, 3 and 7, in this folder: `npx wrangler@4.177.0 deploy`, which opens a browser to sign in.
 
-- **To change the key:** add the new DSN as `SENTRY_DSN` again, then revoke the old key in Sentry.
+- **To change the key:** edit `SENTRY_DSN` to the new DSN, then revoke the old key in Sentry.
 - **To switch the relay off:** delete `SENTRY_DSN`. It answers 503 and Studio keeps its reports.
 
 ## Working on it

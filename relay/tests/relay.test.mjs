@@ -7,15 +7,17 @@ import { EVENT_ID, attachmentItem, envelope, eventItem } from './report.mjs';
 const KEY = '0123456789abcdef0123456789abcdef';
 const RELAY = 'https://dod-studio-relay.example.workers.dev';
 
-/** The relay's settings, with a caps object that answers `waitSeconds`. */
-function environment({ waitSeconds = 0, dsn = `https://${KEY}@o12.ingest.us.sentry.io/345` } = {}) {
+/** The relay's settings, with a caps object that fails `failures` times, then answers `waitSeconds`. */
+function environment({ waitSeconds = 0, failures = 0, dsn = `https://${KEY}@o12.ingest.us.sentry.io/345` } = {}) {
   const taken = [];
-  const take = async (sender, bytes) => {
-    taken.push({ sender, bytes });
-    if (waitSeconds instanceof Error) throw waitSeconds;
-    return waitSeconds;
-  };
-  return { SENTRY_DSN: dsn, REPORT_CAPS: { getByName: () => ({ take }) }, taken };
+  const getByName = (name) => ({
+    take: async (sender, bytes) => {
+      taken.push({ name, sender, bytes });
+      if (taken.length <= failures) throw new Error('the object restarted');
+      return waitSeconds;
+    },
+  });
+  return { SENTRY_DSN: dsn, REPORT_CAPS: { getByName }, taken };
 }
 
 /** A stand-in for Sentry that keeps what it was sent. */
@@ -62,9 +64,13 @@ test('a report reaches Sentry unchanged, with the relay key and none of the send
   assert.deepEqual(new Uint8Array(sent[0].body), body);
   assert.deepEqual(sent[0].headers, {
     'Content-Type': 'application/x-sentry-envelope',
+    'CF-Connecting-IP': '0.0.0.0',
     'X-Sentry-Auth': `Sentry sentry_version=7, sentry_client=dod-studio-relay/1, sentry_key=${KEY}`,
   });
-  assert.deepEqual(env.taken, [{ sender: '203.0.113.7', bytes: body.byteLength }]);
+  // The key must not follow a redirect, and a report must not hang for ever.
+  assert.equal(sent[0].redirect, 'manual');
+  assert.ok(sent[0].signal instanceof AbortSignal);
+  assert.deepEqual(env.taken, [{ name: 'all', sender: '203.0.113.7', bytes: body.byteLength }]);
 });
 
 test('the status page says whether the key is set, and never the key', async () => {
@@ -98,26 +104,35 @@ test('a body with no length, or one over the limit, is refused', async () => {
   assert.equal((await refusal(noLength)).status, 411);
   const declared = { 'Content-Length': String(MAX_REPORT_BYTES + 1) };
   assert.equal((await refusal(post(envelope(), declared))).status, 413);
-  const understated = post(new Uint8Array(MAX_REPORT_BYTES + 1), { 'Content-Length': '10' });
-  assert.equal((await refusal(understated)).status, 413);
+  assert.equal((await refusal(post(envelope(), { 'Content-Length': 'ten' }))).status, 411);
+  assert.equal((await refusal(post(envelope(), { 'Content-Length': '10' }))).status, 400);
 });
 
-test('a malformed report says why and is not counted', async () => {
+test('a malformed report says why, and counts against its sender', async () => {
   const env = environment();
   const answer = await refusal(post(envelope([attachmentItem()])), env);
   assert.equal(answer.status, 400);
   assert.equal(answer.reason, 'no event');
-  assert.deepEqual(env.taken, []);
+  assert.equal(env.taken.length, 1);
 });
 
-test('a report over a cap is refused with the wait', async () => {
-  const { status, error, retryAfter } = await refusal(post(), environment({ waitSeconds: 42 }));
+test('a report over a cap is refused with the wait, and never read', async () => {
+  const request = post();
+  const { status, error, retryAfter } = await refusal(request, environment({ waitSeconds: 42 }));
+  assert.equal(request.bodyUsed, false);
   assert.deepEqual({ status, error, retryAfter }, { status: 429, error: 'too_many_reports', retryAfter: '42' });
 });
 
 test('when the caps cannot be counted the report waits', async () => {
-  const { status, error } = await refusal(post(), environment({ waitSeconds: new Error('over the free limit') }));
-  assert.deepEqual({ status, error }, { status: 503, error: 'caps_unavailable' });
+  const { status, error, retryAfter } = await refusal(post(), environment({ failures: 2 }));
+  assert.deepEqual({ status, error, retryAfter }, { status: 503, error: 'caps_unavailable', retryAfter: '60' });
+});
+
+test('one failed count is tried again', async () => {
+  const { send, sent } = sentry();
+  const response = await handleRequest(post(), environment({ failures: 1 }), send);
+  assert.equal(response.status, 200);
+  assert.equal(sent.length, 1);
 });
 
 test("Sentry's slow-down headers reach Studio, on a success too", async () => {
