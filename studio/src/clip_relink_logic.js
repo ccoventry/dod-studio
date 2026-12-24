@@ -8,6 +8,7 @@
 import { STRINGS } from './strings.js';
 import { relocateRender } from './take_renders.js';
 import { fileNameOf, folderOf, shortFolder, driveLabel } from './path_display.js';
+import { counted } from './plural.js';
 
 /** Whether a report entry says its video wasn't found anywhere: missing, or
  *  no path, but not a render a later one replaced. */
@@ -80,7 +81,7 @@ export function relinkProgressView(event) {
 
 /** The activity-log line for what the scan changed in the project. */
 export function relinkAppliedLine({ moved, notFound, superseded = 0, changed }, total) {
-  return `[clip-relink] project updated: ${moved} of ${total} video(s) found in a new place, ${notFound} not found, ${superseded} replaced by a later render, ${changed} record(s) changed`;
+  return `[clip-relink] project updated: ${moved} of ${counted(total, 'video', 'videos')} found in a new place, ${notFound} not found, ${superseded} replaced by a later render, ${counted(changed, 'record', 'records')} changed`;
 }
 
 /** The result toast's numbers (`findMovedDone`'s): videos a later render

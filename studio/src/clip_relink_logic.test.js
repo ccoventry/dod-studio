@@ -79,7 +79,7 @@ describe('relinkProgressView', () => {
 describe('relinkAppliedLine', () => {
   it('gives the counts, no paths', () => {
     expect(relinkAppliedLine({ moved: 2, notFound: 1, superseded: 1, changed: 3 }, 5))
-      .toBe('[clip-relink] project updated: 2 of 5 video(s) found in a new place, 1 not found, 1 replaced by a later render, 3 record(s) changed');
+      .toBe('[clip-relink] project updated: 2 of 5 videos found in a new place, 1 not found, 1 replaced by a later render, 3 records changed');
   });
 });
 

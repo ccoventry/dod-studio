@@ -55,7 +55,7 @@ describe('Find Moved Videos', () => {
     ], null);
     expect(rendersOf(index, KEY)[1].output_path).toBe('E:/sorted/renamed.mov');
     expect(markDirty).toHaveBeenCalledTimes(1);
-    expect(io.log.mock.calls[0][0]).toContain('1 of 2 video(s) found in a new place');
+    expect(io.log.mock.calls[0][0]).toContain('1 of 2 videos found in a new place');
     expect(io.toast.mock.calls[0]).toEqual(['Found 1 moved video and pointed the project at it.', 'success']);
     expect(unlisten).toHaveBeenCalled();
   });
@@ -97,7 +97,7 @@ describe('Find Moved Videos', () => {
     expect(options.message).toContain('it was last on D:.');
     expect(options.useLabel(1, 1)).toBe('Forget it');
     expect(markDirty).not.toHaveBeenCalled();
-    expect(io.log).toHaveBeenLastCalledWith('[clip-relink] still-not-found list closed: forgot 0 of 1 video(s)');
+    expect(io.log).toHaveBeenLastCalledWith('[clip-relink] still-not-found list closed: forgot 0 of 1 video');
   });
 
   it('forgets the ticked ones: unsaved, said, and the next scan no longer looks for them (#1866)', async () => {
@@ -130,7 +130,7 @@ describe('Find Moved Videos', () => {
     expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1, 2]);
     expect(markDirty).toHaveBeenCalledTimes(2);
     expect(io.toast.mock.calls.at(-1)).toEqual(['Undone: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… count those 2 videos again.', 'success']);
-    expect(io.log).toHaveBeenLastCalledWith('[clip-relink] forget undone: 2 video(s) listed again');
+    expect(io.log).toHaveBeenLastCalledWith('[clip-relink] forget undone: 2 videos listed again');
   });
 
   it('Undo changes nothing once another project is open, and says so (#1866)', async () => {

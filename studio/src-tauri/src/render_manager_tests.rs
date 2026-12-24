@@ -2074,6 +2074,141 @@ fn a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder() {
     assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Completed);
 }
 
+// ── A row removed while a batch runs (#2248) ─────────────────────────────────
+
+/// Remove on the row whose folder ends in `folder_end`, as
+/// `remove_render_job`, `remove_render_jobs` and Delete Take's rows do it:
+/// the rows go under the jobs lock, then the batch state settles.
+fn remove(manager: &RenderManager, path: &Path, folder_end: char) {
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        let removed = manager.remove_rows(&mut jobs, |j| j.clip.take_folder.ends_with(folder_end));
+        assert_eq!(removed, 1);
+    }
+    settle_batch_state_to(manager, path);
+}
+
+#[test]
+fn a_waiting_row_removed_during_a_batch_is_not_offered_after_a_crash() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_remove_queued");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    remove(&manager, &path, 'c');
+    assert!(!has_entry(&saved(&path), "c"));
+    let offer = next_start_offer(&path).expect("b is still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (1, 1));
+}
+
+/// A Finished row removed mid-batch is not listed back as rendered either,
+/// as the file written with no batch running leaves it out.
+#[test]
+fn a_finished_row_removed_during_a_batch_leaves_the_file_too() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_remove_finished");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    remove(&manager, &path, 'a');
+    let on_disk = saved(&path);
+    assert!(!has_entry(&on_disk, "a"));
+    assert_eq!(status_of(&on_disk, "b"), AutosaveJobStatus::Pending);
+    assert_eq!(status_of(&on_disk, "c"), AutosaveJobStatus::Pending);
+    let offer = next_start_offer(&path).expect("b and c are still to render");
+    assert_eq!((offer.pending_count, offer.completed_count), (2, 0));
+}
+
+/// A recovered take with a plain and a HUD entry, as a separate-HUD capture
+/// leaves it, plus `q` to render. `with_clip: false` gives an older file's
+/// stubs, which carry no stream.
+fn hud_pair_manager(
+    tag: &str,
+    status: AutosaveJobStatus,
+    with_clip: bool,
+) -> (RenderManager, crate::test_support::Scratch, PathBuf) {
+    let plain = autosave_job("p", status.clone(), with_clip);
+    let mut hud = autosave_job("p", status, with_clip);
+    if let Some(clip) = hud.clip.as_mut() {
+        clip.clip_type = ClipType::HudOnly;
+    }
+    let q = autosave_job("q", AutosaveJobStatus::Pending, true);
+    recovered_manager_of(tag, vec![plain, hud, q])
+}
+
+fn entries_for<'a>(session: &'a RenderSessionData, name: &str) -> Vec<&'a AutosaveJob> {
+    session
+        .jobs
+        .iter()
+        .filter(|j| j.take_folder.ends_with(name))
+        .collect()
+}
+
+/// The two rows of a HUD pair share a take folder, so the match takes the
+/// stream too: the removed HUD row's entry goes, the plain row's stays.
+#[test]
+fn a_removed_hud_row_takes_only_its_own_entry() {
+    let (manager, _dir, path) =
+        hud_pair_manager("rm_2248_hud_pair", AutosaveJobStatus::Pending, true);
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'q', "Rendering");
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        let removed = manager.remove_rows(&mut jobs, |j| j.clip.clip_type == ClipType::HudOnly);
+        assert_eq!(removed, 1);
+    }
+    settle_batch_state_to(&manager, &path);
+    let on_disk = saved(&path);
+    let p = entries_for(&on_disk, "p");
+    assert_eq!(p.len(), 1);
+    assert_eq!(
+        p[0].clip.as_ref().expect("the plain row's clip").clip_type,
+        ClipType::Single
+    );
+}
+
+/// A scan's refresh changes a row's clip (its frames, its name) but not its
+/// take or stream, so the row keeps its entry when another row is removed.
+#[test]
+fn a_row_a_scan_refreshed_keeps_its_entry_when_another_is_removed() {
+    let (manager, _dir, path) = three_row_manager("rm_2248_refreshed");
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'b', "Rendering");
+    for job in lock_or_recover(&manager.jobs).iter_mut() {
+        if job.clip.take_folder.ends_with('a') || job.clip.take_folder.ends_with('b') {
+            job.clip.frame_count += 7;
+            job.clip.base_name = "renamed".into();
+        }
+    }
+    remove(&manager, &path, 'c');
+    let on_disk = saved(&path);
+    assert!(has_entry(&on_disk, "a"));
+    assert!(has_entry(&on_disk, "b"));
+    assert!(!has_entry(&on_disk, "c"));
+}
+
+/// An older file's two Completed stubs for a HUD pair carry no stream, so
+/// each matches either row: removing one row leaves both while the other is
+/// listed. Kept on purpose: one entry per row would drop one of a row's two
+/// entries (a stub and a Pending entry for one folder, as in
+/// `a_cancel_during_a_batch_keeps_a_completed_stub_of_the_same_folder`) when
+/// another row is removed.
+#[test]
+fn an_older_files_stub_pair_keeps_both_entries_while_one_row_stays() {
+    let (manager, _dir, path) =
+        hud_pair_manager("rm_2248_stub_pair", AutosaveJobStatus::Completed, false);
+    start(&manager, &path).expect("starts");
+    set_status(&manager, 'q', "Rendering");
+    let first = lock_or_recover(&manager.jobs)
+        .iter()
+        .find(|j| j.clip.take_folder.ends_with('p'))
+        .expect("a row of p")
+        .id
+        .clone();
+    {
+        let mut jobs = lock_or_recover(&manager.jobs);
+        assert_eq!(manager.remove_rows(&mut jobs, |j| j.id == first), 1);
+    }
+    settle_batch_state_to(&manager, &path);
+    assert_eq!(entries_for(&saved(&path), "p").len(), 2);
+}
+
 // ── A clip a running batch rendered before its hand-off arrived (#2024) ──────
 
 /// Render While Capturing queues a clip while a batch runs; the batch renders
