@@ -686,6 +686,7 @@ mod tests {
             output_path: String::new(),
             output_size_bytes: None,
             error: None,
+            take: String::new(),
         };
         take_meta::write(
             &block,

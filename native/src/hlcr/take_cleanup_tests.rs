@@ -12,6 +12,7 @@ fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> 
         output_path: output.to_string(),
         output_size_bytes: None,
         error: None,
+        take: String::new(),
     }
 }
 
@@ -336,6 +337,45 @@ fn only_finished_idle_takes_are_found_oldest_first() {
     let found = finished_takes(&dirs, &busy);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].take_folder, newer);
+}
+
+/// #2316: of takes HLAE recorded side by side in one folder, sharing its
+/// history file, only the one rendered is finished; the others never go.
+#[test]
+fn of_takes_side_by_side_only_the_rendered_one_is_finished() {
+    let capture = Scratch::new("take_cleanup_side_by_side");
+    let folder = capture.join("movies");
+    let takes: Vec<PathBuf> = (0..2).map(|i| folder.join(format!("take000{i}"))).collect();
+    for take in &takes {
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    }
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    let started = attempt("all", 100, RenderOutcome::Started, "");
+    take_meta::record_render_start(&takes[1], &started).unwrap();
+    take_meta::record_render_end(
+        &takes[1],
+        100,
+        "all",
+        RenderOutcome::Finished,
+        &out,
+        None,
+        None,
+    )
+    .unwrap();
+    let is_file = |p: &str| Path::new(p).is_file();
+
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+    let found: Vec<_> = finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect();
+    assert_eq!(found, vec![takes[1].clone()]);
 }
 
 /// A partial OBS take (#2110) rendered by hand is finished by its history,

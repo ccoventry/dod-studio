@@ -166,6 +166,14 @@ pub struct RenderAttempt {
     /// The first line of the error, for a failed attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The take folder rendered, as a path below the folder holding the
+    /// file (`take0001`), when the file is not the take's own (#2316): HLAE
+    /// numbers takes it records into the same folder `take0000`, `take0001`,
+    /// ..., and they all share the one file above them. Set by
+    /// `record_render_start`; empty in the take's own file and in attempts
+    /// written before it existed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub take: String,
 }
 
 /// Writes a take's capture settings into its block folder.
@@ -195,7 +203,16 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 /// A take whose folder Studio removed (#1527) answers from the record kept in
 /// app data, so its history and capture rate outlive the folder.
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
-    read_on_disk(take_folder).or_else(|| super::take_record::read_for_take(take_folder))
+    read_located(take_folder).map(|(_, meta)| meta)
+}
+
+/// What `read_for_take` reads, with the folder the record describes: the
+/// folder holding the file, or the block folder of a kept record.
+fn read_located(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
+    read_on_disk(take_folder).or_else(|| {
+        let block = super::take_record::block_folder_of(take_folder)?;
+        super::take_record::read_for_take(take_folder).map(|meta| (block.to_path_buf(), meta))
+    })
 }
 
 /// What exactly the files in `dirs` say, nearest first: `Ok(None)` when none
@@ -230,8 +247,9 @@ pub fn with_history_lock<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// The nearest file beside the take, ignoring any kept record.
-fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
+/// The nearest file beside the take, ignoring any kept record, and the
+/// folder holding it.
+fn read_on_disk(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
     for dir in search_path(take_folder) {
         let candidate = dir.join(TAKE_FILE);
         let Ok(bytes) = std::fs::read(&candidate) else {
@@ -241,7 +259,7 @@ fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
             continue;
         };
         if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) {
-            return Some(meta);
+            return Some((dir, meta));
         }
     }
     None
@@ -288,18 +306,126 @@ fn history_file(take_folder: &Path) -> Option<(HistoryTarget, SessionMeta)> {
     ))
 }
 
-/// A take's render history, oldest first; empty when there is none.
+/// A take's render history, oldest first; empty when there is none. Only
+/// this take's attempts, when its file is shared with takes beside it
+/// (#2316, `TakeInRecord`).
 pub fn read_history(take_folder: &Path) -> Vec<RenderAttempt> {
-    read_for_take(take_folder)
-        .map(|meta| meta.renders)
-        .unwrap_or_default()
+    let Some((dir, meta)) = read_located(take_folder) else {
+        return Vec::new();
+    };
+    let take = TakeInRecord::of(take_folder, &dir);
+    meta.renders
+        .into_iter()
+        .filter(|attempt| take.owns(attempt))
+        .collect()
+}
+
+/// Where one take stands in a record above it (#2316). Takes HLAE recorded
+/// side by side (`take0000`, `take0001`, ... in one folder, as a recording
+/// started by hand makes them) share the file in that folder, so its history
+/// holds all of theirs, and one take's finished render must not read as
+/// another's.
+struct TakeInRecord {
+    /// The take folder's path below the record's folder, `/`-separated
+    /// (`take0001`); `None` when the record is the take's own.
+    below: Option<String>,
+    /// Whether the record's folder holds another take beside this one.
+    shared: bool,
+}
+
+impl TakeInRecord {
+    /// Reads `record_dir`'s listing when the record sits above the take.
+    fn of(take_folder: &Path, record_dir: &Path) -> Self {
+        let Ok(rest) = take_folder.strip_prefix(record_dir) else {
+            return Self {
+                below: None,
+                shared: false,
+            };
+        };
+        let parts: Vec<String> = rest
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let Some(first) = parts.first() else {
+            return Self {
+                below: None,
+                shared: false,
+            };
+        };
+        let shared = holds_another_take(record_dir, first);
+        Self {
+            below: Some(parts.join("/")),
+            shared,
+        }
+    }
+
+    /// The name an attempt of this take is saved under: empty in its own
+    /// file.
+    fn tag(&self) -> &str {
+        self.below.as_deref().unwrap_or_default()
+    }
+
+    /// Whether `attempt` is this take's. An attempt saved with a take's name
+    /// is that take's. One saved without (written before #2316) is the
+    /// take's when the folder holds no other take, as before; beside other
+    /// takes it can't be told apart, except by its video's name, which
+    /// carries the take folder's (`<folder>_take0001_all_<hash>`): one
+    /// without such a name is no take's, so a take never rendered reads as
+    /// never rendered rather than as another's render.
+    fn owns(&self, attempt: &RenderAttempt) -> bool {
+        let Some(below) = &self.below else {
+            return true;
+        };
+        if !attempt.take.is_empty() {
+            return same_take_path(&attempt.take, below);
+        }
+        if !self.shared {
+            return true;
+        }
+        let name = below.rsplit('/').next().unwrap_or(below);
+        output_names_take(&attempt.output_path, name)
+    }
+}
+
+/// Whether two `TakeInRecord::below` paths name the same take: any case,
+/// either slash, as Windows reads them.
+fn same_take_path(a: &str, b: &str) -> bool {
+    let normal = |s: &str| s.replace('\\', "/").to_ascii_lowercase();
+    normal(a) == normal(b)
+}
+
+/// Whether `dir` holds a `take*` folder (the rule `take_record::block_folder_of`
+/// uses) other than `own`, the entry the take itself sits in.
+fn holds_another_take(dir: &Path, own: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        name.starts_with("take")
+            && !name.eq_ignore_ascii_case(own)
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+    })
+}
+
+/// Whether a video's file name holds `take_name` as one of its words
+/// (split at anything but a letter or digit), as Render Studio's default
+/// name does.
+fn output_names_take(output_path: &str, take_name: &str) -> bool {
+    let file_name = output_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(output_path);
+    file_name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case(take_name))
 }
 
 /// Applies `change` to a take's history and saves it. Best-effort, like
 /// `write`: a render must never fail because its history couldn't be saved.
 fn update_history(
     take_folder: &Path,
-    change: impl FnOnce(&mut Vec<RenderAttempt>),
+    change: impl FnOnce(&mut Vec<RenderAttempt>, &TakeInRecord),
 ) -> std::io::Result<()> {
     let _guard = lock_or_recover(&HISTORY_WRITE);
     let Some((target, mut meta)) = history_file(take_folder) else {
@@ -309,7 +435,14 @@ fn update_history(
         ));
     };
     meta.format = FORMAT;
-    change(&mut meta.renders);
+    let record_dir = match &target {
+        HistoryTarget::Kept(block) => block.clone(),
+        HistoryTarget::File(path) => path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    };
+    change(
+        &mut meta.renders,
+        &TakeInRecord::of(take_folder, &record_dir),
+    );
     match target {
         HistoryTarget::Kept(block) => super::take_record::keep(&block, &meta),
         HistoryTarget::File(path) => {
@@ -320,9 +453,15 @@ fn update_history(
     }
 }
 
-/// Records an attempt as it starts (outcome `Started`).
+/// Records an attempt as it starts (outcome `Started`), saved under the
+/// take's name when the file sits above the take (#2316).
 pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::io::Result<()> {
-    update_history(take_folder, |renders| renders.push(attempt.clone()))
+    update_history(take_folder, |renders, take| {
+        renders.push(RenderAttempt {
+            take: take.tag().to_string(),
+            ..attempt.clone()
+        });
+    })
 }
 
 /// Records how the attempt that started at `started_unix_ms` on `stream`
@@ -336,11 +475,12 @@ pub fn record_render_end(
     output_size_bytes: Option<u64>,
     error: Option<String>,
 ) -> std::io::Result<()> {
-    update_history(take_folder, |renders| {
+    update_history(take_folder, |renders, take| {
+        // Takes beside each other can start in the same millisecond (#2316).
         if let Some(attempt) = renders
             .iter_mut()
             .rev()
-            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream)
+            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream && take.owns(a))
         {
             attempt.outcome = outcome;
             attempt.output_path = output_path.to_string();

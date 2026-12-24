@@ -130,6 +130,7 @@ fn a_take_rendered_and_deleted_while_capturing_verifies_as_captured() {
         output_path: "D:/clips/a.mov".into(),
         output_size_bytes: Some(10),
         error: None,
+        take: String::new(),
     };
     let meta = SessionMeta {
         renders: vec![attempt.clone()],

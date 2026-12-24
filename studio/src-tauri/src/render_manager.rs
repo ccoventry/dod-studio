@@ -1110,6 +1110,8 @@ fn spawn_scheduler(
                                 output_path: String::new(),
                                 output_size_bytes: None,
                                 error: None,
+                                // `record_render_start` names the take (#2316).
+                                take: String::new(),
                             };
                             job.begin_attempt(attempt.started_unix_ms);
                             // #1442: the tag the project finds this video by.

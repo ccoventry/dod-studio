@@ -117,6 +117,7 @@ fn attempt_at(started_unix_ms: u64, stream: &str) -> RenderAttempt {
         output_path: String::new(),
         output_size_bytes: None,
         error: None,
+        take: String::new(),
     }
 }
 
@@ -160,6 +161,150 @@ fn render_history_records_each_attempt_and_its_outcome() {
     assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
     let meta = read_for_take(&take).expect("meta");
     assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
+}
+
+/// Takes HLAE recorded side by side in one folder (#2316): `take0000`
+/// to `take0002` under `movies`, sharing the file there. Returns the
+/// folder and the takes; the guard must be held.
+fn takes_side_by_side(name: &str) -> (Scratch, PathBuf, Vec<PathBuf>) {
+    let root = Scratch::new(format_args!("take_meta_side_{name}"));
+    let folder = root.join("movies");
+    let takes: Vec<PathBuf> = (0..3).map(|i| folder.join(format!("take000{i}"))).collect();
+    for take in &takes {
+        std::fs::create_dir_all(take).expect("take dirs");
+    }
+    (root, folder, takes)
+}
+
+fn finish(take: &Path, started: u64, output: &str) {
+    record_render_end(
+        take,
+        started,
+        "all",
+        RenderOutcome::Finished,
+        output,
+        Some(7),
+        None,
+    )
+    .expect("end");
+}
+
+/// #2316: one take of several in a folder rendered, the others never:
+/// only that one's history shows the render.
+#[test]
+fn takes_side_by_side_each_read_only_their_own_renders() {
+    let (_root, folder, takes) = takes_side_by_side("own");
+    record_render_start(&takes[1], &attempt_at(10, "all")).expect("start");
+    finish(&takes[1], 10, "D:/out/movies_take0001_all_ab12.mp4");
+
+    assert!(
+        read_history(&takes[0]).is_empty(),
+        "take0000 never rendered"
+    );
+    assert!(
+        read_history(&takes[2]).is_empty(),
+        "take0002 never rendered"
+    );
+    let own = read_history(&takes[1]);
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].outcome, RenderOutcome::Finished);
+    assert_eq!(own[0].take, "take0001");
+    assert!(folder.join(TAKE_FILE).is_file(), "the file is still shared");
+}
+
+/// #2316: two takes beside each other started in the same millisecond
+/// each end their own attempt.
+#[test]
+fn takes_side_by_side_started_together_end_their_own_attempts() {
+    let (_root, _folder, takes) = takes_side_by_side("together");
+    record_render_start(&takes[0], &attempt_at(10, "all")).expect("start 0");
+    record_render_start(&takes[1], &attempt_at(10, "all")).expect("start 1");
+    record_render_end(
+        &takes[1],
+        10,
+        "all",
+        RenderOutcome::Cancelled,
+        "",
+        None,
+        None,
+    )
+    .expect("end 1");
+    finish(&takes[0], 10, "D:/out/movies_take0000_all_ab12.mp4");
+
+    assert_eq!(read_history(&takes[0])[0].outcome, RenderOutcome::Finished);
+    assert_eq!(read_history(&takes[1])[0].outcome, RenderOutcome::Cancelled);
+}
+
+/// Saved before #2316, with no take's name: in a folder holding only one
+/// take, every attempt is still that take's, as before.
+#[test]
+fn an_unnamed_attempt_beside_one_take_is_still_its_own() {
+    let (_root, block, take) = block_with_take("unnamed_one", "session_x", "chain_01_b0");
+    let mut meta = SessionMeta::new("session_x", 120);
+    meta.renders = vec![RenderAttempt {
+        outcome: RenderOutcome::Finished,
+        output_path: "D:/out/clip.mov".to_string(),
+        ..attempt_at(10, "all")
+    }];
+    write(&block, &meta).expect("write");
+    assert_eq!(read_history(&take).len(), 1);
+    assert_eq!(read_history(&block).len(), 1);
+}
+
+/// Saved before #2316 into a folder shared by several takes: an attempt
+/// goes to the take its video is named after, and one whose video names
+/// no take goes to none, so no take reads as another's render.
+#[test]
+fn an_unnamed_attempt_beside_other_takes_goes_by_its_videos_name() {
+    let (_root, folder, takes) = takes_side_by_side("unnamed_shared");
+    let mut meta = SessionMeta::new(String::new(), 0);
+    meta.renders = vec![
+        RenderAttempt {
+            outcome: RenderOutcome::Finished,
+            output_path: "D:\\out\\movies_take0001_all_ab12.mp4".to_string(),
+            ..attempt_at(10, "all")
+        },
+        RenderAttempt {
+            outcome: RenderOutcome::Cancelled,
+            ..attempt_at(20, "all")
+        },
+    ];
+    write(&folder, &meta).expect("write");
+
+    let own = read_history(&takes[1]);
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].started_unix_ms, 10);
+    assert!(read_history(&takes[0]).is_empty());
+    assert!(read_history(&takes[2]).is_empty());
+}
+
+/// The folder holding the file reads all of it: a batch's check for a
+/// take rendered while it ran (#861) asks the block folder.
+#[test]
+fn the_folder_holding_the_file_reads_every_attempt() {
+    let (_root, folder, takes) = takes_side_by_side("holder");
+    record_render_start(&takes[0], &attempt_at(10, "all")).expect("start 0");
+    record_render_start(&takes[1], &attempt_at(20, "all")).expect("start 1");
+    assert_eq!(read_history(&folder).len(), 2);
+}
+
+/// A video name holds the take's name only as a whole word.
+#[test]
+fn a_video_names_a_take_only_by_the_whole_word() {
+    assert!(output_names_take(
+        "D:/o/movies_take0001_all_ab.mp4",
+        "take0001"
+    ));
+    assert!(output_names_take(
+        "D:/o/MOVIES-TAKE0001-sound.mov",
+        "take0001"
+    ));
+    assert!(!output_names_take(
+        "D:/o/movies_take00010_all_ab.mp4",
+        "take0001"
+    ));
+    assert!(!output_names_take("D:/take0001/clip.mp4", "take0001"));
+    assert!(!output_names_take("", "take0001"));
 }
 
 /// A started attempt is written as `started`, and one an older build
