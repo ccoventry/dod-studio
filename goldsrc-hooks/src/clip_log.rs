@@ -30,7 +30,8 @@
 //! `[dod-studio] CLIP_SUMMARY` then tab-separated `key=value` fields, any of
 //! which may be missing: `clip` (1-based across the batch), `demo` and
 //! `demo_clip` (`n/of`), `start` and `stop` (the demo player's clock, the one
-//! `ds_demo_seek_to` takes, in seconds), `frames` (the frames HLAE wrote to
+//! `ds_demo_seek_to` takes, in seconds; left out when no `viewdemo` demo is in
+//! the player, see [`demo_time`]), `frames` (the frames HLAE wrote to
 //! the take, see [`take_frames`]) and `markers` (which of `AUDIO_SYNC`, `START_RECORD`,
 //! `STOP_RECORD` arrived, comma-separated). Studio skips keys it does not
 //! know, and an older Studio ignores the whole line as a marker it does not
@@ -63,6 +64,15 @@ pub(crate) fn take_frames(counted: u32) -> u32 {
     counted.saturating_sub(1)
 }
 
+/// The demo time to note for a marker: the demo player's clock, only while a
+/// `viewdemo` demo is in the player. A patched demo (Seek Between Clips off)
+/// plays through `playdemo`, which leaves that clock where it was (0.00), so
+/// its every clip read 0.00 s recorded and was flagged short (#2227); with no
+/// time, Studio measures the take by its frames instead.
+pub(crate) fn demo_time(clock: Option<crate::demo_seek::Clock>) -> Option<f64> {
+    clock.filter(|c| c.active).map(|c| c.now)
+}
+
 /// Counts the frame while a clip records. Runs once per frame from
 /// `commands::poll`.
 pub fn poll() {
@@ -77,7 +87,7 @@ pub(crate) fn on_marker(line: &str) {
         return;
     };
     let label = label.trim();
-    let now = crate::demo_seek::clock().map(|c| c.now);
+    let now = demo_time(crate::demo_seek::clock());
     let mut state = lock_or_recover(&STATE);
     let frames = FRAMES.load(Ordering::Relaxed);
     let done = state.on_label(label, now, frames);
@@ -363,6 +373,42 @@ mod tests {
         run(&mut c, "DEMO_START 1 1 1", 0.0, 0);
         run(&mut c, "START_RECORD - Tick 1", 1.0, 0);
         assert_eq!(run(&mut c, "STOP_RECORD - Tick 2", 2.0, 1)[0].number, 1);
+    }
+
+    fn clock(active: bool, now: f64) -> crate::demo_seek::Clock {
+        crate::demo_seek::Clock {
+            active,
+            loading: false,
+            paused: false,
+            now,
+            start: 0.0,
+            end: 100.0,
+            time_scale: 1.0,
+        }
+    }
+
+    /// A `viewdemo` demo (Seek Between Clips) is timed by the player's clock.
+    #[test]
+    fn a_viewdemo_demo_is_timed_by_the_players_clock() {
+        assert_eq!(demo_time(Some(clock(true, 11.5))), Some(11.5));
+    }
+
+    /// A patched demo plays through `playdemo`, which leaves the player's
+    /// clock at 0.00: no time, so the summary leaves out `start` and `stop`
+    /// rather than say every clip recorded 0.00 s (#2227).
+    #[test]
+    fn a_playdemo_demo_has_no_demo_time() {
+        assert_eq!(demo_time(Some(clock(false, 0.0))), None);
+        assert_eq!(demo_time(None), None);
+        let mut c = Clips::new();
+        c.on_label("DEMO_START 1 1 1", None, 0);
+        c.on_label("START_RECORD - Tick 170", None, 0);
+        let done = c.on_label("STOP_RECORD - Tick 900", None, 731);
+        assert_eq!(
+            done[0].label(),
+            "CLIP_SUMMARY\tclip=1\tdemo=1/1\tdemo_clip=1/1\tframes=730\t\
+             markers=START_RECORD,STOP_RECORD"
+        );
     }
 
     /// The label never names a tick, nor starts with a marker Studio acts on.
