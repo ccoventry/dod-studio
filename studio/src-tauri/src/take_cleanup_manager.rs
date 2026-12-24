@@ -565,9 +565,9 @@ pub(crate) enum MadeRoom {
         /// The chosen takes that could not be deleted: room that didn't
         /// come. Not one queued to render again meanwhile.
         failed: Vec<PathBuf>,
-        /// How many of `failed` had not failed lately before this call, so
-        /// the next plan puts them last; one that had was already tried
-        /// first, and the next plan is the same for it.
+        /// How many of `failed` were not among the takes this pass planned
+        /// last ([`planned_last_next`]), so the next plan puts them last; one
+        /// that was had been tried first, and the next plan is the same for it.
         newly_failed: usize,
     },
     /// No deletion makes room.
@@ -607,23 +607,31 @@ static FAILED_DELETES: Mutex<FailedDeletes> = Mutex::new(FailedDeletes::new());
 
 /// Notes the takes [`make_room`] couldn't delete in `lately` (the static
 /// [`FAILED_DELETES`]), and hands `say` each the first time it fails lately,
-/// for the activity log. Returns how many that was: the takes the next plan
-/// puts last.
+/// for the activity log.
 fn note_failed_deletes(
     lately: &Mutex<FailedDeletes>,
     failed: &[PathBuf],
     mut say: impl FnMut(&Path),
-) -> usize {
+) {
     let now = Instant::now();
     let mut lately = lock_or_recover(lately);
-    let mut newly = 0;
     for folder in failed {
         if lately.note(folder, now) {
             say(folder);
-            newly += 1;
         }
     }
-    newly
+}
+
+/// How many of the takes a [`make_room`] pass failed to delete were not in
+/// `failed_lately`, the set it planned with: the ones its next plan puts last.
+/// Counted against that set rather than the shared record at the pass's end:
+/// another pass may have noted them meanwhile, or the minute of one tried
+/// first may have run out (#1988 review 3, finding 13).
+fn planned_last_next(failed: &[PathBuf], failed_lately: &HashSet<String>) -> usize {
+    failed
+        .iter()
+        .filter(|f| !failed_lately.contains(&folder_key(&f.to_string_lossy())))
+        .count()
 }
 
 /// The takes [`make_room`]'s plan leaves out (`busy`) or puts last (those
@@ -836,7 +844,8 @@ pub(crate) fn make_room(
             deleted
         },
     );
-    let newly_failed = note_failed_deletes(&FAILED_DELETES, &failed, |folder| {
+    let newly_failed = planned_last_next(&failed, &aside.failed_lately);
+    note_failed_deletes(&FAILED_DELETES, &failed, |folder| {
         log_markdown(&crate::messages::take_cleanup::take_cleanup_tried_last(
             folder.display(),
             FAILED_TRIED_LAST_FOR.as_secs(),
@@ -860,12 +869,12 @@ pub(crate) fn make_room(
     }
 }
 
-/// How many takes a [`make_room`] pass failed to delete for the first time
-/// lately: what calls for one more pass at a batch's start. Its next plan
-/// puts them last (#1988), so the takes behind them may make the room they
-/// didn't. A take that had already failed lately was tried first in this
-/// pass, and with only such failures (or none) a second pass would plan the
-/// same (#1988 review 2, finding 9).
+/// How many takes a [`make_room`] pass failed to delete that its plan didn't
+/// put last ([`planned_last_next`]): what calls for one more pass at a batch's
+/// start. Its next plan puts them last (#1988), so the takes behind them may
+/// make the room they didn't. A take this pass planned last was tried first,
+/// and with only such failures (or none) a second pass would plan the same
+/// (#1988 review 2, finding 9).
 fn newly_failed_deletes(made: &MadeRoom) -> usize {
     match made {
         MadeRoom::Deleted { newly_failed, .. } => *newly_failed,
@@ -1077,22 +1086,19 @@ mod tests {
         assert_eq!(tried, order);
     }
 
-    /// #1988 review: what `make_room` failed to delete is noted, said and
-    /// counted as new once (review 2, finding 9), and put last by the next
-    /// plan's aside.
+    /// #1988 review: what `make_room` failed to delete is noted, said once,
+    /// and put last by the next plan's aside.
     #[test]
     fn a_failed_delete_is_noted_and_the_next_plan_puts_it_last() {
         let lately = Mutex::new(FailedDeletes::new());
         let take = PathBuf::from("E:/caps/s/b0/take0000");
         let mut said = Vec::new();
-        let first = note_failed_deletes(&lately, std::slice::from_ref(&take), |folder| {
-            said.push(folder.to_path_buf())
-        });
-        let again = note_failed_deletes(&lately, std::slice::from_ref(&take), |folder| {
-            said.push(folder.to_path_buf())
-        });
+        for _ in 0..2 {
+            note_failed_deletes(&lately, std::slice::from_ref(&take), |folder| {
+                said.push(folder.to_path_buf());
+            });
+        }
         assert_eq!(said, vec![take], "said once while it keeps failing");
-        assert_eq!((first, again), (1, 0), "new to the record only once");
         let busy = HashSet::from(["busy".to_string()]);
         let aside = takes_aside(busy.clone(), &lately);
         assert_eq!(aside.busy, busy);
@@ -1100,6 +1106,19 @@ mod tests {
             aside.failed_lately,
             HashSet::from([folder_key("E:/caps/s/b0/take0000")])
         );
+    }
+
+    /// #1988 review 3 (finding 13): a failed take counts as new only when the
+    /// pass's own plan didn't have it aside, whatever the shared record says
+    /// by the time the pass ends.
+    #[test]
+    fn a_failed_take_counts_as_new_only_when_its_plan_had_not_put_it_last() {
+        let held = PathBuf::from("E:/caps/s/b0/take0000");
+        let other = PathBuf::from("E:/caps/s/b0/take0001");
+        let aside = HashSet::from([folder_key(&held.to_string_lossy())]);
+        assert_eq!(planned_last_next(std::slice::from_ref(&held), &aside), 0);
+        assert_eq!(planned_last_next(std::slice::from_ref(&other), &aside), 1);
+        assert_eq!(planned_last_next(&[held, other], &aside), 1);
     }
 
     /// #1489: the room that didn't come is the takes whose delete failed. One
