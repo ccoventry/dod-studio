@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ consolidateRealPaths: vi.fn() }));
-const { realPathsFor, followMovedRows } = await import('./moved_queue_rows.js');
-const { consolidateRealPaths } = await import('./ipc_bridge.js');
+vi.mock('./ipc_bridge.js', () => ({ consolidateRealPaths: vi.fn(), logFrontendEvent: vi.fn() }));
+const { realPathsFor, followMovedRows, REAL_PATHS_WAIT_MS } = await import('./moved_queue_rows.js');
+const { consolidateRealPaths, logFrontendEvent } = await import('./ipc_bridge.js');
 
 const follow = (demos, pairs, real = new Map()) => followMovedRows(demos, pairs, real, (demo, to) => {
   const move = { from: demo.path, to };
@@ -25,6 +25,21 @@ describe('queue rows that follow a moved demo (#872)', () => {
     const pairs = [{ from: 'c:\\old\\A.dem', to: 'F:\\a.dem' }, { from: '\\\\nas\\demos\\b.dem', to: 'F:\\b.dem' }];
     expect(follow([a, b], pairs, await realPathsFor([a, b], pairs))).toHaveLength(1);
     expect([a.path, b.path]).toEqual(['F:\\a.dem', 'Z:\\b.dem']);
+  });
+
+  it('stops waiting for an offline network drive and compares paths as written', async () => {
+    vi.useFakeTimers();
+    try {
+      consolidateRealPaths.mockReturnValueOnce(new Promise(() => {}));
+      const row = { path: 'C:\\old\\a.dem' };
+      const pairs = [{ from: 'C:\\old\\a.dem', to: 'F:\\a.dem' }];
+      const asked = realPathsFor([row, { path: 'Z:\\b.dem' }], pairs);
+      await vi.advanceTimersByTimeAsync(REAL_PATHS_WAIT_MS);
+      expect(follow([row], pairs, await asked)).toHaveLength(1);
+      expect(logFrontendEvent).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('never puts two rows on one file, by whatever path the other has it', () => {

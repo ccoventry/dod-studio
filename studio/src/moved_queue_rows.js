@@ -4,20 +4,36 @@
 // does (a mapped drive or a linked folder against where it really is), so
 // both are also compared by their real paths, which the backend resolves.
 
-import { consolidateRealPaths } from './ipc_bridge.js';
+import { consolidateRealPaths, logFrontendEvent } from './ipc_bridge.js';
 import { pathKey } from './path_display.js';
+import { STRINGS } from './strings.js';
+
+/**
+ * How long the queue waits for the real paths: a queued demo on a network
+ * drive that is offline can hold the answer for minutes.
+ */
+export const REAL_PATHS_WAIT_MS = 5000;
 
 /**
  * The real path of every path the rows and `pairs` name, as a Map. Without
- * one (the backend call failed, logged there) paths compare as written.
+ * them (the backend call failed, logged there, or took longer than
+ * REAL_PATHS_WAIT_MS) it is empty, and paths compare as written.
  */
 export async function realPathsFor(demos, pairs) {
   const paths = [...new Set([...demos.map((d) => d.path), ...pairs.flatMap(({ from, to }) => [from, to])])];
+  let timer;
+  const tooLong = new Promise((resolve) => { timer = setTimeout(() => resolve('too long'), REAL_PATHS_WAIT_MS); });
   try {
-    const real = await consolidateRealPaths(paths);
+    const real = await Promise.race([consolidateRealPaths(paths), tooLong]);
+    if (real === 'too long') {
+      logFrontendEvent(STRINGS.AUDITOR.realPathsSlowLogLine(REAL_PATHS_WAIT_MS / 1000));
+      return new Map();
+    }
     return new Map(paths.map((p, i) => [p, real?.[i] ?? p]));
   } catch {
     return new Map();
+  } finally {
+    clearTimeout(timer);
   }
 }
 

@@ -178,6 +178,7 @@ export const AUDITOR_STRINGS = {
     consolidateFailedToast: (n, first) => `${n} demo${n === 1 ? ' was' : 's were'} not moved or recycled. ${first}`,
     undoFailedToast: (n, first) => `${n} demo${n === 1 ? '' : 's'} could not be put back. ${first}`,
     CONSOLIDATE_UNDO_CONFIRM: 'Put the demos from the last Consolidate back where they were?',
+    realPathsSlowLogLine: (seconds) => `[consolidate] a drive didn't say within ${seconds} s where the queued demos really are (offline?): the queue follows them by their paths as written`,
     CONSOLIDATED_ROW: 'Demos moved. Run the audit again to check the folder.',
   },
   // ── Closing Studio while Consolidate or its Undo runs (consolidate_close_prompt.js, #872) ──
