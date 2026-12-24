@@ -59,7 +59,7 @@ test('the forget toast\'s Undo lists the video again', async ({ page }) => {
   await page.locator('#moved-demos-modal .moved-demos-list label').first().click();
   await page.locator('#moved-demos-use-btn').click();
   await page.locator('#toast-container').getByRole('button', { name: 'Undo' }).click();
-  await expect(page.locator('#toast-container')).toContainText('Undone: Find Moved Videos and Export Project to VEGAS count that video again.');
+  await expect(page.locator('#toast-container')).toContainText('Undone: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… count that video again.');
   expect(await page.evaluate(() => window.__dirty)).toBe(2);
   expect(await page.evaluate(() => window.__listedVideos())).toEqual(['E:\\Unsorted\\dyelife_row11.mov', 'E:\\Unsorted\\gskill_row12.mov']);
 });

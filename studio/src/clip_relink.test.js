@@ -108,7 +108,7 @@ describe('Find Moved Videos', () => {
     expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(1);
     expect(markDirty).toHaveBeenCalledTimes(1);
     const [forgotText, forgotKind, , forgotOptions] = io.toast.mock.calls.at(-1);
-    expect(forgotText).toBe('Forgot 1 video: Find Moved Videos and Export Project to VEGAS leave it out. Save the project to keep this.');
+    expect(forgotText).toBe('Forgot 1 video: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… leave it out. Save the project to keep this.');
     expect(forgotKind).toBe('success');
     expect(forgotOptions.action.label).toBe('Undo');
     expect(rendersOf(index, KEY)).toHaveLength(2);
@@ -129,11 +129,11 @@ describe('Find Moved Videos', () => {
     io.toast.mock.calls.at(-1)[3].action.onClick();
     expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1, 2]);
     expect(markDirty).toHaveBeenCalledTimes(2);
-    expect(io.toast.mock.calls.at(-1)).toEqual(['Undone: Find Moved Videos and Export Project to VEGAS count those 2 videos again.', 'success']);
+    expect(io.toast.mock.calls.at(-1)).toEqual(['Undone: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… count those 2 videos again.', 'success']);
     expect(io.log).toHaveBeenLastCalledWith('[clip-relink] forget undone: 2 video(s) listed again');
   });
 
-  it('Undo changes nothing once another project is open (#1866)', async () => {
+  it('Undo changes nothing once another project is open, and says so (#1866)', async () => {
     const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
     const { index, io, markDirty, relink, swap } = setUp({ report });
     await relink.run();
@@ -144,6 +144,17 @@ describe('Find Moved Videos', () => {
     io.toast.mock.calls.at(-1)[3].action.onClick();
     expect(projectRenderedVideos(index).map((v) => v.started_unix_ms)).toEqual([1]);
     expect(markDirty).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)).toEqual(['Nothing was undone: that was for a project that is no longer open.', 'info']);
+  });
+
+  it('Show them… lists nothing once another project is open, and says so (#1866)', async () => {
+    const report = { clips: [ALL_FOUND.clips[0], { path: null, found_by: 'missing' }], search_complete: true };
+    const { io, relink, swap } = setUp({ report });
+    await relink.run();
+    swap({});
+    expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(0);
+    expect(io.ask).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)).toEqual(['That list was for a project that is no longer open. Use Find Moved Videos again for this one.', 'info']);
   });
 
   it('an older result\'s Show them… lists nothing once Find Moved Videos ran again (#1866)', async () => {
@@ -193,6 +204,7 @@ describe('Find Moved Videos', () => {
     io.wait.mockImplementationOnce(async () => { swap({}); });
     expect(await io.toast.mock.calls[0][3].actions[0].onClick()).toBe(0);
     expect(io.ask).not.toHaveBeenCalled();
+    expect(io.toast.mock.calls.at(-1)[0]).toBe('That list was for a project that is no longer open. Use Find Moved Videos again for this one.');
   });
 
   it('takes the last result toast down when the next scan starts', async () => {

@@ -105,11 +105,13 @@ export const RENDER_STRINGS = {
       return total === 1 ? 'Forget it' : `Forget all ${total}`;
     },
     FIND_MOVED_MISSING_CLOSE: 'Close',
-    findMovedForgotten: (n) => `Forgot ${n} video${n === 1 ? '' : 's'}: Find Moved Videos and Export Project to VEGAS leave ${n === 1 ? 'it' : 'them'} out. Save the project to keep this.`,
+    findMovedForgotten: (n) => `Forgot ${n} video${n === 1 ? '' : 's'}: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… leave ${n === 1 ? 'it' : 'them'} out. Save the project to keep this.`,
     findMovedForgetLog: (forgot, listed) => `[clip-relink] still-not-found list closed: forgot ${forgot} of ${listed} video(s)`,
     FIND_MOVED_UNDO_ACTION: 'Undo',
-    findMovedUnforgotten: (n) => `Undone: Find Moved Videos and Export Project to VEGAS count ${n === 1 ? 'that video' : `those ${n} videos`} again.`,
+    findMovedUnforgotten: (n) => `Undone: Find Moved Videos, Export Project to VEGAS and Export VEGAS Relink List… count ${n === 1 ? 'that video' : `those ${n} videos`} again.`,
     findMovedUnforgetLog: (n) => `[clip-relink] forget undone: ${n} video(s) listed again`,
+    FIND_MOVED_LIST_CLOSED: 'That list was for a project that is no longer open. Use Find Moved Videos again for this one.',
+    FIND_MOVED_UNDO_CLOSED: 'Nothing was undone: that was for a project that is no longer open.',
     FIND_MOVED_LIST_STALE: 'That list is out of date: Find Moved Videos ran again since. Use the newest result.',
     FIND_MOVED_LIST_BUSY: 'Find Moved Videos is still looking. When it is done, its result offers the list.',
     // #429, #1514: the nameplate and relink scripts into VEGAS's script menu.

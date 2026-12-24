@@ -158,6 +158,14 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
     }) || null;
   }
 
+  /** Whether `takeIndex`'s project is no longer the open one (a toast
+   *  that stays can outlive it). Says so, with `message`, when it isn't. */
+  function projectClosed(takeIndex, message) {
+    if (getTakeIndex() === takeIndex) return false;
+    io.toast(message, 'info');
+    return true;
+  }
+
   /** Whether scan `scan`'s list can't be used now: a scan is running, or a
    *  later one ran. Says so when it can't. */
   function listOutOfDate(scan) {
@@ -172,17 +180,18 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
    * none ticked, and forgets the ticked ones (`forgetRender`), marking the
    * project unsaved; the toast that says so offers Undo. Waits for another
    * open dialog to close first (closing it here would answer it). Resolves
-   * to how many were forgotten; none when the list was closed, another
-   * project opened meanwhile, or another scan ran or is running.
+   * to how many were forgotten; none when the list was closed, its project
+   * is no longer open (the toast says so), or another scan ran or is
+   * running.
    */
   async function showNotFound(missing, takeIndex, scan) {
-    if (getTakeIndex() !== takeIndex || missing.length === 0) return 0;
+    const R = STRINGS.RENDER;
+    if (missing.length === 0 || projectClosed(takeIndex, R.FIND_MOVED_LIST_CLOSED)) return 0;
     if (listOutOfDate(scan)) return 0;
     while (io.isDialogOpen()) {
       await io.wait(DIALOG_POLL_MS);
-      if (getTakeIndex() !== takeIndex || listOutOfDate(scan)) return 0;
+      if (projectClosed(takeIndex, R.FIND_MOVED_LIST_CLOSED) || listOutOfDate(scan)) return 0;
     }
-    const R = STRINGS.RENDER;
     const chosen = await io.ask(missing.map(notFoundEntry), {
       title: R.FIND_MOVED_MISSING_TITLE,
       message: R.findMovedMissingMessage(missing.length, notFoundDrives(missing)),
@@ -207,9 +216,10 @@ export function createClipRelink({ getTakeIndex, markDirty, onBusy = () => {}, i
   }
 
   /** The forget toast's Undo: lists `forgotten` (videos of `takeIndex`)
-   *  again and marks the project unsaved. Returns how many came back. */
+   *  again and marks the project unsaved. Returns how many came back; none,
+   *  saying so, once another project is open. */
   function undoForget(forgotten, takeIndex) {
-    if (getTakeIndex() !== takeIndex) return 0;
+    if (projectClosed(takeIndex, STRINGS.RENDER.FIND_MOVED_UNDO_CLOSED)) return 0;
     const back = forgotten.filter((video) => unforgetRender(takeIndex, video.takeKey, video)).length;
     io.log(STRINGS.RENDER.findMovedUnforgetLog(back));
     if (back > 0) {

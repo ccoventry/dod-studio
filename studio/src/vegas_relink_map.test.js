@@ -196,11 +196,45 @@ describe('a forgotten video (#1866)', () => {
       a: [render(1, 'E:/clip.mov')],
       b: [render(2, 'E:/clip.mov')],
     }));
-    expect({ matched, unmatched }).toEqual({ matched: 2, unmatched: 0 });
-    expect(moves.map((m) => m.to)).toEqual(['H:/b.mov']);
+    expect({ matched, unmatched, unmatchedPaths }).toEqual({ matched: 2, unmatched: 0, unmatchedPaths: [] });
+    expect(moves.filter((m) => !m.forgotten).map((m) => m.to)).toEqual(['H:/b.mov']);
     const merged = mergeMoves(index, moves, unmatchedPaths);
     expect(merged.moves).toEqual([]);
     expect(merged.reused).toEqual([{ path: 'E:/clip.mov', could_be: ['H:/b.mov'] }]);
+  });
+
+  it('a path it had that a later video was saved at, never moved, is still reused (#1526)', () => {
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    recordRender(index, 'b', render(5, 'E:/clip.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    expect(fromRecord(index)).toEqual([]);
+    expect(reusedFromRecord(index)).toEqual([{ path: 'E:/clip.mov', could_be: ['E:/clip.mov'] }]);
+  });
+
+  it('the same from a backup: its old path, where a later video now is, is still reused', () => {
+    const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
+    const index = { a: ['u1'], b: ['u2'] };
+    recordRender(index, 'a', render(1, 'H:/a.mov'));
+    recordRender(index, 'b', render(5, 'E:/clip.mov'));
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    const { moves, matched, unmatchedPaths } = movesFromBackup(index, backup({ a: [render(1, 'E:/clip.mov')] }));
+    expect(matched).toBe(1);
+    const merged = mergeMoves(index, moves, unmatchedPaths);
+    expect(merged.moves).toEqual([]);
+    expect(merged.reused).toEqual([{ path: 'E:/clip.mov', could_be: ['E:/clip.mov'] }]);
+  });
+
+  it('a path only it had gives no move and no reused name, from the record or a backup', () => {
+    const backup = (takeRenders) => JSON.stringify({ version: '0.12.0', takeIndex: {}, takeRenders });
+    const index = { a: ['u1'] };
+    recordRender(index, 'a', render(1, 'E:/clip.mov'));
+    move(index, 'a', 1, 'H:/a.mov');
+    forgetRender(index, 'a', rendersOf(index, 'a')[0]);
+    const fromCopy = movesFromBackup(index, backup({ a: [render(1, 'F:/old.mov')] }));
+    const merged = mergeMoves(index, [...movesFromRecord(index), ...fromCopy.moves], fromCopy.unmatchedPaths);
+    expect(merged).toEqual({ moves: [], reused: [] });
   });
 });
 
