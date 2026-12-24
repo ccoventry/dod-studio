@@ -768,6 +768,35 @@ Two smaller ones found on the way:
 ---
 
 
+## OBS 32.1.x can crash when it is closed (#2351)
+
+OBS 32.1.2 was seen crashing in its own shutdown when it was closed after an OBS-mode batch
+(`c0000005` at `obs.dll!obs_enter_graphics+0xd`, from the `OBSBasicPreview` destructor while
+`OBSBasic` is destroyed, after the log's `Freeing OBS context data`): its preview widget is
+destroyed after its graphics are already shut down. The tests closed OBS with a plain
+`taskkill /PID` (no `/F`), which asks its window to close, and saw it after every batch of a run.
+
+From its stack, every frame of which is inside OBS, and from OBS's own issue
+obsproject/obs-studio#13248, which OBS closed as fixed by its PR obsproject/obs-studio#13347, it
+is OBS's bug rather than Studio's. Studio never closes OBS: at the end of a batch
+`ObsSession::finish` only puts the user's scene and profile back and drops the WebSocket
+connection, and "Launch OBS" starts it and forgets it. Whether a normal close (OBS's X or its tray
+menu) crashes too is still to be tested (#2351).
+
+That fix is in OBS 32.2.0 *(unverified)*. The issue, its fix and the release it shipped in were
+read on a mirror of OBS's source (obs-versions.com), not on OBS's own GitHub. OBS's own
+[32.2 release notes](https://obsproject.com/blog/obs-studio-32-2-release-notes) say only "Fixed
+some erroneous crashes during shutdown", and name no issue or PR.
+
+What this means for a user: OBS 32.2.0 or later should not crash on close *(unverified)*. On
+32.1.x the crash comes only when OBS is closed, after the batch has ended and OBS has stopped
+recording; in the test runs the takes were already written, and OBS showed its crash box. OBS
+started from Studio's "Launch OBS" button doesn't offer its updates (it passes `--disable-updater`,
+#645), so check for one from OBS's Help menu or OBS's download page.
+
+---
+
+
 ## Open questions
 
 - ~~**`qconsole.log` flush cadence.**~~ **Answered 2026-08-28.** 21–40 ms across a real 17-block
@@ -807,22 +836,5 @@ Two smaller ones found on the way:
 - ~~**Measure wall-clock and disk against a real batch**~~ **Measured 2026-10-26**: 3 clips took
   6 min 6 s and 110 GB with HLAE (300 fps, utvideo) against 1 min 55 s and 3.3 GB with OBS (120 fps),
   before HLAE's render step.
-
-## OBS 32.1.x can crash when it is closed (#2351)
-
-OBS 32.1.2 was seen crashing in its own shutdown when it was closed after an OBS-mode batch
-(`c0000005` at `obs.dll!obs_enter_graphics+0xd`, from the `OBSBasicPreview` destructor while
-`OBSBasic` is destroyed, after the log's `Freeing OBS context data`): its preview widget is
-destroyed after its graphics are already shut down. The tests closed OBS with a plain
-`taskkill /PID` (no `/F`), which asks its window to close, and saw it after every batch of a run.
-
-It is OBS's own bug, not Studio's. Studio never closes OBS: at the end of a batch
-`ObsSession::finish` only puts the user's scene and profile back and drops the WebSocket
-connection, and "Launch OBS" starts it and forgets it. The crash matches OBS issue #13248, which
-OBS PR #13347 fixes in OBS 32.2.0. That fix was read on a mirror of OBS's source
-(obs-versions.com), not on OBS's own GitHub, so OBS 32.2.0 or later not crashing on close is
-still to be checked on the test PC.
-
-What this means for a user: use OBS 32.2.0 or later. On 32.1.x the crash comes only when OBS is
-closed, after the batch has ended and OBS has stopped recording; in the test runs the takes were
-already written, and OBS showed its crash box.
+- **Does OBS 32.2.0 or later still crash on close?** See "OBS 32.1.x can crash when it is closed"
+  above ([#2351](https://github.com/ccoventry/dod-studio/issues/2351)).
