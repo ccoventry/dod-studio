@@ -142,7 +142,7 @@ fn a_client_that_left_before_the_wait_is_still_read() {
     drop(client);
     assert_eq!(wait_for_client(&pipe), Ok(()));
     assert_eq!(
-        read_request(pipe, READ_DEADLINE).as_deref(),
+        read_request(&std::fs::File::from(pipe), READ_DEADLINE).as_deref(),
         Ok(&b"open D:\\a.dem\n"[..])
     );
 }
@@ -171,7 +171,11 @@ fn held_client(tag: &str, sent: &[u8]) -> (std::os::windows::io::OwnedHandle, st
 fn a_whole_request_from_a_client_still_holding_its_end_is_kept() {
     let (pipe, _client) = held_client("whole", b"open D:\\a.dem\n");
     assert_eq!(
-        read_request(pipe, std::time::Duration::from_millis(200)).as_deref(),
+        read_request(
+            &std::fs::File::from(pipe),
+            std::time::Duration::from_millis(200)
+        )
+        .as_deref(),
         Ok(&b"open D:\\a.dem\n"[..])
     );
 }
@@ -183,9 +187,15 @@ fn a_whole_request_from_a_client_still_holding_its_end_is_kept() {
 fn a_cut_or_empty_request_is_dropped_and_says_which() {
     let deadline = std::time::Duration::from_millis(200);
     let (pipe, _client) = held_client("cut", b"open D:\\a.d");
-    assert_eq!(read_request(pipe, deadline), Err(Dropped::Cut(11)));
+    assert_eq!(
+        read_request(&std::fs::File::from(pipe), deadline),
+        Err(Dropped::Cut(11))
+    );
     let (pipe, _client) = held_client("empty", b"");
-    assert_eq!(read_request(pipe, deadline), Err(Dropped::Silent));
+    assert_eq!(
+        read_request(&std::fs::File::from(pipe), deadline),
+        Err(Dropped::Silent)
+    );
 }
 
 /// A wait that fails reports its error code instead of passing as a
@@ -553,7 +563,7 @@ fn a_failed_handover_says_whether_it_timed_out_or_failed() {
     let _busy = busy_pipe(&pipe);
     let files = [PathBuf::from(r"D:\a.dem")];
     let wait = std::time::Duration::from_millis(200);
-    match forward_within(&pipe, &files, wait) {
+    match forward_within(&pipe, &files, wait, ANSWER_WAIT) {
         Err(HandoverFailed::TimedOut { waited }) => {
             assert!(waited >= wait, "gave up after {waited:?}");
             assert!(waited < std::time::Duration::from_secs(2), "{waited:?}");
@@ -561,7 +571,12 @@ fn a_failed_handover_says_whether_it_timed_out_or_failed() {
         other => panic!("a busy pipe gave {other:?}"),
     }
     assert_eq!(
-        forward_within(r"\\.\pipe\dodstudio-open-nobody-serves-this", &files, wait),
+        forward_within(
+            r"\\.\pipe\dodstudio-open-nobody-serves-this",
+            &files,
+            wait,
+            ANSWER_WAIT
+        ),
         Err(HandoverFailed::Failed(2))
     );
 }
@@ -679,4 +694,172 @@ fn a_burst_that_never_pauses_is_logged_while_it_runs() {
     assert!(capped.contains("handed over by"), "{capped}");
     drop(tally);
     logger.join().unwrap();
+}
+
+/// A copy's request ends with the line that asks for an answer; an older
+/// copy's request, and a path that happens to end in "end", don't (#2080).
+#[test]
+fn a_request_asks_for_an_answer_and_an_older_one_does_not() {
+    let request = request_text(&[PathBuf::from(r"D:\demos\a.dem")]);
+    assert_eq!(request, "open D:\\demos\\a.dem\nend\n");
+    assert!(asks_for_answer(request.as_bytes()));
+    assert!(!asks_for_answer(b"open D:\\demos\\a.dem\n"));
+    assert!(!asks_for_answer(b"open D:\\demos\\end\n"));
+    assert!(!asks_for_answer(b"open D:\\a.dem\nend"));
+}
+
+/// The running copy's log lines for files it did not take say how many
+/// (#2080).
+#[test]
+fn files_not_taken_are_counted_in_the_log() {
+    assert!(crate::messages::open_with::refused_while_closing(1).contains("offered 1 file while"));
+    assert!(
+        crate::messages::open_with::sender_stopped_waiting(2, 232)
+            .contains("its 2 files (error 232)")
+    );
+}
+
+/// A request that asks for an answer is read as soon as its last line is
+/// in, while its sender still holds its end to hear back, not at the
+/// deadline (#2080).
+#[cfg(windows)]
+#[test]
+fn a_request_that_asks_for_an_answer_is_read_while_its_sender_waits() {
+    let (pipe, _client) = held_client("asks", b"open D:\\a.dem\nend\n");
+    let started = std::time::Instant::now();
+    assert_eq!(
+        read_request(
+            &std::fs::File::from(pipe),
+            std::time::Duration::from_secs(10)
+        )
+        .as_deref(),
+        Ok(&b"open D:\\a.dem\nend\n"[..])
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "read only at the deadline, after {:?}",
+        started.elapsed()
+    );
+}
+
+/// A running copy that stops answering (frozen, #2080): a sender whose
+/// request lands in the instance kept ahead hears nothing, so it opens its
+/// files itself; once the copy wakes it drops that request rather than
+/// open the files a second time, and later senders get through.
+#[cfg(windows)]
+#[test]
+fn files_offered_to_a_frozen_copy_stay_with_the_sender_and_open_once() {
+    let pipe = pipe_name(
+        Path::new(&format!("frozen-{}", std::process::id())),
+        "open-files-test",
+    );
+    let first = [PathBuf::from(r"D:\first.dem")];
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (thaw, frozen) = std::sync::mpsc::channel::<()>();
+    serve(pipe.clone(), move |files| {
+        if files == [PathBuf::from(r"D:\first.dem")] {
+            let _ = frozen.recv();
+        }
+        let _ = tx.send(files);
+    });
+    // Taken at once: the answer comes before the files are handled, and
+    // handling them then freezes the server.
+    assert_eq!(
+        forward_within(&pipe, &first, FORWARD_TIMEOUT, ANSWER_WAIT),
+        Ok(())
+    );
+    let wait = std::time::Duration::from_millis(300);
+    match forward_within(&pipe, &[PathBuf::from(r"D:\b.dem")], FORWARD_TIMEOUT, wait) {
+        Err(HandoverFailed::Unanswered { waited }) => assert!(waited >= wait, "{waited:?}"),
+        other => panic!("a sender to a frozen copy gave {other:?}"),
+    }
+    thaw.send(()).unwrap();
+    let five = std::time::Duration::from_secs(5);
+    assert_eq!(rx.recv_timeout(five).unwrap(), first);
+    let later = [PathBuf::from(r"D:\c.dem")];
+    assert_eq!(forward_to_running(&pipe, &later), Ok(()));
+    // b.dem's copy opened it; the woken copy never passes it on.
+    assert_eq!(rx.recv_timeout(five).unwrap(), later);
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(300))
+            .is_err()
+    );
+}
+
+/// A closing copy takes nothing: the sender hears the pipe let go at once,
+/// without waiting out the answer, and a copy started with files opens a
+/// window of its own (#2080).
+#[cfg(windows)]
+#[test]
+fn a_closing_copy_takes_nothing_and_the_sender_opens_its_files() {
+    let pipe = pipe_name(
+        Path::new(&format!("closing-copy-{}", std::process::id())),
+        "open-files-test",
+    );
+    let Launch::Serving(server) = claim_or_forward(&pipe, &[]) else {
+        panic!("the test's pipe was already taken");
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    server.serve_unless_closing(
+        || true,
+        move |files| {
+            let _ = tx.send(files);
+        },
+    );
+    let files = [PathBuf::from(r"D:\a.dem")];
+    let started = std::time::Instant::now();
+    assert_eq!(
+        forward_within(&pipe, &files, FORWARD_TIMEOUT, ANSWER_WAIT),
+        Err(HandoverFailed::NotTaken)
+    );
+    assert!(
+        started.elapsed() < ANSWER_WAIT,
+        "waited {:?} for an answer from a copy that had let go",
+        started.elapsed()
+    );
+    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Alone(_)));
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(300))
+            .is_err()
+    );
+}
+
+/// A newer copy beside an older running one, whose pipe takes writes only
+/// and never answers: the newer copy can't tell whether the older one will
+/// open its files (it may be closing), so it keeps them and opens a window
+/// of its own rather than risk losing them (#2080).
+#[cfg(windows)]
+#[test]
+fn a_newer_copy_keeps_its_files_from_an_older_running_copy() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    // The pipe as copies before #2080 made it: inbound only.
+    const OLDER_COPY_ACCESS: u32 = 0x1;
+    let pipe = pipe_name(
+        Path::new(&format!("older-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
+    // Safety: a NUL-terminated name; no other pointers.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            OLDER_COPY_ACCESS | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            0,
+            64 * 1024,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(raw, INVALID_HANDLE_VALUE);
+    // Safety: a pipe handle nothing else owns.
+    let _older = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let files = [PathBuf::from(r"D:\a.dem")];
+    let wait = std::time::Duration::from_millis(200);
+    assert_eq!(
+        forward_within(&pipe, &files, wait, wait),
+        Err(HandoverFailed::Failed(5))
+    );
+    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Alone(_)));
 }

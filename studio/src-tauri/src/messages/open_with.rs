@@ -64,6 +64,44 @@ pub fn handover_error(code: u32) -> String {
     format!("error {code}")
 }
 
+/// Why a handover failed: the running copy had the request but did not say
+/// it took the files within `waited_secs` (frozen, #2080).
+pub fn handover_unanswered(waited_secs: f64) -> String {
+    format!("the running copy did not say it took them within {waited_secs:.1} s")
+}
+
+/// Why a handover failed: the running copy let go of the pipe without taking
+/// the files (it is closing, #2080).
+pub const HANDOVER_NOT_TAKEN: &str = "the running copy is closing and did not take them";
+
+/// Another copy handed this one `files` files while this one is closing: not
+/// taken, so that copy opens them in a window of its own (#2080).
+pub fn refused_while_closing(files: usize) -> String {
+    format!(
+        "Open from Explorer: another copy offered {} while this copy is closing; not taken, so that copy opens them itself",
+        file_count(files)
+    )
+}
+
+/// Another copy stopped waiting before this one could say it took its
+/// `files` files (writing the answer gave `code`): that copy opens them
+/// itself, so this one drops them rather than open them twice (#2080).
+pub fn sender_stopped_waiting(files: usize, code: u32) -> String {
+    format!(
+        "Open from Explorer: another copy stopped waiting before this copy could take its {} (error {code}); that copy opens them itself",
+        file_count(files)
+    )
+}
+
+/// "1 file" or "`files` files".
+fn file_count(files: usize) -> String {
+    if files == 1 {
+        "1 file".to_string()
+    } else {
+        format!("{files} files")
+    }
+}
+
 /// A copy started with files could neither hand them to the running copy
 /// (`reason`) nor take the pipe (`code` is why the pipe was refused), so it
 /// opens them in a window of its own (#2051).
