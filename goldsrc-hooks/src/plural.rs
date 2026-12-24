@@ -2,8 +2,9 @@
 //! its console and log lines (#2302): "1 decal", "2 decals", never
 //! "decal(s)". The same rule as `native::utils::plural`, which the hook can't
 //! use (it builds for i686 alone, without `native`); `studio/src/plural.js`
-//! is the frontend's. What decides is whether the count prints as exactly
-//! `1`, so any integer, float or already-formatted count works.
+//! (added by #2322) is the frontend's. What decides is whether the count
+//! prints as exactly `1`, so any integer, float or already-formatted count
+//! works.
 
 use std::fmt::Display;
 

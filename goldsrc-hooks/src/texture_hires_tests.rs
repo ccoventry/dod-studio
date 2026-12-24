@@ -981,3 +981,18 @@ fn the_misses_bracket_says_of_them_only_for_more_than_one() {
     assert_eq!(on_purpose_part(3, 1), "1 of them on purpose");
     assert_eq!(on_purpose_part(0, 0), "0 of them on purpose");
 }
+
+/// #2302: the world loads' renamed bracket says "of them" only about more
+/// than one replaced load.
+#[test]
+fn the_renamed_bracket_says_of_them_only_for_more_than_one() {
+    assert_eq!(renamed_part(5, 0), "");
+    assert_eq!(
+        renamed_part(1, 1),
+        " (renamed by the engine, matched anyway)"
+    );
+    assert_eq!(
+        renamed_part(4, 2),
+        " (2 of them renamed by the engine, matched anyway)"
+    );
+}

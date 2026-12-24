@@ -76,9 +76,11 @@ const CEILINGS: &[(&str, usize)] = &[
     ("studio/src-tauri/src/capture_room_manager.rs", 1245),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
-    // Raised from 4050 to 4060 by #2302: `on_purpose_part`, the status
-    // line's "(on purpose)" / "(n of them on purpose)" picked by the count.
-    ("goldsrc-hooks/src/texture_hires.rs", 4060),
+    // Raised from 4050 to 4070 by #2302: `on_purpose_part` and
+    // `renamed_part`, the status line's "(on purpose)" / "(n of them on
+    // purpose)" and "(renamed by the engine)" / "(n of them renamed ...)"
+    // picked by the count.
+    ("goldsrc-hooks/src/texture_hires.rs", 4070),
     // Lowered from 1750 to 1667 by #2172, its size (1618) plus 3%.
     ("goldsrc-hooks/src/deathmsg.rs", 1667),
     // Added by #2172, each at its size plus 3%: the kill feed's own font, its

@@ -3972,10 +3972,7 @@ pub fn status() -> String {
         SPRAY_SEEN.load(Ordering::Relaxed),
         plural(SPRAY_SEEN.load(Ordering::Relaxed), "spray", "sprays")
     );
-    let renamed = match RENAMED.load(Ordering::Relaxed) {
-        0 => String::new(),
-        n => format!(" ({n} of them renamed by the engine, matched anyway)"),
-    };
+    let renamed = renamed_part(replaced, RENAMED.load(Ordering::Relaxed));
     let leftovers = if STALE_FIX.load(Ordering::Relaxed) {
         format!(
             "; earlier maps' same-named textures: {} reloaded (different pixels or size), {} identical and reused{}",
@@ -4044,6 +4041,17 @@ fn on_purpose_part(kept: usize, on_purpose: usize) -> String {
         (1, 1) => "on purpose".to_string(),
         (1, _) => "not on purpose".to_string(),
         _ => format!("{on_purpose} of them on purpose"),
+    }
+}
+
+/// The bracket after `status()`'s world loads (#2302): nothing when the
+/// engine renamed none; one replaced load it renamed was "renamed by the
+/// engine"; for more, "2 of them renamed by the engine".
+fn renamed_part(replaced: u32, renamed: u32) -> String {
+    match (replaced, renamed) {
+        (_, 0) => String::new(),
+        (1, _) => " (renamed by the engine, matched anyway)".to_string(),
+        (_, n) => format!(" ({n} of them renamed by the engine, matched anyway)"),
     }
 }
 
