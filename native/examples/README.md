@@ -44,6 +44,7 @@ by hand a panic is its error report.
 | `roster_survey` | What does Find by Player's fast read see in each demo of a list: type, map, length, players, recording key, server, spawn count and user ids, as one JSON line each, for a survey of which recordings are one match (#2119) |
 | `same_match_survey` | Which recordings does Find by Player put in one match? Over folders, a list or `roster_survey`'s lines (default `DOD_ANALYSIS_DEMOS`, else the PRE install's `dod\`): every match with its files, servers and spawn counts, the user-id table and the near misses, all for the whole library grouped at once; `--list` for comparing two runs; `--per-player` groups each player's own search lists (default ticks, and every recording they are in) and counts the pairs the whole library holds together that their list keeps apart (#2119) |
 | `recording_key_survey` | Which recording does each demo in a list hold, by Find by Player's key? Prints path, size and key, for a survey that checks trims and cuts share one and different recordings never do (#2075) |
+| `wallshot_check` | How well does the wallshot rule do on these demos, against the map's line of sight, the older 0.15 s rule and clips with a known answer? (#621) |
 | `demo_gaps` | Where does this demo's clock jump, where do its frames stop, which maps does it sign on to, and does a strict parse read it? A raw frame walk that gets past damage (#15) |
 
 ### HLTV and the director channel
