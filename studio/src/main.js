@@ -209,7 +209,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     projectTeams: () => projectTeams,
     onChange: () => persistAppSettings(),
   });
-  initHdPane();
+  initHdPane({ getInitCommands: () => configCheckRequest().initCommands });
   initBlenderPane();
   initOverviewsPane();
   initTeamsPane({

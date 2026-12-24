@@ -125,6 +125,15 @@ function followEdits(before, after) {
 }
 
 /**
+ * Sets `key` to `value` in the open project, if one is open: for a button
+ * that writes a Configuration field. The form's own save can't be relied on
+ * for it, since a field that already shows `value` hasn't changed.
+ */
+export function setOpenProjectSetting(key, value) {
+  if (block && effectiveSetting(key, undefined) !== value) followEdits({}, { [key]: value });
+}
+
+/**
  * settings_sync.js calls this with each settings payload it saves. An owned
  * value that changed since the form was last read goes into the open
  * project too, which is then unsaved (followFormEdits).

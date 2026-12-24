@@ -15,10 +15,12 @@
 import { getRollFloors } from './ipc_bridge.js';
 import { STRINGS } from './strings.js';
 import { refreshAfterTyping } from './input_refresh.js';
+import { effectiveSettings } from './project_settings.js';
 import { escapeHtml } from './html.js';
 
-/// Supplies the Scheduled Commands, which capture_pane.js owns. Read at check
-/// time rather than captured, since the list is edited live.
+/// Supplies the Scheduled Commands, which capture_pane.js owns, as the settings
+/// file holds them. Read at check time rather than captured, since the list is
+/// edited live.
 let getCustomCommands = () => [];
 
 function bannerEl() {
@@ -35,18 +37,31 @@ export async function refreshRollFloors() {
   const preRoll = parseFloat(document.querySelector('#config-pre-roll')?.value) || 0;
   const postRoll = parseFloat(document.querySelector('#config-post-roll')?.value) || 0;
   const decalFlush = document.querySelector('#config-decal-flush')?.checked ?? false;
-  const customCommands = (getCustomCommands() || [])
+  // The open project's own over the form's (#1085): what a batch runs with.
+  const own = effectiveSettings({
+    record_start_lead: parseFloat(document.querySelector('#config-record-start-lead')?.value) || 0,
+    record_stop_trail: parseFloat(document.querySelector('#config-record-stop-trail')?.value) || 0,
+    custom_commands: getCustomCommands() || [],
+  });
+  const customCommands = own.custom_commands
     .filter((c) => c?.command?.trim())
     .map((c) => ({
       command: c.command.trim(),
-      offset_seconds: Number(c.offsetSeconds) || 0,
+      offset_seconds: Number(c.offset_seconds) || 0,
       relation: c.relation === 'After' ? 'After' : 'Before',
     }));
 
   // Only the latest check's answer is drawn: typing can start one before the
   // last comes back (#535).
   const generation = ++checkGeneration;
-  const report = await getRollFloors(preRoll, postRoll, decalFlush, customCommands);
+  const report = await getRollFloors({
+    preRoll,
+    postRoll,
+    recordStartLead: own.record_start_lead,
+    recordStopTrail: own.record_stop_trail,
+    decalFlush,
+    customCommands,
+  });
   if (!report || generation !== checkGeneration) return;
 
   // Each line is tooShort's own markup; the backend's binding text goes in

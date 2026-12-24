@@ -332,6 +332,25 @@ describe('the folders of its own, for the backend (#1529)', () => {
   });
 });
 
+describe('setOpenProjectSetting (Use N fps on the OBS test)', () => {
+  it('changes the project though the form already shows the value', async () => {
+    form = appForm({ obs_capture_fps: 60 });
+    const session = openSession(projectText({ schema: 3, settings: { picture: { obsCaptureFps: 120 } } }));
+    await session.openProject(PATH);
+    settings.noteFormSaved(form);
+    expect(settings.effectiveSetting('obs_capture_fps', 60)).toBe(120);
+    settings.setOpenProjectSetting('obs_capture_fps', 60);
+    expect(settings.effectiveSetting('obs_capture_fps', 60)).toBe(60);
+    expect(session.needsSavePrompt()).toBe(true);
+  });
+
+  it('does nothing with no project open', () => {
+    settings.createProjectSettings({ markDirty: () => {} }).clear();
+    settings.setOpenProjectSetting('obs_capture_fps', 60);
+    expect(settings.effectiveSetting('obs_capture_fps', 240)).toBe(240);
+  });
+});
+
 describe('loadPcId', () => {
   it('keeps a saved id', () => {
     expect(settings.loadPcId('abc')).toBe(false);

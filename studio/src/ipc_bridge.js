@@ -394,12 +394,12 @@ export async function addMapBuild(mapName, sourcePath, gamePath) {
 }
 
 
-// What the pre-roll and post-roll have to cover. Quiet on failure: a timing
-// hint that cannot be computed is not worth interrupting anyone over.
-export async function getRollFloors(preRoll, postRoll, decalFlush, customCommands = []) {
-  const recordStartLead = parseFloat(document.querySelector('#config-record-start-lead')?.value) || 0;
-  const recordStopTrail = parseFloat(document.querySelector('#config-record-stop-trail')?.value) || 0;
-  return invoke("roll_floors", { preRoll, postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands })
+// What the pre-roll and post-roll have to cover, for `timing`: `{ preRoll,
+// postRoll, recordStartLead, recordStopTrail, decalFlush, customCommands }`.
+// Quiet on failure: a timing hint that cannot be computed is not worth
+// interrupting anyone over.
+export async function getRollFloors(timing) {
+  return invoke("roll_floors", timing)
     .catch((err) => {
       console.error("IPC Execution Error (roll_floors):", err);
       return null;
@@ -1842,9 +1842,10 @@ export async function restartApp() {
 
 /** What is built under `<game>/dod_addon/dodstudio_hd` (or `dod/` from before #415), and whether the upscaler is
  *  downloaded (#372). No toast: the HD page shows the error in place, and the
- *  common one (no Half-Life path yet) is a state, not a failure. */
-export async function hdStatus(gamePath) {
-  return invoke("hd_status", { gamePath })
+ *  common one (no Half-Life path yet) is a state, not a failure.
+ *  `initCommands`: the Initial Commands in effect, null for the saved ones. */
+export async function hdStatus(gamePath, initCommands = null) {
+  return invoke("hd_status", { gamePath, initCommands })
     .catch((err) => {
       console.error("IPC Execution Error (hd_status):", err);
       throw err;

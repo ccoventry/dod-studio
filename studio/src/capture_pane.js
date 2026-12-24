@@ -41,7 +41,7 @@ import { takesShortfallToast } from './takes_shortfall_toast.js';
 import { startObsDropRate } from './obs_drop_rate.js';
 import { startKillfeedLayoutWarning } from './killfeed_layout_warning.js';
 import { startSkippedDemosLine } from './skipped_demos_line.js';
-import { refreshAfterTyping } from './input_refresh.js';
+import { refreshAfterTyping, REFRESH_AFTER_TYPING_MS } from './input_refresh.js';
 import { isTestBatch } from './obs_test_flag.js';
 import { isTryBusy } from './watch_in_game_logic.js';
 import { takeCleanupMakesRoom, onTakesFreedSpace } from './take_cleanup.js';
@@ -50,7 +50,7 @@ import { gigabytes } from './byte_size.js';
 import { usableCaptureBytes, windowsDriveShortWarning, readWindowsDriveKeepFree, DEFAULT_KEEP_FREE_GB } from './windows_drive_setting.js';
 import { syncCaptureFieldErrors } from './capture_field_errors.js';
 import { isBatchStillRunningInGame } from './batch_catch_up.js';
-import { withProjectLaunchSize, onSettingsInEffectChange } from './project_settings.js';
+import { withProjectLaunchSize, onSettingsInEffectChange, effectiveSettings } from './project_settings.js';
 import { captureModeInEffect, captureSettingsInEffect } from './capture_in_effect.js';
 import { createBatchUntick } from './batch_untick.js';
 import { warnUnsupportedEngineBuild } from './engine_build_warning.js';
@@ -178,29 +178,44 @@ function seeksBetweenClips() {
 /**
  * What the config checks weigh, as `scanGameConfigs` and `settingValues`
  * take it: the game, both command lists and the settings the pipeline turns
- * into commands of its own. The setting values view (#478) reads it too.
+ * into commands of its own, the open project's over the form's (#1085). The
+ * setting values view (#478) reads it too.
  */
 export function configCheckRequest() {
+  const own = effectiveSettings({
+    ...getCommandsState(),
+    capture_fps: parseInt(document.querySelector('#config-capture-fps')?.value, 10) || null,
+  });
   return {
     gamePath: document.querySelector('#hl-path-input')?.value?.trim() || '',
-    initCommands: initCommands.map((c) => c.trim()).filter((c) => c.length > 0),
+    initCommands: own.init_commands.map((c) => c.trim()).filter((c) => c.length > 0),
     // Relation and offset travel with the command: they decide which one the
     // engine reaches first, and only the first to touch a cvar displaces what
     // the configs left it at.
-    customCommands: customCommands
+    customCommands: own.custom_commands
       .filter((c) => (c?.command || '').trim())
       .map((c) => ({
         command: c.command.trim(),
         relation: c.relation === 'After' ? 'After' : 'Before',
-        offset_seconds: Number(c.offsetSeconds) || 0,
+        offset_seconds: Number(c.offset_seconds) || 0,
       })),
     context: {
-      captureFps: parseInt(document.querySelector('#config-capture-fps')?.value, 10) || null,
+      captureFps: own.capture_fps,
       decalFlush: document.querySelector('#config-decal-flush')?.checked ?? false,
       // Decides whether the game's demo filter applies to these commands.
       hookRunsBatch: seeksBetweenClips(),
     },
   };
+}
+
+/** The command checks for settings that changed without an edit of theirs: a
+ *  project opened, or Configuration's save reached the open one after the
+ *  field's own check had read the project's old value (#1085). Settled, since
+ *  the check reads the game's config files. */
+let recheckTimer = null;
+function recheckCommandsSoon() {
+  clearTimeout(recheckTimer);
+  recheckTimer = setTimeout(() => { refreshInitCommandWarnings(); refreshRollFloors(); }, REFRESH_AFTER_TYPING_MS);
 }
 
 export async function refreshInitCommandWarnings() {
@@ -901,7 +916,7 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
   document.querySelector('#config-obs-recording-quality')?.addEventListener('change', () => refreshLaunchGuard());
   document.querySelector('#config-obs-capture-fps')?.addEventListener('change', () => refreshLaunchGuard());
   // A project opened or closed, or an edit here reached the open one (#1085).
-  onSettingsInEffectChange(() => refreshLaunchGuard());
+  onSettingsInEffectChange(() => { refreshLaunchGuard(); recheckCommandsSoon(); });
   // Same missing-wiring bug as the rest of this function, just on the OBS
   // connection fields and the capture-mode selector — all three read at
   // capture/save time but never saved on their own change, so edits looked
