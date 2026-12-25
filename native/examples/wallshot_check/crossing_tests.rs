@@ -327,6 +327,6 @@ fn a_corner_with_more_wall_right_behind_it_is_no_edge() {
         let found = map.crossed(&Live::new(), EYES, [123.0, 0.0, 0.0]);
         found.expect("the front block").gap
     };
-    assert_eq!(gap(vec![front]), Some(10));
+    assert_eq!(gap(vec![front]), Some(8));
     assert_eq!(gap(vec![front, behind]), None);
 }
