@@ -110,7 +110,8 @@ function offerEntry({ demo, keepers }, gone) {
  *   checkedRows `{ get, set }`, the paths of the ticked rows;
  *   onMoved(streaks) works out the texts of highlights whose Kill Range may
  *   have changed; redrawDemos(demos) draws the rows and what Highlight
- *   Details shows of those demos, whose set-aside work moved;
+ *   Details shows of those demos, whose set-aside work moved or whose
+ *   repeats it changes;
  *   regroupMatches() after demos left; markDirty(); and
  *   saveIfOnlyChange(change) project_session.js's, for a no.
  *   `disk`, `ask`, `toast`, `log`, `now` and `progress` are for tests.
@@ -385,8 +386,15 @@ export function createQueueCoveredDemos({
     const claimed = new Set();
     const settled = settlePlans(plans, { added, claimed, startedAt, takeBackMarks });
     const given = gifts.filter((gift) => giveBackSetAside(gift, added, claimed));
-    if (given.length > 0) redrawDemos(given.flatMap(({ row, copy }) => [row, copy]));
     sayWhichMayBeDamaged(added);
+    if (given.length > 0) {
+      const shared = demosWithCopies(getDemos(), holders).filter((set) => given.some(({ copy }) => set.includes(copy)));
+      const changed = new Set([...given.flatMap(({ row, copy }) => [row, copy]), ...shared.flat()]);
+      // Which highlights repeat another is worked out once a turn
+      // (queue_same_highlights.js), so this one's answer may lack a later gift.
+      await null;
+      redrawDemos([...changed]);
+    }
     return settled;
   }
 

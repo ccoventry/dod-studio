@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchSplitHighlights, applyCarriedWork, carryReport, hasWork, UNCARRIED_REASON } from './split_carry.js';
+import { STRINGS } from './strings.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
 const hl = (kills, extra = {}) => ({
@@ -15,6 +16,13 @@ const demo = (path, streaks, extra = {}) => ({ path, map_name: 'dod_lennon2', ti
 const piece = (path, streaks, splitIndex = 0) => ({ ...demo(path, streaks), splitIndex });
 
 describe('matching a split demo\'s highlights (#217)', () => {
+  it('has words for every reason work isn\'t carried, for a split and a repair', () => {
+    Object.values(UNCARRIED_REASON).forEach((reason) => {
+      expect(STRINGS.MAIN.SPLIT_UNCARRIED_REASON[reason]).toBeTruthy();
+      expect(STRINGS.REPAIR.UNCARRIED_REASON[reason]).toBeTruthy();
+    });
+  });
+
   it('finds the same kills when the piece restarts the clock', () => {
     const from = hl([[9000, 900, 'K98'], [9300, 903, 'BAR'], [9500, 905.2, 'K98']], { curation: 'Keep', notes: 'nice' });
     const to = hl([[100, 10, 'K98'], [400, 13, 'BAR'], [600, 15.1, 'K98']]);

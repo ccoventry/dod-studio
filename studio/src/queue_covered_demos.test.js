@@ -10,6 +10,7 @@ vi.mock('./same_highlight.js', async (original) => {
 });
 
 import { LEFT_OUT_LINES_MAX, createQueueCoveredDemos } from './queue_covered_demos.js';
+import { createQueueSameHighlights } from './queue_same_highlights.js';
 import { createReviewLibrary, libraryEntry, workSignature } from './review_library.js';
 import { heldByCopies } from './same_highlight.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
@@ -283,6 +284,27 @@ describe('a scan adding demos (settleAdded)', () => {
       expect(t.names()).toEqual(['a.dem', 'a_old.dem', 'b.dem']);
       expect(t.toasts).toEqual(["The marks and notes on 2 highlights that the last scan of a.dem couldn't match are now on a_old.dem."]);
     }
+  });
+
+  it('draws the demos again once all set-aside work has moved, with what repeats another by then (#1972)', async () => {
+    const aside = (k) => highlightOf(k, { notes: `n${k}`, curation: 'Keep', status: 'Captured', source_key: 'k' });
+    const damaged = (name, ...ks) => demoOf(name, [1], { file_key: 'k', file_tail: name, damage: { bytes_unread: 9 << 20 }, setAside: ks.map(aside) });
+    const whole = demoOf('whole', [1, 4, 5, 6, 7], { file_key: 'k', file_tail: 'whole' });
+    // Longer, so its highlight 6 is the one kept until the whole one's has work.
+    const longer = demoOf('longer', [1, 6, 20], { playback_frames: 200000 });
+    const other = demoOf('other', [30]);
+    let t;
+    const same = createQueueSameHighlights({ getDemos: () => t.demos, log: () => {}, now: () => 0 });
+    const drawn = [];
+    t = setup([damaged('a', 4, 5), damaged('b', 6, 7), longer, other, whole], {
+      markDirty: () => same.logChanges(),
+      redrawDemos: (demos) => drawn.push({ names: demos.map((d) => d.name).sort(), isRepeat: !!same.repeatOf(whole.streaks[3]) }),
+    });
+    expect(same.repeatOf(whole.streaks[3])).toBeTruthy();
+    await null;
+    await t.copies.settleAdded([whole]);
+    expect(whole.streaks.map((s) => s.notes)).toEqual([undefined, 'n4', 'n5', 'n6', 'n7']);
+    expect(drawn).toEqual([{ names: ['a.dem', 'b.dem', 'longer.dem', 'whole.dem'], isRepeat: false }]);
   });
 
   it('gives set-aside work to a copy whose file is there, not to a missing one with more of it (#1972)', async () => {
