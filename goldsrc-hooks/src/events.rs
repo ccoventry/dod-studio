@@ -67,6 +67,10 @@ static SENDER: OnceLock<Sender<String>> = OnceLock::new();
 /// The engine's own `echo` handler.
 static REAL_ECHO: AtomicUsize = AtomicUsize::new(0);
 static WRAPPED: AtomicBool = AtomicBool::new(false);
+/// Set when the pipe is not served this session: its create was refused
+/// (another program made the name first, #2265) or its thread did not start.
+/// `echo` may still be wrapped, but no reader can ever connect.
+static UNSERVED: AtomicBool = AtomicBool::new(false);
 /// How many more frames `poll` retries a wrap that found nothing.
 static RETRIES_LEFT: AtomicU32 = AtomicU32::new(300);
 
@@ -151,6 +155,7 @@ pub fn install() {
     }
     #[cfg(target_arch = "x86")]
     if let Err(e) = crate::threads::spawn("ds_events_pipe", move || server::serve(receiver)) {
+        UNSERVED.store(true, Ordering::Relaxed);
         unsafe {
             crate::debug::report(&format!(
                 "events: the pipe thread did not start ({e}); Studio reads qconsole.log instead"
@@ -209,9 +214,12 @@ pub fn studio_connected() -> bool {
 }
 
 /// Whether markers go to Studio over the events pipe at all (`echo` is
-/// wrapped), so [`studio_connected`] means something.
+/// wrapped and the pipe is served), so [`studio_connected`] means something.
+/// When it isn't, Studio reads `qconsole.log` and nothing here can tell
+/// whether it is there: what waits on a reader acts as with the pipe off
+/// (#2265).
 pub fn pipe_in_use() -> bool {
-    WRAPPED.load(Ordering::Relaxed)
+    WRAPPED.load(Ordering::Relaxed) && !UNSERVED.load(Ordering::Relaxed)
 }
 
 /// One `ds_debug_status` line.
@@ -254,7 +262,7 @@ mod server {
         use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
         use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
-        use super::super::{HELLO, PENDING, events_pipe_name};
+        use super::super::{HELLO, PENDING, UNSERVED, events_pipe_name};
         use super::CONNECTED;
 
         fn write_line(pipe: HANDLE, line: &str) -> bool {
@@ -311,6 +319,7 @@ mod server {
             unsafe { crate::debug::report(&format!("events: serving {name} (#434)")) };
             let pipe = make_pipe(&name);
             if pipe == INVALID_HANDLE_VALUE {
+                UNSERVED.store(true, Ordering::Relaxed);
                 unsafe {
                     crate::debug::report(&format!(
                         "events: {}; Studio reads qconsole.log instead",
@@ -544,6 +553,35 @@ mod tests {
             tries.is_ok_and(|tries| tries > 0),
             "the squatter made the name between readers ({tries:?} tries)"
         );
+    }
+
+    /// A name another program made first leaves the pipe unserved, and the
+    /// pipe is then not in use though `echo` is wrapped, so the OBS wait, a
+    /// held batch's "Studio is gone" and the quit after a batch act as with
+    /// the pipe off instead of waiting on a reader that can never connect
+    /// (#2265). In a process of its own, where the real name and this
+    /// module's flags are its alone. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_taken_name_leaves_the_pipe_not_in_use() {
+        crate::own_process::in_own_process(
+            "events::tests::a_taken_name_leaves_the_pipe_not_in_use",
+            serve_with_the_name_taken,
+        );
+    }
+
+    #[cfg(target_arch = "x86")]
+    fn serve_with_the_name_taken() {
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        let name = events_pipe_name(std::process::id());
+        let _squatter =
+            crate::pipe_squatter::take(&name, PIPE_ACCESS_OUTBOUND).expect("the name is free");
+        let (_sender, receiver) = channel::<String>();
+        // Returns at once: the create is refused.
+        server::serve(receiver);
+        // As the wrap would.
+        WRAPPED.store(true, Ordering::Relaxed);
+        assert!(!pipe_in_use());
     }
 
     #[test]
