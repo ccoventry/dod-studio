@@ -2,7 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
-import { restSetAside } from './set_aside.js';
+import { newerKeptNote, restSetAside } from './set_aside.js';
 
 // The search for a moved demo ran out of time (or entries) before it had
 // looked everywhere (#1376): said wherever the search's answer is.
@@ -143,8 +143,8 @@ export const WORKSPACE_STRINGS = {
     REASON_CLIP_NAME: 'a typed clip name',
     REASON_REVIEW: 'a Keep/Maybe/Skip review mark',
     REASON_RANGE: 'an edited kill range',
-    // set_aside.js: work whose highlights the last scan didn't have.
-    reasonSetAside: (n) => `work on ${counted(n, 'highlight', 'highlights')} its last scan didn't have`,
+    // set_aside.js: work whose highlights the last scan couldn't match.
+    reasonSetAside: (n) => `work on ${counted(n, 'highlight', 'highlights')} its last scan couldn't match`,
     EMPTY_DASH: '—',
   },
   // ── Teams list (#445) — clan tags found in the project's demos ──────────
@@ -269,9 +269,12 @@ export const WORKSPACE_STRINGS = {
     LOCATE_OTHER_END_CONFIRM: 'Use it anyway',
     // A row whose last scan was of a damaged file, or lacked highlights the
     // user marked: another file may well be the better one, so it is scanned.
-    LOCATE_RESCAN_TITLE: 'Another copy of this demo',
-    locateRescanMessage: (name, picked, damaged) =>
-      `${picked} isn't the same file as the ${name} this row was last scanned from, which ${damaged ? 'was damaged' : "didn't have all the highlights you marked"}.\n\nUse it? It's scanned in this row's place. Your marks, notes and kill ranges go to the highlights found in it, and the rest stay with the demo.`,
+    // `sameStart`: it has the size and start of that file, so it is the same
+    // recording; another size or start can be another demo altogether.
+    locateRescanTitle: (sameStart) => (sameStart ? 'Another copy of this demo' : 'Another file for this demo'),
+    locateRescanMessage: (name, picked, { damaged, sameStart }) =>
+      `${picked} isn't the same file as the ${name} this row was last scanned from, which ${damaged ? 'was damaged' : "couldn't be matched to all your marks"}.`
+      + `${sameStart ? '' : " Its size or start is different, so use it only if it's the same recording, not another demo."}\n\nUse it? It's scanned in this row's place. Your marks, notes and kill ranges go to the highlights found in it, and the rest stay with the demo.`,
     LOCATE_RESCAN_CONFIRM: 'Scan it here',
     locateAlreadyQueued: (name) => `That file is already in the queue as ${name}. Pick this demo's own file, or remove one of the two rows first.`,
     missingDemosToast: (names, searchStopped = false) => {
@@ -363,8 +366,7 @@ export const WORKSPACE_STRINGS = {
       ? `Rescan kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
       : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. ${restSetAside(total - kept, 'the new scan', 'the demo')}`,
     rescanCarryLog: (kept, total, demos) => `[rescan] kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')} across ${counted(demos, 'demo', 'demos')}`,
-    // Work set aside earlier that found a highlight with newer work on it.
-    setAsideBehindLog: (time, player, work) => `[marks]   ${time} ${player}: some of the work set aside earlier gave way to what the highlight has now. Set aside was: ${work}`,
+    newerKeptNote,
     rescanDemoLog: (name) => `[rescan] ${name}:`,
     rescanNarrowedLog: (time, player) => `[rescan]   ${time} ${player}: the new scan splits its Kill Range over two highlights; kept on the one holding most of its kills`,
     rescanUncarriedLog: (time, player, timeline, reason, work) => `[rescan]   SET ASIDE ${time} ${player} (${timeline}): ${reason}. ${work}`,

@@ -28,7 +28,7 @@ import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
 import { fileNameOf } from './path_display.js';
-import { addSetAside, allHighlights, highlightsSetAside } from './set_aside.js';
+import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside } from './set_aside.js';
 import { STRINGS } from './strings.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
@@ -244,6 +244,7 @@ export function workText(s) {
 export function carryReport(original, result, piecePaths) {
   const name = fileNameOf(original.path);
   const kept = result.carried.length + result.joined.length;
+  const gaveWay = gaveWayCount(result);
   const total = result.withWork;
   if (total === 0) return { toast: null, log: [] };
   const log = [
@@ -255,7 +256,10 @@ export function carryReport(original, result, piecePaths) {
     }),
   ];
   return {
-    toast: { text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)), type: kept === total ? 'success' : 'warning' },
+    toast: {
+      text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.newerKeptNote(gaveWay),
+      type: kept === total && gaveWay === 0 ? 'success' : 'warning',
+    },
     log,
   };
 }
@@ -276,6 +280,6 @@ export function workLossLines(original, result, words) {
     ...result.uncarried.map(({ from, reason }) => words.uncarried(at(from), who(from),
       from.timeline_string || '', words.reasons[reason], workText(from), !!result.holder)),
     ...result.joined.filter((j) => j.behind?.length > 0)
-      .map(({ from }) => STRINGS.MAIN.setAsideBehindLog(at(from), who(from), workText(from))),
+      .map(({ from, behind }) => STRINGS.COVERED_DEMOS.setAsideBehindLog(at(from), who(from), behind, workText(from))),
   ];
 }

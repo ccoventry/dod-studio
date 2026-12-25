@@ -9,15 +9,17 @@ import { moveWork } from './covered_demo_work.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 
-/** `from` with its Kill Range in `to`'s kill numbers, for moveWork. A range
- *  that is every kill, with no clip captured of it, says nothing: it stays
- *  every kill of `to`. */
+/** Whether `streak`'s Kill Range says anything: the user edited it, or a clip
+ *  was captured with it. Every kill, untouched, doesn't. */
+function rangeCounts(streak) {
+  return isRangeModified(streak) || streak.status === HIGHLIGHT_STATUS.CAPTURED || streak.status === HIGHLIGHT_STATUS.RENDERED;
+}
+
+const everyKill = (streak) => ({ start_index: 0, end_index: Math.max((streak.kills || []).length - 1, 0) });
+
+/** `from` with its Kill Range in `to`'s kill numbers, for moveWork. */
 function inKillsOf(to, { from, start_index, end_index }) {
-  const kills = to.kills || [];
-  const hasClip = from.status === HIGHLIGHT_STATUS.CAPTURED || from.status === HIGHLIGHT_STATUS.RENDERED;
-  const range = isRangeModified(from) || hasClip
-    ? { start_index, end_index } : { start_index: 0, end_index: Math.max(kills.length - 1, 0) };
-  return { ...from, kills, ...range };
+  return { ...from, kills: to.kills || [], ...(rangeCounts(from) ? { start_index, end_index } : everyKill(to)) };
 }
 
 /**
@@ -28,6 +30,10 @@ function inKillsOf(to, { from, start_index, end_index }) {
  */
 export function applyMatchedWork(original, result) {
   const renames = applyCarriedWork(original, result.carried);
+  // Newer work on a highlight the damaged scan had cut short: its "every
+  // kill" is fewer than there are now, and must not keep the older range out.
+  const joinedOnto = new Set(result.joined.map((j) => j.to));
+  result.carried.filter((c) => joinedOnto.has(c.to) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
   result.joined.forEach((entry) => {
     entry.behind = moveWork(inKillsOf(entry.to, entry), entry.to, 0).behind;
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));

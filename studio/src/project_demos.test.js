@@ -309,7 +309,11 @@ describe('Locate…', () => {
 
     it.each([['different_end'], ['different']])('is scanned in the row\'s place, its work kept (%s)', async (match) => {
       const { a, scan, removeDemo, offerOthers } = await pickFor({ damage, setAside: aside() }, match, true);
-      expect(themedConfirm.mock.calls[0][0]).toContain('which was damaged');
+      const [text, { title }] = themedConfirm.mock.calls[0];
+      expect(text).toContain('which was damaged');
+      const sameStart = match === 'different_end';
+      expect(title).toBe(sameStart ? 'Another copy of this demo' : 'Another file for this demo');
+      expect(text.includes('Its size or start is different')).toBe(!sameStart);
       expect(removeDemo).not.toHaveBeenCalled();
       // The old end stays, or the scan would take the row for this file's.
       expect(a).toMatchObject({ path: 'E:/new/a.dem', file_tail: 'bad' });
@@ -320,7 +324,7 @@ describe('Locate…', () => {
 
     it('is asked about for work set aside alone, and left on a no', async () => {
       const { a, scan } = await pickFor({ setAside: aside() }, 'different_end', false);
-      expect(themedConfirm.mock.calls[0][0]).toContain("didn't have all the highlights you marked");
+      expect(themedConfirm.mock.calls[0][0]).toContain("couldn't be matched to all your marks");
       expect(a.path).toBe('C:/old/a.dem');
       expect(scan).not.toHaveBeenCalled();
     });

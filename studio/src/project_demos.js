@@ -486,11 +486,11 @@ export function createProjectDemos({
   // it there, so the row's work goes to the highlights found in it
   // (rescan_carry.js). The row's saved end stays until then: it is what
   // tells the scan that this is another file.
-  async function offerRescanInPlace(demo, newPath) {
+  async function offerRescanInPlace(demo, newPath, sameStart) {
     const from = demo.path;
     const name = demo.name || fileNameOf(from);
-    const use = await themedConfirm(STRINGS.MAIN.locateRescanMessage(name, fileNameOf(newPath), !!demo.damage), {
-      title: STRINGS.MAIN.LOCATE_RESCAN_TITLE,
+    const use = await themedConfirm(STRINGS.MAIN.locateRescanMessage(name, fileNameOf(newPath), { damaged: !!demo.damage, sameStart }), {
+      title: STRINGS.MAIN.locateRescanTitle(sameStart),
       confirmLabel: STRINGS.MAIN.LOCATE_RESCAN_CONFIRM,
     });
     logFrontendEvent(M.locateRescanLog(name, use));
@@ -539,7 +539,7 @@ export function createProjectDemos({
           return;
         }
         if (match !== 'same' && lastScanInDoubt(demo)) {
-          await offerRescanInPlace(demo, newPath);
+          await offerRescanInPlace(demo, newPath, match === 'different_end');
           return;
         }
         if (match === 'different') {

@@ -18,8 +18,9 @@
 // its pieces or repaired copy back in after a remove (#2137). One that still
 // holds work whose highlights its scan didn't have (set_aside.js) stays for it.
 //
-// That work goes first: a whole copy of a damaged demo, just added, has those
-// highlights, so it gets their work (giveBackSetAside) before anything leaves.
+// A copy just added can have those highlights, as the whole demo beside a
+// damaged one does. It gets their work (giveBackSetAside), and the row can
+// then leave: its own work moves first, as that came later.
 //
 // The files are looked at first: a copy that is gone or was replaced on disk
 // holds nothing, whatever its row says. The queue can change during that look,
@@ -29,7 +30,7 @@ import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js
 import { copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
 import { WORK, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
 import { hasWork, workLossLines, workText } from './split_carry.js';
-import { highlightsSetAside, keepSetAside } from './set_aside.js';
+import { gaveWayCount, highlightsSetAside, keepSetAside } from './set_aside.js';
 import { applyRescanWork, matchSetAside } from './rescan_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { queueProgress } from './queue_progress.js';
@@ -146,9 +147,10 @@ export function createQueueCoveredDemos({
     };
   }
 
-  /** Whether nothing keeps `demo` in the queue, for findNow's `added` and `late`. */
-  function mayLeave(demo, added, late) {
-    if (demoJobOf(demo) || highlightsSetAside(demo).length > 0) return false;
+  /** Whether nothing keeps `demo` in the queue, for findNow's options. */
+  function mayLeave(demo, { added, late, givers }) {
+    if (demoJobOf(demo)) return false;
+    if (highlightsSetAside(demo).length > 0 && !givers.some((g) => g.row === demo && g.all)) return false;
     if (added?.has(demo)) return !(late && isHeld());
     return !isHeld() && !kept.has(demo.file_key);
   }
@@ -156,8 +158,10 @@ export function createQueueCoveredDemos({
   /** The demos that can leave now, `{ plans, gone }`. `added` (a Set) asks
    *  only about a scan's demos and the copies of them; `late`: its scan is
    *  over, so they too stay while the project is held. `holders` is
-   *  copyHolders' answer for the queue, when the caller has it. */
-  async function findNow({ added = null, late = false, holders = copyHolders(getDemos()) } = {}) {
+   *  copyHolders' answer for the queue, when the caller has it, and `givers`
+   *  setAsideCopies': a row whose set-aside work a copy takes over can leave,
+   *  unless that copy leaves too. */
+  async function findNow({ added = null, late = false, holders = copyHolders(getDemos()), givers = [] } = {}) {
     const copies = demosWithCopies(getDemos(), holders).filter((set) => !added || set.some((d) => added.has(d))).flat();
     if (copies.length === 0) return { plans: [], gone: new Set() };
     const look = await lookOnDisk([...new Set([...copies, ...piecesOf(copies, getDemos())])]);
@@ -172,9 +176,11 @@ export function createQueueCoveredDemos({
       holders,
       gone: look.gone,
       added,
-      mayLeave: (d) => mayLeave(d, added, late),
+      mayLeave: (d) => mayLeave(d, { added, late, givers }),
     });
-    return { plans, gone: look.gone };
+    const leaving = new Set(plans.map((p) => p.demo));
+    const copyStays = (demo) => givers.every((g) => g.row !== demo || (queued.has(g.copy) && !leaving.has(g.copy)));
+    return { plans: plans.filter((p) => copyStays(p.demo)), gone: look.gone };
   }
 
   /** Moves one highlight's work. `ontoSaved`: the staying highlight's own
@@ -243,27 +249,44 @@ export function createQueueCoveredDemos({
     });
   }
 
-  /** Moves the work set aside with a demo onto a copy of it just added that
-   *  has the highlights (#1972). One in use by a batch or a review keeps it. */
-  function giveBackSetAside(added) {
-    if (isHeld()) return;
-    const copyOf = (row) => getDemos().find((d) => added.has(d) && d.file_key && d.file_key === row.file_key);
-    getDemos().filter((d) => highlightsSetAside(d).length > 0 && !added.has(d) && !demoJobOf(d)).forEach((row) => {
-      const copy = copyOf(row);
-      if (!copy) return;
-      const result = matchSetAside(row, copy);
-      const found = [...result.carried, ...result.joined];
-      const { name, keepers } = namesFor({ demo: row, keepers: [copy] });
-      if (found.length > 0) {
-        renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(row, result));
-        keepSetAside(row, result.setAside);
-        onMoved(found.map((c) => c.to));
-        markDirty();
-        toast(S.setAsideMovedToast(found.length, name, keepers[0]), 'info', NAMES_TOAST_MS);
-      }
-      log(S.setAsideMovedLog(found.length, name, keepers[0], result.setAside.length));
-      workLossLines(row, { ...result, uncarried: [] }, { narrowed: STRINGS.MAIN.rescanNarrowedLog }).forEach((line) => log(line));
+  /** The rows that hold set-aside work, each with the copy of it among
+   *  `added` that has the most of those highlights: `[{ row, copy, all }]`,
+   *  `all` when it has every one. A copy has the row's size and start, or
+   *  shares a highlight with it (a file cut short has another size). */
+  function setAsideCopies(added, holders) {
+    const rows = getDemos().filter((d) => highlightsSetAside(d).length > 0 && !added.has(d));
+    if (rows.length === 0) return [];
+    const sets = demosWithCopies(getDemos(), holders);
+    const isCopy = (d, row) => (!!d.file_key && d.file_key === row.file_key) || sets.some((set) => set.includes(d) && set.includes(row));
+    return rows.flatMap((row) => {
+      const copies = getDemos().filter((d) => added.has(d) && isCopy(d, row))
+        .map((copy) => ({ row, copy, left: matchSetAside(row, copy).setAside.length }))
+        .sort((a, b) => a.left - b.left);
+      return copies.slice(0, 1).map(({ left, ...pair }) => ({ ...pair, all: left === 0 }));
     });
+  }
+
+  /** Moves the work set aside with `row` onto `copy`, just added (#1972).
+   *  After the row's own work, if the row left: that is newer. */
+  function giveBackSetAside({ row, copy }) {
+    const queue = getDemos();
+    if (!queue.includes(copy)) return;
+    const { name, keepers: [copyName] } = namesFor({ demo: row, keepers: [copy] });
+    if (queue.includes(row) && (isHeld() || demoJobOf(row))) {
+      log(S.setAsideInUseLog(name, copyName));
+      return;
+    }
+    const result = matchSetAside(row, copy);
+    const found = [...result.carried, ...result.joined];
+    if (found.length > 0) {
+      renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(row, result));
+      keepSetAside(row, result.setAside);
+      onMoved(found.map((c) => c.to));
+      markDirty();
+      toast(S.setAsideMovedToast(found.length, name, copyName, gaveWayCount(result)), 'info', NAMES_TOAST_MS);
+    }
+    log(S.setAsideMovedLog(found.length, name, copyName, result.setAside.length));
+    workLossLines(row, { ...result, uncarried: [] }, { narrowed: STRINGS.MAIN.rescanNarrowedLog }).forEach((line) => log(line));
   }
 
   /** Says which demos just added start the same as another in the queue and
@@ -285,15 +308,17 @@ export function createQueueCoveredDemos({
 
   async function settleNow(demos, options = {}) {
     const added = new Set(demos);
-    giveBackSetAside(added);
-    const settled = await settleCopiesOf(added, options);
+    const holders = copyHolders(getDemos());
+    const givers = setAsideCopies(added, holders);
+    const settled = await settleCopiesOf(added, { ...options, holders, givers });
+    givers.forEach(giveBackSetAside);
     sayWhichMayBeDamaged(added);
     return settled;
   }
 
-  async function settleCopiesOf(added, { late = false, takeBackMarks = () => {} }) {
+  async function settleCopiesOf(added, { late = false, takeBackMarks = () => {}, holders, givers }) {
     const startedAt = now();
-    const { plans } = await findNow({ added, late });
+    const { plans } = await findNow({ added, late, holders, givers });
     if (plans.length === 0) return { leftOut: [], replaced: [] };
     const done = takeOut(plans, added);
     const leftOut = done.filter((p) => added.has(p.demo));

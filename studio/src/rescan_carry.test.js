@@ -125,8 +125,31 @@ describe('carrying work across a rescan', () => {
       expect(next.fresh.streaks[0]).toMatchObject({ curation: 'Maybe', clipName: 'mine', status: 'Captured' });
       expect(next.fresh.streaks[0].notes).toMatch(/new[^]*old/);
       expect(next.fresh.setAside).toBeUndefined();
+      expect(next.report.toast.type).toBe('warning');
+      expect(next.report.toast.text).toContain('On 1 highlight newer work was kept over part of the older');
+      expect(next.report.log.find((l) => l.startsWith('[marks]'))).toMatch(/kept the newer Review mark over the older.*Review: Keep/);
+    });
+
+    const threeKills = (extra) => scanOver(demo([hl(last, extra)]), demo([hl(first)])).fresh;
+    const twoAndNew = (extra) => ({ ...threeKills(extra), streaks: [hl(last.slice(0, 2), { notes: 'new' })] });
+    it.each([
+      ['set by hand', { notes: 'old', start_index: 1, end_index: 2 }, [1, 2]],
+      ['of a clip with every kill', { status: 'Captured' }, [0, 2]],
+      ['never touched', { notes: 'old' }, [0, 2]],
+    ])('a highlight cut short and noted meanwhile comes back with the Kill Range %s', (_, extra, range) => {
+      const next = scanOver(twoAndNew(extra), demo([hl(last)]));
+      const [back] = next.fresh.streaks;
+      expect([back.start_index, back.end_index]).toEqual(range);
+      expect(back.notes).toContain('new');
       expect(next.report.toast.type).toBe('success');
-      expect(next.report.log.some((l) => l.startsWith('[marks]') && l.includes('Review: Keep'))).toBe(true);
+    });
+
+    it('a Kill Range narrowed since wins over the older one, and that is said', () => {
+      const row = threeKills({ start_index: 1, end_index: 2, notes: 'old' });
+      row.streaks = [hl(last.slice(0, 2), { start_index: 0, end_index: 0 })];
+      const next = scanOver(row, demo([hl(last)]));
+      expect(next.fresh.streaks[0]).toMatchObject({ start_index: 0, end_index: 0, notes: 'old' });
+      expect(next.report.toast.type).toBe('warning');
     });
   });
 

@@ -18,7 +18,7 @@
 // back too (#1972). Every later rescan looks for those again.
 
 import { hasWork, matchByKills, workLossLines } from './split_carry.js';
-import { addSetAside, allHighlights, highlightsSetAside } from './set_aside.js';
+import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
@@ -97,6 +97,7 @@ export function rescanReport(reports) {
   const total = reports.reduce((n, r) => n + r.result.withWork, 0);
   if (total === 0) return { toast: null, log: [] };
   const kept = reports.reduce((n, r) => n + r.result.carried.length + r.result.joined.length, 0);
+  const gaveWay = reports.reduce((n, r) => n + gaveWayCount(r.result), 0);
   const log = [STRINGS.MAIN.rescanCarryLog(kept, total, reports.filter((r) => r.result.withWork > 0).length)];
   reports.forEach(({ previous, result }) => {
     const lines = workLossLines(previous, result, {
@@ -107,7 +108,10 @@ export function rescanReport(reports) {
     if (lines.length > 0) log.push(STRINGS.MAIN.rescanDemoLog(fileNameOf(previous.path)), ...lines);
   });
   return {
-    toast: { text: STRINGS.MAIN.rescanCarryToast(kept, total), type: kept === total ? 'success' : 'warning' },
+    toast: {
+      text: STRINGS.MAIN.rescanCarryToast(kept, total) + STRINGS.MAIN.newerKeptNote(gaveWay),
+      type: kept === total && gaveWay === 0 ? 'success' : 'warning',
+    },
     log,
   };
 }

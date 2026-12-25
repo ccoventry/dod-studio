@@ -22,6 +22,12 @@ export function keepSetAside(demo, highlights) {
   else delete demo.setAside;
 }
 
+/** How many of `result.joined` kept newer work over part of the older
+ *  (`behind`, set_aside_work.js). */
+export function gaveWayCount(result) {
+  return result.joined.filter((j) => j.behind?.length > 0).length;
+}
+
 /**
  * Adds `aside`, `{ carried, uncarried }` for the highlights set aside, to
  * `result`, the same for the demo's own: onto a highlight in `taken` (it has
