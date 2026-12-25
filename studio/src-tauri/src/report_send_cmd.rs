@@ -71,7 +71,6 @@ pub async fn prepare_report(app: AppHandle, request: SendRequest) -> Result<Read
                     &report_cmd::sources().logs_dir,
                     request.crash_id.as_deref(),
                     &files,
-                    &request.versions.studio,
                 )
             })
             .flatten();

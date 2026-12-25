@@ -94,7 +94,7 @@ test('a report opened from the crash prompt names the crash, and shows where it 
   }, id);
   await page.goto('/index.html');
   await waitForBoot(page);
-  await page.getByRole('button', { name: 'Review' }).click();
+  await page.locator('.toast', { hasText: 'The game closed unexpectedly at' }).getByRole('button', { name: 'Review' }).click();
   await expect(page.locator('#report-files li')).toHaveCount(2);
   await page.locator('#report-send-btn').click();
   await expect(page.locator('#report-ready-files li').nth(1)).toHaveText('Where it crashed or froze: hw.dll+0x6c839');

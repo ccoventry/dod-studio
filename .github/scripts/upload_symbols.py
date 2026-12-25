@@ -8,7 +8,7 @@ after publishing. Nothing here goes in the app.
 
 `SENTRY_AUTH_TOKEN` is an organization token from Sentry (docs/versioning_and_releases.md,
 "Symbols for crash reports"); it names its own organization. Without it nothing is
-uploaded and the workflow keeps the files as an artifact instead.
+uploaded; the workflow keeps the files as an artifact either way.
 
 usage: python upload_symbols.py --cli PATH [--root DIR] --check
        python upload_symbols.py --cli PATH [--root DIR] --upload
@@ -26,20 +26,21 @@ PROJECT = "dod-studio"
 # What a release build leaves: each program, its symbols, and source files of
 # ours that the symbols name when the build kept line numbers. Without them a
 # `.pdb` still has functions, and the lines of Rust's own library. Two of each,
-# since a `.pdb` is in pieces and a name can be cut by the end of one.
+# since a `.pdb` is in pieces and a name can be cut by the end of one, and
+# both old enough to be in a tag that is built again.
 BUILT = (
-    ("target/release/dod-studio.exe", "target/release/desktop_studio.pdb", ("panic_log.rs", "report_send_cmd.rs")),
+    ("target/release/dod-studio.exe", "target/release/desktop_studio.pdb", ("capture_manager.rs", "audit_manager.rs")),
     (
         "target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.dll",
         "target/i686-pc-windows-msvc/release/dodstudio_goldsrc_hooks.pdb",
-        ("panic_log.rs", "crash_dump.rs"),
+        ("panic_log.rs", "crosshair_scale.rs"),
     ),
 )
 
 # The release is out by the time the upload runs, and its files can't be made
 # again, so a dropped connection gets another try.
-TRIES = 3
-SECONDS_PER_TRY = 180
+TRIES = 2
+SECONDS_PER_TRY = 120
 
 
 class BadSymbols(Exception):
@@ -96,13 +97,6 @@ def upload(cli, files):
     return False
 
 
-def set_output(name, value):
-    """An output of the workflow's step, when this runs in one."""
-    if path := os.environ.get("GITHUB_OUTPUT"):
-        with open(path, "a", encoding="utf-8") as out:
-            out.write(f"{name}={value}\n")
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--cli", required=True, type=Path, help="sentry-cli")
@@ -119,12 +113,11 @@ def main(argv=None):
         return
     if not os.environ.get("SENTRY_AUTH_TOKEN"):
         print("::warning::No SENTRY_AUTH_TOKEN secret, so this build's symbols were not uploaded to Sentry. "
-              "They are kept as an artifact of this run.")
+              "The run keeps them as an artifact.")
         return
     if not upload(args.cli, files):
         sys.exit("::error::The symbols were not uploaded to Sentry, so crash reports from this build show "
-                 "addresses only. They are kept as an artifact of this run.")
-    set_output("uploaded", "true")
+                 "addresses only. The run keeps them as an artifact.")
 
 
 if __name__ == "__main__":

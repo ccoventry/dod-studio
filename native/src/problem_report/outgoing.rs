@@ -456,6 +456,9 @@ mod tests {
         assert_eq!(report.files, ["activity_20261225.md", "crash_1.dmp"]);
         assert_eq!(report.left_out, None);
         assert_eq!(report.crash.as_deref(), Some("hw.dll+0x1"));
+        let sent = ready.envelope(&report.id).unwrap();
+        let sent = String::from_utf8_lossy(&sent);
+        assert!(sent.contains(r#""fingerprint":["Game crash","hw.dll+0x1"]"#));
         assert_eq!(
             in_zip(&report.zip_path, "logs/activity_20261225.md"),
             "* Saved a.mp4"

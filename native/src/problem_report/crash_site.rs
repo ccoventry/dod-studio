@@ -6,10 +6,12 @@
 //! says where it stopped, and the grouping is `goldsrc-hooks/tools/crash_report.py`'s
 //! (`crash_group`, `first_own_frame`; a test keeps the lists in step):
 //! - `module+offset`, the same every run, for the game's own modules;
-//! - with Studio's version for the hook DLL, whose offsets move with every
-//!   build;
+//! - with its build for the hook DLL, whose offsets move with every build;
 //! - inside one of Windows' modules, whose offsets move with every update,
 //!   the first word of ours on the stack.
+//!
+//! A panic in the hook DLL leaves no dump of the hook's own, only Windows', so
+//! nothing here says where it was.
 
 use std::path::Path;
 
@@ -61,6 +63,8 @@ const HANG: &str = "HANG:";
 /// What follows either word on every line of a block but its first.
 const CONTINUED: &str = "   ";
 const DUMP: &str = "   dump ";
+/// What comes before the build's ID, which the hook logs when it starts.
+const BUILD: &str = "goldsrc-hooks build ";
 /// What comes before the fault at the end of a crash's dump line
 /// (`goldsrc-hooks`' `crash_dump::with_fault`).
 const DUMP_FAULT_MARK: &str = "; fault ";
@@ -102,8 +106,8 @@ impl CrashSite {
 
 /// The crash `id` from the logs in `logs_dir`, or `None` when they don't say
 /// where it happened (Windows' own dump of a program, a day whose log is
-/// gone). `studio_version` is the version of the report.
-fn find(logs_dir: &Path, id: &str, studio_version: &str) -> Option<CrashSite> {
+/// gone).
+fn find(logs_dir: &Path, id: &str) -> Option<CrashSite> {
     let (word, rest) = id.split_once(['_', '-'])?;
     let day = rest
         .get(..8)
@@ -111,32 +115,30 @@ fn find(logs_dir: &Path, id: &str, studio_version: &str) -> Option<CrashSite> {
     match word {
         "crash" => {
             let block = Block::of_dump(&hook_log(logs_dir, day)?, CRASH, id)?;
-            Some(game_crash(&block, studio_version))
+            Some(game_crash(&block))
         }
         "hang" => {
             let block = Block::of_dump(&hook_log(logs_dir, day)?, HANG, id)?;
-            Some(game_freeze(&block, studio_version))
+            Some(game_freeze(&block))
         }
         "panic" => studio_panic(logs_dir, day, id),
         _ => None,
     }
 }
 
-/// The crash a problem report is about: the one Studio asked about
-/// (`asked_about`, a notice's ID), or else the one in the dump that goes with
-/// it.
+/// The crash a problem report is about: the one in the dump that goes with it,
+/// so that the dump and the place never disagree, or else the one Studio asked
+/// about (`asked_about`, a notice's ID).
 pub fn of_report(
     logs_dir: &Path,
     asked_about: Option<&str>,
     files: &[ReportFile],
-    studio_version: &str,
 ) -> Option<CrashSite> {
-    let dump = files
+    files
         .iter()
-        .find(|f| f.kind == ReportFileKind::CrashDump)
-        .map(|f| f.name.as_str());
-    let id = asked_about.or(dump)?;
-    find(logs_dir, id, studio_version)
+        .filter(|f| f.kind == ReportFileKind::CrashDump)
+        .find_map(|f| find(logs_dir, &f.name))
+        .or_else(|| find(logs_dir, asked_about?))
 }
 
 fn hook_log(logs_dir: &Path, day: &str) -> Option<String> {
@@ -152,6 +154,8 @@ pub(super) struct Block {
     pub(super) head: String,
     /// The `module+offset` of each stack line.
     frames: Vec<String>,
+    /// The build of the hook DLL that wrote it.
+    build: Option<String>,
 }
 
 impl Block {
@@ -166,31 +170,40 @@ impl Block {
     /// <place>`. A dump line without the fault (an older hook, a freeze) takes
     /// the nearest block.
     pub(super) fn of_dump(hook_log: &str, word: &str, dump_name: &str) -> Option<Self> {
-        let lines: Vec<&str> = hook_log
-            .lines()
-            .filter_map(|line| hook_message(line)?.strip_prefix(word))
-            .collect();
-        let dump_at = lines
-            .iter()
-            .position(|line| line.starts_with(DUMP) && line.contains(dump_name))?;
-        let fault = lines[dump_at]
+        let dump_line = |message: &str| {
+            let rest = message.strip_prefix(word);
+            rest.is_some_and(|rest| rest.starts_with(DUMP) && rest.contains(dump_name))
+        };
+        let messages: Vec<&str> = hook_log.lines().filter_map(hook_message).collect();
+        let end = messages.iter().position(|message| dump_line(message))?;
+        let above = &messages[..end];
+        let fault = messages[end]
             .rsplit_once(DUMP_FAULT_MARK)
             .map(|(_, fault)| fault.trim());
-        let head_at = lines[..dump_at]
+        let build = above
             .iter()
-            .rposition(|line| !line.starts_with(CONTINUED));
+            .rev()
+            .find_map(|message| message.strip_prefix(BUILD))
+            .map(|id| id.trim().to_string());
+        let lines: Vec<&str> = above
+            .iter()
+            .filter_map(|message| message.strip_prefix(word))
+            .collect();
+        let head_at = lines.iter().rposition(|line| !line.starts_with(CONTINUED));
         let head = head_at.map(|at| lines[at].trim_start());
         match (head_at, head, fault) {
             (Some(at), Some(head), _) if fault.is_none_or(|f| head.contains(f)) => Some(Self {
                 head: head.to_string(),
-                frames: lines[at + 1..dump_at]
+                frames: lines[at + 1..]
                     .iter()
                     .filter_map(|line| frame(line))
                     .collect(),
+                build,
             }),
             (_, _, Some(fault)) => Some(Self {
                 head: fault_text(fault),
                 frames: Vec::new(),
+                build,
             }),
             _ => None,
         }
@@ -260,17 +273,17 @@ fn places(block: &Block) -> (Option<String>, Option<String>) {
     (stopped, own)
 }
 
-/// `place` as reports are grouped by it: the hook DLL's with the version it
-/// came with, since its offsets are another build's in the next one.
-fn grouped(place: String, studio_version: &str) -> String {
-    if module_of(&place).starts_with(HOOK_MODULE) {
-        format!("{place} in {studio_version}")
-    } else {
-        place
+/// `place` as reports are grouped by it: the hook DLL's with the `build` it is
+/// in, since the next one has something else at that offset. Studio can have
+/// been updated since the crash, so its own version doesn't say.
+fn grouped(place: String, build: Option<&str>) -> String {
+    match build {
+        Some(build) if module_of(&place).starts_with(HOOK_MODULE) => format!("{place} in {build}"),
+        _ => place,
     }
 }
 
-fn game_crash(block: &Block, studio_version: &str) -> CrashSite {
+fn game_crash(block: &Block) -> CrashSite {
     let (stopped, own) = places(block);
     let kind = CrashKind::GameCrash;
     let stopped_in = stopped.as_deref().map(module_of);
@@ -288,7 +301,7 @@ fn game_crash(block: &Block, studio_version: &str) -> CrashSite {
     CrashSite {
         kind,
         known: known_cause(&place),
-        place: grouped(place, studio_version),
+        place: grouped(place, block.build.as_deref()),
     }
 }
 
@@ -303,7 +316,7 @@ fn is_the_print_crash(block: &Block) -> bool {
         && block.frames.iter().any(|f| is_printed_text(f))
 }
 
-fn game_freeze(block: &Block, studio_version: &str) -> CrashSite {
+fn game_freeze(block: &Block) -> CrashSite {
     let place = if block.head.contains(TEST_FREEZE_MARK) {
         "ds_debug_hang_test".to_string()
     } else {
@@ -311,7 +324,7 @@ fn game_freeze(block: &Block, studio_version: &str) -> CrashSite {
         let place = own.or(stopped);
         place.map_or_else(
             || "stack not read".to_string(),
-            |place| grouped(place, studio_version),
+            |place| grouped(place, block.build.as_deref()),
         )
     };
     CrashSite {
@@ -351,7 +364,6 @@ mod tests {
 
     const DUMP: &str = "crash_20261220_021143_42.dmp";
     const FREEZE_DUMP: &str = "hang_20261220_021143_42.dmp";
-    const VERSION: &str = "0.2.1-17";
 
     /// The site of `id` with `lines` as the hook log's messages that day.
     fn in_hook_log(id: &str, lines: &[&str]) -> Option<CrashSite> {
@@ -364,7 +376,7 @@ mod tests {
             .map(|line| format!("[02:11:43.132] [demo 4.912] [dodstudio_goldsrc_hooks] {line}\n"))
             .collect();
         std::fs::write(dir.path().join("dodstudio_goldsrc_hooks_20261220.log"), log).unwrap();
-        find(dir.path(), id, VERSION)
+        find(dir.path(), id)
     }
 
     fn crash_at(head: &str, frames: &[&str]) -> CrashSite {
@@ -448,15 +460,24 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_in_the_hook_dll_is_told_apart_by_version() {
-        let site = crash_at(
-            "CRASH: access violation (0xc0000005) at dodstudio_goldsrc_hooks_910.dll+0x12 (0x77)",
-            &[],
-        );
+    fn a_crash_in_the_hook_dll_is_told_apart_by_the_build_that_crashed() {
+        let dump = format!("CRASH:   dump D:\\logs\\dumps\\{DUMP} (31.4 MB)");
+        let crash =
+            "CRASH: access violation (0xc0000005) at dodstudio_goldsrc_hooks_910.dll+0x12 (0x77)";
+        let builds = [
+            "goldsrc-hooks build 0.10.0+aaaaaaaaa",
+            "goldsrc-hooks build 0.10.0+bbbbbbbbb",
+            "goldsrc-hooks build 0.10.0+ccccccccc",
+        ];
+        let site = in_hook_log(DUMP, &[builds[0], builds[1], crash, &dump, builds[2]]);
         assert_eq!(
-            site.place,
-            "dodstudio_goldsrc_hooks_910.dll+0x12 in 0.2.1-17"
+            site.unwrap().place,
+            "dodstudio_goldsrc_hooks_910.dll+0x12 in 0.10.0+bbbbbbbbb"
         );
+        // The game's own offsets are the same in every one.
+        let in_the_game = "CRASH: access violation (0xc0000005) at hw.dll+0x1 (0x77)";
+        let site = in_hook_log(DUMP, &[builds[0], in_the_game, &dump]);
+        assert_eq!(site.unwrap().place, "hw.dll+0x1");
     }
 
     #[test]
@@ -522,10 +543,10 @@ mod tests {
             ),
         )
         .unwrap();
-        let site = find(dir.path(), "panic-20261220-091502", VERSION).unwrap();
+        let site = find(dir.path(), "panic-20261220-091502").unwrap();
         assert_eq!(site.kind, CrashKind::StudioPanic);
         assert_eq!(site.place, "src-tauri/src/lib.rs:12");
-        assert_eq!(find(dir.path(), "panic-20261220-101010", VERSION), None);
+        assert_eq!(find(dir.path(), "panic-20261220-101010"), None);
     }
 
     #[test]
@@ -539,13 +560,13 @@ mod tests {
             "panic-日本語-1",
             "",
         ] {
-            assert_eq!(find(dir.path(), id, VERSION), None, "{id}");
+            assert_eq!(find(dir.path(), id), None, "{id}");
         }
         assert_eq!(in_hook_log(DUMP, &["level: maps/dod_anzio.bsp"]), None);
     }
 
     #[test]
-    fn a_report_is_about_the_crash_asked_about_before_the_dump_it_holds() {
+    fn a_report_is_about_the_crash_in_its_dump_or_the_one_asked_about() {
         let dir = Scratch::new("crash_site_report");
         let day = |date: &str, offset: &str| {
             let text = format!(
@@ -557,21 +578,25 @@ mod tests {
         };
         day("20261220", "0x1");
         day("20261221", "0x2");
-        let dump = ReportFile {
-            path: dir.path().join("crash_20261221_1_1.dmp"),
-            name: "crash_20261221_1_1.dmp".into(),
+        let dump = |name: &str| ReportFile {
+            path: dir.path().join(name),
+            name: name.into(),
             kind: ReportFileKind::CrashDump,
             size_bytes: 1,
             modified_unix_secs: 0,
             kept_bytes: None,
         };
         let place = |asked: Option<&str>, files: &[ReportFile]| {
-            of_report(dir.path(), asked, files, VERSION).map(|site| site.place)
+            of_report(dir.path(), asked, files).map(|site| site.place)
         };
-        let files = [dump];
         let asked = Some("crash_20261220_1_1.dmp");
-        assert_eq!(place(asked, &files).as_deref(), Some("hw.dll+0x1"));
-        assert_eq!(place(None, &files).as_deref(), Some("hw.dll+0x2"));
+        let later = [dump("crash_20261221_1_1.dmp")];
+        assert_eq!(place(asked, &later).as_deref(), Some("hw.dll+0x2"));
+        assert_eq!(place(None, &later).as_deref(), Some("hw.dll+0x2"));
+        // No log describes Windows' own dump of the game.
+        let windows = [dump("hl.exe.42.dmp")];
+        assert_eq!(place(asked, &windows).as_deref(), Some("hw.dll+0x1"));
+        assert_eq!(place(asked, &[]).as_deref(), Some("hw.dll+0x1"));
         assert_eq!(place(None, &[]), None);
     }
 }

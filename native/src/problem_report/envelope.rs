@@ -202,6 +202,8 @@ fn event(
     });
     if let Some(crash) = details.crash {
         // The issue's title: `Game crash: hw.dll+0x6c839 - The engine's ...`.
+        // For a report with a dump, Sentry shows what it reads in the dump
+        // instead; the fingerprint and the tags stay.
         let value = match crash.known {
             Some(known) => format!("{} - {known}", crash.place),
             None => crash.place.clone(),

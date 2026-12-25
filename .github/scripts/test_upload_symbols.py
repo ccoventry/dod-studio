@@ -65,11 +65,10 @@ class UploadTests(unittest.TestCase):
                 path.write_text(text)
         # The made-up IDs of the exe and its symbols are the same.
         self.ids = {"dod-studio.exe": "studio", "desktop_studio.pdb": "studio"}
-        self.output = self.root / "output"
 
     def run_main(self, cli, what="--upload", token="made-up"):
-        """(exit text or None, what it printed, the step's outputs)."""
-        environment = {"GITHUB_OUTPUT": str(self.output), "SENTRY_AUTH_TOKEN": token}
+        """(exit text or None, what it printed)."""
+        environment = {"SENTRY_AUTH_TOKEN": token}
         printed, stopped = io.StringIO(), None
         with mock.patch.dict(os.environ, environment), mock.patch.object(upload_symbols.subprocess, "run", cli), \
                 contextlib.redirect_stdout(printed):
@@ -77,13 +76,11 @@ class UploadTests(unittest.TestCase):
                 upload_symbols.main(["--cli", "sentry-cli", "--root", str(self.root), what])
             except SystemExit as stop:
                 stopped = stop.code
-        return stopped, printed.getvalue(), self.output.read_text() if self.output.exists() else ""
+        return stopped, printed.getvalue()
 
     def test_every_program_goes_with_its_symbols(self):
         cli = FakeCli(self.ids)
-        stopped, _, output = self.run_main(cli)
-        self.assertIsNone(stopped)
-        self.assertEqual(output, "uploaded=true\n")
+        self.assertIsNone(self.run_main(cli)[0])
         sent = [Path(p).name for p in cli.commands[-1][5:]]
         self.assertEqual(sent, ["dod-studio.exe", "desktop_studio.pdb",
                                 "dodstudio_goldsrc_hooks.dll", "dodstudio_goldsrc_hooks.pdb"])
@@ -96,20 +93,20 @@ class UploadTests(unittest.TestCase):
 
     def test_without_a_token_nothing_is_uploaded_and_the_release_goes_on(self):
         cli = FakeCli(self.ids)
-        stopped, printed, output = self.run_main(cli, token="")
+        stopped, printed = self.run_main(cli, token="")
         self.assertIsNone(stopped)
         self.assertIn("::warning::No SENTRY_AUTH_TOKEN", printed)
-        self.assertEqual(output, "")
         self.assertFalse([c for c in cli.commands if "upload" in c])
 
-    def test_a_failed_and_a_hung_try_are_tried_again(self):
-        cli = FakeCli(self.ids, uploads=(1, None, 0))
-        self.assertEqual(self.run_main(cli)[2], "uploaded=true\n")
+    def test_a_failed_or_a_hung_try_is_tried_again(self):
+        for first in (1, None):
+            with self.subTest(first=first):
+                cli = FakeCli(self.ids, uploads=(first, 0))
+                self.assertIsNone(self.run_main(cli)[0])
+                self.assertEqual(cli.uploads, [])
 
-    def test_giving_up_says_so_and_leaves_the_output_unset(self):
-        stopped, _, output = self.run_main(FakeCli(self.ids, uploads=(1, 1, 1)))
-        self.assertIn("were not uploaded", stopped)
-        self.assertEqual(output, "")
+    def test_giving_up_says_so(self):
+        self.assertIn("were not uploaded", self.run_main(FakeCli(self.ids, uploads=(1, None)))[0])
 
     def test_symbols_that_would_not_work_are_refused(self):
         pdb = self.root / "target/release/desktop_studio.pdb"
@@ -153,7 +150,8 @@ class WorkflowTests(unittest.TestCase):
                 text = workflow(name)
                 after = text[text.index("tauri-apps/tauri-action@"):]
                 steps = re.split(r"(?m)^      - ", after)[1:]
-                self.assertEqual(len(steps), 3)
+                self.assertEqual([re.match("name: (.*)", s).group(1) for s in steps],
+                                 ["Keep the symbols", "Install sentry-cli", "Upload the symbols to Sentry"])
                 for step in steps:
                     self.assertIn("        continue-on-error: true\n", step)
 
@@ -163,6 +161,9 @@ class WorkflowTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 kept = workflow(name).split("          path: |\n", 1)[1].split("          retention-days", 1)[0]
                 self.assertEqual(kept.split(), files)
+        # The artifact leaves out the folder all of them are in, which the doc
+        # has the user make.
+        self.assertEqual(os.path.commonpath(files), "target")
 
     def test_the_tool_is_held_to_a_hash(self):
         lock = json.loads((GITHUB / "sentry_cli" / "package-lock.json").read_text(encoding="utf-8"))

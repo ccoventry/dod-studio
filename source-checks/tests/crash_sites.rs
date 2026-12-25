@@ -40,8 +40,10 @@ fn the_known_sites_match_crash_report_py() {
 /// The quoted strings, or the `0x` numbers without their `_`, between `start`
 /// and `end` in `text`, sorted.
 fn listed(text: &str, start: &str, end: &str, is_number: bool) -> Vec<String> {
-    let list = &text[text.find(start).unwrap() + start.len()..];
-    let list = &list[..list.find(end).unwrap()];
+    let list = text
+        .split_once(start)
+        .and_then(|(_, rest)| rest.split_once(end))
+        .map_or("", |(list, _)| list);
     let mut found: Vec<String> = if is_number {
         list.replace('_', "")
             .split(|c: char| !c.is_ascii_alphanumeric())
