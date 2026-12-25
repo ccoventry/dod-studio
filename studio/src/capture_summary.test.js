@@ -36,6 +36,20 @@ describe('summaryParts', () => {
     expect(part(base).field).toBe('#config-finish-codec-frames');
   });
 
+  it('says what finishing still needs, and links to the first of it (#440)', () => {
+    const part = (needs) => summaryParts({ ...base, finish: { enabled: true, codecLabel: 'ProRes 422', needs } })
+      .find((p) => p.key === 'finish');
+    expect(part({ ffmpeg: true, folder: true })).toMatchObject({
+      text: 'Finish: needs FFmpeg and an export folder', tab: 'tab-path-routing', field: '#ffmpeg-override-path-input',
+    });
+    expect(part({ ffmpeg: true, folder: false }).text).toBe('Finish: needs FFmpeg');
+    expect(part({ ffmpeg: false, folder: true })).toMatchObject({
+      text: 'Finish: needs an export folder', tab: 'tab-render-output', field: '#render-export-dir-input',
+    });
+    expect(part(null).text).toBe('Finish: ProRes 422');
+    expect(part({ ffmpeg: true, folder: true }).blocking).toBeFalsy();
+  });
+
   it('names the codec in Video mode and the FPS in OBS mode', () => {
     expect(texts({ ...base, mode: 'direct_to_video' })[0]).toBe('Video · Ut Video');
     expect(texts({ ...base, mode: 'obs' })[0]).toBe('OBS @ 120 fps');

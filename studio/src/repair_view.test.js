@@ -63,6 +63,13 @@ describe('gapsText', () => {
 });
 
 describe('repairResultText', () => {
+  it('says a connection stall was put right, with no gaps to count (#2297)', () => {
+    expect(repairResultText({ verdict: 'repaired', written: 'C:\\d\\a_repaired.dem', holes: [], seconds_lost: 0, percent_kept: 100, ends_at_last_hole: false, stall_updates: 16 }))
+      .toBe('Repaired: the connection stall in it no longer stops the game. Saved as a_repaired.dem.');
+    // Beside gaps, the gaps are what was lost.
+    expect(repairResultText({ ...repaired, stall_updates: 16 })).toBe(repairResultText(repaired));
+  });
+
   it('says how many gaps, how much was lost and the file it saved', () => {
     expect(repairResultText(repaired))
       .toBe('Repaired: 2 gaps cut out (in all 42 s of recording lost, 96.7% kept). Saved as match_repaired.dem.');
