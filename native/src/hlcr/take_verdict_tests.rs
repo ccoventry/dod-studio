@@ -355,7 +355,8 @@ fn an_obs_take_past_the_slack_is_not_captured() {
             refusal(&obs_of(span, video)),
             Some(Refusal::ObsVideoShort {
                 video_secs: video,
-                expected_secs: span
+                expected_secs: span,
+                lead_secs: 0.0
             }),
             "{video} s of {span} s"
         );
@@ -450,7 +451,8 @@ fn an_obs_take_is_held_to_the_clip_and_its_lead_in() {
         refusal(&obs_led_in(Some(1.0), 10.49)),
         Some(Refusal::ObsVideoShort {
             video_secs: 10.49,
-            expected_secs: 11.0
+            expected_secs: 11.0,
+            lead_secs: 1.0
         })
     );
     assert_eq!(notes(&obs_led_in(Some(1.0), 13.0)), vec![]);
@@ -473,6 +475,14 @@ fn a_refused_obs_take_with_a_lead_in_says_what_it_should_run() {
              (the clip and OBS's lead-in)"
         )
     );
+    // No lead-in (none planned, or a lead clamped to 0 at the demo's
+    // start, #2357): the line names none.
+    assert_eq!(
+        judge(&obs_led_in(Some(0.0), 9.49))
+            .not_captured_reason()
+            .as_deref(),
+        Some("The OBS file is 0.51 s shorter than it should be: 9.49 s of 10.00 s")
+    );
 }
 
 #[test]
@@ -480,10 +490,7 @@ fn a_refused_obs_take_says_why_with_both_lengths() {
     let verdict = judge(&obs_of(11.04, 8.56));
     assert_eq!(
         verdict.not_captured_reason().as_deref(),
-        Some(
-            "The OBS file is 2.48 s shorter than it should be: 8.56 s of 11.04 s \
-             (the clip and OBS's lead-in)"
-        )
+        Some("The OBS file is 2.48 s shorter than it should be: 8.56 s of 11.04 s")
     );
 }
 
@@ -563,7 +570,8 @@ fn an_obs_take_is_held_to_the_plans_video_seconds_of_the_span() {
         refusal(&sped_up(9.49)),
         Some(Refusal::ObsVideoShort {
             video_secs: 9.49,
-            expected_secs: 10.0
+            expected_secs: 10.0,
+            lead_secs: 0.0
         })
     );
 }
@@ -578,7 +586,8 @@ fn an_obs_take_with_no_plan_is_held_to_the_span_alone() {
         refusal(&evidence),
         Some(Refusal::ObsVideoShort {
             video_secs: 9.49,
-            expected_secs: 10.0
+            expected_secs: 10.0,
+            lead_secs: 0.0
         })
     );
 }
@@ -842,6 +851,7 @@ fn refusing_a_longer_file_refuses_it_as_partial() {
             Longer::ObsVideo {
                 video_secs: 12.01,
                 expected_secs: 10.0,
+                lead_secs: 0.0,
             },
         ),
     ] {

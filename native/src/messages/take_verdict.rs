@@ -55,7 +55,8 @@ pub fn not_captured(refusal: Refusal) -> String {
         Refusal::ObsVideoShort {
             video_secs,
             expected_secs,
-        } => shorter("The OBS file", &OBS, video_secs, expected_secs),
+            lead_secs,
+        } => shorter("The OBS file", &obs(lead_secs), video_secs, expected_secs),
         Refusal::AgrEmpty => "The .agr file holds no frames".to_string(),
         Refusal::ShorterThanPlanned(short) => shorter_than_planned(short),
         Refusal::NoSound => "The take has no sound: the game's sound export was off".to_string(),
@@ -150,7 +151,8 @@ fn longer_than_game(longer: Longer) -> String {
         Longer::ObsVideo {
             video_secs,
             expected_secs,
-        } => longer_by("The OBS file", &OBS, video_secs, expected_secs),
+            lead_secs,
+        } => longer_by("The OBS file", &obs(lead_secs), video_secs, expected_secs),
     }
 }
 
@@ -170,10 +172,17 @@ const GAME: Against = Against {
 
 /// An OBS file: held to the clip and the lead-in OBS records before it
 /// (`TakePlan::video_secs`, #2357), so the second length isn't the game's.
-const OBS: Against = Against {
-    than: "it should be",
-    held_to: " (the clip and OBS's lead-in)",
-};
+/// The bracket names the lead-in only when the take has one.
+fn obs(lead_secs: f64) -> Against {
+    Against {
+        than: "it should be",
+        held_to: if lead_secs > 0.0 {
+            " (the clip and OBS's lead-in)"
+        } else {
+            ""
+        },
+    }
+}
 
 /// "`what` is 2.48 s shorter than what the game recorded: 8.56 s of 11.04 s".
 fn shorter(what: &str, against: &Against, file_secs: f64, expected_secs: f64) -> String {
@@ -211,8 +220,8 @@ fn secs(secs: f64) -> String {
 
 /// How far apart two lengths are: to a hundredth of a second, rounded up
 /// (away from the slack) from the whole millisecond the verdict compares
-/// (`take_verdict::past`), so a refused gap never reads as within the slack
-/// it was refused on: 0.503 s short reads 0.51 s, not 0.50 s.
+/// (`take_verdict::past`), so a gap refused on the slacks `past` compares
+/// never reads as within the slack: 0.503 s short reads 0.51 s, not 0.50 s.
 fn gap(secs: f64) -> String {
     let ms = (secs * 1000.0).round();
     format!("{:.2} s", (ms / 10.0).ceil() / 100.0)
@@ -236,7 +245,8 @@ mod tests {
         assert_eq!(
             not_captured(Refusal::ObsVideoShort {
                 video_secs: 8.56,
-                expected_secs: 11.04
+                expected_secs: 11.04,
+                lead_secs: 1.0
             }),
             "The OBS file is 2.48 s shorter than it should be: 8.56 s of 11.04 s \
              (the clip and OBS's lead-in)"
@@ -248,7 +258,8 @@ mod tests {
         assert_eq!(
             not_captured(Refusal::ObsVideoShort {
                 video_secs: 9.49,
-                expected_secs: 10.0
+                expected_secs: 10.0,
+                lead_secs: 1.0
             }),
             "The OBS file is 0.51 s shorter than it should be: 9.49 s of 10.00 s \
              (the clip and OBS's lead-in)"
@@ -262,7 +273,8 @@ mod tests {
         assert_eq!(
             not_captured(Refusal::ObsVideoShort {
                 video_secs: 9.497,
-                expected_secs: 10.0
+                expected_secs: 10.0,
+                lead_secs: 1.0
             }),
             "The OBS file is 0.51 s shorter than it should be: 9.50 s of 10.00 s \
              (the clip and OBS's lead-in)"
@@ -270,7 +282,8 @@ mod tests {
         assert_eq!(
             not_captured(Refusal::LongerThanGame(Longer::ObsVideo {
                 video_secs: 12.04,
-                expected_secs: 10.0
+                expected_secs: 10.0,
+                lead_secs: 1.0
             })),
             "The OBS file is 2.04 s longer than it should be: 12.04 s against 10.00 s \
              (the clip and OBS's lead-in)"
@@ -406,9 +419,18 @@ mod tests {
                 Refusal::LongerThanGame(Longer::ObsVideo {
                     video_secs: 12.01,
                     expected_secs: 10.0,
+                    lead_secs: 1.0,
                 }),
                 "The OBS file is 2.01 s longer than it should be: 12.01 s against 10.00 s \
                  (the clip and OBS's lead-in)",
+            ),
+            (
+                Refusal::LongerThanGame(Longer::ObsVideo {
+                    video_secs: 12.01,
+                    expected_secs: 10.0,
+                    lead_secs: 0.0,
+                }),
+                "The OBS file is 2.01 s longer than it should be: 12.01 s against 10.00 s",
             ),
         ];
         for (refusal, line) in cases {

@@ -318,6 +318,8 @@ pub enum Refusal {
     ObsVideoShort {
         video_secs: f64,
         expected_secs: f64,
+        /// The lead-in `expected_secs` holds; 0 for none.
+        lead_secs: f64,
     },
     /// The `.agr` holds no frames.
     AgrEmpty,
@@ -340,8 +342,13 @@ pub enum Longer {
     /// both in video seconds.
     Sound { sound_secs: f64, game_secs: f64 },
     /// An OBS video runs more than [`OBS_LONGER_NOTE_SECS`] past the game's
-    /// span in video seconds, the plan's lead-in included.
-    ObsVideo { video_secs: f64, expected_secs: f64 },
+    /// span in video seconds, the plan's lead-in included (`lead_secs`, 0 for
+    /// none).
+    ObsVideo {
+        video_secs: f64,
+        expected_secs: f64,
+        lead_secs: f64,
+    },
 }
 
 /// Which of Last Batch's groups a refusal falls in.
@@ -700,16 +707,19 @@ fn check_obs(
     // isn't judged here, as before #1674; the Render tab still checks it.
     let expected = game.and_then(|g| span_video_secs(g, plan));
     if let (Measure::Known(video_secs), Some(expected_secs)) = (obs.video, expected) {
+        let lead_secs = plan.and_then(|p| p.lead_secs).unwrap_or(0.0);
         if past(expected_secs - video_secs, OBS_SHORT_SLACK_SECS) {
             return Err(Refusal::ObsVideoShort {
                 video_secs,
                 expected_secs,
+                lead_secs,
             });
         }
         let longer =
             past(video_secs - expected_secs, OBS_LONGER_NOTE_SECS).then_some(Longer::ObsVideo {
                 video_secs,
                 expected_secs,
+                lead_secs,
             });
         longer_file(longer, choices, notes)?;
     }
