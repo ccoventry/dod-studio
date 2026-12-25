@@ -13,7 +13,7 @@ import { LEFT_OUT_LINES_MAX, createQueueCoveredDemos } from './queue_covered_dem
 import { createReviewLibrary, libraryEntry } from './review_library.js';
 import { heldByCopies } from './same_highlight.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
-import { demoOf } from './test_fixtures/recording_copies.js';
+import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
 import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
 
 const cut = (name, ks, extra = {}) => demoOf(name, ks, { playback_frames: 900, ...extra });
@@ -54,6 +54,32 @@ function setup(demos, { missing = [], changed = [], answer = true, checked = [],
 }
 
 describe('a scan adding demos (settleAdded)', () => {
+  it('leaves both in of two that start the same and end differently, and names them (#1972)', async () => {
+    const twin = (name, tail) => demoOf(name, [1, 2], { file_key: 'key-m4', file_tail: tail });
+    const [bad, whole] = [twin('m4 bad', 'e2'), twin('m4', 'e1')];
+    const t = setup([bad, whole]);
+    await t.copies.settleAdded([bad, whole]);
+    expect(t.names()).toEqual(['m4 bad.dem', 'm4.dem']);
+    expect(t.toasts).toHaveLength(1);
+    expect(t.toasts[0]).toMatch(/^m4\.dem and m4 bad\.dem start the same but end differently/);
+
+    const known = setup([whole, bad]);
+    await known.copies.settleAdded([bad]);
+    expect(known.names()).toEqual(['m4.dem', 'm4 bad.dem']);
+    expect(known.toasts[0]).toMatch(/^m4 bad\.dem and m4\.dem/);
+
+    const unrelated = setup([whole, bad, demoOf('other', [8])]);
+    await unrelated.copies.settleAdded([unrelated.demos[2]]);
+    expect(unrelated.toasts).toEqual([]);
+  });
+
+  it('keeps a covered demo whose work a rescan set aside, as no other demo is looked through for it (#1972)', async () => {
+    const [short, full] = [cut('short', [1], { setAside: [highlightOf(2, { notes: 'n' })] }), demoOf('full', [1, 2])];
+    const t = setup([short, full]);
+    await t.copies.settleAdded([full]);
+    expect(t.names()).toEqual(['short.dem', 'full.dem']);
+  });
+
   it('leaves out a covered demo and names the file it matches', async () => {
     const [full, short] = [demoOf('full', [1, 2]), cut('short', [1])];
     const t = setup([full, short]);

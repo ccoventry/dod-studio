@@ -36,6 +36,7 @@ function make(queued, settleCopies) {
     updateDemoFooter: vi.fn(),
     markProjectDirty: () => t.order.push('mark'),
     noteSaved: () => { t.order.push('note'); return t.takeBack; },
+    noteOwnChange: () => t.order.push('own'),
     readScanWorkers: () => 1,
     offerIdenticalCopies: t.offerIdenticalCopies,
     persistAppSettings: vi.fn(),
@@ -139,7 +140,23 @@ describe('a scan and copies of one recording', () => {
     await t.scan.triggerAutoScan([full.path]);
     expect(t.demos[0].file_tail).toBe('e1');
     expect(t.order).not.toContain('mark');
+    expect(t.order).toContain('own');
     expect(h.logs).toContain('[scan] noted how 1 demo of an older project ends, to tell damaged copies from it');
+  });
+
+  it('keeps the work a damaged file\'s scan has no highlight for with its row, and puts it back with the whole file (#1972)', async () => {
+    const whole = demoOf('full', [1, 2]);
+    Object.assign(whole.streaks[1], { notes: 'n', curation: 'Keep' });
+    const t = make([whole], vi.fn());
+    const rescan = async (scanned) => {
+      h.outcome = { demos: [scanned], unchanged: 0, copies: [], cancelled: false };
+      await t.scan.triggerAutoScan([scanned.path]);
+    };
+    await rescan(demoOf('full', [], { damage: { bytes_unread: 70 << 20 } }));
+    expect(t.demos[0].setAside).toEqual([whole.streaks[1]]);
+    await rescan(demoOf('full', [1, 2]));
+    expect(t.demos[0].setAside).toBeUndefined();
+    expect(t.demos[0].streaks[1]).toMatchObject({ notes: 'n', curation: 'Keep' });
   });
 
   it('tells the scan of rows an older Studio scanned too, to be read again (#1972)', async () => {

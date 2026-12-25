@@ -25,12 +25,20 @@ export function endsDiffer(a, b) {
   return Boolean(a.file_tail && b.file_tail && a.file_tail !== b.file_tail);
 }
 
+/** Whether one of two demos is a damaged copy of the other and nothing says
+ *  which: the same key, ends that differ, and the scan read both without a
+ *  fault, or both with one. */
+export function eitherIsDamaged(a, b) {
+  return Boolean(a.file_key) && a.file_key === b.file_key && endsDiffer(a, b) && !a.damage === !b.damage;
+}
+
 /**
  * Puts the ends a scan read for queued demos that had none saved
  * (`ScanOutcome::file_tails`) on their rows. A row that left the queue, was
  * pointed elsewhere or got one meanwhile is left as it is. Returns how many
- * rows took one. The project isn't marked unsaved for it: an end not saved is
- * read again by the next scan.
+ * rows took one. The project isn't marked unsaved for it, as the user changed
+ * nothing and an end not saved is read again by the next scan, but Save
+ * writes them (project_session.js's noteOwnChange).
  */
 export function fillFileTails(demos, tails) {
   const byPath = new Map((tails || []).map((t) => [t.path, t]));

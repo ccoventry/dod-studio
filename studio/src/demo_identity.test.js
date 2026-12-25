@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { knownDemo, queuedDemo, endsDiffer, fillFileTails } from './demo_identity.js';
+import { knownDemo, queuedDemo, eitherIsDamaged, endsDiffer, fillFileTails } from './demo_identity.js';
 
 const row = (more = {}) => ({ path: 'D:/demos/a.dem', name: 'a.dem', file_key: '10-aa', file_tail: 'e1', ...more });
 
@@ -19,6 +19,22 @@ describe('endsDiffer', () => {
     expect(endsDiffer(row(), row({ file_tail: 'e2' }))).toBe(true);
     expect(endsDiffer(row(), row())).toBe(false);
     expect(endsDiffer(row(), row({ file_tail: undefined }))).toBe(false);
+  });
+});
+
+describe('eitherIsDamaged', () => {
+  it('is true for the same start and another end, when the scan faults neither or both', () => {
+    const damage = { bytes_unread: 400 };
+    expect(eitherIsDamaged(row(), row({ file_tail: 'e2' }))).toBe(true);
+    expect(eitherIsDamaged(row({ damage }), row({ file_tail: 'e2', damage }))).toBe(true);
+    expect(eitherIsDamaged(row(), row({ file_tail: 'e2', damage }))).toBe(false);
+  });
+
+  it('is false for one file, another recording, and ends or keys that are not known', () => {
+    expect(eitherIsDamaged(row(), row())).toBe(false);
+    expect(eitherIsDamaged(row(), row({ file_key: '11-bb', file_tail: 'e2' }))).toBe(false);
+    expect(eitherIsDamaged(row(), row({ file_tail: undefined }))).toBe(false);
+    expect(eitherIsDamaged(row({ file_key: '' }), row({ file_key: '', file_tail: 'e2' }))).toBe(false);
   });
 });
 

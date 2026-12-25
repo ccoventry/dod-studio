@@ -52,6 +52,12 @@ export function hasWork(streak) {
   return isRangeModified(streak);
 }
 
+/** The highlights with work on them that no scan of `demo` since has found
+ *  again, set aside with the demo by a rescan (rescan_carry.js). */
+export function highlightsSetAside(demo) {
+  return demo?.setAside || [];
+}
+
 /** Same player: SteamID when both have one, else name, else slot. */
 export function samePlayer(a, b) {
   if (a.steam_id && b.steam_id) return a.steam_id === b.steam_id;
@@ -130,14 +136,15 @@ function rangeTarget(original, place) {
 /**
  * Matches the original demo's worked-on highlights to the pieces' highlights.
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
- * `Written.index`) when known. Pure: changes nothing.
+ * `Written.index`) when known. The highlights an earlier rescan set aside are
+ * looked for too: Repair can bring back what a damaged file's scan couldn't
+ * read. Pure: changes nothing.
  *
  * Resolves `{ carried: [{ from, to, piece, start_index, end_index, narrowed }],
  * uncarried: [{ from, reason }], withWork }`.
  */
 export function matchSplitHighlights(original, pieces) {
-  const streaks = original?.streaks || [];
-  const worked = streaks.filter(hasWork);
+  const worked = [...(original?.streaks || []).filter(hasWork), ...highlightsSetAside(original)];
   const result = { carried: [], uncarried: [], withWork: worked.length };
   if (worked.length === 0) return result;
   const candidates = candidatePieces(original, pieces || []);
@@ -151,13 +158,14 @@ export function matchSplitHighlights(original, pieces) {
 
 /**
  * The kill matcher on its own, for a split and a rescan (rescan_carry.js):
- * finds each of `worked` (highlights of `original`) in `candidates`, never on
+ * finds each of `worked` (highlights of `original`, or set aside with it) in
+ * `candidates`, never on
  * a highlight already in `taken`, and pushes onto `result.carried` /
  * `result.uncarried`. Adds each match's target to `taken`.
  */
 export function matchByKills(original, candidates, worked, taken, result) {
   const streaks = original?.streaks || [];
-  const placesOf = new Map(streaks.map((s) => [s, candidates.flatMap((p) => placesFor(s, p))]));
+  const placesOf = new Map([...new Set([...streaks, ...worked])].map((s) => [s, candidates.flatMap((p) => placesFor(s, p))]));
   // Each piece's offset from the original, from every highlight (worked on or
   // not) with two or more kills that fits exactly one place.
   const offsets = new Map();

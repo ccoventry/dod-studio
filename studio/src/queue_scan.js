@@ -45,7 +45,8 @@ const scanParses = parseClock();
  *   and getTakeIndex() the project's take index,
  *   whose uids follow a rescanned highlight's work (rescan_carry.js), and
  *   settleCopies(added, options) queue_covered_demos.js's settleAdded, and
- *   noteSaved() project_session.js's, for a scan that changed nothing (#1963).
+ *   noteSaved() project_session.js's, for a scan that changed nothing (#1963),
+ *   and noteOwnChange() its, for the ends a scan filled in (#1972).
  *   Scans run one at a time, so regroupMatches and settleCopies, which run
  *   inside a scan's turn, must never start a scan and wait for it.
  */
@@ -64,6 +65,7 @@ export function createQueueScan({
   getTakeIndex = () => ({}),
   settleCopies = async () => ({ leftOut: [], replaced: [] }),
   noteSaved = () => () => {},
+  noteOwnChange = () => {},
 }) {
   // ── scan_progress event listener (registered once on load) ────────────────
   // Cancel was clicked and the scan hasn't said it stopped yet: the status
@@ -263,7 +265,10 @@ export function createQueueScan({
       } = outcome;
       const addedNothingCancelled = cancelled && scanned.length === 0;
       const endsFilled = fillFileTails(getDemos(), outcome.file_tails);
-      if (endsFilled > 0) logFrontendEvent(STRINGS.SCAN_PROGRESS.endsFilledLog(endsFilled));
+      if (endsFilled > 0) {
+        logFrontendEvent(STRINGS.SCAN_PROGRESS.endsFilledLog(endsFilled));
+        noteOwnChange();
+      }
       // An identical copy under another name would be a second row for the
       // same demo, capturing every highlight twice (#21). The scan skips them
       // by key before parsing (`unparsedCopies`, each naming the queued or
@@ -299,11 +304,13 @@ export function createQueueScan({
         if (existingIdx !== undefined) {
           // A re-scan produces brand new streak objects, so replacing
           // outright would wipe every status, mark, note and Kill Range
-          // edit on this demo: carry that work across (rescan_carry.js).
+          // edit on this demo: carry that work across (rescan_carry.js), and
+          // keep with the demo what this scan doesn't have.
           const previous = getDemos()[existingIdx];
           const result = matchRescanHighlights(previous, demo);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
           result.carried.forEach((c) => { if (!c.exact) updateStreakVisuals(c.to); });
+          if (result.setAside.length > 0) demo.setAside = result.setAside;
           rescans.push({ previous, result });
           getDemos()[existingIdx] = demo;
         } else {

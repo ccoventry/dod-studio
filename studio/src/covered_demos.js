@@ -30,12 +30,16 @@
 // Who takes part: only a demo scanned by this version of highlight detection
 // (an older scan can list its highlights differently). A demo whose file is
 // gone holds nothing, and a demo cut off at its end or one with no camera
-// data never stands in for one without that fault.
+// data never stands in for one without that fault. Of two that start the same
+// and end differently, one is a damaged copy: when the scan can't tell which,
+// neither stands in for the other, as the one left out could be the whole one
+// (#1972).
 //
 // Pure: nothing here touches the page, the disk or the queue.
 
 import { bestFirst, fileStem, first, heldByCopies, isPieceNameOfMap, isSplitPieceOf, recordingKind } from './same_highlight.js';
 import { scanIsCurrent } from './scan_version.js';
+import { eitherIsDamaged } from './demo_identity.js';
 
 /** Frames a whole copy of a multi-map recording, or its Split Maps pieces
  *  together, may be short by: a rewrite loses a frame or two, a copy cut off
@@ -122,12 +126,14 @@ export function piecesOf(demos, all) {
 }
 
 /** Whether `keeper` can stand in for `demo`: its file is there and was read
- *  to its end, and it has no fault `demo` doesn't have. */
+ *  to its end, it has no fault `demo` doesn't have, and it isn't one that may
+ *  be a damaged copy of `demo`. */
 function canStandIn(keeper, demo, gone) {
   return !gone.has(keeper)
     && !hasUnreadPart(keeper)
     && (!keeper.damage || !!demo.damage)
-    && (keeper.no_camera_data !== true || demo.no_camera_data === true);
+    && (keeper.no_camera_data !== true || demo.no_camera_data === true)
+    && !eitherIsDamaged(keeper, demo);
 }
 
 /** One recording's copies, best first (the file's header says why this order). */

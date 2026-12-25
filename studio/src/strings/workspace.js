@@ -352,11 +352,11 @@ export const WORKSPACE_STRINGS = {
     // What a rescan did with the highlights' work (rescan_carry.js).
     rescanCarryToast: (kept, total) => kept === total
       ? `Rescan kept the marks, notes, status and kill ranges of ${plural(total, 'the 1 highlight with work on it', `all ${total} highlights with work on them`)}.`
-      : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} couldn't be found in the new scan; ${plural(total - kept, 'its marks and notes are', 'their marks and notes are')} listed in the activity log (View Logs).`,
+      : `Rescan kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')}. The other ${total - kept} ${plural(total - kept, "isn't", "aren't")} in the new scan: ${plural(total - kept, 'its marks and notes stay', 'their marks and notes stay')} with the demo and come back when a later scan finds ${plural(total - kept, 'it', 'them')}. View Logs lists ${plural(total - kept, 'it', 'them')}.`,
     rescanCarryLog: (kept, total, demos) => `[rescan] kept the work on ${kept} of ${counted(total, 'highlight', 'highlights')} across ${counted(demos, 'demo', 'demos')}`,
     rescanDemoLog: (name) => `[rescan] ${name}:`,
     rescanNarrowedLog: (time, player) => `[rescan]   ${time} ${player}: the new scan splits its Kill Range over two highlights; kept on the one holding most of its kills`,
-    rescanUncarriedLog: (time, player, timeline, reason, work) => `[rescan]   NOT KEPT ${time} ${player} (${timeline}): ${reason}. ${work}`,
+    rescanUncarriedLog: (time, player, timeline, reason, work) => `[rescan]   SET ASIDE ${time} ${player} (${timeline}): ${reason}. ${work}`,
     RESCAN_UNCARRIED_REASON: {
       'no-piece': 'the demo did not scan',
       'not-found': 'no highlight in the new scan has the same player and kills',

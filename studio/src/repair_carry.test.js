@@ -24,6 +24,15 @@ describe('repairCarryReport (#15)', () => {
     expect(report.log).toEqual(['[repair] match.dem -> match_repaired.dem: kept the work on 1 of 1 highlight']);
   });
 
+  it('brings back work a rescan of the damaged file set aside, on a highlight Repair found again (#1972)', () => {
+    const aside = hl([[9000, 90, 'K98'], [9300, 93, 'BAR']], { notes: 'nice' });
+    const found = hl(aside.kills);
+    const damaged = { ...original([]), setAside: [aside] };
+    const result = matchSplitHighlights(damaged, repaired([found]));
+    expect(result.carried).toEqual([expect.objectContaining({ from: aside, to: found })]);
+    expect(repairCarryReport(damaged, result, 'x').toast.type).toBe('success');
+  });
+
   it('names each highlight whose work was not kept', () => {
     const from = hl([[9000, 90, 'K98']], { notes: 'nice' });
     const result = matchSplitHighlights(original([from]), repaired([]));

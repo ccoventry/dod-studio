@@ -15,7 +15,9 @@
 // So does one just added once its scan is over and the question about its
 // saved marks was open: it is a row like any other by then. And so does one
 // being split or repaired, whose job takes its row out itself and would scan
-// its pieces or repaired copy back in after a remove (#2137).
+// its pieces or repaired copy back in after a remove (#2137). One with
+// highlights a rescan set aside (rescan_carry.js) stays for them: no other
+// demo's scan is looked through for those.
 //
 // The files are looked at first: a copy that is gone or was replaced on disk
 // holds nothing, whatever its row says. The queue can change during that look,
@@ -24,7 +26,7 @@
 import { demosNotAsScanned, filesExist, logFrontendEvent } from './ipc_bridge.js';
 import { copyHolders, demosWithCopies, findCoveredDemos, piecesOf } from './covered_demos.js';
 import { WORK, movedUids, moveWork, moveWorkOverSaved } from './covered_demo_work.js';
-import { hasWork, workText } from './split_carry.js';
+import { hasWork, highlightsSetAside, workText } from './split_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { queueProgress } from './queue_progress.js';
 import { highlightStartSeconds } from './highlight_time.js';
@@ -32,7 +34,7 @@ import { clockRound } from './time_format.js';
 import { fileNameOf, folderOf, shortFolder } from './path_display.js';
 import { confirmInTurn } from './themed_confirm_turn.js';
 import { demoJobOf } from './queue_demo_jobs.js';
-import { knownDemo } from './demo_identity.js';
+import { eitherIsDamaged, knownDemo } from './demo_identity.js';
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
 
@@ -159,7 +161,7 @@ export function createQueueCoveredDemos({
       holders,
       gone: look.gone,
       added,
-      mayLeave: (d) => !demoJobOf(d) && (added?.has(d) ? !(late && isHeld()) : !isHeld() && !kept.has(d.file_key)),
+      mayLeave: (d) => !demoJobOf(d) && highlightsSetAside(d).length === 0 && (added?.has(d) ? !(late && isHeld()) : !isHeld() && !kept.has(d.file_key)),
     });
     return { plans, gone: look.gone };
   }
@@ -230,9 +232,32 @@ export function createQueueCoveredDemos({
     });
   }
 
-  async function settleNow(demos, { late = false, takeBackMarks = () => {} } = {}) {
-    const startedAt = now();
+  /** Says which demos just added start the same as another in the queue and
+   *  end differently (#1972): one of the two is a damaged copy, and both have
+   *  a row since the scan can't tell which. Two the scan read as damaged say
+   *  so on their rows. */
+  function sayWhichMayBeDamaged(added) {
+    const queue = getDemos();
+    const pairs = [];
+    queue.forEach((demo, i) => {
+      if (!added.has(demo) || demo.damage) return;
+      const other = queue.find((d, j) => (added.has(d) ? j < i : true) && eitherIsDamaged(d, demo));
+      if (other) pairs.push(namesFor({ demo, keepers: [other] }));
+    });
+    if (pairs.length === 0) return;
+    pairs.forEach(({ name, keepers }) => log(S.eitherDamagedLog(name, keepers[0])));
+    toast(S.eitherDamagedToast(pairs), 'warning', NAMES_TOAST_MS);
+  }
+
+  async function settleNow(demos, options = {}) {
     const added = new Set(demos);
+    const settled = await settleCopiesOf(added, options);
+    sayWhichMayBeDamaged(added);
+    return settled;
+  }
+
+  async function settleCopiesOf(added, { late = false, takeBackMarks = () => {} }) {
+    const startedAt = now();
     const { plans } = await findNow({ added, late });
     if (plans.length === 0) return { leftOut: [], replaced: [] };
     const done = takeOut(plans, added);

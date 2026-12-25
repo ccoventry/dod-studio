@@ -75,10 +75,56 @@ describe('carrying work across a rescan', () => {
     });
     expect(report.log[0]).toBe('[rescan] kept the work on 0 of 1 highlight across 1 demo');
     expect(report.log[1]).toBe('[rescan] a.dem:');
-    expect(report.log[2]).toContain('NOT KEPT');
+    expect(report.log[2]).toContain('SET ASIDE');
     expect(report.log[2]).toContain('no highlight in the new scan has the same player and kills');
     expect(report.log[2]).toContain('Review: Maybe');
     expect(report.log[2]).toContain('Note: "gone"');
+  });
+
+  describe('a file damaged on disk, then the whole one put back (#1972)', () => {
+    const first = [[100, 10, 'K98'], [300, 12, 'K98']];
+    const last = [[9000, 90, 'BAR'], [9200, 92, 'BAR'], [9400, 94, 'BAR']];
+    const work = { notes: 'the ace', curation: 'Keep', status: 'Captured', selected: true, clipName: 'ace', start_index: 1, end_index: 2 };
+    /** Scans `fresh` over `previous`, as queue_scan.js does. */
+    const scanOver = (previous, fresh) => {
+      const result = matchRescanHighlights(previous, fresh);
+      applyRescanWork(previous, result);
+      if (result.setAside.length > 0) fresh.setAside = result.setAside;
+      return { fresh, result, report: rescanReport([{ previous, result }]) };
+    };
+
+    it.each([['some', [hl(first)]], ['none', []]])('brings all the work back when the damaged file had %s of the highlights', (_, left) => {
+      const original = demo([hl(first, { notes: 'one' }), hl(last, work)]);
+      const broken = scanOver(original, demo(left));
+      expect(broken.report.toast.type).toBe('warning');
+      expect(broken.report.toast.text).toContain('come back when a later scan finds');
+      expect(broken.fresh.setAside.map((s) => s.notes)).toContain('the ace');
+
+      // The project is saved and opened in between.
+      const reopened = JSON.parse(JSON.stringify(broken.fresh));
+      const whole = scanOver(reopened, demo([hl(first), hl(last)]));
+      expect(whole.fresh.streaks[0]).toMatchObject({ notes: 'one' });
+      expect(whole.fresh.streaks[1]).toMatchObject(work);
+      expect(whole.fresh.setAside).toBeUndefined();
+      expect(whole.report.toast.type).toBe('success');
+    });
+
+    it('keeps it through scans that still lack it, and says so only once', () => {
+      const broken = scanOver(demo([hl(last, work)]), demo([]));
+      const again = scanOver(broken.fresh, demo([hl(first)]));
+      expect(again.report).toEqual({ toast: null, log: [] });
+      expect(again.fresh.setAside).toEqual(broken.fresh.setAside);
+      expect(scanOver(again.fresh, demo([hl(last)])).fresh.streaks[0]).toMatchObject(work);
+    });
+
+    it('never puts it over work done since', () => {
+      const broken = scanOver(demo([hl(last, work)]), demo([hl(first)]));
+      broken.fresh.setAside = [hl(first, { notes: 'old' })];
+      broken.fresh.streaks[0].notes = 'new';
+      const next = scanOver(broken.fresh, demo([hl(first)]));
+      expect(next.fresh.streaks[0].notes).toBe('new');
+      expect(next.fresh.setAside.map((s) => s.notes)).toEqual(['old']);
+    });
   });
 
   it('two highlights with the same pattern are not guessed', () => {

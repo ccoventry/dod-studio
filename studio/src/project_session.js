@@ -30,6 +30,7 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
+import { highlightsSetAside } from './split_carry.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
@@ -103,6 +104,10 @@ export function createProjectSession({
   // changes" prompt on window close. Cleared by saveProjectSession() and
   // Load Session; set by markProjectDirty() at every mutation site.
   let hasUnsavedChanges = false;
+  // Counts noteOwnChange() calls, and how many of them the file has: Save
+  // writes what Studio filled in by itself, and nothing asks about it.
+  let ownChangeCount = 0;
+  let ownChangesInFile = 0;
   // Counts the saves, loads and new sessions, so noteSaved can tell that the
   // file it noted is still the one the project was last the same as.
   let fileCount = 0;
@@ -115,7 +120,8 @@ export function createProjectSession({
   function collectAllUids() {
     const uids = [];
     getDemos().forEach(demo => {
-      (demo.streaks || []).forEach(streak => uids.push(streakUid(demo.path, streak)));
+      // Those a rescan set aside too: their takes are theirs again once found.
+      [...(demo.streaks || []), ...highlightsSetAside(demo)].forEach(streak => uids.push(streakUid(demo.path, streak)));
     });
     return uids;
   }
@@ -166,6 +172,13 @@ export function createProjectSession({
     changeCount += 1;
     hasUnsavedChanges = true;
     updateSessionFileIndicator();
+  }
+
+  /** For what Studio fills in by itself (how a demo from an older project
+   *  ends, #1972): the user changed nothing, so it isn't a change to ask about
+   *  on close, but Save must not answer that there is nothing to write. */
+  function noteOwnChange() {
+    ownChangeCount += 1;
   }
 
   /**
@@ -250,7 +263,7 @@ export function createProjectSession({
     // "saved" toast, but still report success so callers that gate on the
     // return value (Clear All's Save-First, the close-window prompt) treat
     // this the same as an actual save rather than a failure.
-    if (!hasUnsavedChanges) {
+    if (!hasUnsavedChanges && ownChangesInFile === ownChangeCount) {
       if (!quiet) showToast(STRINGS.MAIN.ALREADY_SAVED, 'info');
       return true;
     }
@@ -258,6 +271,7 @@ export function createProjectSession({
       const target = await saveTarget(quiet);
       if (!target) return false;
       const changesInThisSave = changeCount;
+      const ownChangesInThisSave = ownChangeCount;
 
       // No HLAE or hl.exe path: those are this PC's settings, not the
       // project's, and a project carrying them switched them on every open.
@@ -294,6 +308,7 @@ export function createProjectSession({
       currentSessionPath = filePath;
       // A mark that landed during the write isn't in the file.
       hasUnsavedChanges = changeCount !== changesInThisSave;
+      ownChangesInFile = ownChangesInThisSave;
       fileCount += 1;
       updateSessionFileIndicator();
       logFrontendEvent(projectSavedLine(filePath, getDemos().length));
@@ -465,6 +480,7 @@ export function createProjectSession({
       if (newerNoticePending) logFrontendEvent(projectNewerLine(selected, opened.schema, Object.keys(opened.unknownKeys).length));
       currentSessionPath = selected;
       hasUnsavedChanges = false;
+      ownChangesInFile = ownChangeCount;
       fileCount += 1;
       updateSessionFileIndicator();
       if (!quiet) onProjectFile(selected);
@@ -581,6 +597,7 @@ export function createProjectSession({
     setKeptCopies(null);
     refreshTeamsPane();
     hasUnsavedChanges = false;
+    ownChangesInFile = ownChangeCount;
     fileCount += 1;
     updateSessionFileIndicator();
     if (quiet) return;
@@ -642,6 +659,7 @@ export function createProjectSession({
   return {
     markProjectDirty,
     noteSaved,
+    noteOwnChange,
     saveProjectSession,
     needsSavePrompt,
     requestUnsavedChangesConfirmation,
