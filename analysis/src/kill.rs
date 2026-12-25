@@ -20,6 +20,18 @@ pub struct KillStreak {
     pub slot: Option<u8>,
 }
 
+/// Ends `player`'s current kill streak as their life ends: at a death, or
+/// when they leave the server alive (`mortality.rs`, #2364), so the kills
+/// after a rejoin are a streak of their own. A life with no kills yet has no
+/// record. It gets one first, so a grenade or rocket that kills after the
+/// life ended finds the life it was fired in below, not the next one.
+pub(crate) fn end_kill_streak(player: &mut Player) {
+    if player.kill_streaks.is_empty() {
+        player.kill_streaks.push(KillStreak::default());
+    }
+    player.kill_streaks.push(KillStreak::default());
+}
+
 pub fn use_kill_streak_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
     if let AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death_msg)) = event {
         let current_time = state.current_time.clone();
@@ -41,14 +53,7 @@ pub fn use_kill_streak_updates(state: &mut AnalyzerState, event: &AnalyzerEvent)
         let victim = state.find_player_by_wire_index_mut(death_msg.victim_client_index);
 
         if let Some(victim) = victim {
-            // A life with no kills yet has no record. Give it one first, so
-            // a grenade or rocket that kills after this death finds the life
-            // it was fired in below, not the next one.
-            if victim.kill_streaks.is_empty() {
-                victim.kill_streaks.push(KillStreak::default());
-            }
-            // End the victim's current streak by adding a new record
-            victim.kill_streaks.push(KillStreak::default());
+            end_kill_streak(victim);
         }
 
         if is_teamkill {

@@ -92,10 +92,15 @@ pub fn use_clan_match_detection_updates(
                 player.suicides = 0;
 
                 player.mortality.clear();
-                player.mortality.push(MortalityChange::new(
-                    state.current_time.clone(),
-                    Mortality::Alive,
-                ));
+                // Only those still on the server spawn at go-live: one who
+                // left in the warm-up gets no life to the end of the demo
+                // (#2364).
+                if matches!(player.connection, crate::Connection::Connected { .. }) {
+                    player.mortality.push(MortalityChange::new(
+                        state.current_time.clone(),
+                        Mortality::Alive,
+                    ));
+                }
             }
 
             // The scoreboard-zeroing Reset→Start sequence is the definitive
@@ -121,4 +126,32 @@ pub fn use_clan_match_detection_updates(
 
         _ => {}
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Connection, Player, mortality::MortalityState};
+
+    fn round(state: &mut AnalyzerState, round: RoundState) {
+        use_clan_match_detection_updates(
+            Duration::from_secs(30),
+            state,
+            &AnalyzerEvent::UserMessage(UserMessage::RoundState(round)),
+        );
+    }
+
+    #[test]
+    fn a_player_who_left_in_the_warm_up_does_not_spawn_at_go_live() {
+        let mut state = AnalyzerState::default();
+        state.players.push(Player::new_mock(0, "stayed"));
+        let mut left = Player::new_mock(1, "left");
+        left.connection = Connection::Disconnected;
+        state.players.push(left);
+        round(&mut state, RoundState::Reset);
+        round(&mut state, RoundState::Start);
+        assert!(state.match_start_witnessed);
+        assert!(state.players[0].is_alive());
+        assert_eq!(state.players[1].mortality(), None);
+    }
 }
