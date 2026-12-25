@@ -8,18 +8,20 @@
 //! it got there, so the game plays a copy trimmed under the limit instead
 //! (`patch::entity_trim`), and the original is never touched.
 //!
-//! Copies live in Studio's own local folder, `%LOCALAPPDATA%\dod-studio\
-//! trimmed_demos\<key>\<stem>_trimmed.dem`, never in the game's folders. The
-//! key is the demo's size-and-header key and its end (`utils::demo_hasher`),
-//! the trim's target and [`TRIM_VERSION`], so a copy is made once per demo and reused by
-//! every later batch, preview and review, and a different file under the same name
-//! gets its own. Beside each copy, a marker names the map `.bsp` it was made
-//! with ([`map_tag`]): when the map changes (or appears, or goes), the copy
-//! is made again, since the trim's drop set depends on it. The newest
-//! [`KEEP_COPIES`] stay (`copy_cache::prune`), and a copy a running batch
-//! plays is never removed, however many it plays (`copy_cache::Pins`). Before
-//! a copy is saved, its drive must have room for it with
-//! [`FREE_SPACE_HEADROOM_BYTES`](crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES) to spare.
+//! Copies live in Studio's own local folder,
+//! `%LOCALAPPDATA%\dod-studio\trimmed_demos\<key>\<stem>_trimmed.dem`, never
+//! in the game's folders. The key is the demo's size-and-header key and its
+//! end (`utils::demo_hasher`), the trim's target and [`TRIM_VERSION`], so a
+//! copy is made once per demo and reused by every later batch, preview and
+//! review, and a different file under the same name gets its own. Beside each
+//! copy, a marker names the map `.bsp` it was made with ([`map_tag`]): when
+//! the map changes (or appears, or goes), the copy is made again, since the
+//! trim's drop set depends on it. The newest [`KEEP_COPIES`] stay
+//! (`copy_cache::prune`), and a copy a running batch plays is never removed,
+//! however many it plays (`copy_cache::Pins`). Before a copy is saved, its
+//! drive must have room for it with
+//! [`FREE_SPACE_HEADROOM_BYTES`](crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES)
+//! to spare.
 //!
 //! A new copy gets the original's analyzer cache entry, so the in-game DoD
 //! Studio window lists its highlights at once instead of asking Studio to

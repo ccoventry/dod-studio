@@ -28,8 +28,8 @@ import { knownDemo } from './demo_identity.js';
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
  *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
  *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
- *   handed `[{ from, to, file_key, file_tail }]` once rows point at their new files, so
- *   their match and half come back (#1973).
+ *   handed `[{ from, to, file_key, file_tail }]` once rows point at their new
+ *   files, so their match and half come back (#1973).
  *
  * Every check waits for the disk, and the queue can change meanwhile (a
  * project opened, a row removed or pointed elsewhere). So what a check found

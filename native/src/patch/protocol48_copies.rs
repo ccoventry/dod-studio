@@ -12,9 +12,9 @@
 //!
 //! Copies live in Studio's own local folder, `%LOCALAPPDATA%\dod-studio\
 //! protocol48_demos\v<N>-<key>\<stem>_p48.dem`, never in the game's folders.
-//! The key is the demo's size-and-header key (`utils::demo_hasher`), so a copy
-//! is made once per demo and reused by every later play, and a different file
-//! under the same name gets its own. The stem is made safe for the console
+//! The key is the demo's size-and-header key and its end
+//! (`utils::demo_hasher`), so a copy is made once per demo and reused by every
+//! later play, and a different file under the same name gets its own. The stem is made safe for the console
 //! (`playdemo_safe_stem`), so `viewdemo` always reaches a copy by name. They
 //! share the trimmed copies' cache rules (`copy_cache`): the newest
 //! [`KEEP_COPIES`] stay, a running batch's are pinned, a copy is saved whole
@@ -408,7 +408,7 @@ mod tests {
         scanned(&cache, &old);
         scanned(&cache, &other);
         assert_eq!(played_for(&dir, &old), Some(old.clone()));
-        // The same copy (same size and header), now played for the other.
+        // The same copy (same size, header and end), now played for the other.
         assert_eq!(played_for(&dir, &other), Some(other));
         assert_eq!(played_for(&dir, &old), Some(old));
     }

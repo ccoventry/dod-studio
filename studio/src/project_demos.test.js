@@ -459,6 +459,13 @@ describe('the question when a project opens', () => {
     await setUp([a]).checkMissingDemos('C:/p.dodstudio', []);
     expect(names()).toContain('A file that may be a missing demo is in the cloud');
   });
+
+  it('says when only a damaged copy of a demo was found (#1972)', async () => {
+    const a = row('a.dem');
+    locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null, ends_differ: true }]);
+    await setUp([a]).checkMissingDemos('C:/p.dodstudio', []);
+    expect(names()).toContain('The file found for a missing demo ends differently, so it looks like a damaged copy');
+  });
 });
 
 describe('Start Capture Batch', () => {
