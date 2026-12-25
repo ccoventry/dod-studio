@@ -443,6 +443,8 @@ mod particle_hide;
 mod patch;
 mod pe;
 mod pipe_security;
+#[cfg(test)]
+mod pipe_squatter;
 mod player_crosshair;
 mod player_info;
 mod player_names;

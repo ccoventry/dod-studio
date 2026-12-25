@@ -233,6 +233,8 @@ mod server {
     /// Whether a reader is connected right now.
     pub static CONNECTED: AtomicBool = AtomicBool::new(false);
 
+    #[cfg(all(test, target_arch = "x86"))]
+    pub(super) use imp::make_pipe;
     #[cfg(target_arch = "x86")]
     pub(super) use imp::serve;
 
@@ -287,32 +289,34 @@ mod server {
             }
         }
 
+        /// The pipe's one instance, or `INVALID_HANDLE_VALUE`.
+        pub fn make_pipe(name: &str) -> HANDLE {
+            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            // Safety: a NUL-terminated name and plain flags; the default
+            // security descriptor.
+            unsafe {
+                CreateNamedPipeW(
+                    wide.as_ptr(),
+                    PIPE_ACCESS_OUTBOUND,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    1,
+                    64 * 1024,
+                    0,
+                    0,
+                    std::ptr::null(),
+                )
+            }
+        }
+
         /// One reader at a time: accept, write the backlog and then every
         /// new line until a write fails or the reader is seen gone, repeat.
         pub fn serve(receiver: Receiver<String>) {
             let name = events_pipe_name(unsafe { GetCurrentProcessId() });
-            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
             unsafe { crate::debug::report(&format!("events: serving {name} (#434)")) };
             // A line taken off the channel but not yet written.
             let mut retry: VecDeque<String> = VecDeque::new();
             loop {
-                // Safety: a NUL-terminated name and plain flags; the default
-                // security descriptor.
-                let pipe = unsafe {
-                    CreateNamedPipeW(
-                        wide.as_ptr(),
-                        PIPE_ACCESS_OUTBOUND,
-                        PIPE_TYPE_BYTE
-                            | PIPE_READMODE_BYTE
-                            | PIPE_WAIT
-                            | PIPE_REJECT_REMOTE_CLIENTS,
-                        1,
-                        64 * 1024,
-                        0,
-                        0,
-                        std::ptr::null(),
-                    )
-                };
+                let pipe = make_pipe(&name);
                 if pipe == INVALID_HANDLE_VALUE {
                     unsafe {
                         crate::debug::report(&format!(
@@ -461,6 +465,91 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(PENDING.load(Ordering::Acquire), 0, "nothing left over");
+    }
+
+    /// A name something else made first is not shared (#2265). The
+    /// squatter leaves room for more instances, so only our create's flag
+    /// refuses it. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_pipe_name_already_taken_is_not_served() {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        let name = format!("{}-taken-test", events_pipe_name(std::process::id()));
+        let squatter =
+            crate::pipe_squatter::take(&name, PIPE_ACCESS_OUTBOUND).expect("the name is free");
+        assert_eq!(server::make_pipe(&name), INVALID_HANDLE_VALUE);
+        drop(squatter);
+        // The control: with the name free, ours is made.
+        let ours = server::make_pipe(&name);
+        assert_ne!(ours, INVALID_HANDLE_VALUE);
+        // Safety: the test's own handle, done with.
+        unsafe { CloseHandle(ours) };
+    }
+
+    /// Readers come and go while another process tries all along to make
+    /// the pipe's name (#2265): the name is never free for it, and every
+    /// reader still gets its lines. In a process of its own, where the real
+    /// name and this module's counters are its alone. 32-bit only, like the
+    /// server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn the_name_stays_held_between_readers() {
+        crate::own_process::in_own_process(
+            "events::tests::the_name_stays_held_between_readers",
+            readers_come_and_go_while_a_squatter_tries,
+        );
+    }
+
+    #[cfg(target_arch = "x86")]
+    fn readers_come_and_go_while_a_squatter_tries() {
+        use std::io::BufRead;
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+        const READERS: usize = 200;
+        let (sender, receiver) = channel::<String>();
+        let send = |line: &str| {
+            PENDING.fetch_add(1, Ordering::AcqRel);
+            sender.send(line.to_string()).unwrap();
+        };
+        std::thread::spawn(move || server::serve(receiver));
+        let name = events_pipe_name(std::process::id());
+        let open = || {
+            let started = Instant::now();
+            loop {
+                match std::fs::OpenOptions::new().read(true).open(&name) {
+                    Ok(pipe) => break std::io::BufReader::new(pipe).lines(),
+                    Err(_) if started.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(e) => panic!("could not open {name} within 5 s: {e}"),
+                }
+            }
+        };
+        let mut lines = open();
+        assert_eq!(lines.next().and_then(Result::ok).as_deref(), Some(HELLO));
+        drop(lines);
+        let squatter = crate::pipe_squatter::Spinner::start(&name, PIPE_ACCESS_OUTBOUND);
+        for reader in 1..=READERS {
+            // Sent after the last reader left: its write fails, so the server
+            // lets that reader go and keeps the line for this one.
+            let line = format!("[dod-studio] NEXT_CLIP {reader} 1 1 2");
+            send(&line);
+            let mut lines = open();
+            for expected in [HELLO, line.as_str()] {
+                assert_eq!(
+                    lines.next().and_then(Result::ok).as_deref(),
+                    Some(expected),
+                    "reader {reader}; the squatter made the name: {}",
+                    squatter.got_in()
+                );
+            }
+        }
+        let tries = squatter.stop();
+        assert!(
+            tries.is_ok_and(|tries| tries > 0),
+            "the squatter made the name between readers ({tries:?} tries)"
+        );
     }
 
     #[test]

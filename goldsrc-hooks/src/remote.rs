@@ -367,4 +367,80 @@ mod tests {
         // Safety: the test's own handle, done with.
         unsafe { CloseHandle(pipe) };
     }
+
+    /// A name something else made first is not shared (#2265). The
+    /// squatter leaves room for more instances, so only our create's flag
+    /// refuses it. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn a_pipe_name_already_taken_is_not_served() {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+        let name = format!("{}-taken-test", pipe_name(std::process::id()));
+        let squatter =
+            crate::pipe_squatter::take(&name, PIPE_ACCESS_INBOUND).expect("the name is free");
+        assert_eq!(server::make_pipe(&name), INVALID_HANDLE_VALUE);
+        drop(squatter);
+        // The control: with the name free, ours is made.
+        let ours = server::make_pipe(&name);
+        assert_ne!(ours, INVALID_HANDLE_VALUE);
+        // Safety: the test's own handle, done with.
+        unsafe { CloseHandle(ours) };
+    }
+
+    /// Clients come and go while another process tries all along to make
+    /// the pipe's name (#2265): the name is never free for it, and every
+    /// client is still read. In a process of its own, where the real name is
+    /// its alone. 32-bit only, like the server.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn the_name_stays_held_between_clients() {
+        crate::own_process::in_own_process(
+            "remote::tests::the_name_stays_held_between_clients",
+            clients_come_and_go_while_a_squatter_tries,
+        );
+    }
+
+    #[cfg(target_arch = "x86")]
+    fn clients_come_and_go_while_a_squatter_tries() {
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
+        const CLIENTS: usize = 200;
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || server::serve(sender));
+        let name = pipe_name(std::process::id());
+        let send = |text: &str| {
+            let started = Instant::now();
+            loop {
+                match std::fs::OpenOptions::new().write(true).open(&name) {
+                    Ok(mut client) => {
+                        std::io::Write::write_all(&mut client, text.as_bytes()).unwrap();
+                        return;
+                    }
+                    Err(_) if started.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(e) => panic!("could not open {name} within 5 s: {e}"),
+                }
+            }
+        };
+        let wait = Duration::from_secs(5);
+        send("echo 0\n");
+        assert_eq!(receiver.recv_timeout(wait).as_deref(), Ok("echo 0"));
+        let squatter = crate::pipe_squatter::Spinner::start(&name, PIPE_ACCESS_INBOUND);
+        for client in 1..=CLIENTS {
+            send(&format!("echo {client}\n"));
+            assert_eq!(
+                receiver.recv_timeout(wait).as_deref(),
+                Ok(format!("echo {client}").as_str()),
+                "client {client}; the squatter made the name: {}",
+                squatter.got_in()
+            );
+        }
+        let tries = squatter.stop();
+        assert!(
+            tries.is_ok_and(|tries| tries > 0),
+            "the squatter made the name between clients ({tries:?} tries)"
+        );
+    }
 }
