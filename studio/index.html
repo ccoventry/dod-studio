@@ -870,6 +870,9 @@
               <div class="inline-controls" style="margin-top: 10px;">
                 <div class="control-group">
                   <label for="config-finish-clips" data-str="FINISH.WHEN_LABEL" data-str-title="FINISH.WHEN_TITLE">When a batch finishes:</label>
+                  <!-- Off until the settings load: a fresh install's say
+                       "finish" (settings_manager.rs), and a failed load must
+                       not turn it on for an install that had it off. -->
                   <select id="config-finish-clips" data-str-title="FINISH.WHEN_TITLE">
                     <option value="off" data-str="FINISH.WHEN_LEAVE">Leave the takes for the Render tab</option>
                     <option value="finish" data-str="FINISH.WHEN_FINISH">Finish clips automatically</option>
