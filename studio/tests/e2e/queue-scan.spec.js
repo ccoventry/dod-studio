@@ -108,7 +108,7 @@ test('a folder whose scan finishes goes into Recent (#533)', async ({ page }) =>
   await startAddFolder(page, 'D:/demos');
   await page.evaluate(() => window.__finishScan({ demos: [], unchanged: 0, copies: [], cancelled: false }));
   await page.evaluate(() => window.__added);
-  await expect(page.locator('.toast', { hasText: 'Scan complete (0 demo(s) found)' })).toBeVisible();
+  await expect(page.locator('.toast', { hasText: 'Scan complete (0 demos found)' })).toBeVisible();
   expect(await page.evaluate(() => window.__recent)).toEqual(['D:/demos']);
 });
 

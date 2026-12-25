@@ -21,7 +21,7 @@ describe('repairCarryReport (#15)', () => {
     const result = matchSplitHighlights(original([from]), repaired([hl(from.kills), after]));
     const report = repairCarryReport(original([from]), result, 'D:/demos/match_repaired.dem');
     expect(report.toast.type).toBe('success');
-    expect(report.log).toEqual(['[repair] match.dem -> match_repaired.dem: kept the work on 1 of 1 highlight(s)']);
+    expect(report.log).toEqual(['[repair] match.dem -> match_repaired.dem: kept the work on 1 of 1 highlight']);
   });
 
   it('names each highlight whose work was not kept', () => {

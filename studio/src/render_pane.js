@@ -1092,9 +1092,9 @@ export function initRenderUI(getCaptureLocations, getExportDirs, onSettingsChang
       const queued = jobs.filter((j) => j.status === JOB_STATUS.QUEUED).length;
       if (!queued) return;
       cancelQueuedBtn.disabled = true;
-      logFrontendEvent(`[render] Cancel Queued clicked with ${queued} queued row(s)`);
+      logFrontendEvent(STRINGS.RENDER.cancelQueuedClickedLog(queued));
       cancelQueuedRenderJobs()
-        .then((n) => logFrontendEvent(`[render] Cancel Queued: ${n} row(s) cancelled`))
+        .then((n) => logFrontendEvent(STRINGS.RENDER.cancelQueuedDoneLog(n)))
         .catch((err) => {
           console.error('IPC Execution Error (cancelQueuedRenderJobs):', err);
           logFrontendEvent(`[render] Cancel Queued failed: ${err}`);

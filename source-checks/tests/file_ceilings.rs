@@ -7,9 +7,11 @@
 //! move the code that belongs to another area into a module of its own.
 //!
 //! Lines count non-test code, the rule the standard gives for the 1,000-line
-//! prompt: everything before the file's first top-level `#[cfg(test)]`, and
-//! nothing for `tests.rs` / `*_tests.rs` files. Each ceiling is the size on the
-//! day it was set plus about 3%.
+//! prompt: every line but those of the file's top-level test modules (under
+//! `#[cfg(test)]` or `#[cfg(all(test, ..))]`, any visibility), each inline one
+//! through its closing `}` and each `mod x;` its own lines, wherever it sits
+//! (#2247), and nothing for `tests.rs` / `*_tests.rs` files. Each ceiling is the
+//! size on the day it was set plus about 3%.
 //!
 //! Ceilings come down as well as up (#2172): one more than about 5% above its
 //! file's size fails, so a PR that moves code out lowers the number to the new
@@ -19,7 +21,10 @@
 
 mod source_tree;
 
-use source_tree::{non_test_lines, read, relative, rust_files, workspace_root};
+use source_tree::{
+    non_test_code, non_test_line_numbers, non_test_lines, read, relative, rust_files,
+    workspace_root,
+};
 
 /// The size prompt of `docs/coding_standards.md` section 1, in non-test lines.
 const PROMPT_LINES: usize = 1000;
@@ -46,9 +51,14 @@ const CEILINGS: &[(&str, usize)] = &[
     // one more condition, that a Test Capture keeps its take. Raised to 2292
     // by #2113's round-5 review: that rule is its own small fn,
     // renders_while_capturing, so its three conditions have a test.
-    // Raised to 2293 by #2300: the short-take check passes each block's plan,
-    // which a take with no sound is held to (the logic is in take_length.rs).
-    ("studio/src-tauri/src/capture_manager.rs", 2293),
+    // 2297 by #2115: mark_cut_short writing the cut OBS clip into its take's
+    // state (the writing is `native::obs::take_state::note_cut_by_batch_end`).
+    // Raised to 2303 by #2264: claim_batch claims the running flag and resets
+    // what the last batch left in one lock, so a close just after Start reads
+    // the new batch, and its refusal and reset have a test. Raised to 2307 by
+    // #2300: the short-take check passes each block's plan, which a take with
+    // no sound is held to (the logic is in take_length.rs).
+    ("studio/src-tauri/src/capture_manager.rs", 2307),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -107,12 +117,20 @@ const CEILINGS: &[(&str, usize)] = &[
     // into DemoPlayer.dll's interface (the x86 `player` module) to
     // `demo_seek/player.rs`. Then to its size (1028) plus 3% by the room rule (#2172).
     ("goldsrc-hooks/src/demo_seek.rs", 1059),
+    // The demo parsers (`dod`). Added by #2247 at its size (2001) plus 3%:
+    // the user-message parsers, all after its `mod tests;` at the top, which
+    // hid them from the count. One job, the demo's message formats.
+    ("dod/src/lib.rs", 2061),
     // `native`.
     ("native/src/game_config/cfg_scan.rs", 1300),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
-    // catalog for every `native` area, so it grows with the app.
-    ("native/src/messages.rs", 2237),
-    ("native/src/decals/decal_probe.rs", 1763),
+    // catalog for every `native` area, so it grows with the app. Raised from
+    // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
+    ("native/src/messages.rs", 2300),
+    // Raised to 1957 by #2247, its size (1900) plus 3%: the 188 lines after
+    // its `mod tests;` (`CameraView` and the camera pose lookups) went
+    // uncounted until the count stopped ending at an out-of-line test module.
+    ("native/src/decals/decal_probe.rs", 1957),
     ("native/src/obs/client.rs", 1271),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
@@ -237,4 +255,169 @@ fn a_cfg_test_item_in_the_middle_of_a_file_does_not_end_the_count() {
     ]
     .join("\n");
     assert_eq!(non_test_lines(&path, &src), 4);
+}
+
+#[test]
+fn an_out_of_line_test_module_does_not_end_the_count() {
+    let path = workspace_root().join("dod/src/example.rs");
+    let mut src = vec!["#[cfg(test)]", "mod tests;"];
+    src.extend(["fn code() {}"; 10]);
+    let src = src.join("\n");
+    assert_eq!(non_test_lines(&path, &src), 10);
+    assert_eq!(
+        non_test_line_numbers(&path, &src),
+        (2..12).collect::<Vec<_>>()
+    );
+
+    let with_path = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "#[path = \"x_tests.rs\"]",
+        "mod tests;",
+        "fn b() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &with_path), 2);
+    assert_eq!(non_test_line_numbers(&path, &with_path), vec![0, 4]);
+}
+
+#[test]
+fn an_inline_test_module_at_the_end_drops_through_its_closing_brace() {
+    let path = workspace_root().join("dod/src/example.rs");
+    let at_end = [
+        "fn a() {}",
+        "fn b() {}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &at_end), 2);
+    let brace_below = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod tests",
+        "{",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &brace_below), 1);
+    let both = [
+        "#[cfg(test)]",
+        "mod helpers;",
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &both), 1);
+}
+
+#[test]
+fn a_test_module_in_the_middle_of_a_file_does_not_hide_the_code_after_it() {
+    let path = workspace_root().join("analysis/src/example.rs");
+    let one_line = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod t { fn x() {} }",
+        "fn b() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &one_line), 2);
+    assert_eq!(non_test_line_numbers(&path, &one_line), vec![0, 3]);
+    let spread = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod cached_paths_tests {",
+        "    fn x() {",
+        "    }",
+        "}",
+        "pub fn b() {",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_line_numbers(&path, &spread), vec![0, 6, 7]);
+    // `non_test_code`, which the other source checks judge, keeps the same lines.
+    assert_eq!(
+        non_test_code("analysis/src/example.rs", &spread),
+        "fn a() {}\npub fn b() {\n}"
+    );
+}
+
+#[test]
+fn a_test_module_nested_in_another_module_counts_as_code() {
+    let path = workspace_root().join("analysis/src/example.rs");
+    let nested = [
+        "mod outer {",
+        "    #[cfg(test)]",
+        "    mod t {",
+        "        fn g() {}",
+        "    }",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(
+        non_test_line_numbers(&path, &nested),
+        vec![0, 1, 2, 3, 4, 5]
+    );
+}
+
+#[test]
+fn a_brace_in_a_string_or_comment_does_not_end_a_test_module() {
+    let path = workspace_root().join("goldsrc-hooks/src/example.rs");
+    let src = [
+        "fn a() {}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    // a } in a comment",
+        "    const S: &str = \"}\";",
+        "    const RAW: &str = r#\"",
+        "}",
+        "\"#;",
+        "}",
+        "fn b() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_line_numbers(&path, &src), vec![0, 9]);
+}
+
+#[test]
+fn a_test_module_with_a_visibility_is_recognised() {
+    let path = workspace_root().join("native/src/example.rs");
+    for vis in ["pub ", "pub(crate) ", "pub(super) ", "pub(in crate::hd) "] {
+        let at_end = format!(
+            "fn a() {{}}\nfn b() {{}}\n#[cfg(test)]\n{vis}mod tests {{\n    fn t() {{}}\n}}"
+        );
+        assert_eq!(non_test_lines(&path, &at_end), 2, "{vis}");
+        let out_of_line = format!("#[cfg(test)]\n{vis}mod tests;\nfn a() {{}}");
+        assert_eq!(non_test_line_numbers(&path, &out_of_line), vec![2], "{vis}");
+    }
+}
+
+#[test]
+fn a_cfg_all_test_module_is_test_code_but_a_cfg_any_test_module_is_not() {
+    let path = workspace_root().join("native/src/example.rs");
+    let windows_only = [
+        "fn a() {}",
+        "#[cfg(all(test, windows))]",
+        "mod tests {",
+        "    fn t() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &windows_only), 1);
+    // `review_keys.rs`' 32-bit draw module builds outside tests too.
+    let shipped = [
+        "#[cfg(any(target_arch = \"x86\", test))]",
+        "mod draw;",
+        "#[cfg(all(not(test), windows))]",
+        "mod prod {",
+        "}",
+        "fn a() {}",
+    ]
+    .join("\n");
+    assert_eq!(non_test_lines(&path, &shipped), 6);
 }

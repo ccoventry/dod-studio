@@ -673,20 +673,18 @@ fn make_take_at(ffmpeg: &str, root: &Path, video: bool, hud: bool, size: &str) -
         }
         ffmpeg_ok(ffmpeg, &take, &args);
     }
-    ffmpeg_ok(
-        ffmpeg,
-        &take,
-        &strings(&[
-            "-f",
-            "lavfi",
-            "-i",
-            "aevalsrc=0.5*sin(2*PI*(200+30*t)*t):s=22050:d=24",
-            "-c:a",
-            "pcm_s16le",
-            "sound.wav",
-        ]),
-    );
+    make_sound(ffmpeg, &take, 24);
     take
+}
+
+/// Writes `take`'s wav, `seconds` long.
+fn make_sound(ffmpeg: &str, take: &Path, seconds: u32) {
+    let mut args = strings(&["-f", "lavfi", "-i"]);
+    args.push(format!(
+        "aevalsrc=0.5*sin(2*PI*(200+30*t)*t):s=22050:d={seconds}"
+    ));
+    args.extend(strings(&["-c:a", "pcm_s16le", "sound.wav"]));
+    ffmpeg_ok(ffmpeg, take, &args);
 }
 
 /// Each video frame's hash, in order.
@@ -720,7 +718,7 @@ fn one_piece(ffmpeg: &str, clip: &ClipData, config: &RenderConfig, out: &Path) {
     let encode = encode_settings(clip.clip_type == ClipType::HudOnly, config).unwrap();
     let mut args = FfmpegArgs {
         clip,
-        fps: FPS,
+        fps: config.fps,
         encode: &encode,
         threads: 2,
         out_file: out,
@@ -1276,6 +1274,19 @@ fn partial_segments(export: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Makes a [`make_take_at`] take of BMP frames `frames` long at `fps`, and
+/// `clip` say so: the frames past its 70 are the same pictures again, linked
+/// rather than copied, and the sound runs as long.
+fn lengthen_take(ffmpeg: &str, clip: &mut ClipData, frames: usize, fps: u32) {
+    let take = PathBuf::from(&clip.take_folder);
+    let picture = |n: usize| take.join(&clip.img_folder).join(format!("{n:05}.bmp"));
+    for n in FRAMES..frames {
+        std::fs::hard_link(picture(n % FRAMES), picture(n)).unwrap();
+    }
+    make_sound(ffmpeg, &take, (frames as u32).div_ceil(fps));
+    clip.frame_count = frames;
+}
+
 /// #1698: with three segments running, the scheduler asks two runners back
 /// (a queued render, or the cap lowered): the two newest FFmpegs stop and
 /// their partial files are gone before they go back to be rendered; given
@@ -1286,28 +1297,37 @@ fn partial_segments(export: &Path) -> Vec<String> {
 async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
     let ffmpeg = real_ffmpeg();
     let root = Scratch::new("segmented_reclaim");
-    // Big pictures, so the segments are still running when the grant falls.
     let take = make_take_at(&ffmpeg, &root, false, false, "1920x1080");
     let export = root.join("export");
     std::fs::create_dir_all(&export).unwrap();
-    let clip = clip_for(&take, None, false);
-    let config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
+    let mut clip = clip_for(&take, None, false);
+    let mut config = config_for(&[&export], RenderCodec::ProRes422, &ffmpeg);
+    // Three segments of 100 big pictures, seconds of work each, so all three
+    // still run when the render next looks for runners asked back
+    // (`RUNNER_POLL`, 200 ms). The 10 pictures the last segment of a 70-frame
+    // take holds could be done by then, and one that is finished never goes
+    // back (#2028).
+    config.fps = 10;
+    lengthen_take(&ffmpeg, &mut clip, 300, config.fps);
     let reference = root.join("one_piece.mov");
     one_piece(&ffmpeg, &clip, &config, &reference);
     let config = with_runners(config, 3);
     let scheduler = config.segment_runners.clone();
 
     let watch_export = export.clone();
+    let render_over = Arc::new(AtomicBool::new(false));
+    let watch_over = render_over.clone();
     let watcher = std::thread::spawn(move || {
-        let began = std::time::Instant::now();
-        let until = |what: &dyn Fn(Runners) -> bool| {
-            while began.elapsed() < std::time::Duration::from_secs(120) {
-                if scheduler.snapshot().is_some_and(what) {
-                    return true;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(2));
+        // Waits as long as the render runs: once it is over, what hasn't
+        // happened never will.
+        let until = |what: &dyn Fn(Runners) -> bool| loop {
+            if scheduler.snapshot().is_some_and(what) {
+                return true;
             }
-            false
+            if watch_over.load(std::sync::atomic::Ordering::Relaxed) {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
         };
         assert!(until(&|r| r.running == 3), "three never ran at once");
         scheduler.grant(1);
@@ -1321,8 +1341,10 @@ async fn a_reclaimed_segment_renders_again_and_the_clip_matches_one_piece() {
         scheduler.grant(3);
         partials
     });
-    let clip_file = finished_clip(&render(clip, config).await);
+    let updates = render(clip, config).await;
+    render_over.store(true, std::sync::atomic::Ordering::Relaxed);
     let partials = watcher.join().expect("the watcher's checks held");
+    let clip_file = finished_clip(&updates);
     assert!(
         !partials
             .iter()

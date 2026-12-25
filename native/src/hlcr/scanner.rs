@@ -105,7 +105,8 @@ pub struct ClipData {
     pub clip_name: Option<String>,
     /// Why the take is not the whole clip, from the OBS state beside it
     /// (`obs::take_state::PartialTake`, #2110): a late start, a failed stop,
-    /// a recording Studio never saw stop, or a state file that can't be read.
+    /// a recording Studio never saw stop, a state file that can't be read, or
+    /// a clip the batch's end cut (#2115).
     /// The Render tab marks the row, and take cleanup never deletes the take
     /// by itself. Read by the scan; `None` for a whole take and every other
     /// mode's.

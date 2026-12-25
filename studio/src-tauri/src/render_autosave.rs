@@ -172,14 +172,18 @@ pub(super) fn mark_finished_in_autosave_to(
 }
 
 /// While a batch runs, takes the entries of the rows the user cancelled
-/// (`is_cancelled`) out of the recovery file, so Studio closing or crashing
-/// before the batch ends does not offer them back (#1916); the batch's end
-/// removes the file as before. Only a Pending entry goes: a cancelled row's
-/// entry is Pending, and a Completed stub of the same folder (matched on
-/// the folder alone) is left. The caller holds the jobs lock, as every
-/// writer of the file does. Nothing is written with no session kept (a
-/// Clear Queue dropped it, #1904) or no entry taken out.
-pub(super) fn drop_cancelled_from_autosave_to(
+/// (`is_cancelled`) or removed out of the recovery file, so Studio closing or
+/// crashing before the batch ends does not offer them back (#1916, #2248);
+/// the batch's end removes the file as before. Only a cancelled row's
+/// Pending entry goes: a Completed stub of the same folder (matched on the
+/// folder alone) is left. A removed row (Remove, Delete Take, take cleanup)
+/// leaves no row for its entries, which go as the file written with no batch
+/// running leaves them out. An entry saved without its clip stays while any
+/// row of its take is listed, so of an older file's two Completed stubs for a
+/// HUD pair, both stay while either row does. The caller holds the jobs lock,
+/// as every writer of the file does. Nothing is written with no session kept
+/// (a Clear Queue dropped it, #1904) or no entry taken out.
+pub(super) fn drop_unwanted_from_autosave_to(
     path: &Path,
     render_session: &Arc<Mutex<Option<RenderSessionData>>>,
     jobs: &[RenderJobRuntime],
@@ -198,6 +202,9 @@ pub(super) fn drop_cancelled_from_autosave_to(
             session.jobs.remove(i);
         }
     }
+    session
+        .jobs
+        .retain(|rj| jobs.iter().any(|j| is_entry_for(rj, &j.clip)));
     if session.jobs.len() < before {
         save_autosave_to(path, session);
     }
