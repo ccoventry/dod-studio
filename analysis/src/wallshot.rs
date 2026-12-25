@@ -21,13 +21,14 @@
 //! holes by themselves; the first with a hole on the victim is taken for the
 //! shot's.
 //!
-//! `true` is evidence; `false` is only "not shown". A demo that lacks a
+//! `Some` is evidence; `None` is only "not shown". A demo that lacks a
 //! player's position, or whose recording dropped the holes, cannot say.
 //! `docs/highlight_finding.md` has the measurements.
 
+use crate::bullet_path::{BulletPath, path_now};
 use crate::{AnalyzerEvent, AnalyzerState};
 use dem::types::{EngineMessage, FrameData, TempEntity};
-use dod::{UserMessage, Weapon};
+use dod::{DeathMsg, UserMessage, Weapon};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -79,6 +80,8 @@ struct FrameKill {
     /// Its place in `kill_positions`.
     index: usize,
     victim_entity: u16,
+    /// The players and the map's brushes as they were, without the holes.
+    path: BulletPath,
 }
 
 /// Working state behind `KillPosition::wallshot`. Never serialized.
@@ -135,28 +138,30 @@ fn is_between(point: [f32; 3], from: [f32; 3], to: [f32; 3]) -> bool {
     along > 0.0 && along < 1.0 && sideways <= LINE_REACH && height.abs() <= LINE_HEIGHT
 }
 
-/// Whether one packet's `holes` show a bullet from `killer` that went through
-/// something solid before it reached the victim. Nothing when they show no
-/// bullet that hit the victim at all.
-fn went_through_a_wall(
+/// The holes of one packet that a bullet from `killer` left where it came out
+/// of something solid before it reached the victim: none when it went through
+/// nothing. `None` when `holes` show no bullet that hit the victim at all.
+fn holes_on_the_way(
     holes: &[Hole],
     max_players: u16,
     killer: [f32; 3],
     victim: [f32; 3],
     victim_entity: u16,
-) -> Option<bool> {
-    let through_a_wall = |on_victim: &Hole| {
-        holes.iter().any(|hole| {
-            let on_a_player = (1..=max_players).contains(&hole.entity);
-            !on_a_player && is_between(hole.at, killer, on_victim.at)
-        })
-    };
-    holes
+) -> Option<Vec<[f32; 3]>> {
+    let on_victim: Vec<&Hole> = holes
         .iter()
         .filter(|hole| hole.entity == victim_entity)
         .filter(|hole| ground_distance(hole.at, victim) <= BODY_REACH)
-        .map(through_a_wall)
-        .reduce(|a, b| a || b)
+        .collect();
+    if on_victim.is_empty() {
+        return None;
+    }
+    let on_the_way = holes.iter().filter(|hole| {
+        let on_a_player = (1..=max_players).contains(&hole.entity);
+        let is_before = |body: &&Hole| is_between(hole.at, killer, body.at);
+        !on_a_player && on_victim.iter().any(is_before)
+    });
+    Some(on_the_way.map(|hole| hole.at).collect())
 }
 
 /// How far back a kill with `weapon` looks for its shot's packet.
@@ -183,7 +188,7 @@ fn settle_frame(state: &mut AnalyzerState) {
         };
         let tracker = &state.wallshots;
         let reach = packet_reach(&position.weapon, tracker.is_hltv);
-        position.wallshot = tracker
+        let holes = tracker
             .packets
             .iter()
             .rev()
@@ -191,9 +196,11 @@ fn settle_frame(state: &mut AnalyzerState) {
             .find_map(|packet| {
                 let holes = &packet.holes;
                 let players = tracker.max_players;
-                went_through_a_wall(holes, players, killer, victim, kill.victim_entity)
+                holes_on_the_way(holes, players, killer, victim, kill.victim_entity)
             })
-            .unwrap_or(false);
+            .unwrap_or_default();
+        position.wallshot =
+            (!holes.is_empty()).then(|| Box::new(BulletPath { holes, ..kill.path }));
     }
 }
 
@@ -212,6 +219,20 @@ fn start_packet(state: &mut AnalyzerState) {
         at: now,
         holes: Vec::new(),
     });
+}
+
+/// The path of the kill `death` tells of, which `kill_positions` holds at
+/// `index`, without its holes.
+fn path_of(state: &AnalyzerState, index: usize, death: &DeathMsg) -> BulletPath {
+    let Some(killer_at) = state.kill_positions[index].killer_origin else {
+        return BulletPath::default();
+    };
+    // `DeathMsg` counts entities: the client slot plus one.
+    let recorder = state.pov_player_index.map(|slot| u16::from(slot) + 1);
+    let stance = |entity: u8| state.positions.stance(entity, recorder);
+    let killer = stance(death.killer_client_index);
+    let victim = stance(death.victim_client_index);
+    path_now(state, killer_at, killer, victim)
 }
 
 /// Sets `wallshot` on the kills in `kill_positions`. Runs after
@@ -244,9 +265,11 @@ pub fn use_wallshot_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
             if death.victim_client_index != 0 =>
         {
             if let Some(index) = state.kill_positions.len().checked_sub(1) {
+                let path = path_of(state, index, death);
                 state.wallshots.kills.push(FrameKill {
                     index,
                     victim_entity: u16::from(death.victim_client_index),
+                    path,
                 });
             }
         }

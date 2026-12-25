@@ -434,7 +434,9 @@ fn a_scanned_demo_carries_the_current_highlights_version() {
         None,
         std::sync::Arc::new(Vec::new()),
     );
-    let demo = serialized_demo(&path, "ci_fixture.dem".into(), None, highlights, &analysis);
+    let maps = WallMaps::default();
+    let name = "ci_fixture.dem".into();
+    let demo = serialized_demo(&path, name, None, highlights, &analysis, &maps);
     assert_eq!(
         demo.highlights_version,
         ::analysis::highlights::HIGHLIGHTS_VERSION

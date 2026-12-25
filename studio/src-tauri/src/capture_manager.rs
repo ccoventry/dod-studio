@@ -343,6 +343,11 @@ pub struct SerializedStreak {
     /// `scanIsCurrent` rescans it.
     #[serde(default)]
     pub shots: Vec<Option<native::clip_facts::KillShot>>,
+    /// What each kill's bullet went through first (#621): `wall`, `corner` or
+    /// `None`, also when the game didn't have the demo's map at the scan.
+    /// Empty on a demo scanned before it existed: `scanIsCurrent` rescans it.
+    #[serde(default)]
+    pub through: Vec<Option<native::maps::wall_check::Through>>,
     /// The scanned file's size and start hash, checked against the file on
     /// disk before a batch patches it (#196). Absent from
     /// projects saved before it existed.

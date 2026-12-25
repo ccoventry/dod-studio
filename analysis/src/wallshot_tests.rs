@@ -26,7 +26,8 @@ fn into_the_victim() -> Hole {
 }
 
 fn judged(holes: &[Hole]) -> bool {
-    went_through_a_wall(holes, MAX_PLAYERS, KILLER_AT, VICTIM_AT, VICTIM) == Some(true)
+    holes_on_the_way(holes, MAX_PLAYERS, KILLER_AT, VICTIM_AT, VICTIM)
+        .is_some_and(|on_the_way| !on_the_way.is_empty())
 }
 
 #[test]
@@ -168,7 +169,11 @@ fn next_packet(state: &mut AnalyzerState, ms: u64) {
 }
 
 fn wallshots(state: &AnalyzerState) -> Vec<bool> {
-    state.kill_positions.iter().map(|k| k.wallshot).collect()
+    state
+        .kill_positions
+        .iter()
+        .map(|k| k.wallshot.is_some())
+        .collect()
 }
 
 const OTHER_VICTIM: u16 = 5;
@@ -203,6 +208,26 @@ fn holes_count_on_either_side_of_the_death_message() {
     send_both_holes(&mut state);
     next_packet(&mut state, 100);
     assert_eq!(wallshots(&state), [true, true]);
+}
+
+#[test]
+fn a_wallshot_keeps_its_way_for_the_map() {
+    let mut state = standing();
+    state.current_time.real_offset = Duration::from_secs(60);
+    kill_with(&mut state, VICTIM as u8, Weapon::K98);
+    let beside = hole(700.0, 200.0, 15.0, 0);
+    for hole in [into_the_victim(), hole(400.0, 0.0, 20.0, 0), beside] {
+        send_hole(&mut state, hole);
+    }
+    next_packet(&mut state, 100);
+    let path = state.kill_positions[0].wallshot.as_deref();
+    let expected = BulletPath {
+        eyes: [KILLER_AT[0], KILLER_AT[1], KILLER_AT[2] + 22.0],
+        victim_eyes: 22.0,
+        holes: vec![[400.0, 0.0, 20.0]],
+        ..BulletPath::default()
+    };
+    assert_eq!(path, Some(&expected));
 }
 
 #[test]
@@ -482,7 +507,7 @@ fn wallshots_in(name: &str) -> Vec<(String, String, Weapon)> {
     state
         .kill_positions
         .iter()
-        .filter(|k| k.wallshot)
+        .filter(|k| k.wallshot.is_some())
         .map(|k| (name_of(&k.killer), name_of(&k.victim), k.weapon.clone()))
         .collect()
 }

@@ -121,7 +121,7 @@ fn steps() -> &'static [Migration] {
 
 /// What the cache's tests run on unless they ask otherwise: [`MIGRATIONS`]
 /// itself, plus one step to the current schema that changes nothing when the
-/// real table has none (right after a bump with no step: v22, #621), so tests
+/// real table has none (right after a bump with no step: v23, #621), so tests
 /// of the upgrade plumbing keep a schema that upgrades. Built from the real
 /// table, never a copy of it, so a real step added later is the one tested.
 #[cfg(test)]
@@ -646,9 +646,9 @@ mod tests {
     }
 
     #[test]
-    fn no_entry_upgrades_to_22() {
+    fn no_entry_upgrades_to_23() {
         let current = super::super::SCHEMA_VERSION;
-        assert_eq!(current, 22);
+        assert_eq!(current, 23);
         for version in 0..current {
             assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
         }

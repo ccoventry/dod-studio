@@ -130,6 +130,8 @@ export async function writeProjectFile(path, contents) {
  * already in the queue: the backend skips each one whose file is unchanged on
  * disk and counts it in `unchanged` instead of parsing it again.
  * `includeSubfolders` false reads only each folder's own demos (#531).
+ * `gamePath` is the game's exe: its maps tell a wallshot from a corner shot
+ * (#621).
  */
 /**
  * Files and folders dropped from Windows (#530), sorted on disk: resolves
@@ -144,8 +146,8 @@ export async function sortDroppedPaths(paths) {
     });
 }
 
-export async function scanDirectory(scanId, scanPaths, known = [], workers = undefined, includeSubfolders = true) {
-  return invoke("scan_directory", { scanId, paths: scanPaths, known, workers, includeSubfolders })
+export async function scanDirectory(scanId, scanPaths, known = [], workers = undefined, { includeSubfolders = true, gamePath = undefined } = {}) {
+  return invoke("scan_directory", { scanId, paths: scanPaths, known, workers, includeSubfolders, gamePath })
     .catch((err) => {
       console.error("IPC Execution Error (scan_directory):", err);
       showToast(STRINGS.IPC.scanError(err), 'error');

@@ -16,8 +16,8 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
   death, at a round reset and at a change of slot; a grenade or rocket kill just after a respawn joins
   the life it was thrown in (#1091, #1591; rockets sharing the grenade bounds is the open #1620).
 - **Highlights:** `analysis/src/highlights.rs` makes one highlight per life with kills, with a
-  headshot mark (#1128) and flag tags (#1132). Each kill also says whether the
-  bullet went through a wall first ("Wallshots", below). A POV demo lists its recorder's, an HLTV demo
+  headshot mark (#1128) and flag tags (#1132). Each kill also keeps the way of a
+  bullet that went through something solid first ("Wallshots", below). A POV demo lists its recorder's, an HLTV demo
   everyone's (#247's D18). `native::patch::scanner::capture_streaks` turns them into the Highlights
   page's rows.
 - **Picking:** the owner reviews the rows and marks each Keep, Maybe or Skip. Nothing ranks or tags
@@ -54,7 +54,9 @@ belongs to in [goldsrc_projectile_kills.md](goldsrc_projectile_kills.md).
 ## Wallshots (#621)
 
 `KillPosition::wallshot` (`analysis/src/wallshot.rs`): the killing bullet went through a wall or
-another solid object before it reached the victim. Nothing on the Highlights page shows it yet.
+another solid object before it reached the victim. It keeps the bullet's way (`BulletPath`: the killer's eyes,
+the holes, the doors that had moved and what had been shot out), and the scan asks the demo's map what that was
+(`native/src/maps/wall_check.rs`): the **Wallshot** and **Corner shot** tags.
 
 **What a demo holds.** The server sends a `TE_GUNSHOTDECAL` for each surface a bullet reaches after the
 first one it hit, with that surface's entity (0 is the world), in the packet of the shot. A kill in the
@@ -94,13 +96,13 @@ demos.
 A newer packet with only a hole on the victim ends the search, so another player's bullet there can hide a
 wallshot.
 
-**What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never placed,
-a later `DeathMsg`, and holes a recording lost read as `false` too. `true` is not "through a wall": most
+**What it can't say.** `None` is not "in the open": a kill whose killer or victim the demo never placed,
+a later `DeathMsg`, and holes a recording lost read as `None` too. `Some` is not "through a wall": most
 of these bullets clip an edge, and the holes on a window and on a wall often both belong to entity 0, the
 world.
 
-**With the map (a side script, not in the app).** The map's `.bsp` says what the solid at the hole is and how
-far to the side it ends. The script calls a kill a wall when that is 16 units or more (6 for a door), a
+**With the map.** The map's `.bsp` says what the solid at the hole is and how far to the side it ends. The
+numbers below are from a side script (branch `rnd/wallshot-check-621`) that the app's check was taken from. It calls a kill a wall when that is 16 units or more (6 for a door), a
 corner when it is less, and leaves out a victim in plain view and a hole on glass or a railing. Of the 865
 HLTV kills, 102 are a wall, 547 a corner, 101 in plain view, 39 see-through, and for 76 the map has nothing
 at the hole.

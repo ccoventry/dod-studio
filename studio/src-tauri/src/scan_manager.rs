@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use crate::capture_manager::SerializedStreak;
 use hl_demo_auditor::repair::lost_directory_in;
 use native::log_markdown;
+use native::maps::wall_check::WallMaps;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
 use native::sys::folder_walk::{Kind, Step, Walker};
@@ -199,6 +200,7 @@ fn serialized_demo(
     file_key: Option<String>,
     highlights: ScannedHighlights,
     analysis: &::analysis::Analysis,
+    maps: &WallMaps,
 ) -> SerializedDemo {
     let (
         tickrate,
@@ -214,6 +216,8 @@ fn serialized_demo(
         .into_iter()
         .find(|p| p.recorder);
 
+    let map = maps.of(file, analysis);
+
     let serialized_streaks: Vec<SerializedStreak> = streaks
         .into_iter()
         .map(|mut s| {
@@ -221,6 +225,7 @@ fn serialized_demo(
             s.frame_times = frame_times_arc.clone();
             let facts = native::clip_facts::streak_facts(
                 analysis,
+                map.as_deref(),
                 s.player_index,
                 s.kills.first().map_or(s.start_tick, |k| k.0),
             )
@@ -232,6 +237,7 @@ fn serialized_demo(
             serialized.headshots = facts.headshots;
             serialized.flag_tags = facts.flag_tags;
             serialized.shots = facts.shots;
+            serialized.through = facts.through;
             serialized
         })
         .collect();
@@ -291,6 +297,7 @@ impl From<CaptureStreak> for SerializedStreak {
             headshots: Vec::new(),
             flag_tags: Vec::new(),
             shots: Vec::new(),
+            through: Vec::new(),
             source_key: c.source_key,
             spectated: c.spectated,
             steam_id: c.steam_id,
@@ -802,15 +809,29 @@ fn skipped_demo_rows(mut skipped: Vec<(usize, String, String)>) -> Vec<serde_jso
         .collect()
 }
 
+/// How a scan reads its demos.
+pub struct ScanOptions {
+    /// Demos read at once.
+    pub workers: usize,
+    /// Off reads only each folder's own demos (#531).
+    pub include_subfolders: bool,
+    /// The game's maps, which tell a wallshot from a corner shot (#621).
+    pub maps: WallMaps,
+}
+
 pub async fn scan_directory_impl(
     events: crate::scan_events::ScanEvents,
     is_scanning: Arc<std::sync::atomic::AtomicBool>,
     stop_requested: Arc<std::sync::atomic::AtomicU64>,
     paths: Vec<String>,
     known: Vec<KnownDemo>,
-    workers: usize,
-    include_subfolders: bool,
+    options: ScanOptions,
 ) -> Result<ScanOutcome, String> {
+    let ScanOptions {
+        workers,
+        include_subfolders,
+        maps,
+    } = options;
     // ── Reset state flags ─────────────────────────────────────────────────────
     // Cancel names a scan by id (#1737): this scan stops when its own id was
     // asked to, so a click meant for another scan cannot stop it.
@@ -1005,6 +1026,7 @@ pub async fn scan_directory_impl(
                 let emit_progress = &emit_progress;
                 let plan = &plan;
                 let cache_root = &cache_root;
+                let maps = &maps;
                 let parsed = &parsed;
                 let bytes_parsed = &bytes_parsed;
                 let full_reads = &full_reads;
@@ -1083,6 +1105,7 @@ pub async fn scan_directory_impl(
                                 file_keys[idx].clone(),
                                 highlights,
                                 &analysis,
+                                maps,
                             )
                         });
 

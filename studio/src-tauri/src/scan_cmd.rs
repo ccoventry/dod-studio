@@ -3,6 +3,8 @@
 
 use crate::messages;
 use crate::scan_manager;
+use native::maps::wall_check::WallMaps;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -49,6 +51,8 @@ impl Default for ScanManager {
 }
 
 #[tauri::command]
+// Each argument is one the page sends by name.
+#[allow(clippy::too_many_arguments)]
 pub async fn scan_directory(
     app_handle: tauri::AppHandle,
     scan_state: tauri::State<'_, ScanManager>,
@@ -57,6 +61,7 @@ pub async fn scan_directory(
     known: Option<Vec<native::moved_demos::KnownDemo>>,
     workers: Option<usize>,
     include_subfolders: Option<bool>,
+    game_path: Option<String>,
 ) -> Result<scan_manager::ScanOutcome, String> {
     SCANS_STARTED.fetch_add(1, Ordering::SeqCst);
     scan_state.started(scan_id);
@@ -66,9 +71,12 @@ pub async fn scan_directory(
         Arc::clone(&scan_state.stop_requested),
         paths,
         known.unwrap_or_default(),
-        workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
-        // Missing: today's walk into every subfolder (#531).
-        include_subfolders.unwrap_or(true),
+        scan_manager::ScanOptions {
+            workers: workers.unwrap_or(scan_manager::SCAN_CONCURRENCY),
+            // Missing: today's walk into every subfolder (#531).
+            include_subfolders: include_subfolders.unwrap_or(true),
+            maps: WallMaps::new(game_path.as_deref().map(Path::new)),
+        },
     )
     .await
 }

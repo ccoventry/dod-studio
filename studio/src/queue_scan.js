@@ -135,6 +135,7 @@ export function createQueueScan({
   // "Include subfolders" (#531), saved with the settings when changed.
   const subfoldersBox = document.querySelector('#scan-include-subfolders');
   const includeSubfolders = () => subfoldersBox?.checked ?? true;
+  const gamePath = () => document.querySelector('#hl-path-input')?.value?.trim() || undefined;
   subfoldersBox?.addEventListener('change', () => persistAppSettings());
 
   // Scans running or waiting their turn: the buttons are disabled, and a
@@ -256,7 +257,7 @@ export function createQueueScan({
       // sent with no key, so their file is neither unchanged nor a copy.
       const known = getDemos()
         .map((d) => ({ path: d.path, file_key: scanIsCurrent(d) ? d.file_key : '', cut_off: scannedCutOff(d) }));
-      const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
+      const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), { includeSubfolders: includeSubfolders(), gamePath: gamePath() });
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
       } = outcome;
