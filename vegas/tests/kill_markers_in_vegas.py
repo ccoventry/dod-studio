@@ -21,8 +21,8 @@ session waiting in its usual folder. When VEGAS starts with a project in it, it
 changes nothing. When nothing new comes for three minutes (a window of VEGAS's
 own may be up) it gives up. Either way it leaves that VEGAS open and says so.
 It never saves a project or answers a window. The backups VEGAS keeps of old
-automatic saves don't stop it: they are copied to the new folder first, and
-checked to be unchanged afterwards.
+automatic saves don't stop it: every project file beside them is copied to the
+new folder first, and checked to be unchanged afterwards.
 Exits non-zero when a check fails.
 """
 import argparse
@@ -168,17 +168,18 @@ def run_vegas(folder, script, vegas):
         sys.exit(f'No single vegas<version>.exe in {vegas}: pass --vegas.')
     build(folder, script, vegas)
     stop_if_in_use()
-    backups = copy_backups(folder, os.environ['LOCALAPPDATA'])
+    backups = copy_project_files(folder, os.environ['LOCALAPPDATA'])
     process = subprocess.Popen([exes[0], '-SCRIPT:' + script])
     trouble = wait_for_end(process, os.path.join(folder, 'results.txt'))
     if trouble:
         # For a VEGAS that gets to the test only now.
         write(os.path.join(folder, 'given_up'), '')
+        print(trouble)
     else:
         close(process)
-    check_backups(backups)
+    check_project_files(backups)
     if trouble:
-        sys.exit(trouble)
+        sys.exit(1)
 
 
 def stop_if_in_use():
@@ -195,19 +196,21 @@ def stop_if_in_use():
 def projects_to_recover(app_data):
     """The automatic saves in VEGAS's usual folder under `app_data`, which it
     deletes when it closes normally (measured on VEGAS 21: `<PID in hex>.autosave.veg`).
-    Their `.bak` files stay behind after that, and VEGAS doesn't offer them."""
-    return autosaves(app_data, '.autosave.veg')
+    Their `.bak` files stay behind after that, and the VEGAS bridge
+    (`vegas-mcp`) starts beside them too."""
+    return [path for path in project_files(app_data) if '.autosave.veg' in path.lower() and not path.lower().endswith('.bak')]
 
 
-def autosaves(app_data, ending):
-    return sorted(glob.glob(os.path.join(glob.escape(app_data), 'VEGAS Pro', '*', '*' + ending)))
+def project_files(app_data):
+    return sorted(glob.glob(os.path.join(glob.escape(app_data), 'VEGAS Pro', '*', '*.veg*')))
 
 
-def copy_backups(folder, app_data):
-    """Copies the backups of old automatic saves: a VEGAS that gets the PID of
-    an old one would write over its backup. Returns each one's copy."""
+def copy_project_files(folder, app_data):
+    """Copies the project files in VEGAS's own folder, backups of old automatic
+    saves mostly: a VEGAS that gets the PID of an old one would write over its
+    backup. Returns each one's copy."""
     copies = {}
-    for path in autosaves(app_data, '.autosave.veg.bak'):
+    for path in project_files(app_data):
         version = os.path.basename(os.path.dirname(path))
         copies[path] = os.path.join(folder, 'autosave backups', version, os.path.basename(path))
         os.makedirs(os.path.dirname(copies[path]), exist_ok=True)
@@ -215,9 +218,16 @@ def copy_backups(folder, app_data):
     return copies
 
 
-def check_backups(copies):
-    changed = [path for path, copy in copies.items() if not os.path.exists(path) or not filecmp.cmp(path, copy, shallow=False)]
-    check(f"VEGAS's {len(copies)} old backups are as they were", not changed, f"{changed}: their copies are in the test folder's \"autosave backups\"")
+def check_project_files(copies):
+    changed = [path for path, copy in copies.items() if not is_same(path, copy)]
+    check(f"VEGAS's {len(copies)} old project files are as they were", not changed, f"{changed}: their copies are in the test folder's \"autosave backups\"")
+
+
+def is_same(path, copy):
+    try:
+        return filecmp.cmp(path, copy, shallow=False)
+    except OSError:
+        return False
 
 
 def build(folder, script, vegas):
@@ -253,8 +263,10 @@ def close(process):
     subprocess.run(['taskkill', '/PID', str(process.pid)], capture_output=True)
     try:
         process.wait(60)
+        closed = True
     except subprocess.TimeoutExpired:
-        print('VEGAS is still open: look at its window, and don\'t answer it.')
+        closed = False
+    check('VEGAS closed', closed, 'it is still open: look at its window, and don\'t answer it')
 
 
 # ---- Reading the results ------------------------------------------------
