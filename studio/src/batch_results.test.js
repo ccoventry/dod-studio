@@ -71,6 +71,21 @@ describe('resultsOf', () => {
     expect(totals.renderable).toBe(2);
   });
 
+  it("counts no take on disk for a frozen or short clip Render While Capturing rendered and deleted (#2406's review, finding 3)", () => {
+    const short = { short: { recorded_secs: 15, planned_secs: 16, kills_outside: 0 } };
+    const { rows, totals } = resultsOf({
+      blocks: [
+        block({ captured: true, renderable: true, rendered: true, bytes: 4096, freeze_secs: [40] }),
+        block({ captured: true, renderable: true, rendered: true, bytes: 4096, clip_verdict: short }),
+        block({ captured: true, renderable: true, bytes: 100, freeze_secs: [40] }),
+      ],
+    }, dispatch());
+    expect(rows.map((r) => r.status)).toEqual(['frozen', 'short_plan', 'frozen']);
+    expect(totals.onDisk).toBe(1);
+    expect(totals.bytes).toBe(100);
+    expect(totals.renderable).toBe(3);
+  });
+
   it('shows a clip a cancelled batch never reached as not reached, not missing (#1434)', () => {
     const { rows } = resultsOf({
       ended_by: 'cancel',
@@ -238,11 +253,12 @@ describe('takes Studio deleted since the check (#2272)', () => {
 describe('recordedAcrossFreeze (#2388)', () => {
   const text = STRINGS.BATCH_RESULTS.recordedAcrossFreeze;
 
-  it("says one freeze's length in whole seconds", () => {
-    expect(text([40.4])).toBe('Captured, but recorded across a 40 s freeze: the video holds a still picture for that time');
+  it("says one freeze's rough length in whole seconds, after the word (#2406's review, findings 2 and 4)", () => {
+    expect(text([40.4])).toBe('Captured, but recorded across a freeze of about 40 s: the video holds a still picture for that time');
+    expect(text([80.2])).toBe('Captured, but recorded across a freeze of about 80 s: the video holds a still picture for that time');
   });
 
   it('counts several freezes and adds up their lengths', () => {
-    expect(text([25.4, 30.4])).toBe('Captured, but recorded across 2 freezes, 56 s in all: the video holds a still picture for that time');
+    expect(text([25.4, 30.4])).toBe('Captured, but recorded across 2 freezes, about 56 s in all: the video holds a still picture for that time');
   });
 });

@@ -108,6 +108,9 @@ export function resultsOf(payload, dispatch) {
     bytes: b.bytes || 0,
     folder: b.take_folder,
     captured: !!b.captured,
+    // Render While Capturing rendered the take and deleted it (#861):
+    // whatever the row says, nothing is left on disk to size or open.
+    rendered: !!b.rendered,
     // Captured and either renderable or already rendered (#2111).
     usable: !!(b.captured && (b.renderable || b.rendered)),
     // Studio deleted the take since the check (#2272): no size, no folder.
@@ -121,9 +124,11 @@ export function resultsOf(payload, dispatch) {
 const NO_TAKE = ['missing', 'not_reached', 'skipped', 'rendered'];
 
 /** Whether a row's take is still on disk to size and open: not one of
- *  NO_TAKE, and not deleted by Studio since the check (#2272). */
+ *  NO_TAKE, not deleted by Studio since the check (#2272), and not rendered
+ *  and deleted while capturing, which a row with a warning of its own
+ *  (frozen, short_plan) doesn't say in its status. */
 function showsTake(row) {
-  return !row.deleted && !NO_TAKE.includes(row.status);
+  return !row.deleted && !row.rendered && !NO_TAKE.includes(row.status);
 }
 
 /** The summary's counts from the rows. `onDisk` counts the captured takes

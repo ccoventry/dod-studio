@@ -47,10 +47,13 @@ pub(crate) struct ClipEvidence {
     pub skipped_demos: Vec<SkippedDemo>,
     /// The freezes the game came back from while a clip recorded (#2388).
     pub freezes: Vec<ClipFreeze>,
+    /// The markers' count when the game said it froze, if a clip was
+    /// recording then: the clip a freeze still going holds still.
+    pub frozen_in: Option<Records>,
 }
 
 /// A freeze the game came back from while a clip recorded (#2388): the
-/// markers' count when frames came back, which finds the clip
+/// markers' count when the game said it froze, which finds the clip
 /// ([`recording_block`]), and how long the game drew none.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ClipFreeze {
@@ -60,18 +63,28 @@ pub(crate) struct ClipFreeze {
 
 impl ClipEvidence {
     /// Keeps a freeze the game came back from while a clip recorded
-    /// (#2388). The game stops and starts a clip only while it draws
-    /// frames, so a freeze that ends between a clip's `START_RECORD` and
-    /// its `STOP_RECORD` lay wholly inside its recording, and its length is
-    /// the hook's `GAME_RESUMED` seconds. A freeze still going when the
-    /// batch ends leaves the clip without its stop: the batch's end cuts it
-    /// short (`mark_cut_short`), which says why on its own, so only the end
-    /// of a freeze is kept.
+    /// (#2388). The clip is the one recording when `GAME_FROZEN` arrived:
+    /// the hook queues that line while the engine thread is stuck, so
+    /// nothing the game says can come between the freeze's start and it,
+    /// and a clip recording then started before the freeze and can't stop
+    /// until the game draws again, so the whole freeze is in it.
+    /// `GAME_RESUMED` gives only the length: the watchdog notices frames
+    /// coming back up to half a second late (more while it writes a hang's
+    /// dump), and by then the clip may have stopped, or the next one
+    /// started. The hook sends `GAME_RESUMED` only after a `GAME_FROZEN` it
+    /// sent. A freeze still going when the batch ends leaves the clip
+    /// without its stop: the batch's end cuts it short (`mark_cut_short`),
+    /// which says why on its own, so only the end of a freeze is kept.
     pub(crate) fn note_freeze(&mut self, freeze: GameFreeze, records: Records) {
-        if let GameFreeze::Resumed(stalled) = freeze
-            && records.recording()
-        {
-            self.freezes.push(ClipFreeze { records, stalled });
+        match freeze {
+            GameFreeze::Frozen(_) => {
+                self.frozen_in = records.recording().then_some(records);
+            }
+            GameFreeze::Resumed(stalled) => {
+                if let Some(records) = self.frozen_in.take() {
+                    self.freezes.push(ClipFreeze { records, stalled });
+                }
+            }
         }
     }
 
@@ -485,6 +498,7 @@ mod tests {
             salvaged: vec![],
             not_recorded: vec![],
             freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -560,6 +574,7 @@ mod tests {
             salvaged: vec![],
             not_recorded: vec![],
             freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -586,6 +601,7 @@ mod tests {
             salvaged: vec!["a_b1".into(), "a_b2".into()],
             not_recorded: vec![],
             freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         let got: Vec<_> = blocks
@@ -672,6 +688,7 @@ mod tests {
             salvaged: vec![],
             not_recorded: vec![],
             freezes: vec![],
+            frozen_in: None,
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 0);
         assert!(blocks[0].captured && blocks[0].clip_verdict.is_none());
@@ -696,6 +713,7 @@ mod tests {
             salvaged: vec![],
             not_recorded: vec![],
             freezes: vec![],
+            frozen_in: None,
         };
         assert_eq!(apply(&m, &mut blocks, &evidence), 1);
         assert!(blocks[0].captured);
@@ -723,6 +741,7 @@ mod tests {
             salvaged: vec![],
             not_recorded: vec![],
             freezes: vec![],
+            frozen_in: None,
         };
         apply(&m, &mut blocks, &evidence);
         assert_eq!(blocks[0].clip_verdict, None);
@@ -833,23 +852,63 @@ mod tests {
         assert!(blocks[..2].iter().all(|b| b.freeze_secs.is_empty()));
     }
 
-    /// #2388: only a freeze's end while a clip records is kept. A freeze
-    /// still going is no length yet, and one between clips was recorded by
-    /// no clip.
+    /// The markers' count once clip `n` (1-based) of demo 1 has stopped.
+    fn after_clip(n: usize) -> Records {
+        let mut records = recording_clip(n);
+        records.clip_stopped();
+        records
+    }
+
+    const FROZEN: GameFreeze = GameFreeze::Frozen(std::time::Duration::from_secs(20));
+    const RESUMED: GameFreeze = GameFreeze::Resumed(std::time::Duration::from_secs(40));
+
+    /// #2406's review, finding 1 (a): the watchdog notices frames coming
+    /// back late, so clip 2 may have stopped by the time `GAME_RESUMED`
+    /// arrives. The freeze began while clip 2 recorded, so it is clip 2's.
     #[test]
-    fn only_a_freezes_end_inside_a_clip_is_kept() {
-        let frozen = GameFreeze::Frozen(std::time::Duration::from_secs(20));
-        let resumed = GameFreeze::Resumed(std::time::Duration::from_secs(40));
-        let mut between = recording_clip(1);
-        between.clip_stopped();
+    fn a_freeze_is_the_clip_that_recorded_when_it_began() {
         let mut evidence = ClipEvidence::default();
-        evidence.note_freeze(frozen, recording_clip(1));
-        evidence.note_freeze(resumed, between);
-        evidence.note_freeze(resumed, Records::default());
-        assert!(evidence.freezes.is_empty());
-        evidence.note_freeze(resumed, recording_clip(1));
+        evidence.note_freeze(FROZEN, recording_clip(2));
+        evidence.note_freeze(RESUMED, after_clip(2));
         assert_eq!(evidence.freezes.len(), 1);
         assert_eq!(evidence.freezes[0].stalled.as_secs(), 40);
+        let m = freeze_manifest("obs");
+        assert_eq!(recording_block(&m, evidence.freezes[0].records), Some(1));
+    }
+
+    /// Finding 1 (b): a freeze that began between clips was recorded by no
+    /// clip, though the next one started before the game's end of it came.
+    #[test]
+    fn a_freeze_that_began_between_clips_is_no_clips() {
+        let mut evidence = ClipEvidence::default();
+        evidence.note_freeze(FROZEN, after_clip(2));
+        evidence.note_freeze(RESUMED, recording_clip(3));
+        assert!(evidence.freezes.is_empty());
+    }
+
+    /// Finding 1 (c): an end with no freeze before it is kept by no clip.
+    #[test]
+    fn a_freezes_end_with_no_start_is_not_kept() {
+        let mut evidence = ClipEvidence::default();
+        evidence.note_freeze(RESUMED, recording_clip(1));
+        assert!(evidence.freezes.is_empty());
+    }
+
+    /// #2388: only a freeze's end is kept, once, for the clip recording when
+    /// it began. A freeze still going is no length yet, and one with no clip
+    /// recording when it began was recorded by no clip.
+    #[test]
+    fn only_a_freezes_end_inside_a_clip_is_kept() {
+        let mut evidence = ClipEvidence::default();
+        evidence.note_freeze(FROZEN, recording_clip(1));
+        assert!(evidence.freezes.is_empty());
+        evidence.note_freeze(RESUMED, recording_clip(1));
+        assert_eq!(evidence.freezes.len(), 1);
+        evidence.note_freeze(RESUMED, recording_clip(1));
+        assert_eq!(evidence.freezes.len(), 1, "one end per freeze");
+        evidence.note_freeze(FROZEN, Records::default());
+        evidence.note_freeze(RESUMED, Records::default());
+        assert_eq!(evidence.freezes.len(), 1);
     }
 
     #[test]
