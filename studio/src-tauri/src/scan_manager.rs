@@ -109,8 +109,8 @@ pub struct SerializedDemo {
     /// Whether a damaged demo's file had lost its directory: cut off before its
     /// end, with or without a gap ahead of the cut. A whole demo can have the
     /// key of such a file (#2059), so the queue scan reads one that does. Missing
-    /// from demos in a project saved before it existed; the damage's reason then
-    /// tells all but one with a gap.
+    /// from demos in a project saved before it existed; the frontend scans the
+    /// damaged and the empty ones again (`scan_version.js`).
     #[serde(default)]
     pub lost_directory: bool,
     /// The `analysis::highlights::HIGHLIGHTS_VERSION` that listed this demo's

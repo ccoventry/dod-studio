@@ -16,7 +16,9 @@ export const HIGHLIGHTS_VERSION = 4;
  * has every field a scan now fills: file_key, map_name (#441), teams (#445),
  * signon_maps (#217), no_camera_data (#920), damage (#15), and per highlight `spectated`
  * (#247), `viewdemo_times` (#434), `headshots` (#1128) and `flag_tags`
- * (#1132).
+ * (#1132). `lost_directory` (#2059) only where it matters: on a damaged demo,
+ * and on one read as holding nothing, as a build before #2059 read a copy that
+ * stopped partway at its full size.
  */
 export function scanIsCurrent(demo) {
   if (!demo) return false;
@@ -26,6 +28,7 @@ export function scanIsCurrent(demo) {
     && demo.signon_maps !== undefined
     && demo.no_camera_data !== undefined
     && demo.damage !== undefined
+    && (demo.lost_directory !== undefined || (!demo.damage && demo.playback_frames !== 0))
     && (demo.highlights_version ?? 0) >= HIGHLIGHTS_VERSION
     && (demo.streaks || []).every((s) => s.spectated !== undefined && s.viewdemo_times !== undefined && s.headshots !== undefined
       && s.flag_tags !== undefined);

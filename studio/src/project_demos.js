@@ -7,6 +7,7 @@
 import { pickPath } from './pick_path.js';
 import { locateMissingDemos, matchDemoFiles, changedDemos, logFrontendEvent } from './ipc_bridge.js';
 import { missingDemosLine, changedDemosLine } from './project_log.js';
+import { scannedCutOff } from './repair_view.js';
 import { renameDemoInTakeIndex } from './take_index.js';
 import { themedConfirm } from './themed_confirm.js';
 import { createMergedQuestion } from './themed_confirm_merge.js';
@@ -246,7 +247,7 @@ export function createProjectDemos({
     // anyway") is at the right path but isn't the demo that was scanned:
     // every highlight would record the wrong moment, and any past its end
     // would leave the game stopped at the end of the demo.
-    const changed = await changedDemos(picked.filter((d) => d.file_key).map((d) => ({ path: d.path, file_key: d.file_key })), onProgress);
+    const changed = await changedDemos(picked.filter((d) => d.file_key).map((d) => ({ path: d.path, file_key: d.file_key, cut_off: scannedCutOff(d) })), onProgress);
     if (changed.length === 0) return true;
     const rescan = await themedConfirm(STRINGS.MAIN.CHANGED_DEMOS_MESSAGE, {
       title: STRINGS.MAIN.CHANGED_DEMOS_TITLE,

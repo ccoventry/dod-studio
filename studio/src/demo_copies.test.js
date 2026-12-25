@@ -47,6 +47,11 @@ describe('splitIdenticalCopies beside a demo cut off before its end', () => {
     }
   });
 
+  it('keeps a copy with its end and a gap of its own, as the scan does', () => {
+    const g = gap('C:/d/b.dem');
+    expect(splitIdenticalCopies([cut('C:/d/a.dem')], [g])).toEqual({ keep: [g], copies: [] });
+  });
+
   it('still skips another cut-off copy, and any copy of a demo with only a gap', () => {
     const [a, b] = [cut('C:/d/a.dem'), cut('C:/d/b.dem')];
     expect(splitIdenticalCopies([a], [b]).copies).toEqual([{ demo: b, sameAs: a }]);

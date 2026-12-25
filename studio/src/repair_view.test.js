@@ -17,6 +17,9 @@ describe('breaksAtCell', () => {
     // A gap in a file that was also cut off later is a gap where it breaks.
     const both = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false }, size);
     expect(both.text).toBe('0:39 (300 B unread)');
+    const bothShort = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false, missing_end: true }, size);
+    expect(bothShort.title).toBe(STRINGS.REPAIR.breaksTitle(true));
+    expect(bothShort.title).toContain('a full copy of the demo can');
   });
 });
 

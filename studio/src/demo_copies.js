@@ -2,14 +2,14 @@
 // Identical copies of a demo under another name (#21). Two rows for one
 // demo would capture every highlight twice, so a scan adds only the first.
 
-import { isDamagedDemo, scannedCutOff } from './repair_view.js';
+import { scannedCutOff } from './repair_view.js';
 
 /**
  * Splits freshly scanned demos into the ones to add to the queue and the
  * identical copies to skip. A copy is a demo whose file key (size + first
  * 64 KB) matches a queued demo at another path, or one earlier in this scan.
  * A rescan of a queued path is never a copy, and a demo with no key can't be
- * checked, so it's kept. So is a whole demo beside one cut off before its end:
+ * checked, so it's kept. So is a demo with its end beside one cut off before it:
  * an interrupted copy can have the whole one's key (#2059).
  *
  * @returns {{ keep: object[], copies: { demo: object, sameAs: object }[] }}
@@ -25,7 +25,7 @@ export function splitIdenticalCopies(queued, scanned) {
   const copies = [];
   scanned.forEach((demo) => {
     const original = demo.file_key ? byKey.get(demo.file_key) : undefined;
-    if (original && scannedCutOff(original) && !isDamagedDemo(demo)) {
+    if (original && scannedCutOff(original) && !scannedCutOff(demo)) {
       byKey.set(demo.file_key, demo);
       keep.push(demo);
       return;
