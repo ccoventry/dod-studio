@@ -29,19 +29,26 @@
 //! ## The way back
 //!
 //! The slot says which packet it was: the newest one before the update with
-//! the same low six bits. [`repoint_old_names`] makes every old name in
-//! `Core.dll`'s table lead there. When that packet never reached the recorder,
-//! the newest recorded one before it stands in: it was sent a moment earlier,
-//! and the update still lists everything that changed after the lost packet.
+//! the same low six bits. [`PacketHistory::repoint`] makes every old name in
+//! `Core.dll`'s table lead there. When that packet never reached the
+//! recorder, the newest recorded one before it stands in. The update lists
+//! what changed after the lost packet, not what changed in it: a player can
+//! be off by that packet's movement, and an entity that entered in it is
+//! still missing, which `goldsrc-hooks`' `demo_old_updates` then keeps from
+//! stopping the demo.
 //!
 //! Names less than 64 back are the server's own and are never touched. Nor is
-//! an HLTV demo's: the HLTV proxy that wrote it keeps every packet
-//! (`World::GetFrameBySeqNr`), so an old name there is the one it built on.
+//! an HLTV demo's: the proxy that wrote it finds the packet it builds on by
+//! its whole number, and sends a full update when it no longer has it
+//! (`World::WriteFrame`), so a name there is always right.
+
+use std::collections::VecDeque;
 
 use dem::bit::BitSliceCast;
 use dem::types::EngineMessage;
 
-/// How many packets the server keeps for a client (`SV_UPDATE_BACKUP`).
+/// How many packets the server keeps for a client (`SV_UPDATE_BACKUP`). A
+/// server for one player keeps 8; a stall there is left as it is.
 pub const SERVER_FRAMES: u32 = 64;
 
 /// `Core.dll`'s `Server::m_SeqNrMap`: for each low byte of a packet's
@@ -49,28 +56,73 @@ pub const SERVER_FRAMES: u32 = 64;
 /// demo player numbers packets from 1 in the order it reads them; 0 is none.
 pub type FrameTable = [u32; 256];
 
-/// Makes every name 64 or more packets behind `sequence` in `table` lead to
-/// the packet the server really had in that slot when it built `sequence`, or
-/// the newest one recorded before that. Call it before the packet's messages
-/// are read. A name whose slot saw no newer packet keeps what it has.
-pub fn repoint_old_names(table: &mut FrameTable, sequence: u32) {
-    let slot = |back: u32| (sequence.wrapping_sub(back) & 0xff) as usize;
-    // For each distance under 64, the newest packet at least that far back. The
-    // demo player's numbers only grow, so the newest is the largest, and an
-    // entry left from a lost packet (256 or more back) loses to any since.
-    let mut newest = [0u32; SERVER_FRAMES as usize];
-    let mut so_far = 0;
-    for back in (1..SERVER_FRAMES).rev() {
-        so_far = so_far.max(table[slot(back)]);
-        newest[back as usize] = so_far;
+/// The packets the demo player has read, newest last, so an old name can be
+/// led to the one the server used.
+#[derive(Clone, Debug, Default)]
+pub struct PacketHistory {
+    /// Each packet's sequence number and the demo player's own number for it.
+    read: VecDeque<(u32, u32)>,
+    /// The packet handed over last, and what its table entry held then: a
+    /// packet without entities is never stored, and leaves it as it was.
+    handed_over: Option<(u32, u32)>,
+}
+
+impl PacketHistory {
+    /// Makes every name 64 or more packets behind `sequence` in `table` lead
+    /// to the packet the server really had in that slot when it built
+    /// `sequence`, or the newest one recorded before that. Call it for every
+    /// packet, in order, before its messages are read.
+    pub fn repoint(&mut self, table: &mut FrameTable, sequence: u32) {
+        self.note_stored(table);
+        let mut candidates = self.read.iter().rev().peekable();
+        // 64 back is the slot `sequence` itself went into: the server compared
+        // the packet with itself and listed nothing, so the one before it is
+        // nearest, as for 65 back.
+        for in_slot in 0..SERVER_FRAMES {
+            let least_back = in_slot.max(1);
+            while candidates
+                .next_if(|(read, _)| sequence.wrapping_sub(*read) < least_back)
+                .is_some()
+            {}
+            let Some(&&(_, number)) = candidates.peek() else {
+                break;
+            };
+            for back in (SERVER_FRAMES + in_slot..=0xff).step_by(SERVER_FRAMES as usize) {
+                table[low_byte(sequence.wrapping_sub(back))] = number;
+            }
+        }
+        self.handed_over = Some((sequence, table[low_byte(sequence)]));
     }
-    // 64 back is the slot `sequence` itself went into: the server compared the
-    // packet with itself and listed nothing, so the one before it is nearest.
-    newest[0] = so_far;
-    for back in SERVER_FRAMES..=0xff {
-        let entry = &mut table[slot(back)];
-        *entry = (*entry).max(newest[(back % SERVER_FRAMES) as usize]);
+
+    /// Notes the packet handed over last, now that the demo player has stored
+    /// it. The packets read before are forgotten once the demo player has
+    /// cleared its table (the next demo) or started its numbers over without
+    /// clearing it (a new map after an intermission).
+    fn note_stored(&mut self, table: &FrameTable) {
+        let Some((sequence, before)) = self.handed_over else {
+            return;
+        };
+        let number = table[low_byte(sequence)];
+        let was_stored = number != before && number != 0;
+        if self.read.back().is_some_and(|&(last_sequence, last)| {
+            table[low_byte(last_sequence)] < last || (was_stored && number <= last)
+        }) {
+            self.read.clear();
+        }
+        if !was_stored {
+            return;
+        }
+        // One more than fits under 64 back, for a loss longer than that.
+        if self.read.len() > SERVER_FRAMES as usize {
+            self.read.pop_front();
+        }
+        self.read.push_back((sequence, number));
     }
+}
+
+/// A sequence number's place in a [`FrameTable`].
+fn low_byte(sequence: u32) -> usize {
+    (sequence & 0xff) as usize
 }
 
 /// How many packets back from `sequence` an update's name is (0 to 255).
@@ -94,7 +146,8 @@ pub struct ViewdemoWorld {
     table: FrameTable,
     /// Each packet's entity numbers, sorted, by the demo player's own number.
     packets: Vec<Vec<u16>>,
-    repoints: bool,
+    /// `None` as `Core.dll` ships.
+    history: Option<PacketHistory>,
 }
 
 impl ViewdemoWorld {
@@ -103,22 +156,22 @@ impl ViewdemoWorld {
         Self {
             table: [0; 256],
             packets: vec![Vec::new()],
-            repoints: false,
+            history: None,
         }
     }
 
-    /// `Core.dll` with [`repoint_old_names`] run before each packet.
+    /// `Core.dll` with [`PacketHistory::repoint`] run before each packet.
     pub fn repointed() -> Self {
         Self {
-            repoints: true,
+            history: Some(PacketHistory::default()),
             ..Self::stock()
         }
     }
 
     /// Call once per network frame, before its messages.
     pub fn begin_packet(&mut self, sequence: u32) {
-        if self.repoints {
-            repoint_old_names(&mut self.table, sequence);
+        if let Some(history) = &mut self.history {
+            history.repoint(&mut self.table, sequence);
         }
     }
 
@@ -156,17 +209,12 @@ impl ViewdemoWorld {
             _ => return None,
         };
         let held = entities.len();
-        self.table[(sequence & 0xff) as usize] = self.packets.len() as u32;
+        self.table[low_byte(sequence)] = self.packets.len() as u32;
         self.packets.push(entities);
         Some(Built {
             declared: declared as usize,
             held,
         })
-    }
-
-    /// The entity numbers of the packet a name leads to now.
-    pub fn named(&self, name: u8) -> &[u16] {
-        &self.packets[self.table[usize::from(name)] as usize]
     }
 }
 

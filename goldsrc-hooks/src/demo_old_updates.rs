@@ -15,12 +15,21 @@
 //!
 //! ## The fix: the table leads to the packets the server had
 //!
-//! `Server::ProcessMessage(seqNr)` reads one packet's messages. One detour
-//! per build, on its store of `seqNr`, hands the table to
-//! [`before_packet`] first, which makes every name 64 or more packets back
-//! lead to the packet the server really used
-//! (`analysis::server_frames::repoint_old_names`). Both lookups then find the
-//! right one, unchanged. The stub:
+//! `Server::ProcessMessage(seqNr)` reads one packet's messages, then stores
+//! what it built (`World::AddFrame(&this->m_Frame)`). Two detours per build:
+//!
+//! - On its store of `seqNr`, before the messages are read, [`before_packet`]
+//!   makes every name 64 or more packets back lead to the packet the server
+//!   really used, or to the newest recorded one before it when that one was
+//!   lost (`analysis::server_frames::PacketHistory`). Both lookups then find
+//!   the right one, unchanged.
+//! - Just before `AddFrame`, [`before_add_frame`] lowers the entity count to
+//!   the entities the packet holds when it ends in blank ones. An entity that
+//!   entered in a lost packet is in neither the update nor the packet standing
+//!   in; it is then missing until an update lists it, and the demo plays on.
+//!
+//! The first stub (the second pushes `this->m_Frame` in place of the first
+//! two arguments, with `mov ecx, [esi+0x140]` as its stolen bytes):
 //!
 //! ```asm
 //!         mov  [esi+0x18d4], <seq>    ; the stolen bytes: this->m_Frame.seqnr
@@ -40,12 +49,17 @@
 //! ```
 //!
 //! An HLTV demo (`m_IsHLTV`, set by its `svc_hltv`) is left alone: the proxy
-//! that wrote it keeps every packet, so its names are always right. A POV
-//! demo under `dem_forcehltv 1` isn't one, and is fixed too.
+//! that wrote it finds the packet it builds on by its whole number, and sends
+//! a full update when it no longer has it, so its names are always right. A
+//! POV demo under `dem_forcehltv 1` isn't one, and is fixed too.
 //!
 //! It is on by default, like `demo_directory_reset`: a name less than 64 back
-//! keeps its packet, so a recording without such a stall plays exactly as
-//! before. `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns it off for a session.
+//! keeps its packet, and a count that is met stays as it is, so a recording
+//! without such a stall plays as before. Studio's repaired copies are the
+//! exception: the frames that fill a hole (`analysis::repair`) carry client
+//! data that names one packet for the whole hole, and now build it on the
+//! packet the game's own ring of 64 would.
+//! `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns it off for a session.
 //!
 //! ## When it installs
 //!
@@ -59,14 +73,15 @@
 //! different compiles with different layouts: the entity buffer before the
 //! table holds 256 entities in one and 1024 in the other. So each build
 //! carries its own offsets, and [`install_at`] patches only when the same
-//! function also uses both of them after the site ([`uses_offset`]). The 2017
-//! build (7561) gets the patch only if it passes both checks.
-//! `tools/verify_demo_old_updates_offsets.py` checks every fact above.
+//! function also uses both of them, and holds the `AddFrame` call, after the
+//! first site. The 2017 build (7561) gets the patch only if it passes the same
+//! checks. `tools/verify_demo_old_updates_offsets.py` checks the sites, the
+//! stubs' registers and every offset against a real `Core.dll`.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
-use analysis::server_frames::FrameTable;
+use analysis::server_frames::{FrameTable, PacketHistory};
 
 /// The x86 register numbers a build may keep `seqNr` in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,9 +113,21 @@ struct Build {
 const STOLEN_LEN: usize = 6;
 const _: () = assert!(STOLEN_LEN >= 5, "a jmp rel32 needs 5 bytes");
 
-/// How far past the site `ProcessMessage` tests `m_IsHLTV` and stores the
-/// packet's number in the table: within `0x1f9` bytes in both builds.
+/// How far past the site `ProcessMessage` tests `m_IsHLTV`, calls `AddFrame`
+/// and stores the packet's number in the table: within `0x1f9` bytes in both
+/// builds.
 const FUNCTION_REST: usize = 0x200;
+
+/// `this->m_World->AddFrame(&this->m_Frame)`, the same bytes in both builds:
+/// `mov ecx, [esi+0x140]; lea eax, [esi+0x18d0]; push eax; mov edx, [ecx];
+/// call [edx+0x114]`. The second detour takes the first instruction.
+const ADD_FRAME: [u8; 21] = [
+    0x8b, 0x8e, 0x40, 0x01, 0x00, 0x00, 0x8d, 0x86, 0xd0, 0x18, 0x00, 0x00, 0x50, 0x8b, 0x11, 0xff,
+    0x92, 0x14, 0x01, 0x00, 0x00,
+];
+
+/// `m_Frame`'s offset in the server, in both builds.
+const FRAME: u32 = 0x18d0;
 
 /// The builds the fix knows, tried in order.
 const BUILDS: [Build; 2] = [
@@ -137,8 +164,10 @@ const BUILDS: [Build; 2] = [
 /// off.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
 
-/// Where the stub jumps back to: the instruction after the store.
+/// Where the first stub jumps back to: the instruction after the store.
 static RESUME: AtomicUsize = AtomicUsize::new(0);
+/// Where the second stub jumps back to: the `lea` of `m_Frame`.
+static RESUME_ADD_FRAME: AtomicUsize = AtomicUsize::new(0);
 /// The `Core.dll` the patch is in, and where its jump is; 0 when it isn't.
 static PATCHED_BASE: AtomicUsize = AtomicUsize::new(0);
 static PATCHED_AT: AtomicUsize = AtomicUsize::new(0);
@@ -147,45 +176,148 @@ static FAILED_BASE: AtomicUsize = AtomicUsize::new(0);
 /// Set once the "off" line is logged.
 static REPORTED_OFF: AtomicBool = AtomicBool::new(false);
 static BUILD_NAME: Mutex<&str> = Mutex::new("");
+/// The packets `Core.dll` has read of the demo being loaded.
+static HISTORY: Mutex<Option<PacketHistory>> = Mutex::new(None);
+/// How many packets had their entity count lowered, for `ds_debug_status`.
+static SHORTENED: AtomicU32 = AtomicU32::new(0);
 
 type BeforePacket = unsafe extern "C" fn(*const u8, *mut FrameTable, u32);
+type BeforeAddFrame = unsafe extern "C" fn(*const u8, *mut Frame);
 
-/// Called by the stub before `Core.dll` reads the packet `sequence`, on the
-/// engine's thread: about 250 table reads a packet.
+/// The start of `m_Frame`, the packet `Core.dll` is building (`frame_t`).
+#[repr(C)]
+struct Frame {
+    _time: f32,
+    _sequence: u32,
+    _delta: u32,
+    entities: *const Entity,
+    entities_size: u32,
+    entity_count: u32,
+}
+
+/// One entity of a packet being built (`entity_state_t`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Entity {
+    _type: u32,
+    /// 0 for a blank one: the buffer is cleared for the declared count, and
+    /// filled from the start.
+    number: u32,
+    _rest: [u8; 0x14c],
+}
+
+const _: () = assert!(size_of::<Entity>() == 0x154);
+#[cfg(target_arch = "x86")]
+const _: () = assert!(
+    std::mem::offset_of!(Frame, entities) == 0xc
+        && std::mem::offset_of!(Frame, entities_size) == 0x10
+        && std::mem::offset_of!(Frame, entity_count) == 0x14
+);
+
+/// Called by the first stub before `Core.dll` reads the packet `sequence`, on
+/// the engine's thread: about 200 table writes a packet.
 ///
 /// Safety: only the stub calls it, with the addresses of the server's
 /// `m_IsHLTV` and `m_SeqNrMap`, which outlive the call and which no other
 /// thread touches.
 unsafe extern "C" fn before_packet(is_hltv: *const u8, table: *mut FrameTable, sequence: u32) {
+    let mut history = HISTORY.lock().unwrap_or_else(PoisonError::into_inner);
     // Safety: see above; the table is 256 aligned dwords.
     unsafe {
         if *is_hltv == 0 {
-            analysis::server_frames::repoint_old_names(&mut *table, sequence);
+            history
+                .get_or_insert_default()
+                .repoint(&mut *table, sequence);
+        } else {
+            *history = None;
         }
     }
 }
 
-/// The stub, hand-assembled; see the module doc for the listing.
-fn stub(build: &Build, callback: usize, resume_slot: usize) -> Vec<u8> {
-    /// `lea eax, [esi+disp32]; push eax`.
-    fn push_server_field(code: &mut Vec<u8>, offset: u32) {
-        code.extend_from_slice(&[0x8d, 0x86]);
-        code.extend_from_slice(&offset.to_le_bytes());
-        code.push(0x50);
+/// Called by the second stub before `Core.dll` stores the packet it built, on
+/// the engine's thread: one entity read unless the packet is short.
+///
+/// Safety: only the stub calls it, with the addresses of the server's
+/// `m_IsHLTV` and `m_Frame`; the frame's entities are its own buffer, which
+/// holds the declared count.
+unsafe extern "C" fn before_add_frame(is_hltv: *const u8, frame: *mut Frame) {
+    // Safety: see above.
+    unsafe {
+        let frame = &mut *frame;
+        if *is_hltv != 0 || frame.entities.is_null() {
+            return;
+        }
+        let declared = frame.entity_count as usize;
+        let mut held = declared;
+        while held > 0 && (*frame.entities.add(held - 1)).number == 0 {
+            held -= 1;
+        }
+        // A packet of nothing but blanks is not one `Core.dll` can store.
+        if held > 0 && held < declared {
+            frame.entity_count = held as u32;
+            frame.entities_size = (held * size_of::<Entity>()) as u32;
+            SHORTENED.fetch_add(1, Ordering::Relaxed);
+        }
     }
-    let mut code = build.stolen.to_vec();
+}
+
+/// What a stub hands its callback, pushed in the order given (last argument
+/// first).
+#[derive(Clone, Copy)]
+enum Push {
+    Register(Reg),
+    /// The address of the server's field at this offset.
+    ServerField(u32),
+}
+
+/// A stub, hand-assembled; see the module doc for the listing.
+fn stub(stolen: &[u8], pushes: &[Push], callback: usize, resume_slot: usize) -> Vec<u8> {
+    let mut code = stolen.to_vec();
     code.extend_from_slice(&[0x9c, 0x60]); // pushfd; pushad
-    code.push(0x50 | build.sequence as u8); // push <sequence>
-    push_server_field(&mut code, build.table);
-    push_server_field(&mut code, build.is_hltv);
+    for push in pushes {
+        match *push {
+            Push::Register(register) => code.push(0x50 | register as u8),
+            Push::ServerField(offset) => {
+                code.extend_from_slice(&[0x8d, 0x86]); // lea eax, [esi+disp32]
+                code.extend_from_slice(&offset.to_le_bytes());
+                code.push(0x50); // push eax
+            }
+        }
+    }
     code.push(0xb8); // mov eax, imm32
     code.extend_from_slice(&(callback as u32).to_le_bytes());
     code.extend_from_slice(&[0xff, 0xd0]); // call eax
-    code.extend_from_slice(&[0x83, 0xc4, 0x0c]); // add esp, 12
+    code.extend_from_slice(&[0x83, 0xc4, 4 * pushes.len() as u8]); // add esp, n
     code.extend_from_slice(&[0x61, 0x9d]); // popad; popfd
     code.extend_from_slice(&[0xff, 0x25]); // jmp dword ptr [abs32]
     code.extend_from_slice(&(resume_slot as u32).to_le_bytes());
     code
+}
+
+/// The stub on `build`'s store of `seqNr`.
+fn packet_stub(build: &Build, callback: usize, resume_slot: usize) -> Vec<u8> {
+    let pushes = [
+        Push::Register(build.sequence),
+        Push::ServerField(build.table),
+        Push::ServerField(build.is_hltv),
+    ];
+    stub(&build.stolen, &pushes, callback, resume_slot)
+}
+
+/// The stub on `build`'s `AddFrame` call.
+fn add_frame_stub(build: &Build, callback: usize, resume_slot: usize) -> Vec<u8> {
+    let pushes = [Push::ServerField(FRAME), Push::ServerField(build.is_hltv)];
+    stub(&ADD_FRAME[..STOLEN_LEN], &pushes, callback, resume_slot)
+}
+
+/// Where in `code` the `AddFrame` call starts, when it holds exactly one.
+fn find_add_frame(code: &[u8]) -> Option<usize> {
+    let mut found = code
+        .windows(ADD_FRAME.len())
+        .enumerate()
+        .filter(|(_, bytes)| *bytes == ADD_FRAME)
+        .map(|(at, _)| at);
+    found.next().filter(|_| found.next().is_none())
 }
 
 /// Whether `code` holds `offset` as an operand's displacement.
@@ -231,16 +363,33 @@ fn install_at(base: usize) -> Result<(&'static str, usize, usize), String> {
                 ));
             }
         }
+        let Some(add_frame) = find_add_frame(rest) else {
+            return Err(format!(
+                "ProcessMessage at +{:#x} has no AddFrame call",
+                target - base
+            ));
+        };
+        let add_frame = target + add_frame;
         RESUME.store(target + STOLEN_LEN, Ordering::Release);
-        let code = stub(
+        RESUME_ADD_FRAME.store(add_frame + STOLEN_LEN, Ordering::Release);
+        let packet = packet_stub(
             build,
             before_packet as BeforePacket as usize,
             RESUME.as_ptr() as usize,
         );
-        // Safety: the span was checked byte for byte above, and nothing
-        // branches into it -- checked by
-        // tools/verify_demo_old_updates_offsets.py.
-        let detour = unsafe { crate::detour::install(target, STOLEN_LEN, &code) }?;
+        let count = add_frame_stub(
+            build,
+            before_add_frame as BeforeAddFrame as usize,
+            RESUME_ADD_FRAME.as_ptr() as usize,
+        );
+        // Safety: both spans were checked byte for byte above, and nothing
+        // branches into them -- checked by
+        // tools/verify_demo_old_updates_offsets.py. The count's goes first:
+        // alone, it only touches packets that would stop the demo.
+        let detour = unsafe {
+            crate::detour::install(add_frame, STOLEN_LEN, &count)?;
+            crate::detour::install(target, STOLEN_LEN, &packet)
+        }?;
         // Never undone (see `detour::Detour`): a `Core.dll` unloaded under it
         // takes the jump with it, and the stub page stays, unreachable.
         return Ok((build.name, target, detour.stub_address()));
@@ -320,8 +469,9 @@ pub fn status_line() -> Option<String> {
         return None;
     }
     let build = BUILD_NAME.lock().map(|name| *name).unwrap_or_default();
+    let shortened = SHORTENED.load(Ordering::Relaxed);
     Some(format!(
-        "demo old updates: on ({build} Core.dll), viewdemo plays through a recorder's connection stall"
+        "demo old updates: on ({build} Core.dll), viewdemo plays through a recorder's connection stall; packets short of entities: {shortened}"
     ))
 }
 
@@ -346,14 +496,196 @@ mod tests {
             0x61, 0x9d,                         // popad; popfd
             0xff, 0x25, 0x88, 0x77, 0x66, 0x55, // jmp  dword [RESUME]
         ];
-        assert_eq!(stub(&BUILDS[0], 0x1122_3344, 0x5566_7788), pre);
-        let post = stub(&BUILDS[1], 0x1122_3344, 0x5566_7788);
+        assert_eq!(packet_stub(&BUILDS[0], 0x1122_3344, 0x5566_7788), pre);
+        let post = packet_stub(&BUILDS[1], 0x1122_3344, 0x5566_7788);
         assert_eq!(post.len(), pre.len());
         assert_eq!(post[..STOLEN_LEN], BUILDS[1].stolen);
         assert_eq!(post[8], 0x53, "push ebx");
         assert_eq!(post[11..15], 0x57934_u32.to_le_bytes());
         assert_eq!(post[18..22], 0x569d8_u32.to_le_bytes());
         assert_eq!(post[22..], pre[22..]);
+
+        #[rustfmt::skip]
+        let add_frame = vec![
+            0x8b, 0x8e, 0x40, 0x01, 0x00, 0x00, // mov  ecx, [esi+0x140]
+            0x9c, 0x60,                         // pushfd; pushad
+            0x8d, 0x86, 0xd0, 0x18, 0x00, 0x00, // lea  eax, [esi+0x18d0]
+            0x50,                               // push eax
+            0x8d, 0x86, 0xd8, 0x6d, 0x01, 0x00, // lea  eax, [esi+0x16dd8]
+            0x50,                               // push eax
+            0xb8, 0x44, 0x33, 0x22, 0x11,       // mov  eax, before_add_frame
+            0xff, 0xd0,                         // call eax
+            0x83, 0xc4, 0x08,                   // add  esp, 8
+            0x61, 0x9d,                         // popad; popfd
+            0xff, 0x25, 0x88, 0x77, 0x66, 0x55, // jmp  dword [RESUME_ADD_FRAME]
+        ];
+        assert_eq!(
+            add_frame_stub(&BUILDS[0], 0x1122_3344, 0x5566_7788),
+            add_frame
+        );
+    }
+
+    /// Runs each stub the way the game would and looks at what the callback
+    /// got and what the game gets back.
+    #[cfg(target_arch = "x86")]
+    #[test]
+    fn the_stubs_run_and_give_everything_back() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
+        };
+        static GOT: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+        unsafe extern "C" fn three(a: usize, b: usize, c: usize) {
+            for (got, value) in GOT.iter().zip([a, b, c]) {
+                got.store(value, Ordering::Relaxed);
+            }
+        }
+        unsafe extern "C" fn two(a: usize, b: usize) {
+            unsafe { three(a, b, 0) }
+        }
+        let got = || GOT.each_ref().map(|g| g.load(Ordering::Relaxed));
+        /// A runnable copy of `code`, never freed.
+        fn runnable(code: &[u8]) -> usize {
+            // Safety: a fresh page of our own, longer than any code here.
+            unsafe {
+                let page = VirtualAlloc(
+                    std::ptr::null(),
+                    4096,
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_EXECUTE_READWRITE,
+                ) as *mut u8;
+                assert!(!page.is_null() && code.len() < 4096);
+                std::ptr::copy_nonoverlapping(code.as_ptr(), page, code.len());
+                page as usize
+            }
+        }
+        /// The registers a run left: ebx, ecx, edx, edi, ebp, and whether the
+        /// zero flag was set. `esi` holds the server, `esp` is checked by
+        /// getting back at all.
+        fn run(stub: usize, server: usize, zero: bool) -> [u32; 6] {
+            let resume = RETURN.load(Ordering::Relaxed);
+            assert_ne!(resume, 0);
+            let mut out = [0u32; 6];
+            // cmp al, 1; then the registers; then the stub, whose last jump
+            // lands on `ret`.
+            // Safety: the stub ends at a `ret`, and every register it or the
+            // code around it changes is saved here.
+            unsafe {
+                std::arch::asm!(
+                    "pushad",
+                    "push edi",
+                    "mov esi, ecx",
+                    "mov ebx, 0x1111",
+                    "mov ecx, 0x2222",
+                    "mov ebp, 0x4444",
+                    "mov edi, 0x5555",
+                    "push edx",
+                    "mov edx, 0x3333",
+                    "cmp al, 1",
+                    "call dword ptr [esp]",
+                    "pushfd",
+                    "push ebp",
+                    "push edi",
+                    "push edx",
+                    "push ecx",
+                    "push ebx",
+                    "mov esi, esp",
+                    "mov edi, [esp+28]",
+                    "mov ecx, 6",
+                    "cld",
+                    "rep movsd",
+                    "add esp, 32",
+                    "popad",
+                    in("eax") u32::from(zero),
+                    in("ecx") server,
+                    in("edx") stub,
+                    in("edi") out.as_mut_ptr(),
+                );
+            }
+            out[5] = (out[5] >> 6) & 1;
+            out
+        }
+        static RETURN: AtomicUsize = AtomicUsize::new(0);
+        RETURN.store(runnable(&[0xc3]), Ordering::Relaxed);
+
+        for build in &BUILDS {
+            let mut server = vec![0u32; 0x5_8000 / 4];
+            let at = server.as_mut_ptr() as usize;
+            let resume = RETURN.as_ptr() as usize;
+            let packet = runnable(&packet_stub(build, three as *const () as usize, resume));
+            let add_frame = runnable(&add_frame_stub(build, two as *const () as usize, resume));
+            let table = at + build.table as usize;
+            let is_hltv = at + build.is_hltv as usize;
+            let sequence = match build.sequence {
+                Reg::Ebx => 0x1111,
+                Reg::Ebp => 0x4444,
+            };
+            for zero in [false, true] {
+                let after = run(packet, at, zero);
+                let name = build.name;
+                assert_eq!(got(), [is_hltv, table, sequence], "{name}");
+                assert_eq!(
+                    after,
+                    [0x1111, 0x2222, 0x3333, 0x5555, 0x4444, u32::from(zero)],
+                    "{name}"
+                );
+                // Safety: ours; read through a pointer because the stub wrote
+                // it behind the compiler's back.
+                let stored = unsafe { server.as_ptr().add(0x18d4 / 4).read_volatile() };
+                assert_eq!(stored, sequence as u32, "{name}");
+
+                server[0x140 / 4] = 0x7777;
+                std::hint::black_box(&mut server);
+                let after = run(add_frame, at, zero);
+                assert_eq!(got(), [is_hltv, at + FRAME as usize, 0], "{name}");
+                assert_eq!(
+                    after,
+                    [0x1111, 0x7777, 0x3333, 0x5555, 0x4444, u32::from(zero)],
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_add_frame_call_must_be_there_once() {
+        let mut code = vec![0x90; 60];
+        assert_eq!(find_add_frame(&code), None);
+        code[7..28].copy_from_slice(&ADD_FRAME);
+        assert_eq!(find_add_frame(&code), Some(7));
+        code[30..51].copy_from_slice(&ADD_FRAME);
+        assert_eq!(find_add_frame(&code), None);
+        assert_eq!(ADD_FRAME[8..12], FRAME.to_le_bytes());
+    }
+
+    /// Entities 1 to 3 and two blank ones, as an update that lost two leaves
+    /// the buffer.
+    #[test]
+    fn a_packet_that_ends_in_blank_entities_is_stored_without_them() {
+        let entity = |number| Entity {
+            _type: 1,
+            number,
+            _rest: [0; 0x14c],
+        };
+        let count = |numbers: &[u32], is_hltv: u8| {
+            let entities: Vec<Entity> = numbers.iter().copied().map(entity).collect();
+            let mut frame = Frame {
+                _time: 0.0,
+                _sequence: 0,
+                _delta: 0,
+                entities: entities.as_ptr(),
+                entities_size: (entities.len() * 0x154) as u32,
+                entity_count: entities.len() as u32,
+            };
+            // Safety: both are ours for the whole call.
+            unsafe { before_add_frame(&is_hltv, &mut frame) };
+            assert_eq!(frame.entities_size, frame.entity_count * 0x154);
+            frame.entity_count
+        };
+        assert_eq!(count(&[1, 2, 3, 0, 0], 0), 3);
+        assert_eq!(count(&[1, 2, 3], 0), 3);
+        assert_eq!(count(&[1, 2, 3, 0, 0], 1), 5, "an HLTV demo");
+        assert_eq!(count(&[0, 0], 0), 2, "nothing to keep");
+        assert_eq!(count(&[], 0), 0);
     }
 
     #[test]
@@ -405,13 +737,20 @@ mod tests {
             read[packet as usize] = packet;
         }
         let after = |is_hltv: u8| {
-            let mut table = read;
-            // Safety: both are ours for the whole call.
+            let mut table = [0; 256];
+            for packet in 1..=80 {
+                // Safety: both are ours for the whole call.
+                unsafe { before_packet(&is_hltv, &mut table, packet) };
+                table[packet as usize] = packet;
+            }
+            // Safety: as above.
             unsafe { before_packet(&is_hltv, &mut table, 81) };
             table
         };
         assert_eq!(after(1), read);
-        assert_eq!(after(0)[15], 79);
-        assert_eq!(after(0)[18..=80], read[18..=80]);
+        let repointed = after(0);
+        assert_eq!(repointed[15], 79);
+        assert_eq!(repointed[18..=80], read[18..=80]);
+        assert_eq!(after(1), read, "an HLTV demo after a POV one");
     }
 }

@@ -124,9 +124,10 @@ original demo over the hook DLL's pipe (#434).
 by the low byte of its sequence number. The server takes that packet from a
 ring of its last 64 for the client, by the low six bits, and never checks its
 age (`SV_CreatePacketEntities`, `SV_WriteClientdataToMessage` in ReHLDS). When
-the recorder's acknowledgements stall for 64 packets or more (about half a
-second), the slot has been written again: the update is built on the newer
-packet, and names the old one.
+the recorder's acknowledgements stall for 64 packets or more (0.64 s at 100
+packets a second), the slot has been written again: the update is built on the
+newer packet, and names the old one. (A server for one player keeps 8 packets,
+not 64; the fix below leaves a stall there alone.)
 
 `playdemo` throws away an update that names a packet 63 or more back
 (`CL_FlushEntityPacket`), as the live game did. `Core.dll`'s `Server` keeps
@@ -147,10 +148,25 @@ packet had them for a moment.
 
 `goldsrc-hooks/src/demo_old_updates.rs` puts it right before each packet is
 read: every name 64 or more back leads to the newest recorded packet that was
-in that slot or before it (`analysis::server_frames`). Names less than 64 back
-are never touched, and neither is an HLTV demo, whose proxy keeps every
-packet it sent. `analysis/examples/old_base_probe.rs` lists a demo's old names
-and what each update holds with and without the fix.
+in that slot or before it (`analysis::server_frames`). When the slot's own
+packet was lost, what changed in it is lost too: a player can be off by that
+packet's movement, and an entity that entered in it is missing until an update
+lists it. The hook then lowers the packet's entity count to what it holds
+(`World::AddFrame`'s argument), since blank entities are what stops playback;
+`ds_debug_status` counts these. An entity that left in the lost packet stays,
+and the highest-numbered one is dropped in its place for those packets.
+
+Names less than 64 back are never touched, and neither is an HLTV demo: the
+proxy that wrote it finds the packet it builds on by its whole number, and
+sends a full update when it no longer has it (`World::WriteFrame`), so its
+names are always right. The hook keeps its own list of the packets read, and
+starts it over when the demo player clears its table (the next demo) or
+restarts its numbers. Studio's repaired copies do hold old names without a
+stall: the frames that fill a hole carry client data (the recorder's weapon,
+health and view) that names one packet for the whole hole
+(`analysis/src/repair/snapshot.rs`), and the fix builds those on the packet the
+game's own ring of 64 would. `analysis/examples/old_base_probe.rs` lists a
+demo's old names and what each update holds with and without the fix.
 
 ## 3. The camera: still DoD's client
 

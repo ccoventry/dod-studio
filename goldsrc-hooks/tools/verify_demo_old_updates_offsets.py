@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Checks `demo_old_updates.rs`'s detour against a real `Core.dll`.
+"""Checks `demo_old_updates.rs`'s detours against a real `Core.dll`.
 
 `demo_old_updates.rs` writes a jump over the store of `seqNr` in
 `Server::ProcessMessage` and hands the server's packet table to the hook
 before the packet is read, so an update that names a packet the server no
-longer had is built on the one it really used (part of #2297). The unit tests
-prove the stub assembles as documented; only the binary can prove what the
-stub relies on:
+longer had is built on the one it really used (part of #2297). A second jump,
+over the start of the same function's `World::AddFrame` call, lowers the
+packet's entity count to the entities it holds. The unit tests prove the stubs
+assemble as documented; only the binary can prove what they rely on:
 
   0. Exactly one of the builds in `BUILDS` matches this `Core.dll`, exactly
      once.
@@ -24,6 +25,12 @@ stub relies on:
   7. `is_hltv` is set to 1 for a demo's `svc_hltv`.
   8. No SSE or x87 instruction runs between the function's start and the span,
      so none of the hook's own can disturb a live value.
+  9. The table is cleared, all 0x400 bytes of it, somewhere (`Server::Reset`):
+     the next demo of a session starts with none of the last one's packets.
+ 10. The `AddFrame` call is in the function exactly once and branches land on
+     its first byte or nowhere; `esi` is still the server there.
+ 11. An entity update sets the frame's entity pointer, size (`count * 0x154`)
+     and count at the offsets `Frame` gives them.
 
 Every build's facts come out of `demo_old_updates.rs` rather than being
 restated here, for the reason in `verify_deathmsg_offsets.py`.
@@ -72,11 +79,12 @@ START_WINDOW = 0x40
 
 
 def rust_facts(src: str):
-    """(function rest, [(name, pattern, site, stolen, register, table, is_hltv)])."""
+    """(function rest, AddFrame's bytes, [(name, pattern, site, stolen, register, table, is_hltv)])."""
     rest = re.search(r"const FUNCTION_REST: usize = (0x[0-9a-f]+);", src)
+    add_frame = re.search(r"const ADD_FRAME: \[u8; 21\] = \[(.*?)\];", src, re.S)
     table = re.search(r"const BUILDS: \[Build; \d+\] = \[(.*?)\n\];", src, re.S)
-    if not rest or not table:
-        raise SystemExit("could not find `FUNCTION_REST` or `BUILDS` in demo_old_updates.rs")
+    if not rest or not add_frame or not table:
+        raise SystemExit("could not find `FUNCTION_REST`, `ADD_FRAME` or `BUILDS` in demo_old_updates.rs")
     builds = []
     for name, pattern, site, stolen, register, packets, is_hltv in re.findall(
         r'name: "([^"]+)",.*?pattern: "(.*?)",\s*site: (\d+),\s*stolen: \[([^\]]*)\],'
@@ -89,7 +97,8 @@ def rust_facts(src: str):
         builds.append((name, pattern, int(site), as_bytes, register.lower(), int(packets, 16), int(is_hltv, 16)))
     if not builds:
         raise SystemExit("`BUILDS` in demo_old_updates.rs has no entries this script can read")
-    return int(rest.group(1), 16), builds
+    call = bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", add_frame.group(1)))
+    return int(rest.group(1), 16), call, builds
 
 
 def uses(image, base, md, offset):
@@ -123,7 +132,7 @@ def verify(dll) -> int:
     if not dll.is_file():
         return print(f"no Core.dll at {dll}") or 2
 
-    function_rest, builds = rust_facts(RUST.read_text(encoding="utf-8"))
+    function_rest, add_frame, builds = rust_facts(RUST.read_text(encoding="utf-8"))
     raw = dll.read_bytes()
     pe = pefile.PE(str(dll), fast_load=True)
     base = pe.OPTIONAL_HEADER.ImageBase
@@ -210,6 +219,14 @@ def verify(dll) -> int:
     masked = stores and image[: stores[0][0]].endswith((bytes.fromhex("81e1ff000000"), bytes.fromhex("0fb6cb")))
     check(masked, "by the low byte of its sequence")
 
+    # -- 9. the clear ----------------------------------------------------------
+    def clears(rva):
+        near = image[rva - 24 : rva + 24]
+        return b"\x68\x00\x04\x00\x00" in near or (b"\xb9\x00\x01\x00\x00" in near and b"\xf3\xab" in near)
+
+    cleared = [rva for rva, line in table_uses if line.startswith("lea ") and clears(rva)]
+    check(cleared, f"all 0x400 bytes of it are cleared {[hex(r) for r in cleared]}")
+
     # -- 6. the lookups --------------------------------------------------------
     lookups = [(rva, line) for rva, line in table_uses if f"[esi + eax*4 + {table:#x}]" in line]
     check(len(lookups) == 2, f"a name's byte is looked up in it in two places ({len(lookups)})")
@@ -223,7 +240,41 @@ def verify(dll) -> int:
     check(any(re.fullmatch(rf"mov (byte|word) ptr \[esi \+ {is_hltv:#x}\], 1", line) for _, line in flag_uses),
           "svc_hltv sets it to 1")
 
-    print("\nDETOUR VERIFIED" if ok else "\nMISMATCH -- do not ship")
+    # -- 10. the AddFrame call --------------------------------------------------
+    print("\n== the AddFrame call ==")
+    calls = [m.start() for m in re.finditer(re.escape(add_frame), image[target : target + function_rest])]
+    check(len(calls) == 1, f"it is in the function once ({len(calls)})")
+    if calls:
+        call = target + calls[0]
+        spelled = [text(i) for i in md.disasm(add_frame, 0)]
+        check(spelled == ["mov ecx, dword ptr [esi + 0x140]", "lea eax, [esi + 0x18d0]", "push eax",
+                          "mov edx, dword ptr [ecx]", "call dword ptr [edx + 0x114]"],
+              f"+{call:#x}: {spelled}")
+        landing = range(call + 1, call + len(stolen))
+        inbound = [(s, t) for t in landing for s, _ in targets.get(t, ())]
+        inbound += [(s, t) for t in landing for s in pointers.get(t, ())]
+        check(not inbound, "no branch or relocated dword points inside its first instruction"
+              + "".join(f"\n       +{s:#x} -> +{t:#x}" for s, t in inbound))
+        between = [text(i) for i in md.disasm(image[end:call], base + end)]
+        # The loop for user messages ends in returns of its own, each after a
+        # `pop esi` that the call isn't reached through.
+        moved = [line for line in between if re.match(r"(mov|lea|xor|add|sub) esi\b", line)]
+        check(not moved, f"nothing between the span and it changes esi {moved}")
+        check(stores and call + len(add_frame) <= stores[0][0] <= call + len(add_frame) + 8,
+              "its result is what the table stores")
+
+    # -- 11. the frame -----------------------------------------------------------
+    sizes = uses(image, base, md, 0x18E0)
+    parsers = []
+    for rva, line in sizes:
+        near = image[rva - 0x40 : rva + 0x40]
+        if (line.startswith("mov dword ptr [esi + 0x18e0], e") or line.startswith("mov dword ptr [edi + 0x18e0], e")
+                or line.startswith("mov dword ptr [ebx + 0x18e0], e")):
+            if (0x18E4).to_bytes(4, "little") in near and (0x18DC).to_bytes(4, "little") in near:
+                parsers.append(rva)
+    check(len(parsers) >= 2, f"both entity updates set the frame's count, size and entities {[hex(r) for r in parsers]}")
+
+    print("\nDETOURS VERIFIED" if ok else "\nMISMATCH -- do not ship")
     return 0 if ok else 1
 
 

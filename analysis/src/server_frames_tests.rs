@@ -4,87 +4,155 @@ use crate::tests_fixture::fixture;
 use dem::nbit_num;
 use dem::types::{Demo, FrameData, MessageData, NetMessage};
 
-/// A table in which the demo player read `sequences`, in order.
-fn table_of(sequences: impl IntoIterator<Item = u32>) -> FrameTable {
-    let mut table = [0; 256];
-    for (at, sequence) in sequences.into_iter().enumerate() {
-        table[(sequence & 0xff) as usize] = at as u32 + 1;
-    }
-    table
+/// The demo player reading packets: its table, the fix, and every packet it
+/// stored, whose number is its place in the list from 1.
+#[derive(Default)]
+struct Reader {
+    table: Option<FrameTable>,
+    history: PacketHistory,
+    stored: Vec<u32>,
 }
 
-fn repointed(mut table: FrameTable, sequence: u32) -> FrameTable {
-    repoint_old_names(&mut table, sequence);
-    table
+impl Reader {
+    fn of(sequences: impl IntoIterator<Item = u32>) -> Self {
+        let mut reader = Self::default();
+        sequences.into_iter().for_each(|s| reader.read(s));
+        reader
+    }
+
+    /// The table as the packet `sequence` finds it.
+    fn before(&mut self, sequence: u32) -> &mut FrameTable {
+        let table = self.table.get_or_insert([0; 256]);
+        self.history.repoint(table, sequence);
+        table
+    }
+
+    fn read(&mut self, sequence: u32) {
+        let number = self.stored.len() as u32 + 1;
+        self.before(sequence)[low_byte(sequence)] = number;
+        self.stored.push(sequence);
+    }
+
+    /// The packet an update of `sequence` on the name `back` packets behind it
+    /// is built on.
+    fn base(&mut self, sequence: u32, back: u32) -> Option<u32> {
+        let number = self.before(sequence)[low_byte(sequence.wrapping_sub(back))];
+        (number != 0).then(|| self.stored[number as usize - 1])
+    }
 }
 
 /// greetz1's case: 88001 names 87935, 66 back, and its slot had held 87999
 /// since. Neither 87999 nor 88000 was recorded, so 87998 stands in.
 #[test]
 fn an_old_name_leads_to_the_packet_that_took_its_slot() {
-    let all = table_of(87_900..88_001);
-    let id_of = |sequence: u32| sequence - 87_900 + 1;
-    let name = (87_935u32 & 0xff) as usize;
-    assert_eq!(all[name], id_of(87_935));
-    assert_eq!(repointed(all, 88_001)[name], id_of(87_999));
-
-    let lost_two = table_of(87_900..87_999);
-    assert_eq!(repointed(lost_two, 88_001)[name], id_of(87_998));
+    assert_eq!(Reader::of(87_900..88_001).base(88_001, 66), Some(87_999));
+    assert_eq!(Reader::of(87_900..87_999).base(88_001, 66), Some(87_998));
 }
 
 #[test]
 fn a_name_the_server_still_had_is_left_alone() {
-    let table = table_of(1000..1200);
-    let after = repointed(table, 1200);
     for back in 1..SERVER_FRAMES {
-        let slot = ((1200 - back) & 0xff) as usize;
-        assert_eq!(after[slot], table[slot], "{back} back");
+        let base = Reader::of(1000..1200).base(1200, back);
+        assert_eq!(base, Some(1200 - back), "{back} back");
     }
 }
 
-/// 128 and 192 back share the slot of 64 back.
+/// 128 and 192 back share the slot of 64 back, the one the packet itself went
+/// into: the server compared it with itself, so the packet before is nearest.
 #[test]
 fn a_name_several_rounds_back_leads_to_the_newest_round() {
-    let after = repointed(table_of(1000..1300), 1300);
-    let id_of = |sequence: u32| sequence - 1000 + 1;
-    for (back, newest) in [(65, 1), (129, 1), (193, 1), (255, 63), (127, 63)] {
-        let slot = ((1300 - back) & 0xff) as usize;
-        assert_eq!(after[slot], id_of(1300 - newest), "{back} back");
+    let newest = [
+        (64, 1),
+        (65, 1),
+        (127, 63),
+        (128, 1),
+        (129, 1),
+        (193, 1),
+        (255, 63),
+    ];
+    for (back, newest) in newest {
+        let base = Reader::of(1000..1300).base(1300, back);
+        assert_eq!(base, Some(1300 - newest), "{back} back");
     }
 }
 
-/// The slot the packet itself went into: the server compared it with itself.
+/// A connection that drops both ways: the last packet the server knew of, 190,
+/// is older than the last one recorded, 200, and none came for longer than the
+/// server remembers.
 #[test]
-fn a_name_exactly_64_back_leads_to_the_packet_before() {
-    let after = repointed(table_of(1000..1200), 1200);
-    assert_eq!(after[((1200 - 64) & 0xff) as usize], 200, "1199");
+fn a_loss_longer_than_the_server_remembers_leads_to_the_last_packet_before_it() {
+    assert_eq!(Reader::of(100..=200).base(271, 81), Some(200));
+    let mut nothing_newer = Reader::of(100..=200);
+    assert_eq!(nothing_newer.base(271, 71), Some(200));
 }
 
-/// Nothing was recorded since the named packet, so there is nothing nearer.
+/// Packets come and go as in a bad connection; every old name must lead to
+/// the newest recorded packet at or before the slot's, and every other name to
+/// its own packet when that was recorded.
 #[test]
-fn a_name_with_nothing_newer_keeps_its_packet() {
-    let table = table_of(1000..1100);
-    let after = repointed(table, 1200);
-    assert_eq!(after[(1099 & 0xff) as usize], 100);
+fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
+    for burst in [0, 20, 63, 64, 100, 150, 300] {
+        // A fixed sequence of pseudo-random numbers, the same every run.
+        let mut random = 12345u32;
+        let mut reader = Reader::default();
+        for sequence in 1000..9000u32 {
+            random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let in_burst = sequence % 1000 < burst;
+            if in_burst || (random >> 16).is_multiple_of(10) {
+                continue;
+            }
+            let table = *reader.before(sequence);
+            for back in 1..=0xff {
+                let in_slot = match back % SERVER_FRAMES {
+                    _ if back < SERVER_FRAMES => back,
+                    0 => 1,
+                    slot => slot,
+                };
+                let at = reader.stored.partition_point(|s| *s <= sequence - in_slot);
+                let nearest = at.checked_sub(1).map(|at| reader.stored[at]);
+                if back < SERVER_FRAMES && nearest != Some(sequence - back) {
+                    continue; // Never recorded, so the server never names it.
+                }
+                let base = match table[low_byte(sequence.wrapping_sub(back))] {
+                    0 => None,
+                    number => Some(reader.stored[number as usize - 1]),
+                };
+                assert_eq!(base, nearest, "{sequence}, {back} back, burst {burst}");
+            }
+            reader.read(sequence);
+        }
+    }
 }
 
-/// An entry a lost packet left from 256 back never counts as recent.
+/// `Core.dll` stores no packet without entities.
 #[test]
-fn a_lost_packets_old_entry_is_not_taken_for_a_new_one() {
-    let table = table_of((1000..1300).filter(|s| *s != 1299));
-    let after = repointed(table, 1300);
-    let newest = table[(1298 & 0xff) as usize];
-    assert_eq!(after[((1300 - 65) & 0xff) as usize], newest);
+fn a_packet_that_was_not_stored_is_not_led_to() {
+    let mut reader = Reader::of(1000..1199);
+    reader.before(1199);
+    assert_eq!(reader.base(1200, 65), Some(1198));
 }
 
-/// The first packets of a demo, and the numbers' wrap at `u32::MAX`.
+/// The next demo of a session, and a demo whose numbers start over.
 #[test]
-fn an_empty_table_and_a_wrapped_sequence_are_safe() {
-    assert_eq!(repointed([0; 256], 0), [0; 256]);
-    assert_eq!(repointed([0; 256], u32::MAX), [0; 256]);
-    let across = table_of((u32::MAX - 69..=u32::MAX).chain(0..5));
-    let after = repointed(across, 5);
-    assert_eq!(after[((5u32.wrapping_sub(66)) & 0xff) as usize], 74, "3");
+fn numbers_that_start_over_forget_the_packets_before() {
+    for clears_table in [true, false] {
+        let mut reader = Reader::of(1000..1300);
+        if clears_table {
+            reader.table = None;
+        }
+        reader.stored.clear();
+        for sequence in 5000..5100 {
+            reader.read(sequence);
+        }
+        assert_eq!(reader.base(5100, 66), Some(5098), "{clears_table}");
+    }
+}
+
+#[test]
+fn no_packets_and_a_wrapped_sequence_are_safe() {
+    assert_eq!(Reader::default().base(0, 200), None);
+    let across = (u32::MAX - 69..=u32::MAX).chain(0..5);
+    assert_eq!(Reader::of(across).base(5, 66), Some(3));
 }
 
 /// The server builds on the newer packet and names the older: built by the
@@ -98,15 +166,32 @@ fn an_update_on_a_reused_slot_holds_what_it_declares_again() {
     if let EngineMessage::SvcDeltaPacketEntities(u) = &mut update {
         u.entity_count = nbit_num!(54, 16);
     }
-    let held = |mut world: ViewdemoWorld| {
-        world.build(10, &full(&few));
-        world.build(74, &full(&many));
-        world.begin_packet(76);
-        world.build(76, &update)
-    };
+    let messages = [(10, full(&few)), (74, full(&many)), (76, update)];
+    let held = |world| build_all(world, &messages)[2].0;
     let built = |held| Some(Built { declared: 54, held });
     assert_eq!(held(ViewdemoWorld::stock()), built(47));
     assert_eq!(held(ViewdemoWorld::repointed()), built(54));
+}
+
+/// The packet in the slot never reached the recorder, and an entity entered
+/// in it: the update doesn't list it, so the packet standing in is one short.
+/// `demo_old_updates` lowers the count for this case.
+#[test]
+fn an_entity_that_entered_in_a_lost_packet_is_still_missing() {
+    let entity = |index: u16| (index, delta(&[("origin[0]", 1.0)]));
+    let before: Vec<_> = (1..=54).map(entity).collect();
+    let mut update = changes(10, &[(3, Some(delta(&[("origin[0]", 2.0)])))]);
+    if let EngineMessage::SvcDeltaPacketEntities(u) = &mut update {
+        u.entity_count = nbit_num!(55, 16);
+    }
+    let messages = [(10, full(&before)), (73, full(&before)), (76, update)];
+    assert_eq!(
+        build_all(ViewdemoWorld::repointed(), &messages)[2].0,
+        Some(Built {
+            declared: 55,
+            held: 54
+        })
+    );
 }
 
 /// Every entity message of `demo`, with its packet's sequence number.
@@ -144,7 +229,8 @@ fn build_all(
         .map(|(sequence, message)| {
             world.begin_packet(*sequence);
             let built = world.build(*sequence, message);
-            (built, world.named((*sequence & 0xff) as u8).to_vec())
+            let number = world.table[low_byte(*sequence)] as usize;
+            (built, world.packets[number].clone())
         })
         .collect()
 }

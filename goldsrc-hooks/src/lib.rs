@@ -168,7 +168,9 @@
 //! - `demo_old_updates`: `viewdemo` plays through a long stall in a recorder's
 //!   connection, where the server named a packet it no longer had and
 //!   `Core.dll` built on it: the game stopped with "Server disconnected"
-//!   (#2297). On by default; `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns it off.
+//!   (#2297). A packet that still comes up short of entities is stored with
+//!   the ones it has. On by default; `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns
+//!   it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
 //!   (issue #918), with `ds_spec_fix_chase_culling` (on by default, a fault
