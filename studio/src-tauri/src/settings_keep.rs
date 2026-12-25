@@ -31,7 +31,8 @@ pub struct KeptFields {
     /// Whether the player has been told about `unread` (#1623).
     told: bool,
     /// The settings file couldn't be read at all, so these are a fresh
-    /// install's settings, until the player has been told (#1820).
+    /// install's settings, finishing clips aside, until the player has been
+    /// told (#1820).
     reset: bool,
 }
 

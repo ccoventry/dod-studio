@@ -377,6 +377,7 @@ let needsToast = null;
 function showFinishNeeds(needs, clips) {
   setFooter(STRINGS.FINISH_NEEDS.status(needs), null);
   hideFooterBar();
+  needsToast?.remove(); // two batches can end during one slow look
   needsToast = showToast(STRINGS.FINISH_NEEDS.toast(needs, clips), 'warning', 0, {
     sticky: true,
     action: {

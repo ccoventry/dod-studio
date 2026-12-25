@@ -172,6 +172,21 @@ test('the footer shows the look for FFmpeg while it runs', async ({ page }) => {
   await expect.poll(() => invocations(page, 'queue_render_batch')).toHaveLength(1);
 });
 
+test('two batches that end during one slow look leave one message', async ({ page }) => {
+  await gotoHarness(page);
+  await page.evaluate(() => {
+    window.__answerLooks = [];
+    window.__mockInvokeHandlers.render_ffmpeg_found = () => new Promise((resolve) => { window.__answerLooks.push(resolve); });
+  });
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate(async (v) => {
+    const batches = [window.__requestFinish(v, 'frame_sequence'), window.__requestFinish(v, 'frame_sequence')];
+    window.__answerLooks.forEach((answer) => answer(false));
+    await Promise.all(batches);
+  }, verified());
+  await expect(warnings(page)).toHaveCount(1);
+});
+
 test('a look for FFmpeg that fails is logged, and the clips are rendered', async ({ page }) => {
   await gotoHarness(page);
   await page.evaluate(() => { window.__mockInvokeHandlers.render_ffmpeg_found = () => Promise.reject('no answer'); });
