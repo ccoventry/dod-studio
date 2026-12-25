@@ -259,3 +259,26 @@ fn the_password_blanking_and_the_text_mask_never_panic() {
         }
     }
 }
+
+/// The same for a path without quotes, whose end is a guess: numbers at
+/// either end of a name, but no file's extension.
+#[test]
+fn no_folder_of_a_path_without_quotes_is_left() {
+    const PIECES: [&str; 12] = [
+        "Jane", "'s", "(x)", "[2026]", "{a}", ", ", ".", "é", "3", " MB", "-", " 8",
+    ];
+    let mut rng = Lcg(2025);
+    for _ in 0..50_000 {
+        let folder = |rng: &mut Lcg| -> String {
+            let pieces = rng.next() % 5;
+            let name: String = (0..pieces)
+                .map(|_| PIECES[rng.next() % PIECES.len()])
+                .collect();
+            let end = ["F", "2025", "8"];
+            format!("{}{name}{}", end[rng.next() % 3], end[rng.next() % 3])
+        };
+        let folders = [folder(&mut rng), folder(&mut rng)].join("\\");
+        let line = format!("Saved D:\\{folders}\\take 1.mp4 in 2 s");
+        assert_eq!(cut_folder_paths(&line), "Saved take 1.mp4 in 2 s", "{line}");
+    }
+}

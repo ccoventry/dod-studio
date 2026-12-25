@@ -30,6 +30,10 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
+/// The heading of the file list in a report's text (`TEXT_FILES` in
+/// studio/src/strings/report.js, with its colon).
+const ATTACHED_FILES_HEADING: &str = "Attached files:";
+
 /// A report's text for a crash dump that was too large to send: its line goes
 /// from the file list at the end, and one says that it stayed.
 pub fn with_dump_left_out(report_text: &str, name: &str, bytes: u64) -> String {
@@ -37,6 +41,11 @@ pub fn with_dump_left_out(report_text: &str, name: &str, bytes: u64) -> String {
     let in_list = format!("- {name} (");
     if let Some(at) = lines.iter().rposition(|l| l.starts_with(&in_list)) {
         lines.remove(at);
+        // It was the only file: a heading with nothing under it goes too.
+        let is_list = |at: usize| lines.get(at).is_some_and(|l| l.starts_with("- "));
+        if at > 0 && !is_list(at) && lines[at - 1] == ATTACHED_FILES_HEADING {
+            lines.remove(at - 1);
+        }
     }
     format!(
         "{}\nNot attached: {name} ({}), too large to send. It is still on the PC the report came from.\n",
@@ -54,10 +63,14 @@ pub fn too_large_to_send(bytes: u64, limit: u64) -> String {
     )
 }
 
-/// The report that was to be got ready in `path` could not be written there,
-/// or the one before it not removed.
+/// The report that was to be got ready in `path` could not be written there.
 pub fn cant_ready_report(path: impl Display, err: impl Display) -> String {
     format!("Couldn't get the report ready in {path}: {err}")
+}
+
+/// The copy of a report that was ready, in `path`, could not be removed.
+pub fn cant_remove_ready(path: impl Display, err: impl Display) -> String {
+    format!("Couldn't remove the report's ready copy in {path}: {err}")
 }
 
 /// A report to be sent whose ready copy is gone.

@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use native::problem_report::delivery;
+use native::problem_report::delivery::{self, Delivery};
 use native::problem_report::envelope::{ReportId, ReportKind, ReportPlace};
 use native::problem_report::outbox::{Outbox, WaitingReport};
 use native::problem_report::outgoing::{OutgoingReport, ReadyFolder, ReadyReport};
@@ -101,12 +101,12 @@ pub async fn send_ready_report(app: AppHandle, id: ReportId) -> Result<SendOutco
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let url = relay_url()?;
         let ready = ready_folder();
-        let outcome =
+        let delivery =
             delivery::send_ready(&ready, &outbox(), &id, &mut post(&app, &url)).map_err(logged)?;
         if let Err(e) = ready.discard(&id) {
             native::log_markdown(&msg::ready_not_removed(&e));
         }
-        Ok(outcome)
+        Ok(outcome_of(delivery))
     }))
     .await
 }
@@ -116,7 +116,9 @@ pub async fn send_ready_report(app: AppHandle, id: ReportId) -> Result<SendOutco
 pub async fn send_waiting_report(app: AppHandle, id: ReportId) -> Result<SendOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let url = relay_url()?;
-        delivery::send_waiting(&outbox(), &id, &mut post(&app, &url)).map_err(logged)
+        delivery::send_waiting(&outbox(), &id, &mut post(&app, &url))
+            .map(outcome_of)
+            .map_err(logged)
     }))
     .await
 }
@@ -149,7 +151,7 @@ pub async fn send_waiting_reports(app: AppHandle) -> Result<StartSending, String
         }
         let outbox = outbox();
         if outbox.waiting().is_empty() {
-            for problem in outbox.drop_old(now).1 {
+            for problem in outbox.drop_old(now, &[]).1 {
                 native::log_markdown(&msg::local_failure(&problem));
             }
             return Ok(StartSending::default());
@@ -169,6 +171,14 @@ pub async fn send_waiting_reports(app: AppHandle) -> Result<StartSending, String
         })
     }))
     .await
+}
+
+/// What came of a report, once a file of it that stays behind is logged.
+fn outcome_of(delivery: Delivery) -> SendOutcome {
+    if let Some(problem) = &delivery.not_removed {
+        native::log_markdown(&msg::local_failure(problem));
+    }
+    delivery.outcome
 }
 
 fn ready_folder() -> ReadyFolder {

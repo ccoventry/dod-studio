@@ -75,8 +75,13 @@ pub enum OutgoingError {
     Report(ReportError),
     /// The report is over [`MAX_ENVELOPE_BYTES`] even with no crash dump.
     TooLarge { bytes: u64 },
-    /// The report's folder could not be made, written to or removed.
+    /// The report's folder could not be made, written to or read.
     Folder {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// The report's folder could not be removed.
+    Discard {
         path: PathBuf,
         source: std::io::Error,
     },
@@ -94,6 +99,9 @@ impl std::fmt::Display for OutgoingError {
             Self::Folder { path, source } => {
                 f.write_str(&msg::cant_ready_report(path.display(), source))
             }
+            Self::Discard { path, source } => {
+                f.write_str(&msg::cant_remove_ready(path.display(), source))
+            }
             Self::NotReady { id } => f.write_str(&msg::report_not_ready(id.short())),
         }
     }
@@ -103,7 +111,7 @@ impl std::error::Error for OutgoingError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Report(e) => Some(e),
-            Self::Folder { source, .. } => Some(source),
+            Self::Folder { source, .. } | Self::Discard { source, .. } => Some(source),
             Self::TooLarge { .. } | Self::NotReady { .. } => None,
         }
     }
@@ -203,7 +211,7 @@ impl ReadyFolder {
 fn remove_folder(path: &Path) -> Result<(), OutgoingError> {
     match std::fs::remove_dir_all(path) {
         Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
-            Err(OutgoingError::Folder {
+            Err(OutgoingError::Discard {
                 path: path.to_path_buf(),
                 source,
             })
@@ -470,6 +478,7 @@ mod tests {
         let text = in_zip(&report.zip_path, "report.txt");
         assert_eq!(text.matches("hl.exe.1.dmp").count(), 1, "{text}");
         assert!(text.contains("Not attached: hl.exe.1.dmp"), "{text}");
+        assert!(!text.contains("Attached files:"), "{text}");
     }
 
     #[test]

@@ -5,9 +5,9 @@
 //! without a network.
 
 use super::envelope::ReportId;
-use super::outbox::{Outbox, OutboxError, WaitingReport};
+use super::outbox::{self, Outbox, OutboxError, WaitingReport};
 use super::outgoing::{OutgoingError, ReadyFolder};
-use super::relay::SendOutcome;
+use super::relay::{NotYet, SendOutcome};
 
 /// Posts one report's envelope and says what came of it.
 pub type Post<'a> = dyn FnMut(&ReportId, &[u8]) -> SendOutcome + 'a;
@@ -51,6 +51,15 @@ impl From<OutboxError> for DeliveryError {
     }
 }
 
+/// What came of sending one report.
+#[derive(Debug)]
+pub struct Delivery {
+    pub outcome: SendOutcome,
+    /// Why the report is still in the outbox although it is done with. It
+    /// goes again at the next start, under the same ID.
+    pub not_removed: Option<OutboxError>,
+}
+
 /// Sends the ready report `id`. It is in the outbox before this waits for any
 /// other sending, so closing Studio meanwhile doesn't lose it. The ready copy
 /// is left to the caller to remove.
@@ -59,7 +68,7 @@ pub fn send_ready(
     outbox: &Outbox,
     id: &ReportId,
     post: &mut Post<'_>,
-) -> Result<SendOutcome, DeliveryError> {
+) -> Result<Delivery, DeliveryError> {
     outbox.keep(id, &ready.envelope(id)?)?;
     Ok(send_waiting(outbox, id, post)?)
 }
@@ -70,16 +79,22 @@ pub fn send_waiting(
     outbox: &Outbox,
     id: &ReportId,
     post: &mut Post<'_>,
-) -> Result<SendOutcome, OutboxError> {
+) -> Result<Delivery, OutboxError> {
     let _turn = outbox.take_turn()?;
     let Some(envelope) = outbox.read(id)? else {
-        return Ok(SendOutcome::NoLongerWaiting);
+        return Ok(Delivery {
+            outcome: SendOutcome::NoLongerWaiting,
+            not_removed: None,
+        });
     };
     let outcome = post(id, &envelope);
-    if matches!(outcome, SendOutcome::Sent | SendOutcome::Refused { .. }) {
-        outbox.remove(id)?;
-    }
-    Ok(outcome)
+    let is_done = matches!(outcome, SendOutcome::Sent | SendOutcome::Refused { .. });
+    // A file that stays doesn't change what the relay said.
+    let not_removed = is_done.then(|| outbox.remove(id).err()).flatten();
+    Ok(Delivery {
+        outcome,
+        not_removed,
+    })
 }
 
 /// What [`send_all`] did.
@@ -94,22 +109,40 @@ pub struct AllSent {
     pub problems: Vec<OutboxError>,
 }
 
-/// Sends every waiting report, oldest first, as when Studio starts. Stops
-/// posting at the first that doesn't arrive, since the next would go the same
-/// way. Only then are the ones that have waited too long removed, so each has
-/// had one more try.
+/// Sends every waiting report, oldest first, as when Studio starts, until
+/// there is no connection or the relay has had enough. Then removes the ones
+/// that have waited too long: of those tried, so each has had one more try,
+/// and any that is too old for Sentry, which is not tried
+/// ([`outbox::is_too_old_to_send`]).
 pub fn send_all(outbox: &Outbox, now_unix_secs: i64, post: &mut Post<'_>) -> AllSent {
     let mut done = AllSent::default();
+    let mut not_arrived = Vec::new();
     for report in outbox.waiting() {
-        match send_waiting(outbox, &report.id, post) {
-            Ok(SendOutcome::Sent) => done.sent.push(report),
-            Ok(SendOutcome::Refused { .. }) => done.refused.push(report),
-            Ok(SendOutcome::NotYet { .. }) => break,
-            Ok(SendOutcome::NoLongerWaiting) => {}
-            Err(e) => done.problems.push(e),
+        if outbox::is_too_old_to_send(&report, now_unix_secs) {
+            continue;
+        }
+        let delivery = match send_waiting(outbox, &report.id, post) {
+            Ok(delivery) => delivery,
+            Err(e) => {
+                done.problems.push(e);
+                continue;
+            }
+        };
+        done.problems.extend(delivery.not_removed);
+        match delivery.outcome {
+            SendOutcome::Sent => done.sent.push(report),
+            SendOutcome::Refused { .. } => done.refused.push(report),
+            SendOutcome::NoLongerWaiting => {}
+            SendOutcome::NotYet { reason, .. } => {
+                not_arrived.push(report.id);
+                // Without these two the fault can be this one report's.
+                if matches!(reason, NotYet::NoConnection | NotYet::TooMany) {
+                    break;
+                }
+            }
         }
     }
-    let (dropped, problems) = outbox.drop_old(now_unix_secs);
+    let (dropped, problems) = outbox.drop_old(now_unix_secs, &not_arrived);
     done.dropped = dropped;
     done.problems.extend(problems);
     done
@@ -119,14 +152,17 @@ pub fn send_all(outbox: &Outbox, now_unix_secs: i64, post: &mut Post<'_>) -> All
 mod tests {
     use super::super::outbox::tests::{DAY, envelope, titles};
     use super::*;
-    use crate::problem_report::relay::NotYet;
     use crate::test_support::Scratch;
 
     const NOW: i64 = 1_000 * DAY;
 
     fn not_yet() -> SendOutcome {
+        not_yet_because(NotYet::NoConnection)
+    }
+
+    fn not_yet_because(reason: NotYet) -> SendOutcome {
         SendOutcome::NotYet {
-            reason: NotYet::NoConnection,
+            reason,
             wait_secs: None,
             detail: "x".into(),
         }
@@ -161,7 +197,7 @@ mod tests {
             assert_eq!(bytes, envelope("a", NOW - DAY));
             not_yet()
         });
-        assert_eq!(outcome.unwrap(), not_yet());
+        assert_eq!(outcome.unwrap().outcome, not_yet());
         assert_eq!(titles(&outbox.waiting()), ["a"]);
         send_waiting(&outbox, id, &mut |_, _| SendOutcome::Sent).unwrap();
         assert!(outbox.waiting().is_empty());
@@ -176,7 +212,7 @@ mod tests {
         let dir = Scratch::new("delivery_gone");
         let (outbox, _) = outbox(&dir, &[("a", 1)]);
         let outcome = send_waiting(&outbox, &ReportId::random(), &mut |_, _| unreachable!());
-        assert_eq!(outcome.unwrap(), SendOutcome::NoLongerWaiting);
+        assert_eq!(outcome.unwrap().outcome, SendOutcome::NoLongerWaiting);
     }
 
     #[test]
@@ -196,7 +232,8 @@ mod tests {
             assert_eq!(titles(&outbox.waiting()), ["mine"]);
             assert!(!sending.is_finished());
             drop(turn);
-            assert_eq!(sending.join().unwrap().unwrap(), SendOutcome::Sent);
+            let delivery = sending.join().unwrap().unwrap();
+            assert_eq!(delivery.outcome, SendOutcome::Sent);
         });
         assert!(outbox.waiting().is_empty());
     }
@@ -241,6 +278,64 @@ mod tests {
             .unwrap();
         let done = send_all(&outbox, NOW, &mut |_, _| SendOutcome::Sent);
         assert_eq!(titles(&done.sent), ["old", "new"]);
+        assert!(done.dropped.is_empty());
+    }
+
+    #[test]
+    fn one_report_the_relay_cannot_take_now_does_not_stop_the_others() {
+        let dir = Scratch::new("delivery_one_bad");
+        let (outbox, ids) = outbox(&dir, &[("bad", 16), ("fine", 15)]);
+        let done = send_all(&outbox, NOW, &mut |id, _| {
+            if *id == ids[0] {
+                not_yet_because(NotYet::Unavailable)
+            } else {
+                SendOutcome::Sent
+            }
+        });
+        assert_eq!(titles(&done.sent), ["fine"]);
+        assert_eq!(titles(&done.dropped), ["bad"]);
+    }
+
+    #[test]
+    fn an_old_report_that_was_not_tried_stays() {
+        for reason in [NotYet::NoConnection, NotYet::TooMany] {
+            let dir = Scratch::new("delivery_untried");
+            let (outbox, _) = outbox(&dir, &[("first", 16), ("second", 15)]);
+            let mut posts = 0;
+            let done = send_all(&outbox, NOW, &mut |_, _| {
+                posts += 1;
+                not_yet_because(reason)
+            });
+            assert_eq!(posts, 1);
+            assert_eq!(titles(&done.dropped), ["first"]);
+            assert_eq!(titles(&outbox.waiting()), ["second"]);
+        }
+    }
+
+    #[test]
+    fn a_report_too_old_for_sentry_is_dropped_and_never_called_sent() {
+        let dir = Scratch::new("delivery_too_old");
+        let (outbox, _) = outbox(&dir, &[("ancient", 31), ("old", 29)]);
+        let done = send_all(&outbox, NOW, &mut |_, _| SendOutcome::Sent);
+        assert_eq!(titles(&done.sent), ["old"]);
+        assert_eq!(titles(&done.dropped), ["ancient"]);
+    }
+
+    #[test]
+    fn a_report_that_arrived_is_sent_even_when_its_file_stays() {
+        let dir = Scratch::new("delivery_not_removed");
+        let (outbox, ids) = outbox(&dir, &[("a", 15)]);
+        // A folder in the file's place, put there while it is sent, can't be
+        // removed as a file.
+        let path = outbox.path(&ids[0]);
+        let mut block = |_: &ReportId, _: &[u8]| {
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            SendOutcome::Sent
+        };
+        let done = send_all(&outbox, NOW, &mut block);
+        assert_eq!(titles(&done.sent), ["a"]);
+        assert_eq!(done.problems.len(), 1);
         assert!(done.dropped.is_empty());
     }
 }

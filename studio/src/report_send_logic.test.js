@@ -55,6 +55,12 @@ describe('what came of sending', () => {
     expect(R.SEND_REFUSED).not.toContain('kept');
   });
 
+  it('a refused report the form no longer holds is said to be gone', () => {
+    const text = outcomeText(ID, { status: 'refused' }, { id: ID, written_unix_secs: 1798189200 });
+    expect(text).toMatch(/3f2a9c1e.*removed\. Please report it again\.$/);
+    expect(text).not.toContain('Save report');
+  });
+
   it('one that is gone is not called sent', () => {
     expect(outcomeText(ID, { status: 'no_longer_waiting' })).toBe(R.NO_LONGER_WAITING);
   });

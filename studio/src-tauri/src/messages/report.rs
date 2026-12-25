@@ -90,7 +90,7 @@ pub fn not_ready(err: impl Display) -> String {
 
 /// The line logged when a report that was ready could not be removed.
 pub fn ready_not_removed(err: impl Display) -> String {
-    format!("[report] The report that was ready could not be removed: {err}")
+    format!("[report] {err}")
 }
 
 /// The line logged when a report starts to be sent.

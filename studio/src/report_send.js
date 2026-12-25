@@ -190,17 +190,39 @@ export function createReportSending(form, deps) {
     return whileBusy(async () => {
       showResult('', null);
       form.setProgress({ indeterminate: true, text: R.STATUS_SENDING });
-      const outcome = await send(id, ({ id: which, sent_bytes: sent, total_bytes: total }) => {
+      const outcome = await sendOrKeep(id, send, ({ id: which, sent_bytes: sent, total_bytes: total }) => {
         if (which !== id) return; // one of the start's, which this waits for
         const pct = total > 0 ? Math.round((sent / total) * 100) : 100;
         // All of it is up: what is left is the answer.
         form.setProgress(pct < 100 ? { pct, text: R.statusSending(pct) } : { indeterminate: true, text: R.STATUS_WAITING_ANSWER });
       });
       form.hideProgress();
-      showResult(outcomeText(id, outcome), outcome.status === 'sent' ? shortId(id) : null);
+      const goneReport = formHolds(id) ? null : waiting.find((w) => w.id === id);
+      showResult(outcomeText(id, outcome, goneReport), outcome.status === 'sent' ? shortId(id) : null);
       settleForm(id, outcome);
       await readWaiting();
     }, R.sendFailed);
+  }
+
+  /** `send`, but when it fails after the report was kept, the report is one
+   *  of the waiting ones: Don't send would no longer stop it, Delete does. */
+  async function sendOrKeep(id, send, onProgress) {
+    try {
+      return await send(id, onProgress);
+    } catch (err) {
+      await readWaiting();
+      if (ready?.report.id === id && waiting.some((w) => w.id === id)) {
+        kept = { id, form: ready.form };
+        dropReady();
+      }
+      throw err;
+    }
+  }
+
+  /** Whether the form still says what the report `id` does. */
+  function formHolds(id) {
+    if (ready?.report.id === id) return true;
+    return kept?.id === id && sameReportForm(kept.form, form.snapshot());
   }
 
   /** Notes what an outcome means for the form: its report arrived, or it is

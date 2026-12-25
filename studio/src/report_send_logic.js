@@ -61,11 +61,14 @@ export function waitText(secs) {
 
 /** What came of sending the report `id`, for the dialog: `outcome` is the
  *  backend's `{ status: 'sent' | 'not_yet' | 'refused' | 'no_longer_waiting',
- *  reason, wait_secs }`. */
-export function outcomeText(id, outcome) {
+ *  reason, wait_secs }`. `goneReport` is the waiting report's row when the
+ *  form no longer holds it: refused, it is gone, so Save can't help. */
+export function outcomeText(id, outcome, goneReport = null) {
   const R = STRINGS.REPORT;
   if (outcome.status === 'sent') return R.sent(shortId(id));
-  if (outcome.status === 'refused') return R.SEND_REFUSED;
+  if (outcome.status === 'refused') {
+    return goneReport ? R.waitingRefused(fileDateText(goneReport.written_unix_secs), shortId(id)) : R.SEND_REFUSED;
+  }
   if (outcome.status === 'no_longer_waiting') return R.NO_LONGER_WAITING;
   const why = {
     no_connection: R.NOT_SENT_NO_CONNECTION,

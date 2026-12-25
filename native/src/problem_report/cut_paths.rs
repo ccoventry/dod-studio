@@ -14,10 +14,15 @@
 //! `Match 1`), and a network PC named alone becomes [`NETWORK_PC`]. Inside
 //! quotes the end is known, and the whole path goes.
 //!
-//! What stays as it is: a web address, a relative path that names no file
-//! (`dod/maps`, which can't be told from "kills/deaths"), and, without quotes,
-//! the first words of a relative path whose first folder has spaces in its
-//! name (`Jane Doe\clips\a.mp4` becomes `Jane a.mp4`).
+//! What stays as it is:
+//! - a web address;
+//! - a relative path that names no file (`dod/maps`, which can't be told from
+//!   "kills/deaths"), and one on a drive with no separator after it
+//!   (`D:Jane\clips`), which Studio never writes;
+//! - without quotes, the first words of a relative path whose first folder has
+//!   spaces in its name (`Jane Doe\clips\a.mp4` becomes `Jane a.mp4`);
+//! - without quotes, what follows a file's name and one of [`LINKING_WORDS`]
+//!   (`D:\a.zip from Jane\b`), which reads as the start of another path.
 
 use super::scrub::{OTHER_USER_PLACEHOLDER, separator_len, separators_len};
 
@@ -70,6 +75,13 @@ const FILE_EXTENSIONS: [&str; 45] = [
     "webp",
     "xml",
     "zip",
+];
+
+/// The words that can stand between two paths: after a file's name and one of
+/// these, the next `\` belongs to another path (`a.dem and dod\maps\x.bsp`).
+const LINKING_WORDS: [&str; 16] = [
+    "and", "as", "at", "by", "for", "from", "in", "into", "is", "of", "on", "or", "over", "to",
+    "was", "with",
 ];
 
 /// What a network PC named without a folder (`\\PC`) is replaced with.
@@ -146,22 +158,51 @@ fn web_address_len(rest: &str) -> Option<usize> {
 /// more often an escape (`\\n`).
 const MIN_PC_NAME_LEN: usize = 3;
 
-/// The byte length of `\\PC` (or with doubled backslashes) at the start of
-/// `rest`, separators after it included, when no folder follows.
+/// The byte length of `\\PC` or `\\?\UNC\PC` (or with doubled backslashes) at
+/// the start of `rest`, separators after it included, when no folder follows.
 fn network_pc_len(rest: &str) -> Option<usize> {
-    let lead = rest.bytes().take_while(|&b| b == b'\\').count();
-    let name = rest[lead..]
-        .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-        .count();
-    if lead < 2 || name < MIN_PC_NAME_LEN {
+    let backslashes = |text: &str| text.bytes().take_while(|&b| b == b'\\').count();
+    let mut lead = backslashes(rest);
+    if lead < 2 {
         return None;
     }
-    let end = lead + name + separators_len(&rest[lead + name..]);
-    let stands_alone = rest[end..].chars().next().is_none_or(|c| {
-        c.is_whitespace() || ends_any_path(c) || matches!(c, ')' | ']' | ',' | '\'')
-    });
-    stands_alone.then_some(end)
+    let device = device_prefix_len(&rest[lead..]);
+    if device > 0 {
+        let share = &rest[lead + device..];
+        if !share
+            .get(..3)
+            .is_some_and(|s| s.eq_ignore_ascii_case("unc"))
+        {
+            return None;
+        }
+        lead += device + 3 + backslashes(&share[3..]);
+    }
+    let is_in_a_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_');
+    let name = &rest[lead..];
+    let name = &name[..name.find(|c| !is_in_a_name(c)).unwrap_or(name.len())];
+    if name.chars().count() < MIN_PC_NAME_LEN {
+        return None;
+    }
+    let end = lead + name.len();
+    // `\\PC.example.com` too, but not the full stop of a sentence.
+    let domain = rest[end..]
+        .split(|c| !(is_in_a_name(c) || c == '.'))
+        .next()
+        .map_or(0, |t| t.trim_end_matches('.').len());
+    let end = end + domain;
+    match separators_len(&rest[end..]) {
+        0 => Some(end),
+        seps => {
+            let after = &rest[end + seps..];
+            let has_folder = after.starts_with(|c: char| !c.is_whitespace() && !ends_a_name(c));
+            (!has_folder).then_some(end + seps)
+        }
+    }
+}
+
+/// Whether `c` right after a separator says that no folder follows.
+fn ends_a_name(c: char) -> bool {
+    ends_any_path(c) || matches!(c, ')' | ']' | '}' | ',' | ';' | '\'' | '`' | '”')
 }
 
 /// How a path starts, which decides how sure we are that it is one.
@@ -175,14 +216,17 @@ struct Lead {
     spaces: bool,
 }
 
-/// A path from a lone `/` needs this many names: `/TAG/Bob` is a player.
+/// A path from a lone `/` or `\` needs this many names, or a file's:
+/// `/TAG/Bob` is a player.
 const MIN_NAMES_FROM_A_SLASH: usize = 3;
 
 /// Where the last name of the path at the start of `rest` begins, or `None`
 /// when no path with a folder in it starts there. `before` is the character
 /// before it, whose closing partner ends the path.
 fn path_name_at(rest: &str, before: Option<char>) -> Option<usize> {
-    let quoted = quoted_len(rest, before).map(|len| &rest[..len]);
+    let quoted = quoted_len(rest, before)
+        .map(|len| &rest[..len])
+        .filter(|text| is_one_path(text));
     let text = quoted.unwrap_or(rest);
     let lead = rooted_lead(text)
         .or_else(|| quoted.and_then(quoted_relative_lead))
@@ -209,6 +253,17 @@ fn quoted_len(rest: &str, before: Option<char>) -> Option<usize> {
         .find(|&(at, c)| c == closer && closes_here(&rest[at + c.len_utf8()..]))
         // The backslash of an escaped quote (`\"`) is not the path's.
         .map(|(at, _)| rest[..at].strip_suffix('\\').map_or(at, str::len))
+}
+
+/// Whether the text between two quotes is a path and nothing else: after its
+/// drive it holds nothing that Windows allows in no name, and no blank stands
+/// where the first folder should (`D:\ is full`).
+fn is_one_path(text: &str) -> bool {
+    let after_root = &text[root_len(text)..];
+    !after_root.starts_with(char::is_whitespace)
+        && !after_root
+            .replace(OTHER_USER_PLACEHOLDER, "")
+            .contains(ends_any_path)
 }
 
 /// Whether a closing mark with `after` behind it closes: one right before a
@@ -240,22 +295,12 @@ fn rooted_lead(rest: &str) -> Option<Lead> {
             spaces: true,
         })
     };
-    let file_len = if rest
-        .get(..5)
-        .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
-    {
-        5
-    } else {
-        0
-    };
-    let seps = separators_len(&rest[file_len..]);
-    let after = &rest[file_len + seps..];
-    let device = device_prefix_len(after);
-    let drive = drive_len(&after[device..]);
-    let start = file_len + seps + device + drive;
-    if drive > 0 || (seps > 0 && (file_len > 0 || device > 0)) {
+    let start = root_len(rest);
+    if start > 0 {
         return sure(start);
     }
+    let seps = separators_len(rest);
+    let after = &rest[seps..];
     if let Some(len) = variable_or_dots_len(rest) {
         return sure(len);
     }
@@ -269,16 +314,30 @@ fn rooted_lead(rest: &str) -> Option<Lead> {
     if seps == 0 || !has_folder {
         return None;
     }
-    let names_without_a_file = match (seps, rest.starts_with('\\')) {
-        (1, true) => None,
-        (1, false) => Some(MIN_NAMES_FROM_A_SLASH),
-        _ => Some(1),
-    };
     Some(Lead {
         len: seps,
-        names_without_a_file,
+        names_without_a_file: Some(if seps == 1 { MIN_NAMES_FROM_A_SLASH } else { 1 }),
         spaces: true,
     })
+}
+
+/// The byte length of what `rest` starts with up to a drive's first folder
+/// (`D:\`, `\\?\D:\`, `file:///D:/`), or of `\\?\` or `file://` alone; 0 when
+/// it starts with none of these.
+fn root_len(rest: &str) -> usize {
+    let is_file = rest
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
+    let file = if is_file { 5 } else { 0 };
+    let seps = separators_len(&rest[file..]);
+    let after = &rest[file + seps..];
+    let device = device_prefix_len(after);
+    let drive = drive_len(&after[device..]);
+    if drive > 0 || (seps > 0 && (file > 0 || device > 0)) {
+        file + seps + device + drive
+    } else {
+        0
+    }
 }
 
 /// The byte length of `?\` or `.\` at the start of `rest`, what a `\\?\` or
@@ -294,7 +353,7 @@ fn device_prefix_len(rest: &str) -> usize {
 }
 
 /// The byte length of a drive and the separators after it at the start of
-/// `rest` (`D:\`, `D:\\`, `D%3A%5C`), or 0.
+/// `rest` (`D:\`, `D:\\`, `D%3A%5C`, ffmpeg's `D\:/`), or 0.
 fn drive_len(rest: &str) -> usize {
     if !rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
         return 0;
@@ -302,6 +361,8 @@ fn drive_len(rest: &str) -> usize {
     let after = &rest[1..];
     let colon = if after.starts_with(':') {
         1
+    } else if after.starts_with("\\:") {
+        2
     } else if after
         .get(..3)
         .is_some_and(|t| t.eq_ignore_ascii_case("%3a"))
@@ -458,6 +519,10 @@ enum FileName {
 /// [`FILE_EXTENSIONS`].
 fn file_name(name: &str) -> FileName {
     for (dot, _) in name.match_indices('.') {
+        // No file is named only by its kind (`HLTV .dem files`).
+        if name[..dot].is_empty() || name[..dot].ends_with(char::is_whitespace) {
+            continue;
+        }
         let after = &name[dot + 1..];
         let len = after
             .bytes()
@@ -490,7 +555,9 @@ const MAX_UNIT_LEN: usize = 6;
 /// Whether the text of a name says that its path ended inside it and what
 /// follows is something else: another path (`b to ..\`, `b to %TEMP%\`,
 /// `b to \\PC\`), a count (`b (3/40)`), a speed (`b, 40 MB/s`) or "and/or".
-fn ends_before_its_separator(name: &str, after: &str) -> bool {
+/// `rest` starts at the name's separator. A count or a speed is written with
+/// `/`: `Clips 2025\2026\` is two folders.
+fn ends_before_its_separator(name: &str, rest: &str) -> bool {
     let Some(blank) = name.rfind(char::is_whitespace) else {
         return false;
     };
@@ -501,6 +568,9 @@ fn ends_before_its_separator(name: &str, after: &str) -> bool {
     if word.len() > 2 && word.starts_with('%') && word.ends_with('%') {
         return true;
     }
+    let Some(after) = rest.strip_prefix('/') else {
+        return false;
+    };
     let ends_with = |unit: &str| {
         after
             .strip_prefix(unit)
@@ -517,7 +587,25 @@ fn ends_before_its_separator(name: &str, after: &str) -> bool {
         .unwrap_or(after.len());
     is_number(count)
         && next > 0
+        && separator_len(&after[next..]) == 0
         && !after[next..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Whether a name that starts with a file's (`a.dem and dod`) ends its path
+/// there although a separator follows, because that one is another path's:
+/// it is a `/` in a path written with `\`, or a linking word or a mark stands
+/// before the last word. Otherwise the name is a folder's (`ktp.zip
+/// (unpacked)`).
+fn ends_after_its_file(name: &str, separator: char, path_separator: Option<char>) -> bool {
+    if separator == '/' && path_separator == Some('\\') {
+        return true;
+    }
+    let Some(blank) = name.rfind(char::is_whitespace) else {
+        return false;
+    };
+    let before = name[..blank].trim_end();
+    before.ends_with([',', ';', '=', '-', '+', '&'])
+        || LINKING_WORDS.contains(&before.rsplit(char::is_whitespace).next().unwrap_or(before))
 }
 
 /// A path's last name.
@@ -534,6 +622,7 @@ fn walk(rest: &str, lead: &Lead, end: &End) -> Option<Walked> {
     let guessed = matches!(end, End::Guessed(_));
     let mut at = lead.len;
     let mut last: Option<Walked> = None;
+    let mut path_separator = rest[..at].chars().rfind(|c| matches!(c, '\\' | '/'));
     loop {
         let name = name_at(rest, at, lead, end);
         // A path that ended with a separator (`D:\demos\ and more`).
@@ -546,12 +635,19 @@ fn walk(rest: &str, lead: &Lead, end: &End) -> Option<Walked> {
             names_a_file: file != FileName::No,
             names: last.map_or(0, |l| l.names) + 1,
         };
-        let next = at + name.text.len() + name.separators;
+        let name_end = at + name.text.len();
+        let next = name_end + name.separators;
+        let Some(separator) = rest[name_end..next].chars().next() else {
+            return Some(here);
+        };
         let ended = guessed
-            && (file == FileName::ThenText || ends_before_its_separator(name.text, &rest[next..]));
-        if name.separators == 0 || ended {
+            && (ends_before_its_separator(name.text, &rest[name_end..])
+                || (file == FileName::ThenText
+                    && ends_after_its_file(name.text, separator, path_separator)));
+        if ended {
             return Some(here);
         }
+        path_separator = Some(separator);
         last = Some(here);
         at = next;
     }
@@ -711,6 +807,55 @@ mod tests {
     }
 
     #[test]
+    fn quoted_text_that_is_more_than_a_path_keeps_the_rest() {
+        check(&[
+            (
+                r#""message": "D:\\Jane\\a.dem: 3/40 done""#,
+                r#""message": "a.dem: 3/40 done""#,
+            ),
+            (r#""D:\ is full 3/4""#, r#""D:\ is full 3/4""#),
+            (r#""D:\Users\<user>\a b\c.dem""#, r#""c.dem""#),
+        ]);
+    }
+
+    #[test]
+    fn folders_named_with_numbers_are_no_count() {
+        check(&[
+            (
+                r"Scanning D:\Clips 2025\2026\Jane Doe\take 1",
+                "Scanning take 1",
+            ),
+            (r"D:\Demos 2026\12\25\Jane Doe\match", "match"),
+            ("D:/KTP season 8/8/Jane Doe/a.dem", "a.dem"),
+            (r"D:\KTP 8\8", "8"),
+        ]);
+    }
+
+    #[test]
+    fn a_folder_with_a_files_extension_in_its_name_does_not_end_the_path() {
+        check(&[
+            (
+                r"Scanning D:\HLTV .dem files\Jane Doe\2026",
+                "Scanning 2026",
+            ),
+            (r"D:\ktp.zip (unpacked)\Jane Doe\demos", "demos"),
+            (r"D:\ktp.zip unpacked\Jane\b.dem is open", "b.dem is open"),
+            ("D:/ktp.zip (unpacked)/Jane/b.dem", "b.dem"),
+            (r"D:\ktp\a.dem kills/deaths", "a.dem kills/deaths"),
+            (r"D:\ktp\a.dem, dod\maps\b.bsp", "a.dem, b.bsp"),
+            (r"D:\ktp\a.dem to clips\b.dem", "a.dem to b.dem"),
+        ]);
+    }
+
+    #[test]
+    fn a_path_from_the_root_or_with_ffmpegs_colon_is_cut() {
+        check(&[
+            (r"in \Users\Jane\clips", "in clips"),
+            (r"subtitles='D\:/Jane Doe/subs/a.ass'", "subtitles='a.ass'"),
+        ]);
+    }
+
+    #[test]
     fn a_bracket_in_a_folders_name_does_not_end_the_path() {
         check(&[
             (r"[D:\Clips\[2026] scrims\Jane] ok", "[Jane] ok"),
@@ -725,6 +870,12 @@ mod tests {
             (r"(\\NAS-Jane\) is off", "(<network PC>) is off"),
             (r#""\\\\NAS-Jane""#, r#""<network PC>""#),
             (r"\\NAS-Jane\demos", "demos"),
+            (r"\\NAS-Jane; next", "<network PC>; next"),
+            (r"\\NAS-Jane!", "<network PC>!"),
+            (r"lost \\NÄS-Jane.", "lost <network PC>."),
+            (r"\\nas.jane.example.com is off", "<network PC> is off"),
+            (r"\\?\UNC\NAS-Jane", "<network PC>"),
+            (r"\\?\UNC\NAS-Jane\a b\c.dem", "c.dem"),
         ]);
     }
 

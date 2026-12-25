@@ -5,6 +5,7 @@
 //! nothing. What is in the file is exactly what is sent. When one goes out is
 //! [`super::delivery`]'s to say.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -13,15 +14,22 @@ use super::envelope::{ReportId, summary};
 use crate::messages::problem_report as msg;
 
 /// How long a report waits before it is dropped unsent, as for an unanswered
-/// crash (`crash_notices::KEEP_DAYS`). Sentry refuses an event over 30 days
-/// old.
+/// crash (`crash_notices::KEEP_DAYS`).
 pub const KEEP_DAYS: i64 = 14;
+
+/// Sentry takes no event older than this, so a report this old is not tried.
+const MAX_SENTRY_DAYS: i64 = 30;
 const SECS_PER_DAY: i64 = 24 * 60 * 60;
 
 const EXTENSION: &str = "envelope";
 
 /// Held open and locked while a report is sent ([`Outbox::take_turn`]).
 const TURN_FILE_NAME: &str = "sending.lock";
+
+/// How often a file that can't be removed is tried again, and how long after:
+/// a virus scanner or a search index can hold a new file for a moment.
+const REMOVE_RETRIES: u32 = 5;
+const REMOVE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The most characters of a report's first line the list shows.
 const MAX_TITLE_CHARS: usize = 80;
@@ -89,17 +97,18 @@ impl Outbox {
         Self { dir }
     }
 
-    fn path(&self, id: &ReportId) -> PathBuf {
+    pub(super) fn path(&self, id: &ReportId) -> PathBuf {
         self.dir.join(id.as_str()).with_extension(EXTENSION)
     }
 
     /// Keeps `envelope` as the report `id`. Written under a temporary name
-    /// first, so a half-written report is never sent.
+    /// first and flushed to the disk, so a half-written report is never sent
+    /// and a power cut doesn't leave an empty one.
     pub fn keep(&self, id: &ReportId, envelope: &[u8]) -> Result<(), OutboxError> {
         let path = self.path(id);
         let partial = path.with_extension("part");
         std::fs::create_dir_all(&self.dir)
-            .and_then(|()| std::fs::write(&partial, envelope))
+            .and_then(|()| write_to_disk(&partial, envelope))
             .and_then(|()| std::fs::rename(&partial, &path))
             .map_err(|source| {
                 // Our own temporary file: removing it is cleanup.
@@ -124,7 +133,13 @@ impl Outbox {
     pub fn take_turn(&self) -> Result<std::fs::File, OutboxError> {
         let path = self.dir.join(TURN_FILE_NAME);
         std::fs::create_dir_all(&self.dir)
-            .and_then(|()| std::fs::File::create(&path))
+            .and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&path)
+            })
             .and_then(|file| file.lock().map(|()| file))
             .map_err(|source| OutboxError::Write { path, source })
     }
@@ -153,17 +168,24 @@ impl Outbox {
     }
 
     /// Removes the reports written more than [`KEEP_DAYS`] days before
-    /// `now_unix_secs` and returns them, so the caller can say so, with any
-    /// that could not be removed. A file that is no whole report (a crash
+    /// `now_unix_secs` that are among `tried` or too old to be tried, and
+    /// returns them, so the caller can say so, with any that could not be
+    /// removed. A file that is no whole report (a crash
     /// while it was written) goes when it is that old too: it can hold logs,
     /// and nothing else would ever remove it.
-    pub fn drop_old(&self, now_unix_secs: i64) -> (Vec<WaitingReport>, Vec<OutboxError>) {
+    pub fn drop_old(
+        &self,
+        now_unix_secs: i64,
+        tried: &[ReportId],
+    ) -> (Vec<WaitingReport>, Vec<OutboxError>) {
         let oldest = now_unix_secs - KEEP_DAYS * SECS_PER_DAY;
         let waiting = self.waiting();
         let mut problems = self.remove_old_leftovers(&waiting, oldest);
         let mut dropped = Vec::new();
         for report in waiting {
-            if report.written_unix_secs >= oldest {
+            let had_its_try =
+                tried.contains(&report.id) || is_too_old_to_send(&report, now_unix_secs);
+            if report.written_unix_secs >= oldest || !had_its_try {
                 continue;
             }
             match self.remove(&report.id) {
@@ -193,10 +215,28 @@ impl Outbox {
     }
 }
 
+/// Whether Sentry would no longer take `report`.
+pub fn is_too_old_to_send(report: &WaitingReport, now_unix_secs: i64) -> bool {
+    report.written_unix_secs < now_unix_secs - MAX_SENTRY_DAYS * SECS_PER_DAY
+}
+
+fn write_to_disk(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 fn remove_if_there(path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    let mut tries_left = REMOVE_RETRIES;
+    loop {
+        match std::fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) if tries_left > 0 => {
+                tries_left -= 1;
+                std::thread::sleep(REMOVE_RETRY_AFTER);
+            }
+            result => return result,
+        }
     }
 }
 
@@ -281,13 +321,13 @@ pub(super) mod tests {
         let outbox = Outbox::at(dir.path().to_path_buf());
         let now = 100 * SECS_PER_DAY;
         let limit = now - KEEP_DAYS * SECS_PER_DAY;
-        outbox
-            .keep(&ReportId::random(), &envelope("old", limit - 1))
-            .unwrap();
+        let id = ReportId::random();
+        outbox.keep(&id, &envelope("old", limit - 1)).unwrap();
+        assert!(outbox.drop_old(now, &[]).0.is_empty());
         outbox
             .keep(&ReportId::random(), &envelope("kept", limit))
             .unwrap();
-        let (dropped, problems) = outbox.drop_old(now);
+        let (dropped, problems) = outbox.drop_old(now, &[id]);
         assert_eq!(titles(&dropped), ["old"]);
         assert!(problems.is_empty());
         assert_eq!(titles(&outbox.waiting()), ["kept"]);
@@ -308,7 +348,7 @@ pub(super) mod tests {
         };
         let old = [file("a.part", 15), file("b.envelope", 15)];
         let new = file("c.part", 1);
-        assert!(outbox.drop_old(now).1.is_empty());
+        assert!(outbox.drop_old(now, &[]).1.is_empty());
         assert!(old.iter().all(|path| !path.exists()));
         assert!(new.exists());
         assert!(dir.path().join(TURN_FILE_NAME).exists());

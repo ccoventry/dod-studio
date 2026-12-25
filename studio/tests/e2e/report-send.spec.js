@@ -165,6 +165,33 @@ test('a refused report says to save it, and an error leaves it ready', async ({ 
   await expect(page.locator('#report-save-btn')).toBeEnabled();
 });
 
+test('a refused report from an earlier session is said to be gone', async ({ page }) => {
+  await page.addInitScript((id) => {
+    window.__waiting = [{ id, title: 'It froze', written_unix_secs: 1798189200 }];
+    window.__mockInvokeHandlers.send_waiting_report = () => { window.__waiting = []; return { status: 'refused', detail: 'x' }; };
+  }, ID);
+  await openDialog(page);
+  await page.locator('#report-waiting-list button').first().click();
+  await expect(page.locator('#report-send-result')).toContainText('was not accepted and has been removed. Please report it again.');
+  await expect(page.locator('#report-send-result')).not.toContainText('Save report');
+  await expect(page.locator('#report-waiting')).toBeHidden();
+});
+
+test('a report that was kept before sending failed is listed and no longer ready', async ({ page }) => {
+  await openDialog(page);
+  await getReady(page);
+  await page.evaluate((id) => {
+    window.__mockInvokeHandlers.send_ready_report = () => {
+      window.__waiting = [{ id, title: 'It froze', written_unix_secs: 1798189200 }];
+      throw new Error('disk full');
+    };
+  }, ID);
+  await page.locator('#report-send-now-btn').click();
+  await expect(page.locator('#report-waiting-list li')).toHaveCount(1);
+  await expect(page.locator('#report-ready')).toBeHidden();
+  await expect(page.locator('#report-send-btn')).toBeDisabled();
+});
+
 test('a crash dump too large to send says so on its row and when the report is ready', async ({ page }) => {
   await page.addInitScript(() => {
     const prepare = window.__mockInvokeHandlers.prepare_report;
