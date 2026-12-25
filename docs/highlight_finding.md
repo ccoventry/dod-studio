@@ -109,27 +109,31 @@ Twice, kills from the HLTV demos were judged from in-game pictures before the sc
 The first 32 set the 16 units and showed three faults, since fixed: a crouched killer's eyes were 10 units
 too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), the way to an edge read wrong when
 the bullet met the wall at an angle, and a hole on the front of a solid, left by another bullet, counted as
-one through it. The fixed script then ran on 29 kills it had never been scored on (2026-12-25):
+one through it. The fixed script then ran on 29 others (2026-12-25), 4 of them noted kills it had met in
+a POV demo:
 
 | The fixed script said | Pictures: wall | Pictures: corner or door frame |
 |---|---|---|
 | Wall (17) | 16 | 1 |
 | Corner (12) | 2 | 10 |
 
-5 of the 29 verdicts were close calls. What this leaves open:
+Without those 4, all judged a wall, it is 12 of 13 and 10 of 12. 5 of the 29 verdicts were close calls. What
+this leaves open:
 
 - **Only walls and corners were drawn**, 4 units or more from an edge, so these 29 don't test the
-  see-through and plain-view answers. On the first 32 no kill judged see-through or open is a wall any more,
-  but the faults were found on those.
+  see-through and plain-view answers. None lies 9 to 11, 16 to 19 or 33 to 47 units in, and they were drawn by
+  distance, so 16 of 17 is not a rate for all 102. On the first 32, where the faults were found, 6 of its 7
+  walls are now right and no kill judged see-through or open is one.
 - **The wall that looked like a corner** is 49 units from an edge by the map and about 8 in the picture. On a
   made-up map the script says the same when more wall stands right behind a corner. Not yet looked at on the
   real map.
-- **12 to 15 units is a toss-up**: of the 7 kills there in both sets, 3 were judged a wall and 4 a corner. Only
-  11 of the 865 fall there.
+- **12 to 15 units is a toss-up**: of the 7 kills there in both sets, 3 were judged a wall and 4 a corner. The
+  judge drew the line at about 12, and 2 of the 3 are one player's shots through the same board. Only 11 of
+  the 865 fall there.
 - **Known kills.** The noted kills through a door are all 8 units or more from its edge and the noted corners
   all 4 or less. 6 of the 36 other noted ones end 2 to 11 units from an edge, so they read as corners. Of the
-  26 kills of #449, none of the real ones is a wall by the script, and one judged not to be is, 64 units from
-  the edge: a window that new pictures show open. Not explained yet.
+  26 kills of #449, none of the 6 real ones the rule marks is a wall by the script, and one judged not to be
+  is, 64 units from the edge: a window that new pictures show open. Not explained yet.
 
 ## Alternatives checked
 
