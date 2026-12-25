@@ -1018,7 +1018,6 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
         native::hlcr::take_meta::SessionMeta::new(manifest.session_id.clone(), manifest.capture_fps)
     };
 
-    let (mut captured, mut listed) = (0, 0);
     for block in blocks.iter().filter(|b| b.captured) {
         let folder = Path::new(&block.take_folder);
         // What the plan held for this block, so the take's length and
@@ -1052,17 +1051,9 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
                 &crate::messages::capture::take_verify_settings_not_recorded(folder.display(), e),
             );
         }
-        captured += 1;
-        listed += usize::from(native::hlcr::kill_list::keep_for_captured_take(
-            folder,
-            &manifest.capture_mode,
-        ));
     }
-    if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
-        log_markdown(&native::messages::render::kill_times_kept_for_obs(
-            listed, captured,
-        ));
-    }
+    let captured = blocks.iter().filter(|b| b.captured).map(|b| &b.take_folder);
+    native::hlcr::kill_list::keep_for_batch(captured.map(Path::new), &manifest.capture_mode);
 }
 
 /// What `check_takes` found: the `capture_takes_verified` payload and the

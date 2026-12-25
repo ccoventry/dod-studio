@@ -632,12 +632,7 @@ impl RenderJob {
             clip,
             tx,
             cancel,
-            kill_times: kill_times::for_render(
-                &take_folder,
-                fps_used,
-                (config.target_codec == RenderCodec::Custom)
-                    .then_some(config.custom_codec_args.as_str()),
-            ),
+            kill_times: kill_times::for_render(&take_folder, fps_used, config.custom_args()),
             config,
             take_folder,
             fps_used,

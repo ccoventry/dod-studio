@@ -192,6 +192,13 @@ impl RenderCodec {
     }
 }
 
+impl RenderConfig {
+    /// The FFmpeg arguments of a Custom codec render, `None` for another codec.
+    pub fn custom_args(&self) -> Option<&str> {
+        (self.target_codec == RenderCodec::Custom).then_some(&*self.custom_codec_args)
+    }
+}
+
 impl Default for RenderConfig {
     fn default() -> Self {
         Self {

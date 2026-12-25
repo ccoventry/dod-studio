@@ -52,17 +52,24 @@ fn keep_for_render_in(
     }
 }
 
-/// Keeps the kill times of the video a batch in `capture_mode`
-/// (`CaptureMode::to_str_id`) just captured into the block folder `block`,
-/// when OBS recorded it: that file can go straight onto a timeline from its
-/// take folder, with no render to carry them. Does nothing for the other
+/// Keeps the kill times of the videos a batch in `capture_mode`
+/// (`CaptureMode::to_str_id`) just captured into the block folders `blocks`,
+/// when OBS recorded them: such a file can go straight onto a timeline from
+/// its take folder, with no render to carry them. Does nothing for the other
 /// modes, whose takes are always rendered first. A list that can't be written
-/// is logged: the capture stands. Returns whether it has one now.
-pub fn keep_for_captured_take(block: &Path, capture_mode: &str) -> bool {
+/// is logged: the capture stands.
+pub fn keep_for_batch<'a>(blocks: impl Iterator<Item = &'a Path>, capture_mode: &str) {
     if capture_mode != CaptureMode::Obs.to_str_id() {
-        return false;
+        return;
     }
-    log_failure(block, keep_for_obs_take_in(&list_dir(), block)).unwrap_or(false)
+    let list = list_dir();
+    let listed: Vec<bool> = blocks
+        .map(|block| log_failure(block, keep_for_obs_take_in(&list, block)).unwrap_or(false))
+        .collect();
+    crate::log_markdown(&crate::messages::render::kill_times_kept_for_obs(
+        listed.iter().filter(|&&kept| kept).count(),
+        listed.len(),
+    ));
 }
 
 fn log_failure<T>(video: &Path, kept: io::Result<T>) -> Option<T> {
