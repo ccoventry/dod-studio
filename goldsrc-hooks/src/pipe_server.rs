@@ -12,7 +12,13 @@
 //! the hook log ([`not_made_line`]).
 
 // Only the 32-bit pipe servers use it; a host build compiles it for the test.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(
+        dead_code,
+        reason = "only the 32-bit pipe servers use it; a host build compiles it for the tests"
+    )
+)]
 
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, HANDLE};
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_FIRST_PIPE_INSTANCE;
