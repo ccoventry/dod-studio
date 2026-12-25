@@ -5,6 +5,8 @@
 # its own EntryPoint, so each is built into its own test program.
 # Runs inside VEGAS: vegas_harness.py builds a copy of the relink script that
 # answers its questions in code and writes its boxes to a file (see its header).
+# kill_markers_in_vegas.py starts a VEGAS and tests the kill marker script on
+# timelines of its own, with nobody clicking (see its header).
 param([string]$Vegas = "C:\Program Files\VEGAS\VEGAS Pro 21.0")
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
