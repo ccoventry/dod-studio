@@ -146,12 +146,31 @@ fn a_stalled_demo_that_is_damaged_too_is_repaired_for_both() {
 /// The packet the recorder's last acknowledgement was for, in [`stall`].
 const HELD: u32 = 1000;
 
-/// A stall as a server writes it: a full packet [`HELD`], then an update for
-/// each packet up to `last` that names it, built on the packet its slot of 64
-/// held by then, as `client data` beside each is. Packet `p` holds the entities
-/// `world(p)`; the packets in `lost` never reached the recorder. Each packet's
-/// clock is its number.
+/// A stall as a server writes it: every update up to `last` names [`HELD`] and
+/// is built on the packet its slot of 64 held by then ([`recorded`]).
 fn stall(last: u32, lost: &[u32], world: impl Fn(u32) -> BTreeSet<u16>) -> Demo {
+    let base_of = |sequence: u32| {
+        let since = sequence - HELD;
+        match since % 64 {
+            0 => sequence,
+            slot if since > 64 => sequence - slot,
+            _ => HELD,
+        }
+    };
+    recorded(last, lost, world, |_| HELD, base_of)
+}
+
+/// A full packet [`HELD`], then an update for each packet `p` up to `last` that
+/// names `name_of(p)` and is built on `base_of(p)`, with client data beside it.
+/// Packet `p` holds the entities `world(p)`; the packets in `lost` never
+/// reached the recorder. Each packet's clock is its number.
+fn recorded(
+    last: u32,
+    lost: &[u32],
+    world: impl Fn(u32) -> BTreeSet<u16>,
+    name_of: impl Fn(u32) -> u32,
+    base_of: impl Fn(u32) -> u32,
+) -> Demo {
     let mut demo = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("parses");
     let frame = demo.directory.entries[1]
         .frames
@@ -176,12 +195,7 @@ fn stall(last: u32, lost: &[u32], world: impl Fn(u32) -> BTreeSet<u16>) -> Demo 
         if lost.contains(&sequence) {
             continue;
         }
-        let since = sequence - HELD;
-        let base = match since % 64 {
-            0 => sequence,
-            slot if since > 64 => sequence - slot,
-            _ => HELD,
-        };
+        let (name, base) = (name_of(sequence), base_of(sequence));
         let (old, new) = (world(base), world(sequence));
         let mut listed: Vec<(u16, Option<Delta>)> = old
             .symmetric_difference(&new)
@@ -191,13 +205,13 @@ fn stall(last: u32, lost: &[u32], world: impl Fn(u32) -> BTreeSet<u16>) -> Demo 
             listed.push((3, Some(moved())));
         }
         listed.sort_by_key(|(e, _)| *e);
-        let mut update = changes(HELD as i32, &listed);
+        let mut update = changes(name as i32, &listed);
         if let EngineMessage::SvcDeltaPacketEntities(update) = &mut update {
             update.entity_count = nbit_num!(new.len(), 16);
         }
         let client_data = SvcClientData {
             has_delta_update_mask: true,
-            delta_update_mask: Some(nbit_num!(HELD & 0xff, 8)),
+            delta_update_mask: Some(nbit_num!(name & 0xff, 8)),
             client_data: Delta::default(),
             weapon_data: None,
         };
@@ -329,7 +343,45 @@ fn a_stall_longer_than_a_name_holds_what_it_declares_whatever_was_lost() {
     ] {
         let mut demo = stall(last, &[lost], greetz1);
         assert_eq!(repaired(&mut demo), [], "{lost} lost, up to {last}");
+        if lost == HELD + 256 {
+            // 63 back by its low byte, and that packet was lost: client data
+            // and update both get the one after it.
+            let nearer = (HELD + 257) & 0xff;
+            let named = names(&demo).into_iter().filter(|(s, _)| *s == HELD + 319);
+            let named: Vec<u32> = named.map(|(_, name)| name.into()).collect();
+            assert_eq!(named, [nearer, nearer]);
+        }
     }
+}
+
+/// A hole too short for a snapshot stays a gap in the repaired copy, with the
+/// updates after it on packets it lost: not a stall to offer a repair for.
+#[test]
+fn a_gap_left_by_a_hole_is_not_taken_for_a_stall() {
+    let world = |packet: u32| -> BTreeSet<u16> {
+        let last = if packet < HELD + 200 { 47 } else { 54 };
+        (1..=last).collect()
+    };
+    let lost: Vec<u32> = (HELD + 300..HELD + 380).collect();
+    let mut demo = recorded(HELD + 599, &lost, world, |p| p - 1, |p| p - 1);
+    entity_count::restate_entity_counts(&mut demo);
+    assert_eq!(stall_stop_secs(&demo), None);
+}
+
+/// Numbers that start over (a new map) jump back, which is no drop.
+#[test]
+fn numbers_that_start_over_are_not_taken_for_a_stall() {
+    let mut demo = stall(HELD + 5, &[], greetz1);
+    let frames = &mut demo.directory.entries[1].frames;
+    let mut map_before = frames[0].clone();
+    if let FrameData::NetworkMessage(packet) = &mut map_before.frame_data {
+        packet.1.sequence_info.incoming_sequence = (HELD + 40) as i32;
+    }
+    // The first update of the new map comes up short.
+    let update = frames.iter_mut().find_map(update_of).expect("an update");
+    update.entity_count = nbit_num!(60, 16);
+    frames.insert(1, map_before);
+    assert_eq!(stall_stop_secs(&demo), None);
 }
 
 /// Nothing arrived for more packets than a name may lead back: `playdemo`

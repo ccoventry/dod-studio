@@ -21,9 +21,10 @@
 //! for 62 packets or more), an update keeps its name and only its count is
 //! set: `playdemo` throws it away as it did before, and `viewdemo` plays on.
 //! Two such cases are refused instead: a demo with holes as well, whose result
-//! may hold no update that is thrown away, and a drop that late in a stall that
-//! the name looks recent again (256 packets), where `playdemo` throws nothing
-//! away and holds other entities than `viewdemo` does.
+//! may hold no update that is thrown away, and packets lost that late in a
+//! stall (a drop, or acknowledgements 256 or more packets late) that the name
+//! looks recent again, where `playdemo` throws nothing away and holds other
+//! entities than `viewdemo` does.
 
 use std::collections::VecDeque;
 

@@ -284,7 +284,8 @@ pub(crate) fn packets(demo: &Demo) -> impl Iterator<Item = (u32, &[NetMessage])>
 /// Where `viewdemo` stops in a POV demo without `goldsrc-hooks`' fix, on its
 /// clock (the last `SvcTime`, seconds): the first update that comes up short of
 /// the entities it declares, once one has named a packet the server no longer
-/// had, or no packet with entities came for as long as that. The one that names
+/// had, or no packet with entities came for as long as that and it names one
+/// from before. The one that names
 /// it needn't be the short one: a stall of 256 packets or more wraps the
 /// one-byte names, and an update in it can look recent.
 /// `None` when none does, which is nearly every demo, and for an HLTV demo,
@@ -305,11 +306,15 @@ pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
             match &**message {
                 EngineMessage::SvcTime(time) => clock = time.time,
                 EngineMessage::SvcDeltaPacketEntities(update) => {
-                    let back = packets_back(sequence, update.delta_sequence.to_u8());
-                    has_stalled |= back >= SERVER_FRAMES
-                        || last_stored.is_some_and(|last| {
-                            sequence > last && sequence - last >= SERVER_FRAMES
-                        });
+                    let name = update.delta_sequence.to_u8();
+                    // After a hole the name is of a packet in the hole: that is
+                    // damage, not a stall.
+                    let is_after_a_drop = last_stored.is_some_and(|last| {
+                        sequence > last
+                            && sequence - last >= SERVER_FRAMES
+                            && packets_back(last, name) < SERVER_FRAMES
+                    });
+                    has_stalled |= packets_back(sequence, name) >= SERVER_FRAMES || is_after_a_drop;
                 }
                 _ => {}
             }

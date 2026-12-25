@@ -181,12 +181,13 @@ are built on. And each count is set to what its update holds, more or fewer,
 since `hw.dll` allocates the packet from it. Where nothing recorded is near
 enough (the connection dropped completely for 62 packets or more), the update
 keeps its name and only gets its count: `playdemo` throws it away as before.
-Late in a stall of 256 packets the name looks recent again, `playdemo` doesn't
-throw such an update away and holds other entities than `viewdemo`, so no count
-fits both and the repair is refused. Only a demo with a place where `viewdemo`
-stops is offered it (`server_frames::stall_stop_secs`, kept with the scan); a
-demo repaired for holes or a cut gets the step too. `playdemo` then builds on
-updates it threw away before.
+When packets are lost late in a stall of 256 packets or more (such a drop, or
+acknowledgements that still arrive but that late), the name looks recent again,
+`playdemo` doesn't throw such an update away and holds other entities than
+`viewdemo`, so no count fits both and the repair is refused. Only a demo with a
+place where `viewdemo` stops is offered it (`server_frames::stall_stop_secs`,
+kept with the scan); a demo repaired for holes or a cut gets the step too.
+`playdemo` then builds on updates it threw away before.
 
 ## 3. The camera: still DoD's client
 
