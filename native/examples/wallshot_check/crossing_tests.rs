@@ -1,0 +1,267 @@
+//! Tests of what a bullet went through, on maps built from boxes.
+
+use super::*;
+use native::maps::bsp_entities::parse_entity_text;
+
+/// A box of the map: its corners and its texture's place in `TEXTURES`.
+type Block = ([f32; 3], [f32; 3], usize);
+const TEXTURES: [&str; 3] = ["brick", "{railing", "window"];
+const BRICK: usize = 0;
+const RAILING: usize = 1;
+const WINDOW: usize = 2;
+
+/// A map file whose model 0 is the world and each other one a brush entity.
+fn map_of(models: &[Vec<Block>]) -> Bsp {
+    let (mut planes, mut nodes, mut faces) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut corners, mut edges, mut surfedges) = (Vec::new(), Vec::new(), Vec::new());
+    let mut heads = Vec::new();
+    // An edge can't be named by 0: its sign says which way it runs.
+    edges.extend([0u8; 4]);
+    for blocks in models {
+        let first_node = nodes.len() / 24;
+        let first_face = faces.len() / 20;
+        for (index, (low, high, texture)) in blocks.iter().enumerate() {
+            let next = match index + 1 == blocks.len() {
+                true => -1,
+                false => (nodes.len() / 24 + 6) as i16,
+            };
+            for side in 0..6 {
+                let (axis, top) = (side % 3, side < 3);
+                let mut normal = [0f32; 3];
+                normal[axis] = 1.0;
+                let at = if top { high[axis] } else { low[axis] };
+                let plane = (planes.len() / 20) as u32;
+                for value in normal.iter().chain([&at]) {
+                    planes.extend(value.to_le_bytes());
+                }
+                planes.extend([0; 4]);
+                let inside = match side {
+                    5 => -2,
+                    _ => (nodes.len() / 24 + 1) as i16,
+                };
+                let children = if top { [next, inside] } else { [inside, next] };
+                nodes.extend(plane.to_le_bytes());
+                nodes.extend(children.iter().flat_map(|c| c.to_le_bytes()));
+                nodes.extend([0; 16]);
+                faces.extend((plane as u16).to_le_bytes());
+                faces.extend(u16::from(!top).to_le_bytes());
+                faces.extend(((surfedges.len() / 4) as i32).to_le_bytes());
+                faces.extend(4u16.to_le_bytes());
+                faces.extend((*texture as u16).to_le_bytes());
+                faces.extend([0; 8]);
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let first = (corners.len() / 12) as u16;
+                for (a, b) in [(low, low), (high, low), (high, high), (low, high)] {
+                    let mut corner = [0f32; 3];
+                    (corner[axis], corner[u], corner[v]) = (at, a[u], b[v]);
+                    corners.extend(corner.iter().flat_map(|c| c.to_le_bytes()));
+                }
+                for step in 0..4 {
+                    surfedges.extend(((edges.len() / 4) as i32).to_le_bytes());
+                    edges.extend((first + step).to_le_bytes());
+                    edges.extend((first + (step + 1) % 4).to_le_bytes());
+                }
+            }
+        }
+        heads.push((
+            first_node as i32,
+            first_face as i32,
+            blocks.len() as i32 * 6,
+        ));
+    }
+    let mut models = Vec::new();
+    for (head, first_face, faces) in heads {
+        models.extend([0; 36]);
+        models.extend(head.to_le_bytes());
+        models.extend([0; 16]);
+        models.extend(first_face.to_le_bytes());
+        models.extend(faces.to_le_bytes());
+    }
+    let leaf = |contents: i32| [&contents.to_le_bytes()[..], &[0; 24]].concat();
+    let mut textures = (TEXTURES.len() as i32).to_le_bytes().to_vec();
+    for index in 0..TEXTURES.len() {
+        textures.extend(((4 + TEXTURES.len() * 4 + index * 40) as i32).to_le_bytes());
+    }
+    for name in TEXTURES {
+        let mut header = name.as_bytes().to_vec();
+        header.resize(40, 0);
+        textures.extend(header);
+    }
+    let texinfo = |miptex: usize| [&[0; 32][..], &(miptex as i32).to_le_bytes(), &[0; 4]].concat();
+    let mut lumps = vec![Vec::new(); 15];
+    lumps[1] = planes;
+    lumps[2] = textures;
+    lumps[3] = corners;
+    lumps[5] = nodes;
+    lumps[6] = (0..TEXTURES.len()).flat_map(texinfo).collect();
+    lumps[7] = faces;
+    lumps[10] = [leaf(-1), leaf(CONTENTS_SOLID)].concat();
+    lumps[12] = edges;
+    lumps[13] = surfedges;
+    lumps[14] = models;
+    let mut bytes = 30i32.to_le_bytes().to_vec();
+    let mut at = 4 + 15 * 8;
+    for lump in &lumps {
+        bytes.extend((at as i32).to_le_bytes());
+        bytes.extend((lump.len() as i32).to_le_bytes());
+        at += lump.len();
+    }
+    bytes.extend(lumps.concat());
+    Bsp::parse(&bytes).expect("the built map")
+}
+
+fn block(low: [f32; 3], high: [f32; 3], texture: usize) -> Block {
+    (low, high, texture)
+}
+
+const EYES: Point = [0.0, 0.0, 0.0];
+
+/// A wall 10 thick, 400 wide and 200 high, 100 in front of the eyes.
+fn wall() -> Block {
+    block([100.0, -200.0, -100.0], [110.0, 200.0, 100.0], BRICK)
+}
+
+/// What the only brush entity, 4 thick and 100 in front of the eyes, reads as.
+fn entity(keys: &str, texture: usize) -> Crossed {
+    let pane = block([100.0, -50.0, -50.0], [104.0, 50.0, 50.0], texture);
+    let away = block([900.0, 0.0, 0.0], [901.0, 1.0, 1.0], BRICK);
+    let bsp = map_of(&[vec![away], vec![pane]]);
+    let entities =
+        parse_entity_text(&format!("{{\n\"model\" \"*1\"\n{keys}\n}}\n")).expect("the entities");
+    let map = CrossMap::new(&bsp, &entities);
+    map.crossed(&Live::new(), EYES, [104.0, 0.0, 0.0])
+        .expect("the entity")
+}
+
+#[test]
+fn a_wall_is_found_with_its_thickness_and_texture() {
+    let bsp = map_of(&[vec![wall()]]);
+    let map = CrossMap::new(&bsp, &[]);
+    let found = map
+        .crossed(&Live::new(), EYES, [110.0, 0.0, 0.0])
+        .expect("the wall");
+    assert!((found.crossing.from - 100.0).abs() < 0.01, "{found:?}");
+    assert!((found.crossing.to - 110.0).abs() < 0.01, "{found:?}");
+    assert_eq!(found.crossing.kind, Kind::Solid);
+    assert_eq!(found.label, "world brick");
+    assert_eq!(found.gap, None);
+    assert!(map.hidden(&Live::new(), EYES, [200.0, 0.0, 0.0]));
+}
+
+#[test]
+fn the_wall_the_hole_is_on_is_taken_not_one_before_it() {
+    let nearer = block([40.0, -200.0, -100.0], [42.0, 200.0, 100.0], BRICK);
+    let bsp = map_of(&[vec![nearer, wall()]]);
+    let map = CrossMap::new(&bsp, &[]);
+    let found = |x: f32| {
+        map.crossed(&Live::new(), EYES, [x, 0.0, 0.0])
+            .map(|c| c.crossing.from.round())
+    };
+    assert_eq!(found(42.0), Some(40.0));
+    assert_eq!(found(110.0), Some(100.0));
+    assert_eq!(found(75.0), None);
+}
+
+#[test]
+fn the_gap_is_how_far_the_edge_is() {
+    let bsp = map_of(&[vec![wall()]]);
+    let map = CrossMap::new(&bsp, &[]);
+    // 195 to the side the wall ends 5 further on.
+    let gap = |y: f32, z: f32| {
+        let eyes = [0.0, y, z];
+        let found = map.crossed(&Live::new(), eyes, [110.0, y, z]);
+        found.expect("the wall").gap
+    };
+    assert_eq!(gap(195.0, 0.0), Some(6));
+    assert_eq!(gap(0.0, 98.5), Some(2));
+    assert_eq!(gap(-150.0, 0.0), Some(64));
+    assert_eq!(gap(0.0, 0.0), None);
+}
+
+#[test]
+fn a_door_frame_ends_at_the_open_doorway_and_not_at_a_closed_door() {
+    let left = block([100.0, -200.0, -100.0], [110.0, 0.0, 100.0], BRICK);
+    let right = block([100.0, 48.0, -100.0], [110.0, 200.0, 100.0], BRICK);
+    let door = block([103.0, 0.0, -100.0], [107.0, 48.0, 100.0], BRICK);
+    let bsp = map_of(&[vec![left, right], vec![door]]);
+    let text = "{\n\"model\" \"*1\"\n\"classname\" \"func_door_rotating\"\n}\n";
+    let entities = parse_entity_text(text).expect("the entities");
+    let map = CrossMap::new(&bsp, &entities);
+    let gap = |live: &Live| {
+        let found = map.crossed(live, [0.0, -5.0, 0.0], [110.0, -5.0, 0.0]);
+        found.expect("the frame").gap
+    };
+    assert_eq!(gap(&Live::new()), None);
+    let open = Placed {
+        origin: [0.0, 1000.0, 0.0],
+        yaw: 0.0,
+        mode: 0,
+        amt: 0,
+    };
+    assert_eq!(gap(&Live::from([(1, open)])), Some(6));
+}
+
+#[test]
+fn an_open_door_is_hit_where_it_stands() {
+    // Hinged at 100, 0: closed it runs along y, open along x.
+    let door = block([-2.0, 0.0, -50.0], [2.0, 48.0, 50.0], BRICK);
+    let away = block([900.0, 0.0, 0.0], [901.0, 1.0, 1.0], BRICK);
+    let bsp = map_of(&[vec![away], vec![door]]);
+    let text =
+        "{\n\"model\" \"*1\"\n\"classname\" \"func_door_rotating\"\n\"origin\" \"100 0 0\"\n}\n";
+    let entities = parse_entity_text(text).expect("the entities");
+    let map = CrossMap::new(&bsp, &entities);
+    let at = |yaw: f32| Placed {
+        origin: [100.0, 0.0, 0.0],
+        yaw,
+        mode: 0,
+        amt: 0,
+    };
+    let hidden = |live: &Live, from: Point, to: Point| map.hidden(live, from, to);
+    let through = ([0.0, 20.0, 0.0], [200.0, 20.0, 0.0]);
+    assert!(hidden(&Live::new(), through.0, through.1));
+    assert!(!hidden(&Live::from([(1, at(-90.0))]), through.0, through.1));
+    // Turned by -90 its far end is at 148, 0.
+    let beside = ([140.0, -100.0, 0.0], [140.0, 100.0, 0.0]);
+    assert!(hidden(&Live::from([(1, at(-90.0))]), beside.0, beside.1));
+    assert!(!hidden(&Live::new(), beside.0, beside.1));
+    let found = map
+        .crossed(&Live::from([(1, at(-90.0))]), beside.0, [140.0, 2.0, 0.0])
+        .expect("the open door");
+    assert!(found.label.ends_with("brick"), "{}", found.label);
+}
+
+#[test]
+fn glass_and_railings_are_told_from_walls() {
+    let kind = |keys: &str, texture: usize| entity(keys, texture).crossing.kind;
+    let class = |name: &str| format!("\"classname\" \"{name}\"");
+    let with = |name: &str, more: &str| format!("{}\n{more}", class(name));
+    assert_eq!(kind(&class("func_wall"), BRICK), Kind::Solid);
+    assert_eq!(kind(&class("func_breakable"), WINDOW), Kind::Glass);
+    let wood = with("func_breakable", "\"material\" \"1\"");
+    assert_eq!(kind(&wood, WINDOW), Kind::Solid);
+    let see_through = with("func_wall", "\"rendermode\" \"2\"\n\"renderamt\" \"90\"");
+    assert_eq!(kind(&see_through, WINDOW), Kind::Glass);
+    let clip = with("func_wall", "\"rendermode\" \"2\"\n\"renderamt\" \"0\"");
+    assert_eq!(kind(&clip, WINDOW), Kind::Unseen);
+    let cut_out = with("func_wall", "\"rendermode\" \"4\"\n\"renderamt\" \"255\"");
+    assert_eq!(kind(&cut_out, RAILING), Kind::Grate);
+    // The same entity can hold a tree's trunk beside a railing.
+    assert_eq!(kind(&cut_out, BRICK), Kind::Solid);
+    assert_eq!(kind(&class("func_wall"), RAILING), Kind::Solid);
+}
+
+#[test]
+fn a_railing_hides_nobody() {
+    let rail = block([100.0, -50.0, -50.0], [104.0, 50.0, 50.0], RAILING);
+    let away = block([900.0, 0.0, 0.0], [901.0, 1.0, 1.0], BRICK);
+    let bsp = map_of(&[vec![away], vec![rail]]);
+    let text = "{\n\"model\" \"*1\"\n\"classname\" \"func_wall\"\n\"rendermode\" \"4\"\n}\n";
+    let entities = parse_entity_text(text).expect("the entities");
+    let map = CrossMap::new(&bsp, &entities);
+    assert!(!map.hidden(&Live::new(), EYES, [200.0, 0.0, 0.0]));
+    assert_eq!(
+        map.crossings(&Live::new(), EYES, [200.0, 0.0, 0.0]).len(),
+        1
+    );
+}

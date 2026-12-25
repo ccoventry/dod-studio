@@ -41,7 +41,8 @@ struct Solid {
 }
 
 pub struct SightMap {
-    bsp: Bsp,
+    pub bsp: Bsp,
+    pub entities: Vec<MapEntity>,
     solids: Vec<Solid>,
 }
 
@@ -76,7 +77,11 @@ impl SightMap {
                 })
             })
             .collect();
-        Self { bsp, solids }
+        Self {
+            bsp,
+            entities: entities.to_vec(),
+            solids,
+        }
     }
 
     pub fn sight(&self, a: [f32; 3], b: [f32; 3]) -> Sight {

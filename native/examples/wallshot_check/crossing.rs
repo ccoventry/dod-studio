@@ -1,0 +1,398 @@
+//! What did a bullet go through, by the map: a wall, glass, a railing, or just
+//! the edge of something?
+//!
+//! The demo gives the holes, on the far side of whatever the bullet left. The
+//! map gives the solid the bullet was in just before the hole (`Crossed`): how
+//! thick it was, which texture its faces have, whether a brush entity is glass
+//! or drawn see-through, and how far to the side it ends (`gap`).
+//!
+//! Brush entities are traced where the demo has them at the kill, so an open
+//! door is open; one the demo does not send then stays where the map puts it.
+
+use native::maps::bsp::{Bsp, CONTENTS_SOLID, Model};
+use native::maps::bsp_entities::MapEntity;
+use std::collections::HashMap;
+
+/// Brush entities that stop a bullet.
+const SOLID_BRUSH_CLASSES: &[&str] = &[
+    "func_door",
+    "func_door_rotating",
+    "func_wall",
+    "func_wall_toggle",
+    "func_breakable",
+    "func_button",
+    "func_rotating",
+    "func_pushable",
+    "func_train",
+    "func_tracktrain",
+    "func_plat",
+    "momentary_door",
+    "momentary_rot_button",
+];
+/// The offsets `gap` tries, in units.
+pub const GAP_STEPS: [u32; 13] = [1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 48, 64];
+/// How many directions around the bullet's line it tries them in.
+const GAP_TURNS: u32 = 16;
+/// How far before and after the solid the shifted lines run too.
+const GAP_PAD: f32 = 4.0;
+/// How far a hole may be from the solid's own far side: holes come in eighths
+/// of a unit, and the bullet's line is off by the players' own positions.
+const HOLE_REACH: f32 = 10.0;
+/// `func_breakable`'s `material` for glass and unbreakable glass. It is 0,
+/// glass, when the map leaves it out.
+const GLASS: [i32; 2] = [0, 7];
+/// `rendermode`s that `renderamt` fades: color, texture, glow, additive.
+const FADED_MODES: [i32; 4] = [1, 2, 3, 5];
+/// `kRenderTransAlpha`: a texture that starts with `{` has see-through holes.
+const ALPHA_MODE: i32 = 4;
+/// A tree deeper than this is malformed.
+const MAX_DEPTH: u32 = 4096;
+
+/// What the eye makes of a solid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Drawn whole: nobody sees through it.
+    Solid,
+    /// Not drawn at all: a clip brush, often around a model that is.
+    Unseen,
+    /// Drawn, but see-through.
+    Glass,
+    /// A railing, a fence or leaves.
+    Grate,
+}
+
+impl Kind {
+    fn hides(self) -> bool {
+        matches!(self, Kind::Solid | Kind::Unseen)
+    }
+}
+
+/// Where a brush entity is and how it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    pub origin: [f32; 3],
+    pub yaw: f32,
+    pub mode: i32,
+    pub amt: i32,
+}
+
+/// The brush entities a demo's snapshot has, by submodel.
+pub type Live = HashMap<u32, Placed>;
+
+struct Brush {
+    model: u32,
+    class: String,
+    material: Option<i32>,
+    placed: Placed,
+}
+
+/// One solid on a line, in units from the line's start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossing {
+    pub from: f32,
+    pub to: f32,
+    pub kind: Kind,
+    /// The brush entity's submodel; 0 for the world.
+    pub model: u32,
+}
+
+/// What a hole's bullet had gone through.
+#[derive(Clone, Debug)]
+pub struct Crossed {
+    pub crossing: Crossing,
+    /// How far to the side, at the least, the same stretch is open: small at
+    /// an edge. None past the widest step.
+    pub gap: Option<u32>,
+    /// What it is: the class, how it is drawn and its far side's texture.
+    pub label: String,
+}
+
+pub struct CrossMap<'a> {
+    pub bsp: &'a Bsp,
+    brushes: Vec<Brush>,
+}
+
+type Point = [f32; 3];
+
+fn dot(a: Point, b: Point) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub(a: Point, b: Point) -> Point {
+    [0, 1, 2].map(|i| a[i] - b[i])
+}
+
+/// `a` moved `by` units along `way`.
+fn moved(a: Point, way: Point, by: f32) -> Point {
+    [0, 1, 2].map(|i| a[i] + way[i] * by)
+}
+
+fn toward(a: Point, b: Point) -> (Point, f32) {
+    let way = sub(b, a);
+    let length = dot(way, way).sqrt().max(0.001);
+    (way.map(|x| x / length), length)
+}
+
+/// Two directions at right angles to `way` and each other.
+fn across(way: Point) -> (Point, Point) {
+    let flat = way[0].hypot(way[1]);
+    let right = match flat > 0.001 {
+        true => [way[1] / flat, -way[0] / flat, 0.0],
+        false => [1.0, 0.0, 0.0],
+    };
+    let up = [
+        right[1] * way[2] - right[2] * way[1],
+        right[2] * way[0] - right[0] * way[2],
+        right[0] * way[1] - right[1] * way[0],
+    ];
+    (right, up)
+}
+
+/// A world point as the brush entity's own coordinates have it.
+fn local(p: Point, placed: &Placed) -> Point {
+    let q = sub(p, placed.origin);
+    turned(q, placed.yaw)
+}
+
+/// `q` turned back by `yaw` degrees.
+fn turned(q: Point, yaw: f32) -> Point {
+    if yaw == 0.0 {
+        return q;
+    }
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    [q[0] * cos + q[1] * sin, q[1] * cos - q[0] * sin, q[2]]
+}
+
+impl<'a> CrossMap<'a> {
+    pub fn new(bsp: &'a Bsp, entities: &[MapEntity]) -> Self {
+        let brush = |e: &MapEntity| {
+            let mut origin = [0.0; 3];
+            for (axis, word) in origin
+                .iter_mut()
+                .zip(e.get("origin").unwrap_or("").split_whitespace())
+            {
+                *axis = word.parse().unwrap_or(0.0);
+            }
+            let (mode, amt) = e.render();
+            Some(Brush {
+                model: e.brush_submodel()?,
+                class: e.classname().to_string(),
+                material: e.get("material").and_then(|m| m.trim().parse().ok()),
+                placed: Placed {
+                    origin,
+                    // A door turns from where the map draws it, whatever its
+                    // `angles` key says.
+                    yaw: 0.0,
+                    mode,
+                    amt,
+                },
+            })
+        };
+        let brushes = entities
+            .iter()
+            .filter(|e| SOLID_BRUSH_CLASSES.contains(&e.classname()))
+            .filter_map(brush)
+            .collect();
+        Self { bsp, brushes }
+    }
+
+    fn placed(brush: &Brush, live: &Live) -> Placed {
+        live.get(&brush.model).copied().unwrap_or(brush.placed)
+    }
+
+    /// Every solid on the line from `a` to `b`, nearest first.
+    pub fn crossings(&self, live: &Live, a: Point, b: Point) -> Vec<Crossing> {
+        let (way, length) = toward(a, b);
+        let mut found = Vec::new();
+        let mut parts = Vec::new();
+        self.solid_parts(self.bsp.head_node, a, b, (0.0, 1.0), 0, &mut parts);
+        found.extend(joined(&parts).into_iter().map(|(from, to)| Crossing {
+            from: from * length,
+            to: to * length,
+            kind: Kind::Solid,
+            model: 0,
+        }));
+        for brush in &self.brushes {
+            let Some(model) = self.bsp.models.get(brush.model as usize) else {
+                continue;
+            };
+            let placed = Self::placed(brush, live);
+            let (la, lb) = (local(a, &placed), local(b, &placed));
+            parts.clear();
+            self.solid_parts(model.head_node, la, lb, (0.0, 1.0), 0, &mut parts);
+            for (from, to) in joined(&parts) {
+                let (from, to) = (from * length, to * length);
+                let texture = |at: f32, sign: f32| {
+                    let normal = turned(way, placed.yaw).map(|x| x * sign);
+                    self.texture_at(model, local(moved(a, way, at), &placed), normal)
+                };
+                let near = texture(from, -1.0).or_else(|| texture(to, 1.0));
+                let kind = kind_of(brush, &placed, near.unwrap_or(""));
+                let model = brush.model;
+                found.push(Crossing {
+                    from,
+                    to,
+                    kind,
+                    model,
+                });
+            }
+        }
+        found.sort_by(|x, y| x.from.total_cmp(&y.from));
+        found
+    }
+
+    /// Whether something nobody sees through is on the line.
+    pub fn hidden(&self, live: &Live, a: Point, b: Point) -> bool {
+        self.crossings(live, a, b).iter().any(|c| c.kind.hides())
+    }
+
+    /// What a bullet from `eyes` had gone through when it left its mark at
+    /// `hole`: the solid that ends nearest to the hole.
+    pub fn crossed(&self, live: &Live, eyes: Point, hole: Point) -> Option<Crossed> {
+        let (way, length) = toward(eyes, hole);
+        let end = moved(hole, way, HOLE_REACH);
+        let off = |c: &Crossing| (c.to - length).abs();
+        let crossing = self
+            .crossings(live, eyes, end)
+            .into_iter()
+            .filter(|c| off(c) <= HOLE_REACH || (c.from..=c.to).contains(&length))
+            .min_by(|x, y| off(x).total_cmp(&off(y)))?;
+        let gap = self.gap(
+            live,
+            moved(eyes, way, crossing.from - GAP_PAD),
+            moved(eyes, way, crossing.to + GAP_PAD),
+        );
+        let label = self.label(live, &crossing, moved(eyes, way, crossing.to), way);
+        Some(Crossed {
+            crossing,
+            gap,
+            label,
+        })
+    }
+
+    /// How far to the side of the stretch from `a` to `b`, at the least, a
+    /// line beside it meets nothing that hides.
+    fn gap(&self, live: &Live, a: Point, b: Point) -> Option<u32> {
+        let (right, up) = across(toward(a, b).0);
+        GAP_STEPS.into_iter().find(|step| {
+            (0..GAP_TURNS).any(|turn| {
+                let angle = turn as f32 / GAP_TURNS as f32 * std::f32::consts::TAU;
+                let (x, y) = (angle.cos() * *step as f32, angle.sin() * *step as f32);
+                let shift = |p: Point| moved(moved(p, right, x), up, y);
+                !self.hidden(live, shift(a), shift(b))
+            })
+        })
+    }
+
+    /// The solid's class, how it is drawn and the texture where the bullet
+    /// left it.
+    fn label(&self, live: &Live, crossing: &Crossing, at: Point, way: Point) -> String {
+        let Some(brush) = self.brushes.iter().find(|b| b.model == crossing.model) else {
+            let world = self.bsp.models.first();
+            let texture = world.and_then(|m| self.texture_at(m, at, way));
+            return format!("world {}", texture.unwrap_or("?"));
+        };
+        let placed = Self::placed(brush, live);
+        let model = self.bsp.models.get(brush.model as usize);
+        let normal = turned(way, placed.yaw);
+        let texture = model.and_then(|m| self.texture_at(m, local(at, &placed), normal));
+        format!(
+            "{} *{} material {:?} mode {} amt {} {}{}",
+            brush.class,
+            brush.model,
+            brush.material,
+            placed.mode,
+            placed.amt,
+            texture.unwrap_or("?"),
+            if live.contains_key(&brush.model) {
+                ""
+            } else {
+                " not sent"
+            },
+        )
+    }
+
+    /// The texture of the model's face at `p` that looks along `normal`.
+    fn texture_at(&self, model: &Model, p: Point, normal: Point) -> Option<&str> {
+        let first = usize::try_from(model.first_face).ok()?;
+        let faces = first..first + usize::try_from(model.num_faces).ok()?;
+        faces
+            .filter(|f| {
+                self.bsp
+                    .face_normal(*f)
+                    .is_some_and(|n| dot(n, normal) > 0.0)
+            })
+            .filter_map(|f| Some((f, self.bsp.point_on_face(f, &p, 1.5)?)))
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .and_then(|(f, _)| self.bsp.texture_name(f))
+    }
+
+    /// Collects the parts (0 to 1) of a line inside solid leaves.
+    fn solid_parts(
+        &self,
+        node: i32,
+        a: Point,
+        b: Point,
+        part: (f32, f32),
+        depth: u32,
+        out: &mut Vec<(f32, f32)>,
+    ) {
+        if depth > MAX_DEPTH {
+            return;
+        }
+        if node < 0 {
+            let leaf = self.bsp.leaves.get((-1 - node) as usize);
+            if leaf.is_some_and(|l| l.contents == CONTENTS_SOLID) {
+                out.push(part);
+            }
+            return;
+        }
+        let Some(n) = self.bsp.nodes.get(node as usize) else {
+            return;
+        };
+        let Some(plane) = self.bsp.planes.get(n.plane as usize) else {
+            return;
+        };
+        let side = |p: Point| dot(plane.normal, p) - plane.dist;
+        let (t1, t2) = (side(a), side(b));
+        if t1 >= 0.0 && t2 >= 0.0 {
+            return self.solid_parts(n.children[0], a, b, part, depth + 1, out);
+        }
+        if t1 < 0.0 && t2 < 0.0 {
+            return self.solid_parts(n.children[1], a, b, part, depth + 1, out);
+        }
+        let share = t1 / (t1 - t2);
+        let mid = [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * share);
+        let cut = part.0 + (part.1 - part.0) * share;
+        let near = usize::from(t1 < 0.0);
+        self.solid_parts(n.children[near], a, mid, (part.0, cut), depth + 1, out);
+        self.solid_parts(n.children[1 - near], mid, b, (cut, part.1), depth + 1, out);
+    }
+}
+
+/// Neighbouring parts put together; the tree cuts one wall into several.
+fn joined(parts: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for (from, to) in parts {
+        match out.last_mut() {
+            Some(last) if *from - last.1 < 1e-5 => last.1 = *to,
+            _ => out.push((*from, *to)),
+        }
+    }
+    out
+}
+
+fn kind_of(brush: &Brush, placed: &Placed, texture: &str) -> Kind {
+    let glass = GLASS.contains(&brush.material.unwrap_or(0));
+    match placed.mode {
+        mode if FADED_MODES.contains(&mode) && placed.amt <= 15 => Kind::Unseen,
+        mode if FADED_MODES.contains(&mode) && placed.amt < 250 => Kind::Glass,
+        ALPHA_MODE if texture.starts_with('{') => Kind::Grate,
+        _ if brush.class == "func_breakable" && glass => Kind::Glass,
+        _ => Kind::Solid,
+    }
+}
+
+#[cfg(test)]
+#[path = "crossing_tests.rs"]
+mod tests;
