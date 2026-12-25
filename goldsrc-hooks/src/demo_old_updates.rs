@@ -56,7 +56,7 @@
 //! a full update when it no longer has it, so its names are always right. A
 //! POV demo under `dem_forcehltv 1` isn't one, and is fixed too.
 //!
-//! It is on by default, like `demo_directory_reset`: a name less than 64 back
+//! It is on by default, like `demo_directory_reset`: a name 1 to 63 back
 //! leads where `Core.dll` has it, and a count that is met stays as it is, so a
 //! recording without such a stall plays as before. Two kinds of file differ
 //! without one: a damaged demo with a packet short of entities plays on where

@@ -37,8 +37,9 @@
 //! hasn't changed since is still missing, which `goldsrc-hooks`'
 //! `demo_old_updates` then keeps from stopping the demo.
 //!
-//! A name less than 64 back always leads where `Core.dll` itself has it, so a
-//! demo with no older name builds exactly as before. An HLTV demo's names are
+//! A name 1 to 63 back always leads where `Core.dll` itself has it, so a
+//! demo with no older name builds exactly as before. In a stall of 256 packets
+//! one names itself, and gets the packet before it. An HLTV demo's names are
 //! left alone: the proxy that wrote it finds the packet it builds on by
 //! its whole number, and sends a full update when it no longer has it
 //! (`World::WriteFrame`), so a name there is always right.
@@ -66,8 +67,9 @@ pub struct PacketHistory {
     /// The table as the demo player alone would have it: what every name less
     /// than 64 back keeps.
     own: FrameTable,
-    /// The packet handed over last; `None` before the first.
-    handed_over: Option<u32>,
+    /// The packet handed over last, and where its own name led: `None` before
+    /// the first.
+    handed_over: Option<(u32, u32)>,
 }
 
 impl Default for PacketHistory {
@@ -102,7 +104,12 @@ impl PacketHistory {
                 table[low_byte(sequence.wrapping_sub(back))] = number;
             }
         }
-        self.handed_over = Some(sequence);
+        // In a stall of 256 packets a packet names itself: 256 back, the same
+        // slot as 64.
+        if let Some(&(_, newest)) = self.read.back() {
+            table[low_byte(sequence)] = newest;
+        }
+        self.handed_over = Some((sequence, table[low_byte(sequence)]));
     }
 
     /// Notes the packet handed over last, now that the demo player has stored
@@ -111,20 +118,25 @@ impl PacketHistory {
     /// started its numbers over without clearing it (a new map after an
     /// intermission).
     fn note_stored(&mut self, table: &FrameTable) {
-        let Some(sequence) = self.handed_over else {
+        let Some((sequence, led_to)) = self.handed_over else {
             self.own = *table;
             return;
         };
         let number = table[low_byte(sequence)];
-        let was_stored = number != self.own[low_byte(sequence)] && number != 0;
-        if self.read.back().is_some_and(|&(last_sequence, last)| {
-            table[low_byte(last_sequence)] < last || (was_stored && number <= last)
-        }) {
-            self.read.clear();
-            self.own = *table;
+        let is_stored = number != led_to && number != 0;
+        if let Some(&(last_sequence, last)) = self.read.back() {
+            let is_cleared = table[low_byte(last_sequence)] < last;
+            if is_cleared {
+                self.own = *table;
+            }
+            if is_cleared || (is_stored && number <= last) {
+                self.read.clear();
+            }
         }
-        self.own[low_byte(sequence)] = number;
-        if !was_stored {
+        if number != led_to {
+            self.own[low_byte(sequence)] = number;
+        }
+        if !is_stored {
             return;
         }
         // One more than fits under 64 back, for a loss longer than that.
