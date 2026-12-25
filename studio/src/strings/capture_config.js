@@ -213,6 +213,17 @@ export const CAPTURE_CONFIG_STRINGS = {
         `AfxHookGoldSrc.dll isn't beside the HLAE Executable above (expected ${dll}). Capture needs that file — either the path isn't HLAE, or the DLL is missing or quarantined by antivirus.`,
     HLAE_FFMPEG_BAD_OVERRIDE: (why) =>
         `The FFmpeg Override Path above isn't FFmpeg: ${why}. Pick ffmpeg.exe — HLAE can't record with anything else.`,
+    // With no override set (the field empty, or the bare default ffmpeg) there
+    // is nothing "above" to blame: HLAE's own FFmpeg may be fine (Setup says
+    // so), and only Render Studio, which looks on PATH, has none.
+    HLAE_FFMPEG_NO_APP_FFMPEG:
+        "Render Studio has no FFmpeg: none was found on PATH, and no FFmpeg Override Path is set above. Pick ffmpeg.exe there to render clips.",
+    // Also no override set, but PATH has a file called ffmpeg that fails the
+    // check (doesn't answer -version, can't start, says it's something else):
+    // "none was found" would be false, and the reason is the useful part.
+    // `why` names the file.
+    HLAE_FFMPEG_APP_FFMPEG_BROKEN: (why) =>
+        `Render Studio's FFmpeg, found on PATH, doesn't work: ${why}. Pick a working ffmpeg.exe in the FFmpeg Override Path above to render clips.`,
     HLAE_FFMPEG_STALE: (ini, target) =>
         `HLAE reads ${ini} before anything else, and it points at ${target}, which isn't there. Direct-to-video capture will produce no video until that path is fixed or the ini is deleted.`,
     HLAE_FFMPEG_MISSING:
