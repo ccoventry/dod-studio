@@ -12,7 +12,7 @@
 // and `cut_at_hole` when that cut is its first hole, not a gap ahead of it,
 // #1983), since the console's playdemo refuses such a file until it is
 // repaired, though viewdemo plays it up to the cut. Offered is not
-// promised: the repair can still fail (#2008), so no text says it
+// promised: the repair can still fail (#2008, #2059), so no text says it
 // will work.
 //
 // The same read lists every map the demo recorded, by the byte scan the
@@ -88,11 +88,12 @@ export function repairMaps(own, scanned) {
  *   ask(path) resolves native's `{ repairable, maps }`; now() the clock in
  *   ms (tests); log(line) where a damaged demo found unrepairable, or with
  *   maps past its damage, is said, once per path each.
- * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastTry(path), rememberTry(path, tried), forgetTry(path) }}
+ * @returns {{ last(path), check(path), remember(path, answer), lastMaps(path), checkMaps(path, own), lastCutOff(path), lastMissingEnd(path), lastTry(path), rememberTry(path, tried), forgetTry(path) }}
  *   `last`/`check`/`remember` as cached_check.js's, the answer a boolean
  *   (null while unknown); `lastMaps`/`checkMaps` the scan's map list (null
  *   while unknown) from the same call; `lastCutOff` whether the same call
- *   found the file cut off before its end (#1983). `checkMaps` logs, once per path, when
+ *   found the file cut off before its end (#1983), `lastMissingEnd` whether a
+ *   fuller copy of it existed. `checkMaps` logs, once per path, when
  *   the list turns `own`'s one map into several, since that adds Repair &
  *   Split. `lastTry` is what the last repair of `path` came to ([repairTry]),
  *   or null when none was tried; `rememberTry` stores it, `forgetTry`
@@ -117,6 +118,7 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
         repairable: answer.repairable,
         maps: Array.isArray(answer.maps) ? answer.maps : [],
         cutOff: answer.cut_at_hole === true,
+        missingEnd: answer.missing_end === true,
       };
     },
   });
@@ -130,11 +132,15 @@ export function createRepairableCheck({ ask, now, log = () => {} }) {
       repairable,
       maps: inner.last(path)?.maps ?? [],
       cutOff: repairable !== false && inner.last(path)?.cutOff === true,
+      missingEnd: repairable !== false && inner.last(path)?.missingEnd === true,
     }),
     lastMaps: (path) => inner.last(path)?.maps ?? null,
     // Cut off before its end, with no directory (#1983): the console's
     // playdemo refuses it until it is repaired. False while unknown.
     lastCutOff: (path) => inner.last(path)?.cutOff === true,
+    // The file lacks the end of a finished recording, which a fuller copy of
+    // the demo can bring back. False while unknown.
+    lastMissingEnd: (path) => inner.last(path)?.missingEnd === true,
     lastTry: (path) => tries.get(pathKey(path)) ?? null,
     rememberTry: (path, tried) => { tries.set(pathKey(path), tried); },
     forgetTry: (path) => { tries.delete(pathKey(path)); },
