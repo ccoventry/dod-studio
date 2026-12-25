@@ -12,13 +12,16 @@
 //   node studio/scripts/tag_survey.mjs combine <project.dodstudio> <pattern> <probe.jsonl>
 //     whether several signs together tell a marked kill, each recording scored
 //     by a rule fitted without it, and the unmarked kills that look most alike
+//   node studio/scripts/tag_survey.mjs flicks <notes.csv> <probe.jsonl>
+//     how flick rules do against noted flicks: demo,m:ss,note number,what, one
+//     row for each kill the note could mean (a note is found if any is tagged)
 //   node studio/scripts/tag_survey.mjs clips <clips.csv> <scan.json> [probe.jsonl]
 //     what the tags and the probe say of the kills listed as `demo,m:ss,what`,
 //     within 4 s of each time (a demo not in the scan is named)
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { highlightTags } from '../src/highlight_tags.js';
-import { weaponKind } from '../src/weapon_kinds.js';
+import { isSniperRifle, weaponKind } from '../src/weapon_kinds.js';
 
 const [command, input, pattern, second] = process.argv.slice(2);
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
@@ -84,6 +87,9 @@ function tagsCommand() {
 }
 
 /** highlight_probe's kills, each with the project's label for its highlight. */
+/** The probe's name for a gun, in the words weapon_kinds.js knows. */
+const studioGun = (gun) => ({ ScopedK98: 'Scoped K98', LeeEnfield: 'Enfield', ScopedLeeEnfield: 'Scoped Enfield', M1911: 'Colt', M1Carbine: 'Carbine', M1A1Carbine: 'Carbine', Browning30Cal: '30 CAL', GreaseGun: 'Grease', ScopedFg42: 'Scoped FG42' }[gun] || gun);
+
 function labelledKills() {
   const projectDemos = new Map(readJson(input).demos.map((d) => [fileName(d.path).toLowerCase(), d]));
   const kills = [];
@@ -102,7 +108,7 @@ function labelledKills() {
         const label = labels.find((l) => !l.used && Math.abs(l.t - k.t) <= 0.06);
         if (label) label.used = true;
         const v = k.detail.view;
-        const kind = weaponKind({ ScopedK98: 'Scoped K98', LeeEnfield: 'Enfield', ScopedLeeEnfield: 'Scoped Enfield', M1911: 'Colt', M1Carbine: 'Carbine', M1A1Carbine: 'Carbine', Browning30Cal: '30 CAL', GreaseGun: 'Grease', ScopedFg42: 'Scoped FG42' }[k.weapon] || k.weapon);
+        const kind = weaponKind(studioGun(k.weapon));
         if (!v || !['rifle', 'automatic', 'pistol'].includes(kind)) continue;
         const zoom = v.fov > 1 && v.fov < 89 ? 90 / v.fov : 1;
         kills.push({
@@ -265,6 +271,50 @@ function combineCommand() {
   byScore.filter((r) => r.y).slice(-8).forEach((r) => console.log(show(r)));
 }
 
+function flicksCommand() {
+  const notes = readFileSync(input, 'utf8').split(/\r?\n/).filter((l) => /^[^#,]+,\d+:\d\d,\d+,/.test(l)).map((line) => {
+    const [demo, time, note, ...what] = line.split(',');
+    const [m, sec] = time.split(':').map(Number);
+    return { demo: demo.toLowerCase(), at: m * 60 + sec, note: Number(note), what: what.join(',') };
+  });
+  const kills = readFileSync(pattern, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).flatMap((p) => {
+    const demo = fileName(p.path).toLowerCase().replace(/\.dem$/, '');
+    return p.lives.flatMap((l) => l.kill_list).filter((k) => k.detail.view).map((k) => {
+      const v = k.detail.view;
+      const zoom = v.fov > 1 && v.fov < 89 ? 90 / v.fov : 1;
+      const gun = studioGun(k.weapon);
+      const kind = isSniperRifle(gun) ? 'sniper' : weaponKind(gun);
+      // The notes give whole seconds, cut or rounded.
+      const note = notes.find((n) => n.demo === demo && k.t >= n.at - 0.6 && k.t < n.at + 1.1);
+      return { demo, t: k.t, gun, kind, note, zoomed: zoom > 1, turn: v.turn250 * zoom, longer: v.turn600 * zoom, longest: v.turn1200, peak: v.peak * zoom, settled: v.settled, speed: v.speed, aim: k.detail.aim_error };
+    });
+  }).filter((k) => ['sniper', 'rifle', 'pistol', 'automatic'].includes(k.kind));
+  const kinds = ['sniper', 'rifle', 'pistol', 'automatic'];
+  console.log(`${kills.length} gun kills: ${kinds.map((x) => `${x} ${kills.filter((k) => k.kind === x).length}`).join(', ')}`);
+
+  const row = (k) => `${k.demo} ${clock(k.t)} ${k.gun}${k.zoomed ? ' zoomed' : ''} | ${Math.round(k.turn)} ${Math.round(k.longer)} ${Math.round(k.longest)} ${Math.round(k.peak)} ${Math.round(k.settled)} ${Math.round(k.speed)} ${k.aim ?? '?'}`;
+  console.log('\nnoted: demo time gun | turn 0.25 s, 0.6 s, 1.2 s (not scaled by zoom), peak a second, ms still, speed, aim off');
+  for (const n of notes) {
+    const found = kills.filter((k) => k.note === n);
+    console.log(`${n.note} ${n.what}`);
+    console.log(found.length ? found.map((k) => `  ${row(k)}`).join('\n') : '  no gun kill there');
+  }
+
+  // Note 0 is shown above but isn't a flick to find.
+  const wanted = new Set(kills.filter((k) => k.note?.note > 0).map((k) => k.note.note));
+  const rules = [];
+  for (const field of ['turn', 'longer']) for (const turn of [10, 12, 14, 16, 18, 20, 25, 30]) for (const peak of [0, 100, 150, 175, 200, 225, 250, 300]) rules.push({ field, turn, peak });
+  console.log(`\nrules: noted flicks found of ${wanted.size}, then kills tagged (${kinds.join('/')})`);
+  for (const { field, turn, peak } of rules) {
+    const hits = kills.filter((k) => k[field] >= turn && k.peak >= peak);
+    const got = new Set(hits.filter((k) => k.note?.note > 0).map((k) => k.note.note));
+    console.log(`${field === 'turn' ? '0.25' : '0.6'} s >=${turn}, peak >=${peak}: ${got.size}, ${hits.length} (${kinds.map((x) => hits.filter((k) => k.kind === x).length).join('/')})`);
+  }
+
+  console.log('\nevery sniper, rifle and pistol kill that turns 12 or more in 0.25 s with a peak of 150 or more, * noted');
+  kills.filter((k) => k.kind !== 'automatic' && k.turn >= 12 && k.peak >= 150).sort((a, b) => a.turn - b.turn).forEach((k) => console.log(`${k.note?.note > 0 ? '*' : ' '} ${row(k)}`));
+}
+
 function clipsCommand() {
   const scan = new Map(readJson(pattern).demos.map((d) => [d.name.toLowerCase().replace(/\.dem$/, ''), d]));
   const probes = new Map(second
@@ -296,9 +346,9 @@ function clipsCommand() {
   }
 }
 
-const commands = { clips: clipsCommand, combine: combineCommand, demos: demosCommand, tags: tagsCommand, tune: tuneCommand };
+const commands = { clips: clipsCommand, combine: combineCommand, demos: demosCommand, flicks: flicksCommand, tags: tagsCommand, tune: tuneCommand };
 if (!commands[command] || !input) {
-  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl> | combine <project> <pattern> <probe.jsonl> | clips <clips.csv> <scan.json> [probe.jsonl]');
+  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl> | combine <project> <pattern> <probe.jsonl> | flicks <notes.csv> <probe.jsonl> | clips <clips.csv> <scan.json> [probe.jsonl]');
   process.exit(1);
 }
 commands[command]();
