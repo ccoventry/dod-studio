@@ -16,10 +16,11 @@ them. Their markers are checked by time, and their pictures are left to look
 at. --only make stops before VEGAS, --only check reads an earlier run again.
 
 Everything is written in the new folder, whose path can't have a space. It
-won't start while a VEGAS is open, and stops, changing nothing, when VEGAS
-starts with a project in it. It never saves a project, and never answers a
-window of VEGAS's: with nothing new for three minutes it leaves VEGAS open
-and says so. Exits non-zero when a check fails.
+won't start while a VEGAS is open, or while VEGAS has a project of a crashed
+session waiting. When VEGAS starts with a project in it, or shows nothing new
+for three minutes (a window of its own may be up), it changes nothing, leaves
+that VEGAS open and says so. It never saves a project or answers a window.
+Exits non-zero when a check fails.
 """
 import argparse
 import glob
@@ -160,33 +161,71 @@ def run_vegas(folder, script, vegas):
     exes = glob.glob(os.path.join(glob.escape(vegas), 'vegas[0-9]*.exe'))
     if len(exes) != 1:
         sys.exit(f'No single vegas<version>.exe in {vegas}: pass --vegas.')
-    # Any version: the folder's own could be open under another number.
+    build(folder, script, vegas)
+    stop_if_in_use()
+    process = subprocess.Popen([exes[0], '-SCRIPT:' + script])
+    trouble = wait_for_end(process, os.path.join(folder, 'results.txt'))
+    if trouble:
+        sys.exit(trouble)
+    close(process)
+
+
+def stop_if_in_use():
+    """Stops when a VEGAS is open, of any version, or when one that crashed
+    left a project to recover: VEGAS may drop it when a later one closes."""
     running = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, check=True).stdout.lower()
     if any(line.startswith('"vegas') for line in running.splitlines()):
         sys.exit('VEGAS is open. Nothing was started: run this with it closed.')
-    # A script that doesn't build would open a window in VEGAS.
+    waiting = projects_to_recover(os.environ['LOCALAPPDATA'])
+    if waiting:
+        sys.exit('VEGAS may have a project to recover. Nothing was started, and these were only looked at:\n' + '\n'.join(waiting))
+
+
+def projects_to_recover(app_data):
+    """Every file like a project in VEGAS's own folders under `app_data`,
+    where it keeps its automatic saves. Their exact names aren't documented."""
+    found = []
+    for top in glob.glob(os.path.join(glob.escape(app_data), '[Vv][Ee][Gg][Aa][Ss]*')):
+        for folder, _, names in os.walk(top):
+            found += [os.path.join(folder, name) for name in names if any(part in name.lower() for part in ('.veg', '.bak', 'autosave'))]
+    return found
+
+
+def build(folder, script, vegas):
+    """Builds the test, since one that doesn't build would open a window in
+    VEGAS."""
     csc = os.path.join(os.environ['WINDIR'], r'Microsoft.NET\Framework64\v4.0.30319\csc.exe')
     dll = os.path.join(vegas, 'ScriptPortal.Vegas.dll')
     subprocess.run([csc, '/nologo', '/noconfig', '/target:library', '/out:' + os.path.join(folder, 'built.dll'), '/reference:System.dll',
                     '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll', '/reference:' + dll, script], check=True)
-    results = os.path.join(folder, 'results.txt')
-    process = subprocess.Popen([exes[0], '-SCRIPT:' + script])
+
+
+def wait_for_end(process, results):
+    """Waits until the results are whole. Else says what went wrong, with VEGAS
+    left as it is."""
     seen, since = '', time.monotonic()
-    while 'DONE' not in seen.splitlines():
+    while True:
         time.sleep(1)
         now = read(results) if os.path.exists(results) else ''
         if now != seen:
             seen, since = now, time.monotonic()
+        if 'DONE' in seen.splitlines():
+            return None
+        if 'STOPPED' in seen.splitlines():
+            return 'VEGAS started with a project in it. Nothing was changed, and it was left open: don\'t close it, save or discard anything.'
         if process.poll() is not None:
-            sys.exit(f'VEGAS closed before the test was done (exit {process.returncode}).')
+            return f'VEGAS closed before the test was done (exit {process.returncode}). Don\'t start it again: what it offers to recover may be the test\'s.'
         if time.monotonic() - since > QUIET_SECONDS:
-            sys.exit('Nothing new from VEGAS for three minutes. It is still open: look at its window, and don\'t answer one about recovering a project.')
-    # Asks it to close, as its own close button does; never by force.
+            return 'Nothing new from VEGAS for three minutes. It was left open: look at its window, and don\'t answer it.'
+
+
+def close(process):
+    """Asks VEGAS to close, as its own close button does; never by force."""
     subprocess.run(['taskkill', '/PID', str(process.pid)], capture_output=True)
     try:
         process.wait(60)
     except subprocess.TimeoutExpired:
-        print('VEGAS is still open: close it by hand, and save nothing.')
+        print('VEGAS is still open: look at its window, and don\'t answer it.')
 
 
 # ---- Reading the results ------------------------------------------------
@@ -285,8 +324,6 @@ def check_events(name, run, shown, off, weapon=False, skip=()):
 
 def check_results(folder, ffmpeg):
     scenes, trouble = read_results(folder)
-    if any(line.startswith('STOPPED') for line in trouble):
-        sys.exit(trouble[0].split('\t')[1])
     for line in trouble:
         check('no trouble in VEGAS', False, line)
     cache = {}
@@ -305,15 +342,15 @@ def check_results(folder, ffmpeg):
     if r := runs('plain', 1):
         check('plain: the start window', r[0]['ASK'] == '8 kill markers to add on 2 clips.', r[0]['ASK'])
         check('plain: the end box', r[0]['END'] == 'Added 8 kill markers on 2 clips.', r[0]['END'])
-        check_events('plain', r[0], shown, 1)
+        check_events('plain', r[0], shown, 0)
     if r := runs('changed', 1):
-        # At up to 1.8 times the speed a frame of the timeline is two of the clip.
+        # At up to twice the speed a frame of the timeline is two of the clip.
         check_events('changed', r[0], shown, 2)
         check('changed: 6 events', len(r[0]['EVENT']) == 6)
         starts = [shown(e[3]) for e in r[0]['EVENT']]
         check('changed: the trimmed ones start late', None not in starts and sorted(f >= 50 for f in starts) == [False] + [True] * 5, str(starts))
     if r := runs('others', 1):
-        check_events('others', r[0], shown, 1, skip=('old.mp4', 'cut.mp4'))
+        check_events('others', r[0], shown, 0, skip=('old.mp4', 'cut.mp4'))
         check('others: 12 markers, none doubled by the HUD pass', len(r[0]['MARK']) == 12, str(spots(r[0])))
         end = r[0]['END']
         check('others: the shared kills', '4 kills shown on more than one track got one marker each.' in end, end)
@@ -327,11 +364,11 @@ def check_results(folder, ffmpeg):
         check('rerun: they stay in place', [m[1] for m in own] == ['0.500', kept['Kill 2 of 4'], kept['HS kill 3 of 4']] if len(own) == 3 else False, str(spots(after)))
         script_marks = dict(after, MARK=[m for m in after['MARK'] if m not in own])
         # Two of them give way to a marker on their frame.
-        check_events('rerun', script_marks, shown, 2, weapon=True)
+        check_events('rerun', script_marks, shown, 1, weapon=True)
         check('rerun: nothing where the clip was', len(script_marks['MARK']) == 8, str(spots(after)))
         check('rerun: running it again changes nothing', spots(again) == spots(after), str(spots(again)))
     if r := runs('selected', 3):
-        check_events('selected', r[1], shown, 1)
+        check_events('selected', r[1], shown, 0)
         check('selected: the cut on a kill', spots(r[1]) == spots(r[0]), str(spots(r[1])))
         check('selected: the first piece alone', '1 selected clip.' in r[2]['ASK'] and spots(r[2]) == spots(r[0]), r[2]['ASK'] + str(spots(r[2])))
     if r := runs('copies', 2):
@@ -344,7 +381,7 @@ def check_results(folder, ffmpeg):
         check('subclips: only the two kills in the part, once', labels(r[0]) == ['Kill 2 of 4', 'HS kill 3 of 4'], str(spots(r[0])))
         for mark, kill in zip(r[0]['MARK'], (240, 372)):
             frame = shown(mark[2])
-            check(f'subclips: {mark[0]} is on its kill', frame is not None and abs(frame - kill) <= 1, f'the kill is frame {kill}, the marker shows {frame}')
+            check(f'subclips: {mark[0]} is on its kill', frame == kill, f'the kill is frame {kill}, the marker shows {frame}')
     if r := runs('two', 1):
         at = [round(float(m[1]) * FPS) for m in r[0]['MARK']]
         check('two on one frame: two markers side by side', labels(r[0]) == ['HS kill 1 of 2', 'Kill 2 of 2'] and at == [300, 301], str(spots(r[0])))
@@ -365,10 +402,19 @@ def check_real(folder, found):
         kills = kills_of(expected[name]) if expected[name] else []
         begin = float(start)
         marks = [m for m in found[0]['MARK'] if begin <= float(m[1]) < begin + float(length)]
-        off = [abs(float(m[1]) - begin - k[0]) for k, m in zip(kills, marks)]
-        check(f'{name}: {len(kills)} kills at their saved times', [m[0] for m in marks] == [k[1] for k in kills] and all(o <= 1.5 / FPS for o in off), str([(m[0], m[1]) for m in marks]))
+        placed = len(marks) == len(kills) and all(is_near(kills, i, float(m[1]) - begin) for i, m in enumerate(marks))
+        check(f'{name}: {len(kills)} kills at their saved times', placed and [m[0] for m in marks] == [k[1] for k in kills], str([(m[0], m[1]) for m in marks]))
         print(f"      look at: {', '.join(m[2] for m in marks) or 'nothing'}")
     print('      the end box: ' + found[0]['END'].replace('\n', ' '))
+
+
+def is_near(kills, i, at):
+    """Whether a marker `at` seconds is where kill `i` belongs: within the
+    rounding of its time, and a frame on for each kill just before it, since
+    VEGAS keeps one marker a frame."""
+    seconds = kills[i][0]
+    before = sum(1 for k in kills[:i] if k[0] > seconds - 3 / FPS)
+    return abs(at - seconds) <= (1.5 + before) / FPS + 0.001
 
 
 def read(path):

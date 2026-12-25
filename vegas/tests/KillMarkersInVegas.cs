@@ -7,7 +7,8 @@
  * and reads the results.
  *
  * It works only in the empty project a VEGAS starts with, never saves, and
- * leaves an empty project behind. It writes only in the test folder.
+ * leaves an empty project behind. In a VEGAS with anything in it, it changes
+ * nothing. It writes only in the test folder.
  */
 public class EntryPoint
 {
@@ -26,39 +27,70 @@ public class EntryPoint
     {
         vegas = app;
         File.WriteAllText(ResultsFile(), "", new UTF8Encoding(false));
-        Project project = vegas.Project;
-        if (!string.IsNullOrEmpty(project.FilePath) || project.Tracks.Count > 0 || project.Markers.Count > 0)
+        if (!IsEmpty(vegas.Project))
         {
-            Log("STOPPED", "VEGAS didn't start with an empty project: nothing was changed");
-            Log("DONE");
+            Log("STOPPED");
             return;
+        }
+        VideoRenderQuality quality = vegas.Project.Preview.RenderQuality;
+        bool fullSize = vegas.Project.Preview.FullSize;
+        try
+        {
+            Scenes();
+        }
+        catch (Exception e)
+        {
+            Log("ERROR", e.ToString());
         }
         try
         {
-            project.Video.Width = 640;
-            project.Video.Height = 360;
-            project.Video.FrameRate = FPS;
-            project.Video.FieldOrder = VideoFieldOrder.ProgressiveScan;
-            project.Preview.RenderQuality = VideoRenderQuality.Best;
-            project.Preview.FullSize = true;
-            Scene("plain", Plain);
-            Scene("changed", Changed);
-            Scene("others", Others);
-            Scene("rerun", Rerun);
-            Scene("selected", Selected);
-            Scene("copies", Copies);
-            Scene("subclips", Subclips);
-            Scene("two", TwoOnOneFrame);
-            Scene("ntsc", Ntsc);
-            Scene("real", RealClips);
+            // Before and after: VEGAS may carry them into the next project.
+            SetPreview(quality, fullSize);
             // Drops the test timeline, so closing VEGAS asks nothing.
             vegas.NewProject(false, false);
+            SetPreview(quality, fullSize);
         }
         catch (Exception e)
         {
             Log("ERROR", e.ToString());
         }
         Log("DONE");
+    }
+
+    static bool IsEmpty(Project project)
+    {
+        foreach (object media in project.MediaPool) return false;
+        return string.IsNullOrEmpty(project.FilePath) && project.Tracks.Count == 0 && project.Markers.Count == 0;
+    }
+
+    static void SetPreview(VideoRenderQuality quality, bool fullSize)
+    {
+        vegas.Project.Preview.RenderQuality = quality;
+        vegas.Project.Preview.FullSize = fullSize;
+    }
+
+    static void Scenes()
+    {
+        SetSize(640, 360);
+        vegas.Project.Video.FrameRate = FPS;
+        vegas.Project.Video.FieldOrder = VideoFieldOrder.ProgressiveScan;
+        SetPreview(VideoRenderQuality.Best, true);
+        Scene("plain", Plain);
+        Scene("changed", Changed);
+        Scene("others", Others);
+        Scene("rerun", Rerun);
+        Scene("selected", Selected);
+        Scene("copies", Copies);
+        Scene("subclips", Subclips);
+        Scene("two", TwoOnOneFrame);
+        Scene("ntsc", Ntsc);
+        Scene("real", RealClips);
+    }
+
+    static void SetSize(int width, int height)
+    {
+        vegas.Project.Video.Width = width;
+        vegas.Project.Video.Height = height;
     }
 
     // ---- The timelines ---------------------------------------------------
@@ -155,8 +187,8 @@ public class EntryPoint
     {
         VideoTrack track = vegas.Project.AddVideoTrack();
         Media clip = Clip("clip.mov");
-        Media reversed = new Subclip(clip.FilePath, Timecode.FromSeconds(0), Timecode.FromSeconds(WHOLE), true, "reversed");
-        Media part = new Subclip(clip.FilePath, Timecode.FromSeconds(3), Timecode.FromSeconds(4), false, "part");
+        Media reversed = PartOf(clip, 0, WHOLE, true, "reversed");
+        Media part = PartOf(clip, 3, 4, false, "part");
         Put(track, reversed, 0, WHOLE, 0, 1);
         Put(track, part, 11, 9, 0, 1);
         vegas.Project.Markers.Add(new Marker(Timecode.FromSeconds(1.5), "HS kill 1 of 4"));
@@ -184,22 +216,32 @@ public class EntryPoint
         }
     }
 
-    /// Copies of clips DoD Studio made, one after another.
+    /// Copies of clips DoD Studio made, one after another, in a picture big
+    /// enough to read the kill feed.
     static void RealClips()
     {
         string folder = Path.Combine(FOLDER, "real");
         if (!Directory.Exists(folder)) return;
+        SetSize(1920, 1080);
         string[] files = Directory.GetFiles(folder);
         Array.Sort(files);
         VideoTrack track = vegas.Project.AddVideoTrack();
         double at = 0;
         foreach (string file in files)
         {
-            Media media = new Media(file);
-            double length = Seconds(media.Length);
-            Log("LENGTH", Path.GetFileName(file), Three(length));
-            Put(track, media, at, length, 0, 1);
-            at = Math.Ceiling(at + length + 1);
+            try
+            {
+                Media media = new Media(file);
+                double length = Seconds(media.Length);
+                Log("LENGTH", Path.GetFileName(file), Three(length));
+                Put(track, media, at, length, 0, 1);
+                at = Math.Ceiling(at + length + 1);
+            }
+            catch (Exception e)
+            {
+                // A kind of file VEGAS has no reader for: the others still count.
+                Log("ERROR", Path.GetFileName(file), e.Message);
+            }
         }
         Run(false);
     }
@@ -226,6 +268,21 @@ public class EntryPoint
         return new Media(Path.Combine(FOLDER, name));
     }
 
+    /// `length` seconds of `media` from its second `start`. Newer VEGASes may
+    /// want the project first, so the constructor there is asked for.
+    static Media PartOf(Media media, double start, double length, bool reversed, string name)
+    {
+        Type[] kinds = { typeof(string), typeof(Timecode), typeof(Timecode), typeof(bool), typeof(string) };
+        object[] values = { media.FilePath, Timecode.FromSeconds(start), Timecode.FromSeconds(length), reversed, name };
+        System.Reflection.ConstructorInfo make = typeof(Subclip).GetConstructor(kinds);
+        if (make != null) return (Media)make.Invoke(values);
+        List<Type> newKinds = new List<Type>(kinds);
+        List<object> newValues = new List<object>(values);
+        newKinds.Insert(0, typeof(Project));
+        newValues.Insert(0, vegas.Project);
+        return (Media)typeof(Subclip).GetConstructor(newKinds.ToArray()).Invoke(newValues.ToArray());
+    }
+
     /// `media` on the timeline from `start` for `length` seconds, playing it
     /// from its second `from` at `rate`. Frames aren't blended, so a picture
     /// of the timeline shows one frame of the clip.
@@ -246,8 +303,10 @@ public class EntryPoint
     {
         Envelope velocity = new Envelope(EnvelopeType.Velocity);
         ev.Envelopes.Add(velocity);
-        // A new one comes with a point at its start.
-        velocity.Points[0].Y = 0.6;
+        // A new curve may come with a point at its start.
+        EnvelopePoint first = velocity.Points.GetPointAtX(Timecode.FromSeconds(0));
+        if (first == null) velocity.Points.Add(new EnvelopePoint(Timecode.FromSeconds(0), 0.6));
+        else first.Y = 0.6;
         velocity.Points.Add(new EnvelopePoint(Timecode.FromSeconds(length), 1.8));
     }
 
@@ -266,6 +325,8 @@ public class EntryPoint
         }, delegate(string text) { Log("END", text); });
         vegas.UpdateUI();
         double frame = 1 / vegas.Project.Video.FrameRate;
+        // Pictures are taken a quarter into a frame: on its edge, rounding
+        // would decide which frame shows.
         foreach (Track track in vegas.Project.Tracks)
         {
             foreach (TrackEvent ev in track.Events)
@@ -274,7 +335,7 @@ public class EntryPoint
                 Log("EVENT", ev.ActiveTake.Media.FilePath, Three(start), Three(length), Picture(start + 0.25 * frame), Picture(start + length - 0.75 * frame));
             }
         }
-        foreach (Marker marker in Markers()) Log("MARK", marker.Label, Three(Seconds(marker.Position)), Picture(Seconds(marker.Position)));
+        foreach (Marker marker in Markers()) Log("MARK", marker.Label, Three(Seconds(marker.Position)), Picture(Seconds(marker.Position) + 0.25 * frame));
     }
 
     /// The timeline's markers in time order.
