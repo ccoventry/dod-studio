@@ -413,6 +413,21 @@ bootstrap. Each feature is driven by its `ds_*` cvar or command (see
 [`docs/dodstudio_commands.md`](../docs/dodstudio_commands.md)); a few also have
 a `GOLDSRC_HOOKS_*` environment variable that sets the startup state.
 
+## Console lines
+
+Every line the hook prints to the console on its own starts with
+`[DoD Studio]`, so a player can tell it from the game's: a demo that stopped
+or plays as a converted copy, a `connect` or a command it refused, a setting
+it couldn't apply, a capture batch or review going on. A reply to a command
+the player typed (a `ds_` command's output, its usage or help, a status, a
+setting's new value, a button or key in the DoD Studio window) carries no
+tag, since whoever typed it knows who answers. Notices go through
+`commands::console_notice`, which adds the tag once, and replies through
+`commands::console_print`; `source-checks/tests/console_notices.rs` fails CI
+on a raw print in a file whose every line is a notice. The batch markers
+Studio reads (`[dod-studio] ...`, `native/src/obs/log_tail.rs`) are not
+notices and keep their own lower-case tag.
+
 ## Engine builds
 
 The hook runs on the pre-Anniversary (2020) and 25th Anniversary engines, and,

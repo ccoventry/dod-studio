@@ -47,7 +47,7 @@ fn said(nth: u32, way: &str, why: &str) -> Said {
 pub(super) fn note(way: &str, why: &str) -> Said {
     let said = said(TIMES.fetch_add(1, Ordering::Relaxed), way, why);
     if let Said::First(line) = &said {
-        crate::commands::console_print(&format!("{line}\n"));
+        crate::commands::console_notice(&format!("{line}\n"));
         // Safety: the hook log's own writer, from the engine's thread.
         unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
     }
@@ -112,7 +112,7 @@ pub(super) fn note_back(why: &str) {
     let line = format!(
         "the console key could not open the Console tab, so the game's own console stays up -- {why}"
     );
-    crate::commands::console_print(&format!("{line}\n"));
+    crate::commands::console_notice(&format!("{line}\n"));
     // Safety: the hook log's own writer, from the engine's thread.
     unsafe { crate::debug::report(&format!("studio_panel: {line}")) };
 }
