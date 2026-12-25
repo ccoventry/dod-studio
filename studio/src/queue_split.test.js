@@ -113,4 +113,29 @@ describe('splitting a queued demo', () => {
     fail(new Error('test'));
     await split;
   });
+
+  it('shows the progress of the split of the file it started on, and of no other', async () => {
+    listen.mockResolvedValueOnce(() => {});
+    const show = vi.fn();
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show, end: vi.fn(), ms: () => 0 });
+    let fail;
+    splitDemoAuto.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const startedOn = two.path;
+    const update = vi.fn();
+    const split = queueSplit([two]).splitQueuedDemo(two, { update });
+    await vi.waitFor(() => expect(splitDemoAuto).toHaveBeenCalled());
+    const [name, onEvent] = listen.mock.lastCall;
+    expect(name).toBe('split_progress');
+    two.path = 'D:/moved/two.dem'; // the row can point elsewhere meanwhile
+    [show, update].forEach((mock) => mock.mockClear());
+    const progress = { fraction: 0.5, stage: 'writing' };
+    onEvent({ payload: { path: 'C:/demos/other.dem', progress } });
+    expect(update).not.toHaveBeenCalled();
+    onEvent({ payload: { path: startedOn, progress } });
+    expect(update).toHaveBeenCalledWith(progress);
+    expect(show).toHaveBeenCalledTimes(1);
+    fail(new Error('test'));
+    await split;
+  });
 });
