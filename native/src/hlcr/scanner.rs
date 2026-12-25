@@ -145,7 +145,7 @@ pub const VIDEO_FILE: &str = "video.avi";
 
 /// `.wav` files sitting directly in a take folder, sorted case-insensitively
 /// so take selection is deterministic.
-fn collect_wav_files(take_folder: &Path) -> Vec<String> {
+pub(super) fn collect_wav_files(take_folder: &Path) -> Vec<String> {
     let mut wav_files = Vec::new();
     if let Ok(read_dir) = std::fs::read_dir(take_folder) {
         for sub_entry in read_dir.flatten() {
@@ -174,7 +174,7 @@ fn collect_wav_files(take_folder: &Path) -> Vec<String> {
 /// `all`, `hudcolor`, `hudalpha` and so on. Measured against a real capture —
 /// FFmpeg mode changes what is inside the stream folder and nothing else about
 /// the layout.
-fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
+pub(super) fn collect_image_folders(take_folder: &Path) -> Vec<PathBuf> {
     let mut image_folders = Vec::new();
     if let Ok(read_dir) = std::fs::read_dir(take_folder) {
         for sub_entry in read_dir.flatten() {

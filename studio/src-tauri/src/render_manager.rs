@@ -27,6 +27,7 @@ use native::hlcr::renderer::{
 use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
+use native::hlcr::take_recorded::may_be_its_render;
 use native::log_markdown;
 use native::shared::paths::take_key;
 use serde::{Deserialize, Serialize};
@@ -177,8 +178,17 @@ pub(crate) fn history_for(take_folder: &str) -> Vec<HistoryEntry> {
 /// The newest finished render of this job's stream whose file is still
 /// there (#438): `(output_path, size)`. A scan stages such a job as Finished
 /// rather than Queued (#70), so Start Render Batch renders only what has no
-/// render yet; Retry queues it again.
-fn last_finished_output(history: &[HistoryEntry], stream: &str) -> Option<(String, Option<u64>)> {
+/// render yet; Retry queues it again. Only a render of the take recorded at
+/// `recorded_unix_ms` counts (`take_recorded::may_be_its_render`), so a new
+/// recording or another take where a cleaned-up take was is never staged as
+/// rendered (#2365). Unlike take cleanup (`take_recorded::renders_since_recorded`),
+/// this doesn't drop the renders started before a newer turned-down attempt,
+/// so such a take can scan Finished from an older render and still be kept.
+fn last_finished_output(
+    history: &[HistoryEntry],
+    stream: &str,
+    recorded_unix_ms: Option<u64>,
+) -> Option<(String, Option<u64>)> {
     history
         .iter()
         .rev()
@@ -186,6 +196,7 @@ fn last_finished_output(history: &[HistoryEntry], stream: &str) -> Option<(Strin
             h.attempt.stream == stream
                 && h.attempt.outcome == RenderOutcome::Finished
                 && h.output_exists
+                && may_be_its_render(&h.attempt, recorded_unix_ms)
         })
         .map(|h| {
             let size = h.attempt.output_size_bytes.or_else(|| {
@@ -1110,6 +1121,8 @@ fn spawn_scheduler(
                                 output_path: String::new(),
                                 output_size_bytes: None,
                                 error: None,
+                                // Filled in by `record_render_start` (#2365).
+                                take_recorded_unix_ms: None,
                             };
                             job.begin_attempt(attempt.started_unix_ms);
                             // #1442: the tag the project finds this video by.

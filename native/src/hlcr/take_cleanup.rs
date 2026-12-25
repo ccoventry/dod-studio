@@ -12,11 +12,15 @@
 //! that finished (#438's history in `dodstudio_take.json`), and that render's
 //! file must still be on disk. A failed, cancelled, interrupted or
 //! never-rendered take, or one whose clip file has since gone, is never
-//! touched: the take would be the only copy left. Nor is an OBS take that is
-//! not the whole clip (`obs::take_state::PartialTake`: a late start, the
-//! batch's end cutting the clip (#2115), a failed stop, a recording Studio never
-//! saw stop, or a state file that can't be read, #2110), however its render
-//! went: only the user deletes that one.
+//! touched: the take would be the only copy left. Only renders of the take
+//! as it is now count (`take_recorded`, #2365: the take's recorded time each
+//! render stored, or for an older build's render its start), so a new
+//! recording or another take at a cleaned-up take's path never reads as its
+//! render. Nor is an OBS take that is not the whole clip
+//! (`obs::take_state::PartialTake`: a late start, the batch's end cutting the
+//! clip (#2115), a failed stop, a recording Studio never saw stop, or a state
+//! file that can't be read, #2110), however its render went: only the user
+//! deletes that one.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -25,6 +29,7 @@ use std::time::{Duration, Instant};
 use crate::hlcr::scanner::{ClipData, ClipType, scan_folder_background};
 use crate::hlcr::take_delete::{TakeDeletion, plan_take_deletion};
 use crate::hlcr::take_meta::{self, RenderAttempt, RenderOutcome};
+use crate::hlcr::take_recorded::renders_since_recorded;
 use crate::obs::take_state::{PartialTake, partial_take};
 
 /// The "After a clip is finished" setting.
@@ -180,7 +185,7 @@ pub fn kept_after_finish(
     if let Some(partial) = partial_take(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
     }
-    let history = take_meta::read_history(take_folder);
+    let history = renders_since_recorded(take_folder, take_meta::read_history(take_folder));
     let streams = streams_on_disk(take_folder);
     finished_at(&history, &streams, output_exists)
         .is_none()
@@ -445,7 +450,8 @@ fn scan_takes(
         if busy.contains(&folder_key(&folder)) || partial.contains(&folder) {
             continue;
         }
-        let history = take_meta::read_history(Path::new(&folder));
+        let take = Path::new(&folder);
+        let history = renders_since_recorded(take, take_meta::read_history(take));
         if let Some(at) = finished_at(&history, &streams, is_file) {
             takes.push(FinishedTake {
                 take_folder: PathBuf::from(folder),

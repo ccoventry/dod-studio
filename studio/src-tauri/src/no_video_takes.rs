@@ -263,6 +263,7 @@ mod tests {
                 output_path: "D:/clips/a.mov".into(),
                 output_size_bytes: Some(10),
                 error: None,
+                take_recorded_unix_ms: None,
             }],
             ..SessionMeta::new(String::new(), 0)
         };
