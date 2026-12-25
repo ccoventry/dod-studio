@@ -106,10 +106,9 @@ pub struct SerializedDemo {
     /// frontend scans again.
     #[serde(default)]
     pub damage: Option<::analysis::DemoDamage>,
-    /// Where a connection stall in the recording stops the demo outside DoD
-    /// Studio (#2297), on the `viewdemo` clock: a batch and a preview offer to
-    /// repair it first. `None` for nearly every demo, and for a demo from a
-    /// project saved before it was looked for.
+    /// Where a connection stall stops the demo outside DoD Studio (#2297), on the
+    /// `viewdemo` clock: a batch and a preview offer to repair it first. `None` for
+    /// nearly every demo, and for one saved in a project before it was looked for.
     #[serde(default)]
     pub stall_stop_secs: Option<f32>,
     /// Whether a damaged demo's file had lost its directory: cut off before its
