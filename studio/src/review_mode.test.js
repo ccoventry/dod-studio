@@ -159,7 +159,7 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
   it('says nothing is left when the only demo was skipped', async () => {
     const { sent, result } = await review((list) => async () => ({ ok: true, touched: true, dropped: new Set(list) }));
     expect(sent).toBeUndefined();
-    expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+    expect(result).toBe(STRINGS.REVIEW.nothingLeftAfterSkip(2));
   });
 });
 
@@ -249,7 +249,7 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
   it('sends nothing when every demo is left out', async () => {
     const { sent, result } = await review(async () => new Set(['C:/demos/a.dem', 'C:/demos/b.dem']));
     expect(sent).toBeUndefined();
-    expect(result).toBe(STRINGS.REVIEW.NOTHING_LEFT_AFTER_SKIP);
+    expect(result).toBe(STRINGS.REVIEW.nothingLeftAfterSkip(2));
   });
 });
 

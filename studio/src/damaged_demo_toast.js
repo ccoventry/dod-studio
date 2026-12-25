@@ -16,7 +16,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { logFrontendEvent, repairDemo } from './ipc_bridge.js';
 import { repairProgressView, repairResultText } from './repair_view.js';
-import { noteRepairResult } from './repair_status.js';
+import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { queueProgress } from './queue_progress.js';
 import { findQueuedDemo } from './review_from_game.js';
 import { fileNameOf, samePath } from './path_display.js';
@@ -86,6 +86,7 @@ export async function repairFromNotice(notice, {
     endLine = repairResultText(result);
     if (endLine) showToast(endLine, verdict === 'repaired' ? 'success' : 'warning', 8000);
   } catch (err) {
+    noteRepairFailed(path, err);
     verdict = 'failed';
     endLine = R.queueFailed(name, err);
     showToast(endLine, 'error', 8000);
