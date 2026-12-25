@@ -207,9 +207,9 @@ export const WORKSPACE_STRINGS = {
     toast: (names, count) =>
       `${count === 1 ? 'A saved setting' : `${count} saved settings`} couldn't be read by this version and show${count === 1 ? 's' : ''} the default: ${names}. ${count === 1 ? 'It stays' : 'They stay'} in the settings file until you change ${count === 1 ? 'it' : 'them'}.`,
     // The whole settings file couldn't be read, so Studio started with a new
-    // install's settings (#1820). The activity log names the file and its copy.
+    // install's settings, finishing clips aside (#1820, #440). The activity log names the file and its copy.
     RESET_TOAST:
-      "Studio's settings file couldn't be read, so your settings were reset to a new install's. The activity log says where a copy of the old file is kept.",
+      "Studio's settings file couldn't be read, so your settings were reset to a new install's, with Finish clips automatically off. The activity log says where a copy of the old file is kept.",
   },
   // After a .json project loads (#528, project_convert.js).
   PROJECT_CONVERT: {
@@ -322,7 +322,7 @@ export const WORKSPACE_STRINGS = {
     identicalCopyFolder: (folder) => `in ${folder}`,
     // #21: demos whose file changed on disk after they were scanned.
     CHANGED_DEMOS_TITLE: 'Demos have changed',
-    CHANGED_DEMOS_MESSAGE: "These demos aren't the files they were scanned from (their size or start is different), so their highlights won't line up. Capture didn't start.",
+    CHANGED_DEMOS_MESSAGE: "These demos' files have changed since they were scanned, so their highlights may be missing or not line up. Capture didn't start.",
     CHANGED_DEMOS_QUESTION: "Rescan them now? Their highlights are replaced by the new scan; marks, notes, status and kill ranges go with any highlight found again.",
     CHANGED_DEMOS_RESCAN: 'Rescan',
     // Opening a project with demos an older DoD Studio scanned (scan_version.js).

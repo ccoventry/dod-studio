@@ -28,6 +28,7 @@ export const WATCH_IN_GAME_STRINGS = {
     CAPTURE_RUNNING: 'Watch in Game and Test Capture wait for the capture batch to end.',
     STILL_RUNNING_IN_GAME: 'A batch from before Studio restarted is still capturing in the game: wait for it to end.',
     // Each step, from the click to the clip's pre-roll.
+    CHECKING_DEMO: 'Checking where the demo is…',
     STEP_PLANNING: 'Watch in Game: planning the highlight as a capture…',
     STEP_STARTING_GAME: 'Watch in Game: starting the game…',
     STEP_SENDING: 'Watch in Game: sending the highlight to the open game…',

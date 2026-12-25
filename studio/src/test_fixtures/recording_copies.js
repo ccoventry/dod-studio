@@ -20,6 +20,6 @@ export const highlightOf = (k, extra = {}) => {
 export const demoOf = (name, ks, extra = {}) => ({
   path: `C:\\demos\\${name}.dem`, name: `${name}.dem`, file_key: `key-${name}`, is_pov: true, recorder_id: RECORDER,
   map_name: 'dod_anzio', signon_maps: ['dod_anzio'], teams: [], tickrate: 392, playback_frames: 100000,
-  modified_unix_secs: 1700000000, no_camera_data: false, damage: null, highlights_version: HIGHLIGHTS_VERSION,
+  modified_unix_secs: 1700000000, no_camera_data: false, damage: null, lost_directory: false, highlights_version: HIGHLIGHTS_VERSION,
   streaks: ks.map((k) => (typeof k === 'number' ? highlightOf(k) : k)), ...extra,
 });

@@ -62,5 +62,7 @@ the lines the PR changes is a finding of the PR too.
 
 Write the report to `{{OUT}}` and hand back a short summary. Once the review loop ends, the author posts the PR's
 `## Review findings` comment in the form docs/pr_rules.md gives: ONE table with a row for every numbered
-item of this report (bugs, standards breaches and test steps alike), every Outcome filled, and
-only plain notes after the table.
+item of this report (bugs, standards breaches and test steps alike), every Outcome filled, every
+`Fixed in` row ending with the test that covers the fix (`test <name>`) or why it has none
+(`no test: <reason>`, for example `no test: docs wording`), and only plain notes after the table.
+So for each finding to fix, name the test that would catch it, or say none fits and why.

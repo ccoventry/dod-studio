@@ -14,6 +14,7 @@
 // the demo's clips (batch_results.js).
 
 import { STRINGS } from './strings.js';
+import { onBatchStart } from './batch_start.js';
 
 let started = false;
 
@@ -30,7 +31,6 @@ export function startSkippedDemosLine({ el, listen, toast = () => {} }) {
   // The capture pane's setup can run again; one set of listeners is enough.
   if (started) return;
   started = true;
-  let batchRunning = false;
   let lines = [];
   let numbers = new Set();
 
@@ -41,14 +41,10 @@ export function startSkippedDemosLine({ el, listen, toast = () => {} }) {
     el.title = lines.length ? STRINGS.SKIPPED_DEMOS.LINE_TITLE : '';
   };
 
-  listen('capture_status', (event) => {
-    const running = !!event.payload?.running;
-    if (running && !batchRunning) {
-      lines = [];
-      numbers = new Set();
-      show();
-    }
-    batchRunning = running;
+  onBatchStart(listen, () => {
+    lines = [];
+    numbers = new Set();
+    show();
   }).catch((err) => console.error('Failed to register the skipped demos status listener:', err));
 
   listen('capture_demo_skipped', (event) => {

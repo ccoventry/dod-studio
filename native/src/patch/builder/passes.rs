@@ -96,6 +96,7 @@ mod tests {
             steam_id: None,
             recorded_this_demo: false,
             status: Default::default(),
+            headshots: Vec::new(),
         }
     }
 

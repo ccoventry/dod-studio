@@ -49,6 +49,88 @@ test('boots and wires settings into the folder pools', async ({ page }) => {
   expect(errors.filter((m) => /before initialization|is not defined|is not a function/.test(m))).toEqual([]);
 });
 
+test('a new install finishes clips by itself, and the strip says what that still needs (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, finish_clips_after_batch: true }),
+      render_ffmpeg_found: ({ ffmpegPath }) => ffmpegPath === 'C:/ffmpeg/ffmpeg.exe',
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const finish = page.locator('#capture-summary-strip [data-part="finish"]');
+  await expect(finish).toHaveText('Finish: needs FFmpeg and an export folder');
+
+  // Picked in Configuration or Setup: both fill this field and send a change.
+  await page.evaluate(() => {
+    const input = document.querySelector('#ffmpeg-override-path-input');
+    input.value = 'C:/ffmpeg/ffmpeg.exe';
+    input.dispatchEvent(new Event('change'));
+  });
+  await expect(finish).toHaveText('Finish: needs an export folder');
+  await page.evaluate(() => {
+    document.querySelector('#render-export-dir-input').value = 'F:/clips';
+    document.querySelector('#add-render-export-dir-btn').click();
+  });
+  await expect(finish).toHaveText(/^Finish: ProRes 422/);
+});
+
+test('an install that already exists keeps finishing off, through a save too (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, finish_clips_after_batch: false }),
+      render_ffmpeg_found: () => false,
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect(page.locator('#capture-summary-strip [data-part="finish"]')).toHaveText('Finish: off');
+  await page.evaluate(() => {
+    document.querySelector('#render-export-dir-input').value = 'F:/clips';
+    document.querySelector('#add-render-export-dir-btn').click();
+  });
+  const saved = () => page.evaluate(() => window.__mockInvocations
+    .filter((c) => c.cmd === 'save_settings' && JSON.stringify(c.args).includes('F:/clips'))
+    .map((c) => JSON.stringify(c.args).match(/"finish_clips_after_batch":(true|false)/)?.[1]));
+  await expect.poll(async () => (await saved()).at(-1)).toBe('false');
+});
+
+test('FFmpeg gone by the end of a batch shows in the strip as well as the message (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window.__mockInvokeHandlers, {
+      get_settings: () => ({ setup_dismissed: true, finish_clips_after_batch: true, render_export_dirs: ['F:/clips'] }),
+      render_ffmpeg_found: () => true,
+    });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  const finish = page.locator('#capture-summary-strip [data-part="finish"]');
+  await expect(finish).toHaveText(/^Finish: ProRes 422/);
+  await page.evaluate(() => {
+    window.__mockInvokeHandlers.render_ffmpeg_found = () => false;
+    window.__mockEmit('capture_takes_verified', {
+      outcome: 'complete', total_count: 1, captured_count: 1, renderable_count: 1, capture_fps: 120,
+      blocks: [{ take_folder: 'E:/caps/s1/demo_b0', captured: true, renderable: true }],
+    });
+  });
+  await expect(page.locator('#toast-container')).toContainText('1 clip was captured, but not made into a finished video yet');
+  await expect(finish).toHaveText('Finish: needs FFmpeg');
+  // Its button works from any page: here, the Demo Analyzer.
+  await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
+  await page.getByRole('button', { name: 'Set it up' }).click();
+  await expect(page.locator('#ffmpeg-override-path-input')).toBeFocused();
+});
+
+test('settings that fail to load never show finishing clips as on (#440)', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__mockInvokeHandlers.get_settings = () => Promise.reject('could not read the settings');
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await expect(page.locator('#config-finish-clips')).toHaveValue('off');
+  await expect(page.locator('#capture-summary-strip [data-part="finish"]')).toHaveText('Finish: off');
+});
+
 test('the line shown while a project opens counts the missing demos it looks for (#1964)', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window.__mockInvokeHandlers, {

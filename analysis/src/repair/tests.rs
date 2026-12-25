@@ -4,12 +4,12 @@
 use super::*;
 use dem::types::FrameData;
 
-fn repair(bytes: &[u8]) -> Result<RepairOutcome, RepairError> {
+pub(super) fn repair(bytes: &[u8]) -> Result<RepairOutcome, RepairError> {
     no_hooks(|hooks| repair_demo(bytes, hooks))
 }
 
 /// Every playback frame's (time, ordinal), in order.
-fn playback_frames(bytes: &[u8]) -> Vec<(f32, i32)> {
+pub(super) fn playback_frames(bytes: &[u8]) -> Vec<(f32, i32)> {
     let demo = dem::open_demo_from_bytes(bytes).expect("parses");
     demo.directory
         .entries
@@ -69,6 +69,71 @@ fn a_demo_with_a_hole_is_repaired_and_keeps_the_frames_around_it() {
     let mut it = repaired.iter();
     for frame in &before {
         assert!(it.any(|r| r == frame), "frame {frame:?} lost");
+    }
+}
+
+/// The entity deltas of `bytes` that build on a packet the file doesn't have,
+/// as [`crate::integrity`] finds them.
+fn deltas_on_missing_packets(bytes: &[u8]) -> usize {
+    use crate::integrity::{DeltaKind, check_delta_continuity};
+    let demo = dem::open_demo_from_bytes(bytes).expect("parses");
+    check_delta_continuity(&demo)
+        .broken
+        .iter()
+        .filter(|b| b.kind == DeltaKind::PacketEntities)
+        .count()
+}
+
+/// A hole of more than 3,000 packets: its ramp was capped there and skipped
+/// packets the ones after them built on, so the engine decoded those from a
+/// snapshot of long before. `viewdemo` stops at `m3_h1-1`'s third hole, which
+/// is that long.
+#[test]
+fn a_long_hole_is_bridged_by_packets_that_build_on_ones_the_file_has() {
+    let original = crate::tests_fixture::fixture();
+    assert_eq!(deltas_on_missing_packets(&original), 0);
+    let outcome = repair(&damaged_fixture(original.len() / 4, 4_000_000)).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert_eq!(report.joins.len(), 1, "{report:?}");
+    assert!(report.joins[0].ramp_frames > 3_000, "{report:?}");
+    assert_eq!(report.checks.discarded_packets, 0, "{report:?}");
+    assert_eq!(deltas_on_missing_packets(&bytes), 0);
+}
+
+/// Where in the file the `incoming_sequence` of the first network frame at or
+/// after `from` is: 436 bytes into its body, after the 9-byte frame header.
+fn sequence_at_or_after(bytes: &[u8], from: usize) -> usize {
+    let end = frame_walk::frames_end(bytes);
+    let (starts, _) = frame_walk::frame_starts(bytes, frame_walk::DEMO_HEADER_SIZE, end);
+    let frame = starts
+        .into_iter()
+        .find(|at| *at >= from && matches!(bytes[*at], 0 | 1));
+    frame.expect("a network frame") + 9 + 436
+}
+
+/// One flipped bit in the packet number of a frame after a hole reads as a
+/// jump of up to 2^21 packets or as a step back. Such a demo repairs, with no
+/// packet the engine throws away and no jump in time at the hole.
+#[test]
+fn a_flipped_packet_number_after_a_hole_still_repairs() {
+    let original = crate::tests_fixture::fixture();
+    let (at, len) = (original.len() / 2, 300_000);
+    for (past, bit) in [(200_000, 21), (200_000, 14), (0, 21), (0, 12)] {
+        let mut bytes = damaged_fixture(at, len);
+        let sequence = sequence_at_or_after(&original, at + len + past);
+        bytes[sequence + bit / 8] ^= 1 << (bit % 8);
+        let outcome = repair(&bytes).unwrap_or_else(|e| panic!("bit {bit}: {e}"));
+        let RepairOutcome::Repaired { bytes, report } = outcome else {
+            panic!("bit {bit}, {past} on: {outcome:?}");
+        };
+        assert_eq!(report.checks.discarded_packets, 0, "bit {bit}: {report:?}");
+        let longest_step = server_clock(&bytes)
+            .windows(2)
+            .map(|w| w[1].0 - w[0].0)
+            .fold(0.0f32, f32::max);
+        assert!(longest_step < 1.0, "bit {bit}, {past} on: {longest_step} s");
     }
 }
 
@@ -254,6 +319,160 @@ fn a_demo_damaged_to_its_end_is_repaired_up_to_the_break() {
     assert!(report.holes.is_empty(), "{report:?}");
     assert!(report.percent_kept() > 97.0, "{report:?}");
     assert_eq!(find_first_hole(&bytes), None);
+}
+
+/// A copy that stopped after Windows gave the file its full size: zeros from
+/// two thirds in to the end, the directory among them. The zeros read as
+/// frames (type 0, 0 s, empty) to the end of the file, so the repair found
+/// nothing to cut, or with a cut-off check refused the result (#2059). It
+/// ends at the last whole frame before the zeros.
+#[test]
+fn a_copy_cut_off_at_full_size_repairs_to_its_last_whole_frame() {
+    let whole = crate::tests_fixture::fixture();
+    let keep = whole.len() * 2 / 3;
+    let mut padded = whole[..keep].to_vec();
+    padded.resize(whole.len(), 0);
+    // The frames that end before the cut.
+    let (before, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, keep);
+    // The frame the copy stopped in keeps its header, so the walk can take
+    // it, and stops at the zeros after it at the latest.
+    let (all, _) = frame_walk::frame_starts(
+        &whole,
+        frame_walk::DEMO_HEADER_SIZE,
+        frame_walk::frames_end(&whole),
+    );
+    let after_cut = all[before.len() + 1];
+    let hole = find_first_hole(&padded).expect("a hole");
+    assert!(hole.byte_offset as usize <= after_cut, "{hole:?}");
+    let outcome = repair(&padded).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(report.ends_at_last_hole, "{report:?}");
+    assert!(report.holes.is_empty(), "{report:?}");
+    assert_eq!(report.checks.parse_error, None);
+    assert_eq!(find_first_hole(&bytes), None);
+    // The frames before the cut and no zeros: a few may be trimmed off the
+    // end for not parsing, and the repair adds the closing section end.
+    let end = frame_walk::frames_end(&bytes);
+    let (kept, _) = frame_walk::frame_starts(&bytes, frame_walk::DEMO_HEADER_SIZE, end);
+    assert!(
+        kept.len() + 64 >= before.len() && kept.len() <= before.len() + 1,
+        "{} of {}",
+        kept.len(),
+        before.len()
+    );
+}
+
+/// Such a copy repairs wherever it stopped, of a finished recording and of one
+/// that never finished. Of the unfinished one, the frame the copy stopped in
+/// read with zeros for its rest, which the repair took for a join it could
+/// not place a snapshot at (`JoinWithoutSnapshot`); and a stop within 64 bytes
+/// of a frame's end passed for a demo with nothing to repair (#2059).
+#[test]
+fn a_copy_cut_off_at_full_size_repairs_wherever_it_stopped() {
+    let (finished, unfinished) = (
+        crate::tests_fixture::fixture(),
+        crate::tests_fixture::damaged::unfinished(),
+    );
+    // `ends`: how much of the zeros the file has. Half of them is a file that
+    // grew in steps and ends before its directory.
+    for (name, whole, ends) in [
+        ("finished", &finished, 1),
+        ("unfinished", &unfinished, 1),
+        ("shorter", &finished, 2),
+    ] {
+        for percent in (20..=80).step_by(6) {
+            let keep = whole.len() * percent / 100;
+            let mut copy = crate::tests_fixture::damaged::padded(whole, keep);
+            copy.truncate(keep + (whole.len() - keep) / ends);
+            let at = format!("{name}, {percent}%");
+            let outcome = repair(&copy).unwrap_or_else(|e| panic!("{at}: {e}"));
+            let (bytes, report) = match outcome {
+                RepairOutcome::Repaired { bytes, report } => (bytes, report),
+                RepairOutcome::NotDamaged => panic!("{at}: nothing to repair"),
+                RepairOutcome::Refused { reasons, .. } => panic!("{at}: {reasons:?}"),
+            };
+            assert!(report.ends_at_last_hole, "{at}: {report:?}");
+            assert!(report.joins.is_empty(), "{at}: {report:?}");
+            assert!(report.percent_kept() > 99.0, "{at}: {report:?}");
+            assert_eq!(find_first_hole(&bytes), None, "{at}");
+        }
+    }
+}
+
+/// Where a frame past the middle of `whole` ends, in a byte other than 0: one
+/// ending in zeros can't be told from the zeros a stopped copy has after it.
+fn frame_end_past_half(whole: &[u8]) -> usize {
+    let end = frame_walk::frames_end(whole);
+    let (starts, _) = frame_walk::frame_starts(whole, frame_walk::DEMO_HEADER_SIZE, end);
+    *starts
+        .iter()
+        .find(|&&at| at > whole.len() / 2 && whole[at - 1] != 0)
+        .expect("a frame past half that ends in a byte other than 0")
+}
+
+/// A copy that stopped at full size is called cut off, as the plain cut is:
+/// partway through a frame, right at a frame's end, and with fewer zeros than
+/// an empty frame has after a recording that never finished, which has no
+/// directory to tell them by. Its notice says where it is cut off, not that
+/// "the rest (0 KB) does not parse" (#2059).
+#[test]
+fn a_copy_cut_off_at_full_size_is_called_cut_off() {
+    use crate::tests_fixture::damaged;
+    let (finished, unfinished) = (crate::tests_fixture::fixture(), damaged::unfinished());
+    let mut copies = Vec::new();
+    for (name, whole) in [("finished", &finished), ("unfinished", &unfinished)] {
+        let edge = frame_end_past_half(whole);
+        copies.push((format!("{name}, frame end"), damaged::padded(whole, edge)));
+        let inside = damaged::padded(whole, edge + 100);
+        copies.push((format!("{name}, partway"), inside));
+    }
+    let edge = frame_end_past_half(&unfinished);
+    for zeros in [9, 100, 477] {
+        let mut copy = unfinished[..edge].to_vec();
+        copy.resize(edge + zeros, 0);
+        copies.push((format!("unfinished, {zeros} zeros"), copy));
+    }
+    for (name, copy) in copies {
+        let read = crate::Analysis::try_from_bytes(&copy).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let damage = read
+            .demo_info
+            .damage
+            .unwrap_or_else(|| panic!("{name}: not damaged"));
+        assert!(damage.is_cut_off(), "{name}: {damage:?}");
+        let summary = damage.summary();
+        assert!(
+            summary.starts_with("Damaged demo: cut off at "),
+            "{name}: {summary}"
+        );
+        let hole = find_first_hole(&copy).unwrap_or_else(|| panic!("{name}: no hole"));
+        assert!(hole.cut_at_hole, "{name}: {hole:?}");
+    }
+}
+
+/// A copy that stopped right at a frame's end reads to its zeros with no
+/// frame broken, and is damaged there as the same plain cut is (#1983,
+/// #2059).
+#[test]
+fn a_copy_that_stopped_at_a_frame_end_is_damaged_and_has_a_hole() {
+    use crate::tests_fixture::damaged;
+    for (name, whole) in [
+        ("finished", crate::tests_fixture::fixture()),
+        ("unfinished", damaged::unfinished()),
+    ] {
+        let keep = frame_end_past_half(&whole);
+        let cut = crate::Analysis::try_from_bytes(&whole[..keep]).expect("reads");
+        let damage = cut.demo_info.damage.expect(name);
+        assert_eq!(
+            (damage.byte_offset, damage.bytes_unread),
+            (keep as u64, 0),
+            "{name}: {keep} is a frame end"
+        );
+        damaged::assert_reads_as_the_same_cut(&whole, keep);
+        let hole = find_first_hole(&damaged::padded(&whole, keep)).expect(name);
+        assert_eq!(hole.byte_offset, keep as u64, "{name}");
+    }
 }
 
 /// The network frame whose messages `span` holds starts this far before them:
@@ -928,7 +1147,7 @@ fn a_cut_off_demo_whose_first_frames_are_stamped_below_zero_repairs() {
     let end = frame_walk::frames_end(&whole);
     let (starts, _) = frame_walk::frame_starts(&whole, frame_walk::DEMO_HEADER_SIZE, end);
     // A network frame past two thirds, cut 100 bytes in: more than
-    // `END_SLACK_BYTES` left after the last whole frame.
+    // `bridge::END_SLACK_BYTES` left after the last whole frame.
     let at = *starts
         .iter()
         .find(|&&s| s > whole.len() * 2 / 3 && matches!(whole[s], 0 | 1))

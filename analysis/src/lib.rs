@@ -42,6 +42,8 @@ pub mod repair;
 mod round;
 mod scoreboard;
 mod segment;
+/// Which packet a server built an update on, when it names an older one (#2297).
+pub mod server_frames;
 mod team_tag;
 #[cfg(test)]
 mod tests_fixture;
@@ -503,7 +505,13 @@ impl Analysis {
         // frames stop all the same.
         let cut_off = repair::lost_directory(value);
         info.damage = match damage {
-            Some(d) if cut_off && demo_info::ends_at_the_file_end(&d.reason) => {
+            // Fewer zeros than an empty frame has, after a recording that
+            // never finished, are not taken off before the parse (#2059).
+            Some(d)
+                if cut_off
+                    && (demo_info::ends_at_the_file_end(&d.reason)
+                        || repair::only_zeros_from(value, d.byte_offset)) =>
+            {
                 Some(DemoDamage::new(&demo, d).of_a_cut_off_file())
             }
             Some(d) => Some(DemoDamage::new(&demo, d)),

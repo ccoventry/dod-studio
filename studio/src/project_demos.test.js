@@ -430,6 +430,13 @@ describe('Start Capture Batch', () => {
     expect(changedDemos).not.toHaveBeenCalled();
   });
 
+  it('asks about a demo scanned cut off before its end as one a fuller file can replace (#2059)', async () => {
+    locateMissingDemos.mockResolvedValueOnce([]);
+    changedDemos.mockResolvedValueOnce([]);
+    await setUp([picked(), { ...picked(), path: 'C:/old/cut.dem', lost_directory: true }]).pickedDemosPresent();
+    expect(changedDemos.mock.lastCall[0].map((d) => d.cut_off)).toEqual([false, true]);
+  });
+
   it('starts when every picked demo is there and unchanged', async () => {
     locateMissingDemos.mockResolvedValueOnce([]);
     changedDemos.mockResolvedValueOnce([]);
@@ -602,5 +609,33 @@ describe('identical copies from scans that end close together (#2130)', () => {
     const x = { path: 'E:/x.dem' };
     const y = { path: 'E:/y.dem' };
     expect(mergeKeptGroups([[x, ['x1.dem']]], [[x, ['x2.dem']], [y, ['y1.dem']]])).toEqual([[x, ['x1.dem', 'x2.dem']], [y, ['y1.dem']]]);
+  });
+});
+
+describe('useLocalCopies (#1993)', () => {
+  it('points a row, its highlights and its takes at the copy, and marks the project changed', () => {
+    const a = row('a.dem', { streaks: [{ source_demo: 'C:/old/a.dem', uid: 'old' }] });
+    const refreshQueue = vi.fn();
+    const onRelocated = vi.fn();
+    const app = setUp([a], { refreshQueue, onRelocated });
+    expect(app.useLocalCopies([{ demo: a, from: 'C:/old/a.dem', to: 'D:/dod/a (2).dem' }])).toBe(1);
+    expect(a).toMatchObject({ path: 'D:/dod/a (2).dem', name: 'a (2).dem' });
+    expect(a.streaks[0]).toEqual({ source_demo: 'D:/dod/a (2).dem', uid: undefined });
+    expect(renameDemoInTakeIndex).toHaveBeenCalledWith({}, 'C:/old/a.dem', 'D:/dod/a (2).dem');
+    expect(refreshQueue).toHaveBeenCalledWith(true);
+    expect(onRelocated).toHaveBeenCalledWith([{ from: 'C:/old/a.dem', to: 'D:/dod/a (2).dem', file_key: 'k-a.dem' }]);
+  });
+
+  it('leaves a row that left the queue or moved meanwhile, and a copy another row uses', () => {
+    const [gone, moved, a, b] = ['gone.dem', 'moved.dem', 'a.dem', 'b.dem'].map((n) => row(n));
+    const refreshQueue = vi.fn();
+    const app = setUp([moved, a, b], { refreshQueue });
+    expect(app.useLocalCopies([
+      { demo: gone, from: gone.path, to: 'D:/dod/gone.dem' },
+      { demo: moved, from: 'C:/elsewhere/moved.dem', to: 'D:/dod/moved.dem' },
+      { demo: a, from: a.path, to: b.path },
+    ])).toBe(0);
+    expect([gone, moved, a].map((d) => d.path)).toEqual(['C:/old/gone.dem', 'C:/old/moved.dem', 'C:/old/a.dem']);
+    expect(refreshQueue).not.toHaveBeenCalled();
   });
 });

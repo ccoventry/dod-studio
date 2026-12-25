@@ -283,7 +283,10 @@ ends the batch as a cancel. If a later OBS reports the output inactive
 while a start would still be ignored, the old loss comes back with only the 750 ms resend as a
 net, and the take check below keeps such a clip from being counted captured. The take check
 after a batch counts a take captured only when a file is under its folder, not the empty
-`take0000\all` folder OBS mode makes before a start.
+`take0000\all` folder OBS mode makes before a start. A clip whose start did not happen (its folder
+could not be made, or OBS's start failed) is not captured whatever its folder holds, and Last
+Batch shows it as Missing. After a catch-up, which reports in its toast and the activity log
+rather than on Last Batch, the clip stays uncaptured and its highlight stays ticked (#2271).
 
 **OBS's own boxes come to the front**: "Failed to start recording" (above) and "New update
 available" when OBS starts with update checks on (OBS Settings → General). Studio's Launch OBS, and
@@ -535,7 +538,13 @@ Three properties make this work, and two of them are now measured rather than ar
   measured batch, but its *early* portion does not run at real time — the engine is still settling
   out of fast-forward, and that span consistently measured shorter in wall-clock than its demo
   duration. By `AUDIO_SYNC` it has settled. Triggering there also means only ~1s of pre-roll head
-  ends up in the file instead of five, so there is less to trim.
+  ends up in the file instead of five, so there is less to trim. The take's plan counts that head
+  as video (`TakePlan::lead_secs`, read from the clip's own sound-flush and record-start ticks), so
+  the Render tab's length and kill checks expect it rather than calling a good take a second long
+  (#2357). Every OBS plan records its lead, a lead of zero included (a clip whose sound flush is
+  clamped to its record start at the demo's first frame). A take whose plan was saved before that,
+  with no lead recorded, is checked with the lead its saved settings give, the pre-roll up to a
+  second (`take_plan::with_old_obs_lead`).
 - **Stopping on the echo removes the design's one shaky assumption.** The timer needed demo time to
   track wall clock exactly. It does in the mean, but with **σ ≈ 0.14s** on a 1.0s span — and not
   every block gets the full lead (two of seventeen were clamped, at 454 and 81 ticks, where blocks
@@ -733,7 +742,8 @@ fold the file. Anything else is somebody's own recording and is left alone.
 
 That folded take is not the clip as planned: nobody stopped it at the clip's end. So the session
 writes `dodstudio_obs_take.json` into the block folder while OBS records (`obs::take_state`), and
-removes it at the stop; a late start (#1109) is kept in it after the stop. The next start's catch-up
+removes it at the stop; a late start (#1109), or a lead-in clearly off its second (for the kill
+times, #2067), is kept in it after the stop. The next start's catch-up
 (#20) reads it and counts neither take as captured.
 
 Two smaller ones found on the way:

@@ -121,7 +121,7 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
   const streak = (player) => ({ player_index: player, kills: [[10, 1, 'K98'], [20, 2, 'K98'], [30, 3, 'K98']], curation: 'Keep', viewdemo_times: [1, 2, 3] });
   const demos = () => ['a.dem', 'b.dem'].map((name) => ({ path: `C:/demos/${name}`, name, streaks: [streak(1)] }));
 
-  async function review(settle) {
+  async function review(settle, options = {}) {
     const { startHighlightReview } = await import('./ipc_bridge.js');
     startHighlightReview.mockReset();
     startHighlightReview.mockResolvedValue({ count: 1, launched: true });
@@ -132,7 +132,7 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     const { startReview } = initReviewMode({
       getDemos: () => list, getCheckedPaths: () => [], getShownPaths: () => [], onChanged: vi.fn(), getGamePath: () => '', settleMissingDemos: settle(list),
     });
-    const result = await startReview(list.map((d) => d.path), { covers: 'all' });
+    const result = await startReview(list.map((d) => d.path), { covers: 'all', ...options });
     return { result, sent: startHighlightReview.mock.calls[0]?.[0], list };
   }
 
@@ -140,6 +140,14 @@ describe('startReview with a demo whose file is missing (#1376)', () => {
     const { sent, result } = await review((list) => async () => ({ ok: true, touched: true, dropped: new Set([list[0]]) }));
     expect(result).toBeNull();
     expect(sent.map((h) => h.demo)).toEqual(['C:/demos/b.dem']);
+  });
+
+  it('tells the check whether the game asked for the review (#1993)', async () => {
+    const settle = vi.fn(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    await review(() => settle);
+    expect(settle.mock.calls[0][1]).toEqual({ fromGame: false });
+    await review(() => settle, { fromGame: true });
+    expect(settle.mock.calls[1][1]).toEqual({ fromGame: true });
   });
 
   it('sends nothing when the pop-up was closed', async () => {
@@ -254,7 +262,7 @@ describe('startReview with a demo whose map is missing a WAD (#1592)', () => {
 });
 
 describe('isReviewing (#1963)', () => {
-  async function start(settleMissingDemos) {
+  async function start(settleMissingDemos, options = {}) {
     listen.mockClear();
     const bridge = await import('./ipc_bridge.js');
     bridge.startHighlightReview.mockReset();
@@ -268,7 +276,7 @@ describe('isReviewing (#1963)', () => {
       leaveOutMissingWads: async () => new Set(), settleMissingDemos,
     });
     expect(mode.isReviewing()).toBe(false);
-    const done = mode.startReview(['a.dem'], { covers: 'all' });
+    const done = mode.startReview(['a.dem'], { covers: 'all', ...options });
     return { mode, done, sent: () => sent?.(), isSent: () => !!sent, onEvent: listen.mock.calls.find(([name]) => name === 'review_event')[1] };
   }
 
@@ -282,6 +290,45 @@ describe('isReviewing (#1963)', () => {
     expect(t.mode.isReviewing()).toBe(true);
     t.onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
     expect(t.mode.isReviewing()).toBe(false);
+  });
+
+  it('isReviewOf names the demos of a review once its list stands, until it ends (#1993)', async () => {
+    let settle;
+    const settled = new Promise((resolve) => { settle = resolve; });
+    const t = await start(() => settled);
+    // Still being asked about: its rows may move.
+    expect(t.mode.isReviewOf('a.dem')).toBe(false);
+    settle({ ok: true, touched: false, dropped: new Set() });
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    expect(t.mode.isReviewOf('a.dem')).toBe(true);
+    t.sent();
+    await t.done;
+    expect(t.mode.isReviewOf('a.dem')).toBe(true);
+    expect(t.mode.isReviewOf('b.dem')).toBe(false);
+    t.onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    expect(t.mode.isReviewOf('a.dem')).toBe(false);
+  });
+
+  it('refuses Launch Preview with a Stop once the game has the review, until it ends', async () => {
+    const t = await start(async () => ({ ok: true, touched: false, dropped: new Set() }));
+    await vi.waitFor(() => expect(t.isSent()).toBe(true));
+    // The game has no review yet to refuse it with.
+    expect(t.mode.refusePreview()).toBe(false);
+    t.sent();
+    await t.done;
+    showToast.mockClear();
+    expect(t.mode.refusePreview()).toBe(true);
+    expect(showToast).toHaveBeenCalledTimes(1);
+    const [message, , , { action }] = showToast.mock.calls[0];
+    expect(message).toBe(STRINGS.REVIEW.refusedToast('viewdemo'));
+    expect(action.label).toBe(STRINGS.REVIEW.STOP);
+    t.onEvent({ payload: { kind: 'ended', reason: 'stopped' } });
+    expect(t.mode.refusePreview()).toBe(false);
+  });
+
+  it('isReviewOf names the demos of a review the game asked for from its start (#1993)', async () => {
+    const t = await start(() => new Promise(() => {}), { fromGame: true });
+    expect(t.mode.isReviewOf('a.dem')).toBe(true);
   });
 
   it('a review the game ended on a slow load says which demo and what helps (#1994)', async () => {

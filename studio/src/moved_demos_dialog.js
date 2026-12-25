@@ -1,7 +1,9 @@
 // moved_demos_dialog.js
 // The list of missing demos that were found somewhere else, a tick on each
 // (#1964): use them all, some of them, or none. A dialog of its own rather
-// than themed_confirm.js's, whose lists have no ticks.
+// than themed_confirm.js's, whose lists have no ticks. Find Moved Videos
+// lists the videos it still didn't find in it too, to forget the ticked ones
+// (#1866).
 //
 // It is about rows of the open project, so project_session.js closes it
 // when another project takes its place: the next project's own questions
@@ -39,12 +41,12 @@ function element(tag, className, text) {
   return el;
 }
 
-function tickRow(entry) {
+function tickRow(entry, ticked) {
   const label = element('label', 'moved-demos-row');
   if (entry.title) label.title = entry.title;
   const box = element('input');
   box.type = 'checkbox';
-  box.checked = true;
+  box.checked = ticked;
   const lines = element('span', 'moved-demos-lines');
   lines.append(element('span', 'moved-demos-name', entry.primary));
   if (entry.secondary) lines.append(element('span', 'moved-demos-folder', entry.secondary));
@@ -53,11 +55,15 @@ function tickRow(entry) {
 }
 
 /**
- * Shows `entries` (movedDemoEntry's), all ticked. Resolves to the indexes of
- * the ones to use: none when it was cancelled, closed with Esc, or closed by
+ * Shows `entries` (`{ primary, secondary?, title? }`, movedDemoEntry's), all
+ * ticked unless `tickedAtStart` is false. `useLabel(ticked, total)` names the
+ * button that uses the ticked ones. Resolves to the indexes of the ones to
+ * use: none when it was cancelled, closed with Esc, or closed by
  * closeMovedDemosDialog.
  */
-export function askMovedDemos(entries, { title, message, cancelLabel }) {
+export function askMovedDemos(entries, {
+  title, message, cancelLabel, useLabel = STRINGS.MISSING_DEMOS.useLabel, tickedAtStart = true,
+}) {
   closeMovedDemosDialog();
   const S = STRINGS.MISSING_DEMOS;
   const modal = element('div', 'modal');
@@ -69,9 +75,9 @@ export function askMovedDemos(entries, { title, message, cancelLabel }) {
   const heading = element('h2', '', title);
   heading.id = 'moved-demos-title';
   const list = element('div', 'moved-demos-list');
-  const rows = entries.map(tickRow);
+  const rows = entries.map((entry) => tickRow(entry, tickedAtStart));
   list.append(...rows.map((r) => r.label));
-  const all = tickRow({ primary: S.ALL });
+  const all = tickRow({ primary: S.ALL }, tickedAtStart);
   all.label.classList.add('moved-demos-all');
   all.label.hidden = entries.length < 2;
   const use = element('button', 'primary-btn');
@@ -88,7 +94,7 @@ export function askMovedDemos(entries, { title, message, cancelLabel }) {
   const ticked = () => rows.flatMap((r, i) => (r.box.checked ? [i] : []));
   const sync = () => {
     const n = ticked().length;
-    use.textContent = S.useLabel(n, rows.length);
+    use.textContent = useLabel(n, rows.length);
     use.disabled = n === 0;
     all.box.checked = n === rows.length;
     all.box.indeterminate = n > 0 && n < rows.length;
@@ -100,7 +106,8 @@ export function askMovedDemos(entries, { title, message, cancelLabel }) {
   });
   sync();
   document.body.append(modal);
-  use.focus();
+  // Nothing ticked yet: the use button is greyed out and can't take focus.
+  (use.disabled ? cancel : use).focus();
 
   return new Promise((resolve) => {
     const close = (answer) => {
