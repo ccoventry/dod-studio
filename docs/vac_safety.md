@@ -154,6 +154,9 @@ Limits:
 ## Warnings added (#373)
 
 - **README.md** points here, under "Staying VAC-safe".
+- **Setup, first step:** a line at the top, whatever is picked: don't join a
+  game server from a game DoD Studio started. Setup opens by itself on a new
+  install, before the first launch of the game.
 - **Configuration → Paths:** a warning under *Half-Life Executable* when the
   chosen `hl.exe` is in Steam's own `steamapps\common\Half-Life` folder, which
   is normally the copy people play online with.

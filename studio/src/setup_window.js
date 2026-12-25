@@ -116,7 +116,8 @@ export function createSetupWindow(deps) {
     const folderWarn = folders.length && !isListedFolder(folders, snap.gameFolder)
       ? `<div class="setup-note warn" id="setup-hl-folder-missing">${escapeHtml(STRINGS.CAPTURE_CONFIG.gameFolderMissing(snap.gameFolder || 'dod'))}</div>`
       : '';
-    return `<p>${escapeHtml(S.HL_INTRO)}</p>${movieCopyButton(snap)}
+    return `<div class="setup-note warn" id="setup-hl-online-play">${escapeHtml(S.HL_ONLINE_PLAY)}</div>
+      <p>${escapeHtml(S.HL_INTRO)}</p>${movieCopyButton(snap)}
       <div class="setup-note info">${escapeHtml(S.HL_RECOMMEND)}</div>
       <div class="setup-field">
         <div class="setup-field-label">${escapeHtml(S.HL_FIELD)} ${exeStatus(snap.hlPath, snap.hlState, S.HL_FOUND, EXE_NAMES.hl)} ${build}</div>
