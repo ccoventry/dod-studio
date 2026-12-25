@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::take_state::LEAD_SLACK;
+
 /// How long a single request waits for its reply.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -76,8 +78,8 @@ const RECORD_SETTLE_POLL: Duration = Duration::from_millis(50);
 pub struct RecordStarted {
     /// When the start was read, as `start_record` describes.
     pub at: Instant,
-    /// The earliest OBS can have started: `at`, or when only a status check
-    /// found it running, the moment it was asked.
+    /// The earliest OBS can have started: `at`, but for a start read more
+    /// than `LEAD_SLACK` after it was asked for (`ObsClient::earliest_start`).
     pub earliest: Instant,
     /// How long the start waited for OBS's last recording to finish
     /// stopping, when it was still finishing.
@@ -976,13 +978,13 @@ impl ObsClient {
         let waited_for_previous = self.wait_for_previous_stop(cancel, settle)?;
         self.set_record_directory(dir)?;
         let asked = Instant::now();
-        let started = |by_event| {
+        let started = |client: &mut Self| {
             let at = Instant::now();
-            RecordStarted {
+            Ok(RecordStarted {
                 at,
-                earliest: if by_event { at } else { asked },
+                earliest: client.earliest_start(asked, at),
                 waited_for_previous,
-            }
+            })
         };
         for (attempt, wait) in [RECORD_START_FIRST_WAIT, RECORD_START_TIMEOUT]
             .into_iter()
@@ -993,16 +995,16 @@ impl ObsClient {
                 if attempt == 0 || e.is_transport() || !self.is_recording().unwrap_or(false) {
                     return Err(e);
                 }
-                return Ok(started(false));
+                return started(self);
             }
             if self
                 .wait_for_record_state("OBS_WEBSOCKET_OUTPUT_STARTED", wait)
                 .is_some()
             {
-                return Ok(started(true));
+                return started(self);
             }
             match self.is_recording() {
-                Ok(true) => return Ok(started(false)),
+                Ok(true) => return started(self),
                 Ok(false) => {}
                 Err(_) => {
                     return Err(ObsError::Transport(
@@ -1015,6 +1017,21 @@ impl ObsClient {
             request: "StartRecord".into(),
             detail: START_REFUSED.into(),
         })
+    }
+
+    /// The earliest a recording asked for at `asked` and read as running at
+    /// `at` can have begun. OBS says so within 0.1 s; longer than
+    /// `LEAD_SLACK` and either it was slow to start or its word came late,
+    /// with the recording running since. How long it has recorded says
+    /// which; with no answer, it may be as old as the ask.
+    fn earliest_start(&mut self, asked: Instant, at: Instant) -> Instant {
+        if at.duration_since(asked) <= LEAD_SLACK {
+            return at;
+        }
+        self.record_status()
+            .and_then(|(_, ms)| u64::try_from(ms).ok())
+            .and_then(|ms| Instant::now().checked_sub(Duration::from_millis(ms)))
+            .map_or(asked, |began| began.clamp(asked, at))
     }
 
     /// Waits until OBS says it is not recording, for `start_record`.
@@ -1361,16 +1378,51 @@ mod tests {
                 }
             }
             // Not yet at the first check, running by the second.
-            "GetRecordStatus" => Reply::ok(json!({ "outputActive": starts > 1 })),
+            "GetRecordStatus" => {
+                Reply::ok(json!({ "outputActive": starts > 1, "outputDuration": 500 }))
+            }
             _ => Reply::ok(json!({})),
         });
         let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
         let started = client
             .start_record(DIR, &AtomicBool::new(false))
             .expect("the slow start counts");
-        // No event said when: it can be as old as the first ask.
-        assert!(started.at - started.earliest >= RECORD_START_FIRST_WAIT);
+        // No event said when: OBS's recorded length does.
+        assert!(started.at - started.earliest >= Duration::from_millis(400));
         assert_eq!(obs.sent("StartRecord"), 2);
+    }
+
+    /// OBS's word 400 ms after the ask: slow to start when it has recorded
+    /// next to nothing, and a word that came late when it has recorded since.
+    #[test]
+    fn a_start_read_late_is_as_old_as_what_obs_recorded() {
+        use super::super::fake_obs::{Reply, serve};
+
+        let earlier_by = |recorded: Value| {
+            let mut running = false;
+            let obs = serve(move |kind, _| match kind {
+                "StartRecord" => {
+                    std::thread::sleep(Duration::from_millis(400));
+                    running = true;
+                    Reply::ok(json!({})).then_record_state("OBS_WEBSOCKET_OUTPUT_STARTED")
+                }
+                "GetRecordStatus" if running && recorded.is_null() => Reply::err("busy"),
+                "GetRecordStatus" => {
+                    Reply::ok(json!({ "outputActive": running, "outputDuration": recorded }))
+                }
+                _ => Reply::ok(json!({})),
+            });
+            let mut client = ObsClient::connect(&obs.url, "").expect("connect to the fake");
+            let started = client
+                .start_record(DIR, &AtomicBool::new(false))
+                .expect("starts");
+            started.at - started.earliest
+        };
+        assert!(earlier_by(json!(0)) < Duration::from_millis(50), "slow");
+        let late = earlier_by(json!(350));
+        assert!(late > Duration::from_millis(250), "late word: {late:?}");
+        let unknown = earlier_by(Value::Null);
+        assert!(unknown >= Duration::from_millis(400), "{unknown:?}");
     }
 
     /// A fake OBS whose last recording is still finishing until `stops_in`
