@@ -411,9 +411,18 @@ fn a_game_frozen_past_the_start_leaves_out_the_cancelled_batchs_summary() {
     start_sent(&mut watch, 2 * crate::game_handoff::ECHO_GRACE);
     assert!(watch.pass().is_continue());
     assert!(rig.events.try_recv().is_err());
+    // The thawed queue can come over two passes: the old summary in the
+    // first, the echo after it in the next (finding 15 of the second
+    // re-check: in one pass a grace counted from the start passes too).
+    rig.markers
+        .send(piped(
+            "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\
+             frames=510\tmarkers=AUDIO_SYNC,START_RECORD",
+        ))
+        .unwrap();
+    assert!(watch.pass().is_continue());
+    assert!(rig.events.try_recv().is_err(), "the old summary is held");
     for line in [
-        "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\
-         frames=510\tmarkers=AUDIO_SYNC,START_RECORD",
         own.as_str(),
         "[dod-studio] DEMO_START 1 1 3",
         "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\

@@ -809,24 +809,32 @@ pub fn earlier_batch_lines_left_out(count: usize) -> String {
 /// #725: marker sources of the open game, each with how many lines it held,
 /// never brought this batch's early-lines echo within `grace` of the first
 /// line each brought after the start, so their lines go on as this batch's
-/// unsorted.
+/// unsorted. Only a source whose own grace ran out is named as such; the log
+/// letting go with the pipe is said as that (#2402's re-check, finding 14).
 pub fn open_game_echo_never_came(
-    sources: &[(crate::game_handoff::MarkerSource, usize)],
+    sources: &[crate::game_handoff::NeverEchoed],
     grace: impl Display,
 ) -> String {
     use crate::game_handoff::MarkerSource;
-    let names: Vec<&str> = sources
-        .iter()
-        .map(|&(source, _)| match source {
-            MarkerSource::ConsoleLog => "the console log",
-            MarkerSource::EventsPipe => "the events pipe",
-        })
-        .collect();
-    let on = match names.as_slice() {
-        [one] => (*one).to_string(),
-        _ => format!("either {}", names.join(" or ")),
+    let name = |source| match source {
+        MarkerSource::ConsoleLog => "the console log",
+        MarkerSource::EventsPipe => "the events pipe",
     };
-    let held: usize = sources.iter().map(|&(_, held)| held).sum();
+    let own: Vec<&str> = sources
+        .iter()
+        .filter(|s| !s.with_pipe)
+        .map(|s| name(s.source))
+        .collect();
+    let (on, whose) = match own.as_slice() {
+        [one] => ((*one).to_string(), "its"),
+        _ => (format!("either {}", own.join(" or ")), "each one's"),
+    };
+    let along: String = sources
+        .iter()
+        .filter(|s| s.with_pipe)
+        .map(|s| format!(", and from {} with it,", name(s.source)))
+        .collect();
+    let held: usize = sources.iter().map(|s| s.held).sum();
     let lines = if held == 1 { "line" } else { "lines" };
     let held = if held == 0 {
         String::new()
@@ -834,7 +842,7 @@ pub fn open_game_echo_never_came(
         format!(" ({held} {lines} held till now)")
     };
     format!(
-        "[HLAE] The open game's early-lines echo never came on {on} within {grace} of its first line after the batch's start, so what comes from there is taken as this batch's{held}"
+        "[HLAE] The open game's early-lines echo never came on {on} within {grace} of {whose} first line after the batch's start, so what comes from there{along} is taken as this batch's{held}"
     )
 }
 

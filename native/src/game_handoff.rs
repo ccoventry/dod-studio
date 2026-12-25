@@ -240,6 +240,17 @@ pub enum MarkerSource {
     EventsPipe,
 }
 
+/// A source that let go without the echo (#725), with how many lines it had
+/// held, which went on as this batch's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeverEchoed {
+    pub source: MarkerSource,
+    pub held: usize,
+    /// It let go because the pipe did, not after a grace of its own: the
+    /// console log, which may have brought nothing after the start.
+    pub with_pipe: bool,
+}
+
 /// What [`GameHandoff::sort`] made of the markers read since its last look.
 #[derive(Debug, Default)]
 pub struct Sorted {
@@ -248,9 +259,9 @@ pub struct Sorted {
     /// How many came before their source's echo: an earlier batch's.
     pub left_out: usize,
     /// The sources that never brought the echo within [`ECHO_GRACE`] of the
-    /// first line they brought after the start, with how many lines each had
-    /// held, which went on as this batch's.
-    pub never_echoed: Vec<(MarkerSource, usize)>,
+    /// first line they brought after the start, and the log when it let go
+    /// with the pipe.
+    pub never_echoed: Vec<NeverEchoed>,
 }
 
 /// One look's outcome.
@@ -369,13 +380,22 @@ impl GameHandoff {
             return sorted;
         };
         let pipe_over = pipe.grace_over();
-        let log_over = pipe_over || log.grace_over();
-        for (name, source, over) in [
-            (MarkerSource::ConsoleLog, &mut *log, log_over),
-            (MarkerSource::EventsPipe, &mut *pipe, pipe_over),
+        let log_own = log.grace_over();
+        for (name, source, over, with_pipe) in [
+            (
+                MarkerSource::ConsoleLog,
+                &mut *log,
+                pipe_over || log_own,
+                !log_own,
+            ),
+            (MarkerSource::EventsPipe, &mut *pipe, pipe_over, false),
         ] {
             if over && let Some(held) = source.give_up() {
-                sorted.never_echoed.push((name, held.len()));
+                sorted.never_echoed.push(NeverEchoed {
+                    source: name,
+                    held: held.len(),
+                    with_pipe,
+                });
                 sorted.markers.extend(held);
             }
         }
@@ -663,6 +683,19 @@ mod tests {
         sorted.markers.iter().map(|m| m.label.as_str()).collect()
     }
 
+    /// Whether a source in `never_echoed` let go with the pipe.
+    const WITH_PIPE: bool = true;
+    const OWN_GRACE: bool = false;
+
+    /// A source's entry in `never_echoed`.
+    fn gave_up(source: MarkerSource, held: usize, with_pipe: bool) -> NeverEchoed {
+        NeverEchoed {
+            source,
+            held,
+            with_pipe,
+        }
+    }
+
     /// An open game's handoff, with its own echo's label.
     fn open_game() -> (GameHandoff, String) {
         let handoff = GameHandoff::after_echo(Vec::new(), vec!["b".into()]);
@@ -735,7 +768,10 @@ mod tests {
         assert_eq!(sorted.left_out, 0);
         assert_eq!(
             sorted.never_echoed,
-            [(MarkerSource::ConsoleLog, 0), (MarkerSource::EventsPipe, 1)]
+            [
+                gave_up(MarkerSource::ConsoleLog, 0, WITH_PIPE),
+                gave_up(MarkerSource::EventsPipe, 1, OWN_GRACE)
+            ]
         );
         let sorted = handoff.sort([marker("NEXT_CLIP 1 1 1 3", false)]);
         assert_eq!(labels(&sorted), ["NEXT_CLIP 1 1 1 3"]);
@@ -755,7 +791,10 @@ mod tests {
         handoff.first_lines_for_tests(ECHO_GRACE);
         let sorted = handoff.sort([marker("NEXT_CLIP 1 1 1 3", true)]);
         assert_eq!(labels(&sorted), ["DEMO_START 1 1 3", "NEXT_CLIP 1 1 1 3"]);
-        assert_eq!(sorted.never_echoed, [(MarkerSource::EventsPipe, 1)]);
+        assert_eq!(
+            sorted.never_echoed,
+            [gave_up(MarkerSource::EventsPipe, 1, OWN_GRACE)]
+        );
     }
 
     /// Finding 10 (a) of #2402's re-check: a game still frozen when the
@@ -768,11 +807,12 @@ mod tests {
         handoff.sent = Some(Instant::now() - 2 * ECHO_GRACE);
         let sorted = handoff.sort([]);
         assert!(sorted.markers.is_empty() && sorted.never_echoed.is_empty());
-        let sorted = handoff.sort([
-            marker(LEFT, true),
-            marker(&own, true),
-            marker("DEMO_START 1 1 3", true),
-        ]);
+        // The summary and the echo come in separate sorts, as a thawed queue
+        // split over passes does: in one sort a grace counted from the start
+        // passes too (finding 15 of the second re-check).
+        let sorted = handoff.sort([marker(LEFT, true)]);
+        assert!(sorted.markers.is_empty(), "the old summary is held");
+        let sorted = handoff.sort([marker(&own, true), marker("DEMO_START 1 1 3", true)]);
         assert_eq!(labels(&sorted), [own.as_str(), "DEMO_START 1 1 3"]);
         assert_eq!(sorted.left_out, 1);
         assert!(sorted.never_echoed.is_empty());
@@ -796,7 +836,8 @@ mod tests {
     /// Finding 10 (d): the log holds a line the pipe then skips as already
     /// delivered, and the pipe never echoes: once the pipe lets go, the
     /// log's line goes on too, though the log brought nothing after the
-    /// start to start its own grace.
+    /// start to start its own grace, so it is marked as going with the pipe
+    /// (finding 14 of the second re-check).
     #[test]
     fn when_the_pipe_lets_go_the_log_lets_go_with_it() {
         let (mut handoff, _) = open_game();
@@ -813,7 +854,10 @@ mod tests {
         );
         assert_eq!(
             sorted.never_echoed,
-            [(MarkerSource::ConsoleLog, 1), (MarkerSource::EventsPipe, 1)]
+            [
+                gave_up(MarkerSource::ConsoleLog, 1, WITH_PIPE),
+                gave_up(MarkerSource::EventsPipe, 1, OWN_GRACE)
+            ]
         );
         assert_eq!(handoff.still_held(), 0);
     }
