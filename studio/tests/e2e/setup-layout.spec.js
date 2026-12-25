@@ -78,6 +78,7 @@ test('another step starts at its top, and picking something on a step keeps the 
   await page.locator('#setup-skip-btn').click();
   await expect(page.locator('#setup-modal')).toBeHidden();
   await page.evaluate(() => document.querySelector('#setup-menu-btn').click());
+  await expect(page.locator('#setup-modal')).toBeVisible();
   await expect(page.locator('#setup-step-title')).toContainText('2.');
   expect(await content.evaluate((el) => el.scrollTop)).toBe(0);
 });
