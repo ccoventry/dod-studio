@@ -2,7 +2,7 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
-import { newerKeptNote } from './set_aside.js';
+import { leftOutNote } from './set_aside.js';
 
 /** How many demos a message names before it counts the rest. */
 const NAMED_MAX = 3;
@@ -27,6 +27,10 @@ const partNames = (parts) => nameList(parts.map((p) => WORK_PART_NAMES[p]));
 /** The same parts as the saved Review marks had them: there the Skip mark
  *  itself gave way to a tick. */
 const savedPartNames = (parts) => nameList(parts.map((p) => (p === 'skip' ? 'Skip mark' : WORK_PART_NAMES[p])));
+
+/** The same parts as the highlight that kept its own has them: what kept a
+ *  Skip mark out is its tick, and a tick its Skip mark. */
+const ownPartNames = (parts) => nameList(parts.map((p) => ({ skip: 'tick', tick: 'Skip mark' }[p] ?? WORK_PART_NAMES[p])));
 
 /** "kill 2" or "kills 2-3", from 0-based kill numbers. */
 const killsText = ({ start, end }) => (start === end ? `kill ${start + 1}` : `kills ${start + 1}-${end + 1}`);
@@ -71,11 +75,12 @@ export const COVERED_DEMOS_STRINGS = {
       : `${pairs.length} demos start the same as another in the queue but end differently, so one of each two is a damaged copy: ${firstFew(pairs, ({ name, keepers }) => `${name} (and ${keepers[0]})`)}. DoD Studio can't tell which, so all are in the queue.`),
     eitherDamagedLog: (name, other) => `[copies] ${name} and ${other} start the same but end differently: one is a damaged copy, and both stay as the scan can't tell which`,
     // Work a damaged demo's scan couldn't match, now on the copy just added.
-    setAsideMovedToast: (n, from, to, newerKept = 0) => `The marks and notes on ${counted(n, 'highlight', 'highlights')} that the last scan of ${from} couldn't match are now on ${to}.${newerKeptNote(newerKept)}`,
+    setAsideMovedToast: (n, from, to, leftOut = 0) => `The marks and notes on ${counted(n, 'highlight', 'highlights')} that the last scan of ${from} couldn't match are now on ${to}.${leftOutNote(leftOut)}`,
     setAsideMovedLog: (n, from, to, left) => `[copies] ${from} held work its last scan couldn't match: ${counted(n, 'highlight', 'highlights')} found in ${to}, ${left} still set aside with ${from}`,
     setAsideInUseLog: (from, to) => `[copies] ${from} holds work its last scan couldn't match, and keeps it beside ${to}: it is in use by a batch, a review, a split or a repair`,
-    // Work set aside earlier that met newer work on its highlight (also a rescan's, a split's and a repair's).
-    setAsideBehindLog: (time, player, parts, work) => `[marks]   ${time} ${player}: kept the newer ${partNames(parts)} over the older. Set aside earlier was: ${work}`,
+    // Work set aside earlier that met other work on its highlight (also a rescan's, a split's and a repair's).
+    setAsideBehindLog: (time, player, parts, work) => `[marks]   ${time} ${player}: kept its own ${ownPartNames(parts)} over the work set aside earlier, which was: ${work}`,
+    setAsideStatusLog: (time, player, { status, byHand, now }) => `[marks]   ${time} ${player}: its status was ${status}${byHand ? ', set by hand' : ''}, and is now ${now}, as a capture or render had set it on the work set aside earlier`,
     OFFER_TITLE: 'Copies of the same recording',
     offerMessage: (n) => (n === 1
       ? '1 demo is a copy of another: all its highlights are in a demo that stays. Remove it from the project?'

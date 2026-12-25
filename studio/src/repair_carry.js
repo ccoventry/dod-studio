@@ -21,7 +21,7 @@ export function repairCarryReport(original, result, repairedPath) {
   if (total === 0) return { toast: null, log: [] };
   return {
     toast: {
-      text: R.carryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.newerKeptNote(gaveWay),
+      text: R.carryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay),
       type: kept === total && gaveWay === 0 ? 'success' : 'warning',
     },
     log: [

@@ -257,17 +257,28 @@ export function carryReport(original, result, piecePaths) {
   ];
   return {
     toast: {
-      text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.newerKeptNote(gaveWay),
+      text: STRINGS.MAIN.splitCarryToast(name, kept, total, result.holder && fileNameOf(result.holder.path)) + STRINGS.MAIN.leftOutNote(gaveWay),
       type: kept === total && gaveWay === 0 ? 'success' : 'warning',
     },
     log,
   };
 }
 
+/** The activity log lines for work set aside earlier that met other work on
+ *  its highlight: what it left alone, and what it replaced. */
+function joinedLines({ from, to, piece, behind = [], overruled = null, gaveWay = null }, time, player) {
+  const S = STRINGS.COVERED_DEMOS;
+  return [
+    behind.length > 0 && S.setAsideBehindLog(time, player, behind, workText(from)),
+    overruled && S.setAsideStatusLog(time, player, { ...overruled, now: to.status }),
+    gaveWay && S.savedGaveWayLog(time, player, fileNameOf(piece.path), gaveWay.parts, workText(gaveWay.saved)),
+  ].filter(Boolean);
+}
+
 /**
  * One activity log line per highlight of `original` whose Kill Range was
  * narrowed or whose work didn't carry, naming its time, player and all its
- * work, or whose set-aside work gave way to newer work in part. `words` holds
+ * work, or whose set-aside work met other work on it. `words` holds
  * the split's or the rescan's wording; `result.holder` says whether what
  * didn't carry is set aside.
  */
@@ -279,7 +290,6 @@ export function workLossLines(original, result, words) {
       .map((c) => words.narrowed(at(c.from), who(c.from), fileNameOf(c.piece.path))),
     ...result.uncarried.map(({ from, reason }) => words.uncarried(at(from), who(from),
       from.timeline_string || '', words.reasons[reason], workText(from), !!result.holder)),
-    ...result.joined.filter((j) => j.behind?.length > 0)
-      .map(({ from, behind }) => STRINGS.COVERED_DEMOS.setAsideBehindLog(at(from), who(from), behind, workText(from))),
+    ...result.joined.flatMap((j) => joinedLines(j, at(j.from), who(j.from))),
   ];
 }

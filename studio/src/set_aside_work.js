@@ -5,7 +5,7 @@
 // fills in what that lacks, as between two copies (covered_demo_work.js).
 
 import { applyCarriedWork } from './split_carry.js';
-import { moveWork } from './covered_demo_work.js';
+import { moveWork, moveWorkOverSaved } from './covered_demo_work.js';
 import { HIGHLIGHT_STATUS } from './status_colors.js';
 import { isRangeModified, streakUid } from './take_index.js';
 
@@ -25,17 +25,20 @@ function inKillsOf(to, { from, start_index, end_index }) {
 /**
  * Applies `result` (matchRescanHighlights' or matchSplitHighlights') for the
  * highlights of `original`. Returns old uid -> new uid for the take index.
- * Each of `result.joined` gets `behind`, the parts the newer work kept out,
- * for the activity log. Callers redraw both lists' highlights.
+ * `isSaved(to)`: its marks were only just brought in from the saved ones, and
+ * give way. Each of `result.joined` gets moveWork's `behind`, `overruled` and
+ * `gaveWay`, for the activity log. Callers redraw both lists' highlights.
  */
-export function applyMatchedWork(original, result) {
+export function applyMatchedWork(original, result, { isSaved = () => false } = {}) {
   const renames = applyCarriedWork(original, result.carried);
   // Newer work on a highlight the damaged scan had cut short: its "every
   // kill" is fewer than there are now, and must not keep the older range out.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
   result.carried.filter((c) => joinedOnto.has(c.to) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
   result.joined.forEach((entry) => {
-    entry.behind = moveWork(inKillsOf(entry.to, entry), entry.to, 0).behind;
+    const move = isSaved(entry.to) ? moveWorkOverSaved : moveWork;
+    const { behind, overruled, gaveWay = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
+    Object.assign(entry, { behind, overruled, gaveWay });
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));
   });
   return renames;

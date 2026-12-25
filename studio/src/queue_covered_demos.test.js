@@ -73,6 +73,88 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(unrelated.toasts).toEqual([]);
   });
 
+  describe('which copy gets the work set aside with a damaged demo (#1972)', () => {
+    const aside = () => [highlightOf(2, { notes: 'n', curation: 'Keep' })];
+    const damaged = (extra = {}) => demoOf('m3', [1], { damage: { bytes_unread: 400 }, setAside: aside(), ...extra });
+    const whole = () => demoOf('whole', [1, 2]);
+    const got = (demo) => demo.streaks[1].notes;
+
+    it.each([[false], [true]])('the one that stays, not a trim left out beside it (whole first: %s)', async (wholeFirst) => {
+      const [row, w, trim] = [damaged(), whole(), cut('trim', [1, 2])];
+      const t = setup([row, ...(wholeFirst ? [w, trim] : [trim, w])]);
+      await t.copies.settleAdded([w, trim]);
+      expect(t.names()).toEqual(['whole.dem']);
+      expect(got(w)).toBe('n');
+    });
+
+    it.each([[false], [true]])('the whole one, not another damaged one (whole first: %s)', async (wholeFirst) => {
+      const [row, w, hurt] = [damaged(), whole(), demoOf('hurt', [1, 2], { damage: { bytes_unread: 70 << 20 } })];
+      const t = setup([row, ...(wholeFirst ? [w, hurt] : [hurt, w])]);
+      await t.copies.settleAdded([w, hurt]);
+      expect(got(w)).toBe('n');
+      expect(got(hurt)).toBeUndefined();
+      expect(t.names()).not.toContain('m3.dem');
+    });
+
+    it('the whole one already in the project, when the one added is left out as its copy', async () => {
+      const [w, row, again] = [whole(), damaged(), cut('again', [1, 2])];
+      const t = setup([w, row, again]);
+      await t.copies.settleAdded([again]);
+      // The row itself stays: what is already in the project isn't settled by a scan.
+      expect(t.names()).toEqual(['whole.dem', 'm3.dem']);
+      expect(got(w)).toBe('n');
+      expect(row.setAside).toBeUndefined();
+    });
+
+    it('the row stays with what only a damaged copy has', async () => {
+      const row = damaged({ setAside: [...aside(), highlightOf(3, { notes: 'three' })] });
+      const [w, hurt] = [whole(), demoOf('hurt', [1, 2, 3], { damage: { bytes_unread: 70 << 20 } })];
+      const t = setup([row, w, hurt]);
+      await t.copies.settleAdded([w, hurt]);
+      expect(got(w)).toBe('n');
+      expect(t.names()).toContain('m3.dem');
+      expect(row.setAside.map((s) => s.notes)).toEqual(['three']);
+    });
+
+    it('the one with the most of it; the row keeps the rest and stays', async () => {
+      const row = damaged({ setAside: [...aside(), highlightOf(3, { notes: 'three' }), highlightOf(9, { notes: 'nine' })] });
+      const [some, most] = [demoOf('some', [1, 2, 7]), demoOf('most', [1, 2, 3])];
+      const t = setup([row, some, most]);
+      await t.copies.settleAdded([some, most]);
+      expect(most.streaks.map((s) => s.notes)).toEqual([undefined, 'n', 'three']);
+      expect(got(some)).toBeUndefined();
+      expect(row.setAside.map((s) => s.notes)).toEqual(['nine']);
+      expect(t.names()).toContain('m3.dem');
+    });
+
+    it('none while no copy that stays is still the file that was scanned: the row keeps it', async () => {
+      const [row, w] = [damaged(), whole()];
+      const t = setup([row, w], { changed: [w.path] });
+      await t.copies.settleAdded([w]);
+      expect(t.names()).toEqual(['m3.dem', 'whole.dem']);
+      expect(row.setAside).toHaveLength(1);
+    });
+
+    it('none for a row scanned again during the look at the files', async () => {
+      const [row, w] = [damaged(), whole()];
+      const again = demoOf('m3', [1, 2]);
+      const t = setup([row, w], {
+        disk: { exist: async (paths) => { t.demos = [again, w]; return paths.map(() => true); }, notAsScanned: async () => [] },
+      });
+      await t.copies.settleAdded([w]);
+      expect(got(w)).toBeUndefined();
+    });
+
+    it('over marks only just brought in from the saved ones, which the log names', async () => {
+      const [row, w] = [damaged(), whole()];
+      Object.assign(w.streaks[1], { curation: 'Skip' });
+      const t = setup([row, w], { isBroughtIn: (streak) => streak === w.streaks[1] });
+      await t.copies.settleAdded([w]);
+      expect(w.streaks[1]).toMatchObject({ curation: 'Keep', notes: 'n' });
+      expect(t.logs.join('\n')).toMatch(/saved earlier for whole\.dem\. Saved was: Review: Skip/);
+    });
+  });
+
   it('keeps a covered demo that holds work no scan has matched (#1972)', async () => {
     const [short, full] = [cut('short', [1], { setAside: [highlightOf(9, { notes: 'n' })] }), demoOf('full', [1, 2])];
     const t = setup([short, full]);
@@ -114,7 +196,7 @@ describe('a scan adding demos (settleAdded)', () => {
       expect(t.names()).toEqual(['m3 whole.dem']);
       expect(whole.streaks[1].curation).toBe('Maybe');
       expect(whole.streaks[1].notes).toMatch(/new[^]*old/);
-      expect(t.toasts.join('\n')).toContain('newer work was kept over part of the older');
+      expect(t.toasts.join('\n')).toContain('part of the work set aside earlier was left out');
     }
   });
 

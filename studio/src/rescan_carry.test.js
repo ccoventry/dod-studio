@@ -126,8 +126,8 @@ describe('carrying work across a rescan', () => {
       expect(next.fresh.streaks[0].notes).toMatch(/new[^]*old/);
       expect(next.fresh.setAside).toBeUndefined();
       expect(next.report.toast.type).toBe('warning');
-      expect(next.report.toast.text).toContain('On 1 highlight newer work was kept over part of the older');
-      expect(next.report.log.find((l) => l.startsWith('[marks]'))).toMatch(/kept the newer Review mark over the older.*Review: Keep/);
+      expect(next.report.toast.text).toContain('On 1 highlight part of the work set aside earlier was left out, because it has its own');
+      expect(next.report.log.find((l) => l.startsWith('[marks]'))).toMatch(/kept its own Review mark and clip name|kept its own Review mark/);
     });
 
     const threeKills = (extra) => scanOver(demo([hl(last, extra)]), demo([hl(first)])).fresh;
@@ -142,6 +142,20 @@ describe('carrying work across a rescan', () => {
       expect([back.start_index, back.end_index]).toEqual(range);
       expect(back.notes).toContain('new');
       expect(next.report.toast.type).toBe('success');
+    });
+
+    it('a status from a capture replaces one set by hand since, and the log says so', () => {
+      const next = scanOver({ ...threeKills({ status: 'Captured' }), streaks: [hl(last.slice(0, 2), { status: 'Pending', statusByHand: true })] }, demo([hl(last)]));
+      expect(next.fresh.streaks[0].status).toBe('Captured');
+      expect(next.report.log.join('\n')).toMatch(/its status was Pending, set by hand, and is now Captured/);
+    });
+
+    it.each([
+      [{ curation: 'Skip' }, { selected: true }, 'kept its own tick over'],
+      [{ selected: true }, { curation: 'Skip' }, 'kept its own Skip mark over'],
+    ])('names the part that stayed (%o)', (older, newer, text) => {
+      const next = scanOver({ ...threeKills(older), streaks: [hl(last, newer)] }, demo([hl(last)]));
+      expect(next.report.log.join('\n')).toContain(text);
     });
 
     it('a Kill Range narrowed since wins over the older one, and that is said', () => {

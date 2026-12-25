@@ -13,8 +13,10 @@ export function restSetAside(rest, where, holder) {
     : `${head}; ${their} marks and notes are listed in the activity log (View Logs).`;
 }
 
-/** Added to a toast when older work met newer work on `n` highlights and part
- *  of the older was left out; nothing for none. */
-export function newerKeptNote(n) {
-  return n > 0 ? ` On ${counted(n, 'highlight', 'highlights')} newer work was kept over part of the older; View Logs says what.` : '';
+/** Added to a toast when work set aside earlier met other work on `n`
+ *  highlights and part of it was left out; nothing for none. */
+export function leftOutNote(n) {
+  return n > 0
+    ? ` On ${counted(n, 'highlight', 'highlights')} part of the work set aside earlier was left out, because ${plural(n, 'it has its', 'they have their')} own; View Logs says what.`
+    : '';
 }

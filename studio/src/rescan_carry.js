@@ -78,10 +78,11 @@ export function matchSetAside(row, fresh) {
 
 /**
  * Puts the work on the new highlights. Returns old uid -> new uid for the
- * take index, leaving out the uids that didn't change.
+ * take index, leaving out the uids that didn't change. `options` are
+ * applyMatchedWork's.
  */
-export function applyRescanWork(previous, result) {
-  const renames = applyMatchedWork(previous, result);
+export function applyRescanWork(previous, result, options) {
+  const renames = applyMatchedWork(previous, result, options);
   [...renames].forEach(([from, to]) => { if (from === to) renames.delete(from); });
   return renames;
 }
@@ -109,7 +110,7 @@ export function rescanReport(reports) {
   });
   return {
     toast: {
-      text: STRINGS.MAIN.rescanCarryToast(kept, total) + STRINGS.MAIN.newerKeptNote(gaveWay),
+      text: STRINGS.MAIN.rescanCarryToast(kept, total) + STRINGS.MAIN.leftOutNote(gaveWay),
       type: kept === total && gaveWay === 0 ? 'success' : 'warning',
     },
     log,
