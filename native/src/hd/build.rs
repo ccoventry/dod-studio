@@ -19,7 +19,6 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -219,7 +218,10 @@ impl Drop for TreeGuard {
 /// Runs the build and waits for it. `game_exe` is the `hl.exe` the app
 /// launches, and `realesrgan` the upscaler folder
 /// ([`super::upscaler::resolve`]); `progress` is called at each step and log
-/// line (a few times a minute, so no throttling is needed).
+/// line (a few times a minute, so no throttling is needed). `is_cancelled`
+/// is asked each time the build is polled; once it answers yes the process
+/// tree is ended and the run stops with
+/// [`crate::messages::HD_SETUP_CANCELLED`] (what was built stays).
 // One-call entry point; every argument is an independent input.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -229,7 +231,7 @@ pub fn run(
     realesrgan: &Path,
     scripts: &Path,
     game_exe: &Path,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(&BuildProgress),
 ) -> Result<BuildOutcome, String> {
     let mine = super::hd_root(game_exe)
@@ -340,7 +342,7 @@ pub fn run(
     };
 
     let status = loop {
-        if cancel.load(Ordering::Relaxed) {
+        if is_cancelled() {
             guard.kill();
             let _ = child.wait();
             return Err(crate::messages::HD_SETUP_CANCELLED.to_string());
@@ -576,7 +578,7 @@ anime = realesrgan-x4plus-anime
             &setup::realesrgan_dir(&tools),
             &dev_scripts_dir(),
             &game.join("hl.exe"),
-            &AtomicBool::new(false),
+            &|| false,
             &mut |p| seen.push(p.clone()),
         )
         .unwrap();
