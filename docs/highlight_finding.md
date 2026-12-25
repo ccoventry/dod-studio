@@ -68,12 +68,13 @@ packet with a hole on the victim decides, up to 75 ms before the kill's: 45 ms i
 MG42 and MG34.
 
 **Measured 2026-12-24** without the game, on three sets of POV demos (28, 33 and 36, a few of them in two
-sets) and 28 HLTV demos, with a look-back of one packet and 45 ms:
+sets) and 28 HLTV demos, before the look-back grew from one packet and 45 ms. The longer one has not run
+on these demos yet:
 
 | Checked against | Found |
 |---|---|
 | Kills with a movie note that says they went through something (WSOD25) | 29 of 32 |
-| The same from another set of notes | 23 of 29 |
+| The same from another set of notes (8 of the kills are in both) | 23 of 29 |
 | Real wallshots among 26 HLTV kills looked at in game (#449) | 6 of 7 |
 | Kills judged not to be one among those 26 (the 0.15 s rule had flagged all) | 6 of 10 marked, wrongly |
 | The same 733 kills in the players' own demos and in the match's HLTV demo | 730 judged alike |
@@ -82,11 +83,15 @@ It marks 862 of 7,648 gun kills in the HLTV demos.
 
 - **The six wrong hits.** The map is solid on the bullet's line in all six: a door frame, a corridor wall,
   a corner, two windows and a see-through railing. The bullet did go through something, but a viewer sees
-  the victim, or most of them.
-- **The nine misses.** Four had both holes 29 to 66 ms before the kill, more than one packet back. That is
-  why the look-back is longer now. In the two POV sets those four are not from, holes like that come 46 to
-  75 ms before 23 kills and that long after 4, so about 1 in 6 of the kills it adds may be another shot's.
-  The other five have no hole that would show a wall, or the note may mean another kill.
+  at least part of the victim.
+- **The nine misses.** Four had both holes more than one packet back: 29, 30, 38 and 66 ms before the
+  kill. That is why the look-back is longer now. In the two POV sets those four are not from, holes like
+  that come 46 to 75 ms before 23 kills and that long after 4. 17 of the 23 are at 46 to 56 ms, which is
+  also the MG42's pace; the count by gun is the next measurement, and so is the StG 44, which can fire
+  rounds about 70 ms apart. The other five have no hole that would show a wall, or the note may mean another kill.
+
+A newer packet with only a hole on the victim ends the search, so another player's bullet there can hide a
+wallshot.
 
 **What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never placed,
 a later `DeathMsg`, and holes a recording lost read as `false` too. `true` is not "the victim was hidden":

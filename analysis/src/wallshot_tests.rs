@@ -5,7 +5,7 @@ use crate::Analysis;
 use crate::entity_replay::tests::full;
 use crate::position::tests::{at, death, snapshot, state_with};
 use crate::travel::tests::server_info;
-use dem::types::{Frame, FrameData, SvcHltv, SvcTempEntity};
+use dem::types::{Frame, FrameData, SvcTempEntity};
 use dod::{DeathMsg, Team, Weapon};
 
 const MAX_PLAYERS: u16 = 12;
@@ -282,25 +282,24 @@ fn a_death_message_several_packets_late_finds_its_holes_up_to_a_limit() {
 }
 
 #[test]
-fn an_hltv_demo_and_the_fastest_guns_look_one_packet_back() {
+fn an_hltv_demo_and_the_fastest_guns_look_back_45_ms() {
     let judged = |weapon: Weapon, hltv: bool, ms: u64| {
         let mut state = standing();
-        if hltv {
-            let message = EngineMessage::SvcHltv(SvcHltv { mode: 0 });
-            use_wallshot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
-        }
+        state.wallshots.is_hltv = hltv;
         send_both_holes(&mut state);
         next_packet(&mut state, ms);
         kill_with(&mut state, VICTIM as u8, weapon);
         next_packet(&mut state, ms);
         wallshots(&state)[0]
     };
-    assert!(judged(Weapon::Bar, true, 34));
+    assert!(judged(Weapon::Bar, true, 45));
+    assert!(!judged(Weapon::Bar, true, 46));
     assert!(!judged(Weapon::Bar, true, 66));
-    assert!(judged(Weapon::Bar, false, 66));
+    assert!(judged(Weapon::Bar, false, 75));
+    assert!(!judged(Weapon::Bar, false, 76));
     for gun in [Weapon::Mg42, Weapon::Mg34] {
-        assert!(judged(gun.clone(), false, 34));
-        assert!(!judged(gun, false, 50));
+        assert!(judged(gun.clone(), false, 45));
+        assert!(!judged(gun, false, 46));
     }
 }
 
@@ -319,15 +318,38 @@ fn the_newest_packet_with_a_hole_on_the_victim_decides() {
 
 #[test]
 fn a_clock_that_goes_back_does_not_keep_old_holes() {
-    let mut state = standing();
-    state.current_time.real_offset = Duration::from_secs(10);
-    start_packet(&mut state);
-    send_both_holes(&mut state);
-    state.current_time.real_offset = Duration::from_secs(1);
-    start_packet(&mut state);
-    kill_with(&mut state, VICTIM as u8, Weapon::K98);
-    settle_frame(&mut state);
-    assert_eq!(wallshots(&state), [false]);
+    for back_ms in [20, 9000] {
+        let mut state = standing();
+        state.current_time.real_offset = Duration::from_secs(10);
+        start_packet(&mut state);
+        send_both_holes(&mut state);
+        state.current_time.real_offset -= Duration::from_millis(back_ms);
+        start_packet(&mut state);
+        kill_with(&mut state, VICTIM as u8, Weapon::K98);
+        settle_frame(&mut state);
+        assert_eq!(wallshots(&state), [false], "{back_ms} ms");
+    }
+}
+
+#[test]
+fn old_packets_are_not_kept() {
+    for (ms, most) in [(15, 6), (0, MOST_PACKETS)] {
+        let mut state = standing();
+        for _ in 0..200 {
+            send_both_holes(&mut state);
+            next_packet(&mut state, ms);
+        }
+        assert_eq!(state.wallshots.packets.len(), most, "{ms} ms apart");
+    }
+}
+
+#[test]
+fn any_of_the_holes_on_the_victim_can_show_the_wall() {
+    // The first one's line passes 30 units beside the wall's hole.
+    let beside = hole(985.0, 40.0, 15.0, VICTIM);
+    let wall = hole(900.0, 0.0, 15.0, 0);
+    assert!(!judged(&[beside, wall]));
+    assert!(judged(&[beside, wall, into_the_victim()]));
 }
 
 #[test]

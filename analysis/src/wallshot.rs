@@ -25,7 +25,7 @@
 //! player's position, or whose recording dropped the holes, cannot say.
 //! `docs/highlight_finding.md` has the measurements.
 
-use crate::{AnalyzerEvent, AnalyzerState, is_hltv_message};
+use crate::{AnalyzerEvent, AnalyzerState};
 use dem::types::{EngineMessage, FrameData, TempEntity};
 use dod::{UserMessage, Weapon};
 use std::collections::VecDeque;
@@ -40,19 +40,20 @@ const LINE_REACH: f32 = 24.0;
 const LINE_HEIGHT: f32 = 48.0;
 /// How far from the victim's origin, along the ground, a hole on them may be:
 /// their box's corner is 23 units out, and a player runs about 11 in the
-/// 33 ms between two frames of an HLTV demo. A hole marked as theirs further
-/// off is the bullet reaching the wall behind them.
+/// 33 ms between two frames of an HLTV demo, 25 in 75 ms. A hole marked as
+/// theirs further off is the bullet reaching the wall behind them.
 const BODY_REACH: f32 = 48.0;
 
 /// How old a packet may be for its holes to count as the killing shot's. In
 /// 36 POV demos, holes that show a wallshot came 46 to 75 ms before 20 kills
-/// and that long after only 3, so most of the 20 are the kill's own with a
-/// late `DeathMsg`. Further away it is 9 and 5: other shots.
+/// and that long after only 3, so most of the 20 look like the kill's own with
+/// a late `DeathMsg`. At 76 to 100 ms it is 9 and 5. Not split by gun yet.
 const PACKET_REACH: Duration = Duration::from_millis(75);
-/// The same for an HLTV demo, where the two are nearly even at 63 to 75 ms
-/// (14 and 9 in 28 demos), and for a gun that fires a round every 50 ms or
-/// so, whose last shot would count.
+/// The same for an HLTV demo, where 14 kills have them 63 to 75 ms before and
+/// 9 after, and for the MG42, which fires a round every 50 ms, and the MG34.
 const SHORT_PACKET_REACH: Duration = Duration::from_millis(45);
+/// The most packets kept, for a damaged demo whose clock stands still.
+const MOST_PACKETS: usize = 32;
 
 /// One `TE_GUNSHOTDECAL`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,6 +89,15 @@ pub(crate) struct WallshotTracker {
     /// The last one is the packet being read, holes or not.
     packets: VecDeque<Packet>,
     kills: Vec<FrameKill>,
+}
+
+impl WallshotTracker {
+    pub(crate) fn new(is_hltv: bool) -> Self {
+        Self {
+            is_hltv,
+            ..Default::default()
+        }
+    }
 }
 
 /// Reads a `TE_GUNSHOTDECAL` payload: three coordinates in eighths of a unit,
@@ -194,6 +204,9 @@ fn start_packet(state: &mut AnalyzerState) {
     packets.retain(|packet| {
         !packet.holes.is_empty() && packet.at <= now && now - packet.at <= PACKET_REACH
     });
+    if packets.len() >= MOST_PACKETS {
+        packets.pop_front();
+    }
     packets.push_back(Packet {
         at: now,
         holes: Vec::new(),
@@ -224,9 +237,6 @@ pub fn use_wallshot_updates(state: &mut AnalyzerState, event: &AnalyzerEvent) {
                     packet.holes.extend(hole_from(payload));
                 }
             }
-        }
-        AnalyzerEvent::EngineMessage(message) if is_hltv_message(message) => {
-            state.wallshots.is_hltv = true;
         }
         AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death))
             // `use_position_updates` pushed a kill for this message.
