@@ -53,7 +53,10 @@ const CEILINGS: &[(&str, usize)] = &[
     // renders_while_capturing, so its three conditions have a test.
     // 2297 by #2115: mark_cut_short writing the cut OBS clip into its take's
     // state (the writing is `native::obs::take_state::note_cut_by_batch_end`).
-    ("studio/src-tauri/src/capture_manager.rs", 2297),
+    // Raised to 2303 by #2264: claim_batch claims the running flag and resets
+    // what the last batch left in one lock, so a close just after Start reads
+    // the new batch, and its refusal and reset have a test.
+    ("studio/src-tauri/src/capture_manager.rs", 2303),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
