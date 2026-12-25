@@ -9,8 +9,9 @@
 // leave it too; it can go once its job ends.
 //
 // The jobs register here where they run (splitQueuedDemo, repairQueuedDemo,
-// repairAndSplitQueuedDemo), not at their buttons, so a repair started from
-// the game's damaged-demo notice counts too.
+// repairAndSplitQueuedDemo, and Add its maps / Add its repair, #1735:
+// addSplitPieces as a split, addQueuedRepair as a repair), not at their
+// buttons, so a repair started from the game's damaged-demo notice counts too.
 
 import { showToast } from './toast.js';
 import { pathKey } from './path_display.js';

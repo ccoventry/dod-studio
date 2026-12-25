@@ -14,7 +14,7 @@ const { createQueueSplit, FIRST_MAP_LINES_MAX } = await import('./queue_split.js
 const { logFrontendEvent, splitDemoAuto } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { queueProgress } = await import('./queue_progress.js');
-const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
 
 const demo = (name, maps, picked) => ({
   path: `C:/demos/${name}`,
@@ -22,12 +22,12 @@ const demo = (name, maps, picked) => ({
   streaks: [{ selected: picked }],
 });
 
-function queueSplit(demos, present = true) {
+function queueSplit(demos, present = true, scan = vi.fn()) {
   const pickedDemosPresent = vi.fn(async () => present);
   const split = createQueueSplit({
     getDemos: () => demos,
     removeDemo: vi.fn(),
-    scan: vi.fn(),
+    scan,
     getTakeIndex: () => ({}),
     refreshQueue: vi.fn(),
     pickedDemosPresent,
@@ -96,6 +96,52 @@ describe('splitting a queued demo', () => {
     fail(new Error('test'));
     expect(await split).toBe(false);
     expect(demoJobOf(two)).toBeNull();
+  });
+
+  it('keeps the demo from being removed while its Add its maps runs, refuses a Split meanwhile, and lets it go once that ends (#1735)', async () => {
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const { addSplitPieces, splitQueuedDemo } = queueSplit([two], true, scan);
+    const adding = addSplitPieces(two, ['two_split1_armory.dem', 'two_split2_anzio.dem']);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(demoJobOf(two)).toBe(DEMO_JOB.SPLIT);
+    expect(await splitQueuedDemo(two)).toBe(false);
+    expect(splitDemoAuto).not.toHaveBeenCalled();
+    end({ ok: true, cancelled: true, added: [] });
+    expect(await adding).toBe(false);
+    expect(demoJobOf(two)).toBeNull();
+  });
+
+  // The game's damaged-demo notice repairs through the job registry alone,
+  // not the row's repair jobs (queue_repair_hint.js isRepairing).
+  it('refuses Add its maps while a repair registered only as the demo\'s job runs (#1735)', async () => {
+    const scan = vi.fn();
+    const two = demo('two.dem', ['dod_armory', 'dod_anzio'], false);
+    const { addSplitPieces } = queueSplit([two], true, scan);
+    const endRepair = beginDemoJob(two.path, DEMO_JOB.REPAIR);
+    try {
+      expect(await addSplitPieces(two, ['two_split1_armory.dem', 'two_split2_anzio.dem'])).toBe(false);
+      expect(scan).not.toHaveBeenCalled();
+      expect(logFrontendEvent).toHaveBeenCalledWith(expect.stringContaining('Add its maps for two.dem not started'));
+      expect(demoJobOf(two)).toBe(DEMO_JOB.REPAIR);
+    } finally {
+      endRepair();
+    }
+  });
+
+  it('names adding its maps in the remove refusal while Add its maps runs (#1735)', async () => {
+    queueProgress.mockReturnValueOnce({ begin: vi.fn(), show: vi.fn(), end: vi.fn(), ms: () => 0 });
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    const two = { ...demo('two.dem', ['dod_armory', 'dod_anzio'], false), name: 'two.dem' };
+    const { addSplitPieces } = queueSplit([two], true, scan);
+    const adding = addSplitPieces(two, ['two_split1_armory.dem', 'two_split2_anzio.dem']);
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(busyRemoveText([two])).toContain('its maps are added');
+    end({ ok: true, cancelled: true, added: [] });
+    await adding;
   });
 
   it('a second split of a demo already being split, whatever the case and slashes of its path, does nothing (#2065)', async () => {

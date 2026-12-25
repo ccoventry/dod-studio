@@ -227,6 +227,7 @@ export const REPAIR_STRINGS = {
       'not-found': 'no highlight in the repaired demo has the same player and kills',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: "another highlight's work went to the same highlight",
+      'own-work': 'the same highlight in the repaired demo, already in the queue, has work of its own, which was kept',
     },
     // Highlight Details' warning above the list (#1668, detail_damage_warning.js).
     DETAIL_REPAIR_BUTTON: 'Repair',
@@ -255,6 +256,23 @@ export const REPAIR_STRINGS = {
     gameRepairEndLog: (name, verdict, elapsed) => `[repair] from the game's notice: ${name}: ${verdict} in ${elapsed}`,
     queueStartLog: (name) => `[repair] queue: repairing ${name}`,
     queueEndLog: (name, elapsed) => `[repair] queue: ${name} swapped for its repair in ${elapsed}`,
+    // The scan of the repaired demo (or its maps) was cancelled or failed:
+    // the original's row stays (queue_swap.js, #1735).
+    queueKept: (name) => `${name} stays in the queue: its repair was saved next to it, but the scan of it did not finish. Press Add its repair on its row to add it.`,
+    queueRepairSplitKept: (name) => `${name} stays in the queue: its repair and its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
+    // Add its repair: a row whose repair is already saved next to it puts
+    // that file in its place, without repairing again (queue_repair.js).
+    QUEUE_ADD_REPAIR_BUTTON: 'Add its repair',
+    queueAddRepairTitle: (file) => `Put the repair already saved next to this demo (${file}) in its place in the queue, keeping the highlights' marks, notes and status. Nothing is repaired again.`,
+    queueAddRepairHead: (name) => `Adding the repair of ${name}`,
+    queueAddRepairDoneLine: (elapsed) => `Done in ${elapsed}: added the repair of 1 demo`,
+    queueAddRepairStartLog: (name) => `[repair] queue: adding the repair already saved next to ${name}`,
+    // A repair refused while a Split or Add its maps of the same demo runs
+    // (queue_repair_hint.js, queue_repair.js).
+    queueRepairBusySplitLog: (name) => `[repair] queue: ${name} not repaired: it is being split or its maps are being added to the queue. Try again once that ends.`,
+    // Its toast, for the game's damaged-demo notice, which has no bar to show the running job.
+    queueRepairBusySplitToast: (name) => `${name} isn't repaired: it is being split or its maps are being added. Try again once that ends.`,
+    queueKeptLog: (name, elapsed) => `[repair] queue: ${name} kept in the queue after ${elapsed}, the scan of its repair was cancelled or failed`,
     // The Demo Analyzer's damaged-demo notice (analyzer_damage.js).
     ANALYZER_BUTTON: 'Repair now',
     ANALYZER_BUTTON_TITLE: 'Try to cut the damage out and save the repaired demo next to this one (<name>_repaired.dem), then open it. It may not get back everything after the damage. This demo is not changed.',

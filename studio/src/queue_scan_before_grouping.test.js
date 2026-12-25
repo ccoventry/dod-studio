@@ -64,4 +64,13 @@ describe('a scan\'s beforeGrouping', () => {
     expect(beforeGrouping).not.toHaveBeenCalled();
     expect(order).toEqual([]);
   });
+
+  // queue_swap.js keeps the original's group place after a Cancel Scan.
+  it('is told when Cancel Scan stopped the scan', async () => {
+    const repaired = demoOf('p2_repaired', [2]);
+    h.outcome = { demos: [repaired], unchanged: 0, copies: [], cancelled: true };
+    const beforeGrouping = vi.fn();
+    await make([demoOf('p1', [1])], []).scan.scanFor([repaired.path], { pickedFiles: true, beforeGrouping });
+    expect(beforeGrouping).toHaveBeenCalledWith([repaired], { cancelled: true });
+  });
 });

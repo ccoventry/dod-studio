@@ -126,12 +126,16 @@ export const WORKSPACE_STRINGS = {
       + 'Its highlights and captures use the first map only; the maps after it are left out. '
       + 'Click to split it: each map of a minute or more becomes a demo of its own in the queue, in place of this one. The file itself is kept.',
     MULTI_MAP_ALREADY_SPLIT: 'Already split',
+    // Beside "Already split" on a queued demo (#1735): its maps were split
+    // next to it, but the demo is still queued in their place.
+    MULTI_MAP_ADD_PIECES: 'Add its maps',
+    multiMapAddPiecesTitle: (files) => `Put the maps already split next to this demo (${files.join(', ')}) in its place in the queue, keeping the highlights' marks, notes and status. Nothing is split again.`,
     multiMapAlreadySplitTitle: (maps, files) => `This demo recorded ${maps.length} maps (${maps.join(', ')}), already split next to it: `
       + `${files.join(', ')}. This row uses the first map only.`,
     MULTI_MAP_SPLITTING: 'This demo is being split.',
     // #2137: a remove refused while a Split or Repair of the demo runs.
-    removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split. Remove it once the split ends.`,
-    removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired. Remove it once the repair ends.`,
+    removeWhileSplitRefused: (name) => `"${name}" stays in the queue while it is being split or its maps are added. Remove it once that ends.`,
+    removeWhileRepairRefused: (name) => `"${name}" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.`,
     removeWhileJobsRefused: (count) => `${count} demos stay in the queue while they are being split or repaired. Remove them once that ends.`,
     removeDemoConfirm: (name) => `Remove "${name}" from the queue? It has tracked work (a Pending/Captured/Rendered status, a note, or an edited kill range) that will be lost.`,
     trackedBadgeTooltip: (reasons) => `Tracked — has ${reasons.join(', ')}. Protected from Clear Untracked in Workspace mode.`,
@@ -373,6 +377,7 @@ export const WORKSPACE_STRINGS = {
       'not-found': 'no highlight in the split demo has the same player and kills',
       ambiguous: 'the same player and kills fit more than one highlight',
       taken: 'another highlight\'s work went to the same highlight',
+      'own-work': 'the same highlight in the split demo, already in the queue, has work of its own, which was kept',
     },
     splitWorkText: ({ curation, status, picked, notes, clipName, range }) => [
       curation && `Review: ${curation}`,
@@ -387,6 +392,24 @@ export const WORKSPACE_STRINGS = {
     queueSplitHead: (name) => `Splitting ${name}`,
     QUEUE_SPLIT_ADDING: 'adding its maps to the queue',
     queueSplitDoneLine: (elapsed) => `Done in ${elapsed}: split 1 demo`,
+    // The scan of the maps was cancelled or failed: the demo's row stays
+    // (queue_swap.js, #1735).
+    queueSplitKept: (name) => `${name} stays in the queue: its maps were saved next to it, but their scan did not finish. Press Add its maps on its row to add them.`,
+    queueSplitKeptLog: (name, elapsed) => `[split] queue: ${name} kept in the queue after ${elapsed}, the scan of its maps was cancelled or failed`,
+    // Add its maps: a row whose maps are already split next to it puts
+    // those files in its place, without splitting again (queue_split.js).
+    queueAddPiecesHead: (name) => `Adding the maps of ${name}`,
+    queueAddPiecesDoneLine: (elapsed) => `Done in ${elapsed}: added the maps of 1 demo`,
+    queueAddPiecesStartLog: (name, count) => `[split] queue: adding the ${count} map${count === 1 ? '' : 's'} already split next to ${name}`,
+    queueAddPiecesEndLog: (name, elapsed) => `[split] queue: ${name} swapped for its maps in ${elapsed}`,
+    // Add its maps refused while a repair of the same demo runs (queue_split.js).
+    queueAddPiecesBusyLog: (name) => `[split] queue: Add its maps for ${name} not started: a repair of it is running. Try again once it ends.`,
+    // queue_swap.js: the new demos' scan ended, but not every file is in the
+    // queue (deleted since), so the original stays; or the original's row
+    // had already left the queue, so nothing is carried.
+    queueSwapMissingLog: (name, files) => `[queue] ${name} kept in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not in the queue after the scan (deleted or moved?); the demos it added were taken back out`,
+    queueKeptMissing: (name, files) => `${name} stays in the queue: ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} no longer next to it, so nothing was put in its place.`,
+    queueSwapRowGoneLog: (name) => `[queue] ${name} had left the queue before its new demos were in; nothing was carried to them`,
     // #217: the activity log's lines when picks are in demos with several
     // maps: one per demo naming what is captured and what is left out, or
     // one count when there are more than queue_split.js's FIRST_MAP_LINES_MAX.

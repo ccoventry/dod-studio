@@ -18,7 +18,7 @@ describe('which queued demos can be removed', () => {
     try {
       expect(refuseBusyDemos([a])).toEqual([]);
       expect(showToast).toHaveBeenCalledExactlyOnceWith(
-        '"two_maps.dem" stays in the queue while it is being split. Remove it once the split ends.', 'warning', 8000);
+        '"two_maps.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.', 'warning', 8000);
     } finally {
       end();
     }
@@ -29,7 +29,7 @@ describe('which queued demos can be removed', () => {
     const end = beginDemoJob(a.path, DEMO_JOB.REPAIR);
     try {
       expect(refuseBusyDemos([a])).toEqual([]);
-      expect(showToast.mock.calls[0][0]).toBe('"damaged.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+      expect(showToast.mock.calls[0][0]).toBe('"damaged.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
     } finally {
       end();
     }
@@ -119,7 +119,7 @@ describe('which queued demos can be removed', () => {
     const end = beginDemoJob('C:/demos/x.dem', DEMO_JOB.SPLIT);
     try {
       expect(busyRemoveText([{ path: 'C:/demos/x.dem' }])).toBe(
-        '"C:/demos/x.dem" stays in the queue while it is being split. Remove it once the split ends.');
+        '"C:/demos/x.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     } finally {
       end();
     }

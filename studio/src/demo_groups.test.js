@@ -171,7 +171,7 @@ describe('removing a group', () => {
     const end = beginDemoJob(demos[1].path, DEMO_JOB.SPLIT);
     remove();
     expect(removeQueuedDemo).not.toHaveBeenCalled();
-    expect(showToast.mock.lastCall[0]).toBe('The group was not removed. "p2.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    expect(showToast.mock.lastCall[0]).toBe('The group was not removed. "p2.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
     end();
     remove();
     expect(removeQueuedDemo).toHaveBeenCalledTimes(2);

@@ -31,6 +31,9 @@ const CEILINGS = {
   'ipc_bridge.js': 2382,
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
+  // Over the prompt once #2137's removal refusals and #1735's kept-row and
+  // Add its maps lines met in one catalog, at its size (602) plus 3%.
+  'strings/workspace.js': 620,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and
   // log lines) met dev's #2302 plural wording: its size (606) plus 3%.
   'strings/render.js': 624,

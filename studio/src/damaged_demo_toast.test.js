@@ -91,7 +91,7 @@ describe("The game's damaged-demo notice (#1373)", () => {
 
   it("repairs a queued demo through the queue's Repair", async () => {
     const queued = { path: 'c:/games/dod/monday-wsod25_r07_m1_h1.dem' };
-    const repairQueuedDemo = vi.fn(async () => true);
+    const repairQueuedDemo = vi.fn(async () => ({ path: 'c:/games/dod/monday-wsod25_r07_m1_h1_repaired.dem' }));
     const repair = vi.fn();
     const verdict = await repairFromNotice(notice(), {
       getDemos: () => [queued], repairQueuedDemo, repair, progress: fakeProgress(),
@@ -99,6 +99,14 @@ describe("The game's damaged-demo notice (#1373)", () => {
     expect(repairQueuedDemo).toHaveBeenCalledWith(queued);
     expect(repair).not.toHaveBeenCalled();
     expect(verdict).toBe('repaired');
+  });
+
+  it("says 'kept' when the queue's Repair kept the damaged row (its copy's scan did not finish, #1735)", async () => {
+    const queued = { path: 'c:/games/dod/monday-wsod25_r07_m1_h1.dem' };
+    const verdict = await repairFromNotice(notice(), {
+      getDemos: () => [queued], repairQueuedDemo: vi.fn(async () => true), repair: vi.fn(), progress: fakeProgress(),
+    });
+    expect(verdict).toBe('kept');
   });
 
   it('repairs any other demo beside itself, with its progress on the line until it ends', async () => {

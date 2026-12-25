@@ -294,7 +294,7 @@ test('Remove all parts keeps the whole group while a part is being split, and sa
   await page.evaluate(() => window.__beginJob('h1_p2.dem', 'SPLIT'));
   await groupRows(page).click({ button: 'right' });
   await item(page, 'Remove all parts from Queue').click();
-  await expect(page.locator('#toast-container')).toContainText('"h1_p2.dem" stays in the queue while it is being split. Remove it once the split ends.');
+  await expect(page.locator('#toast-container')).toContainText('"h1_p2.dem" stays in the queue while it is being split or its maps are added. Remove it once that ends.');
   expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toEqual(['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem']);
   await expect(groupRows(page)).toHaveCount(1);
   await page.evaluate(() => window.__endJob());
@@ -311,7 +311,7 @@ test('Remove all parts keeps the whole group when a part starts repairing while 
   await page.evaluate(() => window.__beginJob('h1_p3.dem', 'REPAIR'));
   await page.locator('#themed-confirm-ok-btn').click();
   await expect(page.locator('#toast-container .toast-warning')).toHaveCount(1);
-  await expect(page.locator('#toast-container .toast-warning')).toHaveText('The group was not removed. "h1_p3.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+  await expect(page.locator('#toast-container .toast-warning')).toHaveText('The group was not removed. "h1_p3.dem" stays in the queue while it is being repaired or its repair is added. Remove it once that ends.');
   expect(await page.evaluate(() => window.__demos.map((d) => d.name))).toEqual(['h1_p1.dem', 'h1_p2.dem', 'h1_p3.dem', 'whole.dem']);
   await page.evaluate(() => window.__endJob());
 });

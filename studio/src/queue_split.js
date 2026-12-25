@@ -21,13 +21,16 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { showToast } from './toast.js';
 import { fileNameOf, samePath } from './path_display.js';
+import { swapInScanned } from './queue_swap.js';
+import { piecesNextTo } from './split_status.js';
+import { isRepairing } from './queue_repair_hint.js';
 import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 /**
  * @param {object} app  What this needs from main.js:
  *   getDemos() the queue, removeDemo(demo) take one row out of it,
- *   scan(paths, opts) main.js's triggerAutoScan, getTakeIndex() the
+ *   scan(paths, opts) queue_scan.js's scanFor, getTakeIndex() the
  *   project's take index, refreshQueue() redraw the queue and the selected
  *   demo and mark the project changed, and pickedDemosPresent()
  *   project_demos.js's missing/changed check.
@@ -39,12 +42,18 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   const progress = queueProgress();
 
   // The pieces are in the queue now: put the original's highlight work on
-  // them, and say what didn't carry, in the activity log.
-  function carryWork(original, written) {
+  // them, and say what didn't carry, in the activity log. `original` is the
+  // row that came out (queue_swap.js), whose work is the latest; `added` the
+  // paths its scan put in as new rows. A piece that was queued already
+  // keeps the work it has (split_carry.js, queuedBefore).
+  function carryWork(original, written, added) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
-        return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
+        return demo && {
+          path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index,
+          queuedBefore: !added.some((p) => samePath(p, demo.path)),
+        };
       })
       .filter(Boolean);
     const result = matchSplitHighlights(original, pieces);
@@ -57,8 +66,9 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     refreshQueue();
   }
 
-  // The file is kept; its row goes, and its highlights' work moves to the
-  // pieces. Resolves whether it split.
+  // The file is kept; its row goes once the pieces are in, and its
+  // highlights' work moves to them. Resolves whether it split: false too
+  // when the pieces' scan was cancelled or failed, and the row stayed.
   // A second split of a demo already being split would write its pieces
   // twice (#2065). While it runs, the demo can't be removed (#2137). The
   // job registry is the one record of both, matched by pathKey.
@@ -99,18 +109,71 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     } finally {
       unlisten();
     }
-    removeDemo(demo);
     showToast(STRINGS.MAIN.queueSplitDone(name, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    return swapPieces(demo, written, job, nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`), {
+      doneLine: STRINGS.MAIN.queueSplitDoneLine,
+    });
+  }
+
+  // The pieces `written` scanned in, in `demo`'s place, on `job`'s line
+  // (`within` the scan's share of it), and the work carried from the row
+  // that came out. Ends the line with `doneLine(elapsed)` and logs
+  // `endLog(name, elapsed)` when given, or, when the row was kept
+  // (queue_swap.js), ends it with a line, toast and log line saying so, also
+  // when the scan threw. Resolves whether the pieces took its place.
+  async function swapPieces(demo, written, job, within, { doneLine, endLog = null }) {
+    const name = fileNameOf(demo.path);
+    let swap = null;
+    let missing = null;
     try {
-      await scan(written.map((w) => w.path), {
-        pickedFiles: true,
-        within: nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`),
-      });
-      carryWork(demo, written);
+      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } },
+        demo, written.map((w) => w.path), { pickedFiles: true, within });
+      if (swap?.from) carryWork(swap.from, written, swap.added);
     } finally {
-      progress.end(job, STRINGS.MAIN.queueSplitDoneLine(durationTextMs(progress.ms(job))));
+      const elapsed = durationTextMs(progress.ms(job));
+      if (swap) {
+        progress.end(job, doneLine(elapsed));
+        if (endLog) logFrontendEvent(endLog(name, elapsed));
+      } else {
+        // A piece deleted since: the row offers Split again, not Add its maps.
+        const kept = missing ? STRINGS.MAIN.queueKeptMissing(name, missing) : STRINGS.MAIN.queueSplitKept(name);
+        progress.end(job, kept);
+        showToast(kept, 'warning', 10000);
+        logFrontendEvent(STRINGS.MAIN.queueSplitKeptLog(name, elapsed));
+      }
     }
-    return true;
+    return Boolean(swap);
+  }
+
+  // Add its maps (#1735): `files`, the pieces split_status.js found split
+  // next to `demo` (its own, or its repair's), go in its place as a split's
+  // would, the work carried, nothing written again. A Cancel Scan during a
+  // split or a Repair & Split leaves the row with its pieces on disk, and
+  // splitting again would write a second set ("name (2).dem"). Refused
+  // while a repair of the demo runs, from its row (queue_repair_hint.js) or
+  // from the game's damaged-demo notice (the job registry): its scan would
+  // swap the same row out a second time. Runs as the demo's split job, so
+  // a second one, a Split, a repair or a remove waits for it (#2137).
+  async function addSplitPieces(demo, files) {
+    if (isDemoJobRunning(demo, DEMO_JOB.SPLIT) || !files?.length) return false;
+    if (isRepairing(demo.path) || isDemoJobRunning(demo, DEMO_JOB.REPAIR)) {
+      logFrontendEvent(STRINGS.MAIN.queueAddPiecesBusyLog(fileNameOf(demo.path)));
+      return false;
+    }
+    const endJob = beginDemoJob(demo.path, DEMO_JOB.SPLIT);
+    try {
+      const name = fileNameOf(demo.path);
+      const line = STRINGS.MAIN.queueAddPiecesHead(name);
+      const job = progress.begin({ text: line });
+      logFrontendEvent(STRINGS.MAIN.queueAddPiecesStartLog(name, files.length));
+      return await swapPieces(demo, piecesNextTo(demo.path, files), job,
+        nest({ job, range: [0, 100] }, [0, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`), {
+          doneLine: STRINGS.MAIN.queueAddPiecesDoneLine,
+          endLog: STRINGS.MAIN.queueAddPiecesEndLog,
+        });
+    } finally {
+      endJob();
+    }
   }
 
   // Start Capture Batch's demo check: missing or changed demos (#21), as
@@ -125,7 +188,7 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
     return ready;
   }
 
-  return { splitQueuedDemo, captureDemosReady };
+  return { splitQueuedDemo, addSplitPieces, captureDemosReady };
 }
 
 /** Past this many multi-map demos in one batch, the log counts them in one

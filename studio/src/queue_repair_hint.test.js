@@ -1,20 +1,28 @@
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), demoRepairable: vi.fn(), demoSplitStatus: vi.fn() }));
+vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), demoRepairable: vi.fn(), demoSplitStatus: vi.fn(), filesExist: vi.fn() }));
+vi.mock('./split_pane.js', () => ({ SHORT_MAP_SECONDS: 60 }));
 
-// Just enough of an element for the hint's buttons.
+// Just enough of an element for the hint's buttons: children, siblings
+// (`after`) and clicks.
 function fakeElement() {
-  return {
-    children: [], dataset: {}, hidden: false, title: '', textContent: '', className: '',
-    append(...nodes) { this.children.push(...nodes); },
-    addEventListener() {},
+  const el = {
+    children: [], dataset: {}, hidden: false, title: '', textContent: '', className: '', parent: null, listeners: {},
+    append(...nodes) { nodes.forEach((n) => { n.parent = el; }); el.children.push(...nodes); },
+    after(node) {
+      node.parent = el.parent;
+      el.parent.children.splice(el.parent.children.indexOf(el) + 1, 0, node);
+    },
+    addEventListener(type, fn) { el.listeners[type] = fn; },
+    click() { el.listeners.click?.({ stopPropagation() {} }); },
     querySelectorAll() { return []; },
   };
+  return el;
 }
 globalThis.document = { createElement: () => fakeElement() };
 
 const { damagedRepairHint, startRepair, runRepairJob, repairJobFor, isRepairing, repairJobsEnded, repairEndedSince } = await import('./queue_repair_hint.js');
-const { JOB } = await import('./queue_multimap.js');
+const { JOB, startSplit, isSplitting } = await import('./queue_multimap.js');
 const { logFrontendEvent } = await import('./ipc_bridge.js');
 const { STRINGS } = await import('./strings.js');
 
@@ -43,6 +51,106 @@ describe('damagedRepairHint', () => {
     const { el, offers } = hint('C:/demos/gap.dem', false);
     expect(el.children[0].title).toBe(R.queueButtonTitle('6:50'));
     expect(offers).toEqual(['offered']);
+  });
+});
+
+describe('damagedRepairHint, Add its repair (#1735)', () => {
+  const COPY = 'C:/demos/kept_repaired.dem';
+  const keptDemo = { path: 'C:/demos/kept.dem', damage: { read_up_to_secs: 410.2 }, signon_maps: ['dod_anzio'] };
+  const copyOf = (answer) => ({ last: () => answer, check: vi.fn(() => Promise.resolve(answer)) });
+
+  it('offers Add its repair when a repair is saved next to the demo, naming it', () => {
+    const el = damagedRepairHint(keptDemo, { repair: vi.fn(), addRepair: vi.fn() }, { status, repairable: repairable(false), copy: copyOf(COPY) });
+    const add = el.children.find((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON);
+    expect(add.hidden).toBe(false);
+    expect(add.title).toBe(R.queueAddRepairTitle('kept_repaired.dem'));
+  });
+
+  it('hides it when no repair is saved there, and leaves it out when no handler is wired', async () => {
+    const copy = copyOf(null);
+    const el = damagedRepairHint(keptDemo, { repair: vi.fn(), addRepair: vi.fn() }, { status, repairable: repairable(false), copy });
+    await Promise.resolve();
+    expect(copy.check).toHaveBeenCalledWith('C:/demos/kept.dem');
+    expect(el.children.find((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON).hidden).toBe(true);
+    const unwired = damagedRepairHint(keptDemo, { repair: vi.fn() }, { status, repairable: repairable(false), copy: copyOf(COPY) });
+    expect(unwired.children.some((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON)).toBe(false);
+  });
+});
+
+describe('damagedRepairHint, Add its maps for a repair split past the damage (#1735)', () => {
+  const FILES = ['one_repaired_split1_anzio.dem', 'one_repaired_split2_flash.dem'];
+  // Its own scan lists one map; the repair check finds a second past the damage.
+  const oneMap = { path: 'C:/demos/one.dem', damage: { read_up_to_secs: 410.2 }, signon_maps: ['dod_anzio'] };
+  const scannedTwo = { last: () => true, lastMaps: () => null, lastCutOff: () => false, checkMaps: () => Promise.resolve(['dod_anzio', 'dod_flash']) };
+  const splitDone = { last: () => null, check: vi.fn(() => Promise.resolve({ split: true, files: FILES })) };
+  const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+  it('shows Add its maps alone once the repair\'s maps are split, and runs the handler with those files', async () => {
+    const addPieces = vi.fn(async () => true);
+    const el = damagedRepairHint(oneMap, { repair: vi.fn(), repairSplit: vi.fn(), addPieces }, { status: splitDone, repairable: scannedTwo });
+    await settle();
+    expect(splitDone.check).toHaveBeenCalledWith('C:/demos/one.dem', ['dod_anzio', 'dod_flash']);
+    expect(el.hidden).toBe(false);
+    const add = el.children.find((c) => c.textContent === STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES);
+    expect(add.hidden).toBe(false);
+    expect(add.title).toBe(STRINGS.WORKSPACE.multiMapAddPiecesTitle(FILES));
+    expect(el.children.filter((c) => c !== add).every((c) => c.hidden)).toBe(true);
+    add.click();
+    await settle();
+    expect(addPieces).toHaveBeenCalledWith(oneMap, FILES);
+  });
+
+  it("offers a kept Repair & Split's _repaired-2 pieces, and not the older _repaired.dem, once they are remembered", async () => {
+    const { createSplitStatusCheck } = await import('./split_status.js');
+    const { createRepairedCopyCheck } = await import('./repaired_copy.js');
+    // Every file is there, the older one_repaired.dem too; native finds no
+    // pieces of that older copy.
+    const exist = vi.fn(async (paths) => paths.map(() => true));
+    const status = createSplitStatusCheck({ ask: vi.fn(async () => ({ split: false, files: [] })), exist });
+    const copy = createRepairedCopyCheck({ exist });
+    const wrote = ['C:/demos/one_repaired-2_split1_anzio.dem', 'C:/demos/one_repaired-2_split2_flash.dem'];
+    status.rememberPieces(oneMap.path, wrote);
+    copy.remember(oneMap.path, 'C:/demos/one_repaired-2.dem');
+    const addPieces = vi.fn(async () => true);
+    const el = damagedRepairHint(oneMap, { repair: vi.fn(), repairSplit: vi.fn(), addRepair: vi.fn(), addPieces }, { status, repairable: scannedTwo, copy });
+    await settle();
+    const names = ['one_repaired-2_split1_anzio.dem', 'one_repaired-2_split2_flash.dem'];
+    const add = el.children.find((c) => c.textContent === STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES);
+    expect(el.hidden).toBe(false);
+    expect(add.hidden).toBe(false);
+    expect(add.title).toBe(STRINGS.WORKSPACE.multiMapAddPiecesTitle(names));
+    expect(el.children.find((c) => c.textContent === R.QUEUE_ADD_REPAIR_BUTTON).hidden).toBe(true);
+    add.click();
+    await settle();
+    expect(addPieces).toHaveBeenCalledWith(oneMap, names);
+  });
+
+  it('hides the whole hint as before when no Add its maps handler is wired, and leaves it to queue_multimap.js on a two-map row', async () => {
+    const el = damagedRepairHint(oneMap, { repair: vi.fn(), repairSplit: vi.fn() }, { status: splitDone, repairable: scannedTwo });
+    await settle();
+    expect(el.hidden).toBe(true);
+    const twoMaps = { ...oneMap, path: 'C:/demos/two.dem', signon_maps: ['dod_anzio', 'dod_flash'] };
+    const own = damagedRepairHint(twoMaps, { repair: vi.fn(), repairSplit: vi.fn(), addPieces: vi.fn() }, { status: splitDone, repairable: scannedTwo });
+    await settle();
+    expect(own.hidden).toBe(true);
+    expect(own.children.some((c) => c.textContent === STRINGS.WORKSPACE.MULTI_MAP_ADD_PIECES)).toBe(false);
+  });
+});
+
+describe('a repair and Add its maps of one demo never run at once (#1735)', () => {
+  it('starts no repair while a split job runs for the path, logs why and resolves false', async () => {
+    let finish;
+    const adding = startSplit({ path: 'C:/d/s.dem' }, () => new Promise((resolve) => { finish = resolve; }));
+    expect(isSplitting('C:/d/s.dem')).toBe(true);
+    const run = vi.fn();
+    logFrontendEvent.mockClear();
+    expect(await runRepairJob({ path: 'C:/d/s.dem' }, run)).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    expect(isRepairing('C:/d/s.dem')).toBe(false);
+    expect(logFrontendEvent).toHaveBeenCalledWith(R.queueRepairBusySplitLog('s.dem'));
+    expect(await startRepair({ path: 'C:/d/s.dem' }, run)).toBe(JOB.BUSY);
+    finish(true);
+    await adding;
   });
 });
 

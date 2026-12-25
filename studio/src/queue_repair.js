@@ -22,34 +22,48 @@ import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
+import { swapInScanned } from './queue_swap.js';
+import { repairedCopyStatus } from './repaired_copy.js';
+import { splitStatus } from './split_status.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
 
 /**
  * @param {object} app  What this needs from main.js: getDemos() the queue,
- *   removeDemo(demo) take one row out of it, scan(paths, opts) main.js's
- *   triggerAutoScan, getTakeIndex() the project's take index, and
- *   refreshQueue() redraw the queue and mark the project changed,
+ *   removeDemo(demo) take one row out of it, scan(paths, opts) queue_scan.js's
+ *   scanFor, getTakeIndex() the project's take index, and
+ *   refreshQueue() redraw the queue and mark the project changed, and
  *   renderQueue() redraw it alone (a repair that found nothing to cut out
- *   takes the row's Repair away, and its greyed-out Split says why), and
- *   replaceInGroup(gone, replacement) demo_groups.js's replacePart.
+ *   takes the row's Repair away, and its greyed-out Split says why);
+ *   optionally replaceInGroup(gone, replacement) demo_groups.js's
+ *   replacePart, addPieces(demo, files) queue_split.js's addSplitPieces, the
+ *   Add its maps a damaged row offers once its repair's maps are split
+ *   (queue_repair_hint.js), copies repaired_copy.js's checker, which
+ *   learns the copy a kept repair wrote, and pieces split_status.js's, which
+ *   learns the pieces a kept Repair & Split wrote.
  */
 export function createQueueRepair({
-  getDemos, removeDemo, scan, getTakeIndex, refreshQueue, renderQueue, replaceInGroup = () => {},
+  getDemos, removeDemo, scan, getTakeIndex, refreshQueue, renderQueue,
+  replaceInGroup = () => {}, addPieces = null, copies = repairedCopyStatus, pieces = splitStatus,
 }) {
   const progress = queueProgress();
 
   // The new demos are in the queue now: put the original's highlight work on
   // them, and say what didn't carry, in the activity log. `written` is
   // `[{ path, index }]` (a split's Written list; a repair alone is index 0),
+  // `added` the paths the swap's scan put in as new rows (one queued
+  // already keeps the work it has, split_carry.js's queuedBefore), and
   // `describe(result)` the toast and log lines for what carried.
-  function carryWork(original, written, describe) {
+  function carryWork(original, written, added, describe) {
     const pieces = written
       .map((w) => {
         const demo = getDemos().find((d) => samePath(d.path, w.path));
-        return demo && { path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index };
+        return demo && {
+          path: demo.path, map_name: demo.map_name, streaks: demo.streaks, splitIndex: w.index,
+          queuedBefore: !added.some((p) => samePath(p, demo.path)),
+        };
       })
       .filter(Boolean);
     const result = matchSplitHighlights(original, pieces);
@@ -71,9 +85,29 @@ export function createQueueRepair({
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
+  // `stand` takes `demo`'s place in its demo group (#2081). Returns the undo
+  // swapInScanned runs when the swap doesn't go ahead after all.
+  function takeGroupPlace(demo, stand) {
+    if (!stand) return null;
+    replaceInGroup(demo, stand);
+    return () => replaceInGroup(stand, demo);
+  }
+
   // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
-  // can't be removed meanwhile (#2137); resolves what `job` resolves.
+  // can't be removed meanwhile (#2137); resolves what `job` resolves. While a
+  // split job runs for the demo (a Split, or Add its maps) it starts nothing,
+  // logs and toasts why and resolves false (not repaired): that job's scan
+  // swaps the same row out, and this one's would swap it a second time. The
+  // row's buttons refuse that already (queue_repair_hint.js); this covers the
+  // game's damaged-demo notice too, which has no bar showing the running job,
+  // so the toast is all it hears.
   async function asRepairJob(demo, job) {
+    if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) {
+      const name = fileNameOf(demo.path);
+      logFrontendEvent(R.queueRepairBusySplitLog(name));
+      showToast(R.queueRepairBusySplitToast(name), 'info', 8000);
+      return false;
+    }
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);
@@ -84,9 +118,11 @@ export function createQueueRepair({
     }
   }
 
-  // The original file is kept; its row goes, and its highlights' work moves
-  // to the repaired demo. Resolves to the repaired demo's queue entry (true
-  // when its scan did not add it), or false when it was not repaired.
+  // The original file is kept; its row goes once the repaired demo is in,
+  // and its highlights' work moves to it. Resolves to the repaired demo's
+  // queue entry, true when the original's row stayed (the scan was
+  // cancelled or failed: the repair is saved, but not in the queue), or
+  // false when it was not repaired.
   function repairQueuedDemo(demo, { update } = {}) {
     return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
   }
@@ -123,32 +159,63 @@ export function createQueueRepair({
       notSaved(name, job, result);
       return false;
     }
-    removeDemo(demo);
     showToast(repairResultText(result), 'success', 6000);
+    return swapRepair(demo, result.written, job, nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_ADDING}`), R.queueDoneLine);
+  }
+
+  // The repaired demo at `copy` scanned in, in `demo`'s place, on `job`'s
+  // line (`within` the scan's share of it), and the work carried from the
+  // row that came out (queue_swap.js). Resolves as repairQueuedDemo does:
+  // the copy's queue entry, or true when the original's row was kept (never
+  // an older row of the copy's: nothing was swapped). A kept row's Add its
+  // repair then offers `copy`, the file this repair wrote, even when an
+  // older `<name>_repaired.dem` is next to it too (repaired_copy.js).
+  async function swapRepair(demo, copy, job, within, doneLine) {
+    let swap = null;
+    let missing = null;
     try {
-      await scan([result.written], {
-        pickedFiles: true,
-        within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_ADDING}`),
-        // A grouped part's repaired demo is the same part (#2081): it takes
-        // the original's place in its group inside the scan, before the
-        // scan's match grouping would ask to group the parts again.
-        beforeGrouping: (added) => {
-          const repaired = added.find((d) => samePath(d.path, result.written));
-          if (repaired) replaceInGroup(demo, repaired);
-        },
-      });
-      carryWork(demo, [{ path: result.written, index: 0 }], (r) => repairCarryReport(demo, r, result.written));
+      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } },
+        demo, [copy], {
+          pickedFiles: true,
+          within,
+          // A grouped part's repaired demo is the same part (#2081): it takes
+          // the original's place in its group inside the scan, before the
+          // scan's match grouping would ask to group the parts again; only
+          // when the swap goes ahead, and given back if it then doesn't.
+          beforeGrouping: (added) => takeGroupPlace(demo, added.find((d) => samePath(d.path, copy))),
+        });
+      const from = swap?.from;
+      if (from) carryWork(from, [{ path: copy, index: 0 }], swap.added, (r) => repairCarryReport(from, r, copy));
     } finally {
-      const elapsed = durationTextMs(progress.ms(job));
-      progress.end(job, R.queueDoneLine(elapsed));
-      logFrontendEvent(R.queueEndLog(name, elapsed));
+      if (!swap && !missing) copies.remember(demo.path, copy);
+      endSwap(job, fileNameOf(demo.path), Boolean(swap), doneLine, keptLine(R.queueKept, missing));
     }
-    return getDemos().find((d) => samePath(d.path, result.written)) || true;
+    return (swap && getDemos().find((d) => samePath(d.path, copy))) || true;
+  }
+
+  // Add its repair (#1735): `copy`, the repair already saved next to `demo`
+  // (repaired_copy.js), goes in its place as a repair's would, the work
+  // carried, nothing repaired again. A Cancel Scan during a repair leaves
+  // the row with its repair on disk, and Repair would write a second one
+  // (`_repaired-2.dem`). Resolves as repairQueuedDemo does, so Repair first
+  // (#1983) can wait on it as on the row's Repair. Runs as the demo's
+  // repair job, so it can't be removed meanwhile (#2137).
+  function addQueuedRepair(demo, copy) {
+    return asRepairJob(demo, () => addRepairOne(demo, copy));
+  }
+
+  async function addRepairOne(demo, copy) {
+    const name = fileNameOf(demo.path);
+    const line = R.queueAddRepairHead(name);
+    const job = progress.begin({ text: line });
+    logFrontendEvent(R.queueAddRepairStartLog(name));
+    return swapRepair(demo, copy, job, nest({ job, range: [0, 100] }, [0, 100], `${line}: ${R.QUEUE_ADDING}`), R.queueAddRepairDoneLine);
   }
 
   // Repair & Split for a demo both damaged and multi-map: the repair, then a
-  // split of it, on one bar; the original's row goes and its work moves to
-  // the first map's piece, as a split's does. The _repaired.dem is kept.
+  // split of it, on one bar; the original's row goes once the pieces are in
+  // and its work moves to the first map's piece, as a split's does. The
+  // _repaired.dem is kept. Resolves whether the pieces took its place.
   function repairAndSplitQueuedDemo(demo, { update } = {}) {
     return asRepairJob(demo, () => repairAndSplitOne(demo, update));
   }
@@ -177,10 +244,11 @@ export function createQueueRepair({
       notSaved(name, job, result);
       return false;
     }
-    removeDemo(demo);
     showToast(R.repairSplitDone(result.holes.length, written.map((w) => fileNameOf(w.path))), 'success', 6000);
+    let swap = null;
+    let missing = null;
     try {
-      await scan(written.map((w) => w.path), {
+      swap = await swapInScanned({ getDemos, removeDemo, scan, onMissing: (files) => { missing = files; } }, demo, written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${R.QUEUE_REPAIR_SPLIT_ADDING}`),
         // The original stood for its first map only (queue_split.js), so the
@@ -189,21 +257,61 @@ export function createQueueRepair({
         // pieces are rows of their own.
         beforeGrouping: (added) => {
           const first = written.find((w) => w.index === 0);
-          const piece = first && added.find((d) => samePath(d.path, first.path));
-          if (piece) replaceInGroup(demo, piece);
+          return takeGroupPlace(demo, first && added.find((d) => samePath(d.path, first.path)));
         },
       });
-      carryWork(demo, written, (r) => carryReport(demo, r, written.map((w) => w.path)));
+      const from = swap?.from;
+      if (from) carryWork(from, written, swap.added, (r) => carryReport(from, r, written.map((w) => w.path)));
     } finally {
-      const elapsed = durationTextMs(progress.ms(job));
-      progress.end(job, R.queueRepairSplitDoneLine(elapsed, written.length));
-      logFrontendEvent(R.queueEndLog(name, elapsed));
+      // The row's Add its maps then offers these pieces, and Add its repair
+      // the copy they were split from, even when the repair took another
+      // name than `<name>_repaired.dem` (an older one there), which is all
+      // native's split check and the copy check look for by themselves.
+      if (!swap && !missing) {
+        copies.remember(demo.path, result.written);
+        pieces.rememberPieces(demo.path, written.map((w) => w.path));
+      }
+      endSwap(job, name, Boolean(swap), (elapsed) => R.queueRepairSplitDoneLine(elapsed, written.length), keptLine(R.queueRepairSplitKept, missing));
     }
-    return true;
+    return Boolean(swap);
+  }
+
+  // The kept line `kept(name)`, which names the row's button, or, when the
+  // scan left out a file deleted since (`missing`, queue_swap.js), the line
+  // saying so: the row then offers Repair again, not the button.
+  function keptLine(kept, missing) {
+    return missing ? (name) => STRINGS.MAIN.queueKeptMissing(name, missing) : kept;
+  }
+
+  // The queue line's end once the new demos' scan is over: `doneLine(elapsed)`,
+  // or, when the original's row was kept (queue_swap.js), a line, toast and
+  // log line saying so, the line and toast `kept(name)`, which says which
+  // button on the row adds what was saved.
+  function endSwap(job, name, swapped, doneLine, kept) {
+    const elapsed = durationTextMs(progress.ms(job));
+    if (swapped) {
+      progress.end(job, doneLine(elapsed));
+      logFrontendEvent(R.queueEndLog(name, elapsed));
+      return;
+    }
+    progress.end(job, kept(name));
+    showToast(kept(name), 'warning', 10000);
+    logFrontendEvent(R.queueKeptLog(name, elapsed));
   }
 
   // Repair first, before a batch or a preview, as the row's repair job (#1983).
   setCutOffRepair((demo, update) => repairQueuedDemo(demo, { update }));
 
-  return { repairQueuedDemo, repairAndSplitQueuedDemo };
+  // What a damaged row's buttons run (queue_repair_hint.js), shared by the
+  // queue row and Highlight Details' warning: Repair, Repair & Split and Add
+  // its repair, each `(demo, update)` (Add its repair's `(demo, copy)`), and
+  // Add its maps `(demo, files)` when wired.
+  const rowHandlers = {
+    repair: (demo, update) => repairQueuedDemo(demo, { update }),
+    repairSplit: (demo, update) => repairAndSplitQueuedDemo(demo, { update }),
+    addRepair: (demo, copy) => addQueuedRepair(demo, copy),
+    ...(addPieces ? { addPieces } : {}),
+  };
+
+  return { repairQueuedDemo, repairAndSplitQueuedDemo, addQueuedRepair, rowHandlers };
 }
