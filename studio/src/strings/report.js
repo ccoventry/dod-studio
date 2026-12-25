@@ -36,10 +36,24 @@ export const REPORT_STRINGS = {
     SHOW_FILE_TITLE: 'Show this file in Explorer',
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
-    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved or sent. In the logs, your PC name and the Steam sign-ins this PC remembers are masked where they name the PC or the account: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps them, so a demo, map or player name elsewhere in a line keeps its name, and the logs still name the demos, maps and players you worked with. A password setting\'s value is blanked in the logs: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins masked as words, but it can still hold anything else that was in memory. Some can stay in a log or a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space. A saved report stays on this PC until you send the file yourself.',
-    // Where a sent report goes. The numbers are Sentry's free plan (30 days)
-    // and the outbox's KEEP_DAYS (14).
-    SEND_PRIVACY: "Send to DoD Studio first shows you what would go, and sends it only when you press Send now. It goes over the internet to DoD Studio's private project at Sentry (sentry.io), a service for collecting reports, where only the people who work on DoD Studio can read it. Sentry deletes it after about 30 days. Your internet address is not kept with it. In the logs it sends, folder paths are cut down to the last name, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4. A crash dump you tick keeps the folder paths that were in memory.",
+    // What a report holds and who gets a sent one, in short; the exact rules
+    // are in the fold under it (PRIVACY_EXACT_*). The 30 days are Sentry's
+    // free plan.
+    PRIVACY_INTRO: 'Nothing is sent until you press Send now, and you can open the report before that. A saved report stays on this PC until you send the file yourself.',
+    PRIVACY_WHO_LABEL: 'Who gets it:',
+    PRIVACY_WHO: 'only the people who work on DoD Studio, in a private project at Sentry (sentry.io), a service for collecting reports. It is deleted after about 30 days, and your internet address is not kept with it.',
+    PRIVACY_LOGS_LABEL: 'In the logs:',
+    PRIVACY_LOGS: 'what Studio and the game did, with demo, map and player names. Not your sign-ins or passwords: if one gets in another way, such as in a console command you added, Studio blanks it where it can recognize it.',
+    PRIVACY_REMOVED_LABEL: 'Taken out of the logs:',
+    PRIVACY_REMOVED: 'your Windows user name and PC name, and in a sent report every folder path but its last name. Now and then a name can slip through.',
+    PRIVACY_DUMPS_LABEL: 'Crash dumps:',
+    PRIVACY_DUMPS: "a copy of the program's memory, so one can hold anything that was in it. Tick one only when asked.",
+    PRIVACY_EXACT_SUMMARY: 'Exactly what is and is not taken out',
+    PRIVACY_EXACT_NAMES: 'Names: your Windows user name is taken out of the paths in every log before it is saved or sent. Your PC name is masked where it names the PC: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps it, so a demo, map or player name elsewhere in a line keeps its name.',
+    PRIVACY_EXACT_FOLDERS: 'Folder paths: in the logs of a sent report they are cut down to the last name, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4. A saved report keeps them.',
+    PRIVACY_EXACT_SIGN_INS: "Passwords and Steam sign-ins: Studio writes none of its own, but one can get into a log another way, such as a password in a console command you added, or an old Steam folder named after an account. So Studio looks for them. The Steam sign-ins this PC remembers are masked in the same places as the PC name. A password setting's value is blanked: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =.",
+    PRIVACY_EXACT_DUMPS: 'Crash dumps: your user name is masked in the paths, and your PC name and the Steam sign-ins as words. A dump keeps the folder paths and anything else that was in memory.',
+    PRIVACY_EXACT_LEFT: 'What can stay in a log or a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space.',
     SAVE_BUTTON: 'Save report…',
     SEND_BUTTON: 'Send to DoD Studio…',
     SEND_TITLE: 'Gets the report ready and shows you what is in it. Nothing is sent yet',

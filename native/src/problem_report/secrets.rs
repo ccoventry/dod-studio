@@ -1,10 +1,12 @@
 //! Blanks the values of password-like settings in a problem report's logs
 //! (#2156).
 //!
-//! A log can carry a password: the hook logs every command Studio sends it
-//! (`remote: Studio ran "rcon_password \"...\""`, #1955), and a log may
-//! quote a config line or a setting (`sv_password abc`, `setinfo "_pw"
-//! "abc"`, `"rcon_password": "abc"`). A name the settings view hides
+//! Studio writes no password of its own to a log, OBS's included. One gets in
+//! with a command the user wrote: an Initial or Scheduled Command that a
+//! warning quotes, or one the game runs from a menu or a button and the hook
+//! logs (#1955 hides those where they are logged). This is the net under
+//! that, for any way a log may quote a setting (`sv_password abc`, `setinfo
+//! "_pw" "abc"`, `"rcon_password": "abc"`). A name the settings view hides
 //! ([`is_secret_name`]) keeps its name in the log, and its value becomes
 //! [`HIDDEN_VALUE`]. A log's prose uses some of those names as plain words
 //! (`HD key: ...`, `the next pass`, `dod_secret 3 kills`), so only a

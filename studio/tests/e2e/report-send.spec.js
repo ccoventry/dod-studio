@@ -63,6 +63,13 @@ test('Send shows what would go first, and only Send now sends it', async ({ page
   await expect(send).toBeDisabled();
   expect(await calls(page, 'send_ready_report')).toEqual([]);
 
+  // The exact rules are there, closed until asked for.
+  const exact = page.locator('#report-privacy-exact');
+  await expect(exact.locator('p').first()).toBeHidden();
+  await exact.locator('summary').click();
+  await expect(exact).toContainText('Studio writes none of its own');
+  await expect(exact.locator('p').first()).toBeVisible();
+
   await page.locator('#report-ready-open-btn').click();
   expect((await calls(page, 'reveal_in_explorer'))[0].args.path).toBe('R\\dodstudio-report.zip');
 

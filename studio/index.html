@@ -2533,8 +2533,23 @@
           <p id="report-files-status" class="status-text" hidden></p>
           <h3 data-str="REPORT.VERSIONS_LABEL">Always included</h3>
           <ul id="report-versions" class="report-versions"></ul>
-          <p class="report-privacy" data-str="REPORT.SEND_PRIVACY"></p>
-          <p class="report-privacy" data-str="REPORT.PRIVACY"></p>
+          <div class="report-privacy">
+            <p data-str="REPORT.PRIVACY_INTRO"></p>
+            <ul>
+              <li><strong data-str="REPORT.PRIVACY_WHO_LABEL"></strong> <span data-str="REPORT.PRIVACY_WHO"></span></li>
+              <li><strong data-str="REPORT.PRIVACY_LOGS_LABEL"></strong> <span data-str="REPORT.PRIVACY_LOGS"></span></li>
+              <li><strong data-str="REPORT.PRIVACY_REMOVED_LABEL"></strong> <span data-str="REPORT.PRIVACY_REMOVED"></span></li>
+              <li><strong data-str="REPORT.PRIVACY_DUMPS_LABEL"></strong> <span data-str="REPORT.PRIVACY_DUMPS"></span></li>
+            </ul>
+            <details id="report-privacy-exact">
+              <summary data-str="REPORT.PRIVACY_EXACT_SUMMARY"></summary>
+              <p data-str="REPORT.PRIVACY_EXACT_NAMES"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_FOLDERS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_SIGN_INS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_DUMPS"></p>
+              <p data-str="REPORT.PRIVACY_EXACT_LEFT"></p>
+            </details>
+          </div>
           <!-- Whether Studio asks to report a crash it finds (crash_notice.js). -->
           <fieldset class="report-choice" id="report-crash-prompt">
             <legend data-str="REPORT.CRASH_PROMPT_LABEL">After a crash</legend>

@@ -4801,9 +4801,27 @@ button.setup-skip:hover:not(:disabled) {
 }
 
 .report-privacy {
-  margin: 12px 0 4px;
+  margin: 12px 0;
   font-size: 12px;
+  line-height: 1.5;
   color: var(--text-muted);
+}
+
+.report-privacy p {
+  margin: 6px 0;
+}
+
+.report-privacy ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.report-privacy summary {
+  cursor: pointer;
+}
+
+.report-privacy summary:hover {
+  color: var(--text-soft);
 }
 
 .report-progress,
