@@ -190,9 +190,11 @@ mod tests {
     }
 
     /// A seeking batch whose Initial Commands `exec` `dice.cfg`, holding `body`, and
-    /// whose start-up configs say nothing about `r_decals`.
+    /// whose start-up configs say nothing about `r_decals`. Its folder's name
+    /// starts `ring_`, apart from `capture_fov`'s `exec_` games, since every
+    /// `fake_game` caller shares one set of names.
     fn game_with_exec_cfg(tag: &str, body: &str) -> (crate::test_support::Scratch, PatcherConfig) {
-        let (root, exe) = fake_game(tag, "echo hi\n", None);
+        let (root, exe) = fake_game(&format!("ring_{tag}"), "echo hi\n", None);
         std::fs::write(root.join("dod").join("dice.cfg"), body).unwrap();
         let config = PatcherConfig {
             game_path: exe.to_string_lossy().to_string(),
