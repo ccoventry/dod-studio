@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use analysis::repair::{Hole, RepairHooks, RepairProgress, RepairReport};
 use hl_demo_auditor::repair::{
-    DamagedDemo, FileRepair, find_damaged_demos, lost_directory_in, repair_file,
+    DamagedDemo, FileRepair, find_damaged_demos, lost_directory_in, missing_end_in, repair_file,
 };
 use native::utils::duration_text::duration_text;
 use tauri::{AppHandle, Emitter};
@@ -182,6 +182,9 @@ pub struct RepairCheck {
     /// ([`analysis::repair::FirstHole::cut_at_hole`]): the texts that say
     /// where the file breaks name a cut only then (#1983).
     pub cut_at_hole: bool,
+    /// The file lacks the end of a recording that was finished, so a fuller
+    /// copy of the demo can bring it back ([`analysis::repair::FirstHole::missing_end`]).
+    pub missing_end: bool,
 }
 
 /// [`RepairCheck`] of a demo's `bytes`: one read of the file answers all,
@@ -195,6 +198,7 @@ fn repair_check(bytes: &[u8]) -> RepairCheck {
         maps: maps_in(bytes),
         no_directory: analysis::repair::lost_directory(bytes),
         cut_at_hole: hole.is_some_and(|h| h.cut_at_hole),
+        missing_end: hole.is_some_and(|h| h.missing_end),
     }
 }
 
@@ -313,7 +317,7 @@ pub async fn demo_repairable(path: String) -> Result<RepairCheck, String> {
 /// directory only, off the main thread; logs how many it found, and each
 /// demo it could not read.
 #[tauri::command]
-pub async fn demos_without_directory(paths: Vec<String>) -> Result<Vec<String>, String> {
+pub async fn demos_without_directory(paths: Vec<String>) -> Result<Vec<CutOffDemo>, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         let check = cut_off_among(&paths);
@@ -333,11 +337,20 @@ pub async fn demos_without_directory(paths: Vec<String>) -> Result<Vec<String>, 
     .await
 }
 
+/// A demo cut off before its end, for the ask before a batch or a preview.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CutOffDemo {
+    pub path: String,
+    /// It lacks the end of a recording that was finished, so a new copy of
+    /// the demo can bring it back ([`missing_end_in`]).
+    pub missing_end: bool,
+}
+
 /// What [`cut_off_among`] found.
 #[derive(Debug, Default, PartialEq)]
 struct CutOffCheck {
     /// The demos with no directory.
-    found: Vec<String>,
+    found: Vec<CutOffDemo>,
     /// The demos that could not be read, with why: no answer either way, and
     /// whether one is there at all is the missing-demo check's.
     unreadable: Vec<(String, String)>,
@@ -349,9 +362,15 @@ fn cut_off_among(paths: &[String]) -> CutOffCheck {
     let mut seen = std::collections::HashSet::new();
     let mut check = CutOffCheck::default();
     for path in paths.iter().filter(|p| seen.insert(repair_key(p))) {
-        match lost_directory_in(Path::new(path)) {
-            Ok(true) => check.found.push(path.clone()),
-            Ok(false) => {}
+        let file = Path::new(path);
+        let missing_end =
+            lost_directory_in(file).and_then(|lost| lost.then(|| missing_end_in(file)).transpose());
+        match missing_end {
+            Ok(Some(missing_end)) => check.found.push(CutOffDemo {
+                path: path.clone(),
+                missing_end,
+            }),
+            Ok(None) => {}
             Err(err) => check.unreadable.push((path.clone(), err.to_string())),
         }
     }
@@ -498,6 +517,7 @@ mod tests {
                 bytes_unread: 0,
                 no_directory: false,
                 cut_at_hole: false,
+                missing_end: false,
             },
             repaired: None,
         };
@@ -567,6 +587,7 @@ mod tests {
                 maps: first,
                 no_directory: false,
                 cut_at_hole: false,
+                missing_end: false,
             }
         );
     }
@@ -581,7 +602,7 @@ mod tests {
             check.repairable,
             hl_demo_auditor::repair::is_repairable(cut)
         );
-        assert!(check.cut_at_hole, "{check:?}");
+        assert!(check.cut_at_hole && check.missing_end, "{check:?}");
         assert_eq!(check.maps, maps_in(&whole));
     }
 
@@ -599,7 +620,8 @@ mod tests {
             check.repairable,
             hl_demo_auditor::repair::is_repairable(cut)
         );
-        assert!(!check.cut_at_hole, "{check:?}");
+        // The end it lost is missing all the same.
+        assert!(!check.cut_at_hole && check.missing_end, "{check:?}");
     }
 
     #[test]
@@ -610,12 +632,21 @@ mod tests {
         let cut = scratch.path().join("cut.dem");
         std::fs::write(&fine, &whole).unwrap();
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();
-        let paths: Vec<String> = [&fine, &cut, &cut]
+        // The game crashed while recording: no directory offset yet.
+        let crashed = scratch.path().join("crashed.dem");
+        let mut unfinished = whole[..whole.len() / 2].to_vec();
+        unfinished[540..544].fill(0);
+        std::fs::write(&crashed, &unfinished).unwrap();
+        let paths: Vec<String> = [&fine, &cut, &cut, &crashed]
             .iter()
             .map(|p| p.to_string_lossy().to_string())
             .collect();
         let check = cut_off_among(&paths);
-        assert_eq!(check.found, vec![cut.to_string_lossy().to_string()]);
+        let found = |demo: &std::path::Path, missing_end| CutOffDemo {
+            path: demo.to_string_lossy().to_string(),
+            missing_end,
+        };
+        assert_eq!(check.found, [found(&cut, true), found(&crashed, false)]);
         assert!(check.unreadable.is_empty(), "{check:?}");
     }
 
