@@ -140,6 +140,7 @@ fn blocks() -> Vec<RoomBlock> {
             take_key: String::new(),
             source_streak_indices: vec![],
             link: None,
+            plan: None,
         })
         .collect()
 }
