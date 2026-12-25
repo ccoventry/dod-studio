@@ -612,6 +612,38 @@ fn a_command_too_long_for_a_demo_frame_is_refused_in_either_list() {
     assert!(first_banned_command_error(&[fits], &[]).is_none());
 }
 
+/// The error is a toast, and toasts are logged: each of the three errors
+/// quotes the command with a password's value hidden (#1955).
+#[test]
+fn a_refused_command_is_quoted_without_a_passwords_value() {
+    let secret = "hunter2";
+    let long = format!("rcon_password {secret}; echo {}", "x".repeat(50));
+    let err = first_banned_command_error(std::slice::from_ref(&long), &[]).unwrap();
+    assert!(
+        err.contains("\"rcon_password <hidden>; echo x") && !err.contains(secret),
+        "{err}"
+    );
+    assert!(err.contains(&format!("{} bytes", long.len())), "{err}");
+
+    let banned = "rcon_password hunter2; host_framerate 0.05".to_string();
+    let err = first_banned_command_error(&[banned], &[]).unwrap();
+    assert!(
+        err.contains("\"rcon_password <hidden>; host_framerate 0.05\"") && !err.contains(secret),
+        "{err}"
+    );
+
+    let scheduled = vec![CustomCommandPayload {
+        command: "sv_password hunter2; mirv_fov 105".to_string(),
+        relation: "Before".to_string(),
+        offset_seconds: 1.0,
+    }];
+    let err = first_banned_command_error(&[], &scheduled).unwrap();
+    assert!(
+        err.contains("\"sv_password <hidden>; mirv_fov 105\"") && !err.contains(secret),
+        "{err}"
+    );
+}
+
 #[test]
 fn a_banned_command_in_init_commands_is_refused() {
     let err = first_banned_command_error(&["mirv_recordmovie_start".to_string()], &[]);

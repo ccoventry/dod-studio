@@ -1233,9 +1233,13 @@ fn first_banned_command_error(
     // does not fit used to abort the whole app partway through patching (#453).
     let mut too_long = native::game_config::too_long_commands(init_commands);
     too_long.extend(native::game_config::too_long_commands(&custom_texts));
+    // The error is a toast, and toasts are logged: a command quoted in it
+    // shows no password's value (#1955).
+    let shown = |command: &str| native::game_config::command_mask::masked(command).into_owned();
     if let Some(command) = too_long.first() {
         return Some(format!(
-            "\"{command}\" is {} bytes — Initial and Scheduled Commands must be under {} bytes each to fit in a demo. Split it into shorter commands.",
+            "\"{}\" is {} bytes — Initial and Scheduled Commands must be under {} bytes each to fit in a demo. Split it into shorter commands.",
+            shown(command),
             command.len(),
             native::patch::MAX_CONSOLE_CMD_LEN
         ));
@@ -1247,7 +1251,8 @@ fn first_banned_command_error(
     ));
     if let Some((cvar, command)) = banned.first() {
         return Some(format!(
-            "\"{command}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app."
+            "\"{}\" is not allowed in Initial or Scheduled Commands — {cvar} is controlled entirely by the app.",
+            shown(command)
         ));
     }
 
@@ -1258,7 +1263,8 @@ fn first_banned_command_error(
     let scheduled_banned = native::game_config::cfg_scan::scheduled_banned_commands(&custom_texts);
     scheduled_banned.first().map(|(cvar, command)| {
         format!(
-            "\"{command}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead."
+            "\"{}\" is not allowed in Scheduled Commands — {cvar} must not change mid-demo; set it in Initial Commands instead.",
+            shown(command)
         )
     })
 }
