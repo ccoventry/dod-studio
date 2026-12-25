@@ -449,6 +449,97 @@ fn a_copied_take_still_reads_its_render() {
     assert_eq!(kept_after_finish(&take, a_file), None);
 }
 
+/// A take recorded at 0 in `X/take0000`, with `history` in `X`.
+fn take_at_zero_with(capture: &Scratch, history: Vec<RenderAttempt>) -> PathBuf {
+    let folder = capture.join("X");
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = history;
+    std::fs::create_dir_all(&folder).unwrap();
+    take_meta::write(&folder, &meta).unwrap();
+    let take = folder.join("take0000");
+    take_recorded_at(&take, 0);
+    take
+}
+
+fn failed_of_take_at(started: u64, take_recorded: u64) -> RenderAttempt {
+    RenderAttempt {
+        take_recorded_unix_ms: Some(take_recorded),
+        ..attempt("all", started, RenderOutcome::Failed, "")
+    }
+}
+
+/// #2365 (review r2, finding 1): the take's newest render failed, and its
+/// stored time doesn't match the files now (FAT32 across two time-zone
+/// changes). An older finished render whose stored time matches doesn't
+/// stand in for it: the newest attempt decides (#438), so the take is kept.
+#[test]
+fn an_older_matching_render_does_not_stand_in_for_a_newer_turned_down_one() {
+    let capture = Scratch::new("take_cleanup_turned_down_newest");
+    let out = rendered(&capture, "X_take0000_all_ab12.mp4");
+    let take = take_at_zero_with(
+        &capture,
+        vec![
+            attempt_of_take_at(1_000, 0, &out),
+            failed_of_take_at(3_000, 3_600_000),
+        ],
+    );
+
+    assert!(found_in(&capture).is_empty(), "its newest render failed");
+    assert_eq!(
+        kept_after_finish(&take, a_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2365 (review r2, finding 1): the same with an older build's failed
+/// attempt between them; dropping it must not bring the older finished
+/// render back as the stream's last.
+#[test]
+fn an_older_builds_attempt_between_does_not_bring_an_older_render_back() {
+    let capture = Scratch::new("take_cleanup_turned_down_between");
+    let out = rendered(&capture, "X_take0000_all_ab12.mp4");
+    let take = take_at_zero_with(
+        &capture,
+        vec![
+            attempt_of_take_at(1_000, 0, &out),
+            attempt("all", 2_000, RenderOutcome::Failed, ""),
+            failed_of_take_at(3_000, 3_600_000),
+        ],
+    );
+
+    assert!(found_in(&capture).is_empty(), "its newest render failed");
+    assert_eq!(
+        kept_after_finish(&take, a_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2365 (review r2, finding 2): an older build's finished render, before a
+/// finished one whose stored time doesn't match, doesn't count for cleanup
+/// either, so the take is kept (the scan may still show it Finished).
+#[test]
+fn an_older_builds_render_before_a_turned_down_one_keeps_the_take() {
+    let capture = Scratch::new("take_cleanup_turned_down_finished");
+    let old = rendered(&capture, "X_take0000_all_ab12.mp4");
+    let other = rendered(&capture, "X_take0000_all_cd34.mp4");
+    let take = take_at_zero_with(
+        &capture,
+        vec![
+            attempt("all", 1_000, RenderOutcome::Finished, &old),
+            attempt_of_take_at(3_000, 3_600_000, &other),
+        ],
+    );
+
+    assert!(
+        found_in(&capture).is_empty(),
+        "no render of this take counts"
+    );
+    assert_eq!(
+        kept_after_finish(&take, a_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
 #[test]
 fn only_finished_idle_takes_are_found_oldest_first() {
     let capture = Scratch::new("take_cleanup_scan");

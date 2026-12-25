@@ -79,10 +79,16 @@ pub fn may_be_its_render(attempt: &RenderAttempt, recorded_unix_ms: Option<u64>)
 }
 
 /// `history` without the attempts that can't be renders of the take at
-/// `take_folder` as it is now (`may_be_its_render`). An attempt with no
-/// stored time that started before one whose stored time doesn't match goes
-/// too: a stream's newest attempt decides (`take_cleanup::finished_at`), so
-/// an older build's render never stands in for a newer failed one.
+/// `take_folder` as it is now (`may_be_its_render`), and attempts started
+/// before the newest one that can't be this take's go too: a stream's newest
+/// attempt decides (`take_cleanup::finished_at`), so an older render, stored
+/// time or not, never stands in for a newer one that was turned down. What
+/// is left is every attempt after a point in time, so a stream keeps its real
+/// newest attempt or drops out, and its take is kept. The scan's Finished
+/// status (`render_manager::last_finished_output`) uses `may_be_its_render`
+/// alone, keeping #70's newest finished render, so a take whose newest
+/// attempt was turned down can scan Finished from an older render and still
+/// be kept here.
 pub fn renders_since_recorded(
     take_folder: &Path,
     mut history: Vec<RenderAttempt>,
@@ -90,16 +96,11 @@ pub fn renders_since_recorded(
     let recorded = recorded_unix_ms(take_folder);
     let newest_turned_down = history
         .iter()
-        .filter(|attempt| {
-            attempt.take_recorded_unix_ms.is_some() && !may_be_its_render(attempt, recorded)
-        })
+        .filter(|attempt| !may_be_its_render(attempt, recorded))
         .map(|attempt| attempt.started_unix_ms)
         .max();
-    history.retain(|attempt| {
-        may_be_its_render(attempt, recorded)
-            && (attempt.take_recorded_unix_ms.is_some()
-                || newest_turned_down.is_none_or(|newest| attempt.started_unix_ms > newest))
-    });
+    history
+        .retain(|attempt| newest_turned_down.is_none_or(|newest| attempt.started_unix_ms > newest));
     history
 }
 

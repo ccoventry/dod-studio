@@ -181,7 +181,9 @@ pub(crate) fn history_for(take_folder: &str) -> Vec<HistoryEntry> {
 /// render yet; Retry queues it again. Only a render of the take recorded at
 /// `recorded_unix_ms` counts (`take_recorded::may_be_its_render`), so a new
 /// recording or another take where a cleaned-up take was is never staged as
-/// rendered (#2365).
+/// rendered (#2365). Unlike take cleanup (`take_recorded::renders_since_recorded`),
+/// this doesn't drop the renders started before a newer turned-down attempt,
+/// so such a take can scan Finished from an older render and still be kept.
 fn last_finished_output(
     history: &[HistoryEntry],
     stream: &str,
