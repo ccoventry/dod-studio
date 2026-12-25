@@ -99,6 +99,11 @@ impl Outbox {
             })
     }
 
+    /// Whether the report `id` is waiting.
+    pub fn holds(&self, id: &ReportId) -> bool {
+        self.path(id).is_file()
+    }
+
     /// The envelope of the report `id`.
     pub fn read(&self, id: &ReportId) -> Result<Vec<u8>, OutboxError> {
         let path = self.path(id);
@@ -196,7 +201,9 @@ mod tests {
         outbox.keep(&first, &envelope("first", 10)).unwrap();
         assert_eq!(titles(&outbox.waiting()), ["first", "second"]);
         assert_eq!(outbox.read(&first).unwrap(), envelope("first", 10));
+        assert!(outbox.holds(&first));
         outbox.remove(&first).unwrap();
+        assert!(!outbox.holds(&first));
         outbox.remove(&first).unwrap();
         assert_eq!(titles(&outbox.waiting()), ["second"]);
         assert!(matches!(outbox.read(&first), Err(OutboxError::Read { .. })));

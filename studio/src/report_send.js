@@ -253,6 +253,7 @@ export function createReportSending(form, deps) {
       return; // the backend logged why; the reports stay in the list with Try now
     }
     for (const { text, kind } of startMessages(done || {})) deps.toast(text, kind, START_TOAST_MS);
+    if (waiting.length) await readWaiting(); // the dialog was opened meanwhile
   }
 
   $('#report-send-btn')?.addEventListener('click', prepare);

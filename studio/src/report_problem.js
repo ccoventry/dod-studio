@@ -266,6 +266,7 @@ function createProblemReport(deps) {
     const savedForm = form();
     const savedPanel = $('#report-saved');
     if (savedPanel) savedPanel.hidden = true;
+    showGone([]);
     setProgress({ indeterminate: true, text: R.STATUS_STARTING });
     try {
       const { reportText: text, paths, missing } = await collect({ withDiscordName: false });

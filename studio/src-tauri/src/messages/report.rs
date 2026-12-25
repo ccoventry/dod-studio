@@ -41,6 +41,17 @@ pub fn failed(err: impl Display) -> String {
     format!("[report] Saving the report failed: {err}")
 }
 
+const BYTES_PER_KB: u64 = 1024;
+
+/// "725 KB", or "2.9 MB" from a megabyte up: a report with no logs is small.
+fn report_size(bytes: u64) -> String {
+    if bytes < BYTES_PER_KB * BYTES_PER_KB {
+        format!("{} KB", bytes.div_ceil(BYTES_PER_KB))
+    } else {
+        megabytes(bytes)
+    }
+}
+
 /// "1 file", "2 files".
 fn counted_files(count: usize) -> String {
     let word = if count == 1 { "file" } else { "files" };
@@ -68,7 +79,7 @@ pub fn ready(report: &ReadyReport, secs: f64) -> String {
         "[report] Report {} is ready in {secs:.1} s: {}, {}{left_out}. Nothing is sent yet",
         report.id.short(),
         counted_files(report.files.len()),
-        megabytes(report.total_bytes)
+        report_size(report.total_bytes)
     )
 }
 
@@ -84,7 +95,10 @@ pub fn ready_not_removed(err: impl Display) -> String {
 
 /// The line logged when a report starts to be sent.
 pub fn sending(short_id: &str, bytes: u64) -> String {
-    format!("[report] Sending report {short_id} ({})", megabytes(bytes))
+    format!(
+        "[report] Sending report {short_id} ({})",
+        report_size(bytes)
+    )
 }
 
 /// The line logged when sending a report ends.
@@ -100,9 +114,10 @@ pub fn sending_ended(short_id: &str, outcome: &SendOutcome, secs: f64) -> String
     }
 }
 
-/// The line logged when something else than the relay stopped a report.
-pub fn not_sent(err: impl Display) -> String {
-    format!("[report] Sending a report: {err}")
+/// The line logged when something on this PC went wrong with a report: it
+/// could not be kept, read or removed, or this build has nowhere to send it.
+pub fn local_failure(err: impl Display) -> String {
+    format!("[report] A report could not be handled: {err}")
 }
 
 /// The line logged when the user removes a waiting report.
@@ -177,6 +192,18 @@ mod tests {
         assert_eq!(
             sending_ended("3f2a9c1e", &refused, 1.0),
             "[report] Report 3f2a9c1e was refused: the relay answered 400"
+        );
+    }
+
+    #[test]
+    fn a_small_reports_size_is_in_kilobytes() {
+        assert_eq!(
+            sending("3f2a9c1e", 1500),
+            "[report] Sending report 3f2a9c1e (2 KB)"
+        );
+        assert_eq!(
+            sending("3f2a9c1e", 3 * 1024 * 1024),
+            "[report] Sending report 3f2a9c1e (3.0 MB)"
         );
     }
 

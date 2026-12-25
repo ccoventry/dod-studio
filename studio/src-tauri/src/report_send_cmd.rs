@@ -121,13 +121,17 @@ pub async fn send_ready_report(app: AppHandle, id: ReportId) -> Result<SendOutco
     .await
 }
 
-/// Sends the waiting report `id` now.
+/// Sends the waiting report `id` now. One that is no longer waiting has just
+/// been sent by the start's sending, which this waits for.
 #[tauri::command]
 pub async fn send_waiting_report(app: AppHandle, id: ReportId) -> Result<SendOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let url = relay_url()?;
         let _held = lock_or_recover(&SENDING);
         let outbox = Outbox::for_this_pc();
+        if !outbox.holds(&id) {
+            return Ok(SendOutcome::Sent);
+        }
         let envelope = outbox.read(&id).map_err(logged)?;
         Ok(deliver(&app, &url, &outbox, &id, &envelope))
     }))
@@ -140,10 +144,10 @@ pub fn waiting_reports() -> Vec<WaitingReport> {
     Outbox::for_this_pc().waiting()
 }
 
-/// Removes the waiting report `id`, so it is never sent.
+/// Removes the waiting report `id`, so it is never sent. Doesn't wait for a
+/// sending that is running: one that has started can't be called back.
 #[tauri::command(async)]
 pub fn delete_waiting_report(id: ReportId) -> Result<(), String> {
-    let _held = lock_or_recover(&SENDING);
     Outbox::for_this_pc().remove(&id).map_err(logged)?;
     native::log_markdown(&msg::waiting_deleted(id.short()));
     Ok(())
@@ -173,7 +177,14 @@ pub async fn send_waiting_reports(app: AppHandle) -> Result<StartSending, String
         }
         let url = relay_url()?;
         for report in waiting {
-            let envelope = outbox.read(&report.id).map_err(logged)?;
+            // Deleted by the user since the list was read, or unreadable
+            // (logged): the others still go.
+            if !outbox.holds(&report.id) {
+                continue;
+            }
+            let Ok(envelope) = outbox.read(&report.id).map_err(logged) else {
+                continue;
+            };
             match deliver(&app, &url, &outbox, &report.id, &envelope) {
                 SendOutcome::Sent => done.sent.push(report),
                 SendOutcome::NotYet { .. } => break,
@@ -190,7 +201,7 @@ fn relay_url() -> Result<String, String> {
     let from_env = std::env::var(relay::RELAY_URL_ENV).ok();
     relay::relay_url(crate::updater_manager::is_local_build(), from_env).ok_or_else(|| {
         let error = msg::local_build_sends_nowhere(relay::RELAY_URL_ENV);
-        native::log_markdown(&msg::not_sent(&error));
+        native::log_markdown(&msg::local_failure(&error));
         error
     })
 }
@@ -231,7 +242,7 @@ fn deliver(
         && let Err(e) = outbox.remove(id)
     {
         // It would only be sent again, and Sentry keeps one of the two.
-        native::log_markdown(&msg::not_sent(&e));
+        native::log_markdown(&msg::local_failure(&e));
     }
     outcome
 }
@@ -239,6 +250,6 @@ fn deliver(
 /// Logs `error` and gives it back as the text the page shows.
 fn logged(error: impl std::fmt::Display) -> String {
     let text = error.to_string();
-    native::log_markdown(&msg::not_sent(&text));
+    native::log_markdown(&msg::local_failure(&text));
     text
 }
