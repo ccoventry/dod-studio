@@ -84,14 +84,16 @@ describe('the game drew no frame mid-batch (#2388)', () => {
     return { handlers, el };
   }
 
-  it('says in the past tense that the game was still frozen when the batch ended', async () => {
+  it('says in the past tense that the game was still frozen when the batch ended, for at least the seconds reported', async () => {
+    // The hook reports a freeze once, at its threshold, so a batch that ends
+    // minutes into a freeze still has only that report's seconds.
     const { handlers, el } = await freshWarning();
     handlers.capture_status({ payload: { running: true } });
-    handlers.capture_game_freeze({ payload: { frozen: true, seconds: 300.4 } });
+    handlers.capture_game_freeze({ payload: { frozen: true, seconds: 20 } });
     handlers.capture_status({ payload: { running: false } });
     expect(el.hidden).toBe(false);
     expect(el.textContent).not.toContain('The batch is waiting');
-    expect(el.textContent).toContain('none for 300 s');
+    expect(el.textContent).toContain('none for at least 20 s');
     expect(el.textContent).toContain("hadn't come back when it ended");
   });
 
