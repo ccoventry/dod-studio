@@ -10,9 +10,9 @@
 # (#2168), every console program Studio starts setting CREATE_NO_WINDOW
 # (#2229), and app scripts saying "take(s)" instead of picking the word by
 # the count (#2302), and goldsrc-hooks' own console notices going through
-# console_notice, which tags them [DoD Studio]. No dependencies, so CI's
-# `Source checks` job fails a slipped one in about a minute instead of after
-# `native`'s compile.
+# console_notice, which tags them [DoD Studio] (#2297). No dependencies, so
+# CI's `Source checks` job fails a slipped one in about a minute instead of
+# after `native`'s compile.
 [package]
 name = "source-checks"
 version.workspace = true

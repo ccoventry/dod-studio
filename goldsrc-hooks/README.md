@@ -421,7 +421,10 @@ or plays as a converted copy, a `connect` or a command it refused, a setting
 it couldn't apply, a capture batch or review going on. A reply to a command
 the player typed (a `ds_` command's output, its usage or help, a status, a
 setting's new value, a button or key in the DoD Studio window) carries no
-tag, since whoever typed it knows who answers. Notices go through
+tag, since whoever typed it knows who answers. A refusal by the review lock
+is the review's notice, whatever command it refuses (a stock one or a `ds_`
+one such as `ds_demo_seek_to`), so it is tagged: the review speaks there,
+not the command. Notices go through
 `commands::console_notice`, which adds the tag once, and replies through
 `commands::console_print`; `source-checks/tests/console_notices.rs` fails CI
 on a raw print in a file whose every line is a notice. The batch markers

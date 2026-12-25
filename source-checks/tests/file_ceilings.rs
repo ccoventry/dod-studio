@@ -104,9 +104,9 @@ const CEILINGS: &[(&str, usize)] = &[
     // review_keys.rs lowered from 1096 to 928 by #1601, which moved its
     // 32-bit draw to review_keys_draw.rs.
     ("goldsrc-hooks/src/review_keys.rs", 928),
-    // batch.rs and review.rs raised by 9 and 3 for a notice helper each
-    // beside their reply helper: what a batch or a review says on its own is
-    // tagged [DoD Studio], a reply to its command is not.
+    // Raised to 1108 by #2297: a notice helper beside its reply helper, so
+    // what a batch says on its own is tagged [DoD Studio] and a reply to its
+    // command is not.
     ("goldsrc-hooks/src/batch.rs", 1108),
     ("goldsrc-hooks/src/spray_hltv.rs", 1054),
     ("goldsrc-hooks/src/spray.rs", 1042),
@@ -114,7 +114,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // Lowered from 1500 by #1400, which moved the Review tab's idle state
     // and the ask to review_ask.rs; #1994 moved the `viewdemo` line and the
     // load wait to review_load.rs. Lowered to 1415 by #1601, which moved the
-    // queue file's parsing to review_queue_file.rs.
+    // queue file's parsing to review_queue_file.rs. Raised to 1418 by #2297:
+    // its notice helper beside `say`.
     ("goldsrc-hooks/src/review.rs", 1418),
     // Raised from 1350 by #1566: a forward seek from inside a POV demo's
     // gap starts at the recording, and a seek typed while a dem_forcehltv
