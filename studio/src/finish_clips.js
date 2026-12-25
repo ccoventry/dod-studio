@@ -110,6 +110,15 @@ export function finishProgress(jobs, folders) {
   return counts;
 }
 
+/** The `folders` with a take still to render: no job of theirs in this jobs
+ *  snapshot, or one that isn't finished. */
+export function foldersLeftToRender(folders, jobs) {
+  return folders.filter((folder) => {
+    const own = finishProgress(jobs, [folder]);
+    return own.total === 0 || own.finished < own.total;
+  });
+}
+
 /** Whether the Render tab has anything staged or running that a new batch would clobber. */
 function renderQueueBusy(jobs) {
   return (jobs || []).some((j) => j.status === JOB_STATUS.QUEUED || j.status === JOB_STATUS.RENDERING);
@@ -367,17 +376,45 @@ function openRenderTab() {
 }
 
 let needsToast = null;
+// The clips that message is about: { left, clips, status }, `left` being the
+// take folders not rendered yet and `status` the footer line. It outlives the
+// toast, which its button or × closes.
+let unfinished = null;
+
+/** Takes the "not finished yet" message down, whatever it was about. */
+function clearFinishNeeds() {
+  needsToast?.remove();
+  needsToast = null;
+  unfinished = null;
+}
+
+/** Takes the message down once the Render tab has rendered every clip it is
+ *  about, and the footer then says they are ready, if it still said not. */
+function noteRenderedSince(jobs) {
+  if (!unfinished) return;
+  unfinished.left = foldersLeftToRender(unfinished.left, jobs);
+  if (unfinished.left.length > 0) return;
+  const { clips, status } = unfinished;
+  clearFinishNeeds();
+  if (document.querySelector('#batch-status')?.textContent === status) {
+    setFooter(STRINGS.FINISH.doneSummary(clips, 0, 0), null);
+  }
+}
 
 /**
- * Says a batch ended with `clips` clips not finished, what is missing
- * (`finishNeeds`) and what to do. The toast stays up, since nobody may be
- * watching when a batch ends; the next batch's check takes it down. Its button
- * opens the first setting to fill in, and the footer line stays after it.
+ * Says a batch ended with the takes in `folders` not finished, what is
+ * missing (`finishNeeds`) and what to do. The toast stays up, since nobody may
+ * be watching when a batch ends; it goes once the takes are rendered
+ * (`noteRenderedSince`) or at the next batch's check. Its button opens the
+ * first setting to fill in, and the footer line stays after it.
  */
-function showFinishNeeds(needs, clips) {
-  setFooter(STRINGS.FINISH_NEEDS.status(needs), null);
+function showFinishNeeds(needs, folders) {
+  clearFinishNeeds(); // two batches can end during one slow look
+  const clips = folders.length;
+  const status = STRINGS.FINISH_NEEDS.status(needs);
+  unfinished = { left: folders, clips, status };
+  setFooter(status, null);
   hideFooterBar();
-  needsToast?.remove(); // two batches can end during one slow look
   needsToast = showToast(STRINGS.FINISH_NEEDS.toast(needs, clips), 'warning', 0, {
     sticky: true,
     action: {
@@ -429,7 +466,7 @@ export async function requestFinishClips(verified, captureMode) {
   const renderedAlready = reason === 'rendered_while_capturing';
   if (reason && !renderedAlready) return;
 
-  needsToast?.remove(); // the last batch's
+  clearFinishNeeds(); // the last batch's
   const exportDirs = exportDirsNow();
   const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
   if (codec === 'custom' && !customArgs) {
@@ -448,7 +485,7 @@ export async function requestFinishClips(verified, captureMode) {
     // Render While Capturing queues nothing without an export folder, but
     // with only FFmpeg missing each clip is a failed row by now.
     const failedRows = renderedAlready && !needs.folder;
-    showFinishNeeds({ ...needs, failedRows }, folders.length);
+    showFinishNeeds({ ...needs, failedRows }, folders);
     return;
   }
   if (renderedAlready) return;
@@ -553,6 +590,7 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
 
   listen('render_jobs_snapshot', (event) => {
     controller.onJobsSnapshot(event.payload || []);
+    noteRenderedSince(event.payload || []);
   }).catch((err) => console.error('Failed to register render_jobs_snapshot listener (finish):', err));
 
   listen('capture_status', (event) => {

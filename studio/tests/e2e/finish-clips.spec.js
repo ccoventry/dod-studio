@@ -215,6 +215,36 @@ test('Render While Capturing with no export folder says so once the batch ends, 
   expect(await invocations(page, 'queue_render_batch')).toEqual([]);
 });
 
+test('the message goes once its clips are rendered in the Render tab, and the footer says they are ready', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  const batch = verified({ rendered_while_capturing: true });
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), batch);
+  await expect(warnings(page)).toContainText('press Retry');
+
+  // Failed rows, then one clip rendered: the other still needs the message.
+  await emit(page, 'render_jobs_snapshot', [job('0', BLOCK_A, 'Error'), job('1', BLOCK_B, 'Error')]);
+  await emit(page, 'render_jobs_snapshot', [job('0', BLOCK_A, 'Finished'), job('1', BLOCK_B, 'Rendering')]);
+  await expect(warnings(page)).toContainText('press Retry');
+  await expect(page.locator('#batch-status')).toContainText('Clips not finished yet');
+  // The first row is removed before the second one ends: it still counts.
+  await emit(page, 'render_jobs_snapshot', [job('1', BLOCK_B, 'Finished')]);
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
+});
+
+test('the footer says the clips are ready after Set it up closed the message', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await warnings(page).getByRole('button', { name: 'Set it up' }).click();
+  await expect(page.locator('#batch-status')).toContainText('Clips not finished yet');
+  await emit(page, 'render_jobs_snapshot', [job('0', BLOCK_A, 'Finished'), job('1', BLOCK_B, 'Finished')]);
+  await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
+});
+
 test('a Custom codec with no arguments is said before anything else that is missing', async ({ page }) => {
   await gotoHarness(page);
   await missingFfmpeg(page);
