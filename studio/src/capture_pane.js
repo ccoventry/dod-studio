@@ -1230,47 +1230,52 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // into this one's game (#2113).
       if (isTryBusy()) return stopWith(STRINGS.WATCH_IN_GAME.CAPTURE_WAITS_FOR_TRY);
 
-      // OBS mode: verify live, right before committing to a batch, rather
-      // than trusting whatever a check found minutes (or a whole session)
-      // ago — OBS may not have even been open the last time anything
-      // checked. This is the actual connectivity check now; see
-      // runObsConnectionTest's own doc comment for why it isn't run
-      // proactively at app startup instead. If it's not reachable, launch
-      // it (much like HLAE doesn't need to already be open either) and wait
-      // for it to come up before giving up.
-      if (document.querySelector('#config-capture-mode')?.value === 'obs') {
-        precheck.step('obs');
-        await runObsConnectionTest();
-        if (!isObsConnected() && !(await launchObsAndRetry())) {
-          stopWith(STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
-          return;
+      // The OBS and disk checks; false when one stopped the batch.
+      const obsAndDiskReady = async () => {
+        // OBS mode: verify live, right before committing to a batch, rather
+        // than trusting whatever a check found minutes (or a whole session)
+        // ago — OBS may not have even been open the last time anything
+        // checked. This is the actual connectivity check now; see
+        // runObsConnectionTest's own doc comment for why it isn't run
+        // proactively at app startup instead. If it's not reachable, launch
+        // it (much like HLAE doesn't need to already be open either) and wait
+        // for it to come up before giving up.
+        if (document.querySelector('#config-capture-mode')?.value === 'obs') {
+          precheck.step('obs');
+          await runObsConnectionTest();
+          if (!isObsConnected() && !(await launchObsAndRetry())) {
+            stopWith(STRINGS.CAPTURE.OBS_NOT_CONNECTED_WARNING);
+            return false;
+          }
         }
-      }
 
-      // Hard safety gate — recomputed fresh on every click regardless of the
-      // button's current disabled state, so a stale/unrefreshed guard can
-      // never let a capture start without sufficient disk space (this is
-      // also what closes the old zero-drive bypass: `availableBytes === 0`
-      // now blocks unconditionally instead of skipping the check).
-      precheck.step('disk');
-      const guard = await refreshLaunchGuard(state);
-      if (guard && guard.blocked) {
-        // Ahead of the disk branches, and well ahead of the running-game check
-        // below: "you haven't picked anything yet" is the answer the user needs,
-        // and it should not arrive behind a modal about closing their game.
-        if (guard.noHighlightsSelected) {
-          stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
-        } else if (guard.agrFpsMissing) {
-          stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
-        } else if (guard.windowsDriveShort) {
-          stopWith(guard.windowsDriveShort);
-        } else if (guard.availableBytes === 0) {
-          stopWith(STRINGS.CAPTURE.NO_CAPTURE_OUTPUT_DIR_WITH_SPACE);
-        } else {
-          stopWith(STRINGS.CAPTURE.insufficientDiskSpaceToast(gigabytes(guard.requiredBytes), gigabytes(guard.availableBytes)));
+        // Hard safety gate — recomputed fresh on every click regardless of the
+        // button's current disabled state, so a stale/unrefreshed guard can
+        // never let a capture start without sufficient disk space (this is
+        // also what closes the old zero-drive bypass: `availableBytes === 0`
+        // now blocks unconditionally instead of skipping the check).
+        precheck.step('disk');
+        const guard = await refreshLaunchGuard(state);
+        if (guard && guard.blocked) {
+          // Ahead of the disk branches, and well ahead of the running-game check
+          // below: "you haven't picked anything yet" is the answer the user needs,
+          // and it should not arrive behind a modal about closing their game.
+          if (guard.noHighlightsSelected) {
+            stopWith(STRINGS.CAPTURE.NO_HIGHLIGHTS_SELECTED_WARNING);
+          } else if (guard.agrFpsMissing) {
+            stopWith(STRINGS.CAPTURE.AGR_FPS_REQUIRED_WARNING);
+          } else if (guard.windowsDriveShort) {
+            stopWith(guard.windowsDriveShort);
+          } else if (guard.availableBytes === 0) {
+            stopWith(STRINGS.CAPTURE.NO_CAPTURE_OUTPUT_DIR_WITH_SPACE);
+          } else {
+            stopWith(STRINGS.CAPTURE.insufficientDiskSpaceToast(gigabytes(guard.requiredBytes), gigabytes(guard.availableBytes)));
+          }
+          return false;
         }
-        return;
-      }
+        return true;
+      };
+      if (!(await obsAndDiskReady())) return;
 
       // A demo may have moved since the queue was loaded (#21). main.js looks
       // for it the same way Load Project does and offers the match; a demo
@@ -1278,6 +1283,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
       // cannot be captured. A picked demo with more than one map goes ahead
       // on its first map (#217).
       precheck.step('demos');
+      const files = () => (state.currentScannedDemos || []).map((d) => d.path).join('\n');
+      const filesBefore = files();
       const demosReady = pickedDemosPresent
         ? await pickedDemosPresent({ onProgress: (p) => precheck.step('demos', p?.done, p?.total) })
         : true;
@@ -1285,6 +1292,8 @@ export function initCaptureUI(getState, onSettingsChange, onStatusChange, getTak
         if (demosReady === false) stopWith(STRINGS.CAPTURE.DEMOS_MISSING_NOT_STARTED);
         return;
       }
+      // Copying demos from Google Drive takes minutes and fills a drive (#1993).
+      if (files() !== filesBefore && !(await obsAndDiskReady())) return;
 
       precheck.step('maps');
       // A demo damaged before its map starts never loads, and the batch would

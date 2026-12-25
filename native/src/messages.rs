@@ -34,6 +34,7 @@ pub mod hd;
 pub mod headshot_louder;
 pub mod hook_dll;
 pub mod killfeed_layout;
+pub mod local_copies;
 pub mod map_builds;
 pub mod map_check;
 pub mod map_wads;

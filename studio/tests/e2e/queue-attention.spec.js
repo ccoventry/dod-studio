@@ -376,7 +376,7 @@ test('Repair all repairs every damaged demo one after the other and logs the cou
   expect(await logLine(page, 'Repair all: 2 demos')).toBeTruthy();
 });
 
-test('Repair all skips a demo that left the queue, one repairing already, and one that fails', async ({ page }) => {
+test('Repair all skips a demo that left the queue and counts one that fails', async ({ page }) => {
   await page.evaluate(() => { window.__splitFails = ['broken.dem']; });
   await openWindow(page);
   await page.locator('.queue-attention-section[data-kind="repair"]').getByRole('button', { name: 'Repair all' }).click();
@@ -386,6 +386,23 @@ test('Repair all skips a demo that left the queue, one repairing already, and on
     window.__finishRow();
   });
   await expect.poll(() => logLine(page, 'Repair all done')).toContain('0 of 2 repaired, 1 failed, 0 cancelled, 1 skipped');
+});
+
+// Repair all's BUSY path (#2231): a row's own Repair is still running for
+// broken2.dem when Repair all reaches it, so Repair all starts nothing for it
+// and counts it skipped. The harness keeps one __finishRow, so the row's job
+// is kept apart and ended last.
+test('Repair all skips a demo whose row Repair is already running', async ({ page }) => {
+  await openWindow(page);
+  await rowFor(page, 'broken2.dem').locator('.damaged-repair-btn').click();
+  await expect.poll(() => calls(page)).toEqual(['repair broken2.dem']);
+  await page.evaluate(() => { window.__finishRowJob = window.__finishRow; });
+  await section(page, 'repair').getByRole('button', { name: 'Repair all' }).click();
+  await expect.poll(() => calls(page)).toEqual(['repair broken2.dem', 'repair broken.dem']);
+  await allDone(page);
+  await expect.poll(() => logLine(page, 'Repair all done')).toContain('1 of 2 repaired, 0 failed, 0 cancelled, 1 skipped');
+  expect(await calls(page)).toEqual(['repair broken2.dem', 'repair broken.dem']);
+  await page.evaluate(() => window.__finishRowJob());
 });
 
 test('Repair all goes on past a repair that throws, and says so', async ({ page }) => {
