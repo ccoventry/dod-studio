@@ -66,6 +66,7 @@ fn a_name_the_server_still_had_is_left_alone() {
 #[test]
 fn a_name_several_rounds_back_leads_to_the_newest_round() {
     let newest = [
+        (0, 1), // 256 back, in a stall that long: the packet names itself.
         (64, 1),
         (65, 1),
         (127, 63),
@@ -107,6 +108,11 @@ fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
                 continue;
             }
             let table = *reader.before(sequence);
+            assert_eq!(
+                table[low_byte(sequence)],
+                reader.stored.len() as u32,
+                "{sequence} names itself: the newest"
+            );
             for back in 1..=0xff {
                 let in_slot = match back % SERVER_FRAMES {
                     _ if back < SERVER_FRAMES => back,
@@ -147,12 +153,17 @@ fn numbers_that_start_over_forget_the_packets_before() {
         let mut reader = Reader::of(1000..1300);
         if clears_table {
             reader.table = None;
+            reader.own.clear();
         }
         reader.stored.clear();
-        for sequence in 5000..5100 {
+        for sequence in (5000..5100).filter(|s| s % 7 != 0) {
             reader.read(sequence);
         }
         assert_eq!(reader.base(5100, 66), Some(5098), "{clears_table}");
+        let table = *reader.before(5100);
+        for name in (1..SERVER_FRAMES).map(|back| low_byte(5100 - back)) {
+            assert_eq!(table[name], reader.own[name], "{name}, {clears_table}");
+        }
     }
 }
 

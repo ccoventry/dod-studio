@@ -158,18 +158,19 @@ what stops playback; `ds_debug_status` counts these. An entity that left in the
 lost packet stays, and the highest-numbered one is dropped in its place for
 those packets.
 
-A name less than 64 back always leads where `Core.dll` itself has it, so a demo
-with no older name builds as before, and an HLTV demo is left alone: the proxy
-that wrote it finds the packet it builds on by its whole number, and sends a
-full update when it no longer has it (`World::WriteFrame`), so its names are
-always right. The hook keeps its own list of the packets read, and starts it
-over when the demo player clears its table (the next demo) or restarts its
-numbers. Studio's repaired copies do hold old names without a stall: the frames
-that fill a hole carry client data (the recorder's weapon, health and view)
-that names one packet for the whole hole (`analysis/src/repair/snapshot.rs`),
-and the fix builds those on the packet the game's own ring of 64 would.
-`analysis/examples/old_base_probe.rs` lists a demo's old names and what each
-update holds with and without the fix.
+A name 1 to 63 back always leads where `Core.dll` itself has it, so a demo with
+no older name builds as before. (Names are one byte: in a stall of 256 packets
+one names itself, and gets the packet before it.) An HLTV demo is left alone:
+the proxy that wrote it finds the packet it builds on by its whole number, and
+sends a full update when it no longer has it (`World::WriteFrame`), so its
+names are always right. The hook keeps its own list of the packets read, and
+starts it over when the demo player clears its table (the next demo) or
+restarts its numbers. Studio's repaired copies do hold old names without a
+stall: the frames that fill a hole carry client data (the recorder's weapon,
+health and view) that names one packet for the whole hole
+(`analysis/src/repair/snapshot.rs`), and the fix builds those on the packet the
+game's own ring of 64 would. `analysis/examples/old_base_probe.rs` lists a
+demo's old names and what each update holds with and without the fix.
 
 ## 3. The camera: still DoD's client
 
