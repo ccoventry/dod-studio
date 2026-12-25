@@ -33,7 +33,8 @@ HEADER = ("#", "finding", "severity", "outcome")
 COUNTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 HASH = r"`?[0-9a-f]{7,40}`?"
 FIXED = re.compile(rf"fixed in ({HASH}(?:\s*(?:,|and)\s*{HASH})*)\s*:\s*\S", re.IGNORECASE)
-FILED = re.compile(r"filed #[1-9]\d*(?!\w)", re.IGNORECASE)
+# `(?!\w|,\d)`: `Filed #2,273` is not `Filed #2`; a comma before more words is fine.
+FILED = re.compile(r"filed #[1-9]\d*(?!\w|,\d)", re.IGNORECASE)
 NO_EFFECT = re.compile(r"no effect:\s*(.*)$", re.IGNORECASE)
 HEX = re.compile(r"[0-9a-f]{7,40}", re.IGNORECASE)
 # A reason that only restates a severity or puts off the answer says nothing.
@@ -50,14 +51,21 @@ WAITING_REASON = re.compile(
     re.IGNORECASE)
 # A `Fixed in` row names the test that covers the fix, or says why there is none (#2036): a clause
 # `test <name>` (or `tests <a>, <b>`, `e2e test <name>`) or `no test: <reason>` that starts the
-# <what> or follows a comma in it, so it ends the cell (the name or reason runs to the cell's end).
-TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+[`\"'\u2018\u201c]?\w", re.IGNORECASE)
+# <what> or follows a comma in it, and ends the cell (the names or the reason run to the cell's end).
+# A match ends where the names start.
+TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?=[`\"'\u2018\u201c]?\w)", re.IGNORECASE)
 # Words after `test` that say what happened to tests rather than name one ("test added", "tests
-# pass", "test step 5 now passes"): such a clause names no test.
+# pass", "test step 5 now passes"): such a clause names no test. `(?![\w-])`, not `\b`, so a
+# hyphenated name that starts with one (`test pass-through-check`) is still a name.
 NOT_A_TEST_NAME = re.compile(
     r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?:added|updated|pass|passes|passed|green|run|ran|step|steps|still|now"
-    r"|covers|covered|ok|fixed|written|included)\b",
+    r"|covers|covered|ok|fixed|written|included)(?![\w-])",
     re.IGNORECASE)
+# What may follow `test`: names to the cell's end, each one word (`test_newest`, `pass-through-check`,
+# `module::name`) or a quoted e2e name, with an optional note in brackets, joined by commas or `and`,
+# so `test foo, sorted by time` is refused: its clause does not end the cell.
+TEST_NAME = r"""(?:"[^"]+"|'[^']+'|\u2018[^\u2019]+\u2019|\u201c[^\u201d]+\u201d|`[^`]+`|[^\s,"'`\u2018\u201c]+)(?:\s*\([^()]*\))?"""
+TEST_NAMES_TO_END = re.compile(rf"{TEST_NAME}(?:\s*(?:,|\band\b)\s*{TEST_NAME})*\s*\.?\s*$")
 NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # A findings comment posted before the test-clause rule merged followed the rule then in force,
 # which let a `Fixed in` row name no test, so it is not checked against the new one (the open PRs'
@@ -80,7 +88,7 @@ NOTICED_LIST_SINCE = datetime(2026, 12, 22, 4, 16, 58, tzinfo=timezone.utc)
 # also says medium or high is not small.
 SMALL_SEVERITIES = frozenset({"low", "nit", "standards", "wording"})
 LARGE_SEVERITIES = frozenset({"medium", "high"})
-FILED_NUMBERS = re.compile(r"filed (#[1-9]\d*(?:\s*(?:,|and)\s*#[1-9]\d*)*)(?!\w)", re.IGNORECASE)
+FILED_NUMBERS = re.compile(r"filed (#[1-9]\d*(?:\s*(?:,|and)\s*#[1-9]\d*)*)(?!\w|,\d)", re.IGNORECASE)
 ISSUE_NUMBER = re.compile(r"#([1-9]\d*)")
 SEVERITY_WORD = re.compile(r"[a-z]+")
 # A heading someone meant as this one: any level, any case, any spacing, on any line.
@@ -189,8 +197,12 @@ def named_test_problem(what):
         if not reason or reason.lower() in PLACEHOLDER_REASONS:
             return "`Fixed in` row's `no test:` needs a reason (for example `no test: docs wording`), not a placeholder"
         return None
-    if any(not NOT_A_TEST_NAME.match(what, m.start()) for m in TEST_CLAUSE.finditer(what)):
+    named = [m for m in TEST_CLAUSE.finditer(what) if not NOT_A_TEST_NAME.match(what, m.start())]
+    if any(TEST_NAMES_TO_END.match(what, m.end()) for m in named):
         return None
+    if named:
+        return ("`Fixed in` row's test clause must end the cell: put `, test <name>` last, with only test"
+                " names after it")
     return ("`Fixed in` row names no test: end it with `, test <name>` or `, no test: <reason>`"
             " (for example `no test: docs wording`)")
 

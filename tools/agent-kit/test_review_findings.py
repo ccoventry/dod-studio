@@ -83,6 +83,17 @@ class OutcomeTests(unittest.TestCase):
                 self.assertIn("needs a reason", row(f"| 1 | a | low | {cell} |"))
         self.assertIn("Outcome is not", row("| 1 | a | low | Filed #0 |"))
 
+    def test_a_number_written_with_a_thousands_comma_is_refused(self):
+        # `Filed #2,273` is not `Filed #2` (#2273's line from #2268's second review).
+        for cell in ("Filed #2,273", "Filed #2,273 (1 line)", "filed #1,936"):
+            with self.subTest(cell=cell):
+                self.assertIn("Outcome is not", row(f"| 1 | a | low | {cell} |"))
+
+    def test_a_comma_after_the_number_still_passes(self):
+        for cell in ("Filed #2273, (1 line)", "Filed #2273, #3000", "Filed #3000, a comment there"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(row(f"| 1 | a | low | {cell} |"))
+
     def test_a_hash_not_among_the_prs_commits_is_refused(self):
         self.assertIn("not one of this PR's commits",
                       row("| 1 | a | low | Fixed in 0000000: x |", commits={"1a2b3c4" + "0" * 33}))
@@ -111,7 +122,15 @@ class FixedInTestClauseTests(unittest.TestCase):
                      "Fixed in `1a2b3c4`: sorts by time, Test test_newest",
                      "Fixed in 1a2b3c4: sorts by time, test \u2018test_newest\u2019",
                      "Fixed in 1a2b3c4: test added, test test_newest",
-                     "Fixed in 1a2b3c4: sorts by time, test steps_keep_their_order"):
+                     "Fixed in 1a2b3c4: sorts by time, test steps_keep_their_order",
+                     "Fixed in 1a2b3c4: sorts by time, test pass-through-check",
+                     "Fixed in 1a2b3c4: sorts by time, test added-row-keeps-order",
+                     "Fixed in 1a2b3c4: sorts, tests test_a and test_b",
+                     "Fixed in 1a2b3c4: sorts, test test_newest.",
+                     "Fixed in 1a2b3c4: sorts, test test_newest (studio)",
+                     "Fixed in 1a2b3c4: sorts, test session_tests::keeps_order",
+                     "Fixed in 1a2b3c4: sorts, e2e tests \"keeps a\", \"keeps b\"",
+                     "Fixed in 1a2b3c4: sorts, test foo, then, test test_newest"):
             with self.subTest(cell=cell):
                 self.assertIsNone(self.fixed(cell))
 
@@ -140,6 +159,16 @@ class FixedInTestClauseTests(unittest.TestCase):
                      "Fixed in 1a2b3c4: sorts, tests included"):
             with self.subTest(cell=cell):
                 self.assertIn("names no test", self.fixed(cell))
+
+    def test_a_test_clause_that_does_not_end_the_cell_is_refused(self):
+        # The row ends by naming the test (docs/pr_rules.md); a clause after it is not a name
+        # (#2273's line from #2396's review).
+        for cell in ("Fixed in 1a2b3c4: test foo, sorted by time",
+                     "Fixed in 1a2b3c4: sorts, test test_newest, and the label reads Save",
+                     "Fixed in 1a2b3c4: sorts, tests test_a, test_b, sorted by time",
+                     "Fixed in 1a2b3c4: sorts, e2e test \"keeps order\" then it reloads"):
+            with self.subTest(cell=cell):
+                self.assertIn("must end the cell", self.fixed(cell))
 
     def test_no_test_with_an_empty_or_placeholder_reason_is_refused(self):
         for cell in ("Fixed in 1a2b3c4: sorts by time, no test:", "Fixed in 1a2b3c4: sorts by time, no test: ",
