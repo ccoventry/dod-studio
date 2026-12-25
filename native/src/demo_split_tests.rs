@@ -175,6 +175,47 @@ fn a_garbage_entry_after_the_playback_does_not_end_the_map() {
     assert_eq!(quick_segments(&hlae), Some(full));
 }
 
+/// `bytes` with its playback entry's closing `NextSection` stamped 0 s, as
+/// a repair made before #2368 closed a demo that was cut off before its end.
+fn with_closing_frame_at_zero(mut bytes: Vec<u8>) -> Vec<u8> {
+    let i32_at = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let playback = i32_at(540) + 4 + 92;
+    let closing = i32_at(playback + 84) + i32_at(playback + 88) - 9;
+    assert_eq!(
+        bytes[closing], 5,
+        "the playback entry ends with a NextSection"
+    );
+    bytes[closing + 1..closing + 5].copy_from_slice(&0f32.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_closing_frame_at_0_s_does_not_end_the_last_map() {
+    let bytes = ci_fixture();
+    let plain = segments(&dem::open_demo_from_bytes(&bytes).unwrap());
+    let old_repair = with_closing_frame_at_zero(bytes);
+    let full = segments(&dem::open_demo_from_bytes(&old_repair).unwrap());
+    let last = full.last().unwrap();
+    assert!(last.seconds() > 60.0, "{full:?}");
+    // The frame before the closing one, a moment earlier than the engine's.
+    assert!(
+        (0.0..0.1).contains(&(plain.last().unwrap().end_seconds - last.end_seconds)),
+        "{plain:?} {full:?}"
+    );
+    assert_eq!(quick_segments(&old_repair), Some(full));
+}
+
+#[test]
+fn a_map_ends_at_its_closing_frame_unless_that_is_stamped_earlier() {
+    // The engine's: a moment after the last frame.
+    assert_eq!(map_end(300.5, true, Some(300.25)), 300.5);
+    // A repair's from before #2368.
+    assert_eq!(map_end(0.0, true, Some(212.5)), 212.5);
+    // A map that ends before the next one's signon, not on a closing frame.
+    assert_eq!(map_end(100.0, false, Some(120.0)), 100.0);
+    assert_eq!(map_end(0.0, true, None), 0.0);
+}
+
 /// The directory's track times, summed, read from the file's bytes.
 fn directory_seconds(bytes: &[u8]) -> Option<f32> {
     let i32_at = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));

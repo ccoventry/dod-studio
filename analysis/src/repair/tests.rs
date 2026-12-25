@@ -990,3 +990,41 @@ fn a_repair_with_no_holes_loses_zero_seconds_not_minus_zero() {
     assert!(report.seconds_lost().is_sign_positive());
     assert_eq!(format!("{:.0}", report.seconds_lost()), "0");
 }
+
+/// A repaired demo's playback entry closes on its last frame's clock, as the
+/// engine closes one: a demo whose end survived keeps the engine's closing
+/// frame, and one cut off gets the repair's. That one was stamped 0 s, and
+/// Repair & Split read the last map's length from it as 0 and left that map
+/// out (#2368).
+#[test]
+fn a_repaired_demo_closes_on_its_last_frames_clock() {
+    let original = crate::tests_fixture::fixture();
+    let damaged = damaged_fixture(original.len() / 2, 300_000);
+    let (cut, _) = cut_fixture(20);
+    for (name, file) in [("a hole", damaged), ("cut off", cut)] {
+        let outcome = repair(&file).expect("repairs");
+        let RepairOutcome::Repaired { bytes, .. } = outcome else {
+            panic!("{name}: not repaired: {outcome:?}");
+        };
+        let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+        let frames = &demo.directory.entries[1].frames;
+        let [.., last, closing] = &frames[..] else {
+            panic!("{name}: {} playback frames", frames.len());
+        };
+        assert!(
+            matches!(closing.frame_data, FrameData::NextSection),
+            "{name}"
+        );
+        assert!(last.time > 60.0, "{name}: {}", last.time);
+        // The engine stamps its own a moment after the last frame: a demo
+        // whose end survived keeps that one.
+        assert!(
+            (0.0..1.0).contains(&(closing.time - last.time)) && closing.frame >= last.frame,
+            "{name}: closes at {} ({}) after {} ({})",
+            closing.time,
+            closing.frame,
+            last.time,
+            last.frame
+        );
+    }
+}

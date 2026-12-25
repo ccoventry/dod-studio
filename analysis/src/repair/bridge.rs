@@ -606,6 +606,28 @@ fn timed_frames(bytes: &[u8], seg: Segment) -> Vec<TimedFrame> {
     frames
 }
 
+/// The time and ordinal of the last playback frame kept, for the closing
+/// `NextSection`: (0, 0) when no playback frame is kept.
+fn closing_clock(bytes: &[u8], e0: usize, segments: &[Segment]) -> (f32, i32) {
+    segments
+        .iter()
+        .rev()
+        .filter(|s| s.stop > e0)
+        .find_map(|s| {
+            timed_frames(
+                bytes,
+                Segment {
+                    start: s.start.max(e0),
+                    stop: s.stop,
+                },
+            )
+            .pop()
+        })
+        .map_or((0.0, 0), |f| {
+            (f.time, dod::le::i32_at(bytes, f.start + 5).unwrap_or(0))
+        })
+}
+
 /// Splices `segments` behind the original file header and wraps them in a
 /// two-entry directory. The first segment always starts with entry 0 (the
 /// signon), which ends at `e0`.
@@ -617,9 +639,13 @@ fn assemble(bytes: &[u8], e0: usize, segments: &[Segment]) -> Vec<u8> {
         out.extend_from_slice(&bytes[s.start..s.stop]);
     }
     // The playback entry's closing NextSection frame: type, time, ordinal.
+    // It carries the last frame's clock, as the engine writes it: Repair &
+    // Split reads the last map's end from it, and at 0 s that map was too
+    // short to keep (#2368).
+    let (time, ordinal) = closing_clock(bytes, e0, segments);
     out.push(NEXT_SECTION);
-    out.extend_from_slice(&0f32.to_le_bytes());
-    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&time.to_le_bytes());
+    out.extend_from_slice(&ordinal.to_le_bytes());
     let dir = out.len();
     out.extend_from_slice(&2i32.to_le_bytes());
     let entry = |out: &mut Vec<u8>, type_: i32, name: &str, offset: usize, length: usize| {

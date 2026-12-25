@@ -206,6 +206,18 @@ fn last_playback_entry(types: impl Iterator<Item = i32>) -> usize {
     last.unwrap_or(count.saturating_sub(1))
 }
 
+/// When a map ends: its last frame's time, or the time of the frame before
+/// it when the last one is a closing `NextSection` stamped earlier. The
+/// engine stamps its closing frame a moment after the frame before it, but a
+/// repair made before #2368 stamped its own 0 s, which gave the last map a
+/// length of 0 and Repair & Split left that map out as too short.
+fn map_end(last: f32, closing: bool, before: Option<f32>) -> f32 {
+    match before {
+        Some(before) if closing && before > last => before,
+        _ => last,
+    }
+}
+
 /// The maps of a parsed demo: none for a demo whose directory lists no
 /// entries, which the strict parse accepts from a zero-filled directory
 /// (#2059's file shape; #2148).
@@ -230,6 +242,15 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
             .entries
             .get(ei)
             .and_then(|e| e.frames.get(fi).or_else(|| e.frames.last()).map(|f| f.time))
+    };
+    let end_time = |(ei, fi): (usize, usize)| {
+        let frames = &demo.directory.entries.get(ei)?.frames;
+        let at = fi.min(frames.len().checked_sub(1)?);
+        Some(map_end(
+            frames[at].time,
+            matches!(frames[at].frame_data, FrameData::NextSection),
+            at.checked_sub(1).map(|b| frames[b].time),
+        ))
     };
     starts
         .iter()
@@ -263,7 +284,7 @@ pub fn segments(demo: &Demo) -> Vec<MapSegment> {
                 } else {
                     frame_time((ei, fi)).unwrap_or(0.0)
                 },
-                end_seconds: frame_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                end_seconds: end_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
                 frames,
             }
         })
@@ -461,6 +482,8 @@ pub fn quick_demo_segments(path: &std::path::Path) -> Result<Vec<MapSegment>, St
 struct QuickFrame {
     time: f32,
     signon: Option<(String, u32)>,
+    /// A `NextSection`: the frame that closes its entry.
+    closing: bool,
 }
 
 /// [`segments`] from the file's bytes: each directory entry's frames walked
@@ -511,7 +534,11 @@ pub fn quick_segments(bytes: &[u8]) -> Option<Vec<MapSegment>> {
                 9 => (body + 4 + usize::try_from(i32_at(body)?).ok()?, None),
                 _ => return None,
             };
-            frames.push(QuickFrame { time, signon });
+            frames.push(QuickFrame {
+                time,
+                signon,
+                closing: kind == 5,
+            });
             at = next;
             if kind == 5 {
                 break;
@@ -580,6 +607,15 @@ fn segments_from_frames(
             .get(ei)
             .and_then(|e| e.get(fi).or_else(|| e.last()).map(|f| f.time))
     };
+    let end_time = |(ei, fi): (usize, usize)| {
+        let frames = entries.get(ei)?;
+        let at = fi.min(frames.len().checked_sub(1)?);
+        Some(map_end(
+            frames[at].time,
+            frames[at].closing,
+            at.checked_sub(1).map(|b| frames[b].time),
+        ))
+    };
     starts
         .iter()
         .enumerate()
@@ -604,7 +640,7 @@ fn segments_from_frames(
                 } else {
                     frame_time((ei, fi)).unwrap_or(0.0)
                 },
-                end_seconds: frame_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
+                end_seconds: end_time((end.0, end.1.saturating_sub(1))).unwrap_or(0.0),
                 frames,
             }
         })
