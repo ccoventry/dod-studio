@@ -54,19 +54,22 @@ use std::path::{Path, PathBuf};
 /// The 2026-11 rule's window either side of the kill.
 const OLD_WINDOW_SECS: f32 = 0.15;
 const LINE_REACH: f32 = 24.0;
+const LINE_HEIGHT: f32 = 48.0;
 const BODY_REACH: f32 = 48.0;
 /// Eyes above the origin (`docs/goldsrc_spectator_camera.md`).
 const EYES_STANDING: f32 = 22.0;
 const EYES_CROUCHED: f32 = 18.0;
 const EYES_PRONE: f32 = -6.0;
-/// The `gaitsequence`s only a prone player has (`gait_probe.rs`).
+/// The `gaitsequence`s only a prone player has (`gait_probe.rs`). A player on
+/// the way down or behind a deployed gun can have another, and reads as
+/// crouched.
 const PRONE_GAITS: [u8; 2] = [15, 16];
 /// Heights on a victim to look for, standing and low, and how far to either
 /// side: the old check looked at three points on the middle line, so a
 /// shoulder past a corner read as hidden.
 const BODY_STANDING: [f32; 3] = [28.0, 6.0, -20.0];
-const BODY_CROUCHED: [f32; 3] = [12.0, 0.0, -12.0];
-const BODY_PRONE: [f32; 3] = [-4.0, -9.0, -14.0];
+const BODY_CROUCHED: [f32; 3] = [22.0, 5.0, -12.0];
+const BODY_PRONE: [f32; 3] = [-2.0, -8.0, -14.0];
 const BODY_SIDES: [f32; 3] = [0.0, -12.0, 12.0];
 /// How near a listed clip's time a kill must be.
 const CLIP_REACH_SECS: f32 = 1.5;
@@ -394,7 +397,11 @@ fn shot_holes(near: &[Hole], raw: &Raw, death: &Death, reach_ms: f32) -> Option<
         !(1..=raw.max_players).contains(&h.entity)
             && packet.iter().copied().filter(of_victim).any(|v| {
                 let (part, off) = along(h.at, killer, v.at);
-                part > 0.0 && part < 1.0 && off <= LINE_REACH
+                let line = killer[2] + (v.at[2] - killer[2]) * part;
+                part > 0.0
+                    && part < 1.0
+                    && off <= LINE_REACH
+                    && (h.at[2] - line).abs() <= LINE_HEIGHT
             })
     };
     let mut wall: Vec<Hole> = packet.iter().filter(on_wall).map(|h| **h).collect();
@@ -647,6 +654,9 @@ struct Totals {
     classes: BTreeMap<(&'static str, u32, &'static str), usize>,
     /// Known clips by answer, class and gap.
     known_classes: BTreeMap<(String, &'static str, u32), usize>,
+    /// Rule kills with a brush entity on the line to the victim that the demo
+    /// did not send then: a broken crate still stands in the map.
+    unsent: usize,
     /// Rule kills whose holes this tool did not find again.
     lost: usize,
     /// (known answer, rule) to clips.
@@ -862,6 +872,12 @@ impl Run {
             }
             let at = kill.time.viewdemo_offset.as_secs_f32();
             let known = known.get(&index).copied();
+            if let Some((map, _)) = cross_map.as_ref().zip(judged.as_ref()) {
+                let line = map.crossings(&death.live, killer.eyes(), victim.origin);
+                let unsent =
+                    |c: &crossing::Crossing| c.model != 0 && !death.live.contains_key(&c.model);
+                totals.unsent += usize::from(line.iter().any(unsent));
+            }
             if let Some(v) = &judged {
                 let shown = match v.shown {
                     0 => "hidden",
@@ -1091,6 +1107,10 @@ impl Run {
             for (key, n) in &t.known_classes {
                 println!("    {key:?}: {n}");
             }
+            println!(
+                "  with a brush the demo did not send on the line: {}",
+                t.unsent
+            );
             println!("  units off the bullet's line to a clear view, rule kills:");
             for ((seen, edge), n) in &t.edges {
                 println!("    {seen:?} {edge:?}: {n}");

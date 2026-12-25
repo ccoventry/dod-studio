@@ -100,8 +100,8 @@ pub struct Crossing {
 #[derive(Clone, Debug)]
 pub struct Crossed {
     pub crossing: Crossing,
-    /// How far to the side, at the least, the same stretch is open: small at
-    /// an edge. None past the widest step.
+    /// How far along its side, at the least, the solid ends: small at an edge.
+    /// None past the widest step.
     pub gap: Option<u32>,
     /// What it is: the class, how it is drawn and its far side's texture.
     pub label: String,
@@ -257,11 +257,7 @@ impl<'a> CrossMap<'a> {
             .into_iter()
             .filter(|c| off(c) <= HOLE_REACH || (c.from..=c.to).contains(&length))
             .min_by(|x, y| off(x).total_cmp(&off(y)))?;
-        let gap = self.gap(
-            live,
-            moved(eyes, way, crossing.from - GAP_PAD),
-            moved(eyes, way, crossing.to + GAP_PAD),
-        );
+        let gap = self.gap(live, eyes, way, &crossing);
         let label = self.label(live, &crossing, moved(eyes, way, crossing.to), way);
         Some(Crossed {
             crossing,
@@ -270,18 +266,50 @@ impl<'a> CrossMap<'a> {
         })
     }
 
-    /// How far to the side of the stretch from `a` to `b`, at the least, a
-    /// line beside it meets nothing that hides.
-    fn gap(&self, live: &Live, a: Point, b: Point) -> Option<u32> {
-        let (right, up) = across(toward(a, b).0);
+    /// How far away, at the least, the solid the line crosses ends: how far it
+    /// can slide along the solid's near or far side until it meets nothing
+    /// that hides. Sliding it straight sideways instead would run a slanted
+    /// line out of a thin wall that goes on.
+    fn gap(&self, live: &Live, a: Point, way: Point, crossing: &Crossing) -> Option<u32> {
+        let from = moved(a, way, crossing.from - GAP_PAD);
+        let to = moved(a, way, crossing.to + GAP_PAD);
+        let sides = [
+            self.side(
+                live,
+                crossing,
+                moved(a, way, crossing.from),
+                way.map(|x| -x),
+            ),
+            self.side(live, crossing, moved(a, way, crossing.to), way),
+        ];
         GAP_STEPS.into_iter().find(|step| {
-            (0..GAP_TURNS).any(|turn| {
-                let angle = turn as f32 / GAP_TURNS as f32 * std::f32::consts::TAU;
-                let (x, y) = (angle.cos() * *step as f32, angle.sin() * *step as f32);
-                let shift = |p: Point| moved(moved(p, right, x), up, y);
-                !self.hidden(live, shift(a), shift(b))
+            sides.iter().any(|normal| {
+                let (right, up) = across(*normal);
+                (0..GAP_TURNS).any(|turn| {
+                    let angle = turn as f32 / GAP_TURNS as f32 * std::f32::consts::TAU;
+                    let (x, y) = (angle.cos() * *step as f32, angle.sin() * *step as f32);
+                    let shift = |p: Point| moved(moved(p, right, x), up, y);
+                    !self.hidden(live, shift(from), shift(to))
+                })
             })
         })
+    }
+
+    /// Which way the solid's side at `p` looks, or `way` where it has no face.
+    fn side(&self, live: &Live, crossing: &Crossing, p: Point, way: Point) -> Point {
+        let Some(model) = self.bsp.models.get(crossing.model as usize) else {
+            return way;
+        };
+        let brush = self.brushes.iter().find(|b| b.model == crossing.model);
+        let placed = brush.map(|b| Self::placed(b, live));
+        let (at, along, yaw) = match placed {
+            Some(placed) => (local(p, &placed), turned(way, placed.yaw), placed.yaw),
+            None => (p, way, 0.0),
+        };
+        let normal = self
+            .face_at(model, at, along)
+            .and_then(|f| self.bsp.face_normal(f));
+        normal.map_or(way, |n| turned(n, -yaw))
     }
 
     /// The solid's class, how it is drawn and the texture where the bullet
@@ -314,6 +342,11 @@ impl<'a> CrossMap<'a> {
 
     /// The texture of the model's face at `p` that looks along `normal`.
     fn texture_at(&self, model: &Model, p: Point, normal: Point) -> Option<&str> {
+        self.bsp.texture_name(self.face_at(model, p, normal)?)
+    }
+
+    /// The model's face at `p` that looks along `normal`.
+    fn face_at(&self, model: &Model, p: Point, normal: Point) -> Option<usize> {
         let first = usize::try_from(model.first_face).ok()?;
         let faces = first..first + usize::try_from(model.num_faces).ok()?;
         faces
@@ -324,7 +357,7 @@ impl<'a> CrossMap<'a> {
             })
             .filter_map(|f| Some((f, self.bsp.point_on_face(f, &p, 1.5)?)))
             .min_by(|x, y| x.1.total_cmp(&y.1))
-            .and_then(|(f, _)| self.bsp.texture_name(f))
+            .map(|(f, _)| f)
     }
 
     /// Collects the parts (0 to 1) of a line inside solid leaves.

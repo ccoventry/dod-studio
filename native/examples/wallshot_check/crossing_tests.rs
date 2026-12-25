@@ -179,6 +179,47 @@ fn the_gap_is_how_far_the_edge_is() {
 }
 
 #[test]
+fn a_slanted_shot_through_a_thin_walls_middle_is_far_from_its_edge() {
+    let thin = block([100.0, -500.0, -400.0], [104.0, 500.0, 400.0], BRICK);
+    let bsp = map_of(&[vec![thin]]);
+    let map = CrossMap::new(&bsp, &[]);
+    for degrees in [0.0f32, 30.0, 45.0, 60.0, 75.0] {
+        let slant = degrees.to_radians().tan();
+        let eyes = [0.0, -100.0 * slant, 0.0];
+        let hole = [104.0, 4.0 * slant, 0.0];
+        let found = map.crossed(&Live::new(), eyes, hole).expect("the wall");
+        assert_eq!(found.gap, None, "{degrees} degrees");
+        // Leaving 10 from its end it is near the edge at any angle; the steepest
+        // one went in 25 from it.
+        let along = |p: Point| [p[0], p[1] + 490.0 - 4.0 * slant, p[2]];
+        let found = map
+            .crossed(&Live::new(), along(eyes), along(hole))
+            .expect("the wall's end");
+        assert!(
+            found.gap.is_some_and(|g| g <= 32),
+            "{degrees} degrees: {:?}",
+            found.gap
+        );
+    }
+}
+
+#[test]
+fn a_shot_across_a_walls_corner_is_near_the_edge_on_either_side() {
+    // Goes in 5 from the corner at 100, -200 and out 5 along the other side.
+    let bsp = map_of(&[vec![block(
+        [100.0, -200.0, -100.0],
+        [300.0, 200.0, 100.0],
+        BRICK,
+    )]]);
+    let map = CrossMap::new(&bsp, &[]);
+    let found = map
+        .crossed(&Live::new(), [0.0, -95.0, 0.0], [105.0, -200.0, 0.0])
+        .expect("the corner");
+    assert!((found.crossing.to - found.crossing.from - 7.07).abs() < 0.1);
+    assert_eq!(found.gap, Some(6));
+}
+
+#[test]
 fn a_door_frame_ends_at_the_open_doorway_and_not_at_a_closed_door() {
     let left = block([100.0, -200.0, -100.0], [110.0, 0.0, 100.0], BRICK);
     let right = block([100.0, 48.0, -100.0], [110.0, 200.0, 100.0], BRICK);

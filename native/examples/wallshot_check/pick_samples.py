@@ -14,7 +14,8 @@ import sys
 from pathlib import Path
 
 DEMOS = 12
-WANTED = {"wall": 24, "corner": 8}
+# How many kills from each span of `gap`, so that any limit can be scored.
+WANTED = {(4, 8): 6, (12, 16): 9, (20, 32): 9, (48, 99): 8}
 SHOWN = ["pick", "demo", "time", "killer", "victim", "weapon", "distance"]
 SHOWN += ["killer eyes", "victim at", "hole at"]
 
@@ -24,7 +25,7 @@ def main():
     text = Path(known).read_text(encoding="utf-8-sig").splitlines()
     known = {Path(line.strip().replace("\\", "/")).stem.lower() for line in text}
     with open(table, encoding="utf-8") as file:
-        rows = [r for r in csv.DictReader(file) if r["class"] in WANTED]
+        rows = [r for r in csv.DictReader(file) if r["class"] in ("wall", "corner")]
     rows = [r for r in rows if r["type"] == "HLTV" and r["demo"] not in known]
     judged = set()
     for path in old:
@@ -37,10 +38,12 @@ def main():
     groups = collections.defaultdict(list)
     for row in rows:
         if row["demo"] in demos:
-            groups[row["class"]].append(row)
+            for span in WANTED:
+                if span[0] <= int(row["gap"]) <= span[1]:
+                    groups[span].append(row)
     picks = []
-    for name, wanted in WANTED.items():
-        picks += chance.sample(groups[name], min(wanted, len(groups[name])))
+    for span, wanted in WANTED.items():
+        picks += chance.sample(groups[span], min(wanted, len(groups[span])))
     picks.sort(key=lambda r: (r["demo"], float(r["time"])))
     for number, row in enumerate(picks, 1):
         row["pick"] = number
