@@ -37,6 +37,7 @@ const CEILINGS = {
   'overview_draw.js': 908,
   'master_pane.js': 892,
   'project_session.js': 686,
+  'project_demos.js': 648, // its size (629) plus 3%: past 600 with Locate… scanning a better copy in a damaged row's place (#1972), still one job, demos that went missing, moved or changed
 };
 
 /** A file's line count as these ceilings measure it (a trailing newline counts one more). */

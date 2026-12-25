@@ -292,6 +292,40 @@ describe('Locate…', () => {
     });
   });
 
+  // The row's own scan is the one in doubt (#1972): the pick may be the whole demo.
+  describe('another file for a row last scanned from a damaged one', () => {
+    const pickFor = async (more, match, use) => {
+      const a = { ...missingRow('a.dem'), file_tail: 'bad', ...more };
+      const [scan, removeDemo, offerOthers] = [vi.fn(async () => {}), vi.fn(), vi.fn(async () => {})];
+      const app = setUp([a], { scan, removeDemo, offerOthers });
+      pickPath.mockResolvedValueOnce('E:/new/a.dem');
+      matchDemoFiles.mockResolvedValueOnce([match]);
+      themedConfirm.mockResolvedValueOnce(use);
+      await app.locateDemoByHand(a);
+      return { a, scan, removeDemo, offerOthers };
+    };
+    const damage = { bytes_unread: 900000 };
+    const aside = () => [{ notes: 'n', source_demo: 'C:/old/a.dem', uid: 'old' }];
+
+    it.each([['different_end'], ['different']])('is scanned in the row\'s place, its work kept (%s)', async (match) => {
+      const { a, scan, removeDemo, offerOthers } = await pickFor({ damage, setAside: aside() }, match, true);
+      expect(themedConfirm.mock.calls[0][0]).toContain('which was damaged');
+      expect(removeDemo).not.toHaveBeenCalled();
+      // The old end stays, or the scan would take the row for this file's.
+      expect(a).toMatchObject({ path: 'E:/new/a.dem', file_tail: 'bad' });
+      expect(a.setAside).toEqual([{ notes: 'n', source_demo: 'E:/new/a.dem', uid: undefined }]);
+      expect(scan).toHaveBeenCalledWith(['E:/new/a.dem']);
+      expect(offerOthers).toHaveBeenCalledWith({ from: 'C:/old/a.dem', to: 'E:/new/a.dem' });
+    });
+
+    it('is asked about for work set aside alone, and left on a no', async () => {
+      const { a, scan } = await pickFor({ setAside: aside() }, 'different_end', false);
+      expect(themedConfirm.mock.calls[0][0]).toContain("didn't have all the highlights you marked");
+      expect(a.path).toBe('C:/old/a.dem');
+      expect(scan).not.toHaveBeenCalled();
+    });
+  });
+
   it("refuses another row's own file", async () => {
     const [a, b] = [missingRow('a.dem'), row('b.dem')];
     const app = setUp([a, b]);
@@ -464,7 +498,7 @@ describe('the question when a project opens', () => {
     const a = row('a.dem');
     locateMissingDemos.mockResolvedValueOnce([{ path: a.path, candidate: null, ends_differ: true }]);
     await setUp([a]).checkMissingDemos('C:/p.dodstudio', []);
-    expect(names()).toContain('The file found for a missing demo ends differently, so it looks like a damaged copy');
+    expect(names()).toContain('The file found for a missing demo starts like it but ends differently, so one of the two is damaged');
   });
 });
 

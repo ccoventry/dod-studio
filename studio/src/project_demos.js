@@ -18,6 +18,7 @@ import { queueProgress } from './queue_progress.js';
 import { movedDemoEntry } from './moved_demos_dialog.js';
 import { renameDemoJobs } from './queue_demo_jobs.js';
 import { knownDemo } from './demo_identity.js';
+import { allHighlights, highlightsSetAside } from './set_aside.js';
 
 /**
  * @param {object} app  What this needs from main.js:
@@ -419,7 +420,7 @@ export function createProjectDemos({
     if (!demo.name || demo.name === fileNameOf(oldPath)) demo.name = fileNameOf(newPath);
     if (demo.missing) demo.missing = false;
     if (demo.foundAt) demo.foundAt = null;
-    (demo.streaks || []).forEach((s) => {
+    allHighlights(demo).forEach((s) => {
       if (s.source_demo === oldPath) s.source_demo = newPath;
       // The cached uid still names the old path; streakUid rebuilds it.
       if ('uid' in s) s.uid = undefined;
@@ -474,6 +475,33 @@ export function createProjectDemos({
     });
   }
 
+  // Whether the row's own scan is the one in doubt: it read a damaged file,
+  // or had no highlight for some of the user's work (set_aside.js). Another
+  // file picked for it is then likely the better one.
+  function lastScanInDoubt(demo) {
+    return !!demo.damage || highlightsSetAside(demo).length > 0;
+  }
+
+  // Asks about another file for such a row, points the row at it and scans
+  // it there, so the row's work goes to the highlights found in it
+  // (rescan_carry.js). The row's saved end stays until then: it is what
+  // tells the scan that this is another file.
+  async function offerRescanInPlace(demo, newPath) {
+    const from = demo.path;
+    const name = demo.name || fileNameOf(from);
+    const use = await themedConfirm(STRINGS.MAIN.locateRescanMessage(name, fileNameOf(newPath), !!demo.damage), {
+      title: STRINGS.MAIN.LOCATE_RESCAN_TITLE,
+      confirmLabel: STRINGS.MAIN.LOCATE_RESCAN_CONFIRM,
+    });
+    logFrontendEvent(M.locateRescanLog(name, use));
+    if (!use || !isQueued(demo) || demo.path !== from || refuseUsedPick(demo, newPath)) return;
+    const move = relocateDemo(demo, newPath);
+    refreshQueue(true);
+    followMoves([move]);
+    await scan([newPath]);
+    await offerOthers({ from, to: newPath });
+  }
+
   // Whether another row uses the file picked for `demo`, which is then
   // refused with a toast.
   function refuseUsedPick(demo, file) {
@@ -508,6 +536,10 @@ export function createProjectDemos({
         if (!isQueued(demo) || demo.path !== from) return;
         if (match === 'unreadable') {
           toastToRead(M.pickUnreadable(fileNameOf(newPath)), 'error');
+          return;
+        }
+        if (match !== 'same' && lastScanInDoubt(demo)) {
+          await offerRescanInPlace(demo, newPath);
           return;
         }
         if (match === 'different') {

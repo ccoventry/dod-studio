@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { matchRescanHighlights, applyRescanWork, rescanReport } from './rescan_carry.js';
+import { keepSetAside } from './set_aside.js';
 import { UNCARRIED_REASON } from './split_carry.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
 
@@ -89,7 +90,7 @@ describe('carrying work across a rescan', () => {
     const scanOver = (previous, fresh) => {
       const result = matchRescanHighlights(previous, fresh);
       applyRescanWork(previous, result);
-      if (result.setAside.length > 0) fresh.setAside = result.setAside;
+      keepSetAside(fresh, result.setAside);
       return { fresh, result, report: rescanReport([{ previous, result }]) };
     };
 
@@ -97,7 +98,7 @@ describe('carrying work across a rescan', () => {
       const original = demo([hl(first, { notes: 'one' }), hl(last, work)]);
       const broken = scanOver(original, demo(left));
       expect(broken.report.toast.type).toBe('warning');
-      expect(broken.report.toast.text).toContain('come back when a later scan finds');
+      expect(broken.report.toast.text).toContain('come back if a later scan matches');
       expect(broken.fresh.setAside.map((s) => s.notes)).toContain('the ace');
 
       // The project is saved and opened in between.
@@ -117,13 +118,15 @@ describe('carrying work across a rescan', () => {
       expect(scanOver(again.fresh, demo([hl(last)])).fresh.streaks[0]).toMatchObject(work);
     });
 
-    it('never puts it over work done since', () => {
-      const broken = scanOver(demo([hl(last, work)]), demo([hl(first)]));
-      broken.fresh.setAside = [hl(first, { notes: 'old' })];
-      broken.fresh.streaks[0].notes = 'new';
-      const next = scanOver(broken.fresh, demo([hl(first)]));
-      expect(next.fresh.streaks[0].notes).toBe('new');
-      expect(next.fresh.setAside.map((s) => s.notes)).toEqual(['old']);
+    it.each([['the same', last], ['fewer', last.slice(0, 2)]])('joins it to work done since on a highlight the damaged file had with %s kills', (_, kills) => {
+      const broken = scanOver(demo([hl(last, { ...work, notes: 'old', clipName: undefined })]), demo([hl(first)]));
+      broken.fresh.streaks = [hl(kills, { notes: 'new', curation: 'Maybe', clipName: 'mine' })];
+      const next = scanOver(broken.fresh, demo([hl(last)]));
+      expect(next.fresh.streaks[0]).toMatchObject({ curation: 'Maybe', clipName: 'mine', status: 'Captured' });
+      expect(next.fresh.streaks[0].notes).toMatch(/new[^]*old/);
+      expect(next.fresh.setAside).toBeUndefined();
+      expect(next.report.toast.type).toBe('success');
+      expect(next.report.log.some((l) => l.startsWith('[marks]') && l.includes('Review: Keep'))).toBe(true);
     });
   });
 

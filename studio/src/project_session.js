@@ -30,7 +30,7 @@ import { STRINGS } from './strings.js';
 import { projectSaveDialogOptions, projectCopyDialogOptions, PROJECT_OPEN_FILTERS } from './project_file_type.js';
 import { createProjectOpenProgress } from './project_open_progress.js';
 import { fileNameOf } from './path_display.js';
-import { highlightsSetAside } from './split_carry.js';
+import { allHighlights } from './set_aside.js';
 import { returnDialogFocus, takeDialogFocus } from './dialog_focus.js';
 import { unsavedTargetLine } from './unsaved_target.js';
 import { fillUnsavedPrompt } from './unsaved_prompt_dom.js';
@@ -121,7 +121,7 @@ export function createProjectSession({
     const uids = [];
     getDemos().forEach(demo => {
       // Those a rescan set aside too: their takes are theirs again once found.
-      [...(demo.streaks || []), ...highlightsSetAside(demo)].forEach(streak => uids.push(streakUid(demo.path, streak)));
+      allHighlights(demo).forEach(streak => uids.push(streakUid(demo.path, streak)));
     });
     return uids;
   }

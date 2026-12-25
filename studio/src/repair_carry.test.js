@@ -33,12 +33,22 @@ describe('repairCarryReport (#15)', () => {
     expect(repairCarryReport(damaged, result, 'x').toast.type).toBe('success');
   });
 
+  it('finds a one-kill highlight set aside by the time its neighbours moved, and keeps the rest with the repaired demo (#1972)', () => {
+    const [one, two, lost] = [hl([[9000, 90, 'K98']], { notes: 'one' }), hl([[9500, 95, 'BAR'], [9700, 97, 'BAR']], { notes: 'two' }), hl([[99000, 990, 'BAR']], { notes: 'lost' })];
+    const damaged = { ...original([]), setAside: [one, two, lost] };
+    const again = [hl(one.kills), hl([[20000, 200, 'K98']]), hl(two.kills)];
+    const result = matchSplitHighlights(damaged, repaired(again));
+    expect(result.carried.map((c) => [c.from, c.to])).toEqual([[one, again[0]], [two, again[2]]]);
+    expect(result.setAside).toEqual([lost]);
+    expect(result.holder.path).toBe('D:/demos/match_repaired.dem');
+  });
+
   it('names each highlight whose work was not kept', () => {
     const from = hl([[9000, 90, 'K98']], { notes: 'nice' });
     const result = matchSplitHighlights(original([from]), repaired([]));
     const report = repairCarryReport(original([from]), result, 'D:/demos/match_repaired.dem');
     expect(report.toast.type).toBe('warning');
-    expect(report.log[1]).toMatch(/^\[repair\] {3}NOT KEPT .* m00cat \(K98\): no highlight in the repaired demo/);
+    expect(report.log[1]).toMatch(/^\[repair\] {3}SET ASIDE .* m00cat \(K98\): no highlight in the repaired demo/);
   });
 
   it('says nothing when no highlight had work on it', () => {

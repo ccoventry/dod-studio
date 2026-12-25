@@ -59,6 +59,23 @@ describe('repairing a queued demo', () => {
     expect(demoJobOf(damaged)).toBeNull();
   });
 
+  it('keeps work the repaired demo has no highlight for with the repaired demo (#1972)', async () => {
+    const aside = { player_index: 1, kills: [[100, 1, 'K98']], notes: 'n' };
+    const original = { ...damaged, streaks: [], setAside: [aside] };
+    const written = { path: 'C:/demos/damaged_repaired.dem', name: 'damaged_repaired.dem', streaks: [] };
+    const demos = [original];
+    repairDemo.mockResolvedValueOnce({ verdict: 'repaired', written: written.path, holes: [], percent_kept: 98, seconds_lost: 1 });
+    await createQueueRepair({
+      getDemos: () => demos,
+      removeDemo: () => demos.splice(0, 1),
+      scan: vi.fn(async () => { demos.push(written); }),
+      getTakeIndex: () => ({}),
+      refreshQueue: vi.fn(),
+      renderQueue: vi.fn(),
+    }).repairQueuedDemo(original);
+    expect(written.setAside).toEqual([aside]);
+  });
+
   it("shows the progress of the repair of the file it started on, and of no other", async () => {
     const job = held();
     repairDemo.mockReturnValueOnce(job.promise);

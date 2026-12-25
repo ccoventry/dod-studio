@@ -73,11 +73,31 @@ describe('a scan adding demos (settleAdded)', () => {
     expect(unrelated.toasts).toEqual([]);
   });
 
-  it('keeps a covered demo whose work a rescan set aside, as no other demo is looked through for it (#1972)', async () => {
+  it('keeps a covered demo that holds work no scan has matched (#1972)', async () => {
     const [short, full] = [cut('short', [1], { setAside: [highlightOf(2, { notes: 'n' })] }), demoOf('full', [1, 2])];
     const t = setup([short, full]);
     await t.copies.settleAdded([full]);
     expect(t.names()).toEqual(['short.dem', 'full.dem']);
+  });
+
+  it('gives work set aside with a damaged demo to the whole copy just added, takes too (#1972)', async () => {
+    const [aside, other] = [highlightOf(2, { notes: 'n', status: 'Captured' }), highlightOf(9, { notes: 'elsewhere' })];
+    const damaged = demoOf('m3', [], { file_key: 'k', file_tail: 'e2', damage: { bytes_unread: 70 << 20 }, setAside: [aside, other] });
+    const whole = demoOf('m3 whole', [1, 2], { file_key: 'k', file_tail: 'e1' });
+    const t = setup([damaged, whole]);
+    recordTake(t.takeIndex, 'take', [streakUid(damaged.path, aside)]);
+    await t.copies.settleAdded([whole]);
+    expect(whole.streaks[1]).toMatchObject({ notes: 'n', status: 'Captured' });
+    expect(resolveTake(t.takeIndex, 'take')).toEqual([streakUid(whole.path, whole.streaks[1])]);
+    expect(damaged.setAside).toEqual([other]);
+    expect(t.names()).toEqual(['m3.dem', 'm3 whole.dem']);
+    expect(t.toasts).toEqual(["The marks and notes on 1 highlight that the last scan of m3.dem didn't have are now on m3 whole.dem."]);
+    expect(t.logs.join('\n')).toContain('1 found in m3 whole.dem, 1 still set aside, so m3.dem stays');
+
+    const held = setup([{ ...damaged, setAside: [highlightOf(2, { notes: 'n' })] }, demoOf('m3 whole', [1, 2], { file_key: 'k' })]);
+    held.held = true;
+    await held.copies.settleAdded([held.demos[1]]);
+    expect(held.demos[0].setAside).toHaveLength(1);
   });
 
   it('leaves out a covered demo and names the file it matches', async () => {

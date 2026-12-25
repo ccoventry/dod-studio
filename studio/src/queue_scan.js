@@ -15,6 +15,7 @@ import { renameUidsInTakeIndex } from './take_index.js';
 import { scanIsCurrent } from './scan_version.js';
 import { fillFileTails, queuedDemo } from './demo_identity.js';
 import { applyRescanWork, matchRescanHighlights, rescanReport } from './rescan_carry.js';
+import { keepSetAside } from './set_aside.js';
 import { updateStreakVisuals } from './detail_pane.js';
 import { splitIdenticalCopies, splitKeptOriginals } from './demo_copies.js';
 import { fileNameOf, samePath } from './path_display.js';
@@ -309,8 +310,8 @@ export function createQueueScan({
           const previous = getDemos()[existingIdx];
           const result = matchRescanHighlights(previous, demo);
           renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(previous, result));
-          result.carried.forEach((c) => { if (!c.exact) updateStreakVisuals(c.to); });
-          if (result.setAside.length > 0) demo.setAside = result.setAside;
+          [...result.carried, ...result.joined].forEach((c) => { if (!c.exact || c.behind) updateStreakVisuals(c.to); });
+          keepSetAside(demo, result.setAside);
           rescans.push({ previous, result });
           getDemos()[existingIdx] = demo;
         } else {

@@ -13,37 +13,33 @@
 // between them, never guessed.
 //
 // Whatever finds no single match is named in the activity log and set aside
-// with the demo (`demo.setAside`, saved in the project): a file damaged on
-// disk can scan with fewer highlights, or none, and putting the whole file
-// back has to bring the work back too (#1972). Every later rescan looks for
-// those again.
+// with the demo (set_aside.js): a file damaged on disk can scan with fewer
+// highlights, or none, and putting the whole file back has to bring the work
+// back too (#1972). Every later rescan looks for those again.
 
-import { applyCarriedWork, hasWork, highlightsSetAside, matchByKills, workLossLines } from './split_carry.js';
-import { streakUid } from './take_index.js';
+import { hasWork, matchByKills, workLossLines } from './split_carry.js';
+import { addSetAside, allHighlights, highlightsSetAside } from './set_aside.js';
+import { applyMatchedWork } from './set_aside_work.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
 
-/**
- * Matches `previous`'s worked-on highlights, and the ones earlier rescans set
- * aside with it, to `fresh`'s (the same demo, scanned again). Pure: changes
- * nothing. Same shape as matchSplitHighlights, with `exact: true` on the uid
- * matches, and `setAside`: the highlights to keep with `fresh`. One set aside
- * before and still not found is only there: it isn't news.
- */
-export function matchRescanHighlights(previous, fresh) {
-  const before = new Set(highlightsSetAside(previous));
-  // The demo's own first: work done since wins a highlight both match.
-  const worked = [...(previous?.streaks || []).filter(hasWork), ...before];
-  const result = { carried: [], uncarried: [], setAside: [], withWork: 0 };
-  if (worked.length === 0) return result;
-  const freshStreaks = fresh?.streaks || [];
-  const freshByUid = new Map(freshStreaks.map((s) => [streakUid(fresh.path, s), s]));
-  const taken = new Set();
+/** What names a highlight within one recording, wherever its file is: the
+ *  uid (take_index.js) without the path. */
+function idIn(streak) {
+  const kills = streak.kills || [];
+  return `${streak.player_index}#${kills[0]?.[0] ?? streak.start_tick}#${kills.at(-1)?.[0] ?? streak.end_tick}`;
+}
+
+/** Finds each of `worked` in `fresh`: by its id, then by its kills. `all` has
+ *  every highlight of the scans before, and `taken` is matchByKills'. */
+function findIn(all, fresh, worked, taken) {
+  const result = { carried: [], uncarried: [] };
+  const freshById = new Map((fresh?.streaks || []).map((s) => [idIn(s), s]));
   const rest = [];
   worked.forEach((from) => {
-    const to = freshByUid.get(streakUid(fresh.path, from));
-    if (to && !taken.has(to) && (to.kills || []).length === (from.kills || []).length) {
-      taken.add(to);
+    const to = freshById.get(idIn(from));
+    if (to && !taken?.has(to) && (to.kills || []).length === (from.kills || []).length) {
+      taken?.add(to);
       const last = Math.max((to.kills || []).length - 1, 0);
       result.carried.push({
         from, to, piece: fresh, exact: true, narrowed: false,
@@ -54,11 +50,30 @@ export function matchRescanHighlights(previous, fresh) {
       rest.push(from);
     }
   });
-  if (rest.length > 0) matchByKills(previous, [fresh], rest, taken, result);
-  result.setAside = result.uncarried.map((u) => u.from);
-  result.uncarried = result.uncarried.filter((u) => !before.has(u.from));
-  result.withWork = result.carried.length + result.uncarried.length;
+  if (rest.length > 0) matchByKills(all, [fresh], rest, taken, result);
   return result;
+}
+
+/**
+ * Matches `previous`'s worked-on highlights, and the ones earlier rescans set
+ * aside with it, to `fresh`'s (the same demo, scanned again). The demo's own
+ * go first, as work done since wins. Pure: changes nothing. Same shape as
+ * matchSplitHighlights, with `exact: true` on the matches by id.
+ */
+export function matchRescanHighlights(previous, fresh) {
+  const own = (previous?.streaks || []).filter(hasWork);
+  const all = { streaks: allHighlights(previous) };
+  const taken = new Set();
+  const result = { ...findIn(all, fresh, own, taken), holder: fresh };
+  return addSetAside(result, findIn(all, fresh, highlightsSetAside(previous), null), taken);
+}
+
+/** matchRescanHighlights for `row`'s set-aside highlights alone, in another
+ *  file of the same recording: a highlight there with work of its own keeps it. */
+export function matchSetAside(row, fresh) {
+  const taken = new Set((fresh.streaks || []).filter(hasWork));
+  const found = findIn({ streaks: allHighlights(row) }, fresh, highlightsSetAside(row), null);
+  return addSetAside({ carried: [], uncarried: [], holder: row }, found, taken);
 }
 
 /**
@@ -66,7 +81,7 @@ export function matchRescanHighlights(previous, fresh) {
  * take index, leaving out the uids that didn't change.
  */
 export function applyRescanWork(previous, result) {
-  const renames = applyCarriedWork(previous, result.carried);
+  const renames = applyMatchedWork(previous, result);
   [...renames].forEach(([from, to]) => { if (from === to) renames.delete(from); });
   return renames;
 }
@@ -75,13 +90,13 @@ export function applyRescanWork(previous, result) {
  * What a scan's rescans did with the work, over every demo it rescanned:
  * `reports` is `[{ previous, result }]`. One toast for the whole scan (null
  * when no rescanned highlight had work on it), and activity log lines: a
- * summary, then for each demo that set aside or narrowed anything, its name and
- * one line per highlight.
+ * summary, then for each demo that set aside or narrowed anything, its name
+ * and one line per highlight.
  */
 export function rescanReport(reports) {
   const total = reports.reduce((n, r) => n + r.result.withWork, 0);
   if (total === 0) return { toast: null, log: [] };
-  const kept = reports.reduce((n, r) => n + r.result.carried.length, 0);
+  const kept = reports.reduce((n, r) => n + r.result.carried.length + r.result.joined.length, 0);
   const log = [STRINGS.MAIN.rescanCarryLog(kept, total, reports.filter((r) => r.result.withWork > 0).length)];
   reports.forEach(({ previous, result }) => {
     const lines = workLossLines(previous, result, {

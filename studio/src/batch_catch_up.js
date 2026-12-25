@@ -31,6 +31,7 @@ import { STRINGS } from './strings.js';
 import { fileNameOf } from './path_display.js';
 import { createBatchResume } from './batch_resume.js';
 import { createBatchUntick } from './batch_untick.js';
+import { allHighlights } from './set_aside.js';
 
 /** The event the backend sends once a running game has closed. */
 const CATCH_UP_EVENT = 'batch_catch_up';
@@ -93,7 +94,7 @@ export function capturedTakes(batch) {
 export function applyCaughtUpBatch(batch, demos, takeIndex) {
   const takes = capturedTakes(batch);
   const held = new Set();
-  (demos || []).forEach((demo) => (demo.streaks || []).forEach((streak) => held.add(streakUid(demo.path, streak))));
+  (demos || []).forEach((demo) => allHighlights(demo).forEach((streak) => held.add(streakUid(demo.path, streak))));
   let changed = false;
   // Each highlight's status from its take: Rendered when that take's clip
   // was finished, else Captured.
@@ -116,7 +117,7 @@ export function applyCaughtUpBatch(batch, demos, takeIndex) {
   let marked = 0;
   let markedRendered = 0;
   (demos || []).forEach((demo) => {
-    (demo.streaks || []).forEach((streak) => {
+    allHighlights(demo).forEach((streak) => {
       const status = wanted.get(streakUid(demo.path, streak));
       if (!status) return;
       if (streak.status === HIGHLIGHT_STATUS.RENDERED && !streak.statusByHand) return;

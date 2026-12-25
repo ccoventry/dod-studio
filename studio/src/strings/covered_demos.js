@@ -69,6 +69,9 @@ export const COVERED_DEMOS_STRINGS = {
       ? `${pairs[0].name} and ${pairs[0].keepers[0]} start the same but end differently, so one of them is a damaged copy. DoD Studio can't tell which, so both are in the queue: keep the one you trust.`
       : `${pairs.length} demos start the same as another in the queue but end differently, so one of each two is a damaged copy: ${firstFew(pairs, ({ name, keepers }) => `${name} (and ${keepers[0]})`)}. DoD Studio can't tell which, so all are in the queue.`),
     eitherDamagedLog: (name, other) => `[copies] ${name} and ${other} start the same but end differently: one is a damaged copy, and both stay as the scan can't tell which`,
+    // Work a damaged demo's scan had no highlight for, now on the copy just added.
+    setAsideMovedToast: (n, from, to) => `The marks and notes on ${counted(n, 'highlight', 'highlights')} that the last scan of ${from} didn't have are now on ${to}.`,
+    setAsideMovedLog: (n, from, to, left) => `[copies] ${from} held work on highlights its last scan didn't have: ${n} found in ${to}, ${left} still set aside${left > 0 ? `, so ${from} stays` : ''}`,
     OFFER_TITLE: 'Copies of the same recording',
     offerMessage: (n) => (n === 1
       ? '1 demo is a copy of another: all its highlights are in a demo that stays. Remove it from the project?'
