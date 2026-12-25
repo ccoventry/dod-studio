@@ -1282,6 +1282,36 @@ test.describe('Add Scripts to VEGAS', () => {
     await expect(page.locator('#vegas-scripts-modal')).toBeHidden();
     await expect(opener).toBeFocused();
   });
+
+  test('a script an update added is pointed out once, and its button opens the window with it ticked (#2310)', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__mockInvokeHandlers = window.__mockInvokeHandlers || {};
+      window.__mockInvokeHandlers['vegas_scripts_status'] = () => ({
+        folder: 'D:/Docs/Vegas Script Menu',
+        scripts: [
+          { id: 'nameplates', file_name: '[DoD Studio] Nameplates.cs', installed: 'current', old_copies: [] },
+          { id: 'relink_clips', file_name: '[DoD Studio] Relink Clips.cs', installed: 'missing', old_copies: [] },
+          { id: 'kill_markers', file_name: '[DoD Studio] Kill Markers.cs', installed: 'missing', old_copies: [] },
+        ],
+      });
+    });
+    await gotoHarness(page);
+    const notice = page.locator('#toast-container .toast', { hasText: 'This update adds a VEGAS script' });
+    // Relink Clips shipped before the notice: only the new one is named.
+    await expect(notice).toHaveText(/you don't have yet: \[DoD Studio\] Kill Markers\.cs\./);
+    await notice.getByRole('button', { name: 'Show scripts' }).click();
+    await expect(page.locator('#vegas-scripts-modal')).toBeVisible();
+    await expect(page.locator('li[data-script-id="kill_markers"] input[type=checkbox]')).toBeChecked();
+    await expect(page.locator('li[data-script-id="relink_clips"] input[type=checkbox]')).not.toBeChecked();
+    await page.reload();
+    await page.waitForFunction(() => window.__renderPaneReady === true);
+    // The start-up check ran again (the harness's invocations start empty on
+    // a reload), and remembered the script: no second notice.
+    await expect.poll(async () => (await invocationsFor(page, 'vegas_scripts_status')).length).toBeGreaterThan(0);
+    // Its reply is handled in microtasks, all done before a timer fires.
+    await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await expect(page.locator('#toast-container .toast', { hasText: 'This update adds' })).toHaveCount(0);
+  });
 });
 
 test.describe('partial OBS take (#2110)', () => {

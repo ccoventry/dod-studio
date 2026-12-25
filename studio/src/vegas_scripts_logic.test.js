@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   INSTALLED, defaultTicks, needsAttention, attentionCount, idsToInstall, selectAllState, toggleAll, scriptText,
+  hasStudioScripts, newScripts, SCRIPTS_BEFORE_NOTICE,
 } from './vegas_scripts_logic.js';
 
 const row = (id, installed, oldCopies = []) => ({ id, file_name: `[DoD Studio] ${id}.cs`, installed, old_copies: oldCopies });
@@ -85,5 +86,40 @@ describe('scriptText', () => {
 
   it('shows the file name, square brackets and all, for a script with no text', () => {
     expect(scriptText(row('x', INSTALLED.MISSING), {})).toEqual({ title: '[DoD Studio] x.cs', description: '' });
+  });
+});
+
+describe('newScripts: what an update added that the user lacks (#2310)', () => {
+  const ids = (rows) => rows.map((s) => s.id);
+
+  it('lists a script missing under every name that the user was never shown', () => {
+    const rows = [row('nameplates', INSTALLED.CURRENT), row('relink_clips', INSTALLED.CURRENT), row('kill_markers', INSTALLED.MISSING)];
+    expect(ids(newScripts(rows, SCRIPTS_BEFORE_NOTICE))).toEqual(['kill_markers']);
+  });
+
+  it('lists nothing for someone with none of the scripts', () => {
+    const rows = [row('nameplates', INSTALLED.MISSING), row('kill_markers', INSTALLED.MISSING)];
+    expect(newScripts(rows, ['nameplates'])).toEqual([]);
+  });
+
+  it('leaves out a script the user was already shown, such as one left unticked', () => {
+    const rows = [row('nameplates', INSTALLED.CURRENT), row('relink_clips', INSTALLED.MISSING)];
+    expect(newScripts(rows, SCRIPTS_BEFORE_NOTICE)).toEqual([]);
+  });
+
+  it('leaves out a new script that is already there, under its name or an earlier one', () => {
+    const rows = [
+      row('nameplates', INSTALLED.CURRENT),
+      row('kill_markers', INSTALLED.IN_CLOUD),
+      row('check_movie', INSTALLED.MISSING, ['Check My Movie.cs']),
+    ];
+    expect(newScripts(rows, ['nameplates'])).toEqual([]);
+  });
+
+  it('counts an old copy or an online-only copy as having the scripts', () => {
+    expect(hasStudioScripts([row('a', INSTALLED.MISSING, ['DoD Studio a.cs'])])).toBe(true);
+    expect(hasStudioScripts([row('a', INSTALLED.IN_CLOUD)])).toBe(true);
+    expect(hasStudioScripts([row('a', INSTALLED.MISSING)])).toBe(false);
+    expect(hasStudioScripts(null)).toBe(false);
   });
 });
