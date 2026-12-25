@@ -55,14 +55,18 @@ use std::path::{Path, PathBuf};
 const OLD_WINDOW_SECS: f32 = 0.15;
 const LINE_REACH: f32 = 24.0;
 const BODY_REACH: f32 = 48.0;
-/// Eyes above the origin, as the recording player's own `view_ofs` reads.
+/// Eyes above the origin (`docs/goldsrc_spectator_camera.md`).
 const EYES_STANDING: f32 = 22.0;
-const EYES_LOW: f32 = 8.0;
+const EYES_CROUCHED: f32 = 18.0;
+const EYES_PRONE: f32 = -6.0;
+/// The `gaitsequence`s only a prone player has (`gait_probe.rs`).
+const PRONE_GAITS: [u8; 2] = [15, 16];
 /// Heights on a victim to look for, standing and low, and how far to either
 /// side: the old check looked at three points on the middle line, so a
 /// shoulder past a corner read as hidden.
 const BODY_STANDING: [f32; 3] = [28.0, 6.0, -20.0];
-const BODY_LOW: [f32; 3] = [12.0, 0.0, -12.0];
+const BODY_CROUCHED: [f32; 3] = [12.0, 0.0, -12.0];
+const BODY_PRONE: [f32; 3] = [-4.0, -9.0, -14.0];
 const BODY_SIDES: [f32; 3] = [0.0, -12.0, 12.0];
 /// How near a listed clip's time a kill must be.
 const CLIP_REACH_SECS: f32 = 1.5;
@@ -75,9 +79,13 @@ const PACKET_REACH_MS: f32 = 75.0;
 const PACKET_REACH_BEFORE_MS: f32 = 45.0;
 /// The same in an HLTV demo and for the fastest guns, as the rule has it.
 const PACKET_REACH_SHORT_MS: f32 = 45.0;
-/// A solid that ends this near the bullet's line is a corner, not a wall. A
-/// first guess: the tables give the counts at every step.
-const CORNER_GAP: u32 = 6;
+/// The gap from which a solid is a wall and not a corner. The kills judged in
+/// game on 2026-12-24 were corners up to 13 units from an edge.
+const WALL_GAP: u32 = 16;
+/// The same for a door: it is 48 wide or so, and its middle is still a door.
+const DOOR_GAP: u32 = 6;
+/// From this many of the 9 body points on, the victim is in plain view.
+const IN_VIEW: usize = 6;
 /// How far from a kill `--explain` lists holes.
 const EXPLAIN_MS: f32 = 200.0;
 
@@ -86,6 +94,7 @@ struct Pose {
     origin: [f32; 3],
     seen: bool,
     low: bool,
+    prone: bool,
     view_ofs: Option<f32>,
 }
 
@@ -99,6 +108,9 @@ impl EntityFields for Pose {
                 }
                 "origin[1]" => self.origin[1] = field_f32(value).unwrap_or(self.origin[1]),
                 "origin[2]" => self.origin[2] = field_f32(value).unwrap_or(self.origin[2]),
+                "gaitsequence" => {
+                    self.prone = value.first().is_some_and(|g| PRONE_GAITS.contains(g));
+                }
                 "usehull" => self.low = value.first().is_some_and(|b| *b != 0),
                 "view_ofs[2]" => self.view_ofs = field_f32(value),
                 _ => {}
@@ -109,10 +121,23 @@ impl EntityFields for Pose {
 
 impl Pose {
     fn eyes(&self) -> [f32; 3] {
-        let up = self
-            .view_ofs
-            .unwrap_or(if self.low { EYES_LOW } else { EYES_STANDING });
+        let up = self.view_ofs.unwrap_or(match (self.low, self.prone) {
+            (false, _) => EYES_STANDING,
+            (true, false) => EYES_CROUCHED,
+            (true, true) => EYES_PRONE,
+        });
         [self.origin[0], self.origin[1], self.origin[2] + up]
+    }
+
+    /// Heights on the body to look for. The recording player's own state has
+    /// no `usehull`, but it has the eyes.
+    fn body(&self) -> [f32; 3] {
+        let eyes = self.eyes()[2] - self.origin[2];
+        match () {
+            () if eyes < 0.0 => BODY_PRONE,
+            () if self.low || eyes <= EYES_CROUCHED => BODY_CROUCHED,
+            () => BODY_STANDING,
+        }
     }
 }
 
@@ -381,8 +406,8 @@ fn shot_holes(near: &[Hole], raw: &Raw, death: &Death, reach_ms: f32) -> Option<
 /// through.
 #[derive(Clone, Debug)]
 struct Verdict {
-    /// "wall", "corner", "see-through", or "nothing there" when the map has no
-    /// solid at any of the holes.
+    /// "wall", "corner", "in view" when the victim is, "see-through", or
+    /// "nothing there" when the map has no solid at any of the holes.
     class: &'static str,
     /// The gap of the most solid thing; 99 past the widest step.
     gap: u32,
@@ -390,12 +415,15 @@ struct Verdict {
     shown: usize,
     /// One line for each hole.
     lines: Vec<String>,
+    /// The hole of the most solid thing.
+    hole: Option<[f32; 3]>,
 }
 
 fn verdict(map: &CrossMap, holes: &[Hole], raw: &Raw, death: &Death) -> Option<Verdict> {
     let (killer, victim, live) = (death.killer?, death.victim?, &death.live);
     let eyes = killer.eyes();
-    let mut best: Option<u32> = None;
+    // Whether it is a wall, the gap and the hole.
+    let mut best: Option<(bool, u32, [f32; 3])> = None;
     let mut any = false;
     let mut lines = Vec::new();
     for hole in holes {
@@ -416,7 +444,14 @@ fn verdict(map: &CrossMap, holes: &[Hole], raw: &Raw, death: &Death) -> Option<V
         any = true;
         let wide = gap.unwrap_or(99);
         if matches!(crossing.kind, Kind::Solid | Kind::Unseen) {
-            best = Some(best.unwrap_or(0).max(wide));
+            let least = match label.starts_with("func_door") {
+                true => DOOR_GAP,
+                false => WALL_GAP,
+            };
+            let found = (wide >= least, wide, hole.at);
+            if best.is_none_or(|b| (b.0, b.1) < (found.0, found.1)) {
+                best = Some(found);
+            }
         }
         lines.push(format!(
             "{on} {to:.0}u before: {:?} thick {:.0} gap {wide} {label}",
@@ -424,17 +459,21 @@ fn verdict(map: &CrossMap, holes: &[Hole], raw: &Raw, death: &Death) -> Option<V
             crossing.to - crossing.from,
         ));
     }
-    let shown = body_points(eyes, &victim).filter(|p| !map.hidden(live, eyes, *p));
+    let shown = body_points(eyes, &victim)
+        .filter(|p| !map.hidden(live, eyes, *p))
+        .count();
     Some(Verdict {
         class: match best {
-            Some(gap) if gap > CORNER_GAP => "wall",
+            Some(_) if shown >= IN_VIEW => "in view",
+            Some((true, ..)) => "wall",
             Some(_) => "corner",
             None if any => "see-through",
             None => "nothing there",
         },
-        gap: best.unwrap_or(0),
-        shown: shown.count(),
+        gap: best.map_or(0, |b| b.1),
+        shown,
         lines,
+        hole: best.map(|b| b.2),
     })
 }
 
@@ -530,7 +569,7 @@ fn body_points(eyes: [f32; 3], victim: &Pose) -> impl Iterator<Item = [f32; 3]> 
     let origin = victim.origin;
     let (dx, dy) = (victim.origin[0] - eyes[0], victim.origin[1] - eyes[1]);
     let length = dx.hypot(dy).max(0.001);
-    let heights = if victim.low { BODY_LOW } else { BODY_STANDING };
+    let heights = victim.body();
     heights.into_iter().flat_map(move |up| {
         BODY_SIDES.into_iter().map(move |side| {
             [
@@ -962,7 +1001,7 @@ impl Run {
             };
             if self.all || kill.wallshot || old || hidden || known.is_some() {
                 self.csv += &format!(
-                    "{stem},{map_name},{},{at:.2},{},{},{:?},{},{},{old},{},{},{},{},{whose},{},{},{},{},{},{},{}\n",
+                    "{stem},{map_name},{},{at:.2},{},{},{:?},{},{},{old},{},{},{},{},{whose},{},{},{},{},{},{},{},{}\n",
                     analysis.demo_info.demo_type,
                     name(&kill.killer),
                     name(&kill.victim),
@@ -987,6 +1026,10 @@ impl Run {
                     }),
                     place(killer.eyes()),
                     place(victim.origin),
+                    judged
+                        .as_ref()
+                        .and_then(|v| v.hole)
+                        .map_or(String::new(), place),
                 );
             }
         }
@@ -1093,7 +1136,7 @@ fn main() {
         all: false,
         csv: "demo,map,type,time,killer,victim,weapon,distance,rule,old,body in sight,\
               bullet path,wall from killer,known answer,whose,seen,edge,thickness,why not,class,gap,shown,holes,\
-              killer eyes,victim at\n"
+              killer eyes,victim at,hole at\n"
             .into(),
     };
     let (mut demos, mut csv_path) = (Vec::new(), None);
