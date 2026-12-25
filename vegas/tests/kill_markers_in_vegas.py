@@ -17,9 +17,10 @@ at. --only make stops before VEGAS, --only check reads an earlier run again.
 
 Everything is written in the new folder, whose path can't have a space. It
 won't start while a VEGAS is open, or while VEGAS has a project of a crashed
-session waiting. When VEGAS starts with a project in it, or shows nothing new
-for three minutes (a window of its own may be up), it changes nothing, leaves
-that VEGAS open and says so. It never saves a project or answers a window.
+session waiting in its usual folder. When VEGAS starts with a project in it, it
+changes nothing. When nothing new comes for three minutes (a window of VEGAS's
+own may be up) it gives up. Either way it leaves that VEGAS open and says so.
+It never saves a project or answers a window.
 Exits non-zero when a check fails.
 """
 import argparse
@@ -28,6 +29,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -166,6 +168,8 @@ def run_vegas(folder, script, vegas):
     process = subprocess.Popen([exes[0], '-SCRIPT:' + script])
     trouble = wait_for_end(process, os.path.join(folder, 'results.txt'))
     if trouble:
+        # For a VEGAS that gets to the test only now.
+        write(os.path.join(folder, 'given_up'), '')
         sys.exit(trouble)
     close(process)
 
@@ -182,13 +186,9 @@ def stop_if_in_use():
 
 
 def projects_to_recover(app_data):
-    """Every file like a project in VEGAS's own folders under `app_data`,
-    where it keeps its automatic saves. Their exact names aren't documented."""
-    found = []
-    for top in glob.glob(os.path.join(glob.escape(app_data), '[Vv][Ee][Gg][Aa][Ss]*')):
-        for folder, _, names in os.walk(top):
-            found += [os.path.join(folder, name) for name in names if any(part in name.lower() for part in ('.veg', '.bak', 'autosave'))]
-    return found
+    """The automatic saves in VEGAS's usual folder under `app_data`, which it
+    deletes when it closes normally (measured on VEGAS 21: `<PID in hex>.autosave.veg`)."""
+    return glob.glob(os.path.join(glob.escape(app_data), 'VEGAS Pro', '*', '*.autosave.veg*'))
 
 
 def build(folder, script, vegas):
@@ -266,7 +266,7 @@ def kills_of(text):
 
 def read_results(folder):
     """`{scene: [run]}`, each run with its texts, events and markers."""
-    scenes, run, trouble = {}, None, []
+    scenes, run, trouble, previews = {}, None, [], []
     for line in read(os.path.join(folder, 'results.txt')).splitlines():
         kind, *parts = line.split('\t')
         if kind == 'SCENE':
@@ -278,10 +278,13 @@ def read_results(folder):
             run[kind] = parts[0].replace('\\n', '\n')
         elif kind in ('EVENT', 'MARK'):
             run[kind].append(parts)
+        elif kind == 'PREVIEW':
+            previews.append(parts[0])
         elif kind == 'LENGTH':
             print(f'      {parts[0]}: VEGAS says {parts[1]} s')
         elif kind != 'DONE':
             trouble.append(line)
+    check('the preview is set as it was', len(previews) == 2 and previews[0] == previews[1], ' / '.join(previews))
     return scenes, trouble
 
 
@@ -405,7 +408,22 @@ def check_real(folder, found):
         placed = len(marks) == len(kills) and all(is_near(kills, i, float(m[1]) - begin) for i, m in enumerate(marks))
         check(f'{name}: {len(kills)} kills at their saved times', placed and [m[0] for m in marks] == [k[1] for k in kills], str([(m[0], m[1]) for m in marks]))
         print(f"      look at: {', '.join(m[2] for m in marks) or 'nothing'}")
+    note_small_pictures(folder, found[0])
     print('      the end box: ' + found[0]['END'].replace('\n', ' '))
+
+
+def note_small_pictures(folder, run):
+    """Says when the real clips' pictures came out small: VEGAS takes them at
+    its preview's size, which may not have changed in time."""
+    for _, _, picture in run['MARK'][:1]:
+        path = os.path.join(folder, 'pictures', picture)
+        if not os.path.exists(path):
+            return
+        with open(path, 'rb') as file:
+            # A PNG's width and height come first in it.
+            width, height = struct.unpack('>II', file.read(24)[16:])
+        if width < 1920:
+            print(f'      the pictures are {width}x{height}, not 1920x1080: maybe too small to read')
 
 
 def is_near(kills, i, at):

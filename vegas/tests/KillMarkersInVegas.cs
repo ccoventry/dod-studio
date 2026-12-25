@@ -26,6 +26,8 @@ public class EntryPoint
     public void FromVegas(Vegas app)
     {
         vegas = app;
+        // Written when the wait for VEGAS was given up: nobody would read this.
+        if (File.Exists(Path.Combine(FOLDER, "given_up"))) return;
         File.WriteAllText(ResultsFile(), "", new UTF8Encoding(false));
         if (!IsEmpty(vegas.Project))
         {
@@ -34,27 +36,28 @@ public class EntryPoint
         }
         VideoRenderQuality quality = vegas.Project.Preview.RenderQuality;
         bool fullSize = vegas.Project.Preview.FullSize;
-        try
-        {
-            Scenes();
-        }
-        catch (Exception e)
-        {
-            Log("ERROR", e.ToString());
-        }
-        try
-        {
-            // Before and after: VEGAS may carry them into the next project.
-            SetPreview(quality, fullSize);
-            // Drops the test timeline, so closing VEGAS asks nothing.
-            vegas.NewProject(false, false);
-            SetPreview(quality, fullSize);
-        }
-        catch (Exception e)
-        {
-            Log("ERROR", e.ToString());
-        }
+        VideoPreviewSize size = vegas.Project.Preview.PreviewSize;
+        LogPreview();
+        Try(Scenes);
+        // Before and after: VEGAS may carry them into the next project.
+        Try(delegate { SetPreview(quality, fullSize, size); });
+        // Drops the test timeline, so closing VEGAS asks nothing.
+        Try(delegate { vegas.NewProject(false, false); });
+        Try(delegate { SetPreview(quality, fullSize, size); });
+        Try(LogPreview);
         Log("DONE");
+    }
+
+    static void Try(Step step)
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception e)
+        {
+            Log("ERROR", e.ToString());
+        }
     }
 
     static bool IsEmpty(Project project)
@@ -63,10 +66,17 @@ public class EntryPoint
         return string.IsNullOrEmpty(project.FilePath) && project.Tracks.Count == 0 && project.Markers.Count == 0;
     }
 
-    static void SetPreview(VideoRenderQuality quality, bool fullSize)
+    /// The size stays on Full while FullSize is on, so it goes last.
+    static void SetPreview(VideoRenderQuality quality, bool fullSize, VideoPreviewSize size)
     {
         vegas.Project.Preview.RenderQuality = quality;
         vegas.Project.Preview.FullSize = fullSize;
+        vegas.Project.Preview.PreviewSize = size;
+    }
+
+    static void LogPreview()
+    {
+        Log("PREVIEW", vegas.Project.Preview.RenderQuality + ", " + vegas.Project.Preview.PreviewSize + ", full size " + vegas.Project.Preview.FullSize);
     }
 
     static void Scenes()
@@ -74,7 +84,7 @@ public class EntryPoint
         SetSize(640, 360);
         vegas.Project.Video.FrameRate = FPS;
         vegas.Project.Video.FieldOrder = VideoFieldOrder.ProgressiveScan;
-        SetPreview(VideoRenderQuality.Best, true);
+        SetPreview(VideoRenderQuality.Best, true, VideoPreviewSize.Full);
         Scene("plain", Plain);
         Scene("changed", Changed);
         Scene("others", Others);
@@ -103,7 +113,7 @@ public class EntryPoint
     /// A MOV and an MP4 from `second` on, whole.
     static void MovAndMp4(double second)
     {
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack track = NewTrack();
         Put(track, Clip("clip.mov"), 0, WHOLE, 0, 1);
         Put(track, Clip("clip.mp4"), second, WHOLE, 0, 1);
         Run(false);
@@ -112,7 +122,7 @@ public class EntryPoint
     /// One clip trimmed, slowed, sped up and with a velocity curve.
     static void Changed()
     {
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack track = NewTrack();
         Media clip = Clip("clip.mov");
         Put(track, clip, 0, 7, 2, 1);
         Put(track, clip, 10, 20, 0, 0.5);
@@ -127,9 +137,8 @@ public class EntryPoint
     /// list folder, a renamed copy of it, one with none and one cut short.
     static void Others()
     {
-        // The track added first is the top one.
-        VideoTrack hud = vegas.Project.AddVideoTrack();
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack hud = NewTrack();
+        VideoTrack track = NewTrack();
         Put(hud, Clip("hud.mov"), 0, WHOLE, 0, 1);
         Put(track, Clip("clip.mov"), 0, WHOLE, 0, 1);
         Put(track, Clip("listed.mp4"), 11, WHOLE, 0, 1);
@@ -142,7 +151,7 @@ public class EntryPoint
     /// The user's own markers, a changed label and a moved clip between runs.
     static void Rerun()
     {
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack track = NewTrack();
         Put(track, Clip("clip.mov"), 0, WHOLE, 0, 1);
         VideoEvent moved = Put(track, Clip("clip.mp4"), 11, WHOLE, 0, 1);
         Run(false);
@@ -160,7 +169,7 @@ public class EntryPoint
     /// A clip cut on a kill's marker, then a run on its first piece only.
     static void Selected()
     {
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack track = NewTrack();
         VideoEvent first = Put(track, Clip("clip.mov"), 0, WHOLE, 0, 1);
         Run(false);
         first.Split(Markers()[1].Position - first.Start);
@@ -172,8 +181,8 @@ public class EntryPoint
     /// The same clip on two tracks, five frames apart.
     static void Copies()
     {
-        VideoTrack above = vegas.Project.AddVideoTrack();
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack above = NewTrack();
+        VideoTrack track = NewTrack();
         Put(above, Clip("clip.mov"), 5 / FPS, WHOLE, 0, 1);
         VideoEvent one = Put(track, Clip("clip.mov"), 0, WHOLE, 0, 1);
         Run(false);
@@ -185,7 +194,7 @@ public class EntryPoint
     /// of 3 s to 7 s drawn out past its end.
     static void Subclips()
     {
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack track = NewTrack();
         Media clip = Clip("clip.mov");
         Media reversed = PartOf(clip, 0, WHOLE, true, "reversed");
         Media part = PartOf(clip, 3, 4, false, "part");
@@ -198,7 +207,7 @@ public class EntryPoint
     /// One bullet, two kills.
     static void TwoOnOneFrame()
     {
-        Put(vegas.Project.AddVideoTrack(), Clip("two.mov"), 0, WHOLE, 0, 1);
+        Put(NewTrack(), Clip("two.mov"), 0, WHOLE, 0, 1);
         Run(false);
     }
 
@@ -225,7 +234,7 @@ public class EntryPoint
         SetSize(1920, 1080);
         string[] files = Directory.GetFiles(folder);
         Array.Sort(files);
-        VideoTrack track = vegas.Project.AddVideoTrack();
+        VideoTrack track = NewTrack();
         double at = 0;
         foreach (string file in files)
         {
@@ -251,16 +260,17 @@ public class EntryPoint
     static void Scene(string name, Step build)
     {
         Log("SCENE", name);
-        try
-        {
-            build();
-        }
-        catch (Exception e)
-        {
-            Log("ERROR", e.ToString());
-        }
+        Try(build);
         vegas.Project.Markers.Clear();
         vegas.Project.Tracks.Clear();
+    }
+
+    /// A track below the others: Project.AddVideoTrack puts it above them.
+    static VideoTrack NewTrack()
+    {
+        VideoTrack track = new VideoTrack(vegas.Project, vegas.Project.Tracks.Count, null);
+        vegas.Project.Tracks.Add(track);
+        return track;
     }
 
     static Media Clip(string name)
@@ -268,19 +278,10 @@ public class EntryPoint
         return new Media(Path.Combine(FOLDER, name));
     }
 
-    /// `length` seconds of `media` from its second `start`. Newer VEGASes may
-    /// want the project first, so the constructor there is asked for.
+    /// `length` seconds of `media` from its second `start`.
     static Media PartOf(Media media, double start, double length, bool reversed, string name)
     {
-        Type[] kinds = { typeof(string), typeof(Timecode), typeof(Timecode), typeof(bool), typeof(string) };
-        object[] values = { media.FilePath, Timecode.FromSeconds(start), Timecode.FromSeconds(length), reversed, name };
-        System.Reflection.ConstructorInfo make = typeof(Subclip).GetConstructor(kinds);
-        if (make != null) return (Media)make.Invoke(values);
-        List<Type> newKinds = new List<Type>(kinds);
-        List<object> newValues = new List<object>(values);
-        newKinds.Insert(0, typeof(Project));
-        newValues.Insert(0, vegas.Project);
-        return (Media)typeof(Subclip).GetConstructor(newKinds.ToArray()).Invoke(newValues.ToArray());
+        return new Subclip(vegas.Project, media.FilePath, Timecode.FromSeconds(start), Timecode.FromSeconds(length), reversed, name);
     }
 
     /// `media` on the timeline from `start` for `length` seconds, playing it
@@ -288,11 +289,14 @@ public class EntryPoint
     /// of the timeline shows one frame of the clip.
     static VideoEvent Put(VideoTrack track, Media media, double start, double length, double from, double rate)
     {
+        // Asked for first: a file without one mustn't leave an empty event.
+        MediaStream stream = media.GetVideoStreamByIndex(0);
         VideoEvent ev = track.AddVideoEvent(Timecode.FromSeconds(start), Timecode.FromSeconds(length));
-        Take take = ev.AddTake(media.GetVideoStreamByIndex(0));
+        Take take = ev.AddTake(stream);
         ev.ResampleMode = VideoResampleMode.Disable;
         ev.PlaybackRate = rate;
-        // A take's offset is in the timeline's time (#1536).
+        // A take's offset is in the timeline's time (#1536), and is cut to the
+        // clip's length at the speed it has when set.
         take.Offset = Timecode.FromSeconds(from / rate);
         ev.Length = Timecode.FromSeconds(length);
         return ev;
