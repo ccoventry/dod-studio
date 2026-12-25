@@ -19,7 +19,8 @@
 // nor its map list speak for what Repair can bring back after it. Nothing in
 // another file proves it has that part (a copy padded with zeros is as large,
 // and reads as more frames), so a demo with such a part never leaves, and it
-// never stands in for another.
+// never stands in for another. The exception is a copy just added that was cut
+// off before its end, beside the whole demo of its size and start (cutOffCopies).
 //
 // Which copy is worst: one that isn't a Split Maps piece of another here, then one
 // that doesn't play, then the shorter (lengths within 1% are equal), then one
@@ -213,14 +214,24 @@ function splitByHighlights(set, { holdersIn, gone, added, mayLeave }) {
 
 /**
  * The demos of `added` that are another in `demos` cut off before its end:
- * the other has their size and start and was read without a fault, so nothing
- * they have is missing from it, whatever Repair could bring back, or with no
- * highlight before the cut (#2059). `[{ demo, wholes }]`.
+ * the other has their size and start and was read without a fault, so it has
+ * what Repair could bring back of them (#2059). `[{ demo, wholes }]`. Whether
+ * it lists their highlights too is for cutOffMoves.
  */
 export function cutOffCopies(demos, added) {
   return demos.filter((d) => added.has(d) && d.file_key && scannedCutOff(d))
     .map((demo) => ({ demo, wholes: demos.filter((d) => d.file_key === demo.file_key && !d.damage && scanIsCurrent(d)) }))
     .filter(({ wholes }) => wholes.length > 0);
+}
+
+/** Each highlight of `demo` with the one in `keepers` that is the same, as
+ *  findCoveredDemos' `moves`; null when one of them is in none. */
+export function cutOffMoves(demo, keepers, holders) {
+  const moves = (demo.streaks || []).map((from) => {
+    const held = keepers.flatMap((keeper) => (holders.get(from) || []).filter((h) => h.demo === keeper))[0];
+    return held && { from, to: held.streak, keeper: held.demo, at: held.at };
+  });
+  return moves.every(Boolean) ? moves : null;
 }
 
 /**

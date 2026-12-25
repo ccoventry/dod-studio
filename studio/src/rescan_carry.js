@@ -71,11 +71,25 @@ export function matchRescanHighlights(previous, fresh) {
   return addSetAside(result, findIn(all, fresh, highlightsSetAside(previous), null), taken);
 }
 
+/** Whether a match by kills is within one recording: `fresh` has the size and
+ *  start of the file the work was made on, or a kill is at the same tick in
+ *  both, as in a cut-short copy. The work set aside with one row can be from
+ *  two demos that were at its path in turn, and a highlight of one or two
+ *  kills fits another recording easily. */
+function isOneRecording({ from, to, exact }, fresh) {
+  return exact || !from.source_key || !fresh.file_key || from.source_key === fresh.file_key
+    || (to.kills || []).some(([tick]) => (from.kills || []).some(([other]) => other === tick));
+}
+
 /** matchRescanHighlights for `row`'s set-aside highlights alone, in another
  *  file of the same recording: a highlight there with work of its own keeps it. */
 export function matchSetAside(row, fresh) {
   const taken = new Set((fresh.streaks || []).filter(hasWork));
-  const found = findIn({ streaks: allHighlights(row) }, fresh, highlightsSetAside(row), null);
+  const all = findIn({ streaks: allHighlights(row) }, fresh, highlightsSetAside(row), null);
+  const found = {
+    carried: all.carried.filter((c) => isOneRecording(c, fresh)),
+    uncarried: [...all.uncarried, ...all.carried.filter((c) => !isOneRecording(c, fresh)).map(({ from }) => ({ from }))],
+  };
   return addSetAside({ carried: [], uncarried: [], holder: row }, found, taken);
 }
 

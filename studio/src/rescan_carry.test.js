@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { matchRescanHighlights, applyRescanWork, rescanReport } from './rescan_carry.js';
+import { matchRescanHighlights, matchSetAside, applyRescanWork, rescanReport } from './rescan_carry.js';
 import { keepSetAside } from './set_aside.js';
 import { UNCARRIED_REASON } from './split_carry.js';
 import { renameUidsInTakeIndex, streakUid, recordTake, resolveTake } from './take_index.js';
@@ -192,6 +192,21 @@ describe('carrying work across a rescan', () => {
     const result = matchRescanHighlights(demo([a]), demo([to]));
     expect(result.carried).toHaveLength(1);
     expect(result.uncarried).toEqual([]);
+  });
+
+  // #1972: a row can hold the work of two demos that were at its path in turn.
+  it('gives set-aside work to a file only within one recording: its size and start, or a kill at the same tick', () => {
+    const full = [[100, 10, 'K98'], [300, 12, 'K98'], [500, 14, 'K98']];
+    const at = (kills, source_key) => matchSetAside(
+      { ...demo([]), setAside: [hl(kills, { notes: 'n', source_key })] },
+      { ...demo([hl(full)]), file_key: 'k-whole' },
+    );
+    const later = full.map(([tick, secs, weapon]) => [tick + 50, secs + 0.5, weapon]);
+    // Made on this file, on a copy cut short in the highlight, or before the key was kept.
+    [[later, 'k-whole'], [full.slice(0, 2), 'k-short'], [later, undefined]].forEach(([kills, key]) => {
+      expect(at(kills, key).setAside).toEqual([]);
+    });
+    expect(at(later, 'k-other')).toMatchObject({ carried: [], joined: [], setAside: [{ notes: 'n' }] });
   });
 
   it('no toast and no log when nothing rescanned had work on it', () => {

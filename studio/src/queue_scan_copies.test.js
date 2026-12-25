@@ -188,6 +188,21 @@ describe('a scan and copies of one recording', () => {
     expect(h.known[2].file_key).toBe('');
   });
 
+  // Settling the copies can move that work on and says so: that comes last.
+  it('says what a rescan kept before the copies are settled (#1972)', async () => {
+    const row = demoOf('a', [1]);
+    row.streaks[0].notes = 'n';
+    const old = demoOf('a_old', [1]);
+    let said;
+    const t = make([row], async () => {
+      said = showToast.mock.calls.map(([text]) => text);
+      return { leftOut: [], replaced: [] };
+    });
+    h.outcome = { demos: [demoOf('a', [8]), old], unchanged: 0, copies: [], cancelled: false };
+    await t.scan.triggerAutoScan([row.path, old.path], { leaveOutCopies: true });
+    expect(said.join('\n')).toContain('Rescan kept the work on 0 of 1 highlight');
+  });
+
   it('forgets what a repair of each demo it read came to, added or read again, as the file may not be the one tried (#1974)', async () => {
     const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
     h.outcome = { demos: [demoOf('full', [1, 2]), short], unchanged: 3, copies: [], cancelled: false };

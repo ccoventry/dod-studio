@@ -66,9 +66,10 @@ export const COVERED_DEMOS_STRINGS = {
       : `${entries.length} demos weren't added, because all their highlights are in another copy: ${firstFew(entries, ({ name, keepers }) => `${name} (in ${nameList(keepers)})`)}.`)
       + workNote(work),
     // Copies cut off before their end, beside the whole demo (#2059): `keepers` is that one.
-    cutOffToast: (entries) => (entries.length === 1
+    cutOffToast: (entries, work) => (entries.length === 1
       ? `${entries[0].name} wasn't added: it is a copy of ${entries[0].keepers[0]} that was cut off before its end.`
-      : `${entries.length} demos weren't added, because they are copies that were cut off before their end: ${firstFew(entries, ({ name, keepers }) => `${name} (of ${keepers[0]})`)}.`),
+      : `${entries.length} demos weren't added, because they are copies that were cut off before their end: ${firstFew(entries, ({ name, keepers }) => `${name} (of ${keepers[0]})`)}.`)
+      + workNote(work),
     replacedToast: (entries, work) => (entries.length === 1
       ? `${nameList(entries[0].keepers)} replaced ${entries[0].name} in the project: it's the same recording and has all its highlights.`
       : `${entries.length} demos in the project were replaced by the copies you added: ${firstFew(entries, ({ name, keepers }) => `${name} (now ${nameList(keepers)})`)}.`)

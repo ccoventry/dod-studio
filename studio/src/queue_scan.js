@@ -341,6 +341,9 @@ export function createQueueScan({
       // added turns out to be a copy; a demo scanned again is a change.
       const takeBack = rescans.length === 0 ? noteSaved() : () => {};
       if (newlyScanned.length > 0) markProjectDirty();
+      // Before the copies are settled, which can move on the work this says
+      // stays with its demo, and says so after it.
+      if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // After markProjectDirty, which has the review library look up the new
       // demos' saved marks: those move with the rest of a demo's work.
       const { leftOut, replaced } = leaveOutCopies && addedDemos.length > 0
@@ -348,7 +351,6 @@ export function createQueueScan({
         : { leftOut: [], replaced: [] };
       if (cancelled) showToast(STRINGS.MAIN.scanCancelledToast(newlyScanned.length - leftOut.length), 'info');
       else showToast(STRINGS.MAIN.scanCompleteToast(newlyScanned.length, unchanged), 'success');
-      if (carryReport.toast) showToast(carryReport.toast.text, carryReport.toast.type, 10000);
       // The backend wrote the activity log's line (#531).
       if (outcome.cap?.depth || outcome.cap?.entries) showToast(STRINGS.MAIN.scanCapToast(outcome.cap), 'warning', 12000);
       // The first demo scanned, or the copy that stands in for it.
