@@ -247,11 +247,12 @@ Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST. Both were recorded with `ds_
   they declare; a copy with only those counts changed plays past. Why the
   recording holds them is not known. The file's frames read to the end, so
   Repair has nothing to cut out. For a POV recording the hook's notice says
-  only where the demo stopped ("This demo stopped playing at 5:35.53."),
-  with no cause, no way past and no Repair
-  (`goldsrc-hooks/src/demo_damage.rs`). When the same stop ends in `Server
-  disconnected` or `UserMsg: Not Present on Client` instead, the hook says
-  nothing. The hook asks the look-ahead who made the demo on the first frame
+  where the demo stopped and that the game couldn't read on ("[DoD Studio]
+  This demo stopped early at 5:35.53: the game couldn't read the recording
+  past that point."), without naming forced HLTV, with no way past and no
+  Repair (`goldsrc-hooks/src/demo_damage.rs`). When the same stop ends in
+  `Server disconnected` or `UserMsg: Not Present on Client` instead, the hook
+  says nothing. The hook asks the look-ahead who made the demo on the first frame
   after a forced load, so an HLTV recording, once read (about a second
   later), is reported as before.
 

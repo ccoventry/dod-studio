@@ -52,10 +52,12 @@
 //! never through `Host_Error` (below, #1394). So a message-parser end while
 //! the demo playing was loaded with `dem_forcehltv 1`
 //! (`forcehltv_now::loaded_forced`) and is a POV recording gets its own line
-//! and its own event, `DEMO_FORCED_HLTV`, and no Repair. The line says only
-//! where the demo stopped: it names no cause, since forced HLTV isn't it,
-//! offers no way past, and calls the file neither damaged nor sound, since
-//! the hook doesn't check it (a cut or a splice whose frames all read but
+//! and its own event, `DEMO_FORCED_HLTV`, and no Repair. The line, tagged
+//! `[DoD Studio]`, says where the demo stopped early and that the game
+//! couldn't read the recording past that point, which both reasons mean: it
+//! doesn't name forced HLTV, since that isn't the cause, offers no way past,
+//! and calls the file neither damaged nor sound, since the hook doesn't
+//! check it (a cut or a splice whose frames all read but
 //! whose content is bad, one that jumps `incoming_sequence` or mis-encodes
 //! entity indices, also stops in the parser: `docs/goldsrc_demo_salvage.md`).
 //! Who made the demo is `lookahead::recording`, which the first frame after
@@ -90,7 +92,7 @@
 //! - A file whose frames all read but whose content is bad (above): its
 //!   parser end under `viewdemo` is reported as damage at `dem_forcehltv 0`,
 //!   though Repair finds nothing to cut in it, and gets the line that says
-//!   only where it stopped at `dem_forcehltv 1`.
+//!   where it stopped early at `dem_forcehltv 1`.
 //! - The #2297 stop when it ends some other way: `Server disconnected` under
 //!   `viewdemo` at `dem_forcehltv 0`, or `UserMsg: Not Present on Client`
 //!   (seen on a seek across that moment): neither is one of [`REASONS`], so
@@ -246,8 +248,9 @@ enum Cause {
     /// One of [`LIMITS`].
     EntityLimit,
     /// One of [`REASONS`] from the message parser while the demo playing was
-    /// loaded with `dem_forcehltv 1`, in a POV recording: its line says only
-    /// where the demo stopped, with no Repair (see the module doc).
+    /// loaded with `dem_forcehltv 1`, in a POV recording: its line says where
+    /// the demo stopped early and that the game couldn't read on, with no
+    /// Repair (see the module doc).
     ForcedHltv,
 }
 
@@ -279,10 +282,14 @@ const ENTITY_NOTICE: &str = "This demo stopped playing at {at}: it shows more \
 /// the lower one (#207).
 const ENTITY_HINT_PRE: &str = " It plays on the 25th Anniversary engine, which holds more.";
 
-/// The console line for [`Cause::ForcedHltv`]. `{at}` is the demo time. Only
-/// where it stopped: forced HLTV is not the cause and nothing known gets a
-/// `viewdemo` past that moment (see the module doc).
-const FORCED_HLTV_NOTICE: &str = "This demo stopped playing at {at}.";
+/// The console line for [`Cause::ForcedHltv`]. `{at}` is the demo time.
+/// Where it stopped and that the game couldn't read on from there (both
+/// reasons are the message parser's): it doesn't name forced HLTV, which is
+/// not the cause, and offers no way past, since nothing known gets a
+/// `viewdemo` past that moment (see the module doc). The tag says who is
+/// speaking (#2297).
+const FORCED_HLTV_NOTICE: &str = "[DoD Studio] This demo stopped early at {at}: \
+                                  the game couldn't read the recording past that point.";
 
 /// `{at}` when the demo's clock could not be read.
 const UNKNOWN_TIME: &str = "an unknown time";
@@ -954,13 +961,17 @@ mod tests {
     }
 
     #[test]
-    fn the_forced_hltv_notice_says_only_where_the_demo_stopped() {
+    fn the_forced_hltv_notice_says_where_the_demo_stopped_early() {
         for pre in [true, false] {
             let line = notice(Cause::ForcedHltv, pre, "5:35.53");
-            assert_eq!(line, "This demo stopped playing at 5:35.53.");
+            assert_eq!(
+                line,
+                "[DoD Studio] This demo stopped early at 5:35.53: \
+                 the game couldn't read the recording past that point."
+            );
             // Forced HLTV isn't the cause, nothing known gets a viewdemo
-            // past there, and the hook doesn't check the file: no cause, no
-            // way past, neither damaged nor sound.
+            // past there, and the hook doesn't check the file: forced HLTV
+            // not named, no way past, neither damaged nor sound.
             for word in ["HLTV", "forcehltv", "damage", "Repair", "playdemo", "try"] {
                 assert!(!line.contains(word), "{word}: {line}");
             }
