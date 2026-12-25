@@ -20,12 +20,13 @@
 //!
 //! - a freeze `ds_debug_hang_test` makes on purpose, which is a test of the
 //!   log, not news for Studio (the command is refused in a batch anyway);
-//! - a freeze while Studio is not reading the pipe: a game left open
-//!   between batches (#725) keeps its pipe lines until the next batch's
-//!   Studio connects, and an old freeze at the menu must not warn about that
-//!   batch. Studio reads the pipe for the whole of a batch, with Seek Between
-//!   Clips on (the hook's batch) or off (patched demos), and for a review,
-//!   whose reader skips lines it doesn't know.
+//! - a freeze, or its end, while Studio is not reading the pipe: a game left
+//!   open between batches (#725) keeps its pipe lines until the next batch's
+//!   Studio connects, and an old freeze at the menu, or the end of one a
+//!   cancelled batch stopped reading, must not reach that batch. Studio reads
+//!   the pipe for the whole of a batch, with Seek Between Clips on (the
+//!   hook's batch) or off (patched demos), and for a review, whose reader
+//!   skips lines it doesn't know.
 
 use std::time::Duration;
 
@@ -66,9 +67,17 @@ impl FreezeNotice {
     }
 
     /// The label to send when frames come back after a reported hang that
-    /// lasted `stalled`, if Studio was told of its start.
-    pub(super) fn on_resumed(&mut self, stalled: Duration) -> Option<String> {
-        std::mem::take(&mut self.told).then(|| label(RESUMED, stalled))
+    /// lasted `stalled`, if Studio was told of its start and is still
+    /// reading the pipe. A batch cancelled during the freeze leaves a game
+    /// it borrowed open (#725); an end sent then would wait in the pipe and
+    /// reach the next batch's Studio as news of a freeze it never had.
+    pub(super) fn on_resumed(
+        &mut self,
+        stalled: Duration,
+        studio_listening: bool,
+    ) -> Option<String> {
+        let told = std::mem::take(&mut self.told);
+        (told && studio_listening).then(|| label(RESUMED, stalled))
     }
 }
 
@@ -96,11 +105,13 @@ mod tests {
             Some("GAME_FROZEN\t20.0")
         );
         assert_eq!(
-            notice.on_resumed(Duration::from_millis(40_300)).as_deref(),
+            notice
+                .on_resumed(Duration::from_millis(40_300), true)
+                .as_deref(),
             Some("GAME_RESUMED\t40.3")
         );
         // Told once: frames that keep coming say nothing more.
-        assert_eq!(notice.on_resumed(Duration::from_secs(1)), None);
+        assert_eq!(notice.on_resumed(Duration::from_secs(1), true), None);
     }
 
     #[test]
@@ -111,7 +122,7 @@ mod tests {
             ..hang(20)
         };
         assert_eq!(notice.on_hang(test), None);
-        assert_eq!(notice.on_resumed(Duration::from_secs(22)), None);
+        assert_eq!(notice.on_resumed(Duration::from_secs(22), true), None);
     }
 
     #[test]
@@ -122,7 +133,7 @@ mod tests {
             ..hang(25)
         };
         assert_eq!(notice.on_hang(idle), None);
-        assert_eq!(notice.on_resumed(Duration::from_secs(30)), None);
+        assert_eq!(notice.on_resumed(Duration::from_secs(30), true), None);
     }
 
     /// A hang the watchdog did not report (a debugger, a crash dump being
@@ -130,6 +141,17 @@ mod tests {
     #[test]
     fn an_end_with_no_start_told_is_quiet() {
         let mut notice = FreezeNotice::default();
-        assert_eq!(notice.on_resumed(Duration::from_secs(30)), None);
+        assert_eq!(notice.on_resumed(Duration::from_secs(30), true), None);
+    }
+
+    /// A batch cancelled during the freeze (#725's open game stays open):
+    /// the end has no reader, so it is not sent to wait for the next batch,
+    /// and a later end says nothing either.
+    #[test]
+    fn a_resume_studio_is_no_longer_reading_is_not_told() {
+        let mut notice = FreezeNotice::default();
+        assert!(notice.on_hang(hang(20)).is_some());
+        assert_eq!(notice.on_resumed(Duration::from_secs(40), false), None);
+        assert_eq!(notice.on_resumed(Duration::from_secs(5), true), None);
     }
 }

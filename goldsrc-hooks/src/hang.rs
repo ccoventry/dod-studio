@@ -424,7 +424,7 @@ fn watch() {
             }
             Event::Resumed(stalled) => {
                 RESUMED.fetch_add(1, Ordering::Relaxed);
-                if let Some(label) = notice.on_resumed(stalled) {
+                if let Some(label) = notice.on_resumed(stalled, crate::events::studio_connected()) {
                     crate::events::send(&label);
                 }
                 unsafe {
