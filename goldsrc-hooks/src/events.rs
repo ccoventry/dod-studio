@@ -32,7 +32,9 @@
 //! tag, so a marker parser ignores it and a logger can note it.
 //!
 //! Same access rules as the inbound pipe (`remote.rs`): no remote clients,
-//! the default security descriptor. On by default;
+//! the default security descriptor, and one instance kept for the game's
+//! life, never shared with a pipe something else made first (#2265). On by
+//! default;
 //! `GOLDSRC_HOOKS_EVENTS=0` turns it off.
 
 use std::sync::OnceLock;
@@ -246,10 +248,11 @@ mod server {
         use std::time::Duration;
 
         use windows_sys::Win32::Foundation::{
-            CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
-            INVALID_HANDLE_VALUE,
+            ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
         };
-        use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_OUTBOUND, WriteFile};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_OUTBOUND, WriteFile,
+        };
         use windows_sys::Win32::System::Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
             PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -289,7 +292,9 @@ mod server {
             }
         }
 
-        /// The pipe's one instance, or `INVALID_HANDLE_VALUE`.
+        /// The pipe's one instance, or `INVALID_HANDLE_VALUE`, also when
+        /// anything else made the name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`):
+        /// then nothing is served rather than shared (#2265).
         pub fn make_pipe(name: &str) -> HANDLE {
             let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
             // Safety: a NUL-terminated name and plain flags; the default
@@ -297,7 +302,7 @@ mod server {
             unsafe {
                 CreateNamedPipeW(
                     wide.as_ptr(),
-                    PIPE_ACCESS_OUTBOUND,
+                    PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                     1,
                     64 * 1024,
@@ -309,23 +314,26 @@ mod server {
         }
 
         /// One reader at a time: accept, write the backlog and then every
-        /// new line until a write fails or the reader is seen gone, repeat.
+        /// new line until a write fails or the reader is seen gone, repeat,
+        /// on one pipe instance that stays for the game's life. Closing it
+        /// between readers would leave the name free for another process to
+        /// make, and the hook's next create would fail (#2265).
         pub fn serve(receiver: Receiver<String>) {
             let name = events_pipe_name(unsafe { GetCurrentProcessId() });
             unsafe { crate::debug::report(&format!("events: serving {name} (#434)")) };
+            let pipe = make_pipe(&name);
+            if pipe == INVALID_HANDLE_VALUE {
+                unsafe {
+                    crate::debug::report(&format!(
+                        "events: could not create {name} (error {}); Studio reads qconsole.log instead",
+                        GetLastError()
+                    ))
+                };
+                return;
+            }
             // A line taken off the channel but not yet written.
             let mut retry: VecDeque<String> = VecDeque::new();
             loop {
-                let pipe = make_pipe(&name);
-                if pipe == INVALID_HANDLE_VALUE {
-                    unsafe {
-                        crate::debug::report(&format!(
-                            "events: could not create {name} (error {}); Studio reads qconsole.log instead",
-                            GetLastError()
-                        ))
-                    };
-                    return;
-                }
                 // Safety: our own handle; blocks until a reader opens the pipe.
                 let connected = unsafe {
                     ConnectNamedPipe(pipe, std::ptr::null_mut()) != 0
@@ -359,11 +367,9 @@ mod server {
                     CONNECTED.store(false, Ordering::Relaxed);
                     unsafe { crate::debug::report("events: Studio disconnected") };
                 }
-                // Safety: our own handle, done with.
-                unsafe {
-                    DisconnectNamedPipe(pipe);
-                    CloseHandle(pipe);
-                }
+                // Safety: our own handle; frees the instance for the next
+                // reader.
+                unsafe { DisconnectNamedPipe(pipe) };
             }
         }
     }

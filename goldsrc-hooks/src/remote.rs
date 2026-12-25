@@ -21,6 +21,11 @@
 //! SYSTEM) may write to it -- the same people who can type into the console.
 //! No network port is opened.
 //!
+//! Its one instance is made once and kept for the game's life, so no other
+//! process can make the name between two clients; one that made it first is
+//! not shared (`FILE_FLAG_FIRST_PIPE_INSTANCE`), and the hook then serves no
+//! commands that session (#2265).
+//!
 //! It only exists in a game launched by Studio, the only way this DLL is
 //! loaded. On by default; `GOLDSRC_HOOKS_REMOTE=0` turns it off.
 //!
@@ -120,10 +125,11 @@ mod server {
     use std::sync::mpsc::Sender;
 
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
-        INVALID_HANDLE_VALUE,
+        ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
-    use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, ReadFile,
+    };
     use windows_sys::Win32::System::Pipes::{
         ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -132,8 +138,10 @@ mod server {
 
     use super::*;
 
-    /// The pipe's one instance, or `INVALID_HANDLE_VALUE`. A client can open
-    /// it from here on, before [`next_message`] waits for one.
+    /// The pipe's one instance, or `INVALID_HANDLE_VALUE`, also when anything
+    /// else made the name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`): then
+    /// nothing is served rather than shared (#2265). A client can open it from
+    /// here on, before [`next_message`] waits for one.
     pub(super) fn make_pipe(name: &str) -> HANDLE {
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
         // Safety: a NUL-terminated name and plain flags; the default
@@ -141,7 +149,7 @@ mod server {
         unsafe {
             CreateNamedPipeW(
                 wide.as_ptr(),
-                PIPE_ACCESS_INBOUND,
+                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 0,
@@ -189,31 +197,31 @@ mod server {
         message
     }
 
-    /// One client at a time: accept, read to the end, queue, repeat.
+    /// One client at a time: accept, read to the end, queue, repeat, on one
+    /// pipe instance that stays for the game's life. Closing it between
+    /// clients would leave the name free for another process to make, and
+    /// the hook's next create would fail (#2265).
     pub(super) fn serve(sender: Sender<String>) {
         let name = pipe_name(unsafe { GetCurrentProcessId() });
         unsafe { crate::debug::report(&format!("remote: listening on {name} (#413)")) };
+        let pipe = make_pipe(&name);
+        if pipe == INVALID_HANDLE_VALUE {
+            unsafe {
+                crate::debug::report(&format!(
+                    "remote: could not create {name} (error {}); no commands from Studio this session",
+                    GetLastError()
+                ))
+            };
+            return;
+        }
         loop {
-            let pipe = make_pipe(&name);
-            if pipe == INVALID_HANDLE_VALUE {
-                unsafe {
-                    crate::debug::report(&format!(
-                        "remote: could not create {name} (error {}); no commands from Studio this session",
-                        GetLastError()
-                    ))
-                };
-                return;
-            }
             for command in commands_in(&next_message(pipe)) {
                 if sender.send(command).is_err() {
                     return;
                 }
             }
-            // Safety: our own handle, done with.
-            unsafe {
-                DisconnectNamedPipe(pipe);
-                CloseHandle(pipe);
-            }
+            // Safety: our own handle; frees the instance for the next client.
+            unsafe { DisconnectNamedPipe(pipe) };
         }
     }
 
