@@ -386,10 +386,17 @@ describe('createBatchCatchUp', () => {
     const note = (at) => async () => { marking[at] = isCatchUpMarking(); return true; };
     const d = demos();
     const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [batch(d)], waiting_for_game: false })) });
-    const c = createBatchCatchUp({ getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io,
-      resumeIo: { confirm: note('asked'), toast: vi.fn(), showHighlights: vi.fn() }, startCapture: note('started') });
+    let c;
+    const startCapture = async () => {
+      await note('started')();
+      // An empty second answer from the backend changes nothing.
+      await c.applyBatches([]);
+      await note('answeredAgain')();
+    };
+    c = createBatchCatchUp({ getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io,
+      resumeIo: { confirm: note('asked'), toast: vi.fn(), showHighlights: vi.fn() }, startCapture });
     await c.start();
-    expect(marking).toEqual({ asked: true, started: false });
+    expect(marking).toEqual({ asked: true, started: false, answeredAgain: false });
     expect(isCatchUpMarking()).toBe(false);
   });
 
