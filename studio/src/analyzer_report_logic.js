@@ -64,6 +64,15 @@ export function playerClientId(player) {
   return isConnected(player) ? player.connection.Connected.client_id : null;
 }
 
+/**
+ * Each life's length in seconds, from a player's cached `mortality` changes:
+ * each death is paired with the spawn before it. The rules are the analyzer's
+ * (`tally_lives` in analysis/src/mortality.rs), so Studio's report and
+ * dod-studio-cli agree (#2251): a second spawn before a death keeps the first,
+ * a death with no spawn starts no life, and a death stamped before its spawn
+ * is left out. The analyzer's list alternates Alive and Dead today, so these
+ * rules keep the two implementations in step rather than changing any report.
+ */
 export function mortalityLifespans(mortality) {
   if (!mortality || mortality.length === 0) return [];
   const spans = [];
@@ -71,7 +80,7 @@ export function mortalityLifespans(mortality) {
   for (const change of mortality) {
     const [time, state] = change;
     const secs = durSecs(time.viewdemo_offset);
-    if (state === 'Alive') aliveAt = secs;
+    if (state === 'Alive') aliveAt ??= secs;
     else if (state === 'Dead' && aliveAt !== null) {
       if (secs >= aliveAt) spans.push(secs - aliveAt);
       aliveAt = null;
