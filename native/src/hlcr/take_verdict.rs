@@ -68,6 +68,7 @@ pub const TIME_SLACK_SECS: f64 = clip_verdict::SHORT_TOLERANCE_SECS;
 /// Render tab calls fine. The owner's to confirm once it is measured on
 /// real takes (#2387's test step).
 pub const OBS_SLACK_SHARE: f64 = take_length::SHORT_SHARE;
+/// The least [`OBS_SLACK_SHARE`] allows: the Render tab's `take_length::SHORT_MIN_SECONDS`.
 pub const OBS_SLACK_MIN_SECS: f64 = take_length::SHORT_MIN_SECONDS;
 
 /// The owner's picks today: every one keeps the take Captured.
