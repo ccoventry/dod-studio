@@ -45,12 +45,21 @@ pub fn capture_hook_dll_missing(
     hlae_path: String,
     goldsrc_hooks_dll_path: Option<String>,
 ) -> Option<String> {
-    let cfg = PatcherConfig {
+    require_hook_dll(&hook_dll_config(hlae_path, goldsrc_hooks_dll_path)).err()
+}
+
+/// A config with only the two paths the hook DLL lookup reads, the override
+/// passed through `allowed_hook_dll` as `config_from_payload` passes it, so
+/// an early check looks where its batch or watch would.
+pub(crate) fn hook_dll_config(
+    hlae_path: String,
+    goldsrc_hooks_dll_path: Option<String>,
+) -> PatcherConfig {
+    PatcherConfig {
         hlae_path,
         goldsrc_hooks_dll_path: crate::updater_manager::allowed_hook_dll(goldsrc_hooks_dll_path),
         ..PatcherConfig::default()
-    };
-    require_hook_dll(&cfg).err()
+    }
 }
 
 /// Every capture batch needs DoD Studio's hook DLL: without it the game

@@ -174,6 +174,22 @@ fn needs_hook_dll(config: &native::patch::PatcherConfig) -> Result<(), String> {
     ))
 }
 
+/// Watch in Game's first check (`hook_dll_check.js`), ahead of its Google
+/// Drive question and copy, which a watch refused for its hook DLL never
+/// needed: the refusal `plan` would give for a watch with these two paths,
+/// logged as a refused watch is, or nothing when the hook DLL is found.
+/// `needs_hook_dll` in the plan stays the guard.
+#[tauri::command(async)]
+pub fn watch_hook_dll_missing(
+    hlae_path: String,
+    goldsrc_hooks_dll_path: Option<String>,
+) -> Option<String> {
+    let config = crate::capture_guards::hook_dll_config(hlae_path, goldsrc_hooks_dll_path);
+    let why = needs_hook_dll(&config).err()?;
+    log_markdown(&text::failed(&why, Duration::ZERO));
+    Some(why)
+}
+
 /// The payload's highlight planned as a capture and written as a watch's
 /// batch file. Its demo plays from a trimmed or converted copy when the game
 /// needs one, made as Launch Preview makes it (#207, #1549).
@@ -697,6 +713,22 @@ mod tests {
         assert!(err.contains("Watch in Game needs it"), "{err}");
         std::fs::write(&dll, b"dll").unwrap();
         assert!(needs_hook_dll(&config).is_ok());
+    }
+
+    /// The early check Watch in Game makes gives the plan's own text, and
+    /// nothing once the file is there (#2409's review).
+    #[test]
+    fn the_early_check_gives_the_plans_text() {
+        let dir = crate::test_support::Scratch::new("watch_early_hook_dll");
+        let hlae = dir.path().join("HLAE.exe").display().to_string();
+        let dll = dir.path().join(native::patch::batch_reuse::HOOK_DLL_NAME);
+        let dll = dll.display().to_string();
+        let config = crate::capture_guards::hook_dll_config(hlae.clone(), Some(dll.clone()));
+        let early = watch_hook_dll_missing(hlae.clone(), Some(dll.clone()));
+        assert_eq!(early, needs_hook_dll(&config).err());
+        assert!(early.unwrap().contains("Watch in Game needs it"));
+        std::fs::write(&dll, b"dll").unwrap();
+        assert_eq!(watch_hook_dll_missing(hlae, Some(dll)), None);
     }
 
     #[test]

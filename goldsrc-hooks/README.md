@@ -574,8 +574,8 @@ before launch; no file, no test -- no `hl.exe` is
 already running, and the install is one of the two movie installs. See the
 script's docstring for the steps and flags; `--check` runs only the refusal
 checks. `--at-launch` starts the demo from the launch command line
-(`+playdemo`) instead of over the pipe once the game is up, so its map loads
-before `config.cfg` runs, which matters for first-demo bugs (#546). Each `grab` closes the console window first
+(`+playdemo`) instead of over the pipe once the game is up, as a demo named
+at launch loads, which matters for first-demo bugs (#546). Each `grab` closes the console window first
 (`hideconsole`) so a stray key can't cover the screenshot; `grab <name> keep`
 or `--keep-console` grabs it as it is (#894).
 

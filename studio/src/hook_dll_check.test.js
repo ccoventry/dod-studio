@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 const hookDllMissing = vi.fn();
-vi.mock('./ipc_bridge.js', () => ({ hookDllMissing }));
+const watchHookDllMissing = vi.fn();
+vi.mock('./ipc_bridge.js', () => ({ hookDllMissing, watchHookDllMissing }));
 
-const { hookDllRefusal } = await import('./hook_dll_check.js');
+const { hookDllRefusal, watchHookDllRefusal } = await import('./hook_dll_check.js');
 
 const TEXT = "DoD Studio's hook DLL, dodstudio_goldsrc_hooks.dll, isn't in C:/Studio/goldsrc-hooks, ...";
 
@@ -14,7 +15,7 @@ function page(values) {
 }
 
 describe('the hook DLL check Start Capture Batch, Test Capture and the OBS test make first (#2409)', () => {
-  beforeEach(() => hookDllMissing.mockReset());
+  beforeEach(() => { hookDllMissing.mockReset(); watchHookDllMissing.mockReset(); });
   afterEach(() => { delete globalThis.document; });
 
   it("asks with Configuration's paths, trimmed, as batchSettingsPayload reads them", async () => {
@@ -40,6 +41,16 @@ describe('the hook DLL check Start Capture Batch, Test Capture and the OBS test 
   it('lets the batch go on when the check itself fails or answers nothing', async () => {
     hookDllMissing.mockResolvedValue(undefined);
     expect(await hookDllRefusal({ hlae_path: 'x' })).toBeNull();
+  });
+
+  it("asks Watch in Game's own check, worded for a watch, with the same paths", async () => {
+    page({ '#hlae-path-input': ' C:/HLAE/HLAE.exe ', '#goldsrc-hooks-dll-path-input': '' });
+    watchHookDllMissing.mockResolvedValue(TEXT);
+    expect(await watchHookDllRefusal()).toBe(TEXT);
+    expect(watchHookDllMissing).toHaveBeenCalledWith('C:/HLAE/HLAE.exe', null);
+    expect(hookDllMissing).not.toHaveBeenCalled();
+    watchHookDllMissing.mockResolvedValue(null);
+    expect(await watchHookDllRefusal()).toBeNull();
   });
 });
 
@@ -73,17 +84,14 @@ describe('the check comes before every slow step (#2409)', () => {
     expect(body).toMatch(/if \(noHookDll\) return stopWith\(noHookDll\);/);
   });
 
-  it('Test Capture: before the map check, Force Relaunch, Steam and its batch', () => {
+  // watch_in_game.test.js clicks both for real; this pins where canTry asks.
+  it('Test Capture and Watch in Game: in canTry, before the Google Drive question and copy', () => {
     const src = source('./watch_in_game.js');
-    const body = src.slice(src.indexOf('const testCapture = '));
-    const [check, ...later] = positions(body, [
-      'await hookDllRefusal(payload)',
-      'await gameIsOpen()',
-      'mapsReady(',
-      'runningGameForBatch(',
-      'ensureSteamReady()',
-      'runTestBatch(payload)',
-    ]);
-    later.forEach((at) => expect(check).toBeLessThan(at));
+    const body = src.slice(src.indexOf('const canTry = '));
+    const [check, drive] = positions(body, ['await firstCheck()', 'offerLocalCopies(']);
+    expect(check).toBeLessThan(drive);
+    expect(body).toMatch(/goOn = !stop && \(await offerLocalCopies\(/);
+    expect(src).toContain('canTry(streak, testNoHookDll)');
+    expect(src).toContain('canTry(streak, watchNoHookDll)');
   });
 });

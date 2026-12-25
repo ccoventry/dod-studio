@@ -896,6 +896,17 @@ export async function hookDllMissing(hlaePath, goldsrcHooksDllPath) {
     });
 }
 
+/** Watch in Game's refusal for a missing hook DLL with these paths, or null
+ *  when it's found (watch_in_game.rs, #2409). Resolves null when the check
+ *  itself fails: the watch's own plan still refuses. */
+export async function watchHookDllMissing(hlaePath, goldsrcHooksDllPath) {
+  return invoke("watch_hook_dll_missing", { hlaePath, goldsrcHooksDllPath })
+    .catch((err) => {
+      console.error("IPC Execution Error (watch_hook_dll_missing):", err);
+      return null;
+    });
+}
+
 /** Closes game `pid` and resolves once it has gone (#666). */
 export async function closeRunningGame(pid) {
   return invoke("close_running_game", { pid })

@@ -331,6 +331,7 @@ pub fn run() {
             obs_test_manager::obs_test_cancel,
             obs_test_manager::obs_test_delete_take,
             watch_in_game::watch_in_game,
+            watch_in_game::watch_hook_dll_missing,
             launch_obs,
             launch_standalone_game,
             read_cfg_commands,
