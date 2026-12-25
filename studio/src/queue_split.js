@@ -29,10 +29,13 @@ import { STRINGS } from './strings.js';
  *   getDemos() the queue, removeDemo(demo) take one row out of it,
  *   scan(paths, opts) main.js's triggerAutoScan, getTakeIndex() the
  *   project's take index, refreshQueue() redraw the queue and the selected
- *   demo and mark the project changed, and pickedDemosPresent()
- *   project_demos.js's missing/changed check.
+ *   demo and mark the project changed, pickedDemosPresent()
+ *   project_demos.js's missing/changed check, and replaceInGroup(gone,
+ *   replacement) demo_groups.js's replacePart.
  */
-export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, refreshQueue, pickedDemosPresent }) {
+export function createQueueSplit({
+  getDemos, removeDemo, scan, getTakeIndex, refreshQueue, pickedDemosPresent, replaceInGroup = () => {},
+}) {
   // The queue's line and bar (queue_progress.js) say how the split is going,
   // the scan of the maps it writes included (#951); `update(SplitProgress)`,
   // when given, also feeds the row's own bar.
@@ -105,6 +108,16 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
       await scan(written.map((w) => w.path), {
         pickedFiles: true,
         within: nest(place, [SPLIT_SHARE, 100], `${line}: ${STRINGS.MAIN.QUEUE_SPLIT_ADDING}`),
+        // The original stood for its first map only, so the piece written
+        // for map 0 is the same part: it takes the original's place in its
+        // demo group inside the scan, before the scan's match grouping would
+        // ask to group the parts again (#2263), as Repair & Split's does
+        // (queue_repair.js); later maps' pieces are rows of their own.
+        beforeGrouping: (added) => {
+          const first = written.find((w) => w.index === 0);
+          const piece = first && added.find((d) => samePath(d.path, first.path));
+          if (piece) replaceInGroup(demo, piece);
+        },
       });
       carryWork(demo, written);
     } finally {
