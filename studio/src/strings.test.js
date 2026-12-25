@@ -165,6 +165,12 @@ describe('what finishing clips still needs (#440)', () => {
     expect(S.status({ ...both, folder: false })).toBe('Clips not finished yet: Studio needs FFmpeg. Set it up, then use the Render tab.');
   });
 
+  it('retries the rows Render While Capturing left failed, which a scan would not', () => {
+    const text = S.toast({ ffmpeg: true, folder: false, copy: false, failedRows: true }, 2);
+    expect(text).toContain('Then tick the failed rows in the Render tab, press Retry, and press Start Render Batch.');
+    expect(text).not.toContain('Scan for Takes');
+  });
+
   it('counts one clip as one', () => {
     expect(S.toast(both, 1)).toMatch(/^1 clip was captured, but not made into a finished video yet:/);
   });

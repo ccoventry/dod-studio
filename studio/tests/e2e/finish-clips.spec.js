@@ -190,6 +190,13 @@ test('Render While Capturing with no export folder says so once the batch ends, 
   await page.evaluate(() => { window.__testExportDirs = []; });
   await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), batch);
   await expect(warnings(page)).toContainText('Studio needs an export folder.');
+  await expect(warnings(page)).toContainText('press Scan for Takes');
+  // With the folder but no FFmpeg, its clips are failed rows: they need Retry.
+  await page.evaluate(() => { window.__testExportDirs = ['E:\\exports']; });
+  await missingFfmpeg(page);
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), batch);
+  await expect(warnings(page)).toHaveCount(1);
+  await expect(warnings(page)).toContainText('press Retry');
   expect(await invocations(page, 'queue_render_batch')).toEqual([]);
 });
 
@@ -197,6 +204,9 @@ test('a Custom codec with no arguments is said before anything else that is miss
   await gotoHarness(page);
   await missingFfmpeg(page);
   await page.selectOption('#config-finish-clips', 'finish');
+  // The last batch's message goes, whatever this one stops at.
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toContainText('Studio needs FFmpeg.');
   await page.selectOption('#render-codec-select', 'custom');
   await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
   await expect(warnings(page)).toContainText('the Custom codec has no FFmpeg arguments');

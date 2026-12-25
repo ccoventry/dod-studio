@@ -428,6 +428,7 @@ export async function requestFinishClips(verified, captureMode) {
   const renderedAlready = reason === 'rendered_while_capturing';
   if (reason && !renderedAlready) return;
 
+  needsToast?.remove(); // the last batch's
   const exportDirs = exportDirsNow();
   const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
   if (codec === 'custom' && !customArgs) {
@@ -442,9 +443,11 @@ export async function requestFinishClips(verified, captureMode) {
     setFooter(STRINGS.FINISH_NEEDS.LOOKING_STATUS, null, { indeterminate: true });
   }
   const needs = await finishNeedsNow(codec, exportDirs);
-  needsToast?.remove();
   if (needs) {
-    showFinishNeeds(needs, folders.length);
+    // Render While Capturing queues nothing without an export folder, but
+    // with only FFmpeg missing each clip is a failed row by now.
+    const failedRows = renderedAlready && !needs.folder;
+    showFinishNeeds({ ...needs, failedRows }, folders.length);
     return;
   }
   if (renderedAlready) return;

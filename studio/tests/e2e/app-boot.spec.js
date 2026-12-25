@@ -115,6 +115,10 @@ test('FFmpeg gone by the end of a batch shows in the strip as well as the messag
   });
   await expect(page.locator('#toast-container')).toContainText('1 clip was captured, but not made into a finished video yet');
   await expect(finish).toHaveText('Finish: needs FFmpeg');
+  // Its button works from any page: here, the Demo Analyzer.
+  await page.locator('.nav-tab-btn[data-nav="demo-analyzer"]').click();
+  await page.getByRole('button', { name: 'Set it up' }).click();
+  await expect(page.locator('#ffmpeg-override-path-input')).toBeFocused();
 });
 
 test('settings that fail to load never show finishing clips as on (#440)', async ({ page }) => {

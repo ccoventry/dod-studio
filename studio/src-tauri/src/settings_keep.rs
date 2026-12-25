@@ -110,7 +110,8 @@ fn as_written<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error
     serde_json::from_str(&serde_json::to_string(value)?)
 }
 
-/// The defaults, with each saved value laid over them that still parses.
+/// The defaults (`defaults_for_existing_install`), with each saved value laid
+/// over them that still parses.
 /// A value that doesn't is left as the default; inside an object (the
 /// Players table) only the field that fails is. A field the file doesn't
 /// have then gets its serde default, as the strict parse gives it, not
