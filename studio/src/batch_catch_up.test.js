@@ -381,15 +381,15 @@ describe('createBatchCatchUp', () => {
     expect(isCatchUpPending()).toBe(false);
   });
 
-  it('has nothing left to mark once it offers to capture the rest (#1993)', async () => {
-    const marking = [];
-    const note = () => { marking.push(isCatchUpMarking()); };
+  it('holds the rows until Start Capture runs for the rest, not only until the offer (#1993)', async () => {
+    const marking = {};
+    const note = (at) => async () => { marking[at] = isCatchUpMarking(); return true; };
     const d = demos();
     const io = fakeIo({ catchUp: vi.fn(async () => ({ batches: [batch(d)], waiting_for_game: false })) });
-    const c = createBatchCatchUp({ resume: { ...fakeResume(), offer: vi.fn(async () => note()) }, getDemos: () => d, getTakeIndex: () => ({}),
-      getSessionPath: () => null, onStatusChange: note, io });
+    const c = createBatchCatchUp({ getDemos: () => d, getTakeIndex: () => ({}), getSessionPath: () => null, onStatusChange: vi.fn(), io,
+      resumeIo: { confirm: note('asked'), toast: vi.fn(), showHighlights: vi.fn() }, startCapture: note('started') });
     await c.start();
-    expect(marking).toEqual([true, false]);
+    expect(marking).toEqual({ asked: true, started: false });
     expect(isCatchUpMarking()).toBe(false);
   });
 
