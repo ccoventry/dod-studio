@@ -204,10 +204,12 @@ pub fn with_mortality_detection(state: &mut AnalyzerState, event: &AnalyzerEvent
 }
 
 /// Ends the life of every player who is alive but no longer connected, at
-/// the current time. A player who leaves alive is no longer living in the
-/// demo, so the time away is no part of that life, and the spawn after a
-/// rejoin starts a new one (#2364). This ends the life only: a death is
-/// counted from the scoreboard, not from mortality.
+/// the current time, and with it the life's kill streak, as a death ends
+/// both. A player who leaves alive is no longer living in the demo, so the
+/// time away is no part of that life, and the spawn after a rejoin starts a
+/// new one (#2364): the kills on either side of the time away are two
+/// highlights, not one. This ends the life only: a death is counted from the
+/// scoreboard, not from mortality.
 fn end_lives_of_players_who_left(state: &mut AnalyzerState) {
     let now = &state.current_time;
     for player in state
@@ -217,6 +219,7 @@ fn end_lives_of_players_who_left(state: &mut AnalyzerState) {
         .filter(|player| player.is_alive())
     {
         player.mortality_changed(MortalityChange::new(now.clone(), Mortality::Dead));
+        crate::kill::end_kill_streak(player);
     }
 }
 
@@ -268,6 +271,114 @@ mod tests {
             panic!("DeathMsg did not parse");
         };
         with_mortality_detection(state, &AnalyzerEvent::UserMessage(msg));
+    }
+
+    /// `killer` (wire index) kills `victim` with `weapon` (10 a Garand, 14 a
+    /// stick grenade), through the analyzers in `run_analyzers`' order:
+    /// mortality, then kill streaks.
+    fn kill(state: &mut AnalyzerState, killer: u8, victim: u8, weapon: u8) {
+        let Ok(msg) = UserMessage::new(b"DeathMsg", &[killer, victim, weapon]) else {
+            panic!("DeathMsg did not parse");
+        };
+        let event = AnalyzerEvent::UserMessage(msg);
+        crate::player::use_player_updates(state, &event);
+        with_mortality_detection(state, &event);
+        crate::kill::use_kill_streak_updates(state, &event);
+    }
+
+    /// Puts `a` with the Allies and `b` with the Axis, so a's kills of b are
+    /// no team kills.
+    fn on_teams(state: &mut AnalyzerState) {
+        for player in &mut state.players {
+            player.team = Some(if player.name == "a" {
+                dod::Team::Allies
+            } else {
+                dod::Team::Axis
+            });
+        }
+    }
+
+    /// The kill count of each of `name`'s streaks that has kills.
+    fn streaks_of(state: &AnalyzerState, name: &str) -> Vec<usize> {
+        let Some(player) = state.players.iter().find(|p| p.name == name) else {
+            panic!("no player {name}");
+        };
+        player
+            .kill_streaks
+            .iter()
+            .map(|s| s.kills.len())
+            .filter(|&kills| kills > 0)
+            .collect()
+    }
+
+    /// A scores at 20 s, leaves alive at 30 s, rejoins into `rejoin_slot`
+    /// at 90 s, spawns at 95 s and scores again at 100 s.
+    fn kills_either_side_of_a_leave(rejoin_slot: u8) -> AnalyzerState {
+        let mut state = AnalyzerState::default();
+        join(&mut state, 0, 1, "a");
+        join(&mut state, 1, 2, "b");
+        on_teams(&mut state);
+        at(&mut state, 10);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 20);
+        kill(&mut state, 1, 2, 10);
+        at(&mut state, 30);
+        leave(&mut state, 0);
+        at(&mut state, 90);
+        join(&mut state, rejoin_slot, 1, "a");
+        at(&mut state, 95);
+        p_status(&mut state, rejoin_slot + 1, 0);
+        at(&mut state, 100);
+        kill(&mut state, rejoin_slot + 1, 2, 10);
+        state
+    }
+
+    /// Leaving alive ends the kill streak with the life, as a death does, so
+    /// the kills either side of the time away are two highlights (#2364).
+    #[test]
+    fn a_rejoin_into_the_same_slot_starts_a_new_kill_streak() {
+        let state = kills_either_side_of_a_leave(0);
+        assert_eq!(streaks_of(&state, "a"), [1, 1]);
+    }
+
+    /// A rejoin into another slot already started a streak of its own (the
+    /// slot rule in `kill.rs`); ending the streak at the leave changes nothing.
+    #[test]
+    fn a_rejoin_into_another_slot_still_has_two_kill_streaks() {
+        let state = kills_either_side_of_a_leave(2);
+        assert_eq!(streaks_of(&state, "a"), [1, 1]);
+    }
+
+    /// A grenade kill landing just after a rejoin's spawn, and soon after
+    /// the leave, is read against the life the leave ended (`kill.rs`'s
+    /// projectile rule), not the one before the player's last death.
+    #[test]
+    fn a_grenade_kill_just_after_a_rejoin_joins_the_life_the_leave_ended() {
+        let mut state = AnalyzerState::default();
+        join(&mut state, 0, 1, "a");
+        join(&mut state, 1, 2, "b");
+        on_teams(&mut state);
+        at(&mut state, 5);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 8);
+        kill(&mut state, 2, 1, 10);
+        at(&mut state, 10);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 20);
+        kill(&mut state, 1, 2, 10);
+        at(&mut state, 30);
+        leave(&mut state, 0);
+        at(&mut state, 31);
+        join(&mut state, 0, 1, "a");
+        at(&mut state, 32);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 33);
+        kill(&mut state, 1, 2, 14);
+        let Some(a) = state.players.iter().find(|p| p.name == "a") else {
+            panic!("no player a");
+        };
+        let sizes: Vec<usize> = a.kill_streaks.iter().map(|s| s.kills.len()).collect();
+        assert_eq!(sizes, [0, 2, 0], "{sizes:?}");
     }
 
     fn lifespans_of(state: &AnalyzerState, name: &str) -> Vec<Duration> {
