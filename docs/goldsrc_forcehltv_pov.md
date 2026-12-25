@@ -235,15 +235,23 @@ Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST. Both were recorded with `ds_
   HLTV and lets `+map` through; it does not matter, because forcehltv drops
   the type-3 frames that carry the recorder's presses.
 - A POV demo played as HLTV can stop partway with `CL_ParseServerMessage:
-  Illegible server message - svc_bad` and drop to the menu, although it plays
-  to the end as POV and scans as not damaged (`solifotw-greetz1` on
-  `dod_solitude2`, 5:35.53, PRE, twice; #2297). The cause in the HLTV stream
-  is not known. Repair has nothing to cut out of a file whose frames read to
-  the end, so for a POV recording the hook's damaged-demo notice says forced
-  HLTV doesn't work on it past there, that it isn't damage Repair can fix and
-  to try it with `dem_forcehltv 0`, and offers no Repair
-  (`goldsrc-hooks/src/demo_damage.rs`). The hook asks the look-ahead who made
-  the demo on the first frame after a forced load, so an HLTV recording, once
+  Illegible server message - svc_bad` and drop to the menu
+  (`solifotw-greetz1` on `dod_solitude2`, 5:35.53, PRE and POST; #2297).
+  Forced HLTV is not the cause: `viewdemo` stops at the same moment at
+  `dem_forcehltv 0` too, with `Server disconnected`; forced, it stops there
+  wherever the switch lands before it, and with HLAE's
+  `__mirv_fixforcehltv 0`. Only `playdemo`, or a `viewdemo` jump that clears
+  that moment, gets past it. What it trips on is in the recording: there a
+  run of updates is built on a packet more than 64 back (the engine keeps
+  64), and applied to that packet they come up entities short of the count
+  they declare; a copy with only those counts changed plays past. Why the
+  recording holds them is not known. The file's frames read to the end, so Repair has nothing to cut
+  out. For a POV recording the hook's notice says only where the demo
+  stopped ("This demo stopped playing at 5:35.53."), with no cause, no way
+  past and no Repair (`goldsrc-hooks/src/demo_damage.rs`). When the same
+  stop ends in `Server disconnected` or `UserMsg: Not Present on Client`
+  instead, the hook says nothing. The hook asks the look-ahead who made the
+  demo on the first frame after a forced load, so an HLTV recording, once
   read (about a second later), is reported as before.
 
 ## Follow-ups

@@ -27,34 +27,44 @@
 //! fine, so it gets its own line and its own event, `DEMO_ENTITY_LIMIT`, with
 //! no offer to repair it.
 //!
-//! ## A POV demo forced to play as HLTV
+//! ## A POV demo that stops under `dem_forcehltv 1`
 //!
 //! Under `dem_forcehltv 1` the demo player's server (`Core.dll`) builds what
 //! the client gets from the world it loaded, as HLTV: demo-only frames and
 //! the recorded view are dropped, the client data goes out empty and a
 //! `svc_director` joins the sign-on (`docs/goldsrc_forcehltv_pov.md`). A POV
 //! demo played that way can stop with `CL_ParseServerMessage: Illegible
-//! server message - svc_bad` partway, although it plays to the end as it was
-//! recorded (#2297). Repair can't fix that. Frame damage stops a `viewdemo`
-//! load first: the loader stops at the damage and the demo then ends there
-//! like a healthy one, never through `Host_Error` (below, #1394). Repair only
-//! cuts frame damage out, so it finds nothing to cut in a file whose frames
-//! read to the end (`analysis::repair::repair_demo` returns `NotDamaged`).
-//! The hook does not check the file itself, though: a file whose frames all
-//! read but whose content is bad (a cut or a splice that jumps
-//! `incoming_sequence`, or mis-encodes entity indices:
-//! `docs/goldsrc_demo_salvage.md`) also reaches the parser and stops there,
-//! at `dem_forcehltv 0` too. So a message-parser end while the demo playing
-//! was loaded with `dem_forcehltv 1` (`forcehltv_now::loaded_forced`) and is
-//! a POV recording gets its own line and its own event, `DEMO_FORCED_HLTV`:
-//! forced HLTV doesn't work on it past there, it isn't damage that Repair
-//! can fix, and to try it with `dem_forcehltv 0`. Who made the demo is
-//! `lookahead::recording`, which the first frame after a forced load asks
-//! for, so the look-ahead's read has landed about a second later; the stop
-//! reads it on the frame after the end. A spectator's or a proxy's
-//! recording, once the hook has read it, plays as HLTV either way, so its
-//! parser end is reported as damage, as before. A stop in that first second,
-//! or after a read that failed, counts as a POV recording's.
+//! server message - svc_bad` partway (#2297). Forced HLTV is not what stops
+//! it: the demo in #2297 stops at the same moment under `viewdemo` at
+//! `dem_forcehltv 0` too, there with `Server disconnected`; forced, it stops
+//! there wherever the switch lands before it, and with HLAE's own forcehltv
+//! fix off. Only `playdemo`, or a `viewdemo` jump that clears that moment,
+//! gets past it. What it trips on is in the recording: there a run of
+//! updates is built on a packet more than 64 back (the engine keeps 64),
+//! and applied to that packet they come up entities short of the count
+//! they declare (measured in the file on the PC; a copy with only those
+//! counts changed plays past). Why the recording holds them is not known.
+//!
+//! The file's frames read to the end, so Repair, which only cuts frame
+//! damage out, finds nothing to cut (`analysis::repair::repair_demo` returns
+//! `NotDamaged`); and frame damage stops a `viewdemo` load first: the loader
+//! stops at the damage and the demo then ends there like a healthy one,
+//! never through `Host_Error` (below, #1394). So a message-parser end while
+//! the demo playing was loaded with `dem_forcehltv 1`
+//! (`forcehltv_now::loaded_forced`) and is a POV recording gets its own line
+//! and its own event, `DEMO_FORCED_HLTV`, and no Repair. The line says only
+//! where the demo stopped: it names no cause, since forced HLTV isn't it,
+//! offers no way past, and calls the file neither damaged nor sound, since
+//! the hook doesn't check it (a cut or a splice whose frames all read but
+//! whose content is bad, one that jumps `incoming_sequence` or mis-encodes
+//! entity indices, also stops in the parser: `docs/goldsrc_demo_salvage.md`).
+//! Who made the demo is `lookahead::recording`, which the first frame after
+//! a forced load asks for, so the look-ahead's read has landed about a
+//! second later; the stop reads it on the frame after the end. A
+//! spectator's or a proxy's recording, once the hook has read it, plays as
+//! HLTV either way, so its parser end is reported as damage, as before. A
+//! stop in that first second, or after a read that failed, counts as a POV
+//! recording's.
 //!
 //! ## `viewdemo`
 //!
@@ -79,8 +89,12 @@
 //!   than naming the demo played before it.
 //! - A file whose frames all read but whose content is bad (above): its
 //!   parser end under `viewdemo` is reported as damage at `dem_forcehltv 0`,
-//!   though Repair finds nothing to cut in it, and as forced HLTV at
-//!   `dem_forcehltv 1`, where trying it at 0 doesn't help.
+//!   though Repair finds nothing to cut in it, and gets the line that says
+//!   only where it stopped at `dem_forcehltv 1`.
+//! - The #2297 stop when it ends some other way: `Server disconnected` under
+//!   `viewdemo` at `dem_forcehltv 0`, or `UserMsg: Not Present on Client`
+//!   (seen on a seek across that moment): neither is one of [`REASONS`], so
+//!   the demo just drops to the menu with no line.
 //!
 //! ## The hook
 //!
@@ -232,8 +246,8 @@ enum Cause {
     /// One of [`LIMITS`].
     EntityLimit,
     /// One of [`REASONS`] from the message parser while the demo playing was
-    /// loaded with `dem_forcehltv 1`, in a POV recording: not damage that
-    /// Repair can fix (see the module doc).
+    /// loaded with `dem_forcehltv 1`, in a POV recording: its line says only
+    /// where the demo stopped, with no Repair (see the module doc).
     ForcedHltv,
 }
 
@@ -265,11 +279,10 @@ const ENTITY_NOTICE: &str = "This demo stopped playing at {at}: it shows more \
 /// the lower one (#207).
 const ENTITY_HINT_PRE: &str = " It plays on the 25th Anniversary engine, which holds more.";
 
-/// The console line for [`Cause::ForcedHltv`]. `{at}` is the demo time.
-const FORCED_HLTV_NOTICE: &str = "This demo stopped playing at {at} while forced to play \
-                                  as HLTV (dem_forcehltv 1): forced HLTV doesn't work on it \
-                                  past there. It isn't damage that Repair can fix; try it \
-                                  with dem_forcehltv 0.";
+/// The console line for [`Cause::ForcedHltv`]. `{at}` is the demo time. Only
+/// where it stopped: forced HLTV is not the cause and nothing known gets a
+/// `viewdemo` past that moment (see the module doc).
+const FORCED_HLTV_NOTICE: &str = "This demo stopped playing at {at}.";
 
 /// `{at}` when the demo's clock could not be read.
 const UNKNOWN_TIME: &str = "an unknown time";
@@ -637,7 +650,8 @@ fn report(mut damage: Damage) {
     if damage.cause == Cause::ForcedHltv {
         damage.cause = as_recorded(damage.cause, crate::lookahead::recording());
         forced = if damage.cause == Cause::ForcedHltv {
-            " under dem_forcehltv 1, not damage Repair can fix (#2297)"
+            " under dem_forcehltv 1, in a POV recording: told only where it stopped, \
+             no Repair (#2297)"
         } else {
             " under dem_forcehltv 1, but a spectator's recording: reported as damage, \
              as before (#2297)"
@@ -940,20 +954,16 @@ mod tests {
     }
 
     #[test]
-    fn the_forced_hltv_notice_says_repair_cannot_fix_it_and_to_try_it_at_0() {
+    fn the_forced_hltv_notice_says_only_where_the_demo_stopped() {
         for pre in [true, false] {
             let line = notice(Cause::ForcedHltv, pre, "5:35.53");
-            assert!(line.contains("5:35.53"), "{line}");
-            assert!(line.contains("doesn't work on it past there"), "{line}");
-            assert!(line.contains("isn't damage that Repair can fix"), "{line}");
-            assert!(line.contains("try it with dem_forcehltv 0"), "{line}");
-            assert!(line.contains("dem_forcehltv 1"), "{line}");
-            // The hook doesn't check the file, so the line doesn't say it
-            // is sound, nor that it is damaged.
-            assert!(!line.contains("not damaged"), "{line}");
-            assert!(!line.contains("is damaged"), "{line}");
-            assert!(!line.contains("as it was recorded"), "{line}");
-            assert!(!line.contains('\n'));
+            assert_eq!(line, "This demo stopped playing at 5:35.53.");
+            // Forced HLTV isn't the cause, nothing known gets a viewdemo
+            // past there, and the hook doesn't check the file: no cause, no
+            // way past, neither damaged nor sound.
+            for word in ["HLTV", "forcehltv", "damage", "Repair", "playdemo", "try"] {
+                assert!(!line.contains(word), "{word}: {line}");
+            }
         }
     }
 
