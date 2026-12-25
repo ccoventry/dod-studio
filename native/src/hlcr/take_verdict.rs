@@ -573,6 +573,15 @@ fn longer_file(
     )
 }
 
+/// Whether `gap_secs` runs past `slack_secs`, compared in whole
+/// milliseconds. Both lengths come from demo times or file headers, so a gap
+/// exactly at the slack (0.53 s of a 1.03 s span) rarely subtracts to the
+/// decimal it looks like; to the millisecond, a take at the slack is judged as
+/// at it, and its reason line can't show a refused gap as the slack itself.
+fn past(gap_secs: f64, slack_secs: f64) -> bool {
+    (gap_secs * 1000.0).round() > (slack_secs * 1000.0).round()
+}
+
 /// The game's span in video seconds: stop less start on the demo clock,
 /// through the plan's `video_secs`, which takes off what its sped-up
 /// stretches save and adds the lead-in an OBS plan holds (#2357), so the
@@ -623,13 +632,13 @@ fn check_movie(
         _ => game.and_then(|g| span_video_secs(g, plan)),
     };
     if let (Some(game_secs), Sound::Finished(Some(sound_secs))) = (game_secs, movie.sound) {
-        if game_secs - sound_secs > TIME_SLACK_SECS {
+        if past(game_secs - sound_secs, TIME_SLACK_SECS) {
             return Err(Refusal::SoundShort {
                 sound_secs,
                 game_secs,
             });
         }
-        let longer = (sound_secs - game_secs > TIME_SLACK_SECS).then_some(Longer::Sound {
+        let longer = past(sound_secs - game_secs, TIME_SLACK_SECS).then_some(Longer::Sound {
             sound_secs,
             game_secs,
         });
@@ -691,14 +700,14 @@ fn check_obs(
     // isn't judged here, as before #1674; the Render tab still checks it.
     let expected = game.and_then(|g| span_video_secs(g, plan));
     if let (Measure::Known(video_secs), Some(expected_secs)) = (obs.video, expected) {
-        if expected_secs - video_secs > OBS_SHORT_SLACK_SECS {
+        if past(expected_secs - video_secs, OBS_SHORT_SLACK_SECS) {
             return Err(Refusal::ObsVideoShort {
                 video_secs,
                 expected_secs,
             });
         }
         let longer =
-            (video_secs - expected_secs > OBS_LONGER_NOTE_SECS).then_some(Longer::ObsVideo {
+            past(video_secs - expected_secs, OBS_LONGER_NOTE_SECS).then_some(Longer::ObsVideo {
                 video_secs,
                 expected_secs,
             });

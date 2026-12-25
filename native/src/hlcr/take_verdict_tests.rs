@@ -386,11 +386,104 @@ fn an_obs_take_more_than_two_seconds_longer_is_captured_with_a_note() {
 }
 
 #[test]
+fn an_obs_take_at_a_slack_is_judged_as_at_it_whatever_the_demo_times_subtract_to() {
+    // Demo times rarely subtract to the decimal they look like: 116.46 less
+    // 105.43 is 11.029999.. and 6.03 less 5.0 is 1.0300..02. To the
+    // millisecond, each of these is exactly at its slack.
+    let (mut evidence, _) = obs(10.53);
+    evidence.game = Some(summary(1000, 105.43, 116.46));
+    evidence.plan = Some(plan(11.03));
+    assert_eq!(notes(&evidence), vec![], "0.5 s short of 105.43..116.46");
+    assert_eq!(notes(&obs_of(1.03, 0.53)), vec![], "0.5 s short of 1.03 s");
+    assert_eq!(notes(&obs_of(1.02, 3.02)), vec![], "2 s over 1.02 s");
+    assert!(
+        matches!(
+            refusal(&obs_of(1.03, 0.529)),
+            Some(Refusal::ObsVideoShort {
+                video_secs,
+                ..
+            }) if video_secs == 0.529
+        ),
+        "0.501 s short of 1.03 s"
+    );
+}
+
+#[test]
+fn a_sound_at_the_time_slack_is_judged_as_at_it_whatever_the_frames_divide_to() {
+    // 107 frames at 100 fps less 0.82 s is 0.2500..01: exactly the slack.
+    let mut evidence = movie(Measure::Known(107), Sound::Finished(Some(0.82)));
+    evidence.game = Some(summary(107, 5.0, 6.07));
+    evidence.plan = Some(plan(1.07));
+    assert_eq!(notes(&evidence), vec![]);
+    evidence.files = movie(Measure::Known(107), Sound::Finished(Some(0.819))).files;
+    assert_eq!(
+        refusal(&evidence),
+        Some(Refusal::SoundShort {
+            sound_secs: 0.819,
+            game_secs: 1.07
+        })
+    );
+}
+
+/// An OBS take of a 10 s span whose plan holds `lead_secs` of OBS's
+/// lead-in (#2357), read from JSON as the plan file holds it.
+fn obs_led_in(lead_secs: Option<f64>, video_secs: f64) -> TakeEvidence {
+    let mut evidence = obs_of(10.0, video_secs);
+    evidence.plan = Some(
+        serde_json::from_value(serde_json::json!({
+            "length_secs": 10.0,
+            "kill_offsets_secs": [],
+            "lead_secs": lead_secs,
+        }))
+        .expect("a plan"),
+    );
+    evidence
+}
+
+#[test]
+fn an_obs_take_is_held_to_the_clip_and_its_lead_in() {
+    // A 1 s lead on a 10 s span: the file should run 11 s, the lead counted
+    // once, from the plan.
+    assert_eq!(notes(&obs_led_in(Some(1.0), 11.0)), vec![]);
+    assert_eq!(notes(&obs_led_in(Some(1.0), 10.5)), vec![], "at the slack");
+    assert_eq!(
+        refusal(&obs_led_in(Some(1.0), 10.49)),
+        Some(Refusal::ObsVideoShort {
+            video_secs: 10.49,
+            expected_secs: 11.0
+        })
+    );
+    assert_eq!(notes(&obs_led_in(Some(1.0), 13.0)), vec![]);
+    assert_eq!(
+        notes(&obs_led_in(Some(1.0), 13.01)),
+        vec![Note::LongerThanGame]
+    );
+    assert_eq!(notes(&obs_led_in(Some(0.0), 10.0)), vec![]);
+    assert_eq!(notes(&obs_led_in(None, 10.0)), vec![]);
+}
+
+#[test]
+fn a_refused_obs_take_with_a_lead_in_says_what_it_should_run() {
+    assert_eq!(
+        judge(&obs_led_in(Some(1.0), 10.49))
+            .not_captured_reason()
+            .as_deref(),
+        Some(
+            "The OBS file is 0.51 s shorter than it should be: 10.49 s of 11.00 s \
+             (the clip and OBS's lead-in)"
+        )
+    );
+}
+
+#[test]
 fn a_refused_obs_take_says_why_with_both_lengths() {
     let verdict = judge(&obs_of(11.04, 8.56));
     assert_eq!(
         verdict.not_captured_reason().as_deref(),
-        Some("The OBS file is 2.5 s shorter than what the game recorded: 8.56 s of 11.04 s")
+        Some(
+            "The OBS file is 2.48 s shorter than it should be: 8.56 s of 11.04 s \
+             (the clip and OBS's lead-in)"
+        )
     );
 }
 
