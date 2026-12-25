@@ -24,7 +24,18 @@ const els = {
   '#themed-confirm-cancel-btn': fakeElement(),
 };
 globalThis.document = { querySelector: (sel) => els[sel] || null, createElement: fakeElement };
-const { initThemedConfirm, themedConfirm } = await import('./themed_confirm.js');
+// The window's capturing keydown listeners, for Esc.
+const keyListeners = new Set();
+globalThis.window = {
+  addEventListener: (type, fn, capture) => { if (type === 'keydown' && capture) keyListeners.add(fn); },
+  removeEventListener: (type, fn) => { if (type === 'keydown') keyListeners.delete(fn); },
+};
+function pressKey(key) {
+  const e = { key, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+  for (const fn of [...keyListeners]) fn(e);
+  return e;
+}
+const { initThemedConfirm, themedConfirm, isThemedConfirmOpen } = await import('./themed_confirm.js');
 
 describe('themedConfirm OK colour', () => {
   const ok = els['#themed-confirm-ok-btn'];
@@ -78,5 +89,44 @@ describe('themedConfirm details', () => {
       ],
     });
     expect(choices.children.map((b) => b.className)).toEqual(['danger-btn', 'primary-btn', '']);
+  });
+});
+
+// Esc closes the box as Cancel would (part of #2273), and only while Cancel is shown.
+describe('themedConfirm Esc', () => {
+  beforeAll(() => initThemedConfirm());
+  const answerSoon = (promise) => Promise.race([promise, new Promise((r) => setTimeout(() => r('open'), 0))]);
+
+  it('answers false and closes the box, and the key goes no further', async () => {
+    const answer = themedConfirm('Delete 3 takes?', { destructive: true });
+    const e = pressKey('Escape');
+    expect(await answerSoon(answer)).toBe(false);
+    expect(isThemedConfirmOpen()).toBe(false);
+    expect(els['#themed-confirm-modal'].style.display).toBe('none');
+    expect(e.defaultPrevented && e.stopped).toBe(true);
+  });
+
+  it('answers false for a question with choices, as its Cancel button does', async () => {
+    const answer = themedConfirm('Batch running', { choices: [{ id: 'close', label: 'Close' }] });
+    pressKey('Escape');
+    expect(await answerSoon(answer)).toBe(false);
+  });
+
+  it('leaves a notice without Cancel open, and a key that is not Esc does nothing', async () => {
+    const notice = themedConfirm('Close anyway?', { hideCancel: true, destructive: true, replacedAnswer: 'replaced' });
+    const e = pressKey('Escape');
+    expect(await answerSoon(notice)).toBe('open');
+    expect(e.stopped).toBe(false);
+    const question = themedConfirm('Start anyway?');
+    expect(await notice).toBe('replaced');
+    pressKey('Enter');
+    expect(await answerSoon(question)).toBe('open');
+    pressKey('Escape');
+    expect(await answerSoon(question)).toBe(false);
+  });
+
+  it('does nothing once no box is open', () => {
+    expect(isThemedConfirmOpen()).toBe(false);
+    expect(pressKey('Escape').stopped).toBe(false);
   });
 });

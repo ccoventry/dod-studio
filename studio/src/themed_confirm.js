@@ -42,8 +42,20 @@ export function initThemedConfirm() {
   cancelBtn?.addEventListener('click', () => resolveAndClose(false));
 }
 
+/** Esc answers the open box as its Cancel button would, only while that
+ *  button is shown: a notice with one button, or a wait the code ends, has no
+ *  answer Esc could stand for ("Close anyway" is destructive). The box is
+ *  drawn over every other dialog (styles.css), so the key is its own. */
+function cancelOnEscape(e) {
+  if (e.key !== 'Escape' || !pendingResolve || !cancelBtn || cancelBtn.style.display === 'none') return;
+  e.preventDefault();
+  e.stopPropagation();
+  resolveAndClose(false);
+}
+
 function resolveAndClose(result) {
   if (modal) modal.style.display = 'none';
+  globalThis.window?.removeEventListener('keydown', cancelOnEscape, true);
   const resolve = pendingResolve;
   pendingResolve = null;
   returnDialogFocus(modal);
@@ -125,6 +137,9 @@ export function themedConfirm(message, { title, confirmLabel, cancelLabel, detai
     cancelBtn.style.display = hideCancel ? 'none' : '';
   }
   if (modal) modal.style.display = 'flex';
+  // Capturing, so it runs before a dialog beneath closes itself on this key.
+  // Added once however many questions replace each other.
+  globalThis.window?.addEventListener('keydown', cancelOnEscape, true);
   // Before the focus moves: the field it leaves runs its change handler then,
   // which must find this dialog open, and may ask a question of its own.
   const answer = new Promise((resolve) => { pendingResolve = resolve; });
