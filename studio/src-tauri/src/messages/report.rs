@@ -1,11 +1,14 @@
 // messages/report.rs
-// Activity-log lines of Help > Report a problem (`report_cmd.rs`, #934).
+// Activity-log lines of Help > Report a problem (`report_cmd.rs`, #934) and
+// its Send to DoD Studio (`report_send_cmd.rs`, #2147).
 
 use std::fmt::Display;
 
 use native::messages::problem_report::megabytes;
 use native::problem_report::BundleSummary;
 use native::problem_report::crash_notices::CrashPrompt;
+use native::problem_report::outgoing::ReadyReport;
+use native::problem_report::relay::SendOutcome;
 
 /// The line logged when a save starts: how many files, how much to read,
 /// and where it goes.
@@ -36,6 +39,90 @@ pub fn files_gone(count: usize) -> String {
 /// The line logged when a save fails, with its error.
 pub fn failed(err: impl Display) -> String {
     format!("[report] Saving the report failed: {err}")
+}
+
+/// "1 file", "2 files".
+fn counted_files(count: usize) -> String {
+    let word = if count == 1 { "file" } else { "files" };
+    format!("{count} {word}")
+}
+
+/// The line logged when a report to send starts being got ready.
+pub fn readying(files: usize) -> String {
+    format!(
+        "[report] Getting a report ready to send, with {}",
+        counted_files(files)
+    )
+}
+
+/// The line logged when a report is ready for the user to look at.
+pub fn ready(report: &ReadyReport, secs: f64) -> String {
+    let left_out = report.left_out.as_ref().map_or_else(String::new, |d| {
+        format!(
+            "; {} ({}) is too large to send and was left out",
+            d.name,
+            megabytes(d.size_bytes)
+        )
+    });
+    format!(
+        "[report] Report {} is ready in {secs:.1} s: {}, {}{left_out}. Nothing is sent yet",
+        report.id.short(),
+        counted_files(report.files.len()),
+        megabytes(report.total_bytes)
+    )
+}
+
+/// The line logged when a report could not be got ready.
+pub fn not_ready(err: impl Display) -> String {
+    format!("[report] The report could not be got ready: {err}")
+}
+
+/// The line logged when a report that was ready could not be removed.
+pub fn ready_not_removed(err: impl Display) -> String {
+    format!("[report] The report that was ready could not be removed: {err}")
+}
+
+/// The line logged when a report starts to be sent.
+pub fn sending(short_id: &str, bytes: u64) -> String {
+    format!("[report] Sending report {short_id} ({})", megabytes(bytes))
+}
+
+/// The line logged when sending a report ends.
+pub fn sending_ended(short_id: &str, outcome: &SendOutcome, secs: f64) -> String {
+    match outcome {
+        SendOutcome::Sent => format!("[report] Sent in {secs:.1} s. Report ID {short_id}"),
+        SendOutcome::NotYet { detail, .. } => {
+            format!("[report] Report {short_id} was not sent after {secs:.1} s: {detail}")
+        }
+        SendOutcome::Refused { detail } => {
+            format!("[report] Report {short_id} was refused: {detail}")
+        }
+    }
+}
+
+/// The line logged when something else than the relay stopped a report.
+pub fn not_sent(err: impl Display) -> String {
+    format!("[report] Sending a report: {err}")
+}
+
+/// The line logged when the user removes a waiting report.
+pub fn waiting_deleted(short_id: &str) -> String {
+    format!("[report] Report {short_id} will not be sent: removed by the user")
+}
+
+/// The line logged when a report waited too long and was removed unsent.
+pub fn waiting_dropped(short_id: &str) -> String {
+    format!(
+        "[report] Report {short_id} was removed unsent: it waited more than {} days",
+        native::problem_report::outbox::KEEP_DAYS
+    )
+}
+
+/// Why a build made on this PC sends nothing.
+pub fn local_build_sends_nowhere(variable: &str) -> String {
+    format!(
+        "This is a local build, which sends reports only to the address in {variable}, and it isn't set"
+    )
 }
 
 /// The line logged when a look for crashes finds new ones to ask about.
@@ -77,6 +164,21 @@ pub fn crash_notices_failed(err: impl Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_a_sending_names_the_report_and_why_it_failed() {
+        assert_eq!(
+            sending_ended("3f2a9c1e", &SendOutcome::Sent, 1.25),
+            "[report] Sent in 1.2 s. Report ID 3f2a9c1e"
+        );
+        let refused = SendOutcome::Refused {
+            detail: "the relay answered 400".into(),
+        };
+        assert_eq!(
+            sending_ended("3f2a9c1e", &refused, 1.0),
+            "[report] Report 3f2a9c1e was refused: the relay answered 400"
+        );
+    }
 
     #[test]
     fn report_lines_name_counts_and_sizes() {

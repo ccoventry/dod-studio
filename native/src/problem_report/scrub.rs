@@ -29,7 +29,7 @@ const SHARED_PROFILES: [&str; 4] = ["Public", "Default", "All Users", "Default U
 
 /// The byte length of one separator at the start of `text`: `\`, `/`, or
 /// URL-encoded `%5C` / `%2F` in any case; 0 when there is none.
-fn separator_len(text: &str) -> usize {
+pub(super) fn separator_len(text: &str) -> usize {
     match text.as_bytes().first() {
         Some(b'\\' | b'/') => 1,
         Some(b'%') => ENCODED_SEPARATORS
@@ -45,7 +45,7 @@ fn separator_len(text: &str) -> usize {
 
 /// The byte length of the run of separators at the start of `text` (a JSON
 /// or `{:?}` path doubles its backslashes): 0 when it starts with none.
-fn separators_len(text: &str) -> usize {
+pub(super) fn separators_len(text: &str) -> usize {
     let mut len = 0;
     loop {
         let one = separator_len(&text[len..]);

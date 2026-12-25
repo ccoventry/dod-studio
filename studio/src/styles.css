@@ -4725,14 +4725,39 @@ button.setup-skip:hover:not(:disabled) {
   color: var(--text-muted);
 }
 
+/* base.css draws the one-line boxes only: without this the text was light on
+   the browser's own white. */
 .report-description {
   width: 100%;
   box-sizing: border-box;
   resize: vertical;
+  background: var(--bg-input);
+  color: var(--text-strong);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 4px 8px;
+}
+
+.report-description:focus {
+  outline: none;
+  border-color: var(--primary-accent);
+}
+
+.report-discord {
+  width: 100%;
+  max-width: 300px;
+  box-sizing: border-box;
+}
+
+.report-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .report-files,
-.report-versions {
+.report-versions,
+.report-waiting-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -4790,6 +4815,49 @@ button.setup-skip:hover:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The report that is ready to send (report_send.js). */
+.report-ready {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 6px;
+}
+
+.report-ready > p {
+  margin: 0;
+}
+
+.report-ready > ul {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+}
+
+.report-ready > .report-too-big {
+  margin-bottom: 10px;
+}
+
+.report-send-result {
+  margin-top: 10px;
+}
+
+#report-waiting h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.report-waiting-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.report-waiting-list span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .report-too-big,

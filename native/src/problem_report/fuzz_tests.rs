@@ -1,7 +1,8 @@
-//! No text a log or a dump can hold makes the scrub or the mask panic: a
+//! No text a log or a dump can hold makes the scrub, the mask or the cut panic: a
 //! release build aborts on a panic, which would close Studio during Save
 //! (#1621 review: a 3-byte character right before a driveless path did).
 
+use super::cut_paths::cut_folder_paths;
 use super::identity::Identity;
 use super::mask::{mask_bytes, mask_text};
 use super::scrub::scrub_text;
@@ -115,6 +116,20 @@ fn the_scrub_never_panics_on_multi_byte_text() {
         for identity in &identities {
             scrub_text(&text, identity);
         }
+    }
+}
+
+#[test]
+fn the_folder_cut_never_panics_or_leaves_a_folder_of_a_quoted_path() {
+    let mut rng = Lcg(2147);
+    for _ in 0..50_000 {
+        let text = random_text(&mut rng);
+        cut_folder_paths(&text);
+        let quoted = format!("before \"D:\\Secret folder\\{text}\\a.dem\" after");
+        // A name with a character no path can hold ends the path early, but
+        // the folders before it are gone by then.
+        let cut = cut_folder_paths(&quoted);
+        assert!(!cut.contains("D:\\Secret"), "{quoted} became {cut}");
     }
 }
 

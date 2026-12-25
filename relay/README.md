@@ -2,7 +2,7 @@
 
 A small Cloudflare Worker between Studio and Sentry (part of #2147). Studio sends a report here; the relay checks it, counts it, adds Sentry's key and passes it on. The key is in the relay only, so no user's PC holds it and it can be changed without a Studio update.
 
-Nothing sends to it yet: Studio's Send button is a later step of #2147.
+Studio's side is Help > Report a problem > Send to DoD Studio: `native/src/problem_report/` (`envelope.rs` writes a report, `relay.rs` posts it and reads the answer, `outbox.rs` keeps one that didn't arrive).
 
 ## What it takes
 
@@ -22,7 +22,7 @@ The daily cap is what protects Sentry's free quota (5,000 errors and 1 GB of att
 A refusal is JSON with a fixed `error` word (`src/relay.mjs`), and a `Retry-After` header when waiting helps.
 
 What the code that sends to it has to do:
-- **Set a `User-Agent`.** Cloudflare's Browser Integrity Check, always on for `workers.dev`, can refuse a request without one before the relay runs ([workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)). `reqwest` sends none by default.
+- **Set a `User-Agent`.** Cloudflare's Browser Integrity Check, always on for `workers.dev`, can refuse a request without one before the relay runs ([workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)).
 - **Compress the logs before attaching them,** so a report with every log fits in 10 MB. The request itself must not be compressed.
 - **Read the answer itself, and keep the report unless it is a 200.** The crate's own transports only log what they were told, so they can't say whether a report arrived.
 - **Leave the crate's sessions and tracing off,** as they are by default. Both add things the relay refuses.
@@ -65,3 +65,5 @@ No packages to install. The tests run on Node alone:
     node --test "relay/tests/*.test.mjs"
 
 To run it as Cloudflare does, put `SENTRY_DSN="https://<key>@<host>/<project>"` in `relay/.dev.vars` (ignored by git) and run `npx wrangler@4.177.0 dev` here. A report sent to it goes to that Sentry project.
+
+A Studio built on this PC (`npm run tauri dev`, or any build whose source tree is still there) sends reports only where `DOD_STUDIO_REPORT_RELAY` says, so a test can't reach the real relay by accident. For one run with `wrangler dev`, set it to `http://127.0.0.1:8787/api/1/envelope/` before starting Studio. Without it, Send now says so and the report stays.

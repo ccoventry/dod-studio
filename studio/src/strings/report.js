@@ -1,13 +1,13 @@
 // strings/report.js: the app's text for Help > Report a problem / Suggest
-// something (#934). Part of the STRINGS catalog that ../strings.js
+// something (#934) and its Send to DoD Studio (#2147). Part of the STRINGS catalog that ../strings.js
 // assembles (#604).
 
-import { plural } from '../plural.js';
+import { counted, plural } from '../plural.js';
 
 export const REPORT_STRINGS = {
   REPORT: {
     MENU_ITEM: 'Report a problem / Suggest something…',
-    MENU_ITEM_TITLE: 'Write what happened or what you would like, and save it with the logs you choose, to post on GitHub or send to someone',
+    MENU_ITEM_TITLE: 'Write what happened or what you would like, and send it to DoD Studio with the logs you choose, or save it to post on GitHub or give to someone',
     TITLE: 'Report a problem or suggest something',
     KIND_LABEL: 'This is',
     KIND_PROBLEM: 'A problem',
@@ -19,13 +19,16 @@ export const REPORT_STRINGS = {
     DESCRIPTION_LABEL: 'What happened, or what would you like?',
     DESCRIPTION_PLACEHOLDER_PROBLEM: 'What you did, what you expected, and what happened instead. The demo and the time in it help a lot.',
     DESCRIPTION_PLACEHOLDER_SUGGESTION: 'What you would like Studio to do, and what it would help you make.',
+    DISCORD_LABEL: "Discord name, if you'd like a reply",
+    DISCORD_NOTE: 'Optional. It goes only with Send to DoD Studio, never in a saved report.',
     FILES_LABEL: 'Attach',
     FILES_NONE: 'No logs from today or yesterday were found.',
     FILES_READING: 'Looking for the logs…',
     // One line per kind of file, under its name.
     KIND_ACTIVITY_LOG: "Studio's activity log: what Studio did, step by step",
     KIND_HOOK_LOG: "The game's DoD Studio log: what happened inside the game",
-    KIND_CRASH_DUMP: "Crash dump: a copy of the program's memory when it crashed or froze. Large, and it can hold anything that was in memory, so only send it when asked",
+    KIND_CRASH_DUMP: "Crash dump: a copy of the program's memory when it crashed or froze. Large, and it can hold anything that was in memory, so only send it when asked.",
+    KIND_TOO_LARGE_TO_SEND: 'This one is too large for Send to DoD Studio and goes only in a saved report.',
     fileSizeCut: (size, kept) => `${size}; only its last ${kept} goes in`,
     // A crash dump's size and when it was written: the newest can be weeks old.
     fileSizeDated: (size, date) => `${size}, from ${date}`,
@@ -33,8 +36,50 @@ export const REPORT_STRINGS = {
     SHOW_FILE_TITLE: 'Show this file in Explorer',
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
-    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. In the logs, your PC name and the Steam sign-ins this PC remembers are masked where they name the PC or the account: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps them, so a demo, map or player name elsewhere in a line keeps its name, and the logs still name the demos, maps and players you worked with. A password setting\'s value is blanked in the logs: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins masked as words, but it can still hold anything else that was in memory. Some can stay in a log or a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space. Nothing is sent: you save one file and choose where it goes.',
+    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. In the logs, your PC name and the Steam sign-ins this PC remembers are masked where they name the PC or the account: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps them, so a demo, map or player name elsewhere in a line keeps its name, and the logs still name the demos, maps and players you worked with. A password setting\'s value is blanked in the logs: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins masked as words, but it can still hold anything else that was in memory. Some can stay in a log or a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space. A saved report stays on this PC until you send the file yourself.',
+    // Where a sent report goes. The numbers are Sentry's free plan (30 days)
+    // and the outbox's KEEP_DAYS (14).
+    SEND_PRIVACY: "Send to DoD Studio first shows you what would go, and sends it only when you press Send now. It goes over the internet to DoD Studio's private project at Sentry (sentry.io), a service for collecting reports, where only the people who work on DoD Studio can read it. Sentry deletes it after about 30 days. Your internet address is not kept with it. In the logs it sends, folder paths are cut down to the last name, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4.",
     SAVE_BUTTON: 'Save report…',
+    SEND_BUTTON: 'Send to DoD Studio…',
+    SEND_TITLE: 'Gets the report ready and shows you what is in it. Nothing is sent yet',
+    SEND_TITLE_READY: 'The report is ready, above',
+    SEND_TITLE_WAITING: 'This report is waiting to be sent, above',
+    // The report that is ready (report_send.js).
+    STATUS_READYING: 'Getting the report ready…',
+    readyFailed: (err) => `The report could not be got ready: ${err}`,
+    ready: (size) => `Ready to send (${size}). Nothing has been sent yet. It holds:`,
+    READY_TEXT: 'What you wrote and the versions above',
+    READY_TEXT_AND_DISCORD: 'What you wrote, the versions above and your Discord name',
+    dumpLeftOut: (name, size, limit) => `${name} (${size}) stays on this PC: it would take the report over the ${limit} that can be sent. Save report… can include it.`,
+    SEND_NOW: 'Send now',
+    READY_OPEN: 'See what is in it',
+    READY_OPEN_TITLE: 'Shows the .zip with your text and the logs, exactly as they would be sent',
+    DONT_SEND: "Don't send",
+    STATUS_SENDING: 'Sending the report…',
+    statusSending: (pct) => `Sending the report… ${pct}%`,
+    STATUS_WAITING_ANSWER: 'Waiting for an answer…',
+    sendFailed: (err) => `The report was not sent: ${err}`,
+    sent: (id) => `Sent. Report ID ${id}. Give this ID if you ask about the report.`,
+    COPY_ID: 'Copy the ID',
+    idCopied: (id) => `Report ID ${id} copied`,
+    idNotCopied: (err) => `The ID could not be copied: ${err}`,
+    NOT_SENT_NO_CONNECTION: 'Not sent: there is no connection to DoD Studio.',
+    NOT_SENT_TOO_MANY: 'Not sent: DoD Studio has all the reports it can take for now.',
+    NOT_SENT_UNAVAILABLE: "Not sent: DoD Studio can't take reports right now.",
+    waitMinutes: (minutes) => `You can try again in ${counted(minutes, 'minute', 'minutes')}.`,
+    waitHours: (hours) => `You can try again in ${counted(hours, 'hour', 'hours')}.`,
+    NOT_SENT_KEPT: 'The report is kept on this PC, and Studio sends it the next time it starts.',
+    SEND_REFUSED: 'The report was not accepted, and sending it again will not help. Use Save report… instead.',
+    WAITING_LABEL: 'Waiting to be sent',
+    waitingRow: (title, date) => (date ? `${title} (${date})` : title),
+    TRY_NOW: 'Try now',
+    TRY_NOW_TITLE: 'Sends this report now',
+    DELETE_WAITING: 'Delete',
+    DELETE_WAITING_TITLE: 'Removes this report from this PC, so it is never sent',
+    deleteWaitingFailed: (err) => `The waiting report could not be deleted: ${err}`,
+    waitingSent: (title, id) => `Your report "${title}" has been sent. Report ID ${id}.`,
+    waitingDropped: (title) => `Your report "${title}" could not be sent for two weeks and was removed.`,
     // Shown only while the form is what the saved zip holds, so nothing
     // unsaved is cleared (#1621).
     NEW_BUTTON: 'Start a new report',
@@ -75,6 +120,7 @@ export const REPORT_STRINGS = {
     textEngine: (engine) => `Game engine: ${engine}`,
     textHlae: (hlae) => `HLAE: ${hlae}`,
     textWindows: (windows) => `Windows: ${windows}`,
+    textDiscord: (name) => `Discord name: ${name}`,
     TEXT_FILES: 'Attached files',
     TEXT_NO_FILES: 'No files attached.',
     TEXT_MISSING: 'Ticked but gone when the report was saved (not attached)',
@@ -107,6 +153,8 @@ export const REPORT_STRINGS = {
     otherWayLog: 'Report a problem: showed the file and copied the text',
     githubFailedLog: (err) => `Report a problem: the GitHub issue page could not be opened: ${err}`,
     filesGoneLog: (count) => `Report a problem: ${count} ticked ${plural(count, 'file was', 'files were')} gone when saving; the report says so`,
+    dontSendLog: (id) => `Report a problem: report ${id} was not sent, the user chose Don't send`,
+    showedReadyLog: 'Report a problem: showed the report that is ready',
     crashReviewLog: (id) => `Report a problem: opened for crash ${id}`,
     crashNotNowLog: (id) => `Report a problem: crash ${id} set aside for now`,
   },

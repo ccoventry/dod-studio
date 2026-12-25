@@ -1,6 +1,8 @@
 //! Help > Report a problem / Suggest something (#934): which files a report
-//! can attach, the versions it carries, and the `.zip` the user saves and
-//! sends themselves. Nothing here sends anything anywhere.
+//! can attach, the versions it carries, the `.zip` the user saves and sends
+//! themselves, and the same report sent to DoD Studio when the user presses
+//! Send (#2147). Only [`relay::send`] sends anything, and only a report the
+//! user pressed Send on.
 //!
 //! - [`files`]: the last two days' logs and the newest crash dump.
 //! - [`identity`]: the profile folder and the other names that give the
@@ -10,15 +12,25 @@
 //!   dump, and the PC and the Steam sign-in in the text files too.
 //! - [`secrets`]: a password's value blanked in the logs.
 //! - [`bundle`]: the zip, with a long log cut to its end.
+//! - [`cut_paths`]: folder paths cut to their last name in a sent log.
+//! - [`envelope`]: a report as Sentry takes it.
+//! - [`outgoing`]: a report got ready for the user to look at and send.
+//! - [`outbox`]: the reports the user sent that haven't arrived yet.
+//! - [`relay`]: posts one and reads the answer.
 //! - [`versions`]: Studio, channel, engine build, HLAE, Windows.
 //! - [`crash_notices`]: the crashes since Studio last looked, which it asks
 //!   the user to report.
 
 pub mod bundle;
 pub mod crash_notices;
+pub mod cut_paths;
+pub mod envelope;
 pub mod files;
 pub mod identity;
 pub mod mask;
+pub mod outbox;
+pub mod outgoing;
+pub mod relay;
 pub mod scrub;
 pub mod secrets;
 pub mod versions;
@@ -33,3 +45,9 @@ pub use files::{
 };
 pub use identity::Identity;
 pub use versions::{ReportVersions, VersionSources, report_versions};
+
+/// `%APPDATA%\dod-studio\reports`, what Studio keeps about reports: the crash
+/// notices, the report that is ready and the ones waiting to be sent.
+pub(crate) fn reports_dir() -> std::path::PathBuf {
+    crate::shared::paths::get_appdata_dir().join("reports")
+}
