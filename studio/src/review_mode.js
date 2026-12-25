@@ -67,18 +67,23 @@ async function gameRunning() {
  *  - getGamePath(): the hl.exe path as set in Configuration now.
  *  - leaveOutMissingWads(paths, gamePath): missing_wads.js's, resolving to the paths
  *    whose map is missing a WAD file (#1592), said and logged there
- * Returns `{ startReview, isReviewing }`: review_from_game.js starts the
+ * Returns `{ startReview, isReviewing, isReviewOf }`: review_from_game.js starts the
  * game's own requests with the first (#1142); the second says whether the
  * game may still send answers for highlights in the queue, or a review that
- * was clicked is on its way to it (#1963).
+ * was clicked is on its way to it (#1963); the third whether one of those
+ * names the demo file at a path, whose row then can't move to another (#1993).
  */
 export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRecorders, recorderOf, onChanged, hltvPick = null, settleMissingDemos = NOTHING_MISSING, sameHighlights = NO_SAME_HIGHLIGHTS, leaveOutMissingWads = leaveOutOfReview, getGamePath }) {
   const btn = document.querySelector('#review-highlights-btn');
-  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false };
+  if (!btn) return { startReview: async () => STRINGS.REVIEW.NOT_STARTED, isReviewing: () => false, isReviewOf: () => false };
   let answers = 0;
   let running = false;
   // Reviews being started: their highlights are picked, but the game doesn't have them yet.
   let starting = 0;
+  // The demo files the running review names, and those of each review on its
+  // way to the game whose list is settled: answers come back under them.
+  let reviewedPaths = [];
+  const onTheWay = new Set();
 
   // The HLTV box lists the queue's recorders, checked each time it opens so
   // it follows the queue, and rebuilt only when that list changed so the
@@ -188,6 +193,9 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       return why;
     }
     btn.disabled = true;
+    const named = { paths: highlights.map((h) => h.demo) };
+    // The game's own review is never asked about, so its list stands already.
+    if (fromGame) onTheWay.add(named);
     try {
       // Only the demos with a highlight in this review: one whose file is
       // gone is asked about, and the queue is built again without a skipped
@@ -207,6 +215,8 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
           return nothingLeft;
         }
       }
+      named.paths = highlights.map((h) => h.demo);
+      onTheWay.add(named);
       // A demo whose map is missing a WAD file stops the game as it loads
       // (#1592): left out, with a line saying which, before the game is sent
       // anything.
@@ -239,6 +249,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
         stopCopyStatus();
       }
       running = true;
+      reviewedPaths = highlights.map((h) => h.demo);
       answers = 0;
       if (repeats > 0) logFrontendEvent(STRINGS.SAME_HIGHLIGHT.reviewLeftOutLog(repeats));
       showToast(STRINGS.REVIEW.startedToast(started.count, started.launched, skipped), 'success', 8000, {
@@ -249,6 +260,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // ipc_bridge has shown the error.
       return String(err?.message ?? err);
     } finally {
+      onTheWay.delete(named);
       btn.disabled = false;
     }
   }
@@ -261,5 +273,6 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
     });
   });
 
-  return { startReview, isReviewing: () => running || starting > 0 };
+  const isReviewOf = (path) => (running && reviewedPaths.includes(path)) || [...onTheWay].some((r) => r.paths.includes(path));
+  return { startReview, isReviewing: () => running || starting > 0, isReviewOf };
 }

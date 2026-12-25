@@ -31,11 +31,16 @@ pub async fn demos_on_google_drive(paths: Vec<String>) -> Result<Vec<DriveDemo>,
     .await
 }
 
-/// Whether `folder` can take copies of the demos at `paths`. Reads no demo.
+/// Whether `folder` can take copies of the demos at `paths`. `taken` are the
+/// files the project's rows use. Reads no demo.
 #[tauri::command]
-pub async fn local_copy_room(folder: String, paths: Vec<String>) -> Result<CopyRoom, String> {
+pub async fn local_copy_room(
+    folder: String,
+    paths: Vec<String>,
+    taken: Vec<String>,
+) -> Result<CopyRoom, String> {
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        local_copies::copy_room(&PathBuf::from(folder), &paths)
+        local_copies::copy_room(&PathBuf::from(folder), &paths, &taken)
     }))
     .await
 }

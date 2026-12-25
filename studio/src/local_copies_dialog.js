@@ -31,14 +31,14 @@ export function roomLine({ folder, room, checking = false }) {
   const needed = gbOrMbText(room.needed_bytes);
   if (room.free_bytes == null) return yes(S.roomUnknown(needed));
   const free = gbOrMbText(room.free_bytes);
-  return room.needed_bytes + room.headroom_bytes > room.free_bytes ? no(S.noRoom(needed, free)) : yes(S.room(needed, free));
+  return room.needed_bytes + room.headroom_bytes > room.free_bytes ? no(S.noRoom(needed, free, gbOrMbText(room.headroom_bytes))) : yes(S.room(needed, free));
 }
 
 /** What the progress line says for a `local_copy_progress` event. Pure. */
 export function progressText(p) {
   const S = STRINGS.LOCAL_COPIES;
-  if (p.step === 'comparing') return S.comparing(p.file);
   const [done, total] = [gbOrMbText(p.done_bytes), gbOrMbText(p.total_bytes)];
+  if (p.step === 'comparing') return S.comparing(p.file, done, total);
   return p.demos > 1 ? S.copyingOneOf(p.file, p.demo, p.demos, done, total) : S.copying(p.file, done, total);
 }
 
@@ -120,13 +120,22 @@ export function askLocalCopies({ demos, folder, roomOf, pickFolder }) {
   let current = folder || '';
   // The newest look at a folder wins over a slower, older one.
   let look = 0;
+  // The folder window is open, or opening, which can take seconds: an answer
+  // given meanwhile would go with the old folder.
+  let picking = false;
+  let canCopy = false;
+  const drawButtons = () => {
+    copy.disabled = picking || !canCopy;
+    [play, cancel, change].forEach((b) => { b.disabled = picking; });
+  };
   const draw = (state) => {
     const line = roomLine({ folder: current, ...state });
     folderText.textContent = current ? shortFolder(current) : S.NO_FOLDER;
     folderText.title = current;
     roomEl.textContent = line.text;
     roomEl.className = line.warn ? 'setup-note warn' : 'setup-muted';
-    copy.disabled = !line.canCopy;
+    canCopy = line.canCopy;
+    drawButtons();
     copy.title = line.warn ? line.text : '';
   };
   const checkRoom = async () => {
@@ -143,7 +152,16 @@ export function askLocalCopies({ demos, folder, roomOf, pickFolder }) {
   checkRoom();
 
   change.addEventListener('click', async () => {
-    const picked = await pickFolder(current);
+    picking = true;
+    drawButtons();
+    const picked = await pickFolder(current).catch((err) => {
+      console.error('The folder window failed:', err);
+      return null;
+    });
+    picking = false;
+    drawButtons();
+    // Greyed out, the button lost the focus.
+    change.focus();
     if (!picked) return;
     current = picked;
     await checkRoom();
@@ -158,7 +176,7 @@ export function askLocalCopies({ demos, folder, roomOf, pickFolder }) {
     };
     function onKey(e) {
       // Esc is for the dialog on top.
-      if (e.key === 'Escape' && !isDialogOpenBesides(view.modal)) finish(ANSWER.CANCEL);
+      if (e.key === 'Escape' && !picking && !isDialogOpenBesides(view.modal)) finish(ANSWER.CANCEL);
     }
     window.addEventListener('keydown', onKey, true);
     copy.addEventListener('click', () => finish(ANSWER.COPY));

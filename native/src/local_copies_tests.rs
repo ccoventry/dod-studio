@@ -4,7 +4,7 @@ use crate::utils::demo_hasher::demo_key_text;
 
 /// A "Drive" folder with demos and a folder on this PC to copy them to.
 struct Folders {
-    _dir: Scratch,
+    dir: Scratch,
     drive: PathBuf,
     local: PathBuf,
 }
@@ -15,11 +15,7 @@ impl Folders {
         let (drive, local) = (dir.join("drive"), dir.join("dod"));
         fs::create_dir_all(&drive).unwrap();
         fs::create_dir_all(&local).unwrap();
-        Self {
-            _dir: dir,
-            drive,
-            local,
-        }
+        Self { dir, drive, local }
     }
 
     fn demo(&self, name: &str, contents: &[u8]) -> KnownDemo {
@@ -296,6 +292,73 @@ fn progress_goes_from_nothing_to_all_the_bytes_and_names_each_demo() {
 }
 
 #[test]
+fn a_compare_moves_the_progress_and_a_file_that_differs_gives_it_back() {
+    let f = Folders::new("compare_progress");
+    let demo = f.demo("carp.dem", &long_demo());
+    let mut other = long_demo();
+    *other.last_mut().unwrap() ^= 1;
+    fs::write(f.local.join("carp.dem"), other).unwrap();
+    let mut seen: Vec<(CopyStep, u64)> = Vec::new();
+    copy_demos_with(
+        &f.request(&[demo]),
+        &|_| None,
+        &AtomicBool::new(false),
+        &mut |p| seen.push((p.step, p.done_bytes)),
+    );
+    let chunk = CHUNK_BYTES as u64;
+    assert_eq!(
+        seen[..5],
+        [
+            (CopyStep::Comparing, 0),
+            (CopyStep::Comparing, chunk),
+            (CopyStep::Comparing, 2 * chunk),
+            (CopyStep::Copying, 0),
+            (CopyStep::Copying, chunk),
+        ]
+    );
+    assert_eq!(seen.last().unwrap().1, long_demo().len() as u64);
+}
+
+/// Stores an analyzer cache entry for `demo` as it is now.
+fn store_entry(root: &Path, demo: &Path) {
+    let info = analysis::cache::FileInfo::of(demo).unwrap();
+    analysis::cache::store(
+        root,
+        demo,
+        &analysis::cache::DemoRead::now(demo, &info).unwrap(),
+        &analysis::Analysis::default(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_copy_gets_its_originals_cache_entry_unless_that_is_another_files() {
+    let f = Folders::new("cache_entry");
+    let root = f.dir.join("cache");
+    let demos = [
+        f.demo("a.dem", b"HLDEMO one"),
+        f.demo("b.dem", b"HLDEMO two"),
+    ];
+    for demo in &demos {
+        store_entry(&root, Path::new(&demo.path));
+    }
+    // Replaced since by another file of its size.
+    fs::write(&demos[1].path, b"HLDEMO new").unwrap();
+    let later = SystemTime::now() + Duration::from_secs(60);
+    let file = OpenOptions::new().write(true).open(&demos[1].path).unwrap();
+    file.set_modified(later).unwrap();
+    drop(file);
+    let keyless = demos.map(|d| KnownDemo {
+        file_key: String::new(),
+        ..d
+    });
+    let report = copy(&f.request(&keyless));
+    give_cache_entries(&root, &report.copied);
+    let fresh = |name: &str| analysis::cache::is_fresh(&root, &f.local.join(name));
+    assert_eq!((fresh("a.dem"), fresh("b.dem")), (true, false));
+}
+
+#[test]
 fn only_an_old_partial_copy_is_cleared_away() {
     let f = Folders::new("left_behind");
     let part = |name: &str, age_secs: u64| {
@@ -343,11 +406,24 @@ fn the_room_counts_only_demos_the_folder_does_not_have() {
     let b = f.demo("b.dem", b"123");
     fs::write(f.local.join("a.dem"), b"54321").unwrap();
     let paths = [a.path, b.path];
-    let room = copy_room(&f.local, &paths);
+    let room = copy_room(&f.local, &paths, &[]);
     assert!(room.exists && !room.on_google_drive);
     assert_eq!(room.needed_bytes, 3);
     assert_eq!(room.headroom_bytes, FREE_SPACE_HEADROOM_BYTES);
-    let missing = copy_room(&f.local.join("not there"), &paths);
+    let missing = copy_room(&f.local.join("not there"), &paths, &[]);
     assert!(!missing.exists);
     assert_eq!(missing.needed_bytes, 8);
+}
+
+#[test]
+fn the_room_counts_a_demo_whose_file_there_is_a_rows_or_another_demos() {
+    let f = Folders::new("room_taken");
+    let one = f.demo("a/x.dem", b"12345");
+    let two = f.demo("b/x.dem", b"12345");
+    let there = f.local.join("x.dem");
+    fs::write(&there, b"54321").unwrap();
+    let paths = [one.path, two.path];
+    let needed = |taken: &[String]| copy_room(&f.local, &paths, taken).needed_bytes;
+    assert_eq!(needed(&[]), 5, "one file is there for one of them");
+    assert_eq!(needed(&[text(&there).to_uppercase()]), 10);
 }

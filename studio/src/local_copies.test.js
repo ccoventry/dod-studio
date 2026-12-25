@@ -18,8 +18,8 @@ const demo = (path, more = {}) => ({ path, name: path.split('\\').pop(), file_ke
 
 /** Local copies over `demos`, whose question is answered by `answer` and
  *  whose copy job ends as `report` says (all copied unless given). */
-function setUp(demos, { answer = 'copy', report = null, folder = null } = {}) {
-  const t = { demos, toasts: [], asked: [], jobs: [], persist: vi.fn(async () => {}), closed: 0 };
+function setUp(demos, { answer = 'copy', report = null, folder = null, ...app } = {}) {
+  const t = { demos, toasts: [], logged: [], asked: [], jobs: [], persist: vi.fn(async () => {}), closed: 0 };
   const copyAll = ({ demos: wanted, folder: to }) => ({
     copied: wanted.map((d) => ({ from: d.path, to: `${to}\\${d.path.split('\\').pop()}`, made: true })), failed: [], cancelled: false,
   });
@@ -39,9 +39,10 @@ function setUp(demos, { answer = 'copy', report = null, folder = null } = {}) {
       cancelLocalCopies: async () => {},
     },
     ask: async (question) => { t.asked.push(question); return { answer, folder: folder ?? question.folder }; },
-    showProgress: () => ({ update: () => {}, close: () => { t.closed += 1; } }),
+    showProgress: (_count, { onCancel }) => { t.cancel = onCancel; return { update: () => {}, close: () => { t.closed += 1; } }; },
     toast: (text, type) => t.toasts.push([type, text]),
-    log: () => {},
+    log: (line) => t.logged.push(line),
+    ...app,
   });
   return t;
 }
@@ -148,6 +149,59 @@ describe('the copy', () => {
     expect(await gone).toBe(false);
     expect(t.toasts).toEqual([['warning', S.QUEUE_CHANGED]]);
   });
+});
+
+// A review's answers and a batch's takes come back under the demo's old file.
+describe('a demo a review or a batch is using', () => {
+  it('is not asked about and its row stays; the others are asked about', async () => {
+    const t = setUp([demo('G:\\a.dem'), demo('G:\\b.dem')], { isInUse: (path) => path === 'G:\\a.dem' });
+    expect(await t.copies.offer(t.demos)).toBe(true);
+    expect(t.asked[0].demos.map((d) => d.path)).toEqual(['G:\\b.dem']);
+    expect(t.demos[0].path).toBe('G:\\a.dem');
+    expect(t.logged[0]).toBe(S.inUseLog(1));
+  });
+
+  it('since the question keeps its file, and nothing starts', async () => {
+    let inUse = false;
+    // A review starts while the copy runs.
+    const report = () => { inUse = true; return { copied: [{ from: 'G:\\a.dem', to: 'C:\\a.dem', made: true }], failed: [], cancelled: false }; };
+    const t = setUp([demo('G:\\a.dem')], { isInUse: () => inUse, report });
+    const done = t.copies.offer(t.demos);
+    expect(await done).toBe(false);
+    expect(t.demos[0].path).toBe('G:\\a.dem');
+    expect(t.toasts).toEqual([['warning', S.IN_USE_SINCE]]);
+  });
+
+  it('is asked about by the capture batch that is starting, and by nothing else meanwhile', async () => {
+    const t = setUp([demo('G:\\a.dem', { streaks: [{ selected: true }] })], { answer: 'play', isHeld: () => true });
+    expect(await t.copies.offer(t.demos)).toBe(true);
+    expect(t.asked).toHaveLength(0);
+    expect(await t.copies.batchReady(async () => true)()).toBe(true);
+    expect(t.asked).toHaveLength(1);
+  });
+});
+
+it('a second question while one is open asks nothing and copies nothing', async () => {
+  const t = setUp([demo('G:\\a.dem')]);
+  expect(await Promise.all([t.copies.offerFor('G:\\a.dem'), t.copies.offerFor('G:\\a.dem')])).toEqual([true, false]);
+  expect(t.asked).toHaveLength(1);
+  expect(t.jobs).toHaveLength(1);
+});
+
+it('a copy that does not stop after Cancel lets its window go, and its end changes nothing', async () => {
+  let end;
+  const t = setUp([demo('G:\\a.dem')], {
+    stopWaitMs: 5, report: () => new Promise((resolve) => { end = resolve; }),
+  });
+  const done = t.copies.offer(t.demos);
+  await vi.waitFor(() => expect(t.jobs).toHaveLength(1));
+  t.cancel();
+  expect(await done).toBe(false);
+  expect(t.closed).toBe(1);
+  expect(t.toasts).toEqual([['warning', S.STILL_STOPPING]]);
+  end({ copied: [{ from: 'G:\\a.dem', to: 'C:\\a.dem', made: true }], failed: [], cancelled: false });
+  await Promise.resolve();
+  expect(t.demos[0].path).toBe('G:\\a.dem');
 });
 
 describe('before a review', () => {

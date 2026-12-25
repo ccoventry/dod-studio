@@ -502,11 +502,11 @@ export async function demosOnGoogleDrive(paths) {
     });
 }
 
-/** Whether `folder` can take copies of the demos at `paths`: `{ exists,
- *  on_google_drive, free_bytes (null when unknown), needed_bytes,
+/** Whether `folder` can take copies of `paths` (`taken`: the rows' files):
+ *  `{ exists, on_google_drive, free_bytes (null when unknown), needed_bytes,
  *  headroom_bytes }`, or null when that couldn't be told. */
-export async function localCopyRoom(folder, paths) {
-  return invoke('local_copy_room', { folder, paths })
+export async function localCopyRoom(folder, paths, taken) {
+  return invoke('local_copy_room', { folder, paths, taken })
     .catch((err) => {
       console.error("IPC Execution Error (local_copy_room):", err);
       return null;

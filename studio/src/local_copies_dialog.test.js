@@ -24,6 +24,7 @@ describe('the line under the folder the copies go to', () => {
     const short = line({ free_bytes: free - 1 });
     expect(short).toMatchObject({ canCopy: false, warn: true });
     expect(short.text).toContain('Not enough space');
+    expect(short.text).toContain('(Studio leaves 1.00 GB spare)');
   });
 
   it('refuses a folder that is gone, on Google Drive itself, or not picked', () => {
@@ -54,6 +55,6 @@ describe('the progress line', () => {
   });
 
   it('says when it compares a file that is there', () => {
-    expect(at({ step: 'comparing' })).toBe('Checking the carp.dem that is already there…');
+    expect(at({ step: 'comparing' })).toBe('Checking the carp.dem that is already there: 120.0 MB of 240.0 MB');
   });
 });

@@ -49,10 +49,12 @@ pub struct DriveDemo {
 
 /// Which of `paths` are on Google Drive's streaming drive, in their order.
 /// Opens their folders and no demo, so nothing is downloaded. One that isn't
-/// there is left out.
+/// there is left out. Logs each such drive with what said it is one.
 pub fn demos_on_google_drive(paths: &[String]) -> Vec<DriveDemo> {
     let mut check = CloudCheck::new();
-    demos_where(paths, |path| check.is_on_streaming_drive(path))
+    let demos = demos_where(paths, |path| check.is_on_streaming_drive(path));
+    check.log_slow_drives_met();
+    demos
 }
 
 fn demos_where(paths: &[String], mut on_drive: impl FnMut(&Path) -> bool) -> Vec<DriveDemo> {
@@ -79,15 +81,18 @@ pub struct CopyRoom {
     /// Free bytes on its drive; `None` when that can't be told.
     pub free_bytes: Option<u64>,
     /// What the copies need: a demo with a file of its name and size already
-    /// in the folder is counted as there.
+    /// in the folder, which no row uses, is counted as there.
     pub needed_bytes: u64,
     /// What the drive keeps free on top of them.
     pub headroom_bytes: u64,
 }
 
-/// [`CopyRoom`] of `folder` for `paths`. Reads no demo.
-pub fn copy_room(folder: &Path, paths: &[String]) -> CopyRoom {
+/// [`CopyRoom`] of `folder` for `paths`; `taken` as in [`CopyRequest`]. Reads
+/// no demo.
+pub fn copy_room(folder: &Path, paths: &[String], taken: &[String]) -> CopyRoom {
     crate::sys::disk::forget_free_space();
+    // As in the copy: a file is one demo's at most.
+    let mut taken: Vec<String> = taken.iter().map(|p| path_key(p)).collect();
     CopyRoom {
         exists: folder.is_dir(),
         // Asked of a file in the folder, whose folder is then this one.
@@ -95,17 +100,24 @@ pub fn copy_room(folder: &Path, paths: &[String]) -> CopyRoom {
         free_bytes: crate::sys::disk::get_available_bytes(folder),
         needed_bytes: paths
             .iter()
-            .filter_map(|path| bytes_to_copy(Path::new(path), folder))
+            .filter_map(|path| bytes_to_copy(Path::new(path), folder, &mut taken))
             .sum(),
         headroom_bytes: FREE_SPACE_HEADROOM_BYTES,
     }
 }
 
-/// `demo`'s size, or `None` when `folder` has a file of its name and size.
-fn bytes_to_copy(demo: &Path, folder: &Path) -> Option<u64> {
+/// `demo`'s size, or `None` when `folder` has a file of its name and size that
+/// isn't in `taken`, which it then joins.
+fn bytes_to_copy(demo: &Path, folder: &Path, taken: &mut Vec<String>) -> Option<u64> {
     let bytes = fs::metadata(demo).ok()?.len();
-    let there = fs::metadata(folder.join(demo.file_name()?)).ok();
-    (!there.is_some_and(|m| m.is_file() && m.len() == bytes)).then_some(bytes)
+    let there = folder.join(demo.file_name()?);
+    let key = path_key(&there.to_string_lossy());
+    let is_there = fs::metadata(&there).is_ok_and(|m| m.is_file() && m.len() == bytes);
+    if !is_there || taken.contains(&key) {
+        return Some(bytes);
+    }
+    taken.push(key);
+    None
 }
 
 /// What a copy job is asked for.
@@ -236,11 +248,7 @@ pub fn copy_demos(
         crate::sys::disk::get_available_bytes(folder)
     };
     let report = copy_demos_with(request, &free, cancel, progress);
-    let root = crate::analyzer_cache_root();
-    for copy in &report.copied {
-        // Best-effort: without an entry the copy is analysed when first needed.
-        analysis::cache::follow_moved_demo(&root, Path::new(&copy.from), Path::new(&copy.to));
-    }
+    give_cache_entries(&crate::analyzer_cache_root(), &report.copied);
     for failed in &report.failed {
         log_markdown(&messages::copy_failed(&failed.why));
     }
@@ -249,6 +257,19 @@ pub fn copy_demos(
         started.elapsed().as_secs_f64(),
     ));
     report
+}
+
+/// Gives each copy its original's analyzer cache entry in `root`. Only one
+/// made from the original as it is now: an original replaced or converted
+/// since has the entry of another file. Best-effort: a copy without one is
+/// analysed when first needed.
+fn give_cache_entries(root: &Path, copied: &[CopiedDemo]) {
+    for copy in copied {
+        let from = Path::new(&copy.from);
+        if analysis::cache::is_fresh(root, from) || analysis::cache::has_older_entry(root, from) {
+            analysis::cache::follow_moved_demo(root, from, Path::new(&copy.to));
+        }
+    }
 }
 
 fn size_of(path: &str) -> u64 {
@@ -398,7 +419,10 @@ impl CopyJob<'_> {
                 None => self.write_partial(source, &demo.file_key)?,
             };
             match move_no_replace(&whole.path, &to) {
-                Ok(()) => return Ok(self.finished(demo, to_text, true)),
+                Ok(()) => {
+                    whole.keep_date();
+                    return Ok(self.finished(demo, to_text, true));
+                }
                 // Made there since it was looked for: the next name.
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => partial = Some(whole),
                 Err(e) => {
@@ -434,10 +458,20 @@ impl CopyJob<'_> {
 
     /// Whether two files of one size hold the same bytes. All of them are
     /// read: a copy made by hand that stopped early can have the full size
-    /// and nothing but zeros past some point (#2059).
+    /// and nothing but zeros past some point (#2059). The bytes compared count
+    /// as the demo's progress, and count no more when the files differ.
     fn same_contents(&mut self, demo: &Path, other: &Path) -> Result<bool, CopyError> {
         self.at.step = CopyStep::Comparing;
+        let before = self.at.done_bytes;
         (self.progress)(&self.at);
+        let same = self.compare(demo, other)?;
+        if !same {
+            self.at.done_bytes = before;
+        }
+        Ok(same)
+    }
+
+    fn compare(&mut self, demo: &Path, other: &Path) -> Result<bool, CopyError> {
         let read_error = |path: &Path| {
             let path = path.to_path_buf();
             move |source| CopyError::Read { path, source }
@@ -460,6 +494,8 @@ impl CopyJob<'_> {
             if n == 0 {
                 return Ok(true);
             }
+            self.at.done_bytes += n as u64;
+            (self.progress)(&self.at);
         }
     }
 
@@ -484,24 +520,26 @@ impl CopyJob<'_> {
                 free,
             });
         }
-        let partial = PartialCopy {
-            path: self.folder.join(format!(
-                "{}.{}{PARTIAL_SUFFIX}",
-                file_name_of(source),
-                std::process::id()
-            )),
-        };
+        let path = self.folder.join(format!(
+            "{}.{}{PARTIAL_SUFFIX}",
+            file_name_of(source),
+            std::process::id()
+        ));
         let write_error = |e| CopyError::Write {
-            path: partial.path.clone(),
+            path: path.clone(),
             source: e,
         };
         let mut input = File::open(source).map_err(read_error)?;
-        let mut output = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&partial.path)
-            .map_err(write_error)?;
+        let mut partial = PartialCopy {
+            file: OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .map_err(write_error)?,
+            path: path.clone(),
+            modified,
+        };
         let mut chunk = vec![0; CHUNK_BYTES];
         let mut copied = 0;
         loop {
@@ -510,19 +548,14 @@ impl CopyJob<'_> {
             if n == 0 {
                 break;
             }
-            output.write_all(&chunk[..n]).map_err(write_error)?;
+            partial.file.write_all(&chunk[..n]).map_err(write_error)?;
             copied += n as u64;
             self.at.done_bytes += n as u64;
             (self.progress)(&self.at);
         }
         // On the disk before it gets a demo's name, so a power cut can't
         // leave a demo of the right size with nothing in it.
-        output.sync_all().map_err(write_error)?;
-        // A demo's date comes from the file, so the copy keeps it.
-        if let Some(modified) = modified {
-            let _ = output.set_modified(modified);
-        }
-        drop(output);
+        partial.file.sync_all().map_err(write_error)?;
         if copied != bytes || stamp_of(source).map_err(read_error)? != before {
             return Err(CopyError::Changed(source.to_path_buf()));
         }
@@ -557,7 +590,23 @@ fn read_full(file: &mut File, chunk: &mut [u8]) -> io::Result<usize> {
 /// A copy not yet under its own name. Removed when dropped; once moved to its
 /// name there is nothing left to remove.
 struct PartialCopy {
+    /// Open until the copy has its name and its date.
+    file: File,
     path: PathBuf,
+    /// The original's date.
+    modified: Option<SystemTime>,
+}
+
+impl PartialCopy {
+    /// Gives the copy its original's date, which Studio shows as the demo's.
+    /// Once it has its own name: a partial copy with an old date looks left
+    /// behind to another Studio ([`remove_left_behind`]).
+    fn keep_date(&self) {
+        if let Some(modified) = self.modified {
+            // A copy with today's date plays all the same.
+            let _ = self.file.set_modified(modified);
+        }
+    }
 }
 
 impl Drop for PartialCopy {

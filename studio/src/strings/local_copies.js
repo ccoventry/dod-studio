@@ -28,7 +28,7 @@ export const LOCAL_COPIES_STRINGS = {
     room: (needed, free) => `${needed} to copy, ${free} free.`,
     roomUnknown: (needed) => `${needed} to copy.`,
     NOTHING_TO_COPY: 'Files with the same names and sizes are already there. Studio uses them if they are the same demos.',
-    noRoom: (needed, free) => `Not enough space: ${needed} to copy, ${free} free (Studio leaves 1 GB spare). Pick a folder on another drive.`,
+    noRoom: (needed, free, spare) => `Not enough space: ${needed} to copy, ${free} free (Studio leaves ${spare} spare). Pick a folder on another drive.`,
     PICK_A_FOLDER: 'Pick a folder on this PC.',
     FOLDER_GONE: "That folder isn't there any more. Pick another.",
     FOLDER_ON_DRIVE: 'That folder is on Google Drive too. Pick one on this PC.',
@@ -37,7 +37,7 @@ export const LOCAL_COPIES_STRINGS = {
     copyingTitle: (n) => `Copying ${demos(n)} to this PC`,
     copying: (file, done, total) => `${file}: ${done} of ${total}`,
     copyingOneOf: (file, demo, of, done, total) => `${file} (${demo} of ${of}): ${done} of ${total}`,
-    comparing: (file) => `Checking the ${file} that is already there…`,
+    comparing: (file, done, total) => `Checking the ${file} that is already there: ${done} of ${total}`,
     STARTING: 'Starting the copy…',
     CANCELLING: 'Stopping…',
 
@@ -45,7 +45,8 @@ export const LOCAL_COPIES_STRINGS = {
     // `finished`: how many were copied before Cancel, which the project uses.
     cancelledToast: (finished) => (finished > 0
       ? `Stopped. The project uses the ${plural(finished, 'copy that was', `${finished} copies that were`)} finished. Nothing was started.`
-      : 'Stopped. Nothing was copied or started.'),
+      : 'Stopped. Nothing was started.'),
+    STILL_STOPPING: "Google Drive isn't answering, so the copy stops as soon as it does. Nothing was started.",
     failedToast: (failed) => {
       const named = failed.slice(0, NAMED).map(({ why }) => `${why.replace(/\.$/, '')}.`).join(' ');
       const more = failed.length > NAMED ? ` And ${failed.length - NAMED} more: the activity log (View Logs) has them.` : '';
@@ -53,8 +54,11 @@ export const LOCAL_COPIES_STRINGS = {
     },
     couldNotStart: (why) => `The demos couldn't be copied: ${why}`,
     QUEUE_CHANGED: 'The project changed while its demos were copied, so nothing was started. Try again.',
+    IN_USE_SINCE: 'A review or capture in the game started using these demos while they were copied, so the project still uses the ones on Google Drive. '
+      + 'Nothing was started. Try again when it ends: Studio uses the copies it made.',
 
     lookFailedLog: (err) => `[local copies] couldn't tell which demos are on Google Drive, so they play where they are: ${err}`,
+    inUseLog: (n) => `[local copies] not asked about ${demos(n)} on Google Drive: a review or capture in the game is using ${plural(n, 'it', 'them')}`,
     askedLog: (n, answer) => `[local copies] ${demos(n)} on Google Drive: ${answer}`,
     ANSWER_COPY: 'copy to this PC',
     ANSWER_PLAY: 'play from Drive',

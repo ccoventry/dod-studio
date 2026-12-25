@@ -98,6 +98,20 @@ test('Change… picks another folder, and one the copies cannot go to greys out 
   expect(await page.evaluate(() => window.__folder())).toBe('E:\\demo copies');
 });
 
+test('while the folder window is open nothing can be answered', async ({ page }) => {
+  await review(page);
+  await expect(page.locator('#local-copies-copy-btn')).toBeEnabled();
+  await page.evaluate(() => { window.__picked = new Promise((resolve) => { window.__pick = resolve; }); });
+  await page.click('#local-copies-change-btn');
+  for (const id of ['copy', 'play', 'cancel', 'change']) await expect(page.locator(`#local-copies-${id}-btn`)).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(modal(page)).toBeVisible();
+  await page.evaluate(() => window.__pick(null));
+  for (const id of ['copy', 'play', 'cancel', 'change']) await expect(page.locator(`#local-copies-${id}-btn`)).toBeEnabled();
+  await expect(page.locator('#local-copies-folder')).toHaveText('C:\\Games\\Half-Life\\dod');
+  await expect(page.locator('#local-copies-change-btn')).toBeFocused();
+});
+
 test('Cancel during the copy asks the backend to stop, once', async ({ page }) => {
   await page.addInitScript(() => { window.__copyHold = new Promise((resolve) => { window.__copyDone = resolve; }); });
   await review(page);

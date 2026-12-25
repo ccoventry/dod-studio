@@ -92,6 +92,27 @@ test.describe('a demo file that changes while Studio is open', () => {
     expect(await invoked(page, 'launch_demo_preview')).toBe(0);
   });
 
+  test('Launch Preview asks about a Google Drive demo first, and previews the copy it got (#1993)', async ({ page }) => {
+    await gotoHarness(page);
+    await page.evaluate(() => { window.__mockInvokeHandlers.steam_state = () => 'ready'; });
+    await row(page, 'harrington.dem').click();
+    await page.evaluate(() => { window.__offer = async () => false; });
+    await page.click('#btn-launch-preview');
+    await expect(page.locator('#btn-launch-preview')).toBeEnabled();
+    expect(await invoked(page, 'check_engine_processes')).toBe(0);
+    await page.evaluate(() => {
+      window.__offer = async ([demo]) => {
+        demo.path = 'C:/dod/harrington.dem';
+        demo.streaks.forEach((s) => { s.source_demo = demo.path; });
+        return true;
+      };
+    });
+    await page.click('#btn-launch-preview');
+    await expect.poll(() => invoked(page, 'launch_demo_preview')).toBe(1);
+    const { streaks } = await page.evaluate(() => window.__mockInvocations.find((i) => i.cmd === 'launch_demo_preview').args);
+    expect(streaks.map((s) => s.source_demo)).toEqual(['C:/dod/harrington.dem']);
+  });
+
   test('Open in Demo Analyzer from the menu on a file renamed away says so instead', async ({ page }) => {
     await gotoHarness(page);
     await renameInExplorer(page);

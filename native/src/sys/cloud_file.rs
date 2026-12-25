@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::log_markdown;
-use crate::messages::cloud::streaming_drive_line;
+use crate::messages::cloud::{LEFT_UNREAD, SLOW_IN_GAME, streaming_drive_line};
 use crate::sys::streaming_drive::{StreamingDrives, VolumeSigns};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -132,8 +132,18 @@ impl CloudCheck {
     /// Writes a line to the activity log for each streaming drive met, with
     /// what said it is one. For the end of a job that left their files unread.
     pub fn log_drives_met(&self) {
+        self.log_met(LEFT_UNREAD);
+    }
+
+    /// [`Self::log_drives_met`] for demos the game is about to read from
+    /// there (#1993).
+    pub fn log_slow_drives_met(&self) {
+        self.log_met(SLOW_IN_GAME);
+    }
+
+    fn log_met(&self, files_are: &str) {
         for met in &self.met {
-            log_markdown(&streaming_drive_line(met));
+            log_markdown(&streaming_drive_line(met, files_are));
         }
     }
 }

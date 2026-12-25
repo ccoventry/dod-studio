@@ -312,7 +312,8 @@ window.addEventListener("DOMContentLoaded", async () => {
 
   // Demos on Google Drive, copied to this PC before the game plays them (#1993): local_copies.js.
   const localCopies = createLocalCopies({ getDemos: queue.getDemos, useLocalCopies: projectDemos.useLocalCopies,
-    getGame: () => ({ hlPath: readHlPath(), gameFolder: getGameFolder() }), persist: () => persistAppSettings() });
+    getGame: () => ({ hlPath: readHlPath(), gameFolder: getGameFolder() }), persist: () => persistAppSettings(),
+    isHeld: batchGuard.isHeld, isInUse: (path) => isCatchUpPending() || reviewMode.isReviewOf(path) });
 
   // Demos that recorded more than one map (#217): queue_split.js.
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
