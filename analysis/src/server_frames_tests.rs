@@ -144,6 +144,7 @@ fn a_packet_that_was_not_stored_is_not_led_to() {
     let mut reader = Reader::of(1000..1199);
     reader.before(1199);
     assert_eq!(reader.base(1200, 65), Some(1198));
+    assert_eq!(reader.base(1200, 1), None, "as in Core.dll");
 }
 
 /// The next demo of a session, and a demo whose numbers start over.
