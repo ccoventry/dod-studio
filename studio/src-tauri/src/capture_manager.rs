@@ -380,6 +380,7 @@ impl From<SerializedStreak> for CaptureStreak {
             spectated: s.spectated,
             steam_id: s.steam_id,
             recorded_this_demo: s.recorded_this_demo.unwrap_or(false),
+            headshots: s.headshots,
         }
     }
 }
@@ -1036,27 +1037,27 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
 
     for block in blocks.iter().filter(|b| b.captured) {
         let folder = Path::new(&block.take_folder);
-        // A take rendered while the batch ran (#861) already has a history;
-        // writing the settings keeps it.
+        // What the plan held for this block, so the take's length and
+        // kills can be checked against it (#1084).
+        let planned = manifest.blocks.iter().find(|b| b.take_folder == folder);
+        let plan = crate::clip_verdicts::plan_to_record(
+            planned.and_then(|b| b.plan.clone()),
+            block.clip_verdict,
+        );
         let meta = native::hlcr::take_meta::SessionMeta {
-            renders: native::hlcr::take_meta::read_history(folder),
-            // What the plan held for this block, so the take's length and
-            // kills can be checked against it (#1084).
-            plan: manifest
-                .blocks
-                .iter()
-                .find(|b| b.take_folder == folder)
-                .and_then(|b| b.plan.clone()),
+            plan,
             // Everything else the batch captured with (part of #1085).
             settings: manifest.settings.clone(),
             ..meta.clone()
         };
-        if let Err(e) = native::hlcr::take_meta::write(folder, &meta) {
+        if let Err(e) = native::hlcr::take_meta::write_keeping_renders(folder, meta) {
             log_markdown(
                 &crate::messages::capture::take_verify_settings_not_recorded(folder.display(), e),
             );
         }
     }
+    let captured = blocks.iter().filter(|b| b.captured).map(|b| &b.take_folder);
+    native::hlcr::kill_list::keep_for_batch(captured.map(Path::new), &manifest.capture_mode);
 }
 
 /// What `check_takes` found: the `capture_takes_verified` payload and the
@@ -1662,19 +1663,11 @@ pub async fn start_capture_batch_impl(
         // Fast-forwarded gaps need the hook's demo player (#831): a patched
         // batch records them at real time, and its takes' labels say so.
         if runtime_batch.is_none() {
-            let kept = native::patch::builder::kill_gaps::keep_gaps(&mut patch_jobs);
-            if kept > 0 {
-                log_markdown(&native::patch::builder::kill_gaps::kept_gaps_message(kept));
-                // The manifest was written before the route was known, and
-                // its blocks carry the plans the takes are checked against.
-                let mut slot = lock_or_recover(&manifest_arc);
-                if let Some(manifest) = slot.as_mut() {
-                    manifest
-                        .blocks
-                        .iter_mut()
-                        .for_each(native::patch::builder::kill_gaps::keep_block_gaps);
-                }
-            }
+            crate::patched_route::fit_plans(
+                &crate::manifest_file::manifests_dir(),
+                &mut patch_jobs,
+                lock_or_recover(&manifest_arc).as_mut(),
+            );
         }
 
         // ── Write each job's patched demo before the capture engine copies it ───
@@ -2124,7 +2117,12 @@ pub async fn start_capture_batch_impl(
                         EngineEvent::ObsNotRecorded(folder) => {
                             clip_evidence.not_recorded.push(folder);
                         }
-                        EngineEvent::ClipReported(clip) => clip_evidence.reports.push(clip),
+                        EngineEvent::ClipReported(clip) => {
+                            if let Some(room) = &room {
+                                room.clip_reported(&clip);
+                            }
+                            clip_evidence.reports.push(clip);
+                        }
                         // Once per skipped demo (#2025): no throttle. The
                         // activity log's line is native's (markers.rs).
                         EngineEvent::BatchProblem(problem) => {

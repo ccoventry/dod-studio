@@ -60,11 +60,14 @@ const CEILINGS: &[(&str, usize)] = &[
     // no sound is held to (the logic is in take_length.rs). Raised to 2314 by
     // #2271's review: `VerifiedBlock::obs_not_recorded` and its fill, so Last
     // Batch shows a clip OBS didn't record as Missing, not "not reached"; the
-    // marking is in clip_verdicts.rs. Raised to 2332 by #2388: the listener's
+    // marking is in clip_verdicts.rs. Raised to 2320 by #2067: a patched batch
+    // drops the kill times it can't place from its jobs and its manifest, and
+    // each captured OBS take keeps its own (the rules are in planned_kills.rs
+    // and kill_list.rs). Raised to 2338 by #2388: the listener's
     // arm for the hook's freeze warning and `freeze_payload`, the event's
     // shape, with its test (the parsing is native's markers/game_freeze.rs,
     // the warning freeze_warning.js).
-    ("studio/src-tauri/src/capture_manager.rs", 2332),
+    ("studio/src-tauri/src/capture_manager.rs", 2338),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -140,7 +143,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/obs/client.rs", 1271),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
-    ("native/src/hlcr/renderer.rs", 1201),
+    // Raised to 1212 by #2067: the job carries its take's kill times and logs
+    // them (the rules are in kill_times.rs).
+    ("native/src/hlcr/renderer.rs", 1212),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one

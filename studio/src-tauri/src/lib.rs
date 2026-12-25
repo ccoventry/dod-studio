@@ -62,6 +62,7 @@ mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
 mod panic_log;
+mod patched_route;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
