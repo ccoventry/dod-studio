@@ -102,7 +102,6 @@ fn every_name_leads_to_the_nearest_recorded_packet_whatever_is_lost() {
                 continue;
             }
             let table = *reader.before(sequence);
-            let table = *reader.before(sequence);
             for back in 1..=0xff {
                 let in_slot = match back % SERVER_FRAMES {
                     _ if back < SERVER_FRAMES => back,
