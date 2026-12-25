@@ -625,22 +625,35 @@ sent were 0 and -1.19 view degrees, drawn -1.42), and `cvarlist ex_` listed
 only `ex_interp`, so it is no client setting under the name `ex_extrapmax`
 on either install. Mid-crawl the line is read on past it. When the draw time
 has already passed the last pitch sent's history entry as the crawl's first
-zeroed snapshot is seen, and the crawl's end is in view, the line starts at
-the draw time, from the pitch the engine drew there, which the camera is
-showing, and turns that much faster (#1922: in the harness the camera
-otherwise stepped 2.7 times the line's slope in one 6 ms frame at
-`ex_interp 0.02` and 6.0 times at 0 where a crawl started). Starting from
-the pitch sent instead turned the camera back against the line for a frame
-where the pitch was changing just before the crawl: 0.237 degrees, 4 times
-the slope, at 8:19:35 (#2313's PC step 5). This happens at the stock 0.1 too
-where a snapshot comes late enough that the draw time is past the last real
-one: a gap of about 0.06 s or more before the crawl's first zeroed snapshot
-with history entries 0.041 s before their messages, or about 0.1 s with them
-on their messages (a lag spike). With no end in view yet the line holds the
-pitch sent, as it always did: the engine's carry-on there is often along the
-step from the crawl before's 0 to a pause's pitch, an artifact, so the
-camera steps back to the pitch sent in one frame, as before #1922, and the
-line starts again from there when the end comes into view. Otherwise, as at the
+zeroed snapshot is seen, and the look-ahead gave an end for it, even one
+already passed, the line starts at the draw time, from the pitch the engine
+drew there, which the camera is showing, and turns that much faster (#1922:
+in the harness the camera otherwise stepped 2.7 times the line's slope in
+one 6 ms frame at `ex_interp 0.02` and 6.0 times at 0 where a crawl
+started). Starting from the pitch sent instead turned the camera back
+against the line for a frame where the pitch was changing just before the
+crawl: 0.237 degrees, 4 times the slope, at 8:19:35 (#2313's PC step 5).
+This happens at the stock 0.1 too where a snapshot comes late enough that
+the draw time is past the last real one: a gap of about 0.06 s or more
+before the crawl's first zeroed snapshot with history entries 0.041 s before
+their messages, or about 0.1 s with them on their messages (a lag spike).
+The end already passed is the common case of a crawl that goes on after a
+one-snapshot pause: the look-ahead's lookup runs up to a snapshot behind, so
+on that crawl's first zeroed snapshot it can give the pause itself. Such an
+end gives the line no end, so the camera holds where the engine carried the
+view, and the real end, a snapshot later as a rule, starts the line again
+from there with no step. Holding the pitch sent there turned the camera back
+a fifth of the pause's step in one frame, as on dev (0.60 view degrees at
+`wsod25_grp2_h1_hltv` player 3 at 8:19:55, #2313's PC step 5). The
+trade-off: were no end to come after the passed one (the crawl runs past the
+look-ahead), the camera would hold that carry-on, a steady fifth of the
+pause's step past the pitch sent, for the crawl. With no end given at all (a
+crawl longer than the 8 s look-ahead until its end comes into view, or a
+look-ahead with nothing for that stretch) the line holds the pitch sent, as
+it always did: the engine's carry-on there is often along the step from the
+crawl before's 0 to a pause's pitch, an artifact, so the camera steps back
+to the pitch sent in one frame, as before #1922, and the line starts again
+from there when the end comes into view. Otherwise, as at the
 stock 0.1 with snapshots at their usual interval, the line starts at the
 message and the camera turns from the last real snapshot's history entry,
 as before. The engine's carry-on past a crawl's last snapshot is left as it

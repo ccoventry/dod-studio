@@ -75,21 +75,30 @@
 //! [`PAST_NEWEST`] times their step, then stops (measured in game, not read
 //! from the engine's code: see the constant). Mid-crawl a line is read on
 //! past it. When the draw time has already passed the last pitch sent's
-//! history entry as the crawl's first zeroed snapshot is seen, with its end
-//! in view, the line starts at the draw time, from the pitch the engine drew
-//! there, which the camera is showing: so the camera turns a little faster
-//! than the line would from the message instead of stepping by the time
-//! already gone, and where the player was turning just before, it goes on
-//! from where the engine carried the view instead of turning back to the
-//! pitch sent (#1922). That happens at the stock `ex_interp 0.1` too where a
-//! snapshot comes late enough that the draw time is past the last real one
-//! (a lag spike: a gap of about 0.06 s or more before the crawl's first
-//! zeroed snapshot with history entries 0.041 s early, 0.1 s with them on
-//! their messages). With no end in view the line holds the pitch sent from
-//! its message. Otherwise the line starts at the message and the camera turns
-//! from the last real snapshot's history entry, as before. Where no zeroed
-//! snapshot is involved the drawn pitch is left exactly as the engine made
-//! it, so a misjudged draw time can only shift when a fill-in starts and
+//! history entry as the crawl's first zeroed snapshot is seen, and the
+//! look-ahead gave an end for it, even one already passed (on the first
+//! zeroed snapshot after a one-snapshot pause the lookup, a snapshot behind,
+//! can give the pause itself), the line starts at the draw time, from the
+//! pitch the engine drew there, which the camera is showing: so the camera
+//! turns a little faster than the line would from the message instead of
+//! stepping by the time already gone, and where the player was turning just
+//! before, it goes on from where the engine carried the view instead of
+//! turning back to the pitch sent (#1922). That happens at the stock
+//! `ex_interp 0.1` too where a snapshot comes late enough that the draw time
+//! is past the last real one (a lag spike: a gap of about 0.06 s or more
+//! before the crawl's first zeroed snapshot with history entries 0.041 s
+//! early, 0.1 s with them on their messages). An end already passed gives the
+//! line no end, so the camera holds the carry-on until the real end comes
+//! into view, a snapshot later as a rule, and the line starts again from
+//! there; were none to come, it would hold the carry-on, a fifth of the
+//! pause's step past the pitch sent, for the crawl. With no end given at all
+//! (a crawl longer than [`RESUME_AHEAD_SECONDS`], or nothing in the
+//! look-ahead for that stretch) the line holds the pitch sent from its
+//! message, as it did before #1922: the carry-on is often an artifact of the
+//! crawl before. Otherwise the line starts at the message and the camera
+//! turns from the last real snapshot's history entry, as before. Where no
+//! zeroed snapshot is involved the drawn pitch is left exactly as the engine
+//! made it, so a misjudged draw time can only shift when a fill-in starts and
 //! ends, never move the camera otherwise; the engine's carry-on past a
 //! crawl's last snapshot is left as it draws it (#1921).
 
@@ -263,10 +272,11 @@ const UNUSED: Kept = Kept {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Run {
     /// Where the line starts: the last pitch sent before the run, at its
-    /// message; or, when the run was first seen with its end in view and the
-    /// draw time past that pitch's history entry, the pitch the engine drew
-    /// there, at the draw time (#1922); or the pitch shown, at its message,
-    /// when the run's end came into view part way through.
+    /// message; or, when the run was first seen with an end given (even one
+    /// already passed) and the draw time past that pitch's history entry,
+    /// the pitch the engine drew there, at the draw time (#1922); or the
+    /// pitch shown, at its message, when the run's end came into view part
+    /// way through.
     from: Option<(f64, f32)>,
     /// The end, once the look-ahead has given it.
     to: Option<Resume>,
@@ -502,6 +512,9 @@ impl PronePitch {
         let mut turns_from = None;
         let shown = if self.wants_resume(&snapshot) {
             let before = self.newest().map(|k| k.shown);
+            // Whether the look-ahead gave an end at all, even one already
+            // passed: it decides where a new line starts (below).
+            let given = resume.is_some();
             // An end not after this snapshot has already arrived.
             let resume = resume.filter(|end| end.time > msg_time);
             let run = match self.run {
@@ -513,17 +526,28 @@ impl PronePitch {
                 // times the slope in one frame at `ex_interp 0`), nor from
                 // the pitch sent, which turned it back by up to a fifth of
                 // the last two's step (0.237 degrees where the player had just
-                // looked up, #1922). Only with the end in view: without one the
-                // line holds its start for the whole crawl, so it holds the
-                // pitch sent, as it always did, rather than the engine's
-                // carry-on, which is often an artifact of the crawl before (a
-                // step from its 0 to the pause's pitch: 18 view degrees held
-                // for 15 sent at `ex_interp 0.02`). The camera steps back to
-                // it in one frame, as before #1922, and an end coming into view
-                // later starts the line from there. Short of that entry it
-                // starts at the message, as it always did.
+                // looked up, #1922). Only where the look-ahead gave an end,
+                // even one already passed: its lookup runs up to a snapshot
+                // behind, so on a crawl's first zeroed snapshot after a
+                // one-snapshot pause it can give the pause itself, which is
+                // dropped above, and the real end comes a snapshot later and
+                // starts the line again from what the camera shows, with no
+                // step. Holding the pitch sent there stepped the camera back a
+                // fifth of the pause's step in one frame (0.60 view degrees at
+                // `wsod25_grp2_h1_hltv` 8:19:55); with no end after it the
+                // carry-on is held, a steady offset of that fifth. With no end
+                // given at all (a crawl longer than the look-ahead, or nothing
+                // in it for that stretch) the line holds its start for the
+                // whole crawl, so it holds the pitch sent, as it always did,
+                // rather than the engine's carry-on, which is often an
+                // artifact of the crawl before (a step from its 0 to the
+                // pause's pitch: 18 view degrees held for 15 sent at
+                // `ex_interp 0.02`). The camera steps back to it in one frame,
+                // as before #1922, and an end coming into view later starts
+                // the line from there. Short of that entry it starts at the
+                // message, as it always did.
                 None => {
-                    let past = resume.and(self.drawn_past_newest(at));
+                    let past = given.then(|| self.drawn_past_newest(at)).flatten();
                     let from = self.held.map(|(sent_at, pitch)| match past {
                         Some(drawn) => {
                             turns_from = Some((at, drawn));

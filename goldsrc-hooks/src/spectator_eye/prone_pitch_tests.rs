@@ -1494,3 +1494,104 @@ fn at_the_stock_ex_interp_a_crawl_after_a_late_snapshot_starts_without_a_step() 
         scene.check_between(&format!("gap {gap}"), slope, started_late(10), draws);
     }
 }
+
+/// A crawl from a level look to a one-snapshot pause at 10, 2.98 view
+/// degrees down (`wsod25_grp2_h1_hltv`, player 3 at 8:19:55), then a crawl
+/// on to 6 down at 20. On the first zeroed snapshot after the pause the
+/// look-ahead, a snapshot behind, gives the pause itself as the end; from
+/// the next it gives `then`.
+fn pause_then_stale_end(interp: f64, gap: fn(u32) -> f64, then: fn(u32) -> Option<u32>) -> Scene {
+    Scene {
+        gap,
+        sent: |i| match i {
+            0 => (body(0.0), true),
+            10 => (body(2.98), true),
+            i if i >= 20 => (body(6.0), true),
+            _ => (0.0, false),
+        },
+        end: then,
+        count: 24,
+        cap: MEASURED_CAP,
+        stall: None,
+        interp,
+    }
+}
+
+#[test]
+fn a_crawl_after_a_pause_whose_end_comes_a_snapshot_late_starts_from_the_carry_on() {
+    // At a short `ex_interp` the draw time is past the pause's entry as the
+    // next crawl's first zeroed snapshot arrives, and the engine is carrying
+    // on along the step from the crawl's 0 to the pause, to a fifth past it
+    // (3.58 for 2.98 sent). That snapshot's end, the pause itself, has
+    // passed, so it is dropped; the line still starts from the carry-on,
+    // and the real end a snapshot later starts it again from there. Holding
+    // the pitch sent instead turned the camera back 0.60 view degrees in one
+    // frame, as on dev (PC step 5 on #2313).
+    let slope = slope_of(body(2.98), body(6.0), 10);
+    for interp in [0.02, 0.01] {
+        for (gap, gaps) in [(0.0, (|_| 0.0) as fn(u32) -> f64), (0.017, |_| 0.017)] {
+            let name = format!("ex_interp {interp}, gap {gap}");
+            let scene = pause_then_stale_end(interp, gaps, |i| match i {
+                0..=11 => Some(10),
+                12..=19 => Some(20),
+                _ => None,
+            });
+            // From the pause's entry, which the engine carries on past, to
+            // the end's: never back against the line. To the last zeroed
+            // snapshot's entry, after the next crawl's first zeroed snapshot
+            // is in: no step steeper than a line started a message and a
+            // frame late (past it the end's own step is #1921).
+            scene.check_between(&name, slope, f64::INFINITY, entry(10, gap)..entry(20, gap));
+            let arrived = f64::from((100.0 + 11.0 * MESSAGES) as f32) - interp;
+            scene.check_between(&name, slope, started_late(9), arrived..entry(19, gap));
+            let last = scene.play().last().unwrap().1;
+            assert!((view_degrees(last) - 6.0).abs() < 1e-3, "{name}: {last}");
+        }
+    }
+}
+
+#[test]
+fn with_only_a_passed_end_a_crawl_after_a_pause_holds_the_carry_on() {
+    // The trade-off of starting from the carry-on wherever the look-ahead
+    // gave an end: where it gives only the passed pause and no end after it
+    // (the next crawl runs past the look-ahead), the camera holds where the
+    // engine carried the view, a fifth of the pause's step past the pitch
+    // sent, instead of stepping back to it. With no end given at all it
+    // holds the pitch sent, as before #1922.
+    let carried = 2.98 * MEASURED_CAP as f32;
+    for interp in [0.02, 0.01] {
+        for (gap, gaps) in [(0.0, (|_| 0.0) as fn(u32) -> f64), (0.017, |_| 0.017)] {
+            let name = format!("ex_interp {interp}, gap {gap}");
+            let stale = pause_then_stale_end(interp, gaps, |i| (i < 20).then_some(10));
+            stale.check_between(
+                &name,
+                slope_of(body(0.0), body(2.98), 10),
+                f64::INFINITY,
+                entry(10, gap)..entry(20, gap),
+            );
+            // Well into the next crawl, short of its last zeroed snapshot.
+            let held = |scene: &Scene| {
+                let shown = scene.play();
+                let mid: Vec<f32> = shown
+                    .iter()
+                    .filter(|&&(time, _)| {
+                        (entry(14, gap)..entry(19, gap)).contains(&(time - interp))
+                    })
+                    .map(|&(_, pitch)| view_degrees(pitch))
+                    .collect();
+                assert!(mid.len() > 10, "{name}: {} frames", mid.len());
+                mid
+            };
+            for pitch in held(&stale) {
+                assert!(
+                    (pitch - carried).abs() < 1e-3,
+                    "{name}: {pitch} against {carried}"
+                );
+            }
+            let none = pause_then_stale_end(interp, gaps, |i| (i < 10).then_some(10));
+            for pitch in held(&none) {
+                assert!((pitch - 2.98).abs() < 1e-3, "{name}, no end: {pitch}");
+            }
+        }
+    }
+}
