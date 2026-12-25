@@ -251,10 +251,10 @@ Tron: 4:52 to 5:18 on PRE and 5:01 to 5:15 on POST. Both were recorded with `ds_
   This demo stopped early at 5:35.53: the game couldn't read the recording
   past that point."), without naming forced HLTV, with no way past and no
   Repair (`goldsrc-hooks/src/demo_damage.rs`). When the same stop ends in
-  `Server disconnected` or `UserMsg: Not Present on Client` instead, the hook
-  says nothing. The hook asks the look-ahead who made the demo on the first frame
-  after a forced load, so an HLTV recording, once read (about a second
-  later), is reported as before.
+  `Server disconnected` or `UserMsg: Not Present on Client` instead, the
+  hook says nothing. The hook asks the look-ahead who made the demo on the
+  first frame after a forced load, so an HLTV recording, once read (about a
+  second later), is reported as before.
 
 ## Follow-ups
 

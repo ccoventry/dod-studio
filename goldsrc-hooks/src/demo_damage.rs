@@ -57,16 +57,15 @@
 //! couldn't read the recording past that point, which both reasons mean: it
 //! doesn't name forced HLTV, since that isn't the cause, offers no way past,
 //! and calls the file neither damaged nor sound, since the hook doesn't
-//! check it (a cut or a splice whose frames all read but
-//! whose content is bad, one that jumps `incoming_sequence` or mis-encodes
-//! entity indices, also stops in the parser: `docs/goldsrc_demo_salvage.md`).
-//! Who made the demo is `lookahead::recording`, which the first frame after
-//! a forced load asks for, so the look-ahead's read has landed about a
-//! second later; the stop reads it on the frame after the end. A
-//! spectator's or a proxy's recording, once the hook has read it, plays as
-//! HLTV either way, so its parser end is reported as damage, as before. A
-//! stop in that first second, or after a read that failed, counts as a POV
-//! recording's.
+//! check it (a cut or a splice whose frames all read but whose content is
+//! bad, one that jumps `incoming_sequence` or mis-encodes entity indices,
+//! also stops in the parser: `docs/goldsrc_demo_salvage.md`). Who made the
+//! demo is `lookahead::recording`, which the first frame after a forced load
+//! asks for, so the look-ahead's read has landed about a second later; the
+//! stop reads it on the frame after the end. A spectator's or a proxy's
+//! recording, once the hook has read it, plays as HLTV either way, so its
+//! parser end is reported as damage, as before. A stop in that first second,
+//! or after a read that failed, counts as a POV recording's.
 //!
 //! ## `viewdemo`
 //!
@@ -657,7 +656,7 @@ fn report(mut damage: Damage) {
     if damage.cause == Cause::ForcedHltv {
         damage.cause = as_recorded(damage.cause, crate::lookahead::recording());
         forced = if damage.cause == Cause::ForcedHltv {
-            " under dem_forcehltv 1, in a POV recording: told only where it stopped, \
+            " under dem_forcehltv 1, in a POV recording: a stopped-early line, \
              no Repair (#2297)"
         } else {
             " under dem_forcehltv 1, but a spectator's recording: reported as damage, \
