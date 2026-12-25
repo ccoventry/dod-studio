@@ -206,7 +206,9 @@ describe('carrying work across a rescan', () => {
     [[later, 'k-whole'], [full.slice(0, 2), 'k-short'], [later, undefined]].forEach(([kills, key]) => {
       expect(at(kills, key).setAside).toEqual([]);
     });
-    expect(at(later, 'k-other')).toMatchObject({ carried: [], joined: [], setAside: [{ notes: 'n' }] });
+    const other = at(later, 'k-other');
+    expect([other.carried, other.joined]).toEqual([[], []]);
+    expect(other.setAside.map((s) => s.notes)).toEqual(['n']);
   });
 
   it('no toast and no log when nothing rescanned had work on it', () => {
