@@ -62,11 +62,15 @@ pub struct TakePlan {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sped_up: Vec<SpedUp>,
     /// Seconds of demo time the video holds before the recording's first
-    /// frame: OBS mode's lead-in from the clip's `AUDIO_SYNC` (#2357). 0 for
-    /// HLAE and AGR, which start on `START_RECORD`, and in every plan written
-    /// before it, so an older OBS take is still measured without one.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub lead_secs: f64,
+    /// frame: OBS mode's lead-in from the clip's `AUDIO_SYNC` (#2357), set
+    /// for every OBS plan, `Some(0.0)` when the sound flush was clamped to
+    /// the record start at the demo's first frame. `None` for HLAE and AGR,
+    /// which start on `START_RECORD` and hold none, and in every plan written
+    /// before it; an older OBS take gets the one its capture used when it is
+    /// checked ([`with_old_obs_lead`]), which a recorded `Some(0.0)` must not
+    /// get. Not written when `None`, so such a plan keeps its old file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_secs: Option<f64>,
     /// The block's kills with what each was, for the kill times a render
     /// carries (`kill_times`, part of #2067): once each, two kills of one
     /// bullet included, where `kill_offsets_secs` holds one entry per frame
@@ -90,11 +94,6 @@ pub struct PlannedKill {
     /// The weapon as the highlight names it; empty when it names none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub weapon: String,
-}
-
-/// Whether a lead-in is none, so a plan without one keeps its old file.
-fn is_zero(secs: &f64) -> bool {
-    *secs == 0.0
 }
 
 /// One stretch of a recording played faster than real time.
@@ -123,7 +122,7 @@ impl TakePlan {
                 played * (1.0 - 1.0 / s.speed)
             })
             .sum();
-        self.lead_secs + demo_secs - saved
+        self.lead_secs.unwrap_or(0.0) + demo_secs - saved
     }
 
     /// This plan as HLAE records it at `fps`: each end of a sped-up stretch
@@ -139,7 +138,7 @@ impl TakePlan {
     /// to 0.1 s early on the other.
     pub fn as_recorded_at(&self, fps: f64) -> Self {
         let mut plan = self.clone();
-        if fps.is_finite() && fps > 0.0 && self.lead_secs == 0.0 {
+        if fps.is_finite() && fps > 0.0 && self.lead_secs.is_none() {
             let late = LATE_FRAMES / fps;
             for stretch in &mut plan.sped_up {
                 stretch.from_secs += late;
@@ -153,6 +152,35 @@ impl TakePlan {
     pub fn video_length_secs(&self) -> f64 {
         self.video_secs(self.length_secs)
     }
+}
+
+/// The longest lead-in OBS mode records ahead of a take's first frame: its
+/// `AUDIO_SYNC` lands this far ahead of the record start, or the whole
+/// pre-roll's length ahead when that is shorter (the builder's
+/// `SOUND_FLUSH_LEAD_SECONDS`, which a builder test holds this to).
+pub const OBS_LEAD_SECS: f64 = 1.0;
+
+/// `plan` as the length and kill checks read it, for a take its saved
+/// settings say was captured in `mode` (`CaptureMode::to_str_id`) with
+/// `pre_roll_secs` of pre-roll. OBS mode has started every take's recording
+/// on its `AUDIO_SYNC` since before plans were saved, but a plan written
+/// before #2357 has no lead-in recorded (`None`), so its good take reads
+/// about a second long: such a plan gets the lead its capture used, the
+/// pre-roll up to [`OBS_LEAD_SECS`]. A plan with a lead of its own, `Some(0.0)`
+/// included (a new take clamped at the demo's start, which holds none), and
+/// every other mode's, is unchanged. An old take whose `AUDIO_SYNC` was
+/// clamped at the demo's start holds less lead than that, so its video may
+/// still be a little off the plan; a take really cut short is still well
+/// short of it.
+pub fn with_old_obs_lead(mut plan: TakePlan, mode: &str, pre_roll_secs: f64) -> TakePlan {
+    if mode == crate::patch::CaptureMode::Obs.to_str_id()
+        && plan.lead_secs.is_none()
+        && pre_roll_secs.is_finite()
+        && pre_roll_secs > 0.0
+    {
+        plan.lead_secs = Some(pre_roll_secs.min(OBS_LEAD_SECS));
+    }
+    plan
 }
 
 /// The plan for a block that records frames `start_frame` to `stop_frame`,
@@ -181,7 +209,7 @@ pub fn plan_for_block(
         length_secs: stop - start,
         kill_offsets_secs,
         sped_up: Vec::new(),
-        lead_secs: 0.0,
+        lead_secs: None,
         kills: Vec::new(),
     })
 }
@@ -237,7 +265,7 @@ mod tests {
             length_secs,
             kill_offsets_secs: kills.to_vec(),
             sped_up: Vec::new(),
-            lead_secs: 0.0,
+            lead_secs: None,
             kills: Vec::new(),
         }
     }
@@ -395,7 +423,7 @@ mod tests {
             assert!((off - expected).abs() < 0.001, "{gaps} at {speed}x: {off}");
         }
         let mut obs = ramped();
-        obs.lead_secs = 1.0;
+        obs.lead_secs = Some(1.0);
         assert_eq!(obs.as_recorded_at(60.0), obs);
     }
 
@@ -431,7 +459,7 @@ mod tests {
     /// before the recording's first frame, with kills at 2 s and 8 s.
     fn obs_led_in() -> TakePlan {
         TakePlan {
-            lead_secs: 1.0,
+            lead_secs: Some(1.0),
             ..plan(10.0, &[2.0, 8.0])
         }
     }
@@ -466,7 +494,7 @@ mod tests {
     #[test]
     fn a_lead_in_and_a_sped_up_stretch_add_up() {
         let p = TakePlan {
-            lead_secs: 1.0,
+            lead_secs: Some(1.0),
             ..ramped()
         };
         assert!((p.video_length_secs() - 20.0).abs() < 1e-9);
@@ -477,7 +505,7 @@ mod tests {
     fn a_plan_written_before_lead_ins_has_none_and_one_without_writes_none() {
         let p: TakePlan =
             serde_json::from_str(r#"{"length_secs":10.0,"kill_offsets_secs":[2.0]}"#).unwrap();
-        assert_eq!(p.lead_secs, 0.0);
+        assert_eq!(p.lead_secs, None);
         let text = serde_json::to_string(&plan(10.0, &[2.0])).unwrap();
         assert!(!text.contains("lead_secs"), "{text}");
         let text = serde_json::to_string(&obs_led_in()).unwrap();
@@ -485,6 +513,51 @@ mod tests {
             serde_json::from_str::<TakePlan>(&text).unwrap(),
             obs_led_in()
         );
+        // A recorded lead of zero is written, so it reads back as one.
+        let zero = TakePlan {
+            lead_secs: Some(0.0),
+            ..plan(10.0, &[2.0])
+        };
+        let text = serde_json::to_string(&zero).unwrap();
+        assert!(text.contains("\"lead_secs\":0.0"), "{text}");
+        assert_eq!(serde_json::from_str::<TakePlan>(&text).unwrap(), zero);
+    }
+
+    #[test]
+    fn an_old_obs_plan_gets_the_lead_in_its_pre_roll_gave() {
+        let p = with_old_obs_lead(plan(10.0, &[2.0, 8.0]), "obs", 4.0);
+        assert_eq!(p, obs_led_in());
+        let p = with_old_obs_lead(plan(10.0, &[]), "obs", 0.5);
+        assert!((p.lead_secs.unwrap() - 0.5).abs() < 1e-9);
+        assert_eq!(
+            with_old_obs_lead(plan(10.0, &[]), "obs", 0.0).lead_secs,
+            None
+        );
+        assert_eq!(
+            with_old_obs_lead(plan(10.0, &[]), "obs", f64::NAN).lead_secs,
+            None
+        );
+    }
+
+    #[test]
+    fn a_plan_with_its_own_lead_or_of_another_mode_is_unchanged() {
+        let own = TakePlan {
+            lead_secs: Some(0.4),
+            ..plan(10.0, &[])
+        };
+        assert_eq!(with_old_obs_lead(own.clone(), "obs", 4.0), own);
+        // A new take clamped at the demo's start records a lead of none.
+        let none = TakePlan {
+            lead_secs: Some(0.0),
+            ..plan(10.0, &[])
+        };
+        assert_eq!(with_old_obs_lead(none.clone(), "obs", 4.0), none);
+        for mode in ["frame_sequence", "direct_to_video", "agr", ""] {
+            assert_eq!(
+                with_old_obs_lead(plan(10.0, &[2.0]), mode, 4.0),
+                plan(10.0, &[2.0])
+            );
+        }
     }
 
     #[test]

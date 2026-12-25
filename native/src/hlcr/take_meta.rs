@@ -640,7 +640,7 @@ mod tests {
             length_secs: 10.0,
             kill_offsets_secs: vec![2.0],
             sped_up: Vec::new(),
-            lead_secs: 0.0,
+            lead_secs: None,
             kills: Vec::new(),
         };
         note_plan(&block, Some(plan.clone()), None);
@@ -695,7 +695,7 @@ mod tests {
             length_secs: 10.0,
             kill_offsets_secs: vec![2.0],
             sped_up: Vec::new(),
-            lead_secs: 0.0,
+            lead_secs: None,
             kills: Vec::new(),
         };
         let noted = super::super::take_plan::TakePlan {

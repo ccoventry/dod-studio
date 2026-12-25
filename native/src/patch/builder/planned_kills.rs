@@ -52,7 +52,7 @@ pub(super) fn planned_kills<'a>(
 /// mode has no lead-in and keeps its kills. Returns whether it took any.
 pub fn drop_unplaceable(block: &mut CaptureBlock) -> bool {
     match &mut block.plan {
-        Some(plan) if plan.lead_secs > 0.0 && !plan.kills.is_empty() => {
+        Some(plan) if plan.lead_secs.is_some() && !plan.kills.is_empty() => {
             plan.kills.clear();
             true
         }

@@ -63,7 +63,7 @@ fn a_finished_avi_has_its_kill_times_listed_under_its_fingerprint() {
         length_secs: 10.0,
         kill_offsets_secs: vec![2.0],
         sped_up: vec![],
-        lead_secs: 0.0,
+        lead_secs: None,
         kills: vec![PlannedKill {
             at_secs: 2.0,
             headshot: true,

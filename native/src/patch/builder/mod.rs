@@ -813,8 +813,10 @@ fn take_plan(
 /// (#2357): OBS starts each take's recording on its `AUDIO_SYNC`, at the
 /// sound flush (`push_clip_stages`), so the video runs that much longer than
 /// the record window. Read from the two ticks, so a sound flush clamped to a
-/// short pre-roll gives its own, shorter lead. HLAE and AGR start on
-/// `START_RECORD` and keep none.
+/// short pre-roll gives its own, shorter lead, and one clamped to the record
+/// start at the demo's first frame gives `Some(0.0)`: recorded, so the
+/// checks don't take it for a plan written before the lead-in. HLAE and AGR
+/// start on `START_RECORD` and keep none (`None`).
 fn with_recording_lead(
     mut plan: crate::hlcr::take_plan::TakePlan,
     timeline: &kill_gaps::Timeline,
@@ -824,12 +826,14 @@ fn with_recording_lead(
     if mode != crate::patch::CaptureMode::Obs {
         return plan;
     }
-    if let Some(clock) = timeline.clock {
-        let lead = clock.seconds(window.record_start_tick) - clock.seconds(window.sound_flush_tick);
-        if lead.is_finite() && lead > 0.0 {
-            plan.lead_secs = lead;
-        }
-    }
+    let lead = timeline.clock.map_or(0.0, |clock| {
+        clock.seconds(window.record_start_tick) - clock.seconds(window.sound_flush_tick)
+    });
+    plan.lead_secs = Some(if lead.is_finite() && lead > 0.0 {
+        lead
+    } else {
+        0.0
+    });
     plan
 }
 

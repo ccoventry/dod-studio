@@ -208,7 +208,7 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         length_secs: 12.5,
         kill_offsets_secs: vec![4.0, 9.0],
         sped_up: Vec::new(),
-        lead_secs: 0.0,
+        lead_secs: None,
         kills: Vec::new(),
     };
     let manifest = CaptureManifest {
@@ -282,7 +282,7 @@ fn the_batchs_end_lists_the_kills_of_a_whole_obs_take_only() {
             length_secs: 10.0,
             kill_offsets_secs: vec![4.0],
             sped_up: vec![],
-            lead_secs: 1.0,
+            lead_secs: Some(1.0),
             kills: vec![PlannedKill {
                 at_secs: 4.0,
                 headshot: true,
@@ -1097,8 +1097,8 @@ fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
         length_secs: secs,
         kill_offsets_secs: vec![],
         sped_up: vec![],
+        lead_secs: None,
         kills: Vec::new(),
-        lead_secs: 0.0,
     };
     for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
         (&whole, Some(plan(3.0))),

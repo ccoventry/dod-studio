@@ -1905,7 +1905,7 @@ fn custom_arguments_that_cut_the_video_leave_a_huds_kill_times() {
         length_secs: 10.0,
         kill_offsets_secs: vec![2.0],
         sped_up: Vec::new(),
-        lead_secs: 0.0,
+        lead_secs: None,
         kills: vec![PlannedKill {
             at_secs: 2.0,
             headshot: false,

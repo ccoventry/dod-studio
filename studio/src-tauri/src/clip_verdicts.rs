@@ -298,7 +298,7 @@ mod tests {
                         length_secs,
                         kill_offsets_secs: vec![1.0],
                         sped_up: Vec::new(),
-                        lead_secs: 0.0,
+                        lead_secs: None,
                         kills: Vec::new(),
                     }),
                     planned_bytes: None,

@@ -196,7 +196,7 @@ mod tests {
             length_secs: 10.0,
             kill_offsets_secs: vec![2.0],
             sped_up: Vec::new(),
-            lead_secs: 1.0,
+            lead_secs: Some(1.0),
             kills: vec![PlannedKill {
                 at_secs: 2.0,
                 headshot: true,

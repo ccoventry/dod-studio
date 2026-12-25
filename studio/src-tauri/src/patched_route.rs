@@ -45,8 +45,9 @@ mod tests {
     use native::hlcr::take_plan::{PlannedKill, TakePlan};
     use native::patch::types::CaptureBlock;
 
-    /// A block with one kill, recorded `lead_secs` after its video starts.
-    fn block(lead_secs: f64) -> CaptureBlock {
+    /// A block with one kill, recorded `lead_secs` after its video starts
+    /// (`None`: not in OBS mode).
+    fn block(lead_secs: Option<f64>) -> CaptureBlock {
         CaptureBlock {
             demo_name: "d".into(),
             block_index: 0,
@@ -96,7 +97,7 @@ mod tests {
     /// The batch's plans on disk too: a catch-up reads them from there.
     #[test]
     fn an_obs_batch_on_patched_demos_loses_its_kills_and_another_keeps_them() {
-        for (lead_secs, left) in [(1.0, 0), (0.0, 1)] {
+        for (lead_secs, left) in [(Some(1.0), 0), (Some(0.0), 0), (None, 1)] {
             let dir = Scratch::new("patched_route");
             let mut batch = manifest(vec![block(lead_secs)]);
             crate::manifest_file::write_in(dir.path(), &batch, "planned", None).unwrap();

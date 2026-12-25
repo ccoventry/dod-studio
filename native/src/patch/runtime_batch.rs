@@ -27,6 +27,8 @@
 //!   (`builder/speed.rs`, #724); the seek's own stepped frames still draw.
 //! - **`<demo>_next` becomes `next`.** The hook loads the next demo itself; the
 //!   alias (`playdemo` of the next patched copy) would not exist.
+//! - Studio adds each demo's file as it was checked (`patch::handed_demos`,
+//!   #1978) as it writes the file, so the hook skips one replaced meanwhile.
 //! - The 64-byte `build_safe_echos` splitting and the breadcrumbs stay out:
 //!   only the markers Studio reads go in.
 
