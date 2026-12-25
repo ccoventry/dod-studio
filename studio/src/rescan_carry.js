@@ -31,7 +31,8 @@ function idIn(streak) {
 }
 
 /** Finds each of `worked` in `fresh`: by its id, then by its kills. `all` has
- *  every highlight of the scans before, and `taken` is matchByKills'. */
+ *  every highlight of the scans before, and `taken` is matchByKills'. What it
+ *  found stays in `worked`'s order: of work set aside, the newest is first. */
 function findIn(all, fresh, worked, taken) {
   const result = { carried: [], uncarried: [] };
   const freshById = new Map((fresh?.streaks || []).map((s) => [idIn(s), s]));
@@ -51,6 +52,8 @@ function findIn(all, fresh, worked, taken) {
     }
   });
   if (rest.length > 0) matchByKills(all, [fresh], rest, taken, result);
+  const place = new Map(worked.map((s, i) => [s, i]));
+  result.carried.sort((a, b) => place.get(a.from) - place.get(b.from));
   return result;
 }
 

@@ -127,7 +127,7 @@ describe('carrying work across a rescan', () => {
       expect(next.fresh.setAside).toBeUndefined();
       expect(next.report.toast.type).toBe('warning');
       expect(next.report.toast.text).toContain('On 1 highlight part of the work set aside earlier was left out, because it has its own');
-      expect(next.report.log.find((l) => l.startsWith('[marks]'))).toMatch(/kept its own Review mark and clip name|kept its own Review mark/);
+      expect(next.report.log.find((l) => l.startsWith('[marks]'))).toMatch(/kept its own Review mark.* over the work set aside earlier.*Review: Keep/);
     });
 
     const threeKills = (extra) => scanOver(demo([hl(last, extra)]), demo([hl(first)])).fresh;
@@ -142,6 +142,17 @@ describe('carrying work across a rescan', () => {
       expect([back.start_index, back.end_index]).toEqual(range);
       expect(back.notes).toContain('new');
       expect(next.report.toast.type).toBe('success');
+    });
+
+    it('of work done between two damaged scans, the newer wins and the notes are joined', () => {
+      const once = scanOver(demo([hl(last, { curation: 'Skip', notes: 'old' })]), demo([hl(last.slice(0, 2))])).fresh;
+      Object.assign(once.streaks[0], { curation: 'Keep', notes: 'new' });
+      const twice = scanOver(once, demo([hl(first)])).fresh;
+      expect(twice.setAside.map((s) => s.notes)).toEqual(['new', 'old']);
+      const back = scanOver(twice, demo([hl(last)])).fresh;
+      expect(back.streaks[0].curation).toBe('Keep');
+      expect(back.streaks[0].notes).toMatch(/^new[^]*old/);
+      expect(back.setAside).toBeUndefined();
     });
 
     it('a status from a capture replaces one set by hand since, and the log says so', () => {

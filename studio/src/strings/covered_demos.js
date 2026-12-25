@@ -74,7 +74,7 @@ export const COVERED_DEMOS_STRINGS = {
       ? `${pairs[0].name} and ${pairs[0].keepers[0]} start the same but end differently, so one of them is a damaged copy. DoD Studio can't tell which, so both are in the queue: keep the one you trust.`
       : `${pairs.length} demos start the same as another in the queue but end differently, so one of each two is a damaged copy: ${firstFew(pairs, ({ name, keepers }) => `${name} (and ${keepers[0]})`)}. DoD Studio can't tell which, so all are in the queue.`),
     eitherDamagedLog: (name, other) => `[copies] ${name} and ${other} start the same but end differently: one is a damaged copy, and both stay as the scan can't tell which`,
-    // Work a damaged demo's scan couldn't match, now on the copy just added.
+    // Work a damaged demo's scan couldn't match, now on the copy that stays.
     setAsideMovedToast: (n, from, to, leftOut = 0) => `The marks and notes on ${counted(n, 'highlight', 'highlights')} that the last scan of ${from} couldn't match are now on ${to}.${leftOutNote(leftOut)}`,
     setAsideMovedLog: (n, from, to, left) => `[copies] ${from} held work its last scan couldn't match: ${counted(n, 'highlight', 'highlights')} found in ${to}, ${left} still set aside with ${from}`,
     setAsideInUseLog: (from, to) => `[copies] ${from} holds work its last scan couldn't match, and keeps it beside ${to}: it is in use by a batch, a review, a split or a repair`,

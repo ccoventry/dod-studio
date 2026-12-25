@@ -18,9 +18,9 @@
 // its pieces or repaired copy back in after a remove (#2137). One that still
 // holds work whose highlights its scan didn't have (set_aside.js) stays for it.
 //
-// A copy just added can have those highlights, as the whole demo beside a
-// damaged one does. It gets their work (giveBackSetAside), and the row can
-// then leave: its own work moves first, as that came later.
+// A scan that adds a copy of it settles that too: the best copy that stays,
+// as the whole demo beside a damaged one, gets that work (giftsFor), and the
+// row can then leave: its own work moves first, as that came later.
 //
 // The files are looked at first: a copy that is gone or was replaced on disk
 // holds nothing, whatever its row says. The queue can change during that look,
@@ -236,9 +236,9 @@ export function createQueueCoveredDemos({
 
   /** Takes the plans' demos out of the queue, their work moved first. The
    *  other rows keep their ticks, and a ticked row's passes to its copy.
-   *  Returns the plans, each with movePlan's counts and lines. */
-  function takeOut(plans, added = null) {
-    const claimed = new Set();
+   *  Returns the plans, each with movePlan's counts and lines, and adds to
+   *  `claimed` (movePlan's). */
+  function takeOut(plans, added = null, claimed = new Set()) {
     const done = plans.map((plan) => ({ ...plan, ...movePlan(plan, added, claimed) }));
     const keepersOf = new Map(plans.map((p) => [p.demo.path, p.keepers.map((k) => k.path)]));
     const ticked = new Set(checkedRows.get().flatMap((path) => keepersOf.get(path) ?? [path]));
@@ -274,23 +274,25 @@ export function createQueueCoveredDemos({
   }
 
   /** Which copy gets each row's set-aside work, once it is known what leaves:
-   *  one that stays, undamaged before damaged, then the one with the most of
-   *  it, then the one the row's own work goes to. `[{ row, copy, left, own }]`,
-   *  `own` being the highlights that take the row's own work. */
+   *  one that stays and has some of it, undamaged before damaged, then the
+   *  one with the most of it, then the one the row's own work goes to.
+   *  `[{ row, copy, left }]`. */
   function giftsFor(setAside, plans, stays) {
     return setAside.filter(({ row }) => getDemos().includes(row)).flatMap(({ row, copies }) => {
       const plan = plans.find((p) => p.demo === row);
-      const [best] = copies.filter(({ copy }) => stays(copy)).sort((a, b) => first((c) => !c.copy.damage)(a, b)
+      const held = highlightsSetAside(row).length;
+      const [best] = copies.filter(({ copy, left }) => stays(copy) && left < held).sort((a, b) => first((c) => !c.copy.damage)(a, b)
         || (a.left - b.left) || first((c) => !!plan?.keepers.includes(c.copy))(a, b));
-      const own = new Set((plan?.moves || []).filter((m) => hasWork(m.from)).map((m) => m.to));
-      return best ? [{ row, ...best, own }] : [];
+      return best ? [{ row, ...best }] : [];
     });
   }
 
   /** Moves the work set aside with `row` onto `copy` (#1972), after the row's
-   *  own work if the row left. Marks only just brought in from the saved ones
-   *  give way to it, as to a row's own work (moveOne). */
-  function giveBackSetAside({ row, copy, own }) {
+   *  own work if the row left. Marks brought in from the saved ones as `copy`
+   *  was added give way to it, as to a row's own work (movePlan, whose
+   *  `claimed` it shares). When the row's own work came first and had no mark
+   *  or Kill Range, the saved one filled that in and stays. */
+  function giveBackSetAside({ row, copy }, added, claimed) {
     const { name, keepers: [copyName] } = namesFor({ demo: row, keepers: [copy] });
     if (getDemos().includes(row) && (isHeld() || demoJobOf(row))) {
       log(S.setAsideInUseLog(name, copyName));
@@ -299,8 +301,11 @@ export function createQueueCoveredDemos({
     const result = matchSetAside(row, copy);
     const found = [...result.carried, ...result.joined];
     if (found.length > 0) {
-      renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(row, result, { isSaved: (to) => isBroughtIn(to) && !own.has(to) }));
+      renameUidsInTakeIndex(getTakeIndex(), applyRescanWork(row, result, {
+        isSaved: (to) => added.has(copy) && !claimed.has(to) && isBroughtIn(to),
+      }));
       keepSetAside(row, result.setAside);
+      found.forEach((c) => claimed.add(c.to));
       onMoved(found.map((c) => c.to));
       markDirty();
       toast(S.setAsideMovedToast(found.length, name, copyName, gaveWayCount(result)), 'info', NAMES_TOAST_MS);
@@ -332,16 +337,17 @@ export function createQueueCoveredDemos({
     const holders = copyHolders(getDemos());
     // From here in one turn, so no row can change between what was found and what is done.
     const { plans, gifts } = await findNow({ added, late, holders, setAside: setAsideRows(added, holders) });
-    const settled = settlePlans(plans, { added, startedAt, takeBackMarks });
-    gifts.forEach(giveBackSetAside);
+    const claimed = new Set();
+    const settled = settlePlans(plans, { added, claimed, startedAt, takeBackMarks });
+    gifts.forEach((gift) => giveBackSetAside(gift, added, claimed));
     sayWhichMayBeDamaged(added);
     return settled;
   }
 
   /** Takes out what findNow said can leave, and says so. */
-  function settlePlans(plans, { added, startedAt, takeBackMarks = () => {} }) {
+  function settlePlans(plans, { added, claimed, startedAt, takeBackMarks = () => {} }) {
     if (plans.length === 0) return { leftOut: [], replaced: [] };
-    const done = takeOut(plans, added);
+    const done = takeOut(plans, added, claimed);
     const leftOut = done.filter((p) => added.has(p.demo));
     const replaced = done.filter((p) => !added.has(p.demo));
     // The project is as it was before the scan: its mark and takeOut's go.

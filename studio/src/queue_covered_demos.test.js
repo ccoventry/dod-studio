@@ -10,7 +10,7 @@ vi.mock('./same_highlight.js', async (original) => {
 });
 
 import { LEFT_OUT_LINES_MAX, createQueueCoveredDemos } from './queue_covered_demos.js';
-import { createReviewLibrary, libraryEntry } from './review_library.js';
+import { createReviewLibrary, libraryEntry, workSignature } from './review_library.js';
 import { heldByCopies } from './same_highlight.js';
 import { recordTake, resolveTake, streakUid } from './take_index.js';
 import { demoOf, highlightOf } from './test_fixtures/recording_copies.js';
@@ -96,14 +96,33 @@ describe('a scan adding demos (settleAdded)', () => {
       expect(t.names()).not.toContain('m3.dem');
     });
 
-    it('the whole one already in the project, when the one added is left out as its copy', async () => {
+    it.each([[[0, 1, 2]], [[2, 1, 0]]])('the whole one already in the project, when the one added is left out as its copy (order %o)', async (order) => {
       const [w, row, again] = [whole(), damaged(), cut('again', [1, 2])];
-      const t = setup([w, row, again]);
+      const t = setup(order.map((i) => [w, row, again][i]));
       await t.copies.settleAdded([again]);
       // The row itself stays: what is already in the project isn't settled by a scan.
-      expect(t.names()).toEqual(['whole.dem', 'm3.dem']);
+      expect(t.names().sort()).toEqual(['m3.dem', 'whole.dem']);
       expect(got(w)).toBe('n');
       expect(row.setAside).toBeUndefined();
+    });
+
+    it('a damaged copy that has it, when the undamaged one has none of it', async () => {
+      const [row, w, hurt] = [damaged(), demoOf('whole', [1]), demoOf('hurt', [1, 2], { damage: { bytes_unread: 400 } })];
+      const t = setup([row, w, hurt]);
+      await t.copies.settleAdded([w, hurt]);
+      expect(got(hurt)).toBe('n');
+      expect(t.names()).not.toContain('m3.dem');
+    });
+
+    it('of two that have all of it, the one the row\'s own work goes to', async () => {
+      const row = damaged();
+      Object.assign(row.streaks[0], { notes: 'own' });
+      const both = [demoOf('b', [1, 2, 7]), demoOf('a', [1, 2, 8])];
+      const t = setup([row, ...both]);
+      await t.copies.settleAdded(both);
+      const [withOwn] = both.filter((d) => d.streaks[0].notes === 'own');
+      expect(got(withOwn)).toBe('n');
+      expect(t.names()).toHaveLength(2);
     });
 
     it('the row stays with what only a damaged copy has', async () => {
@@ -152,6 +171,56 @@ describe('a scan adding demos (settleAdded)', () => {
       await t.copies.settleAdded([w]);
       expect(w.streaks[1]).toMatchObject({ curation: 'Keep', notes: 'n' });
       expect(t.logs.join('\n')).toMatch(/saved earlier for whole\.dem\. Saved was: Review: Skip/);
+    });
+
+    describe('beside marks brought in from the saved ones', () => {
+      /** `demo` with `saved` brought in on highlight 2, compared as the review library does. */
+      const broughtIn = (demo, saved) => {
+        Object.assign(demo.streaks[1], saved);
+        const as = workSignature(demo.streaks[1]);
+        return (streak) => streak === demo.streaks[1] && workSignature(streak) === as;
+      };
+
+      it.each([['its own', (work) => ({ ks: [1, highlightOf(2, work)] })], ['set aside', (work) => ({ ks: [1], extra: { setAside: [highlightOf(2, work)] } })]])(
+        'joins the work of a second row to the first\'s, %s, though that is what was saved',
+        async (_, first) => {
+          const mine = { curation: 'Keep', notes: 'mine' };
+          const { ks, extra } = first(mine);
+          const one = demoOf('m1', ks, { damage: { bytes_unread: 400 }, ...extra });
+          const [two, w] = [damaged({ setAside: [highlightOf(2, { curation: 'Skip', notes: 'other' })] }), whole()];
+          const t = setup([one, two, w], { isBroughtIn: broughtIn(w, mine) });
+          await t.copies.settleAdded([w]);
+          expect(w.streaks[1].curation).toBe('Keep');
+          expect(w.streaks[1].notes).toMatch(/mine[^]*other/);
+        },
+      );
+
+      const [newer, older] = [{ curation: 'Keep', notes: 'new' }, { curation: 'Skip', notes: 'old' }];
+      it.each([['older', older], ['newer', newer]])('joins two pieces of one row for one highlight, with the %s one saved', async (_, saved) => {
+        const row = damaged({ setAside: [highlightOf(2, newer), highlightOf(2, older)] });
+        const w = whole();
+        const t = setup([row, w], { isBroughtIn: broughtIn(w, saved) });
+        await t.copies.settleAdded([w]);
+        expect(w.streaks[1].curation).toBe('Keep');
+        expect(w.streaks[1].notes).toMatch(/new[^]*old/);
+      });
+
+      it('leaves marks an earlier scan brought in to a demo already in the project', async () => {
+        const [w, row, again] = [whole(), damaged(), cut('again', [1, 2])];
+        const t = setup([w, row, again], { isBroughtIn: broughtIn(w, { curation: 'Skip', notes: 'later' }) });
+        await t.copies.settleAdded([again]);
+        expect(w.streaks[1].curation).toBe('Skip');
+        expect(w.streaks[1].notes).toMatch(/later[^]*n/);
+      });
+
+      it('leaves the saved mark where the row\'s own work on the highlight had none', async () => {
+        const row = demoOf('m3', [1, highlightOf(2, { notes: 'own' })], { damage: { bytes_unread: 400 }, setAside: aside() });
+        const w = whole();
+        const t = setup([row, w], { isBroughtIn: broughtIn(w, { curation: 'Skip' }) });
+        await t.copies.settleAdded([w]);
+        expect(w.streaks[1].curation).toBe('Skip');
+        expect(w.streaks[1].notes).toMatch(/own[^]*n/);
+      });
     });
   });
 

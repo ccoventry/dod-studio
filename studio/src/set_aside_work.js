@@ -26,7 +26,7 @@ function inKillsOf(to, { from, start_index, end_index }) {
  * Applies `result` (matchRescanHighlights' or matchSplitHighlights') for the
  * highlights of `original`. Returns old uid -> new uid for the take index.
  * `isSaved(to)`: its marks were only just brought in from the saved ones, and
- * give way. Each of `result.joined` gets moveWork's `behind`, `overruled` and
+ * give way to the first work that meets them. Each of `result.joined` gets moveWork's `behind`, `overruled` and
  * `gaveWay`, for the activity log. Callers redraw both lists' highlights.
  */
 export function applyMatchedWork(original, result, { isSaved = () => false } = {}) {
@@ -35,8 +35,10 @@ export function applyMatchedWork(original, result, { isSaved = () => false } = {
   // kill" is fewer than there are now, and must not keep the older range out.
   const joinedOnto = new Set(result.joined.map((j) => j.to));
   result.carried.filter((c) => joinedOnto.has(c.to) && !rangeCounts(c.from)).forEach((c) => Object.assign(c.to, everyKill(c.to)));
+  const met = new Set(result.carried.map((c) => c.to));
   result.joined.forEach((entry) => {
-    const move = isSaved(entry.to) ? moveWorkOverSaved : moveWork;
+    const move = !met.has(entry.to) && isSaved(entry.to) ? moveWorkOverSaved : moveWork;
+    met.add(entry.to);
     const { behind, overruled, gaveWay = null } = move(inKillsOf(entry.to, entry), entry.to, 0);
     Object.assign(entry, { behind, overruled, gaveWay });
     renames.set(streakUid(original.path, entry.from), streakUid(entry.piece.path, entry.to));
