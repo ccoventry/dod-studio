@@ -12,14 +12,24 @@
 //!   hole on the victim. For a `rule` kill this is the independent proof: the
 //!   map must be solid somewhere on it.
 //!
-//!     cargo run --release -p native --example wallshot_check -- \
-//!       [--maps DIR]... [--clips FILE] [--csv FILE] <demo, folder or @list.txt>...
+//! ```text
+//! cargo run --release -p native --example wallshot_check --
+//!     [--maps DIR]... [--clips FILE] [--explain] [--all] [--csv FILE]
+//!     <demo, folder or @list.txt>...
+//! ```
 //!
 //! `--maps` folders hold `<map>.bsp`; `dod/maps`, `dod_downloads/maps` and
 //! `dod_addon/maps` beside the demo's own folder are searched too. `--clips`
 //! scores known answers: lines of `demo name,seconds,yes|no|?`, the seconds on
-//! the demo player's clock, or `from-to` for a clip of several kills (a "yes"
-//! clip counts when the rule marks any kill in it). `--csv` writes every kill where any rule fired.
+//! the demo player's clock: the nearest kill is scored. `from-to` is a clip of
+//! several kills, and counts as a yes when the rule marks any of them. In a POV
+//! demo only the recorder's kills are looked at. `--csv` writes every kill
+//! where any rule fired, with `--all` every placed gun kill; `--explain` prints the holes around each known clip.
+//!
+//! The tables at the end split kills by how much of the victim the map lets
+//! the killer see over the half second before (`Seen`). The server checks a
+//! bullet against where the victim stood a moment earlier, so a victim who has
+//! just run behind a corner reads as hidden without any wallshot.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -34,7 +44,7 @@ use dem::types::{Delta, EngineMessage, FrameData, MessageData, NetMessage, TempE
 use native::maps::bsp::Bsp;
 use native::maps::bsp_entities::parse_entities;
 use sight::{Sight, SightMap};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The 2026-11 rule's window either side of the kill.
@@ -52,6 +62,12 @@ const BODY_LOW: [f32; 3] = [12.0, 0.0, -12.0];
 const BODY_SIDES: [f32; 3] = [0.0, -12.0, 12.0];
 /// How near a listed clip's time a kill must be.
 const CLIP_REACH_SECS: f32 = 1.5;
+/// How long before a kill the players' places are looked at too.
+const BEFORE_SECS: [f32; 5] = [0.0, 0.1, 0.2, 0.3, 0.5];
+/// Up to this long before the kill, the packet before it counts.
+const PACKET_REACH_MS: f32 = 45.0;
+/// How far from a kill `--explain` lists holes.
+const EXPLAIN_MS: f32 = 200.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Pose {
@@ -103,6 +119,8 @@ struct Death {
     victim_entity: u16,
     killer: Option<Pose>,
     victim: Option<Pose>,
+    /// Killer and victim at each of `BEFORE_SECS`.
+    before: Vec<(Pose, Pose)>,
 }
 
 struct Raw {
@@ -124,6 +142,7 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
     };
     let mut players: EntityReplay<Pose> = EntityReplay::default();
     let mut recorder: ClientDataReplay<Pose> = ClientDataReplay::default();
+    let mut past: VecDeque<(f32, Vec<(u16, Pose)>)> = VecDeque::new();
     let frames = demo.directory.entries.iter().flat_map(|e| &e.frames);
     for (index, frame) in frames.enumerate() {
         let FrameData::NetworkMessage(bt) = &frame.frame_data else {
@@ -173,7 +192,17 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
                             };
                             pose.copied().filter(|p| p.seen)
                         };
+                        let at = |entity: u8, secs: f32| {
+                            let then = past.iter().rev().find(|(t, _)| *t <= secs)?;
+                            let mut all = then.1.iter();
+                            Some(all.find(|(e, _)| *e == u16::from(entity))?.1)
+                        };
+                        let before = BEFORE_SECS.iter().filter_map(|ago| {
+                            let secs = frame.time - ago;
+                            Some((at(killer, secs)?, at(victim, secs)?))
+                        });
                         raw.deaths.push(Death {
+                            before: before.collect(),
                             frame: index,
                             secs: frame.time,
                             killer_entity: u16::from(killer),
@@ -184,6 +213,16 @@ fn read_raw(bytes: &[u8]) -> Option<Raw> {
                     }
                 }
             }
+        }
+        let recorder_pose = recorder.current().filter(|p| p.seen);
+        let poses = (1..=raw.max_players).filter_map(|e| {
+            let own = recorder_pose.filter(|_| e == raw.recorder);
+            let pose = own.or(players.get(e)).filter(|p| p.seen)?;
+            Some((e, *pose))
+        });
+        past.push_back((frame.time, poses.collect()));
+        while past.front().is_some_and(|(t, _)| *t < frame.time - 1.0) {
+            past.pop_front();
         }
     }
     Some(raw)
@@ -205,11 +244,11 @@ fn along(point: [f32; 3], from: [f32; 3], to: [f32; 3]) -> (f32, f32) {
 }
 
 /// The rule's two holes, among `holes`: the wall's and the victim's.
-fn both_holes(holes: &[Hole], raw: &Raw, death: &Death) -> Option<(Hole, Hole)> {
+fn both_holes(holes: &[Hole], raw: &Raw, death: &Death, reach: f32) -> Option<(Hole, Hole)> {
     let (killer, victim) = (death.killer?.origin, death.victim?.origin);
     holes
         .iter()
-        .filter(|h| h.entity == death.victim_entity && ground(h.at, victim) <= BODY_REACH)
+        .filter(|h| h.entity == death.victim_entity && ground(h.at, victim) <= reach)
         .find_map(|v| {
             let wall = holes.iter().find(|h| {
                 let (part, off) = along(h.at, killer, v.at);
@@ -220,6 +259,93 @@ fn both_holes(holes: &[Hole], raw: &Raw, death: &Death) -> Option<(Hole, Hole)> 
             })?;
             Some((*wall, *v))
         })
+}
+
+/// Every hole near the kill, one line each: when, on what, how far along the
+/// killer-victim line and off it, and how far from the victim.
+fn explain(raw: &Raw, death: &Death, killer: &Pose, victim: &Pose) {
+    let mut frame = None;
+    for hole in &raw.holes {
+        let ms = ((hole.secs - death.secs) * 1000.0).round();
+        if ms.abs() > EXPLAIN_MS {
+            continue;
+        }
+        let (part, off) = along(hole.at, killer.origin, victim.origin);
+        let line = killer.origin[2] + (victim.origin[2] - killer.origin[2]) * part;
+        let on = match hole.entity {
+            0 => "world".to_string(),
+            e if e == death.victim_entity => "VICTIM".to_string(),
+            e if e == death.killer_entity => "killer".to_string(),
+            e if e <= raw.max_players => format!("player {e}"),
+            e => format!("brush {e}"),
+        };
+        let same = if frame == Some(hole.frame) { " " } else { "|" };
+        frame = Some(hole.frame);
+        println!(
+            "  {same}{ms:>5} ms {on:<10} at {:>5.0} of the way, off {off:>4.0}, up {:>4.0}, {:>4.0} from the victim",
+            part * 100.0,
+            hole.at[2] - line,
+            ground(hole.at, victim.origin),
+        );
+    }
+}
+
+/// How much of the victim the map lets the killer see around the shot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Seen {
+    /// Nothing at any time in the last half second.
+    Never,
+    /// Nothing at the shot or 0.1 s before it, something earlier.
+    Earlier,
+    /// 1 to 5 of the 9 points at the shot or 0.1 s before it.
+    Partly,
+    /// 6 or more.
+    Open,
+}
+
+fn seen_around(map: &SightMap, death: &Death) -> (Seen, Vec<usize>) {
+    let points = |(killer, victim): &(Pose, Pose)| sight_of_body(map, killer, victim).1;
+    let seen: Vec<usize> = death.before.iter().map(points).collect();
+    let at_shot = seen.iter().take(2).max().copied().unwrap_or(0);
+    let said = match (at_shot, seen.iter().any(|n| *n > 0)) {
+        (0, false) => Seen::Never,
+        (0, true) => Seen::Earlier,
+        (1..=5, _) => Seen::Partly,
+        _ => Seen::Open,
+    };
+    (said, seen)
+}
+
+/// Why the rule says no: what the shot's packet and the one before it lack.
+/// `near` is every hole within 0.15 s.
+fn why_not(near: &[Hole], raw: &Raw, death: &Death) -> &'static str {
+    let (Some(killer), Some(victim)) = (death.killer, death.victim) else {
+        return "no position";
+    };
+    let is_wall = |h: &Hole| !(1..=raw.max_players).contains(&h.entity);
+    let between = |h: &&Hole| {
+        let (part, off) = along(h.at, killer.origin, victim.origin);
+        is_wall(h) && part > 0.0 && part < 1.0 && off <= LINE_REACH
+    };
+    let packet: Vec<Hole> = near
+        .iter()
+        .filter(|h| {
+            let ms = (h.secs - death.secs) * 1000.0;
+            h.frame == death.frame || (-PACKET_REACH_MS..0.0).contains(&ms)
+        })
+        .copied()
+        .collect();
+    let on_victim = |h: &&Hole| h.entity == death.victim_entity;
+    let wall = packet.iter().any(|h| between(&h));
+    match (wall, packet.iter().any(|h| on_victim(&h))) {
+        (true, true) => "wall and a victim hole, not paired",
+        (true, false) => "wall only",
+        (false, true) => "victim only",
+        _ if !packet.is_empty() => "only holes elsewhere",
+        _ if near.iter().any(|h| between(&h)) => "none, but a wall hole within 0.15 s",
+        _ if !near.is_empty() => "none, others within 0.15 s",
+        _ => "no holes within 0.15 s",
+    }
 }
 
 fn sight_of_body(map: &SightMap, killer: &Pose, victim: &Pose) -> (Sight, usize) {
@@ -280,6 +406,14 @@ struct Totals {
     path: BTreeMap<String, usize>,
     /// Kills by whether the rule fired and how many of 9 body points show.
     shown: BTreeMap<(bool, usize), usize>,
+    /// Each rule, tried rules included, to its kills by `Seen`.
+    by_seen: BTreeMap<&'static str, BTreeMap<Seen, usize>>,
+    /// Why the rule says no, by whose kill it is and `Seen`.
+    why: BTreeMap<(Seen, &'static str, &'static str), usize>,
+    /// How far off the bullet's line a clear view is, the rule's kills.
+    edges: BTreeMap<(Seen, Option<u32>), usize>,
+    /// Brush entities on the bullet's line, the rule's kills.
+    objects: BTreeMap<String, usize>,
     /// (known answer, rule) to clips.
     clips: BTreeMap<(String, &'static str), usize>,
 }
@@ -292,8 +426,19 @@ struct Clip {
 }
 
 impl Clip {
+    /// A demo's file name can carry the map after the listed name.
+    fn is_in(&self, stem: &str) -> bool {
+        stem.strip_prefix(&self.demo)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("_dod_"))
+    }
+
     fn holds(&self, at: f32) -> bool {
-        at >= self.from - CLIP_REACH_SECS && at <= self.to + CLIP_REACH_SECS
+        let reach = if self.from == self.to {
+            CLIP_REACH_SECS
+        } else {
+            0.05
+        };
+        at >= self.from - reach && at <= self.to + reach
     }
 }
 
@@ -319,6 +464,8 @@ struct Run {
     maps: HashMap<String, Option<SightMap>>,
     map_folders: Vec<PathBuf>,
     clips: Vec<Clip>,
+    explain: bool,
+    all: bool,
     csv: String,
 }
 
@@ -349,22 +496,50 @@ impl Run {
             let player = players.iter().find(|p| Some(&p.id) == id.as_ref());
             player.map_or("?".to_string(), |p| p.name.replace(',', " "))
         };
-        for clip in self.clips.iter().filter(|c| c.demo == stem) {
-            let kills = analysis.state.kill_positions.iter();
-            let kills = kills.filter(|k| clip.holds(k.time.viewdemo_offset.as_secs_f32()));
-            let marks: Vec<bool> = kills.map(|k| k.wallshot).collect();
-            let said = match marks.contains(&true) {
-                true => "yes",
-                false if marks.is_empty() => "no kill there",
-                false => "no",
+        // Each clip's own kills, by place in `kill_positions`.
+        let by_recorder = |kill: &analysis::KillPosition| {
+            raw.deaths.iter().any(|d| {
+                (d.secs - kill.time.real_offset.as_secs_f32()).abs() < 0.001
+                    && d.killer_entity == raw.recorder
+                    && d.victim.map(|v| v.origin) == kill.victim_origin
+            })
+        };
+        let mut known: HashMap<usize, &str> = HashMap::new();
+        for clip in self.clips.iter().filter(|c| c.is_in(&stem)) {
+            let at = |i: &usize| {
+                let kill = &analysis.state.kill_positions[*i];
+                kill.time.viewdemo_offset.as_secs_f32()
+            };
+            let mut kills: Vec<usize> = (0..analysis.state.kill_positions.len())
+                .filter(|i| clip.holds(at(i)))
+                .filter(|i| hltv || by_recorder(&analysis.state.kill_positions[*i]))
+                .collect();
+            if clip.from == clip.to {
+                kills.sort_by(|a, b| {
+                    let off = |i| (at(i) - clip.from).abs();
+                    off(a).total_cmp(&off(b))
+                });
+                kills.truncate(1);
+            }
+            known.extend(kills.iter().map(|i| (*i, clip.answer.as_str())));
+            let marks = kills
+                .iter()
+                .map(|i| analysis.state.kill_positions[*i].wallshot);
+            let said = match marks.reduce(|a, b| a || b) {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "no kill there",
             };
             *totals.clips.entry((clip.answer.clone(), said)).or_default() += 1;
             println!(
-                "clip {stem} {}-{}: known {}, rule {said}",
-                clip.from, clip.to, clip.answer
+                "clip {stem} {}-{}: known {}, rule {said}, kills at {:?}",
+                clip.from,
+                clip.to,
+                clip.answer,
+                kills.iter().map(at).collect::<Vec<_>>(),
             );
         }
-        for kill in &analysis.state.kill_positions {
+        for (index, kill) in analysis.state.kill_positions.iter().enumerate() {
             if kill.killer.is_none() || !kill.weapon.fires_bullets() {
                 continue;
             }
@@ -399,7 +574,7 @@ impl Run {
                 .filter(|h| h.frame == death.frame)
                 .copied()
                 .collect();
-            let holes = both_holes(&own, &raw, death);
+            let holes = both_holes(&own, &raw, death, BODY_REACH);
             totals.rule += usize::from(kill.wallshot);
             totals.old += usize::from(old);
             totals.old_only += usize::from(old && !kill.wallshot);
@@ -415,7 +590,7 @@ impl Run {
                 frames.dedup();
                 for frame in frames.into_iter().filter(|f| *f != death.frame) {
                     let on: Vec<Hole> = near.iter().filter(|h| h.frame == frame).copied().collect();
-                    if both_holes(&on, &raw, death).is_some() {
+                    if both_holes(&on, &raw, death, BODY_REACH).is_some() {
                         let ms = ((on[0].secs - death.secs) * 1000.0).round() as i64;
                         *totals.other_frame.entry(ms).or_default() += 1;
                     }
@@ -435,11 +610,89 @@ impl Run {
                 *totals.path.entry(format!("{path_sight:?}")).or_default() += 1;
             }
             let at = kill.time.viewdemo_offset.as_secs_f32();
-            let clip = self.clips.iter().find(|c| c.demo == stem && c.holds(at));
+            let known = known.get(&index).copied();
+            let whose = match !hltv && death.killer_entity == raw.recorder {
+                true => "recorder's",
+                false => "others'",
+            };
+            let why = why_not(&near, &raw, death);
+            let around = map.map(|m| seen_around(m, death));
+            // The bullet's own line where the holes give it, else to the middle.
+            let line_end = holes.map_or(victim.origin, |(_, v)| v.at);
+            let line = map.map(|m| {
+                let eyes = killer.eyes();
+                (
+                    m.edge(eyes, line_end),
+                    m.thickness(eyes, line_end),
+                    m.object_between(eyes, line_end),
+                )
+            });
+            if let Some((seen, _)) = &around {
+                let mut frames: Vec<usize> = near.iter().map(|h| h.frame).collect();
+                frames.dedup();
+                let pair = |reach: f32, all: bool| {
+                    frames.iter().any(|f| {
+                        let on: Vec<Hole> =
+                            near.iter().filter(|h| h.frame == *f).copied().collect();
+                        let ms = (on[0].secs - death.secs) * 1000.0;
+                        let same = *f == death.frame || (-PACKET_REACH_MS..0.0).contains(&ms);
+                        (all || same) && both_holes(&on, &raw, death, reach).is_some()
+                    })
+                };
+                let tried = [
+                    ("all gun kills", true),
+                    ("rule", kill.wallshot),
+                    (
+                        "tried: victim hole within 96",
+                        !kill.wallshot && pair(96.0, false),
+                    ),
+                    (
+                        "tried: any other shot in 0.15 s",
+                        !kill.wallshot && pair(BODY_REACH, true),
+                    ),
+                    (
+                        "tried: wall hole alone",
+                        !kill.wallshot && why == "wall only",
+                    ),
+                ];
+                for (name, _) in tried.into_iter().filter(|(_, said)| *said) {
+                    let row = totals.by_seen.entry(name).or_default();
+                    *row.entry(*seen).or_default() += 1;
+                }
+                if !kill.wallshot {
+                    *totals.why.entry((*seen, whose, why)).or_default() += 1;
+                } else if let Some((edge, _, object)) = line.filter(|_| holes.is_some()) {
+                    *totals.edges.entry((*seen, edge)).or_default() += 1;
+                    if let Some(object) = object {
+                        *totals.objects.entry(object.to_string()).or_default() += 1;
+                    }
+                }
+            }
+            if self.explain && known.is_some() {
+                println!(
+                    "\nkill {stem} {at:.2} {} > {} {:?} {:.0}u ({whose}), rule {}, old {old}, known {}, body {}",
+                    name(&kill.killer),
+                    name(&kill.victim),
+                    kill.weapon,
+                    ground(killer.origin, victim.origin),
+                    kill.wallshot,
+                    known.unwrap_or("-"),
+                    sight.map_or("?".into(), |(best, seen)| format!("{best:?} {seen}/9")),
+                );
+                println!(
+                    "  seen {around:?}, (edge, thickness, object) {line:?}, {}",
+                    if kill.wallshot { "" } else { why }
+                );
+                explain(&raw, death, &killer, &victim);
+            }
             let hidden = sight.is_some_and(|(best, _)| best != Sight::Clear);
-            if kill.wallshot || old || hidden || clip.is_some() {
+            let shown_why = match kill.wallshot {
+                true => String::new(),
+                false => why.replace(',', ";"),
+            };
+            if self.all || kill.wallshot || old || hidden || known.is_some() {
                 self.csv += &format!(
-                    "{stem},{map_name},{},{at:.2},{},{},{:?},{},{},{old},{},{},{},{}\n",
+                    "{stem},{map_name},{},{at:.2},{},{},{:?},{},{},{old},{},{},{},{},{whose},{},{},{},{}\n",
                     analysis.demo_info.demo_type,
                     name(&kill.killer),
                     name(&kill.victim),
@@ -451,7 +704,13 @@ impl Run {
                     holes.map_or("?".into(), |(w, _)| ground(w.at, killer.origin)
                         .round()
                         .to_string()),
-                    clip.map_or("", |c| c.answer.as_str()),
+                    known.unwrap_or(""),
+                    around
+                        .as_ref()
+                        .map_or("?".into(), |(s, _)| format!("{s:?}")),
+                    line.map_or("?".into(), |(e, _, _)| format!("{e:?}")),
+                    line.map_or("?".into(), |(_, t, _)| t.to_string()),
+                    shown_why,
                 );
             }
         }
@@ -490,6 +749,22 @@ impl Run {
                 t.shown
             );
             println!("  known clips, by (answer, rule): {:?}", t.clips);
+            println!("  each rule's kills by what the killer could see:");
+            for (name, by) in &t.by_seen {
+                println!("    {name}: {by:?}");
+            }
+            println!("  units off the bullet's line to a clear view, rule kills:");
+            for ((seen, edge), n) in &t.edges {
+                println!("    {seen:?} {edge:?}: {n}");
+            }
+            println!("  brush entities on the bullet's line, rule kills:");
+            for (object, n) in &t.objects {
+                println!("    {object}: {n}");
+            }
+            println!("  why the rule said no:");
+            for ((seen, whose, why), n) in &t.why {
+                println!("    {seen:?}, {whose} kill, {why}: {n}");
+            }
         }
     }
 }
@@ -519,8 +794,10 @@ fn main() {
         maps: HashMap::new(),
         map_folders: Vec::new(),
         clips: Vec::new(),
+        explain: false,
+        all: false,
         csv: "demo,map,type,time,killer,victim,weapon,distance,rule,old,body in sight,\
-              bullet path,wall from killer,known answer\n"
+              bullet path,wall from killer,known answer,whose,seen,edge,thickness,why not\n"
             .into(),
     };
     let (mut demos, mut csv_path) = (Vec::new(), None);
@@ -529,13 +806,15 @@ fn main() {
         match arg.as_str() {
             "--maps" => run.map_folders.push(args.next().expect("a folder").into()),
             "--clips" => run.clips = read_clips(&args.next().expect("a file")),
+            "--explain" => run.explain = true,
+            "--all" => run.all = true,
             "--csv" => csv_path = args.next(),
             _ => demos.extend(demos_of(&arg)),
         }
     }
     assert!(
         !demos.is_empty(),
-        "usage: wallshot_check [--maps DIR]... [--clips FILE] [--csv FILE] <demo, folder or @list>..."
+        "usage: wallshot_check [--maps DIR]... [--clips FILE] [--explain] [--all] [--csv FILE] <demo, folder or @list>..."
     );
     for (i, demo) in demos.iter().enumerate() {
         eprintln!("{}/{} {}", i + 1, demos.len(), demo.display());
