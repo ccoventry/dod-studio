@@ -36,7 +36,7 @@ use super::scrub::{OTHER_USER_PLACEHOLDER, separator_len, separators_len};
 /// The kinds of file the logs name. One of these with something other than a
 /// letter or digit after it ends a path (`a.dem was opened`), and makes a
 /// relative path one (`dod/maps/dod_anzio.bsp`).
-const FILE_EXTENSIONS: [&str; 45] = [
+pub(super) const FILE_EXTENSIONS: [&str; 45] = [
     "avi",
     "bak",
     "bat",
@@ -122,13 +122,18 @@ const GAME_DEMO_LINES: [DemoLine; 12] = [
     demo_line("viewdemo \\\"", &["\\\""], false),
     demo_line("playdemo \"", &["\\\"", "\""], false),
     demo_line("playdemo \\\"", &["\\\""], false),
-    demo_line("viewdemo ", &[": ", " -- ", ";", "\\\"", "\""], false),
-    demo_line("playdemo ", &[": ", " -- ", ";", "\\\"", "\""], false),
+    demo_line("viewdemo ", &[": ", " -- ", ";", "\\\"", "\"", "`"], false),
+    demo_line("playdemo ", &[": ", " -- ", ";", "\\\"", "\"", "`"], false),
 ];
+
+/// What follows `viewdemo` or `playdemo` in a sentence about the command
+/// (`the game's viewdemo can't play. ... saved as x/y.dem`) and not in the
+/// command itself: no demo is named there.
+const SENTENCE_AFTER_THE_COMMAND: &str = "can't ";
 
 /// The words that can stand between two paths: after a file's name and one of
 /// these, the next `\` belongs to another path (`a.dem and dod\maps\x.bsp`).
-const LINKING_WORDS: [&str; 16] = [
+pub(super) const LINKING_WORDS: [&str; 16] = [
     "and", "as", "at", "by", "for", "from", "in", "into", "is", "of", "on", "or", "over", "to",
     "was", "with",
 ];
@@ -195,6 +200,9 @@ fn game_demo_name_at(text: &str, rest: &str) -> Option<usize> {
     let line = GAME_DEMO_LINES
         .iter()
         .find(|line| text.ends_with(line.start))?;
+    if rest.starts_with(SENTENCE_AFTER_THE_COMMAND) {
+        return None;
+    }
     let line_end = rest.find(['\r', '\n']).unwrap_or(rest.len());
     let end = line
         .ends
@@ -514,8 +522,12 @@ fn variable_or_dots_len(rest: &str) -> Option<usize> {
 /// The lead of a path that starts with a folder's name. Its first word must
 /// have a separator in it. Written with `\`, or with `..` in it, its folders
 /// may have spaces in their names; with `/` it ends at the first blank, since
-/// a sentence can hold a `/`.
+/// a sentence can hold a `/`. A quote is not its first letter: the path starts
+/// after it, where [`quoted_len`] finds its end.
 fn relative_lead(rest: &str) -> Option<Lead> {
+    if rest.starts_with(['`', '\'', '“']) {
+        return None;
+    }
     let word_end = rest
         .find(|c: char| c.is_whitespace() || ends_any_path(c))
         .unwrap_or(rest.len());
@@ -1189,6 +1201,25 @@ mod tests {
                 "Scanning Demos for KTP and/or draft demos",
             ),
         ]);
+    }
+
+    #[test]
+    fn a_sentence_about_viewdemo_keeps_its_words() {
+        use crate::messages::protocol47::{copy_made, game_convert_request};
+        for (name, copy) in [
+            (r"D:\Jane\scrim.dem", r"D:\Jane\copies\scrim_p48.dem"),
+            ("demos/jane/scrim.dem", "demos/jane/scrim_p48.dem"),
+            ("demos/jane doe/scrim.dem", "demos/jane doe/scrim_p48.dem"),
+        ] {
+            assert_eq!(
+                cut_folder_paths(&copy_made(name, 1, copy, 0.5)),
+                copy_made("scrim.dem", 1, "scrim_p48.dem", 0.5)
+            );
+            assert_eq!(
+                cut_folder_paths(&game_convert_request(name)),
+                game_convert_request("scrim.dem")
+            );
+        }
     }
 
     #[test]

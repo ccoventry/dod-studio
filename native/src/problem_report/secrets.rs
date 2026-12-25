@@ -22,6 +22,14 @@ use crate::messages::problem_report::HIDDEN_VALUE;
 /// `cl_pass2`, `hpk_pass`) even when a blank comes before its value.
 const JOINED_PASSWORD_WORDS: [&str; 5] = ["pw", "pwd", "pass", "key", "token"];
 
+/// The names Studio's own lines use that read as a password's and hold none:
+/// a finished take's session and clip (`[render-take-finished]`).
+const NAMES_OF_NO_SECRET: [&str; 1] = ["take_key"];
+
+/// How a value that may be missing starts when Studio writes it for a
+/// developer (`{:?}`: `Some("abc")`): the value is inside it.
+const DEBUG_VALUE_START: &[u8] = b"Some(";
+
 /// Whether `byte` can be part of a setting's name.
 fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
@@ -97,6 +105,9 @@ fn value_after(text: &[u8], name_end: usize, blank_assigns: bool) -> Option<Rang
             return None;
         }
     }
+    if text[at..].starts_with(DEBUG_VALUE_START) {
+        at += DEBUG_VALUE_START.len();
+    }
     let line_end = text[at..]
         .iter()
         .position(|&b| b == b'\n' || b == b'\r')
@@ -141,6 +152,7 @@ pub fn hide_secret_values(text: &str) -> String {
         // range here starts and ends on a character boundary.
         let name = &text[at..name_end];
         if is_secret_name(name)
+            && !NAMES_OF_NO_SECRET.contains(&name)
             && let Some(value) = value_after(bytes, name_end, names_a_password(name))
         {
             out.push_str(&text[copied_to..value.start]);
@@ -183,6 +195,20 @@ mod tests {
             hide_secret_values("sv_password \"abc def\"; cl_pass2=xyz\n\"rcon_password\": \"q w\""),
             format!("sv_password \"{H}\"; cl_pass2={H}\n\"rcon_password\": \"{H}\"")
         );
+    }
+
+    #[test]
+    fn a_value_written_for_a_developer_loses_all_of_it() {
+        assert_eq!(
+            hide_secret_values(r#"password: Some("hunter2"), obs_pw=Some(abc), key=None"#),
+            format!(r#"password: Some("{H}"), obs_pw=Some({H}), key={H}"#)
+        );
+    }
+
+    #[test]
+    fn a_finished_takes_key_stays() {
+        let line = r#"[render-take-finished] job 7 take_key=Some("session_1/take_2") codec=x"#;
+        assert_eq!(hide_secret_values(line), line);
     }
 
     #[test]

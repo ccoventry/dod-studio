@@ -13,7 +13,7 @@ use zip::write::SimpleFileOptions;
 
 use super::files::{ReportFile, ReportFileKind};
 use super::identity::Identity;
-use super::{cut_paths, mask, scrub, secrets};
+use super::{cut_paths, mask, scrub, secrets, user_name};
 use crate::messages::problem_report as msg;
 
 /// The report's own text inside the zip.
@@ -125,8 +125,8 @@ pub(super) fn prepared_report_text(text: &str, identity: &Identity) -> String {
     mask::mask_text(scrub::scrub_text(text, identity), identity)
 }
 
-/// The text of a log as it goes in: the user name taken out, a password's
-/// value blanked, the PC name and Steam sign-ins masked (#2156), and a
+/// The text of a log as it goes in: the user name taken out of paths and file
+/// names, a password's value blanked, the PC name and Steam sign-ins masked (#2156), and a
 /// first line saying how much of the start was left out, when any was. The
 /// folder paths are cut last: what comes before finds a name by its path.
 fn prepared_log(
@@ -136,7 +136,8 @@ fn prepared_log(
     folder_paths: FolderPaths,
 ) -> Vec<u8> {
     let scrubbed = scrub::scrub_text(&String::from_utf8_lossy(bytes), identity);
-    let mut text = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
+    let masked = mask::mask_text(secrets::hide_secret_values(&scrubbed), identity);
+    let mut text = user_name::hide_in_names(&masked, identity);
     if folder_paths == FolderPaths::Cut {
         text = cut_paths::cut_folder_paths(&text);
     }
@@ -426,6 +427,38 @@ mod tests {
             "* [10:00] Saved %USERPROFILE%/Videos/a.mp4"
         );
         assert!(!partial_path(&dest).exists());
+    }
+
+    #[test]
+    fn a_file_named_after_the_user_loses_the_name_in_every_zip() {
+        let dir = Scratch::new("report_zip_named_file");
+        let log = dir.path().join("hooks.log");
+        std::fs::write(
+            &log,
+            "spray: built Name_star.png: 64x64\nD:\\Pictures\\name\\my name.png and Name\n",
+        )
+        .unwrap();
+        let files = [report_file(log, ReportFileKind::HookLog, None)];
+        let bundle = ReportBundle {
+            report_text: "Name_star.png is missing",
+            files: &files,
+            identity: &Identity::from_profile(PROFILE),
+        };
+        let read = |zip: &Path, name| String::from_utf8(entry(zip, name)).unwrap();
+        let saved = dir.path().join("saved.zip");
+        write_report_zip(&bundle, &saved, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&saved, "logs/hooks.log"),
+            "spray: built <user>_star.png: 64x64\nD:\\Pictures\\<user>\\my <user>.png and Name\n"
+        );
+        let sent = dir.path().join("sent.zip");
+        write_sent_zip(&bundle, &sent, &mut |_| {}).unwrap();
+        assert_eq!(
+            read(&sent, "logs/hooks.log"),
+            "spray: built <user>_star.png: 64x64\nmy <user>.png and Name\n"
+        );
+        // The user's own words go as they wrote them.
+        assert_eq!(read(&sent, "report.txt"), "Name_star.png is missing");
     }
 
     #[test]

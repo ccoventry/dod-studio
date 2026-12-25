@@ -12,9 +12,9 @@
 //! folder name becomes `<user>`.
 //! Crash dumps are binary and masked instead ([`super::mask`]).
 //!
-//! Only path forms are replaced: the same word as a player's spray or clip
-//! name stays, and so do player names and SteamIDs, which are public in
-//! every demo (#934's decisions). Folder paths stay too; only the name goes.
+//! Only path forms are replaced here; [`super::user_name`] takes the name out
+//! of file names. Player names and SteamIDs stay: they are public in every
+//! demo (#934's decisions). Folder paths stay too; only the name goes.
 
 use super::identity::{ENCODED_SEPARATORS, Identity, USERS_FOLDER, flattened, percent_encoded};
 
@@ -61,7 +61,7 @@ fn same_letter(a: char, b: char) -> bool {
 }
 
 /// The byte length of `word` at the start of `text`, in any case, or `None`.
-fn match_word(text: &str, word: &str) -> Option<usize> {
+pub(super) fn match_word(text: &str, word: &str) -> Option<usize> {
     let mut chars = text.char_indices();
     for want in word.chars() {
         let (_, got) = chars.next()?;
@@ -653,7 +653,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_word_as_a_spray_or_clip_name_is_kept() {
+    fn a_name_outside_a_folder_path_is_left_for_the_file_names_pass() {
         let line =
             r"[hooks] spray: built name_teamwork.png; clip wh_ply3_m1_h1_Name_r10_6k_10.0.avi";
         assert_eq!(scrub(line), line);
