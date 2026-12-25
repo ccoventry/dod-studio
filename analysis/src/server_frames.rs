@@ -284,12 +284,11 @@ pub(crate) fn packets(demo: &Demo) -> impl Iterator<Item = (u32, &[NetMessage])>
 /// Where `viewdemo` stops in a POV demo without `goldsrc-hooks`' fix, on its
 /// clock (the last `SvcTime`, seconds): the first update that comes up short of
 /// the entities it declares, once one has named a packet the server no longer
-/// had, or no packet with entities came for as long as that and it names one
-/// from before. The one that names
-/// it needn't be the short one: a stall of 256 packets or more wraps the
-/// one-byte names, and an update in it can look recent.
-/// `None` when none does, which is nearly every demo, and for an HLTV demo,
-/// whose names are always right.
+/// had, or has come after a gap as long as that and named a packet from before
+/// the gap. That one needn't be the short one: a stall of 256 packets or more
+/// wraps the one-byte names, and an update in it can look recent. `None` when
+/// none does, which is nearly every demo, and for an HLTV demo, whose names are
+/// always right.
 pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
     if crate::demo_info::is_hltv_demo(demo) {
         return None;
