@@ -6,7 +6,8 @@
 // (setup_wiring.js supplies both).
 import { STRINGS } from './strings.js';
 import { escapeHtml } from './html.js';
-import { driveLabel, formatBytes } from './setup_checklist.js';
+import { formatBytes } from './setup_checklist.js';
+import { driveLabel } from './path_display.js';
 
 /** The one-line summary of a step that is done. */
 export function doneSummary(key, snapshot) {
