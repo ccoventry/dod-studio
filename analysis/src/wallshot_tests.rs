@@ -5,7 +5,7 @@ use crate::Analysis;
 use crate::entity_replay::tests::full;
 use crate::position::tests::{at, death, snapshot, state_with};
 use crate::travel::tests::server_info;
-use dem::types::{Frame, FrameData, SvcTempEntity};
+use dem::types::{Frame, FrameData, SvcHltv, SvcTempEntity};
 use dod::{DeathMsg, Team, Weapon};
 
 const MAX_PLAYERS: u16 = 12;
@@ -26,7 +26,7 @@ fn into_the_victim() -> Hole {
 }
 
 fn judged(holes: &[Hole]) -> bool {
-    went_through_a_wall(holes, MAX_PLAYERS, KILLER_AT, VICTIM_AT, VICTIM)
+    went_through_a_wall(holes, MAX_PLAYERS, KILLER_AT, VICTIM_AT, VICTIM) == Some(true)
 }
 
 #[test]
@@ -265,13 +265,55 @@ fn an_earlier_shot_of_the_burst_does_not_count() {
 }
 
 #[test]
-fn holes_two_packets_before_do_not_count() {
+fn a_death_message_several_packets_late_finds_its_holes_up_to_a_limit() {
+    // Up to 73 ms in the POV demos measured, with packets 7 to 15 ms apart.
+    for (packets, found) in [(1, true), (4, true), (5, true), (6, false)] {
+        let mut state = standing();
+        send_both_holes(&mut state);
+        for _ in 0..packets {
+            next_packet(&mut state, 15);
+            // Someone else's bullet, and nothing on the victim.
+            send_hole(&mut state, hole(-300.0, 700.0, 0.0, 0));
+        }
+        kill_with(&mut state, VICTIM as u8, Weapon::Bar);
+        next_packet(&mut state, 15);
+        assert_eq!(wallshots(&state), [found], "{packets} packets");
+    }
+}
+
+#[test]
+fn an_hltv_demo_and_the_fastest_guns_look_one_packet_back() {
+    let judged = |weapon: Weapon, hltv: bool, ms: u64| {
+        let mut state = standing();
+        if hltv {
+            let message = EngineMessage::SvcHltv(SvcHltv { mode: 0 });
+            use_wallshot_updates(&mut state, &AnalyzerEvent::EngineMessage(&message));
+        }
+        send_both_holes(&mut state);
+        next_packet(&mut state, ms);
+        kill_with(&mut state, VICTIM as u8, weapon);
+        next_packet(&mut state, ms);
+        wallshots(&state)[0]
+    };
+    assert!(judged(Weapon::Bar, true, 34));
+    assert!(!judged(Weapon::Bar, true, 66));
+    assert!(judged(Weapon::Bar, false, 66));
+    for gun in [Weapon::Mg42, Weapon::Mg34] {
+        assert!(judged(gun.clone(), false, 34));
+        assert!(!judged(gun, false, 50));
+    }
+}
+
+#[test]
+fn the_newest_packet_with_a_hole_on_the_victim_decides() {
+    // Through a wall first, then the killing shot in the open.
     let mut state = standing();
     send_both_holes(&mut state);
-    next_packet(&mut state, 9);
-    next_packet(&mut state, 9);
-    kill_with(&mut state, VICTIM as u8, Weapon::Bar);
-    next_packet(&mut state, 9);
+    next_packet(&mut state, 50);
+    send_hole(&mut state, into_the_victim());
+    next_packet(&mut state, 12);
+    kill_with(&mut state, VICTIM as u8, Weapon::M1911);
+    next_packet(&mut state, 12);
     assert_eq!(wallshots(&state), [false]);
 }
 

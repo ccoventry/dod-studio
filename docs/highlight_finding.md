@@ -61,33 +61,42 @@ first one it hit, with that surface's entity (0 is the world), in the packet of 
 open can mark the victim, where the bullet left them, and what is behind them. A kill through a wall
 marks the wall's far side and the victim.
 
-**The rule.** In one packet, the kill's own or the one before it when that is at most 45 ms older: a hole
-on the victim within 48 units of where they stand, and a hole on something that is not a player between
-the killer and that hole, at most 24 units off the line. The `DeathMsg` is reliable and the holes are
-not, so it can come one packet after its shot (14 of 222 kills in the `dod_armory_b6` match).
+**The rule.** In one packet: a hole on the victim within 48 units of where they stand, and a hole on
+something that is not a player between the killer and that hole, at most 24 units off the line. The
+`DeathMsg` is reliable and the holes are not, so it can come some packets after its shot. The newest
+packet with a hole on the victim decides, up to 75 ms before the kill's: 45 ms in an HLTV demo and for the
+MG42 and MG34.
 
-**Measured 2026-12-24** on three POV demos: `ci_fixture` (a test account against bots),
-`dodstudio_benchmark_anzio` and a full `dod_armory_b6` match, both recorded by the owner. A side script
-that also takes the killer's place from the shot's own event placed both players in 215 gun kills:
+**Measured 2026-12-24** without the game, on three sets of POV demos (28, 33 and 36, a few of them in two
+sets) and 28 HLTV demos, with a look-back of one packet and 45 ms:
 
-- 25 holes on the kills' own frames lay between the two players, all less than 10 units off the line. No
-  other player's bullet left one there, so it is not mistaken for the killing one.
-- 21 kills had a wall's hole there, and all 21 also had a hole on the victim.
-- The first rule tried (any hole near the line within 0.15 s, #449) adds 12 more kills. Their holes are
-  37 to 133 ms before or after the kill, so other shots made them. Only one is near enough for the packet
-  before the kill's to count, and it has no hole on the victim.
+| Checked against | Found |
+|---|---|
+| Kills with a movie note that says they went through something (WSOD25) | 29 of 32 |
+| The same from another set of notes | 23 of 29 |
+| Real wallshots among 26 HLTV kills looked at in game (#449) | 6 of 7 |
+| Kills judged not to be one among those 26 (the 0.15 s rule had flagged all) | 6 of 10 marked, wrongly |
+| The same 733 kills in the players' own demos and in the match's HLTV demo | 730 judged alike |
 
-The analyzer marks 12 of those 21. For 8 it never knew where the killer stood (a POV demo places other
-players only while the recorder could see them), and 1 is a warm-up kill it drops. The recorder's own 31
-gun kills all had both players placed.
+It marks 862 of 7,648 gun kills in the HLTV demos.
 
-**Not measured yet:** HLTV demos, other recorders' demos, how many real wallshots the rule misses, and
-any kill looked at in game. #449's in-game check (26 kills in 4 HLTV demos: 7 through a wall, 10 not, 9
-unclear) was of the 0.15 s rule.
+- **The six wrong hits.** The map is solid on the bullet's line in all six: a door frame, a corridor wall,
+  a corner, two windows and a see-through railing. The bullet did go through something, but a viewer sees
+  the victim, or most of them.
+- **The nine misses.** Four had both holes 29 to 66 ms before the kill, more than one packet back. That is
+  why the look-back is longer now. In the two POV sets those four are not from, holes like that come 46 to
+  75 ms before 23 kills and that long after 4, so about 1 in 6 of the kills it adds may be another shot's.
+  The other five have no hole that would show a wall, or the note may mean another kill.
 
 **What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never placed,
-a `DeathMsg` that came more than 45 ms after its shot, and holes a recording lost, read as `false` too. A
-bullet that clips the edge of cover in front of a victim in plain sight is `true`.
+a later `DeathMsg`, and holes a recording lost read as `false` too. `true` is not "the victim was hidden":
+the holes on a window, a railing and a wall often all belong to entity 0, the world, so only the map's
+`.bsp` can tell some of them apart, and the analyzer has none.
+
+**Ideas measured and left out.** Whether the killer could see the victim does not separate the wrong hits:
+of 48 real ones the rule marks, 12 had part or most of the victim in view, and two of the six wrong ones had
+none. Asking the map how far the bullet's line is from a clear view (over 4 units) would drop 3 of the 6
+wrong hits and 4 of the 48 real ones; ten judged kills are too few to set such a limit on.
 
 ## Alternatives checked
 
