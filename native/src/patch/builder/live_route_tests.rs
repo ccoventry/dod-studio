@@ -71,10 +71,10 @@ fn a_render_while_capturing_batch_writes_each_clip_through_a_link_of_its_own() {
         );
     }
     assert!(
-        !game.join("_route_0").exists(),
+        !game.join(drive_route(0)).exists(),
         "no drive link: nothing writes through one"
     );
-    assert!(!cfg.contains("_route_0/"), "{cfg}");
+    assert!(!cfg.contains(&format!("{}/", drive_route(0))), "{cfg}");
     remove_take_links(&game);
 }
 
@@ -257,7 +257,7 @@ fn build_with(
 fn on_drive_routes(jobs: &[PatchJob], cfg: &str) -> bool {
     blocks(jobs).iter().all(|b| b.route_link.is_none())
         && !cfg.contains(&format!("{TAKE_LINK_PREFIX}dodstudio"))
-        && cfg.contains("_route_")
+        && cfg.contains(super::route_links::CAPTURE_LINK_PREFIX)
 }
 
 /// A batch that never ended left its links; the next build clears them
