@@ -118,13 +118,31 @@ mod win_volume {
         ) -> i32;
     }
 
-    pub fn volume_name(path: &std::path::Path) -> Option<String> {
+    /// The mount point `path` is under (`GetVolumePathNameW`, a drive's
+    /// root or the folder a disk is mounted at), nul-terminated. Windows
+    /// follows a junction on the way, so a folder behind one is under the
+    /// mount of the drive the junction points at (#2056).
+    fn volume_path(path: &std::path::Path) -> Option<Vec<u16>> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut mount = vec![0u16; wide.len().max(4) + 1];
         if unsafe { GetVolumePathNameW(wide.as_ptr(), mount.as_mut_ptr(), mount.len() as u32) } == 0
         {
             return None;
         }
+        Some(mount)
+    }
+
+    /// The folder `path`'s volume is mounted at: `C:\`, or `D:\Captures\`
+    /// for a disk mounted in a folder. `None` when Windows can't tell.
+    pub fn mount_folder(path: &std::path::Path) -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        let mount = volume_path(path)?;
+        let len = mount.iter().position(|&c| c == 0).unwrap_or(mount.len());
+        Some(std::ffi::OsString::from_wide(&mount[..len]).into())
+    }
+
+    pub fn volume_name(path: &std::path::Path) -> Option<String> {
+        let mount = volume_path(path)?;
         // A volume name is `\\?\Volume{GUID}\`: 49 characters and the nul.
         let mut name = [0u16; 64];
         if unsafe {
@@ -257,7 +275,8 @@ pub fn forget_free_space() {
 /// Free bytes on the volume `path` is on, or `None` when that can't be told:
 /// a malformed, relative or non-directory path, or one under no known mount.
 /// A path on a `subst` drive is on the volume of the folder behind it (#2274),
-/// and on none once that folder is gone.
+/// and on none once that folder is gone. A folder behind a junction is on the
+/// volume the junction points at (#2056).
 pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -304,8 +323,7 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
         // there, not a folder still to be made on a disk with room.
         PathStatus::NotFound if super::subst_drive::is_dead(path) => None,
         PathStatus::Ok | PathStatus::NotFound => {
-            let behind = super::subst_drive::path_behind(path);
-            let path_key = match_key(behind.as_deref().unwrap_or(path));
+            let path_key = match_key(&mount_lookup_path(path));
             let disks_mutex = DISKS.get_or_init(|| {
                 Mutex::new((Disks::new_with_refreshed_list(), Instant::now(), epoch))
             });
@@ -345,6 +363,30 @@ pub fn get_available_bytes(path: &std::path::Path) -> Option<u64> {
     }
 
     result
+}
+
+/// The path whose text is matched against the disk list's mount points for
+/// `path`'s free space. On a drive letter it is the folder Windows says the
+/// volume is mounted at, as [`volume_key`] asks: matched on its own text, a
+/// folder behind a junction on `G:` to a folder on `C:` read `G:`'s free space
+/// while the files landed on `C:` (#2056). A share, or a path Windows can't
+/// place, is matched on its own text. A `subst` drive is first swapped for
+/// the folder behind it (#2274).
+fn mount_lookup_path(path: &std::path::Path) -> std::path::PathBuf {
+    let path = super::subst_drive::path_behind(path).unwrap_or_else(|| path.to_path_buf());
+    // Only a drive letter is asked about: asking about a share that's offline
+    // waits on the network.
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && matches!(
+            prefix.kind(),
+            std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
+        )
+        && let Some(mount) = win_volume::mount_folder(&path)
+    {
+        return mount;
+    }
+    path
 }
 
 /// `path` lowercased with forward slashes, so two spellings of one path match.
@@ -628,6 +670,60 @@ mod tests {
         });
         assert_eq!(budget_of_dir, vec![0, 1, 0, 2, 3]);
         assert_eq!(budgets, vec![100, 50, 100, 100]);
+    }
+
+    /// #2056: a capture folder behind a junction to another drive has the
+    /// free space of the drive the files land on, not of the drive holding
+    /// the junction. Needs two volumes: the test binary's folder and the temp
+    /// folder, on D: and C: on the Windows CI runner.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_behind_a_junction_to_another_drive_has_that_drives_free_space() {
+        let target = crate::test_support::Scratch::new("junction_free_space");
+        let exe = std::env::current_exe().unwrap();
+        let build_dir = exe.parent().unwrap();
+        if volume_key(build_dir) == volume_key(&target) {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "{} and {} are on one volume: CI must run this test across two",
+                build_dir.display(),
+                target.display()
+            );
+            eprintln!("skipped: the build folder and the temp folder are on one volume");
+            return;
+        }
+        let holder = crate::test_support::Scratch::at(
+            build_dir.join(format!("dod_junction_holder_{}", std::process::id())),
+        );
+        let link = holder.join("captures");
+        crate::sys::junction::create(&link, &target).unwrap();
+
+        let target_mount = match_key(&mount_lookup_path(&target));
+        for path in [link.clone(), link.join("not made yet").join("b1")] {
+            assert_eq!(
+                match_key(&mount_lookup_path(&path)),
+                target_mount,
+                "{}",
+                path.display()
+            );
+        }
+        // Read from one disk list, the link and its target agree. Another
+        // test may drop the list between the reads, so a few tries.
+        let agreed = (0..5).find_map(|_| {
+            forget_free_space();
+            let through_link = get_available_bytes(&link.join("not made yet"));
+            let at_target = get_available_bytes(&target);
+            (through_link == at_target).then_some(through_link)
+        });
+        let Some(through_link) = agreed else {
+            panic!(
+                "{} never read {}'s free space",
+                link.display(),
+                target.display()
+            );
+        };
+        assert!(through_link.is_some_and(|b| b > 0));
+        crate::sys::junction::remove(&link).unwrap();
     }
 
     /// A list re-listed within TTL_MS serves the next caller; an older one
