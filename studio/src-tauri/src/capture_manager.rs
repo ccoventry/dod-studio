@@ -380,6 +380,7 @@ impl From<SerializedStreak> for CaptureStreak {
             spectated: s.spectated,
             steam_id: s.steam_id,
             recorded_this_demo: s.recorded_this_demo.unwrap_or(false),
+            headshots: s.headshots,
         }
     }
 }
@@ -1039,6 +1040,7 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
                 &crate::messages::capture::take_verify_settings_not_recorded(folder.display(), e),
             );
         }
+        native::hlcr::kill_list::keep_for_captured_take(folder, &manifest.capture_mode);
     }
 }
 
@@ -1648,15 +1650,20 @@ pub async fn start_capture_batch_impl(
             let kept = native::patch::builder::kill_gaps::keep_gaps(&mut patch_jobs);
             if kept > 0 {
                 log_markdown(&native::patch::builder::kill_gaps::kept_gaps_message(kept));
-                // The manifest was written before the route was known, and
-                // its blocks carry the plans the takes are checked against.
-                let mut slot = lock_or_recover(&manifest_arc);
-                if let Some(manifest) = slot.as_mut() {
-                    manifest
-                        .blocks
-                        .iter_mut()
-                        .for_each(native::patch::builder::kill_gaps::keep_block_gaps);
+            }
+            patch_jobs
+                .iter_mut()
+                .flat_map(|job| &mut job.blocks)
+                .for_each(native::patch::builder::planned_kills::drop_unplaceable);
+            // The manifest was written before the route was known, and its
+            // blocks carry the plans the takes are checked against, on disk
+            // too for a batch caught up on after a restart.
+            if let Some(manifest) = lock_or_recover(&manifest_arc).as_mut() {
+                for block in &mut manifest.blocks {
+                    native::patch::builder::kill_gaps::keep_block_gaps(block);
+                    native::patch::builder::planned_kills::drop_unplaceable(block);
                 }
+                crate::manifest_file::write(manifest, "planned", None);
             }
         }
 

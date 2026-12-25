@@ -765,6 +765,12 @@ impl CaptureRoom {
                 index + 1,
                 format_gb(bytes),
             ));
+            // The batch's end writes the take's whole file; its render starts
+            // before that and needs the plan for the kill times (#2067).
+            let settings = lock_or_recover(&room.manifest)
+                .as_ref()
+                .and_then(|m| m.settings.clone());
+            native::hlcr::take_meta::note_plan(&block.folder, block.plan.clone(), settings);
             let _ = room.app.emit(
                 "capture_clip_ready",
                 serde_json::json!({

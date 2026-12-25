@@ -186,6 +186,29 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
     std::fs::write(block_folder.join(TAKE_FILE), json)
 }
 
+/// Adds what a take was planned to hold, and what it was captured with, to
+/// its file while its batch still runs, for a render that starts before the
+/// batch's end writes the whole record (Render While Capturing, #861): its
+/// kill times come from the plan. The capture rate stays unknown (#2010)
+/// and the history as it is. Logged, not returned, when it can't be saved:
+/// the video then only lacks its kill times.
+pub fn note_plan(
+    block_folder: &Path,
+    plan: Option<super::take_plan::TakePlan>,
+    settings: Option<super::take_settings::CaptureSettings>,
+) {
+    let saved = update_file(block_folder, |meta| {
+        meta.plan = plan;
+        meta.settings = settings;
+    });
+    if let Err(e) = saved {
+        crate::log_markdown(&crate::messages::render::plan_not_noted(
+            block_folder.display(),
+            e,
+        ));
+    }
+}
+
 /// The capture settings recorded for a take, or `None` when there are none.
 ///
 /// `None` is the normal answer for every take captured before this existed, and
@@ -301,6 +324,11 @@ fn update_history(
     take_folder: &Path,
     change: impl FnOnce(&mut Vec<RenderAttempt>),
 ) -> std::io::Result<()> {
+    update_file(take_folder, |meta| change(&mut meta.renders))
+}
+
+/// Applies `change` to a take's record, new when it has none, and saves it.
+fn update_file(take_folder: &Path, change: impl FnOnce(&mut SessionMeta)) -> std::io::Result<()> {
     let _guard = lock_or_recover(&HISTORY_WRITE);
     let Some((target, mut meta)) = history_file(take_folder) else {
         return Err(std::io::Error::new(
@@ -309,7 +337,7 @@ fn update_history(
         ));
     };
     meta.format = FORMAT;
-    change(&mut meta.renders);
+    change(&mut meta);
     match target {
         HistoryTarget::Kept(block) => super::take_record::keep(&block, &meta),
         HistoryTarget::File(path) => {
@@ -571,6 +599,28 @@ mod tests {
         assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
         let meta = read_for_take(&take).expect("meta");
         assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
+    }
+
+    /// #2067: a take rendered while its batch runs has its plan before its
+    /// render starts, keeps it through the render's history, and still has no
+    /// capture rate of its own.
+    #[test]
+    fn a_noted_plan_is_there_for_the_render_and_leaves_the_rate_unknown() {
+        let (_root, block, take) =
+            block_with_take("noted_plan", "session_x", "dodstudio_chain_01_b0");
+        let plan = super::super::take_plan::TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![2.0],
+            sped_up: Vec::new(),
+            lead_secs: 0.0,
+            kills: Vec::new(),
+        };
+        note_plan(&block, Some(plan.clone()), None);
+        record_render_start(&take, &attempt_at(5, "all")).expect("start");
+        let meta = read_for_take(&take).expect("a record");
+        assert_eq!(meta.plan, Some(plan));
+        assert_eq!(meta.renders.len(), 1);
+        assert_eq!(recorded_fps(&take), None);
     }
 
     /// A started attempt is written as `started`, and one an older build

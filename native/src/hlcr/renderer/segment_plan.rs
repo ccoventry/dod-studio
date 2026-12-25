@@ -34,7 +34,7 @@ use std::path::Path;
 
 use analysis::fnv1a::Fnv1a;
 
-use super::ffmpeg_args::{Encode, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
+use super::ffmpeg_args::{Encode, FileTags, HUD_ALPHA_MERGE, audio_codec_args, tag_args};
 use crate::hlcr::config::RenderCodec;
 use crate::hlcr::scanner::{ClipData, ClipType};
 
@@ -338,7 +338,7 @@ pub(super) fn concat_list(segment_names: &[String]) -> String {
 
 /// The join's command line: the segments listed in `list_file` (a bare name,
 /// read in the segment folder FFmpeg runs in) copied into `out_file` as they
-/// are, with the render's DoD Studio tag (#1442).
+/// are, with the render's `tags` (#1442).
 /// `-xerror` ends it with an error at a segment it can't read: without it the
 /// concat demuxer stops at a missing or damaged segment and FFmpeg still
 /// exits 0 with a short clip. The caller checks the joined frame count too.
@@ -346,7 +346,7 @@ pub(super) fn join_args(
     list_file: &Path,
     out_file: &Path,
     file_ext: &str,
-    clip_tag: Option<&str>,
+    tags: FileTags,
 ) -> Vec<String> {
     let mut args: Vec<String> = ["-y", "-hide_banner", "-xerror", "-f", "concat", "-i"]
         .map(str::to_string)
@@ -365,9 +365,7 @@ pub(super) fn join_args(
         ]
         .map(str::to_string),
     );
-    if let Some(tag) = clip_tag {
-        args.extend(tag_args(tag, file_ext));
-    }
+    args.extend(tag_args(tags, file_ext));
     args.push(out_file.to_string_lossy().into_owned());
     args
 }
@@ -659,7 +657,7 @@ mod tests {
             target_codec: codec,
             custom_codec_args: String::new(),
             max_concurrent_renders: 1,
-            clip_tag: None,
+            tags: FileTags::default(),
             resumable_renders: true,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
@@ -788,11 +786,15 @@ mod tests {
     fn the_join_copies_the_listed_segments_and_writes_the_tag() {
         let list = PathBuf::from("seg").join("join.txt");
         let out = PathBuf::from("out").join("clip.partial.mov");
-        let args = join_args(&list, &out, ".mov", Some("v1/s/t/1/all"));
+        let tags = FileTags {
+            clip: Some("v1/s/t/1/all"),
+            kills: Some("v1/4.510,,"),
+        };
+        let args = join_args(&list, &out, ".mov", tags);
         assert_eq!(
             args.join(" "),
             format!(
-                "-y -hide_banner -xerror -f concat -i {} -map 0 -c copy -progress pipe:1 -loglevel error -metadata dodstudio_clip=v1/s/t/1/all -movflags use_metadata_tags {}",
+                "-y -hide_banner -xerror -f concat -i {} -map 0 -c copy -progress pipe:1 -loglevel error -metadata dodstudio_clip=v1/s/t/1/all -metadata dodstudio_kills=v1/4.510,, -movflags use_metadata_tags {}",
                 list.display(),
                 out.display()
             )

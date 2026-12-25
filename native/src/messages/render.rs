@@ -5,6 +5,8 @@
 
 use std::fmt::{Debug, Display};
 
+use crate::hlcr::kill_times::NoKillTimes;
+
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A job's reservation on an export drive was given back.
@@ -39,6 +41,43 @@ pub fn reservation_made(
 /// Which frame rate the job reads its frames at, and where that came from.
 pub fn render_fps(job_id: impl Display, fps_used: u32, source: impl Display) -> String {
     format!("[render-fps] job {job_id} — reading the frames at {fps_used} fps, {source}")
+}
+
+/// The kill times that go with the job's video, or why it gets none (part of
+/// #2067).
+pub fn kill_times(job_id: impl Display, kills: &Result<String, NoKillTimes>) -> String {
+    let what = match kills {
+        Ok(text) => match crate::hlcr::kill_times::count(text) {
+            1 => "1 kill time goes with the video".to_string(),
+            n => format!("{n} kill times go with the video"),
+        },
+        Err(why) => format!("the video gets no kill times: {}", no_kill_times(*why)),
+    };
+    format!("[render] job {job_id}: {what}")
+}
+
+/// A video's kill times could not be kept in app data (`kill_list`, part of
+/// #2067): its file can't hold them, so Kill Markers finds none for it.
+pub fn kill_times_not_kept(video: impl Display, error: impl Display) -> String {
+    format!(
+        "[kill-times] couldn't keep the kill times of {video}: {error}; the VEGAS script Kill Markers will skip it"
+    )
+}
+
+/// A take rendered while its batch runs could not have its plan saved first.
+pub fn plan_not_noted(take_folder: impl Display, error: impl Display) -> String {
+    format!(
+        "[kill-times] couldn't save what the take at {take_folder} was planned to hold: {error}; its video gets no kill times"
+    )
+}
+
+fn no_kill_times(why: NoKillTimes) -> &'static str {
+    match why {
+        NoKillTimes::NotSaved => "the take has none saved",
+        NoKillTimes::LengthOff => "the take is not as long as planned",
+        NoKillTimes::NoneInVideo => "every kill falls outside the take",
+        NoKillTimes::SpeedChanged => "the take's commands change the game's speed (sys_timescale)",
+    }
 }
 
 /// A take with no sound renders with a silent track (#2300).
@@ -487,6 +526,22 @@ mod tests {
         assert_eq!(
             fps_from_render_settings("D:/t"),
             "Render Settings' Source FPS (the take doesn't say what it was captured at; D:/t)"
+        );
+    }
+
+    #[test]
+    fn a_job_says_how_many_kill_times_it_has_or_why_none() {
+        assert_eq!(
+            kill_times("j1", &Ok("v1/1.000,hs,/2.000,,".to_string())),
+            "[render] job j1: 2 kill times go with the video"
+        );
+        assert_eq!(
+            kill_times("j1", &Ok("v1/1.000,,".to_string())),
+            "[render] job j1: 1 kill time goes with the video"
+        );
+        assert_eq!(
+            kill_times("j1", &Err(NoKillTimes::LengthOff)),
+            "[render] job j1: the video gets no kill times: the take is not as long as planned"
         );
     }
 

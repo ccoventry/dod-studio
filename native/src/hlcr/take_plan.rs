@@ -63,6 +63,29 @@ pub struct TakePlan {
     /// before it, so an older OBS take is still measured without one.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub lead_secs: f64,
+    /// The block's kills with what each was, for the kill times a render
+    /// carries (`kill_times`, part of #2067): once each, two kills of one
+    /// bullet included, where `kill_offsets_secs` holds one entry per frame
+    /// of a merged block. Empty in every plan written before it, and when the
+    /// video's start isn't known well enough to place them
+    /// (`builder::planned_kills::drop_unplaceable`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kills: Vec<PlannedKill>,
+}
+
+/// One kill of a take.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PlannedKill {
+    /// Seconds of demo time from the recording's first frame, as in
+    /// `kill_offsets_secs`; [`TakePlan::video_secs`] places it in the video.
+    pub at_secs: f64,
+    /// The demo says it was a headshot (`analysis::Headshot::Yes`): false
+    /// when it wasn't and when the demo can't tell.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headshot: bool,
+    /// The weapon as the highlight names it; empty when it names none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub weapon: String,
 }
 
 /// Whether a lead-in is none, so a plan without one keeps its old file.
@@ -132,6 +155,7 @@ pub fn plan_for_block(
         kill_offsets_secs,
         sped_up: Vec::new(),
         lead_secs: 0.0,
+        kills: Vec::new(),
     })
 }
 
@@ -187,6 +211,7 @@ mod tests {
             kill_offsets_secs: kills.to_vec(),
             sped_up: Vec::new(),
             lead_secs: 0.0,
+            kills: Vec::new(),
         }
     }
 

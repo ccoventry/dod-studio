@@ -18,6 +18,7 @@ use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
 use native::hlcr::autosave::RenderSessionData;
 use native::hlcr::clip_id::{ClipTag, StreamTagFailures, stamp_new_render};
 use native::hlcr::config::{RenderCodec, RenderConfig};
+use native::hlcr::kill_list;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
@@ -207,8 +208,14 @@ static STREAM_TAG_FAILURES: std::sync::LazyLock<Mutex<StreamTagFailures>> =
 /// keep. `attempt.output_path` is the final name (the one `OutputPath`
 /// reported). A stream that can't be written (a FAT/exFAT export drive) is
 /// logged once per drive per batch; the in-file tag and the fingerprint
-/// still find the clip.
-fn stamp_finished_render(attempt: &RenderAttempt, take_key: &str) -> Option<String> {
+/// still find the clip. Also keeps the video's kill times in app data when
+/// the file can't hold them (`kill_list`, part of #2067), from the take in
+/// `take_folder`.
+fn stamp_finished_render(
+    attempt: &RenderAttempt,
+    take_key: &str,
+    take_folder: &str,
+) -> Option<String> {
     let path = std::path::Path::new(&attempt.output_path);
     let stamp = stamp_new_render(
         path,
@@ -223,6 +230,9 @@ fn stamp_finished_render(attempt: &RenderAttempt, take_key: &str) -> Option<Stri
                 error,
             ));
         }
+    }
+    if let Some(hash) = &stamp.content_hash {
+        kill_list::keep_for_render(std::path::Path::new(take_folder), attempt, hash);
     }
     stamp.content_hash
 }
@@ -897,7 +907,7 @@ fn apply_render_update(
                 let content_hash = finished_attempt
                     .as_ref()
                     .zip(key.as_deref())
-                    .and_then(|(attempt, key)| stamp_finished_render(attempt, key));
+                    .and_then(|(attempt, key)| stamp_finished_render(attempt, key, take_folder));
                 log_markdown(&crate::messages::render::take_finished(
                     &id,
                     &key,

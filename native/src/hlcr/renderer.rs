@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use super::config::{RenderCodec, RenderConfig};
+use super::kill_times::{self, NoKillTimes};
 use super::scanner::{ClipData, ClipType};
 use lock_recover::lock_or_recover;
 
@@ -407,6 +408,10 @@ pub async fn run_render_job(
         return;
     }
     log_render_fps(&job, fps_used, job.fps_from_take);
+    crate::log_markdown(&crate::messages::render::kill_times(
+        &job.job_id,
+        &job.kill_times,
+    ));
     if job.clip.has_no_sound {
         crate::log_markdown(&crate::messages::render::rendering_with_silent_track(
             &job.job_id,
@@ -467,7 +472,7 @@ pub async fn run_render_job(
         encode: &encode,
         threads,
         out_file: &output.partial,
-        clip_tag: job.config.clip_tag.as_deref(),
+        tags: ffmpeg_args::FileTags::of(&job),
     }
     .to_args();
     ffmpeg_run::run_ffmpeg(&job, args, &output).await;
@@ -605,6 +610,9 @@ struct RenderJob {
     /// "Skip" — leave an OBS take as OBS wrote it. No FFmpeg involved at
     /// all, just a copy into the export pool with the pipeline's naming applied.
     is_source_copy: bool,
+    /// Where the kills are in the video, or why nobody can say (part of
+    /// #2067).
+    kill_times: Result<String, NoKillTimes>,
 }
 
 impl RenderJob {
@@ -625,6 +633,7 @@ impl RenderJob {
             config,
             tx,
             cancel,
+            kill_times: kill_times::for_take(&take_folder, fps_used),
             take_folder,
             fps_used,
             fps_from_take,

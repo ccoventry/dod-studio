@@ -219,6 +219,7 @@ mod tests {
                         kill_offsets_secs: vec![1.0],
                         sped_up: Vec::new(),
                         lead_secs: 0.0,
+                        kills: Vec::new(),
                     }),
                     planned_bytes: None,
                     route_link: None,

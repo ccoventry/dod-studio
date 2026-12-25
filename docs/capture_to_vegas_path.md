@@ -14,6 +14,16 @@ How a captured highlight becomes a clip on a VEGAS Pro 21 timeline today, what e
 | 6. Edit: 300 fps clips in a project VEGAS caps at 240 fps; slow motion by ctrl-drag (at 5x slow every captured frame is shown); motion blur at normal speed with the Frame Blend plugin, which works only as a Media FX (#1048); a blur that follows each event's speed needs a subclip per event, which `blend_by_speed` in the closed R&D PR #1117 automates | by hand in VEGAS | |
 | 7. Clips renamed or moved mid-edit: Find Moved Videos, Export VEGAS Relink List…, the Relink Clips script | by hand, helped | `vegas_relink.md` (#1514) |
 
+## The kill times a clip carries
+
+Studio writes where each kill is in the video beside the clip's ID (#1442), for a VEGAS script that marks them on the timeline (part of #2067).
+
+- **Where they come from.** The batch's plan for the take (`TakePlan`, #1084) places each kill in seconds of demo time from the recording's first frame, with its headshot and weapon (`builder/planned_kills.rs`). `TakePlan::video_secs` turns that into a place in the video: fast-forwarded gaps (#831) and OBS's lead-in (#2357) counted. The render keeps every frame of the take, so take time is video time. Expect a frame or two of the demo either way: kill times are rounded to the demo's frames, and recording starts the frame after its command.
+- **What is written.** One text, `v1/4.510,hs,K98/9.200,,MP40`: per kill its seconds in the video, `hs` for a headshot (nothing when it wasn't one or the demo can't tell), and the weapon (`native/src/hlcr/kill_times.rs`). A change of shape gets a new version prefix, since scripts already installed read it.
+- **Inside the file** for MOV and MP4 renders (ProRes, DNxHR, H.264, HEVC, the HUD pass): the metadata key `dodstudio_kills`, next to `dodstudio_clip`. It goes wherever the file goes.
+- **In Studio's app data** for files that can't hold it: AVI renders, MKV from a Custom codec, and OBS videos, both the one in the take folder and a Skip copy (neither is re-encoded). One small file per video, `%APPDATA%\dod-studio\clip_kills\<hash>.txt`, named by a hash of the video's first and last MB (`clip_id/fingerprint.rs`, `kill_list.rs`). It survives a rename or a move, and works only on the PC Studio runs on.
+- **Which clips get none:** a take captured before this, one whose video isn't as long as planned, one whose commands change `sys_timescale`, and an OBS take from a patched batch. Only the hook's batch (Seek Between Clips) holds the game until OBS records (#1109); without that, a slow OBS start shortens the lead-in by an amount nobody measures. A Rough Cut join carries none: it is several clips in one file.
+
 ## What it costs (measured)
 
 The render figures come from #1816's bench: three clips on one map on one PC (see that doc's Scope); read them as "on these clips".
