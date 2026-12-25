@@ -64,11 +64,9 @@ NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # comments stay valid; the owner sweeps the old rows separately). The cut-over is never before the
 # merge, since comments posted before it were written to the old rule; a gap after the merge where
 # the new rule is not checked yet is safe.
-# MERGE STEP (#2036): the session merging the PR that brings this rule in sets this, in a last
-# commit just before the merge, to the first 00:00 UTC after the planned merge, and the same date
-# in docs/pr_rules.md and tools/agent-kit/README.md (test_review_findings checks that they agree).
-# If the merge slips past that midnight, it moves to the next one first. Set to 2026-12-26 for
-# #2396's merge (before it, the placeholder 2099-01-01 held no comment to the clause).
+# The cut-over (#2036): a findings comment posted at or after this UTC midnight needs every
+# Fixed in row to name its test; an older one keeps the form it was posted under. docs/pr_rules.md
+# and tools/agent-kit/README.md quote the same date (test_the_docs_quote_the_cut_overs_date).
 FIXED_IN_TEST_SINCE = datetime(2026, 12, 26, tzinfo=timezone.utc)
 OUTCOME_HELP = ("`Fixed in <commit>: <what>, test <name>`, `Fixed in <commit>: <what>, no test: <reason>`,"
                 " `Filed #<n>` or `No effect: <reason>`")
