@@ -41,6 +41,13 @@ pub fn render_fps(job_id: impl Display, fps_used: u32, source: impl Display) -> 
     format!("[render-fps] job {job_id} — reading the frames at {fps_used} fps, {source}")
 }
 
+/// A take with no sound renders with a silent track (#2300).
+pub fn rendering_with_silent_track(job_id: impl Display, take_folder: impl Display) -> String {
+    format!(
+        "[render] job {job_id} — the take at {take_folder} has no sound (the game's sound export was off), so the clip gets a silent sound track"
+    )
+}
+
 /// Why a render is refused when no export folder has room for it: `needed`
 /// is the job's estimate plus the usual safety margin; `note` is added after
 /// (the Windows-drive note, #1430, or nothing).
@@ -395,6 +402,13 @@ pub fn skip_not_for_hud() -> String {
 /// "Skip (keep original)" on a take with its own audio track.
 pub fn skip_not_with_separate_audio() -> String {
     "Skip (keep original) isn't available for a take with its own separate audio track \u{2014} pick a codec to render it."
+        .to_string()
+}
+
+/// "Skip (keep original)" on a take with no sound (#2300): the copy would
+/// have no sound track, where a render adds a silent one.
+pub fn skip_not_without_sound() -> String {
+    "Skip (keep original) isn't available for a take with no sound \u{2014} pick a codec to render it with a silent track."
         .to_string()
 }
 

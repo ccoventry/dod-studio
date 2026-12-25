@@ -5,8 +5,8 @@
     reason = "test helpers outside a #[test], where clippy.toml's test allowance does not reach (#1179)"
 )]
 
-//! Shared by the source-tree standards tests (`test_attribute_scan.rs`,
-//! `file_ceilings.rs`, `demo_playing_check.rs`, `hook_threads.rs`): finds the
+//! Shared by the source-tree standards tests (every `tests/*.rs` with
+//! `mod source_tree;`): finds the
 //! workspace's `.rs` files and reads them without comments and string
 //! contents, so brace counting and word searches are not fooled by `"{"` or a
 //! `// fn helper` note, and leaves out test modules and test files
@@ -188,37 +188,27 @@ fn prev_is_ident(b: &[char], i: usize) -> bool {
     }
 }
 
-/// Non-test lines of a file: the lines before the first top-level
-/// `#[cfg(test)] mod` (inline test modules sit at the end), and none at all for a
-/// file that is itself a test module (`tests.rs`, `*_tests.rs`, anything under
-/// a `tests/` folder). The same counting rule `docs/coding_standards.md` gives
-/// for the 1,000-line prompt.
+/// Non-test lines of a file: every line but those of its top-level test
+/// modules ([`kept_lines`]), and none at all for a file that is itself a test
+/// module (`tests.rs`, `*_tests.rs`, anything under a `tests/` or `examples/`
+/// folder). A test module drops only its own lines, wherever it sits: an
+/// out-of-line `#[cfg(test)] mod x;` its declaration (#2247: `dod/src/lib.rs`
+/// declares one at its top), an inline one through its closing `}`, so code
+/// after a test module in the middle of a file still counts. The same counting
+/// rule `docs/coding_standards.md` gives for the 1,000-line prompt.
 pub fn non_test_lines(path: &Path, src: &str) -> usize {
+    non_test_line_numbers(path, src).len()
+}
+
+/// The 0-based numbers of the lines [`non_test_lines`] counts, so a check can
+/// read the non-test text itself (`engine_builds.rs`): a `mod tests;` near the
+/// top means the counted lines are no longer the file's first N.
+pub fn non_test_line_numbers(path: &Path, src: &str) -> Vec<usize> {
     let rel = relative(path);
-    let file = rel.rsplit('/').next().unwrap_or(&rel);
-    if file == "tests.rs"
-        || file.ends_with("_tests.rs")
-        || rel.contains("/tests/")
-        || rel.contains("/examples/")
-    {
-        return 0;
+    if is_test_file(&rel) || rel.contains("/examples/") {
+        return Vec::new();
     }
-    let lines: Vec<&str> = src.lines().collect();
-    let mut count = 0;
-    for (at, line) in lines.iter().enumerate() {
-        // Only a test module ends the count: a `#[cfg(test)]` static or fn
-        // in the middle of a file (#1720's `QUEUE_TEST_LOCK`) must not hide
-        // every line after it from the ceilings. Attributes between the cfg
-        // and the `mod` (`#[path = "x_tests.rs"]`) are skipped.
-        if line.trim_end() == "#[cfg(test)]" {
-            let item = lines[at + 1..].iter().find(|l| !l.starts_with("#["));
-            if item.is_some_and(|l| l.starts_with("mod ")) {
-                break;
-            }
-        }
-        count += 1;
-    }
-    count
+    kept_lines(&blank_comments_and_strings(src))
 }
 
 /// Where test code may live, as the failure message tells an author.
@@ -245,10 +235,8 @@ pub fn declares_mod(line: &str) -> bool {
     rest.trim_start().starts_with("mod ")
 }
 
-/// `code` (comments and strings already blanked) without its test modules:
-/// under a top-level `#[cfg(test)]`, a `mod x;` drops only its own lines
-/// and an inline `mod x {` drops through its closing `}` at column 0.
-/// Everything after a test module is still kept, wherever the module sits.
+/// `code` (comments and strings already blanked) without its test modules,
+/// the lines [`kept_lines`] keeps.
 pub fn without_test_modules(code: &str) -> String {
     let lines: Vec<&str> = code.lines().collect();
     kept_lines(code)
@@ -258,25 +246,29 @@ pub fn without_test_modules(code: &str) -> String {
         .join("\n")
 }
 
-/// The 0-based numbers of the lines [`without_test_modules`] keeps, so a
-/// check can read the same lines of the file as written (`console_windows.rs`
+/// The 0-based numbers of the lines of `code` (comments and strings already
+/// blanked, so line numbers still match the file as written) that are not in
+/// a test module: one under a top-level test-only cfg ([`is_test_cfg`]), with
+/// any visibility ([`declares_mod`]). An out-of-line `mod x;` drops only its
+/// own lines; an inline `mod x {` (or `mod x` with the `{` below) drops
+/// through the `}` that closes it, found by counting braces, which the
+/// blanking makes safe from a `{` in a string or comment. Everything after a
+/// test module is kept, wherever the module sits. Attributes between the cfg
+/// and the `mod` (`#[path = "x_tests.rs"]`) are dropped with it. Any other
+/// item under a test cfg (#1720's `QUEUE_TEST_LOCK` static) keeps its lines.
+/// A check can read the same lines of the file as written (`console_windows.rs`
 /// reads which program a spawn starts from its unblanked text).
 pub fn kept_lines(code: &str) -> Vec<usize> {
     let lines: Vec<&str> = code.lines().collect();
     let mut kept = Vec::new();
     let mut at = 0;
     while at < lines.len() {
-        if lines[at].trim_end() == "#[cfg(test)]" {
-            // Attributes between the cfg and the item (`#[path = ...]`).
+        // Only a cfg at column 0 starts a dropped module: the rule is for
+        // top-level test modules, and a nested one stays inside its parent.
+        if !lines[at].starts_with(char::is_whitespace) && is_test_cfg(lines[at]) {
             let item = (at + 1..lines.len()).find(|&i| !lines[i].starts_with("#["));
             if let Some(item) = item.filter(|&i| declares_mod(lines[i])) {
-                at = if lines[item].trim_end().ends_with(';') {
-                    item + 1
-                } else {
-                    (item + 1..lines.len())
-                        .find(|&i| lines[i].trim_end() == "}")
-                        .map_or(lines.len(), |close| close + 1)
-                };
+                at = module_end(&lines, item) + 1;
                 continue;
             }
         }
@@ -284,6 +276,50 @@ pub fn kept_lines(code: &str) -> Vec<usize> {
         at += 1;
     }
     kept
+}
+
+/// The line the `mod` item starting on line `item` ends on: the line of its
+/// `;` when out of line, else the line of the `}` that closes its `{`.
+fn module_end(lines: &[&str], item: usize) -> usize {
+    let mut depth = 0usize;
+    for (n, line) in lines.iter().enumerate().skip(item) {
+        for c in line.chars() {
+            match c {
+                ';' if depth == 0 => return n,
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return n;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    lines.len().saturating_sub(1)
+}
+
+/// Whether `line` is a `#[cfg(..)]` that builds the item after it only for
+/// tests: `#[cfg(test)]`, or `#[cfg(all(test, ..))]` with no `not(`
+/// (`all(test, windows)`). `cfg(any(.., test))` builds outside tests too
+/// (`review_keys.rs`' `any(target_arch = "x86", test)` draw module is shipped
+/// code), so it is not one.
+pub fn is_test_cfg(line: &str) -> bool {
+    let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+    let Some(inner) = compact
+        .strip_prefix("#[cfg(")
+        .and_then(|r| r.strip_suffix(")]"))
+    else {
+        return false;
+    };
+    inner == "test"
+        || inner
+            .strip_prefix("all(")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(|list| {
+                !list.contains("not(") && list.split(',').any(|item| item == "test")
+            })
 }
 
 /// The non-test code of a file: nothing for a test file, else the file
