@@ -52,11 +52,31 @@ export function isBatchStillRunningInGame() {
 // How many answers from the backend are being marked now, the offer to
 // capture the rest included.
 let applying = 0;
+// The clips the old batch never got to are ticked, and Start Capture Batch
+// runs its checks for them.
+let startingRest = false;
 
 /** Whether a batch from before Studio closed may still name highlights of
  *  the open queue by id: its demos must stay in it until it is done (#1963). */
 export function isCatchUpPending() {
   return waitingForGame || applying > 0;
+}
+
+/** Whether clips of a batch from before Studio closed are still to be marked:
+ *  a row must keep its demo's file until then, and until the offer to capture
+ *  the rest has found its highlights. Not for the batch it then starts, which
+ *  asks about demos on Google Drive as any does (#1993). */
+export function isCatchUpMarking() {
+  return waitingForGame || (applying > 0 && !startingRest);
+}
+
+async function startRest(startCapture) {
+  startingRest = true;
+  try {
+    return await startCapture();
+  } finally {
+    startingRest = false;
+  }
 }
 
 /**
@@ -180,7 +200,8 @@ export function createBatchCatchUp({
   // applyBatch marks the project once for the marks and the unticks together:
   // saveIfOnlyChange saves only when it was marked exactly once (#1984).
   untick = createBatchUntick({ getDemos, onSelectionChange: () => {} }),
-  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture }),
+  resumeIo, // the offer's dialog and toasts, for tests
+  resume = createBatchResume({ openProject, getSessionPath, getDemos, onSelectionChange: onStatusChange, startCapture: () => startRest(startCapture), io: resumeIo }),
 }) {
   /** Marks `batch` in the project file it came from. Returns a note for the toast. */
   async function applyToProjectFile(batch, path) {

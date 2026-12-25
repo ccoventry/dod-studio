@@ -87,7 +87,7 @@ replaced by a single file.
    BMP sequence goes. `all` is the stream name, which is why `ClipData::img_folder` already holds
    that string.
 2. **It follows `mirv_movie_filename`.** The take landed under the routed session folder, so the
-   `_route_N` junction routing keeps working untouched. This was the load-bearing unknown and it
+   capture-link junction routing (`_route_N` then, `_dodstudio_capture_link_N` since #2350) keeps working untouched. This was the load-bearing unknown and it
    came out the right way — no long-path problem, no options-string surgery.
 3. **Takes are still auto-numbered** into `take0000`, so `hlcr::scanner`'s trailing-`take*` handling
    and `shared::paths::take_key` are unaffected.
@@ -143,7 +143,7 @@ bytes. Kept as written because the questions are what the probe was designed aro
    This decides the output layout, whether the video lands as a sibling of `sound.wav`, and how much
    of Render Studio's scanner has to change.
 2. **Whether it follows `mirv_movie_filename`.** This is the load-bearing one. The whole batch
-   pipeline routes output by aliasing `mirv_movie_filename` per block into `_route_N` junctions, to
+   pipeline routes output by aliasing `mirv_movie_filename` per block into `_route_N` junctions (`_dodstudio_capture_link_N` since #2350), to
    stay under GoldSrc's path limits. If `{AFX_STREAM_PATH}` derives from `mirv_movie_filename`, that
    routing keeps working untouched. If it is absolute or configured separately, the long-path
    problem the junctions exist to solve comes straight back — and this time inside an options string

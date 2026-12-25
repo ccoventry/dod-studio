@@ -432,6 +432,22 @@ export function createProjectDemos({
     return { from: oldPath, to: path, ...file };
   }
 
+  /**
+   * Points rows at the copies Studio made of their files on this PC
+   * (local_copies.js, #1993): `copies` is `[{ demo, from, to }]`. Each copy is
+   * whole and the same demo, so nothing is read again; a row that left the
+   * queue or was pointed elsewhere meanwhile is left as it is, and so is one
+   * whose copy another row uses by now. Returns how many rows moved.
+   */
+  function useLocalCopies(copies) {
+    const moves = copies
+      .filter(({ demo, from, to }) => isQueued(demo) && demo.path === from && !rowUsing(to, demo))
+      .map(({ demo, to }) => relocateDemo(demo, to));
+    if (moves.length > 0) refreshQueue(true);
+    followMoves(moves);
+    return moves.length;
+  }
+
   // Hands the moves on, not waited for: the rows are already at their new
   // files, and the grouping that follows has its own place on the line. A
   // failed follow is logged where it fails (ipc_bridge.js) and the regroup
@@ -578,6 +594,7 @@ export function createProjectDemos({
     lookForMoved,
     relocateFound,
     useFoundCopies,
+    useLocalCopies,
     offerIdenticalCopies,
     locateDemoByHand,
   };
