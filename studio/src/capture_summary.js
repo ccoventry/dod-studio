@@ -4,6 +4,7 @@
 // Pure, so it can be tested on its own; capture_summary_ui.js draws it.
 
 import { STRINGS } from './strings.js';
+import { finishNeedsSetting } from './finish_needs.js';
 
 /**
  * The strip's parts, in order: `{ key, text, tab, field, blocking }`, where
@@ -90,10 +91,7 @@ function finishPart({ enabled, codecLabel, needs }, mode) {
   const s = STRINGS.CAPTURE_SUMMARY;
   if (!enabled) return { text: s.FINISH_OFF, tab: 'tab-render-output', field: '#config-finish-clips' };
   if (!needs) return { text: s.finish(codecLabel || ''), tab: 'tab-render-output', field: finishCodecField(mode) };
-  const text = s.finishNeeds(needs);
-  return needs.ffmpeg
-    ? { text, tab: 'tab-path-routing', field: '#ffmpeg-override-path-input' }
-    : { text, tab: 'tab-render-output', field: '#render-export-dir-input' };
+  return { text: STRINGS.FINISH_NEEDS.stripPart(needs), ...finishNeedsSetting(needs) };
 }
 
 /** The finish codec select that applies to `mode` (finish_clips.js reads the same one). */

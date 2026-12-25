@@ -22,7 +22,8 @@ import { JOB_STATUS } from './render_jobs.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { nvencSessionWarning } from './nvenc_sessions.js';
 import { isClearRefusal } from './render_clear_refusals.js';
-import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
+import { finishNeeds, finishNeedsSetting, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
+import { openSetting, renderCaptureSummary } from './capture_summary_ui.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
 const FINISH_CODEC_RENDER_TAB = 'render_tab';
@@ -117,13 +118,15 @@ function renderQueueBusy(jobs) {
 /**
  * Why a verified batch will not be finished automatically — `null` when it
  * will. `off`, `rendered_while_capturing` and `nothing` are silent (the
- * setting is off, Render While Capturing (#861) queued every take already, or
- * no take is renderable, which the verification toast already reported);
+ * setting is off, Render While Capturing (#861) took care of every take, or
+ * no take is renderable, which the verification toast already reported, also
+ * of a batch cancelled before its first clip);
  * `cancelled` and `stopped` are worth telling the user about. What the
  * renders themselves still need is `finishNeeds`' question.
  */
 export function finishSkipReason({ enabled, outcome, folders, renderedWhileCapturing }) {
   if (!enabled) return 'off';
+  if (!folders || folders.length === 0) return 'nothing';
   // Its renders are in the Render tab already, the last ones queued after
   // this check; starting them again finds nothing left to render.
   if (renderedWhileCapturing) return 'rendered_while_capturing';
@@ -133,7 +136,6 @@ export function finishSkipReason({ enabled, outcome, folders, renderedWhileCaptu
   // A batch the app stopped (for lack of room, #1685) is not finished behind
   // the player's back either: its takes wait for the Render tab.
   if (outcome === 'stopped') return 'stopped';
-  if (!folders || folders.length === 0) return 'nothing';
   return null;
 }
 
@@ -367,16 +369,34 @@ function openRenderTab() {
 let needsToast = null;
 
 /**
- * Says a batch ended without videos, what is missing (`finishNeeds`) and what
- * to do. The toast stays up, since nobody may be watching when a batch ends;
- * the next finished batch takes it down.
+ * Says a batch ended with `clips` clips not finished, what is missing
+ * (`finishNeeds`) and what to do. The toast stays up, since nobody may be
+ * watching when a batch ends; the next batch's check takes it down. Its button
+ * opens the first setting to fill in, and the footer line stays after it.
  */
-function showFinishNeeds(needs) {
-  setFooter(STRINGS.FINISH.needsStatus(needs), null);
-  needsToast = showToast(STRINGS.FINISH.needsToast(needs), 'warning', 0, {
+function showFinishNeeds(needs, clips) {
+  setFooter(STRINGS.FINISH_NEEDS.status(needs), null);
+  hideFooterBar();
+  needsToast = showToast(STRINGS.FINISH_NEEDS.toast(needs, clips), 'warning', 0, {
     sticky: true,
-    action: { label: STRINGS.FINISH.OPEN_RENDER_TAB, onClick: openRenderTab },
+    action: {
+      label: STRINGS.FINISH_NEEDS.SET_IT_UP,
+      onClick: () => {
+        const { tab, field } = finishNeedsSetting(needs);
+        switchNavTab('workspace');
+        openSetting(tab, field);
+      },
+    },
   });
+}
+
+/** `finishNeeds` from a new look for FFmpeg, which the summary strip then
+ *  shows too. A plain copy runs no FFmpeg, so it isn't looked for. */
+async function finishNeedsNow(codec, exportDirs) {
+  if (codec === 'source_copy') return finishNeeds({ codec, exportDirs, ffmpegFound: true });
+  const ffmpegFound = await lookForFfmpeg();
+  renderCaptureSummary();
+  return finishNeeds({ codec, exportDirs, ffmpegFound });
 }
 
 /**
@@ -403,24 +423,33 @@ export async function requestFinishClips(verified, captureMode) {
     showToast(STRINGS.FINISH.SKIPPED_STOPPED, 'info', 6000);
     return;
   }
-  if (reason) return;
+  // Render While Capturing queued the takes, or tried to: it ends here too,
+  // but with something missing none of them could render.
+  const renderedAlready = reason === 'rendered_while_capturing';
+  if (reason && !renderedAlready) return;
 
-  // Asked before anything is queued: without either, every render would fail
-  // as a row of its own, to be retried by hand once it is set.
   const exportDirs = exportDirsNow();
-  const { codec } = finishCodecFor(captureMode, settings.codecs);
-  const needs = finishNeeds({ codec, exportDirs, ffmpegFound: await lookForFfmpeg() });
+  const { codec, customArgs } = finishCodecFor(captureMode, settings.codecs);
+  if (codec === 'custom' && !customArgs) {
+    // Render While Capturing said so for each clip.
+    if (!renderedAlready) showToast(STRINGS.FINISH.SKIPPED_CUSTOM_ARGS, 'warning', 8000);
+    return;
+  }
+  // Asked before anything is queued: without either, every render would fail
+  // as a row of its own, to be retried by hand once it is set. The footer says
+  // so meanwhile: a pick on a drive that is gone can take seconds to answer.
+  if (!renderedAlready && codec !== 'source_copy') {
+    setFooter(STRINGS.FINISH_NEEDS.LOOKING_STATUS, null, { indeterminate: true });
+  }
+  const needs = await finishNeedsNow(codec, exportDirs);
   needsToast?.remove();
   if (needs) {
-    showFinishNeeds(needs);
+    showFinishNeeds(needs, folders.length);
     return;
   }
+  if (renderedAlready) return;
 
   const built = renderPayloadFor(folders, verified?.capture_fps, captureMode, { settings, exportDirs });
-  if (built.skip === 'custom_args') {
-    showToast(STRINGS.FINISH.SKIPPED_CUSTOM_ARGS, 'warning', 8000);
-    return;
-  }
   const warning = finishQueueWarning(built.payload);
   if (warning) showToast(warning, 'warning', 6000);
   controller.request({ payload: built.payload });

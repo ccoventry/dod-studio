@@ -117,7 +117,7 @@ fn as_written<T: serde::Serialize>(value: &T) -> Result<Value, serde_json::Error
 /// `Default`'s (a fresh install's, which starts the decal flush off, #1820,
 /// where a file from before that setting keeps it on).
 fn read_leniently(raw: &Map<String, Value>) -> Option<(AppSettings, Vec<Unread>)> {
-    let mut root = as_written(&AppSettings::default()).ok()?;
+    let mut root = as_written(&crate::settings_load::defaults_for_existing_install()).ok()?;
     let mut unread = Vec::new();
     overlay(&mut root, "", raw, &mut unread);
     let absent: Vec<String> = root

@@ -609,6 +609,7 @@ export async function renderFfmpegFound(ffmpegPath) {
   return invoke('render_ffmpeg_found', { ffmpegPath })
     .catch((err) => {
       console.error("IPC Execution Error (render_ffmpeg_found):", err);
+      logFrontendEvent(STRINGS.FINISH_NEEDS.lookFailedLog(err));
       return true;
     });
 }

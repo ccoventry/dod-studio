@@ -42,10 +42,21 @@ pub(crate) fn read_file(path: &Path) -> Loaded {
     ))
 }
 
-/// A fresh install's settings, standing in for a file that exists but
-/// couldn't be read: the toast at start-up says so.
+/// What stands in for saved settings that can't be read: a fresh install's,
+/// except "Finish clips automatically", which only a truly fresh install
+/// starts with (#440). The file says this install already existed, and it may
+/// have had that off.
+pub(crate) fn defaults_for_existing_install() -> AppSettings {
+    AppSettings {
+        finish_clips_after_batch: false,
+        ..AppSettings::default()
+    }
+}
+
+/// [`defaults_for_existing_install`] for a file that exists but couldn't be
+/// read at all: the toast at start-up says so.
 pub(crate) fn fresh_after_unreadable() -> AppSettings {
-    let mut settings = AppSettings::default();
+    let mut settings = defaults_for_existing_install();
     settings.kept.mark_reset();
     settings
 }

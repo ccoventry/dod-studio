@@ -8,7 +8,7 @@
 //! it, and the activity log and one toast per batch say so. Only with no
 //! other FFmpeg do renders fail, naming the picked path.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use lock_recover::{lock_or_recover, read_or_recover, write_or_recover};
@@ -105,17 +105,16 @@ pub(crate) fn path_for_setting(setting: &Option<String>) -> String {
     choose(setting).path
 }
 
-/// Whether a render with `path` for its FFmpeg finds a file to start: `path`
-/// itself, or for a bare name one on PATH or beside Studio's own exe, where
-/// Windows looks as well.
-fn can_start(path: &str) -> bool {
-    let name = std::path::Path::new(path);
-    let beside_studio = || {
-        name.components().count() == 1
-            && std::env::current_exe()
-                .is_ok_and(|exe| exe.with_file_name(name).with_extension("exe").is_file())
-    };
-    resolve_absolute(path).is_some() || beside_studio()
+/// Whether a render with `path` for its FFmpeg finds a file to start. Only the
+/// bare `ffmpeg` is looked up (the renderer refuses any other name that isn't
+/// a file): on PATH, or in Studio's own folder `studio_dir`, where Windows
+/// looks as well.
+fn can_start(path: &str, studio_dir: Option<&Path>) -> bool {
+    if path != "ffmpeg" {
+        return Path::new(path).is_file();
+    }
+    resolve_absolute(path).is_some()
+        || studio_dir.is_some_and(|dir| dir.join("ffmpeg.exe").is_file())
 }
 
 /// Whether renders would find an FFmpeg with `ffmpeg_path` in Configuration >
@@ -124,7 +123,9 @@ fn can_start(path: &str) -> bool {
 #[tauri::command]
 pub async fn render_ffmpeg_found(ffmpeg_path: Option<String>) -> Result<bool, String> {
     crate::messages::spawn_blocking_result(tokio::task::spawn_blocking(move || {
-        can_start(&choose(&ffmpeg_path).path)
+        let exe = std::env::current_exe().ok();
+        let studio_dir = exe.as_deref().and_then(Path::parent);
+        can_start(&choose(&ffmpeg_path).path, studio_dir)
     }))
     .await
 }
@@ -420,19 +421,18 @@ mod tests {
         assert_eq!(change.now.missing.as_deref(), Some(GONE));
     }
 
-    /// The finish step's question: a file that is there, by its path or by a
-    /// bare name beside Studio's exe, and neither a missing path nor a name
-    /// found nowhere.
+    /// The finish step's question, answered as the renderer would: a file by
+    /// its path, or the bare `ffmpeg` beside Studio's exe, but no other bare
+    /// name there and no path to nothing.
     #[test]
     fn a_render_can_start_only_an_ffmpeg_that_is_there() {
-        assert!(can_start(&existing_file()));
-        assert!(!can_start(GONE));
-        assert!(!can_start("dodstudio-no-such-program"));
-        #[cfg(windows)]
-        {
-            let exe = std::env::current_exe().unwrap();
-            assert!(can_start(&exe.file_stem().unwrap().to_string_lossy()));
-        }
+        assert!(can_start(&existing_file(), None));
+        assert!(!can_start(GONE, None));
+        let dir = crate::test_support::Scratch::new("ffmpeg_beside_studio");
+        std::fs::write(dir.path().join("ffmpeg.exe"), b"").unwrap();
+        assert!(can_start("ffmpeg", Some(dir.path())));
+        assert!(!can_start("ffmpeg.exe", Some(dir.path())));
+        assert!(!can_start("dodstudio-no-such-program", Some(dir.path())));
     }
 
     #[test]

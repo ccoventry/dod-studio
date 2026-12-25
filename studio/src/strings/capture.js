@@ -2,7 +2,6 @@
 // Part of the STRINGS catalog that ../strings.js assembles (#604).
 
 import { counted, plural } from '../plural.js';
-import { finishNeedsText } from './render.js';
 
 /** The no-map leave-out names at most this many demos, then counts the rest. */
 const NO_MAP_NAMES_MAX = 5;
@@ -181,7 +180,6 @@ export const CAPTURE_STRINGS = {
     DECALS_KEPT: 'Decals kept',
     finish: (codec) => (codec ? `Finish: ${codec}` : 'Finish: on'),
     FINISH_OFF: 'Finish: off',
-    finishNeeds: (needs) => `Finish: needs ${finishNeedsText(needs)}`,
     FINISH_KEEP: 'Keep as captured',
     NO_DESTINATION: 'No destination folder',
     LINK_TITLE: 'Open this setting in Configuration',

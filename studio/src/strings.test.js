@@ -150,17 +150,31 @@ describe('finish step (#440)', () => {
 });
 
 describe('what finishing clips still needs (#440)', () => {
-  it('names only what is missing, and where each is set', () => {
-    const both = STRINGS.FINISH.needsToast({ ffmpeg: true, folder: true });
-    expect(both).toContain('Studio needs FFmpeg and an export folder.');
-    expect(both).toContain('Configuration → Paths');
-    expect(both).toContain('Configuration → Render Settings');
-    expect(both).toContain('Scan for Takes and Start Render Batch in the Render tab');
-    expect(STRINGS.FINISH.needsToast({ ffmpeg: true, folder: false })).not.toContain('Render Settings');
-    expect(STRINGS.FINISH.needsToast({ ffmpeg: false, folder: true })).not.toContain('ffmpeg.exe');
-    expect(STRINGS.FINISH.needsStatus({ ffmpeg: false, folder: true })).toBe(
-      'No videos made yet: Studio needs an export folder. The takes are kept.',
+  const S = STRINGS.FINISH_NEEDS;
+  const both = { ffmpeg: true, folder: true, copy: false };
+
+  it('names only what is missing, where each is set, and the way on', () => {
+    expect(S.toast(both, 3)).toBe(
+      '3 clips were captured, but not made into finished videos yet: Studio needs FFmpeg and an export folder. '
+      + 'Pick your ffmpeg.exe in Configuration → Paths (Help → Setup… has a link to get one). '
+      + 'Add an export folder in Configuration → Render Settings. '
+      + 'Then press Scan for Takes and Start Render Batch in the Render tab. From the next batch on, Studio does this by itself.',
     );
+    expect(S.toast({ ...both, folder: false }, 3)).not.toContain('export folder');
+    expect(S.toast({ ...both, ffmpeg: false }, 3)).not.toContain('ffmpeg.exe');
+    expect(S.status({ ...both, folder: false })).toBe('Clips not finished yet: Studio needs FFmpeg. Set it up, then use the Render tab.');
+  });
+
+  it('counts one clip as one', () => {
+    expect(S.toast(both, 1)).toMatch(/^1 clip was captured, but not made into a finished video yet:/);
+  });
+
+  it('doesn\'t say an OBS clip kept as captured isn\'t a video, and keeps it from being re-encoded', () => {
+    const copy = { ffmpeg: false, folder: true, copy: true };
+    expect(S.toast(copy, 2)).toMatch(/^2 clips were captured, but not copied to an export folder yet: Studio needs an export folder\./);
+    expect(S.toast(copy, 2)).toContain('tick Skip on each new row');
+    expect(S.toast(copy, 2)).not.toContain('finished video');
+    expect(S.status(copy)).toMatch(/^Clips not copied yet/);
   });
 });
 

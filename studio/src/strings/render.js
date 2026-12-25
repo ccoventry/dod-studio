@@ -3,10 +3,6 @@
 
 import { counted, plural } from '../plural.js';
 
-/** What finishing clips still needs, in words. `needs` is finish_needs.js's:
- *  which of FFmpeg and the export folder is missing. */
-export const finishNeedsText = ({ ffmpeg, folder }) => [ffmpeg && 'FFmpeg', folder && 'an export folder'].filter(Boolean).join(' and ');
-
 export const RENDER_STRINGS = {
   // ── Render Studio panel + render_pane.js ─────────────────────────────────
   RENDER: {
@@ -450,15 +446,6 @@ export const RENDER_STRINGS = {
     NOTHING_FOUND: 'No clips to finish: the Render tab found no takes it can use in this batch.',
     SKIPPED_CANCELLED: 'The batch was cancelled, so its clips were not finished. Render the takes from the Render tab if you want them.',
     SKIPPED_STOPPED: 'The batch was stopped before it finished, so its clips were not finished. Render the takes from the Render tab if you want them.',
-    needsStatus: (needs) => `No videos made yet: Studio needs ${finishNeedsText(needs)}. The takes are kept.`,
-    needsToast: (needs) => {
-      const steps = [
-        needs.ffmpeg && 'Pick your ffmpeg.exe in Configuration → Paths.',
-        needs.folder && 'Add an export folder in Configuration → Render Settings.',
-      ].filter(Boolean).join(' ');
-      return `The clips are captured, but not made into videos yet: Studio needs ${finishNeedsText(needs)}. ${steps} Then press Scan for Takes and Start Render Batch in the Render tab. The next batch makes its videos by itself.`;
-    },
-    OPEN_RENDER_TAB: 'Open Render tab',
     SKIPPED_NO_EXPORT_DIR: 'Clips were not finished: add an export folder in Configuration → Render Settings first. The takes are still there for the Render tab.',
     SKIPPED_CUSTOM_ARGS: 'Clips were not finished: the Custom codec has no FFmpeg arguments. Add them in Configuration → Render Settings.',
   },

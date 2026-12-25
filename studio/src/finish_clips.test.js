@@ -147,6 +147,10 @@ describe('finishSkipReason', () => {
 
   it('needs at least one renderable take', () => {
     expect(finishSkipReason({ ...ok, folders: [] })).toBe('nothing');
+    // Also when cancelled or stopped before the first clip, or in AGR mode:
+    // "render the takes" would name takes that don't exist.
+    expect(finishSkipReason({ ...ok, folders: [], outcome: 'cancelled' })).toBe('nothing');
+    expect(finishSkipReason({ ...ok, folders: [], outcome: 'stopped' })).toBe('nothing');
   });
 
   it('stays out of a batch that rendered while capturing, cancelled or not', () => {

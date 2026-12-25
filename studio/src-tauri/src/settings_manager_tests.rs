@@ -515,7 +515,8 @@ fn a_fresh_install_starts_with_no_initial_commands_and_the_flush_off() {
 /// A fresh install finishes its clips by itself, and keeps the choice once
 /// saved. A settings file from an install that already exists has it on only
 /// if someone turned it on: not when it was saved off, not when it is from
-/// before the setting (#440), and not when another value in it can't be read.
+/// before the setting (#440), and not when this value or another in it can't
+/// be read.
 #[test]
 fn only_a_fresh_install_starts_with_finish_clips_on() {
     let mut fresh = AppSettings::default();
@@ -537,6 +538,10 @@ fn only_a_fresh_install_starts_with_finish_clips_on() {
     assert!(!saved(""));
     assert!(!saved(r#", "finish_clips_after_batch": false"#));
     assert!(!saved(r#", "capture_fps": "a newer build's value""#));
+    assert!(!saved(
+        r#", "finish_clips_after_batch": "a newer build's value""#
+    ));
+    assert!(!saved(r#", "finish_clips_after_batch": null"#));
     assert!(saved(r#", "finish_clips_after_batch": true"#));
 }
 
@@ -592,6 +597,8 @@ fn an_unreadable_settings_file_resets_says_so_and_is_copied_on_save() {
     let mut fresh = fresh_after_unreadable();
     assert!(fresh.init_commands.is_empty());
     assert!(!fresh.decal_flush);
+    // This install already existed, so it doesn't get the fresh default (#440).
+    assert!(!fresh.finish_clips_after_batch);
     assert!(fresh.kept.take_reset_notice(), "the toast is raised once");
     assert!(!fresh.kept.take_reset_notice(), "and only once");
 

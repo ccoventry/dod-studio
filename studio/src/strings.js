@@ -34,6 +34,7 @@ import { REPORT_STRINGS } from './strings/report.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
 import { WATCH_IN_GAME_STRINGS } from './strings/watch_in_game.js';
 import { QUEUE_ATTENTION_STRINGS } from './strings/queue_attention.js';
+import { FINISH_NEEDS_STRINGS } from './strings/finish_needs.js';
 
 // One area per file under strings/, so a feature PR edits its own area's file and
 // not one 4,000-line file every PR conflicts in (#604). Key names are unique
@@ -59,4 +60,5 @@ export const STRINGS = {
   ...FIND_BY_PLAYER_STRINGS,
   ...WATCH_IN_GAME_STRINGS,
   ...QUEUE_ATTENTION_STRINGS,
+  ...FINISH_NEEDS_STRINGS,
 };
