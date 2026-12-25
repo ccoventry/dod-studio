@@ -610,9 +610,11 @@ fn timed_frames(bytes: &[u8], seg: Segment) -> Vec<TimedFrame> {
 /// line with the end of the recording, for the closing `NextSection`:
 /// (0, 0) when no playback frame is kept. In a cut-off file the last frame
 /// can be one the damage reached, stamped far ahead, so as at a hole
-/// ([`time_at_end`]) the median of the last few frames says where the
-/// recording ends, and the closing frame takes the last one within
-/// [`EDGE_TIME_SLACK_SECS`] of it.
+/// ([`time_at_end`]) the median of the last [`EDGE_FRAMES`] frames says where
+/// the recording ends, and the closing frame takes the last one within
+/// [`EDGE_TIME_SLACK_SECS`] of it. A median over more frames would sit more
+/// than that slack before the end of a sparse recording (under about 12
+/// frames a second) and stamp the closing frame early.
 fn closing_clock(bytes: &[u8], e0: usize, segments: &[Segment]) -> (f32, i32) {
     segments
         .iter()
@@ -627,7 +629,7 @@ fn closing_clock(bytes: &[u8], e0: usize, segments: &[Segment]) -> (f32, i32) {
                 },
             );
             let last: Vec<&TimedFrame> = frames.iter().rev().take(EDGE_FRAMES * 3).collect();
-            let end = median_time(&last)?;
+            let end = median_time(&last[..EDGE_FRAMES.min(last.len())])?;
             last.into_iter()
                 .find(|f| (f.time - end).abs() <= EDGE_TIME_SLACK_SECS)
                 .map(|f| (f.time, dod::le::i32_at(bytes, f.start + 5).unwrap_or(0)))

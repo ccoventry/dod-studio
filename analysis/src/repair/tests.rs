@@ -1119,3 +1119,38 @@ fn a_cut_off_demo_closes_on_the_recordings_clock_not_a_damaged_last_frame() {
         closing.time
     );
 }
+
+/// A sparse recording (a low `fps_max`, a thin HLTV feed) has few frames a
+/// second, so the last couple of dozen span seconds: the closing frame still
+/// takes the last frame's clock, not one a second before it, or Repair &
+/// Split reads the last map short (#2368).
+#[test]
+fn a_sparse_cut_off_demo_closes_on_its_last_frames_clock() {
+    let (mut cut, _) = cut_fixture(20);
+    let end = frame_walk::frames_end(&cut);
+    let e0 = frame_walk::entry0_end(&cut, end).expect("a signon");
+    let (starts, _) = frame_walk::frame_starts(&cut, e0, end);
+    let first = frame_walk::frame_time(&cut, starts[0]).expect("a time");
+    // Ten timed frames a second, from the first playback frame on.
+    let mut last_time = first;
+    for (i, &at) in starts.iter().enumerate() {
+        if cut[at] != frame_walk::NEXT_SECTION && cut[at] != 255 {
+            last_time = first + i as f32 * 0.1;
+            cut[at + 1..at + 5].copy_from_slice(&last_time.to_le_bytes());
+        }
+    }
+    let last_whole = frame_walk::frame_time(&cut, starts[starts.len() - 1]).expect("a time");
+    assert_eq!(last_whole, last_time);
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let closing = demo.directory.entries[1].frames.last().expect("frames");
+    assert!(matches!(closing.frame_data, FrameData::NextSection));
+    assert!(
+        (closing.time - last_whole).abs() < 0.01,
+        "closes at {} after a last frame at {last_whole}",
+        closing.time
+    );
+}
