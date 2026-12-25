@@ -1276,8 +1276,10 @@ pub(crate) mod hook {
     unsafe extern "system" {
         fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
         fn DeleteDC(hdc: *mut c_void) -> i32;
-        // FFI declaration: must match the Win32 signature.
-        #[allow(clippy::too_many_arguments)]
+        #[allow(
+            clippy::too_many_arguments,
+            reason = "FFI declaration: must match the Win32 signature"
+        )]
         fn CreateFontA(
             height: i32,
             width: i32,
