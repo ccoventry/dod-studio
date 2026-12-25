@@ -583,6 +583,16 @@ impl<'a> BatchWatch<'a> {
         sorted.markers
     }
 
+    /// Logs how many lines an open game's sources still held, with no echo
+    /// yet, when the batch stopped ([`GameHandoff::still_held`]): the stop
+    /// drops them.
+    pub(super) fn log_held_lines_dropped(&self) {
+        let dropped = self.handoff.as_ref().map_or(0, GameHandoff::still_held);
+        if dropped > 0 {
+            log_markdown(&messages::open_game_held_lines_dropped_at_stop(dropped));
+        }
+    }
+
     /// OBS's start for the clip the game waits on has run (#1109): let it
     /// play, recorded or not, and say which (#2071). A failed send tries
     /// again on the next pass.

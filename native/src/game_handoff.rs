@@ -86,17 +86,22 @@ const PIPE_WAIT: Duration = Duration::from_secs(120);
 /// and this long at most when the echo never comes.
 const SETTLE: Duration = Duration::from_secs(5);
 
-/// How long after the start went an open game's marker source may still
-/// bring this handoff's echo before what it brings is taken as this batch's
-/// unsorted ([`GameHandoff::sort`]). The 5 s of [`SETTLE`], the most the start
-/// itself waits for an echo: an open game runs the early lines within a few
-/// frames (#2121), and the start went after the echo or after 5 s without
-/// it, so a source still without the echo 5 s later has lost it, not just
-/// been slow. The pipe connecting after the log brought the echo (its reader
-/// retries every 250 ms, and a review's reader lets go at once on the stop)
-/// fits many times over. Waiting only holds back the batch's first markers,
-/// far inside the 240 s a demo has to start; a shorter wait would let an
-/// earlier batch's summary in again behind a slow echo.
+/// How long an open game's marker source may still bring this handoff's echo
+/// after the first line it brings once the start went, before what it brings
+/// is taken as this batch's unsorted ([`GameHandoff::sort`]). Counted from
+/// that line, not from the start: a game still frozen when the start goes
+/// (#2402's review, finding 10) still answers its command pipe, whose thread
+/// only queues the lines, and brings nothing until it runs again; then it
+/// runs its queue in order, an earlier batch's summary, this batch's echo and
+/// this batch's own lines a few frames apart. A source that brings lines
+/// and still no echo has lost it (a review's reader took it as the batch
+/// stopped that review, the hook's queue was full) or the game never echoes,
+/// and it still brings the batch's own lines (DEMO_START and on), so it lets
+/// go this long after the first of them. The 5 s of [`SETTLE`], the most
+/// the start itself waits for an echo: an open game runs the early lines
+/// within a few frames (#2121). Waiting only holds back the batch's first
+/// markers, far inside the 240 s a demo has to start; a shorter wait would
+/// let an earlier batch's summary in again behind a slow echo.
 pub(crate) const ECHO_GRACE: Duration = SETTLE;
 
 /// [`ECHO_GRACE`] as the activity log writes it.
@@ -148,31 +153,63 @@ enum Sorting {
     /// It hasn't brought this handoff's echo: what it brings may be an
     /// earlier batch's, so it is held until the echo says, or the grace runs
     /// out ([`ECHO_GRACE`]).
-    Holding(Vec<Marker>),
+    Holding {
+        held: Vec<Marker>,
+        /// When it brought its first line after the start went, which the
+        /// grace counts from.
+        since: Option<Instant>,
+    },
     /// It brought the echo, or never did in time: what it brings is this
     /// batch's.
     Open,
 }
 
 impl Sorting {
-    /// Reads one marker into `sorted`, or holds it. True when it is the echo
-    /// that opens this source.
-    fn read(&mut self, marker: Marker, own_echo: bool, sorted: &mut Sorted) -> bool {
+    const HOLDING: Self = Self::Holding {
+        held: Vec::new(),
+        since: None,
+    };
+
+    /// Reads one marker into `sorted`, or holds it. `after_start` is when it
+    /// was read, if the start had gone by then: the first such line starts
+    /// the source's grace. True when it is the echo that opens this source.
+    fn read(
+        &mut self,
+        marker: Marker,
+        own_echo: bool,
+        after_start: Option<Instant>,
+        sorted: &mut Sorted,
+    ) -> bool {
         match self {
             Self::Open => {
                 sorted.markers.push(marker);
                 false
             }
-            Self::Holding(held) if own_echo => {
+            Self::Holding { held, .. } if own_echo => {
                 sorted.left_out += held.len();
                 *self = Self::Open;
                 sorted.markers.push(marker);
                 true
             }
-            Self::Holding(held) => {
+            Self::Holding { held, since } => {
                 held.push(marker);
+                *since = since.or(after_start);
                 false
             }
+        }
+    }
+
+    /// Whether it is still holding [`ECHO_GRACE`] after the first line it
+    /// brought once the start went.
+    fn grace_over(&self) -> bool {
+        matches!(self, Self::Holding { since: Some(at), .. } if at.elapsed() >= ECHO_GRACE)
+    }
+
+    /// How many lines it holds.
+    fn held_count(&self) -> usize {
+        match self {
+            Self::Holding { held, .. } => held.len(),
+            Self::Open => 0,
         }
     }
 
@@ -180,7 +217,7 @@ impl Sorting {
     /// the echo: how many it dropped.
     fn drop_held(&mut self) -> usize {
         match std::mem::replace(self, Self::Open) {
-            Self::Holding(held) => held.len(),
+            Self::Holding { held, .. } => held.len(),
             Self::Open => 0,
         }
     }
@@ -188,10 +225,19 @@ impl Sorting {
     /// Opens a source still holding, its held lines going on as this batch's.
     fn give_up(&mut self) -> Option<Vec<Marker>> {
         match std::mem::replace(self, Self::Open) {
-            Self::Holding(held) => Some(held),
+            Self::Holding { held, .. } => Some(held),
             Self::Open => None,
         }
     }
+}
+
+/// One of an open game's two marker sources, each read in the game's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerSource {
+    /// The game's console log (`obs::log_tail`).
+    ConsoleLog,
+    /// The hook DLL's events pipe (`obs::pipe_tail`).
+    EventsPipe,
 }
 
 /// What [`GameHandoff::sort`] made of the markers read since its last look.
@@ -202,9 +248,9 @@ pub struct Sorted {
     /// How many came before their source's echo: an earlier batch's.
     pub left_out: usize,
     /// The sources that never brought the echo within [`ECHO_GRACE`] of the
-    /// start (true for the events pipe), with how many lines each had held,
-    /// which went on as this batch's.
-    pub never_echoed: Vec<(bool, usize)>,
+    /// first line they brought after the start, with how many lines each had
+    /// held, which went on as this batch's.
+    pub never_echoed: Vec<(MarkerSource, usize)>,
 }
 
 /// One look's outcome.
@@ -256,8 +302,8 @@ impl GameHandoff {
             ready: Ready::Echo {
                 token,
                 seen: None,
-                log: Sorting::Holding(Vec::new()),
-                pipe: Sorting::Holding(Vec::new()),
+                log: Sorting::HOLDING,
+                pipe: Sorting::HOLDING,
             },
             ..Self::with_early(early, lines)
         }
@@ -304,12 +350,17 @@ impl GameHandoff {
     ///
     /// A source can lose the echo (a review's reader takes it when the batch
     /// stops that review, or the hook's queue is full), and a game may never
-    /// echo at all. So once [`ECHO_GRACE`] has passed since the start went, a
-    /// source still holding gives up: its held lines go on, in order, as this
-    /// batch's, as they did before the sort, and so does all it brings after.
+    /// echo at all. So once [`ECHO_GRACE`] has passed since the first line a
+    /// source brought after the start went, a source still holding gives up:
+    /// its held lines go on, in order, as this batch's, as they did before
+    /// the sort, and so does all it brings after. A game frozen past the
+    /// start brings nothing, so its sources keep holding until it runs again
+    /// and the echo comes. When the pipe gives up the log does too: what the
+    /// log holds then is what the pipe skipped as already delivered
+    /// ([`crate::obs::MarkerGate`]), so it must not stay held.
     pub fn sort(&mut self, read: impl IntoIterator<Item = Marker>) -> Sorted {
         let mut sorted = Sorted::default();
-        let grace_over = self.sent.is_some_and(|at| at.elapsed() >= ECHO_GRACE);
+        let after_start = self.sent.map(|_| Instant::now());
         let Ready::Echo {
             token, log, pipe, ..
         } = &mut self.ready
@@ -317,23 +368,36 @@ impl GameHandoff {
             sorted.markers.extend(read);
             return sorted;
         };
-        if grace_over {
-            for (via_pipe, source) in [(false, &mut *log), (true, &mut *pipe)] {
-                if let Some(held) = source.give_up() {
-                    sorted.never_echoed.push((via_pipe, held.len()));
-                    sorted.markers.extend(held);
-                }
+        let pipe_over = pipe.grace_over();
+        let log_over = pipe_over || log.grace_over();
+        for (name, source, over) in [
+            (MarkerSource::ConsoleLog, &mut *log, log_over),
+            (MarkerSource::EventsPipe, &mut *pipe, pipe_over),
+        ] {
+            if over && let Some(held) = source.give_up() {
+                sorted.never_echoed.push((name, held.len()));
+                sorted.markers.extend(held);
             }
         }
         for marker in read {
             let own_echo = echoed_token(&marker.label) == Some(token.as_str());
             if !marker.via_pipe {
-                log.read(marker, own_echo, &mut sorted);
-            } else if pipe.read(marker, own_echo, &mut sorted) {
+                log.read(marker, own_echo, after_start, &mut sorted);
+            } else if pipe.read(marker, own_echo, after_start, &mut sorted) {
                 sorted.left_out += log.drop_held();
             }
         }
         sorted
+    }
+
+    /// How many lines the sources still hold, which a stop drops: the batch
+    /// is over, and inside the grace it recorded no clip whose end could be
+    /// in them.
+    pub fn still_held(&self) -> usize {
+        match &self.ready {
+            Ready::Echo { log, pipe, .. } => log.held_count() + pipe.held_count(),
+            Ready::Settle => 0,
+        }
     }
 
     /// Whether the start waits on the game's echo, which the caller looks
@@ -362,6 +426,23 @@ impl GameHandoff {
     #[cfg(test)]
     pub(crate) fn sent_for_tests(&mut self, ago: Duration) {
         self.sent = Some(Instant::now() - ago);
+    }
+
+    /// As if each source still holding had brought its first line after the
+    /// start `ago` (one that has brought none yet stays so), for a test that
+    /// waits out the grace.
+    #[cfg(test)]
+    pub(crate) fn first_lines_for_tests(&mut self, ago: Duration) {
+        if let Ready::Echo { log, pipe, .. } = &mut self.ready {
+            for source in [log, pipe] {
+                if let Sorting::Holding {
+                    since: Some(at), ..
+                } = source
+                {
+                    *at = Instant::now() - ago;
+                }
+            }
+        }
     }
 
     /// Whether the start lines may go, the early ones having gone at `at`.
@@ -637,19 +718,25 @@ mod tests {
     }
 
     /// Finding 1 (a) of #2402's review: a game that never echoes still gets
-    /// its batch after the settle, and once the grace after the start is
-    /// over its lines go on as the batch's, held ones first, in order.
+    /// its batch after the settle, and once the grace after the first line
+    /// it brings is over its lines go on as the batch's, held ones first, in
+    /// order. The grace counts from that line, not from the start (finding
+    /// 10 of the re-check): the start went long before here.
     #[test]
     fn a_game_that_never_echoes_gets_its_lines_after_the_grace() {
         let (mut handoff, _) = open_game();
-        handoff.sent = Some(Instant::now());
+        handoff.sent = Some(Instant::now() - 2 * ECHO_GRACE);
         let sorted = handoff.sort([marker("DEMO_START 1 1 3", true)]);
         assert!(sorted.markers.is_empty(), "inside the grace it holds");
-        handoff.sent = Some(Instant::now() - ECHO_GRACE);
+        assert!(handoff.sort([]).markers.is_empty(), "still inside it");
+        handoff.first_lines_for_tests(ECHO_GRACE);
         let sorted = handoff.sort([marker("BATCH_COMPLETE", true)]);
         assert_eq!(labels(&sorted), ["DEMO_START 1 1 3", "BATCH_COMPLETE"]);
         assert_eq!(sorted.left_out, 0);
-        assert_eq!(sorted.never_echoed, [(false, 0), (true, 1)]);
+        assert_eq!(
+            sorted.never_echoed,
+            [(MarkerSource::ConsoleLog, 0), (MarkerSource::EventsPipe, 1)]
+        );
         let sorted = handoff.sort([marker("NEXT_CLIP 1 1 1 3", false)]);
         assert_eq!(labels(&sorted), ["NEXT_CLIP 1 1 1 3"]);
         assert!(sorted.never_echoed.is_empty(), "said once");
@@ -665,10 +752,87 @@ mod tests {
         handoff.sent = Some(Instant::now());
         let sorted = handoff.sort([marker("DEMO_START 1 1 3", true)]);
         assert!(sorted.markers.is_empty());
-        handoff.sent = Some(Instant::now() - ECHO_GRACE);
+        handoff.first_lines_for_tests(ECHO_GRACE);
         let sorted = handoff.sort([marker("NEXT_CLIP 1 1 1 3", true)]);
         assert_eq!(labels(&sorted), ["DEMO_START 1 1 3", "NEXT_CLIP 1 1 1 3"]);
-        assert_eq!(sorted.never_echoed, [(true, 1)]);
+        assert_eq!(sorted.never_echoed, [(MarkerSource::EventsPipe, 1)]);
+    }
+
+    /// Finding 10 (a) of #2402's re-check: a game still frozen when the
+    /// start goes brings nothing for longer than the grace; when it runs
+    /// again its queue comes in order, the cancelled batch's summary first,
+    /// and the echo after it still leaves that summary out.
+    #[test]
+    fn a_game_frozen_past_the_start_still_leaves_out_the_earlier_summary() {
+        let (mut handoff, own) = open_game();
+        handoff.sent = Some(Instant::now() - 2 * ECHO_GRACE);
+        let sorted = handoff.sort([]);
+        assert!(sorted.markers.is_empty() && sorted.never_echoed.is_empty());
+        let sorted = handoff.sort([
+            marker(LEFT, true),
+            marker(&own, true),
+            marker("DEMO_START 1 1 3", true),
+        ]);
+        assert_eq!(labels(&sorted), [own.as_str(), "DEMO_START 1 1 3"]);
+        assert_eq!(sorted.left_out, 1);
+        assert!(sorted.never_echoed.is_empty());
+    }
+
+    /// Finding 10 (b): the log opens on its echo, and the pipe's first lines
+    /// come well after the start with an earlier batch's summary ahead of
+    /// its own echo: that summary is left out.
+    #[test]
+    fn a_pipe_whose_first_lines_come_late_still_leaves_out_the_earlier_summary() {
+        let (mut handoff, own) = open_game();
+        let sorted = handoff.sort([marker(&own, false)]);
+        assert_eq!(labels(&sorted), [own.as_str()]);
+        handoff.sent = Some(Instant::now() - 2 * ECHO_GRACE);
+        let sorted = handoff.sort([marker(LEFT, true), marker(&own, true), marker(WHOLE, true)]);
+        assert_eq!(labels(&sorted), [own.as_str(), WHOLE]);
+        assert_eq!(sorted.left_out, 1);
+        assert!(sorted.never_echoed.is_empty());
+    }
+
+    /// Finding 10 (d): the log holds a line the pipe then skips as already
+    /// delivered, and the pipe never echoes: once the pipe lets go, the
+    /// log's line goes on too, though the log brought nothing after the
+    /// start to start its own grace.
+    #[test]
+    fn when_the_pipe_lets_go_the_log_lets_go_with_it() {
+        let (mut handoff, _) = open_game();
+        let sorted = handoff.sort([marker("STOP_RECORD - Tick 900", false)]);
+        assert!(sorted.markers.is_empty());
+        handoff.sent = Some(Instant::now());
+        let sorted = handoff.sort([marker("DEMO_START 1 1 3", true)]);
+        assert!(sorted.markers.is_empty());
+        handoff.first_lines_for_tests(ECHO_GRACE);
+        let sorted = handoff.sort([]);
+        assert_eq!(
+            labels(&sorted),
+            ["STOP_RECORD - Tick 900", "DEMO_START 1 1 3"]
+        );
+        assert_eq!(
+            sorted.never_echoed,
+            [(MarkerSource::ConsoleLog, 1), (MarkerSource::EventsPipe, 1)]
+        );
+        assert_eq!(handoff.still_held(), 0);
+    }
+
+    /// The noticed-in-passing nit of #2402's re-check: what both sources
+    /// still hold is counted, for the activity log when a stop drops it.
+    #[test]
+    fn what_the_sources_still_hold_is_counted() {
+        let (mut handoff, own) = open_game();
+        handoff.sort([
+            marker(LEFT, true),
+            marker("STOP_RECORD - Tick 900", false),
+            marker("DEMO_START 1 1 3", true),
+        ]);
+        assert_eq!(handoff.still_held(), 3);
+        handoff.sort([marker(&own, false)]);
+        assert_eq!(handoff.still_held(), 2, "the log let go of its line");
+        let launched = GameHandoff::with_early(Vec::new(), Vec::new());
+        assert_eq!(launched.still_held(), 0);
     }
 
     /// Finding 1 (d): an echo that comes after the start went, inside the

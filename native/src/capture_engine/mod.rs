@@ -483,9 +483,10 @@ fn stop_markers(
 
 /// Reads the late markers and sends this batch's ([`send_late_markers`]),
 /// leaving out what an open game's earlier batch left (#725). What a source
-/// still holds inside its grace is not sent: the batch is over, and that
-/// soon after its start it recorded no clip whose end could be in it. Gives
-/// back the OBS session.
+/// still holds inside its grace is not sent, only counted in the activity
+/// log: the batch is over, and that soon after the first line the source
+/// brought once the start went it recorded no clip whose end could be in
+/// it. Gives back the OBS session.
 fn send_this_batchs_late_markers(
     tx: &Sender<EngineEvent>,
     watch: &mut watch::BatchWatch,
@@ -493,6 +494,7 @@ fn send_this_batchs_late_markers(
 ) -> Option<crate::obs::ObsSession> {
     let late = markers::late_markers(marker_rx, markers::LATE_MARKERS);
     let late = watch.leave_out_earlier(late);
+    watch.log_held_lines_dropped();
     let mut session = watch.obs_session.take();
     send_late_markers(tx, session.as_mut(), &late);
     session

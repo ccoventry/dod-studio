@@ -644,3 +644,43 @@ fn old_previews_removed_counts_copies() {
         "🧹 **Cleanup** — removed 3 old Launch Preview copies from `d`"
     );
 }
+
+/// #2402's re-check, finding 12: the line names one source on its own, both
+/// as "either … or" (it never came on either), and says how many lines were
+/// held only when there were some, with the count's own word.
+#[test]
+fn the_open_games_missing_echo_names_where_it_never_came() {
+    use crate::game_handoff::MarkerSource::{ConsoleLog, EventsPipe};
+    assert_eq!(
+        open_game_echo_never_came(&[(ConsoleLog, 1)], "5 s"),
+        "[HLAE] The open game's early-lines echo never came on the console log within 5 s of \
+         its first line after the batch's start, so what comes from there is taken as this \
+         batch's (1 line held till now)"
+    );
+    assert_eq!(
+        open_game_echo_never_came(&[(ConsoleLog, 0), (EventsPipe, 0)], "5 s"),
+        "[HLAE] The open game's early-lines echo never came on either the console log or the \
+         events pipe within 5 s of its first line after the batch's start, so what comes from \
+         there is taken as this batch's"
+    );
+    let pipe = open_game_echo_never_came(&[(EventsPipe, 2)], "5 s");
+    assert!(pipe.ends_with("(2 lines held till now)"), "{pipe}");
+    // docs/features.md quotes the pipe's form up to the comma.
+    let quoted = pipe.split(", so").next().unwrap_or_default();
+    assert!(
+        include_str!("../../docs/features.md").contains(&format!("`{quoted}`")),
+        "{quoted}"
+    );
+}
+
+/// The noticed-in-passing nit of #2402's re-check: a stop inside the grace
+/// says how many held lines it dropped.
+#[test]
+fn a_stop_says_how_many_held_lines_it_dropped() {
+    assert_eq!(
+        open_game_held_lines_dropped_at_stop(1),
+        "[HLAE] Dropped 1 line the open game sent before this batch's early-lines echo, \
+         which had not come when the batch stopped"
+    );
+    assert!(open_game_held_lines_dropped_at_stop(3).starts_with("[HLAE] Dropped 3 lines "));
+}

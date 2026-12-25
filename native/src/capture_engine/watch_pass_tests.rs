@@ -308,10 +308,21 @@ fn start_sent(watch: &mut BatchWatch, ago: Duration) {
         .sent_for_tests(ago);
 }
 
+/// Each source of `watch`'s open game still holding brought its first line
+/// after the start `ago`.
+fn first_lines_came(watch: &mut BatchWatch, ago: Duration) {
+    watch
+        .handoff
+        .as_mut()
+        .expect("a batch in an open game")
+        .first_lines_for_tests(ago);
+}
+
 /// #2402's review, finding 1 (a): an open game that never echoes still gets
 /// its batch after the settle (#2121), and the batch runs: once the grace
-/// after its start is over, what the game sent goes on, held lines first,
-/// without a new marker to bring them, and BATCH_COMPLETE ends the batch.
+/// after the first line it brought is over, what the game sent goes on,
+/// held lines first, without a new marker to bring them, and BATCH_COMPLETE
+/// ends the batch.
 #[test]
 fn an_open_game_that_never_echoes_still_runs_its_batch() {
     let rig = Rig::new("watch_pass_never_echoed");
@@ -326,7 +337,7 @@ fn an_open_game_that_never_echoes_still_runs_its_batch() {
     assert!(watch.pass().is_continue());
     assert!(rig.events.try_recv().is_err(), "held inside the grace");
 
-    start_sent(&mut watch, crate::game_handoff::ECHO_GRACE);
+    first_lines_came(&mut watch, crate::game_handoff::ECHO_GRACE);
     assert!(watch.pass().is_continue());
     assert!(matches!(
         rig.events.try_recv(),
@@ -364,7 +375,7 @@ fn a_pipe_that_lost_the_echo_is_heard_after_the_grace() {
     assert!(watch.pass().is_continue());
     assert!(rig.events.try_recv().is_err(), "held inside the grace");
 
-    start_sent(&mut watch, crate::game_handoff::ECHO_GRACE);
+    first_lines_came(&mut watch, crate::game_handoff::ECHO_GRACE);
     rig.markers
         .send(piped("[dod-studio] NEXT_CLIP 1 1 1 3"))
         .unwrap();
@@ -377,6 +388,48 @@ fn a_pipe_that_lost_the_echo_is_heard_after_the_grace() {
         rig.events.try_recv(),
         Ok(EngineEvent::FastForwardToClip(1, 1, 1, 3))
     ));
+    assert!(rig.events.try_recv().is_err());
+}
+
+/// #2402's re-check, finding 10: the next batch's start goes while the
+/// game is still frozen, longer than the grace. When it runs again, its
+/// queue brings the cancelled batch's summary, then this batch's echo and
+/// own lines: the old summary is left out and the batch's clip 2 reaches
+/// the listener as its own.
+#[test]
+fn a_game_frozen_past_the_start_leaves_out_the_cancelled_batchs_summary() {
+    let rig = Rig::new("watch_pass_frozen_past_start");
+    let procs = FakeProcesses::default();
+    procs.set(&[OURS]);
+    let mut watch = waiting_on_echo(&rig, &procs);
+    watch.start_time = Instant::now() - Duration::from_secs(20);
+    let own = watch
+        .handoff
+        .as_ref()
+        .map(GameHandoff::echo_line_for_tests)
+        .unwrap();
+    start_sent(&mut watch, 2 * crate::game_handoff::ECHO_GRACE);
+    assert!(watch.pass().is_continue());
+    assert!(rig.events.try_recv().is_err());
+    for line in [
+        "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\
+         frames=510\tmarkers=AUDIO_SYNC,START_RECORD",
+        own.as_str(),
+        "[dod-studio] DEMO_START 1 1 3",
+        "[dod-studio] CLIP_SUMMARY\tclip=2\tdemo=1/1\tdemo_clip=2/3\tstart=60.000\t\
+         stop=121.500\tframes=1846\tmarkers=AUDIO_SYNC,START_RECORD,STOP_RECORD",
+    ] {
+        rig.markers.send(piped(line)).unwrap();
+    }
+    assert!(watch.pass().is_continue());
+    assert!(matches!(
+        rig.events.try_recv(),
+        Ok(EngineEvent::DemoLoading(1, 1, 3))
+    ));
+    match rig.events.try_recv() {
+        Ok(EngineEvent::ClipReported(clip)) => assert_eq!(clip.frames, Some(1846)),
+        other => panic!("expected the batch's own clip 2, got {other:?}"),
+    }
     assert!(rig.events.try_recv().is_err());
 }
 
