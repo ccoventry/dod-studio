@@ -12,6 +12,7 @@ fn attempt(stream: &str, started: u64, outcome: RenderOutcome, output: &str) -> 
         output_path: output.to_string(),
         output_size_bytes: None,
         error: None,
+        take: None,
     }
 }
 
@@ -271,7 +272,9 @@ fn folders_on_one_drive_are_one_volume() {
 // ── Scanning a Destinations folder ───────────────────────────────────────
 
 /// A frame-sequence take under `<capture>/<session>/<block>/take0000`,
-/// with `history` recorded in its block folder. Returns the take folder.
+/// with `history` recorded in its block folder, each attempt saved under
+/// the take's name as `take_meta::record_render_start` saves it (#2316).
+/// Returns the take folder.
 fn take_with_history(capture: &Scratch, block: &str, history: Vec<RenderAttempt>) -> PathBuf {
     let take = capture
         .join("session_20261011_120000")
@@ -281,7 +284,13 @@ fn take_with_history(capture: &Scratch, block: &str, history: Vec<RenderAttempt>
     std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
     std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
     let mut meta = take_meta::SessionMeta::new("s", 120);
-    meta.renders = history;
+    meta.renders = history
+        .into_iter()
+        .map(|a| RenderAttempt {
+            take: Some("take0000".to_string()),
+            ..a
+        })
+        .collect();
     take_meta::write(take.parent().unwrap(), &meta).unwrap();
     take
 }
@@ -336,6 +345,539 @@ fn only_finished_idle_takes_are_found_oldest_first() {
     let found = finished_takes(&dirs, &busy);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].take_folder, newer);
+}
+
+/// #2316: of takes HLAE recorded side by side in one folder, sharing its
+/// history file, only the one rendered is finished; the others never go.
+#[test]
+fn of_takes_side_by_side_only_the_rendered_one_is_finished() {
+    let capture = Scratch::new("take_cleanup_side_by_side");
+    let folder = capture.join("movies");
+    let takes: Vec<PathBuf> = (0..2).map(|i| folder.join(format!("take000{i}"))).collect();
+    for take in &takes {
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    }
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    let started = attempt("all", 100, RenderOutcome::Started, "");
+    take_meta::record_render_start(&takes[1], &started).unwrap();
+    take_meta::record_render_end(
+        &takes[1],
+        100,
+        "all",
+        RenderOutcome::Finished,
+        &out,
+        None,
+        None,
+    )
+    .unwrap();
+    let is_file = |p: &str| Path::new(p).is_file();
+
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+    let found: Vec<_> = finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect();
+    assert_eq!(found, vec![takes[1].clone()]);
+}
+
+/// Two takes HLAE recorded side by side in `movies` (#2316), each with a
+/// frame and a sound; the file they share goes in `movies`.
+fn two_takes_side_by_side(capture: &Scratch) -> (PathBuf, Vec<PathBuf>) {
+    let folder = capture.join("movies");
+    let takes: Vec<PathBuf> = (0..2).map(|i| folder.join(format!("take000{i}"))).collect();
+    for take in &takes {
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    }
+    (folder, takes)
+}
+
+/// Saves `renders` as the shared file's history, as a build before #2316
+/// wrote it.
+fn save_history(folder: &Path, renders: Vec<RenderAttempt>) {
+    let mut meta = take_meta::SessionMeta::new(String::new(), 0);
+    meta.renders = renders;
+    take_meta::write(folder, &meta).unwrap();
+}
+
+fn found(capture: &Scratch) -> Vec<PathBuf> {
+    finished_takes(&[capture.path().to_path_buf()], &HashSet::new())
+        .into_iter()
+        .map(|t| t.take_folder)
+        .collect()
+}
+
+fn is_file(path: &str) -> bool {
+    Path::new(path).is_file()
+}
+
+/// #2316: a render saved before take names, named for take0001, finishes
+/// take0001. Cleanup deletes take0001 without the shared file, which then
+/// sits beside take0000 alone, and the next pass must not count that
+/// render as take0000's: take0000 was never rendered.
+#[test]
+fn a_render_named_for_a_take_never_finishes_the_take_left_beside_it() {
+    let capture = Scratch::new("take_cleanup_unnamed_two_passes");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
+
+    std::fs::remove_dir_all(&takes[1]).unwrap();
+    assert!(folder.join(take_meta::TAKE_FILE).is_file());
+
+    assert!(found(&capture).is_empty(), "take0000 was never rendered");
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316: the same when the user moves the rendered take out of the folder.
+#[test]
+fn a_render_named_for_a_moved_take_never_finishes_the_one_left() {
+    let capture = Scratch::new("take_cleanup_unnamed_moved");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+    let elsewhere = capture.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::rename(&takes[1], elsewhere.join("take0001")).unwrap();
+
+    assert!(found(&capture).is_empty());
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316: a build before take names reads the file and drops every name
+/// when it rewrites it; each render still goes by its video's name, so
+/// take0000 never reads as finished, before or after take0001 goes.
+#[test]
+fn an_older_build_dropping_the_names_finishes_no_other_take() {
+    let capture = Scratch::new("take_cleanup_names_dropped");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    take_meta::record_render_start(&takes[1], &attempt("all", 100, RenderOutcome::Started, ""))
+        .unwrap();
+    take_meta::record_render_end(
+        &takes[1],
+        100,
+        "all",
+        RenderOutcome::Finished,
+        &out,
+        None,
+        None,
+    )
+    .unwrap();
+    let file = folder.join(take_meta::TAKE_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for render in json["renders"].as_array_mut().unwrap() {
+        assert!(render.as_object_mut().unwrap().remove("take").is_some());
+    }
+    std::fs::write(&file, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
+    std::fs::remove_dir_all(&takes[1]).unwrap();
+    assert!(found(&capture).is_empty());
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316: beside other takes, a failed Retry saved without a take's name
+/// has no video to say whose it was. It may be take0001's, newer than its
+/// finished render, so take0001 is not counted finished; one older than
+/// that render holds nothing back.
+#[test]
+fn an_attempt_no_take_owns_keeps_a_take_while_it_is_the_newest() {
+    let capture = Scratch::new("take_cleanup_unclaimed");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "movies_take0001_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![
+            attempt("all", 100, RenderOutcome::Finished, &out),
+            attempt("all", 200, RenderOutcome::Failed, ""),
+        ],
+    );
+    assert_eq!(
+        kept_after_finish(&takes[1], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+    assert!(found(&capture).is_empty());
+
+    save_history(
+        &folder,
+        vec![
+            attempt("all", 50, RenderOutcome::Cancelled, ""),
+            attempt("all", 100, RenderOutcome::Finished, &out),
+        ],
+    );
+    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
+
+    // Started in the same millisecond as the take's finished render: it
+    // may still be a later Retry.
+    save_history(
+        &folder,
+        vec![
+            attempt("all", 100, RenderOutcome::Finished, &out),
+            attempt("all", 100, RenderOutcome::Failed, ""),
+        ],
+    );
+    assert_eq!(
+        kept_after_finish(&takes[1], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+    assert!(found(&capture).is_empty());
+}
+
+/// Saved as the current build saves it: under the take's name.
+fn named(take: &str, a: RenderAttempt) -> RenderAttempt {
+    RenderAttempt {
+        take: Some(take.to_string()),
+        ..a
+    }
+}
+
+/// #2316: a build before take names rendered take0001 under its clip name
+/// (Studio's name for a captured highlight), which names no take, so
+/// beside take0000 it is neither's. A Retry of take0001 on this build
+/// finishes it and cleanup removes it; take0000, left alone with the old
+/// render, must never read as finished by it: it was never rendered.
+#[test]
+fn an_old_clip_named_render_never_finishes_the_take_left_after_a_retry() {
+    let capture = Scratch::new("take_cleanup_clip_named_retry");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let old = rendered(&capture, "m00cat 3k.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &old)],
+    );
+    assert!(found(&capture).is_empty(), "the old render is neither's");
+
+    let retry = rendered(&capture, "m00cat 3k (1).mp4");
+    take_meta::record_render_start(&takes[1], &attempt("all", 200, RenderOutcome::Started, ""))
+        .unwrap();
+    take_meta::record_render_end(
+        &takes[1],
+        200,
+        "all",
+        RenderOutcome::Finished,
+        &retry,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
+    assert_eq!(kept_after_finish(&takes[1], is_file), None);
+
+    std::fs::remove_dir_all(&takes[1]).unwrap();
+    assert!(found(&capture).is_empty(), "take0000 was never rendered");
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+    assert!(takes[0].join("sound.wav").is_file());
+    let rows = take_meta::read_history(&takes[0]);
+    assert_eq!(rows.len(), 1, "its rows still show the old render");
+}
+
+/// #2316: the same old clip-named render, and take0001 deleted or moved in
+/// Explorer instead: take0000, left alone with it, is never finished.
+#[test]
+fn an_old_clip_named_render_never_finishes_the_take_left_by_hand() {
+    for moved in [false, true] {
+        let capture = Scratch::new(format_args!("take_cleanup_clip_named_hand_{moved}"));
+        let (folder, takes) = two_takes_side_by_side(&capture);
+        let old = rendered(&capture, "m00cat 3k.mp4");
+        save_history(
+            &folder,
+            vec![attempt("all", 100, RenderOutcome::Finished, &old)],
+        );
+        if moved {
+            let elsewhere = capture.join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            std::fs::rename(&takes[1], elsewhere.join("take0001")).unwrap();
+        } else {
+            std::fs::remove_dir_all(&takes[1]).unwrap();
+        }
+
+        assert!(found(&capture).is_empty(), "moved: {moved}");
+        assert_eq!(
+            kept_after_finish(&takes[0], is_file),
+            Some(KeptAfterFinish::Unfinished),
+            "moved: {moved}"
+        );
+    }
+}
+
+/// #2316: take0001 rendered under its clip name on this build, then a
+/// build before take names rewrites the file and drops the name; once
+/// take0001 goes, take0000 is never finished by that render.
+#[test]
+fn an_older_build_dropping_a_clip_named_renders_name_finishes_no_other_take() {
+    let capture = Scratch::new("take_cleanup_clip_named_dropped");
+    let (folder, takes) = two_takes_side_by_side(&capture);
+    let out = rendered(&capture, "m00cat 3k.mp4");
+    save_history(
+        &folder,
+        vec![named(
+            "take0001",
+            attempt("all", 100, RenderOutcome::Finished, &out),
+        )],
+    );
+    assert_eq!(found(&capture), vec![takes[1].clone()]);
+
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+    assert!(
+        found(&capture).is_empty(),
+        "neither's once the name is gone"
+    );
+    std::fs::remove_dir_all(&takes[1]).unwrap();
+    assert!(found(&capture).is_empty());
+    assert_eq!(
+        kept_after_finish(&takes[0], is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316: a take alone in its block, rendered before take names under its
+/// clip name, is no longer cleaned by itself: it stays until deleted or
+/// rendered again. Rendered again, it goes.
+#[test]
+fn a_lone_take_rendered_before_take_names_stays_until_rendered_again() {
+    let capture = Scratch::new("take_cleanup_lone_old");
+    let take = capture
+        .join("session_x")
+        .join("chain_01_b0")
+        .join("take0000");
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    let old = rendered(&capture, "m00cat 3k.mp4");
+    save_history(
+        take.parent().unwrap(),
+        vec![attempt("all", 100, RenderOutcome::Finished, &old)],
+    );
+    assert!(found(&capture).is_empty());
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+
+    let again = rendered(&capture, "m00cat 3k (1).mp4");
+    take_meta::record_render_start(&take, &attempt("all", 200, RenderOutcome::Started, ""))
+        .unwrap();
+    take_meta::record_render_end(
+        &take,
+        200,
+        "all",
+        RenderOutcome::Finished,
+        &again,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(found(&capture), vec![take.clone()]);
+    assert_eq!(kept_after_finish(&take, is_file), None);
+}
+
+/// #2316: a take recorded by hand two folders below a record
+/// (`movies/clips/take0000`) beside Studio's take of the same name
+/// (`movies/take0000`): a render saved before take names, named for
+/// `movies/take0000`, finishes that take only.
+#[test]
+fn a_take_two_folders_down_is_never_finished_by_a_same_named_takes_render() {
+    let capture = Scratch::new("take_cleanup_two_down");
+    let folder = capture.join("movies");
+    let near = folder.join("take0000");
+    let far = folder.join("clips").join("take0000");
+    for take in [&near, &far] {
+        std::fs::create_dir_all(take.join("all")).unwrap();
+        std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+        std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+    }
+    let out = rendered(&capture, "movies_take0000_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![near.clone()]);
+    assert_eq!(
+        kept_after_finish(&far, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// A frame-sequence take with a sound at `take`.
+fn recorded_take(take: &Path) {
+    std::fs::create_dir_all(take.join("all")).unwrap();
+    std::fs::write(take.join("sound.wav"), vec![0u8; 100]).unwrap();
+    std::fs::write(take.join("all").join("00000.bmp"), vec![0u8; 900]).unwrap();
+}
+
+/// #2316 review: a take renamed by hand to a name that starts with the
+/// take beside it (`take0000_old` beside `take0000`). A render of
+/// `take0000_old` saved before take names starts with `take0000_` too, and
+/// finishes `take0000_old` only: `take0000` was never rendered.
+#[test]
+fn a_render_of_a_take_named_like_another_plus_more_never_finishes_the_other() {
+    let capture = Scratch::new("take_cleanup_name_starts_another");
+    let folder = capture.join("movies");
+    let take = folder.join("take0000");
+    let old = folder.join("take0000_old");
+    recorded_take(&take);
+    recorded_take(&old);
+    let out = rendered(&capture, "movies_take0000_old_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![old.clone()]);
+    assert_eq!(kept_after_finish(&old, is_file), None);
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316 review: a record in `A` with a take in it and a folder `A` in it
+/// holding a take of the same name (`A/take0000`, `A/A/take0000`): Studio's
+/// default name is `A_take0000_...` for both, so a render saved before take
+/// names finishes neither.
+#[test]
+fn a_default_name_two_takes_share_finishes_neither() {
+    let capture = Scratch::new("take_cleanup_folder_in_its_namesake");
+    let folder = capture.join("A");
+    let near = folder.join("take0000");
+    let far = folder.join("A").join("take0000");
+    recorded_take(&near);
+    recorded_take(&far);
+    let out = rendered(&capture, "A_take0000_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert!(found(&capture).is_empty(), "either may be the one rendered");
+    for take in [&near, &far] {
+        assert_eq!(
+            kept_after_finish(take, is_file),
+            Some(KeptAfterFinish::Unfinished)
+        );
+    }
+}
+
+/// #2316 review: as above with an `old.wav` in `take0000` too. Studio
+/// renders `take0000` with its `sound.wav`, so the render of `take0000_old`
+/// still finishes `take0000_old` only.
+#[test]
+fn a_render_of_a_take_named_like_another_plus_a_wav_of_the_other_never_finishes_it() {
+    let capture = Scratch::new("take_cleanup_name_starts_another_wav");
+    let folder = capture.join("movies");
+    let take = folder.join("take0000");
+    let old = folder.join("take0000_old");
+    recorded_take(&take);
+    std::fs::write(take.join("old.wav"), vec![0u8; 100]).unwrap();
+    recorded_take(&old);
+    let out = rendered(&capture, "movies_take0000_old_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![old.clone()]);
+    assert_eq!(kept_after_finish(&old, is_file), None);
+    assert_eq!(
+        kept_after_finish(&take, is_file),
+        Some(KeptAfterFinish::Unfinished)
+    );
+}
+
+/// #2316 review: once `A/A` is deleted or moved, nothing on disk tells
+/// `A/take0000`'s render from `A/A/take0000`'s, so a render saved before
+/// take names with the name both shared finishes `A/take0000` again. This
+/// pins that, as `docs/features.md` says ("while that folder is there").
+#[test]
+fn a_default_name_two_takes_shared_counts_again_once_the_other_folder_is_gone() {
+    let capture = Scratch::new("take_cleanup_namesake_folder_gone");
+    let folder = capture.join("A");
+    let near = folder.join("take0000");
+    recorded_take(&near);
+    recorded_take(&folder.join("A").join("take0000"));
+    let out = rendered(&capture, "A_take0000_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+    assert!(found(&capture).is_empty(), "while A/A is there");
+
+    std::fs::remove_dir_all(folder.join("A")).unwrap();
+    assert_eq!(found(&capture), vec![near.clone()]);
+    assert_eq!(kept_after_finish(&near, is_file), None);
+}
+
+/// #2316 review: a folder in the record named like it but holding no take
+/// of the take's name (`movies/movies`, no `take0000` in it) shares no
+/// default name with the take, so the take's render still finishes it.
+#[test]
+fn a_plain_folder_named_like_the_record_leaves_the_takes_render_its_own() {
+    let capture = Scratch::new("take_cleanup_plain_namesake_folder");
+    let folder = capture.join("movies");
+    let take = folder.join("take0000");
+    recorded_take(&take);
+    std::fs::create_dir_all(folder.join("movies")).unwrap();
+    let out = rendered(&capture, "movies_take0000_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![take.clone()]);
+    assert_eq!(kept_after_finish(&take, is_file), None);
+}
+
+/// #2316 review: a take folder named exactly like its record folder is
+/// never its own namesake. A record in `all` with the take `all/all`,
+/// which holds its stream folder `all`: the take's render, saved before
+/// take names as `all_all_all_...`, finishes it.
+#[test]
+fn a_take_named_like_its_record_folder_is_finished_by_its_own_render() {
+    let capture = Scratch::new("take_cleanup_take_named_like_record");
+    let folder = capture.join("all");
+    let take = folder.join("all");
+    recorded_take(&take);
+    let out = rendered(&capture, "all_all_all_ab12.mp4");
+    save_history(
+        &folder,
+        vec![attempt("all", 100, RenderOutcome::Finished, &out)],
+    );
+
+    assert_eq!(found(&capture), vec![take.clone()]);
+    assert_eq!(kept_after_finish(&take, is_file), None);
 }
 
 /// A partial OBS take (#2110) rendered by hand is finished by its history,

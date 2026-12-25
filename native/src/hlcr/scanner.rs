@@ -145,7 +145,7 @@ pub const VIDEO_FILE: &str = "video.avi";
 
 /// `.wav` files sitting directly in a take folder, sorted case-insensitively
 /// so take selection is deterministic.
-fn collect_wav_files(take_folder: &Path) -> Vec<String> {
+pub(super) fn collect_wav_files(take_folder: &Path) -> Vec<String> {
     let mut wav_files = Vec::new();
     if let Ok(read_dir) = std::fs::read_dir(take_folder) {
         for sub_entry in read_dir.flatten() {
@@ -164,6 +164,17 @@ fn collect_wav_files(take_folder: &Path) -> Vec<String> {
     }
     wav_files.sort_by_key(|a| a.to_lowercase());
     wav_files
+}
+
+/// The wav a take is rendered with: `sound.wav` when the take has one, else
+/// the first of `wav_files` (`collect_wav_files`' order). Also what a
+/// render's default name is read by (`take_meta`), so the two can't drift.
+pub(super) fn chosen_wav(wav_files: &[String]) -> Option<String> {
+    if wav_files.iter().any(|f| f.to_lowercase() == "sound.wav") {
+        Some("sound.wav".to_string())
+    } else {
+        wav_files.first().cloned()
+    }
 }
 
 /// Immediate subdirectories of a take folder that hold one capture stream —
@@ -541,12 +552,7 @@ pub fn scan_folder_background(
             // Prioritize sound.wav if it exists. `None` means an OBS take —
             // its audio is already muxed into the video, so there is no wav
             // to pick among — or an HLAE take with no sound (#2300).
-            let sound_wav_exists = wav_files.iter().any(|f| f.to_lowercase() == "sound.wav");
-            let wav_to_use = if sound_wav_exists {
-                Some("sound.wav".to_string())
-            } else {
-                wav_files.first().cloned()
-            };
+            let wav_to_use = chosen_wav(&wav_files);
             // An OBS take Studio saw start late or fail to stop (#2110).
             let partial = crate::obs::take_state::partial_take(&take_folder);
 

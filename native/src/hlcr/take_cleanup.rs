@@ -17,6 +17,9 @@
 //! batch's end cutting the clip (#2115), a failed stop, a recording Studio never
 //! saw stop, or a state file that can't be read, #2110), however its render
 //! went: only the user deletes that one.
+//! Takes side by side in one folder share its history (#2316): an attempt
+//! there that no take owns keeps the take it may belong to while it is the
+//! newest on its stream.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -117,6 +120,29 @@ pub fn finished_at(
     Some(latest)
 }
 
+/// Whether an attempt that may be this take's but can't be told to be
+/// (`take_meta::TakeHistory::uncertain`, #2316) is on one of `streams` and
+/// as new as, or newer than, the take's last counted attempt there: it may
+/// be this take's later Retry, failed or cancelled, so the take is not
+/// counted finished.
+fn held_by_uncertain(
+    history: &[RenderAttempt],
+    uncertain: &[RenderAttempt],
+    streams: &[String],
+) -> bool {
+    streams.iter().any(|stream| {
+        let last = history
+            .iter()
+            .filter(|a| &a.stream == stream)
+            .map(|a| a.started_unix_ms)
+            .max()
+            .unwrap_or(0);
+        uncertain
+            .iter()
+            .any(|a| &a.stream == stream && a.started_unix_ms >= last)
+    })
+}
+
 /// Whether a take's clip was finished but isn't where it was rendered any
 /// more (moved, renamed or deleted by the user): every one of `streams` has
 /// a last attempt that finished, and one of their files is gone. Such a take
@@ -166,7 +192,9 @@ pub enum KeptAfterFinish {
     /// still the only copy of what was recorded, so only the user deletes it.
     Partial(PartialTake),
     /// Its render history doesn't show every stream finished with its clip
-    /// file still there.
+    /// file still there, by renders surely its own, or an attempt that may
+    /// be its own may be a later render of it (#2316,
+    /// `take_meta::TakeHistory`).
     Unfinished,
 }
 
@@ -180,10 +208,10 @@ pub fn kept_after_finish(
     if let Some(partial) = partial_take(take_folder) {
         return Some(KeptAfterFinish::Partial(partial));
     }
-    let history = take_meta::read_history(take_folder);
+    let history = take_meta::read_take_history(take_folder);
     let streams = streams_on_disk(take_folder);
-    finished_at(&history, &streams, output_exists)
-        .is_none()
+    let held = held_by_uncertain(&history.counted, &history.uncertain, &streams);
+    (held || finished_at(&history.counted, &streams, output_exists).is_none())
         .then_some(KeptAfterFinish::Unfinished)
 }
 
@@ -445,13 +473,16 @@ fn scan_takes(
         if busy.contains(&folder_key(&folder)) || partial.contains(&folder) {
             continue;
         }
-        let history = take_meta::read_history(Path::new(&folder));
-        if let Some(at) = finished_at(&history, &streams, is_file) {
+        let history = take_meta::read_take_history(Path::new(&folder));
+        if held_by_uncertain(&history.counted, &history.uncertain, &streams) {
+            continue;
+        }
+        if let Some(at) = finished_at(&history.counted, &streams, is_file) {
             takes.push(FinishedTake {
                 take_folder: PathBuf::from(folder),
                 finished_unix_ms: at,
             });
-        } else if clip_moved(&history, &streams, is_file) {
+        } else if clip_moved(&history.counted, &streams, is_file) {
             moved.push(PathBuf::from(folder));
         }
     }

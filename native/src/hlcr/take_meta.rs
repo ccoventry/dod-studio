@@ -166,6 +166,15 @@ pub struct RenderAttempt {
     /// The first line of the error, for a failed attempt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The take folder rendered, as a path below the folder holding the
+    /// file (`take0001`), when the file is not the take's own (#2316): HLAE
+    /// numbers takes it records into the same folder `take0000`, `take0001`,
+    /// ..., and they all share the one file above them. Set by
+    /// `record_render_start`; absent in the take's own file, in attempts
+    /// written before it existed, and once a build before it rewrites the
+    /// file (it drops what it doesn't know).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take: Option<String>,
 }
 
 /// Writes a take's capture settings into its block folder.
@@ -195,7 +204,16 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 /// A take whose folder Studio removed (#1527) answers from the record kept in
 /// app data, so its history and capture rate outlive the folder.
 pub fn read_for_take(take_folder: &Path) -> Option<SessionMeta> {
-    read_on_disk(take_folder).or_else(|| super::take_record::read_for_take(take_folder))
+    read_located(take_folder).map(|(_, meta)| meta)
+}
+
+/// What `read_for_take` reads, with the folder the record describes: the
+/// folder holding the file, or the block folder of a kept record.
+fn read_located(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
+    read_on_disk(take_folder).or_else(|| {
+        let block = super::take_record::block_folder_of(take_folder)?;
+        super::take_record::read_for_take(take_folder).map(|meta| (block.to_path_buf(), meta))
+    })
 }
 
 /// What exactly the files in `dirs` say, nearest first: `Ok(None)` when none
@@ -230,8 +248,9 @@ pub fn with_history_lock<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// The nearest file beside the take, ignoring any kept record.
-fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
+/// The nearest file beside the take, ignoring any kept record, and the
+/// folder holding it.
+fn read_on_disk(take_folder: &Path) -> Option<(PathBuf, SessionMeta)> {
     for dir in search_path(take_folder) {
         let candidate = dir.join(TAKE_FILE);
         let Ok(bytes) = std::fs::read(&candidate) else {
@@ -241,7 +260,7 @@ fn read_on_disk(take_folder: &Path) -> Option<SessionMeta> {
             continue;
         };
         if (OLDEST_FORMAT..=FORMAT).contains(&meta.format) {
-            return Some(meta);
+            return Some((dir, meta));
         }
     }
     None
@@ -288,18 +307,351 @@ fn history_file(take_folder: &Path) -> Option<(HistoryTarget, SessionMeta)> {
     ))
 }
 
-/// A take's render history, oldest first; empty when there is none.
+/// A take's render history, oldest first; empty when there is none. Only
+/// this take's attempts, when its file is shared with takes beside it
+/// (#2316, `TakeInRecord`).
 pub fn read_history(take_folder: &Path) -> Vec<RenderAttempt> {
-    read_for_take(take_folder)
-        .map(|meta| meta.renders)
-        .unwrap_or_default()
+    read_take_history(take_folder).own
+}
+
+/// A take's render history, split for automatic take cleanup (#2316).
+#[derive(Debug, Default, PartialEq)]
+pub struct TakeHistory {
+    /// This take's attempts, oldest first: what `read_history` reads, and
+    /// what its rows show.
+    pub own: Vec<RenderAttempt>,
+    /// `own` without the attempts it holds only because the take is the
+    /// only one beside the record today (`Claim::OnlyTakeHere`): what
+    /// automatic take cleanup counts a take finished by. Such an attempt
+    /// may be the render of a take beside it that was since deleted or
+    /// moved, so a take is cleaned only on a render saved under its name,
+    /// one whose video Studio named for it, or one in its own file.
+    pub counted: Vec<RenderAttempt>,
+    /// Attempts that may be this take's but can't be told to be: the ones
+    /// `own` holds only because the take is the only one there, and the
+    /// ones no take owns (`Claim::Unclaimed`). Automatic take cleanup keeps
+    /// the take while one of them is as new as its last counted attempt or
+    /// newer, as it may be a later Retry of it.
+    pub uncertain: Vec<RenderAttempt>,
+}
+
+/// `read_history`, split for automatic take cleanup.
+pub fn read_take_history(take_folder: &Path) -> TakeHistory {
+    let Some((dir, meta)) = read_located(take_folder) else {
+        return TakeHistory::default();
+    };
+    let take = TakeInRecord::of(take_folder, &dir);
+    let mut history = TakeHistory::default();
+    for attempt in meta.renders {
+        match take.claim(&attempt) {
+            Claim::Sure => {
+                history.counted.push(attempt.clone());
+                history.own.push(attempt);
+            }
+            Claim::OnlyTakeHere => {
+                history.uncertain.push(attempt.clone());
+                history.own.push(attempt);
+            }
+            Claim::Unclaimed => history.uncertain.push(attempt),
+            Claim::Another => {}
+        }
+    }
+    history
+}
+
+/// Where one take stands in a record above it (#2316). Takes HLAE recorded
+/// side by side (`take0000`, `take0001`, ... in one folder, as a recording
+/// started by hand makes them) share the file in that folder, so its history
+/// holds all of theirs, and one take's finished render must not read as
+/// another's.
+enum TakeInRecord {
+    /// The record is the take's own: every attempt in it is the take's.
+    Own,
+    /// The record sits above the take.
+    Below {
+        /// The take folder's path below the record's folder, `/`-separated
+        /// (`take0001`).
+        path: String,
+        /// The take folder's name: `path`'s last part.
+        name: String,
+        /// The name of the folder holding the take, which Studio's default
+        /// video name starts with (`renderer::OutputNaming`).
+        parent: String,
+        /// Whether a folder on the way down from the record holds another
+        /// take beside this one, as listed now.
+        shared: bool,
+        /// Whether a take of this name could sit in another folder below
+        /// the record with the same name as the one holding it (`parent_twice`),
+        /// so Studio's default name can't tell the two apart.
+        parent_twice: bool,
+        /// The take folder, for the wavs a default name can name.
+        folder: PathBuf,
+    },
+}
+
+/// Whose an attempt in a take's record is, as that take sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    /// This take's for sure: in its own file, saved under its name, or
+    /// with a video Studio named for it.
+    Sure,
+    /// This take's only because it is the only take beside the record
+    /// today: saved without a take's name, with a video naming no take or
+    /// no video. A take beside it then may have been deleted or moved, so
+    /// its rows show the attempt and cleanup never counts it.
+    OnlyTakeHere,
+    /// No take's: beside other takes with a video naming no take or no
+    /// video, a video naming a take in a way Studio's default name
+    /// doesn't (`VideoNames::Unsure`), or Studio's default name for this
+    /// take where another folder below the record can be named like the
+    /// one holding it (`parent_twice`).
+    Unclaimed,
+    /// Another take's.
+    Another,
+}
+
+impl TakeInRecord {
+    /// Reads the listings on the way down when the record sits above the
+    /// take.
+    fn of(take_folder: &Path, record_dir: &Path) -> Self {
+        let parts: Vec<String> = take_folder
+            .strip_prefix(record_dir)
+            .map(|rest| {
+                rest.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(name) = parts.last().cloned() else {
+            return Self::Own;
+        };
+        let mut dir = record_dir.to_path_buf();
+        let mut shared = false;
+        for part in &parts {
+            shared |= holds_another_take(&dir, part);
+            dir.push(part);
+        }
+        let parent = take_folder
+            .parent()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self::Below {
+            path: parts.join("/"),
+            name,
+            parent_twice: parent_twice(record_dir, &parts, &parent),
+            parent,
+            shared,
+            folder: take_folder.to_path_buf(),
+        }
+    }
+
+    /// The name an attempt of this take is saved under: none in its own
+    /// file.
+    fn tag(&self) -> Option<&str> {
+        match self {
+            Self::Own => None,
+            Self::Below { path, .. } => Some(path),
+        }
+    }
+
+    /// Whether `attempt` is this take's, for its rows (`Claim`).
+    fn owns(&self, attempt: &RenderAttempt) -> bool {
+        matches!(self.claim(attempt), Claim::Sure | Claim::OnlyTakeHere)
+    }
+
+    /// Whose `attempt` is. One saved with a take's name is that take's.
+    /// One saved without (written before #2316, or by an older build
+    /// rewriting the file) goes by its video's name, which Studio's default
+    /// name makes `<folder>_take0001_all_<hash>`: one that names a take
+    /// that way is that take's and never another's, whatever the folder
+    /// holds today, since the take it names may have been deleted or moved;
+    /// one that names a take any other way is no take's; one that names
+    /// none, or has no video, is the take's only while it is the only take
+    /// there, and cleanup never counts it. So a take never rendered never
+    /// reads as rendered by another's render.
+    fn claim(&self, attempt: &RenderAttempt) -> Claim {
+        let Self::Below {
+            path,
+            name,
+            parent,
+            shared,
+            parent_twice,
+            folder,
+        } = self
+        else {
+            return Claim::Sure;
+        };
+        let mine = |yes: bool| if yes { Claim::Sure } else { Claim::Another };
+        if let Some(take) = &attempt.take {
+            return mine(super::take_record::same_folder(
+                Path::new(take),
+                Path::new(path),
+            ));
+        }
+        let wavs = || super::scanner::collect_wav_files(folder);
+        match video_names(&attempt.output_path, parent, name, wavs) {
+            VideoNames::Take(take) if !take.eq_ignore_ascii_case(name) => Claim::Another,
+            VideoNames::Take(_) if *parent_twice => Claim::Unclaimed,
+            VideoNames::Take(_) => Claim::Sure,
+            VideoNames::Unsure => Claim::Unclaimed,
+            VideoNames::NoTake if *shared => Claim::Unclaimed,
+            VideoNames::NoTake => Claim::OnlyTakeHere,
+        }
+    }
+}
+
+/// Whether another folder below `record_dir` than the one holding the take
+/// can be named like it (`parent`), with a take of the same name in it, so
+/// Studio's default name, `<parent>_<take>_...`, may be either take's: a
+/// record in `A` with takes `A/take0000` and `A/A/take0000`. `parts` is the
+/// take's path below the record. A take is at most `MAX_ANCESTOR_DEPTH`
+/// below its record, so the other folder is the record's own (seen from the
+/// take two down), or one in it named like the record and holding a folder
+/// of the take's name (seen from the take right in it; listed now, so one
+/// since removed isn't seen). A folder named like the record without one
+/// (`movies/movies` with no `take0000` in it, or `take0000/take0000` beside
+/// `take0000/take0001`) holds no such take, and the take's own folder
+/// (`clip1/clip1`) is never its own namesake, as a take holds no takes.
+fn parent_twice(record_dir: &Path, parts: &[String], parent: &str) -> bool {
+    let named_parent = |n: &std::ffi::OsStr| n.to_string_lossy().eq_ignore_ascii_case(parent);
+    let [above @ .., _, _] = parts else {
+        let own = parts.last().map(String::as_str).unwrap_or_default();
+        return std::fs::read_dir(record_dir).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                let name = entry.file_name();
+                named_parent(&name)
+                    && !name.eq_ignore_ascii_case(own)
+                    && entry.path().join(own).is_dir()
+            })
+        });
+    };
+    record_dir.file_name().is_some_and(named_parent)
+        || above.iter().any(|p| p.eq_ignore_ascii_case(parent))
+}
+
+/// Whether `dir` holds a take folder (`take_record::is_take_number_folder`)
+/// other than `own`, the entry the take itself sits in.
+fn holds_another_take(dir: &Path, own: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        super::take_record::is_take_number_folder(&name)
+            && !name.eq_ignore_ascii_case(own)
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+    })
+}
+
+/// What a video's file name says about the take it was rendered from.
+#[derive(Debug, PartialEq, Eq)]
+enum VideoNames {
+    /// Studio's default name for a take: `<parent>_<take>_...`, `parent`
+    /// being the folder holding the take. The take's name, lowercased.
+    /// For the take asked about, only with what Studio puts after its name
+    /// (`_all_`, `_hud_`, or the name of the wav it is rendered with first),
+    /// so a take whose name starts another's (`take0000` beside
+    /// `take0000_old`) never reads as the other's.
+    Take(String),
+    /// A take's number (`take` and digits) anywhere else: a take renamed or
+    /// copied by hand (`take0001 - Copy`), or one in another folder below
+    /// the record, may be the one, so it is no take's.
+    Unsure,
+    /// No take's number: a clip name, or no video.
+    NoTake,
+}
+
+/// What a video's file name says about its take (`VideoNames`). Case is
+/// ignored. The folder holding the take can itself be named like a take
+/// (`take0000/take0001` gives `take0000_take0001_all_<hash>`): Studio's
+/// default name is read past it, and when the name doesn't start with it,
+/// its words don't count.
+///
+/// `wavs` lists the take's wavs (`scanner::collect_wav_files`), read only
+/// when a name goes on past the take's name otherwise than `_all_`/`_hud_`.
+fn video_names(
+    output_path: &str,
+    parent: &str,
+    own: &str,
+    wavs: impl FnOnce() -> Vec<String>,
+) -> VideoNames {
+    let file_name = output_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(output_path)
+        .to_ascii_lowercase();
+    let parent = parent.to_ascii_lowercase();
+    let own = own.to_ascii_lowercase();
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let after_parent = (!parent.is_empty())
+        .then(|| file_name.strip_prefix(&format!("{parent}_")))
+        .flatten();
+    let (rest, left_out) = match after_parent {
+        Some(rest) => {
+            if let Some(tail) = rest.strip_prefix(&format!("{own}_")) {
+                return if follows_take_name(tail, wavs) {
+                    VideoNames::Take(own)
+                } else {
+                    VideoNames::Unsure
+                };
+            }
+            if let Some((first, _)) = rest.split_once('_')
+                && is_take_number(first)
+            {
+                return VideoNames::Take(first.to_string());
+            }
+            (rest, Vec::new())
+        }
+        None => (file_name.as_str(), words(&parent)),
+    };
+    if words(rest)
+        .iter()
+        .any(|w| is_take_number(w) && !left_out.contains(w))
+    {
+        VideoNames::Unsure
+    } else {
+        VideoNames::NoTake
+    }
+}
+
+/// Whether `tail`, what follows `<parent>_<take>_` in a video's lowercased
+/// name, is what Studio's default name puts there (`renderer::OutputNaming`):
+/// the stream (`all_`, `hud_`), after the wav's name when the wav isn't
+/// `sound.wav` (`renderer::wav_part`), for the wav the take is rendered with
+/// (`scanner::chosen_wav` of `wavs`), so another wav in it never names it.
+fn follows_take_name(tail: &str, wavs: impl FnOnce() -> Vec<String>) -> bool {
+    let stream_first = |t: &str| t.starts_with("all_") || t.starts_with("hud_");
+    stream_first(tail)
+        || super::scanner::chosen_wav(&wavs()).is_some_and(|wav| {
+            let stem = Path::new(&wav)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            stem != "sound"
+                && tail
+                    .strip_prefix(&stem)
+                    .and_then(|t| t.strip_prefix('_'))
+                    .is_some_and(stream_first)
+        })
+}
+
+/// Whether a word is `take` and digits, as HLAE numbers takes.
+fn is_take_number(word: &str) -> bool {
+    word.strip_prefix("take")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Applies `change` to a take's history and saves it. Best-effort, like
 /// `write`: a render must never fail because its history couldn't be saved.
 fn update_history(
     take_folder: &Path,
-    change: impl FnOnce(&mut Vec<RenderAttempt>),
+    change: impl FnOnce(&mut Vec<RenderAttempt>, &TakeInRecord),
 ) -> std::io::Result<()> {
     let _guard = lock_or_recover(&HISTORY_WRITE);
     let Some((target, mut meta)) = history_file(take_folder) else {
@@ -309,7 +661,14 @@ fn update_history(
         ));
     };
     meta.format = FORMAT;
-    change(&mut meta.renders);
+    let record_dir = match &target {
+        HistoryTarget::Kept(block) => block.clone(),
+        HistoryTarget::File(path) => path.parent().map(Path::to_path_buf).unwrap_or_default(),
+    };
+    change(
+        &mut meta.renders,
+        &TakeInRecord::of(take_folder, &record_dir),
+    );
     match target {
         HistoryTarget::Kept(block) => super::take_record::keep(&block, &meta),
         HistoryTarget::File(path) => {
@@ -320,9 +679,15 @@ fn update_history(
     }
 }
 
-/// Records an attempt as it starts (outcome `Started`).
+/// Records an attempt as it starts (outcome `Started`), saved under the
+/// take's name when the file sits above the take (#2316).
 pub fn record_render_start(take_folder: &Path, attempt: &RenderAttempt) -> std::io::Result<()> {
-    update_history(take_folder, |renders| renders.push(attempt.clone()))
+    update_history(take_folder, |renders, take| {
+        renders.push(RenderAttempt {
+            take: take.tag().map(str::to_string),
+            ..attempt.clone()
+        });
+    })
 }
 
 /// Records how the attempt that started at `started_unix_ms` on `stream`
@@ -336,11 +701,12 @@ pub fn record_render_end(
     output_size_bytes: Option<u64>,
     error: Option<String>,
 ) -> std::io::Result<()> {
-    update_history(take_folder, |renders| {
+    update_history(take_folder, |renders, take| {
+        // Takes beside each other can start in the same millisecond (#2316).
         if let Some(attempt) = renders
             .iter_mut()
             .rev()
-            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream)
+            .find(|a| a.started_unix_ms == started_unix_ms && a.stream == stream && take.owns(a))
         {
             attempt.outcome = outcome;
             attempt.output_path = output_path.to_string();
@@ -408,330 +774,5 @@ pub fn fps_mismatch_warning(take_folder: &Path, render_fps: u32) -> Option<Strin
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::test_support::Scratch;
-
-    /// The real layout: `<capture>/<session>/chain_JJ_bN/take0000/`. Returns the
-    /// block folder (where the file goes) and the nested take folder HLAE makes
-    /// -- and the guard, which the caller must hold: dropping it here would
-    /// delete the tree before the test had looked at it.
-    fn block_with_take(name: &str, session: &str, block: &str) -> (Scratch, PathBuf, PathBuf) {
-        let root = Scratch::new(format_args!("take_meta_{name}"));
-        let block_folder = root.join(session).join(block);
-        let take = block_folder.join("take0000");
-        std::fs::create_dir_all(&take).expect("take dirs");
-        (root, block_folder, take)
-    }
-
-    #[test]
-    fn a_take_is_found_from_either_folder_render_studio_hands_out() {
-        let (_root, block, take) =
-            block_with_take("finds", "session_20260827_120000", "dodstudio_chain_01_b0");
-        write(&block, &SessionMeta::new("session_20260827_120000", 120)).expect("write");
-
-        // The scanner admits a take at the block folder or at the nested
-        // `take0000` inside it, depending on how it was found, so both resolve.
-        assert_eq!(read_for_take(&block).map(|m| m.capture_fps), Some(120));
-        assert_eq!(read_for_take(&take).map(|m| m.capture_fps), Some(120));
-    }
-
-    #[test]
-    fn two_batches_at_different_rates_do_not_contaminate_each_other() {
-        // The question this design has to answer: capture some highlights at
-        // 120, then more at 300. Each batch gets its own session folder and each
-        // take carries its own file, so neither can speak for the other.
-        let root = Scratch::new("take_meta_two_batches");
-        let slow = root
-            .join("session_20260827_120000")
-            .join("dodstudio_chain_01_b0");
-        let fast = root
-            .join("session_20260827_130000")
-            .join("dodstudio_chain_01_b0");
-        std::fs::create_dir_all(&slow).expect("dirs");
-        std::fs::create_dir_all(&fast).expect("dirs");
-        write(&slow, &SessionMeta::new("session_20260827_120000", 120)).expect("write");
-        write(&fast, &SessionMeta::new("session_20260827_130000", 300)).expect("write");
-
-        assert_eq!(read_for_take(&slow).map(|m| m.capture_fps), Some(120));
-        assert_eq!(read_for_take(&fast).map(|m| m.capture_fps), Some(300));
-        assert_eq!(fps_mismatch_warning(&slow, 120), None);
-        assert!(fps_mismatch_warning(&fast, 120).is_some());
-    }
-
-    #[test]
-    fn a_take_moved_into_another_session_keeps_its_own_settings() {
-        // The reason the file is per take rather than per session. Somebody
-        // consolidating takes by hand would otherwise silently relabel them with
-        // whatever folder they were dropped into — the exact bug this feature
-        // exists to catch, one level up.
-        let root = Scratch::new("take_meta_moved");
-        let origin = root.join("session_A").join("dodstudio_chain_01_b0");
-        let elsewhere = root.join("session_B");
-        std::fs::create_dir_all(&origin).expect("dirs");
-        std::fs::create_dir_all(&elsewhere).expect("dirs");
-        write(&origin, &SessionMeta::new("session_A", 120)).expect("write");
-        // A neighbour in the destination that says something different.
-        let neighbour = elsewhere.join("dodstudio_chain_02_b0");
-        std::fs::create_dir_all(&neighbour).expect("dirs");
-        write(&neighbour, &SessionMeta::new("session_B", 300)).expect("write");
-
-        let moved = elsewhere.join("dodstudio_chain_01_b0");
-        std::fs::rename(&origin, &moved).expect("move the take");
-
-        assert_eq!(
-            read_for_take(&moved).map(|m| m.capture_fps),
-            Some(120),
-            "the take was relabelled by the folder it was moved into"
-        );
-    }
-
-    #[test]
-    fn a_take_with_no_metadata_is_not_a_problem() {
-        // Every take captured before this existed, and any folder assembled by
-        // hand. Silence is the correct answer, not a warning.
-        let (_root, _block, take) = block_with_take("absent", "session_x", "dodstudio_chain_01_b0");
-        assert_eq!(read_for_take(&take), None);
-        assert_eq!(fps_mismatch_warning(&take, 300), None);
-    }
-
-    #[test]
-    fn an_unreadable_or_future_format_is_ignored_rather_than_guessed() {
-        let (_root, block, take) = block_with_take("garbage", "session_x", "dodstudio_chain_01_b0");
-        std::fs::write(block.join(TAKE_FILE), b"{not json").expect("write");
-        assert_eq!(read_for_take(&take), None);
-
-        let ahead = format!(
-            r#"{{"format":{},"session_id":"s","capture_fps":120}}"#,
-            FORMAT + 1
-        );
-        std::fs::write(block.join(TAKE_FILE), ahead).expect("write");
-        assert_eq!(read_for_take(&take), None, "a newer format was read anyway");
-        // Nor is it overwritten by a render's history.
-        let attempt = attempt_at(1, "all");
-        assert!(record_render_start(&take, &attempt).is_err());
-        assert!(
-            std::fs::read_to_string(block.join(TAKE_FILE))
-                .unwrap()
-                .contains(&format!("\"format\":{}", FORMAT + 1))
-        );
-    }
-
-    fn attempt_at(started_unix_ms: u64, stream: &str) -> RenderAttempt {
-        RenderAttempt {
-            started_unix_ms,
-            stream: stream.to_string(),
-            codec: "prores".to_string(),
-            custom_codec_args: String::new(),
-            fps: 300,
-            outcome: RenderOutcome::Started,
-            output_path: String::new(),
-            output_size_bytes: None,
-            error: None,
-        }
-    }
-
-    /// #438: an attempt reads as started until it ends, both streams of
-    /// a take keep their own entries, and capture settings survive.
-    #[test]
-    fn render_history_records_each_attempt_and_its_outcome() {
-        let (_root, block, take) = block_with_take("history", "session_x", "dodstudio_chain_01_b0");
-        write(&block, &SessionMeta::new("session_x", 120)).expect("write");
-
-        record_render_start(&take, &attempt_at(10, "all")).expect("start all");
-        record_render_start(&take, &attempt_at(10, "hudcolor")).expect("start hud");
-        assert_eq!(read_history(&take)[0].outcome, RenderOutcome::Started);
-
-        record_render_end(
-            &take,
-            10,
-            "all",
-            RenderOutcome::Finished,
-            "D:/out/a.mov",
-            Some(42),
-            None,
-        )
-        .expect("end all");
-        record_render_end(
-            &take,
-            10,
-            "hudcolor",
-            RenderOutcome::Failed,
-            "",
-            None,
-            Some("ffmpeg exited 1".to_string()),
-        )
-        .expect("end hud");
-
-        let history = read_history(&take);
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[0].outcome, RenderOutcome::Finished);
-        assert_eq!(history[0].output_size_bytes, Some(42));
-        assert_eq!(history[1].outcome, RenderOutcome::Failed);
-        assert_eq!(history[1].error.as_deref(), Some("ffmpeg exited 1"));
-        let meta = read_for_take(&take).expect("meta");
-        assert_eq!((meta.capture_fps, meta.format), (120, FORMAT));
-    }
-
-    /// A started attempt is written as `started`, and one an older build
-    /// wrote as `interrupted` reads as the same thing.
-    #[test]
-    fn started_outcome_reads_the_old_interrupted_name() {
-        assert_eq!(
-            serde_json::to_string(&RenderOutcome::Started).unwrap(),
-            "\"started\""
-        );
-        let old: RenderOutcome = serde_json::from_str("\"interrupted\"").unwrap();
-        assert_eq!(old, RenderOutcome::Started);
-    }
-
-    /// A take captured before the file existed gets one, in its block folder,
-    /// and an older format-1 file keeps its capture rate.
-    #[test]
-    fn history_creates_the_file_and_reads_format_one() {
-        let (_root, block, take) =
-            block_with_take("history_new", "session_x", "dodstudio_chain_01_b0");
-        record_render_start(&take, &attempt_at(5, "all")).expect("start");
-        assert!(block.join(TAKE_FILE).is_file());
-        assert!(!take.join(TAKE_FILE).exists());
-        assert_eq!(read_history(&take).len(), 1);
-        assert_eq!(
-            fps_mismatch_warning(&take, 300),
-            None,
-            "an unknown rate scolded"
-        );
-
-        let (_root2, block2, take2) =
-            block_with_take("format_one", "session_y", "dodstudio_chain_01_b0");
-        std::fs::write(
-            block2.join(TAKE_FILE),
-            r#"{"format":1,"session_id":"session_y","capture_fps":120}"#,
-        )
-        .expect("write");
-        assert!(read_history(&take2).is_empty());
-        assert!(fps_mismatch_warning(&take2, 300).is_some());
-    }
-
-    #[test]
-    fn a_movie_take_file_is_unchanged_and_an_agr_take_says_what_it_is() {
-        // The two new fields are left out entirely for a movie take, so a file
-        // written today is byte-identical to one written before AGR mode.
-        let movie = serde_json::to_value(SessionMeta::new("s", 120)).unwrap();
-        assert_eq!(
-            movie,
-            serde_json::json!({"format": FORMAT, "session_id": "s", "capture_fps": 120})
-        );
-
-        let (_root, block, take) = block_with_take("agr", "session_x", "dodstudio_chain_01_b0");
-        write(&block, &SessionMeta::agr("s", 300, 60)).expect("write");
-        let read = read_for_take(&take).expect("an AGR take reads back");
-        assert_eq!(read.capture_mode.as_deref(), Some("agr"));
-        assert_eq!(read.agr_fps, Some(60));
-    }
-
-    #[test]
-    fn a_render_uses_the_takes_own_rate_and_the_setting_only_without_one() {
-        let (_root, block, take) =
-            block_with_take("render_fps", "session_x", "dodstudio_chain_01_b0");
-        assert_eq!(render_fps(&take, 300), (300, false), "no file: the setting");
-        write(&block, &SessionMeta::new("s", 0)).expect("write");
-        assert_eq!(
-            render_fps(&take, 300),
-            (300, false),
-            "an unknown rate: the setting"
-        );
-        write(&block, &SessionMeta::new("s", 120)).expect("write");
-        assert_eq!(render_fps(&take, 300), (120, true));
-        assert_eq!(render_fps(&block, 60), (120, true));
-        assert_eq!(recorded_fps(&take), Some(120));
-    }
-
-    #[test]
-    fn a_matching_rate_says_nothing() {
-        let (_root, block, take) = block_with_take("match", "session_x", "dodstudio_chain_01_b0");
-        write(&block, &SessionMeta::new("s", 120)).expect("write");
-        assert_eq!(fps_mismatch_warning(&take, 120), None);
-    }
-
-    #[test]
-    fn the_warning_states_the_direction_and_the_factor() {
-        let (_root, block, take) =
-            block_with_take("mismatch", "session_x", "dodstudio_chain_01_b0");
-        write(&block, &SessionMeta::new("s", 120)).expect("write");
-
-        // The bug as it actually happened: captured at 120, rendered at 300.
-        let fast = fps_mismatch_warning(&take, 300).expect("a mismatch must be reported");
-        assert!(fast.contains("2.50x fast"), "{}", fast);
-        assert!(fast.contains("Set the render FPS to 120"), "{}", fast);
-
-        // And the other direction, which is just as wrong and reads differently.
-        let slow = fps_mismatch_warning(&take, 60).expect("a mismatch must be reported");
-        assert!(slow.contains("2.00x slow"), "{}", slow);
-    }
-
-    #[test]
-    fn a_nonsense_recorded_rate_is_not_used_to_scold_the_user() {
-        // A zero would divide by zero and a negative is meaningless; either way
-        // there is nothing trustworthy to compare against.
-        let (_root, block, take) = block_with_take("zero", "session_x", "dodstudio_chain_01_b0");
-        write(&block, &SessionMeta::new("s", 0)).expect("write");
-        assert_eq!(fps_mismatch_warning(&take, 300), None);
-    }
-
-    #[test]
-    fn the_walk_stops_before_it_reaches_a_capture_drive() {
-        // A file this far up describes a batch, or a drive, not this take.
-        let root = Scratch::new("take_meta_too_far");
-        let deep = root.join("a").join("b").join("c").join("take0000");
-        std::fs::create_dir_all(&deep).expect("dirs");
-        write(&root, &SessionMeta::new("s", 120)).expect("write");
-        assert_eq!(read_for_take(&deep), None);
-    }
-
-    #[test]
-    fn our_own_file_is_recognisable_so_it_cannot_pass_as_captured_output() {
-        // `take_folder_has_content` decides a take landed by asking whether its
-        // folder is non-empty. Without this, an empty block plus our file would
-        // report a capture that never happened.
-        assert!(is_metadata(std::ffi::OsStr::new(TAKE_FILE)));
-        assert!(is_metadata(std::ffi::OsStr::new("DODSTUDIO_TAKE.JSON")));
-        assert!(is_metadata(std::ffi::OsStr::new(
-            crate::obs::take_state::FILE
-        )));
-        assert!(!is_metadata(std::ffi::OsStr::new("00000.bmp")));
-        assert!(!is_metadata(std::ffi::OsStr::new("sound.wav")));
-    }
-
-    #[test]
-    fn a_takes_capture_settings_survive_a_render_writing_its_history() {
-        let (_root, block, take) =
-            block_with_take("settings", "session_x", "dodstudio_chain_01_b0");
-        let settings = super::super::take_settings::CaptureSettings {
-            width: 1920,
-            lines: vec!["mirv_fov 90".into()],
-            hash: "v1-0123456789abcdef".into(),
-            ..Default::default()
-        };
-        let meta = SessionMeta {
-            settings: Some(settings.clone()),
-            ..SessionMeta::new("session_x", 120)
-        };
-        write(&block, &meta).expect("write");
-        record_render_start(&take, &attempt_at(10, "all")).expect("start");
-        let read = read_for_take(&take).expect("meta");
-        assert_eq!(read.settings, Some(settings));
-        assert_eq!(read.format, FORMAT);
-    }
-
-    #[test]
-    fn a_take_file_without_settings_reads_as_not_recorded() {
-        let (_root, block, take) =
-            block_with_take("no_settings", "session_x", "dodstudio_chain_01_b0");
-        std::fs::write(
-            block.join(TAKE_FILE),
-            r#"{"format":2,"session_id":"s","capture_fps":120}"#,
-        )
-        .unwrap();
-        assert_eq!(read_for_take(&take).expect("meta").settings, None);
-    }
-}
+#[path = "take_meta_tests.rs"]
+mod tests;
