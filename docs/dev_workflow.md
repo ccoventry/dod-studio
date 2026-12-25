@@ -5,7 +5,7 @@ How work gets from an issue into `dev`: CI, the agents that build and review PRs
 ## The path of a PR
 
 1. An agent builds the change in its own worktree and opens a PR into `dev` (`.github/pull_request_template.md`).
-2. CI runs (`ci.yml`): a `changes` job picks the areas the PR touches, then Rust tests in three parts (`native`, `studio`, `rest`), Clippy, Hooks 32-bit, three Playwright e2e shards, Web analyzer and Python, Source checks, Frontend lint and Relay tests, side by side.
+2. CI runs (`ci.yml`): a `changes` job picks the areas the PR touches, then Rust tests in three parts (`native`, `studio`, `rest`), Clippy, Hooks 32-bit, three Playwright e2e shards, Web analyzer and Python, HD texture tools tests (not required, #1797), Source checks, Frontend lint and Relay tests, side by side.
 3. The review loop: one full review by a separate reviewer, then re-checks of only the fixes, at most two fix rounds (docs/pr_rules.md, "The review loop"); each finding gets an outcome in a `## Review findings` comment, and every test step runs before merge, the ones that need the owner, or the game in front when the machine isn't free, through #1909's in-front list.
 4. `merge_train.py` merges one PR at a time: update the branch, wait for CI, check the findings comment, merge.
 
@@ -25,6 +25,7 @@ Commands: `gh run list` / `gh api .../actions/runs/<id>/jobs` for CI, `gh pr lis
 | Hooks 32-bit | 2.2 (2.4) | 2.0 (2.3) |
 | Clippy | 2.2 (2.6) | 2.2 (2.5) |
 | Web analyzer and Python | 1.0 (1.2) | 0.9 (1.1) |
+| HD texture tools tests (added 2026-12-25, #1797) | not on dev yet | 0.3-0.4 (the four runs of #2394, 19-24 s) |
 | Whole run, first job start to last job end | 6.7 | 6.3 |
 
 - Before #2103, `Rust tests (native)` was the whole run's critical path. The figures measured on 2026-11-29 (5 dev runs) were 3.4-5.5 min for it and 2.3-3.5 min per e2e shard; both have grown since, and docs/ci_rules.md now carries the table's.

@@ -69,6 +69,7 @@ jobs:
       hooks: ${{ steps.areas.outputs.hooks }}
       frontend: ${{ steps.areas.outputs.frontend }}
       web_python: ${{ steps.areas.outputs.web_python }}
+      hd_tools: ${{ steps.areas.outputs.hd_tools }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -432,9 +433,10 @@ jobs:
       # ELF symbols, game_probe, name_hw_dll's map merge); all standard library
       # only, so a skip means a test lost its import and fails the step (#1780).
       # discover does not enter tools/hd/, whose tests need numpy, scipy and
-      # pillow (#1797), except test_setup_tools.py, which needs none: the HD
-      # tools download's https-only redirects (#2188). Runs on the runner's own
-      # python3, printed first.
+      # pillow and run in HD texture tools tests (#1797), except
+      # test_setup_tools.py, which needs none: the HD tools download's
+      # https-only redirects (#2188). Runs on the runner's own python3, printed
+      # first.
       # `shell: bash` adds pipefail, so a failing test still fails through tee.
       - name: Hook tools tests
         shell: bash
@@ -453,3 +455,51 @@ jobs:
       # The site as deploy_web.yml builds it: the page draws its report with
       # Studio's modules (#238), so a change to studio/src alone can break it.
       - uses: ./.github/actions/build-web-analyzer
+
+  # The HD texture scripts' tests in goldsrc-hooks/tools/hd/ (#1797), which
+  # need numpy, Pillow and SciPy. Their own job, so the Python job above stays
+  # standard library only, and a skip there still means a lost import. The
+  # versions are the wheels the app downloads for its own Python
+  # (native/src/hd/python.rs, read by hd_tools_pins.py), so the scripts are
+  # tested with what ships. Python 3.12 too, not the runner's newer one: the
+  # app's own copy is the 3.12 embeddable build (PYTHON_ZIP_URL there), the one
+  # every user without their own numpy and SciPy runs, so a script using
+  # anything newer fails here as it would there; and the pinned cp312 wheels
+  # stay installable when the runner image moves on. pip's prebuilt wheels, no
+  # cache: the download takes seconds. Not a required check: a red run shows
+  # on the PR without blocking the merge train.
+  hd-tools-tests:
+    name: HD texture tools tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.hd_tools == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # A venv, so the packages stay out of the toolcache's Python.
+      - name: Install numpy, Pillow and SciPy
+        shell: bash
+        run: |
+          python --version
+          python -m venv "$RUNNER_TEMP/hd-venv"
+          pins="$(python .github/scripts/hd_tools_pins.py)"
+          echo "$pins"
+          # shellcheck disable=SC2086 # one argument per pin
+          "$RUNNER_TEMP/hd-venv/bin/python" -m pip install --quiet --only-binary=:all: $pins
+
+      # Every test in hd/, test_setup_tools.py too (it also runs in the Python
+      # job). Nothing there skips by design, so a skip fails the step.
+      # `shell: bash` adds pipefail, so a failing test still fails through tee.
+      - name: HD tools tests
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/hd-venv/bin/python" -m unittest discover -s goldsrc-hooks/tools/hd -p "test_*.py" 2>&1 | tee hd-tools-tests.log
+          if grep -q "skipped=" hd-tools-tests.log; then
+            echo "::error::an HD tools test was skipped; this job installs everything they need"
+            exit 1
+          fi
