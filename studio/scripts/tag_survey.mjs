@@ -15,6 +15,10 @@
 //   node studio/scripts/tag_survey.mjs flicks <notes.csv> <probe.jsonl>
 //     how flick rules do against noted flicks: demo,m:ss,note number,what, one
 //     row for each kill the note could mean (a note is found if any is tagged)
+//   node studio/scripts/tag_survey.mjs autos <notes.csv> <probe.jsonl>
+//     the flick rule on every kind of gun, an automatic's turn measured to the
+//     round that kills and to the first round of its burst (needs a probe from
+//     rnd/flick-automatics-621), with six kills to watch
 //   node studio/scripts/tag_survey.mjs clips <clips.csv> <scan.json> [probe.jsonl]
 //     what the tags and the probe say of the kills listed as `demo,m:ss,what`,
 //     within 4 s of each time (a demo not in the scan is named)
@@ -315,6 +319,90 @@ function flicksCommand() {
   kills.filter((k) => k.kind !== 'automatic' && k.turn >= 12 && k.peak >= 150).sort((a, b) => a.turn - b.turn).forEach((k) => console.log(`${k.note?.note > 0 ? '*' : ' '} ${row(k)}`));
 }
 
+/** One motion of 16 degrees or more on screen, 240 degrees a second at its fastest. */
+const isFlick = (v) => v.turn >= 16 && v.peak >= 240 && v.turn >= 0.7 * v.longer;
+
+function autosCommand() {
+  const notes = readFileSync(input, 'utf8').split(/\r?\n/).filter((l) => /^[^#,]+,\d+:\d\d,[1-9]/.test(l)).map((line) => {
+    const [demo, time] = line.split(',');
+    const [m, sec] = time.split(':').map(Number);
+    return { demo: demo.toLowerCase(), at: m * 60 + sec };
+  });
+  const turnOf = (v) => {
+    const zoom = v.fov > 1 && v.fov < 89 ? 90 / v.fov : 1;
+    return { turn: v.turn250 * zoom, longer: v.turn600 * zoom, peak: v.peak * zoom };
+  };
+  const seen = new Set();
+  const kills = [];
+  let read = 0;
+  for (const line of readFileSync(pattern, 'utf8').split('\n').filter(Boolean)) {
+    const p = JSON.parse(line);
+    const demo = fileName(p.path).toLowerCase().replace(/\.dem$/, '');
+    // A demo and a piece cut from it hold the same kills: count one of them.
+    const recording = demo.replace(/_dod_.*$/, '');
+    read += 1;
+    for (const life of p.lives) {
+      life.kill_list.forEach((k, i) => {
+        const gun = studioGun(k.weapon);
+        const kind = isSniperRifle(gun) ? 'sniper' : weaponKind(gun);
+        if (!k.detail.view || !['sniper', 'rifle', 'pistol', 'automatic'].includes(kind)) return;
+        const id = `${recording} ${k.t.toFixed(1)} ${gun} ${life.kill_list.filter((o, j) => j < i && Math.abs(o.t - k.t) < 0.05).length}`;
+        if (seen.has(id)) return;
+        seen.add(id);
+        const b = k.detail.burst;
+        const last = turnOf(k.detail.view);
+        kills.push({
+          demo, recording, gun, kind, t: k.t, player: recording.split('_').pop(), at: `${i + 1} of ${life.kill_list.length}`,
+          last, first: b ? turnOf(b) : last, rounds: b ? b.rounds + 1 : 1, late: b ? b.lead - k.detail.view.lead : 0,
+          aim: k.detail.aim_error, noted: notes.some((n) => n.demo === demo && k.t >= n.at - 0.6 && k.t < n.at + 1.1),
+        });
+      });
+    }
+  }
+  const kinds = ['sniper', 'rifle', 'pistol', 'automatic'];
+  const of = (kind) => kills.filter((k) => k.kind === kind);
+  console.log(`${read} files, ${kills.length} gun kills, each counted once`);
+  for (const kind of kinds) {
+    const all = of(kind);
+    const hits = all.filter((k) => isFlick(k.last));
+    console.log(`${kind}: ${all.length} kills, ${hits.length} tagged to the round that kills, ${all.filter((k) => k.noted).length} at the time of a flick note, ${hits.filter((k) => k.noted).length} of those tagged`);
+  }
+  const autos = of('automatic');
+  const either = autos.filter((k) => isFlick(k.last) || isFlick(k.first)).sort((a, b) => Math.max(a.last.turn, a.first.turn) - Math.max(b.last.turn, b.first.turn));
+  const both = either.filter((k) => isFlick(k.last) && isFlick(k.first));
+  const firstOnly = either.filter((k) => !isFlick(k.last));
+  const lastOnly = either.filter((k) => !isFlick(k.first));
+  console.log(`automatic: ${autos.filter((k) => k.rounds === 1).length} killed with the first round, ${autos.length - autos.filter((k) => k.rounds === 1).length} later in a burst`);
+  console.log(`automatic, to the first round of the burst: ${both.length + firstOnly.length} tagged; both ways ${both.length}, only the first round ${firstOnly.length}, only the round that kills ${lastOnly.length}`);
+  const guns = [...new Set(autos.map((k) => k.gun))];
+  console.log(`by gun (kills, to the killing round, to the first): ${guns.map((g) => { const a = autos.filter((k) => k.gun === g); return `${g} ${a.length}/${a.filter((k) => isFlick(k.last)).length}/${a.filter((k) => isFlick(k.first)).length}`; }).join(', ')}`);
+
+  const n = (v) => `${v.turn.toFixed(1)} ${v.longer.toFixed(1)} ${Math.round(v.peak)}`;
+  const row = (k) => `${k.demo} ${clock(k.t)} ${k.gun}, kill ${k.at} | killing round ${n(k.last)} | first round ${n(k.first)} | round ${k.rounds} of the burst, ${Math.round(k.late)} ms after its first, off by ${k.aim ?? '?'}`;
+  const print = (title, list) => { console.log(`\n${title}: ${list.length}`); list.forEach((k) => console.log(`  ${row(k)}`)); };
+  console.log('\nrows: turn in 0.25 s, turn in 0.6 s, peak a second');
+  print('automatics tagged both ways', both);
+  print('automatics tagged only to the first round', firstOnly);
+  print('automatics tagged only to the round that kills', lastOnly);
+  print('pistols tagged', of('pistol').filter((k) => isFlick(k.last)).sort((a, b) => a.last.turn - b.last.turn));
+
+  // Two of each sort where there are two, a small one and a big one, then the
+  // rest from what is left, spread over the turns and off one player's demos.
+  const picks = [];
+  const take = (list, share) => {
+    const left = list.filter((k) => !picks.includes(k));
+    if (!left.length || picks.length >= 6) return;
+    const from = Math.floor((left.length - 1) * share);
+    const near = left.map((k, i) => ({ k, far: Math.abs(i - from) + 2 * picks.filter((o) => o.player === k.player).length }));
+    picks.push(near.sort((a, b) => a.far - b.far)[0].k);
+  };
+  for (const list of [both, firstOnly, lastOnly]) { take(list, 0.1); take(list, 0.8); }
+  while (picks.length < Math.min(6, either.length)) take(either, 0.5);
+  picks.sort((a, b) => Math.max(a.last.turn, a.first.turn) - Math.max(b.last.turn, b.first.turn));
+  console.log('\nsix to watch, small to big');
+  picks.forEach((k, i) => console.log(`${i + 12} ${row(k)}`));
+}
+
 function clipsCommand() {
   const scan = new Map(readJson(pattern).demos.map((d) => [d.name.toLowerCase().replace(/\.dem$/, ''), d]));
   const probes = new Map(second
@@ -346,9 +434,9 @@ function clipsCommand() {
   }
 }
 
-const commands = { clips: clipsCommand, combine: combineCommand, demos: demosCommand, flicks: flicksCommand, tags: tagsCommand, tune: tuneCommand };
+const commands = { autos: autosCommand, clips: clipsCommand, combine: combineCommand, demos: demosCommand, flicks: flicksCommand, tags: tagsCommand, tune: tuneCommand };
 if (!commands[command] || !input) {
-  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl> | combine <project> <pattern> <probe.jsonl> | flicks <notes.csv> <probe.jsonl> | clips <clips.csv> <scan.json> [probe.jsonl]');
+  console.error('usage: tag_survey.mjs demos <project> <pattern> <list.txt> | tags <scan.json> | tune <project> <pattern> <probe.jsonl> | combine <project> <pattern> <probe.jsonl> | flicks <notes.csv> <probe.jsonl> | autos <notes.csv> <probe.jsonl> | clips <clips.csv> <scan.json> [probe.jsonl]');
   process.exit(1);
 }
 commands[command]();
