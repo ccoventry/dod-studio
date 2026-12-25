@@ -23,7 +23,7 @@ import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
 import { nvencSessionWarning } from './nvenc_sessions.js';
 import { isClearRefusal } from './render_clear_refusals.js';
 import { finishNeeds, lookForFfmpeg, ffmpegLastFound } from './finish_needs.js';
-import { showFinishNeeds, clearFinishNeeds, noteRendered } from './finish_needs_message.js';
+import { showFinishNeeds, clearFinishNeeds, noteRendered, noteDeleted } from './finish_needs_message.js';
 import { renderCaptureSummary } from './capture_summary_ui.js';
 
 /** Finish-codec value meaning "whatever Render Settings' own codec is". */
@@ -377,7 +377,11 @@ function openRenderTab() {
 }
 
 /** The footer, as finish_needs_message.js writes to it. */
-const footer = { set: (text) => setFooter(text, null), hideBar: hideFooterBar };
+const footer = {
+  text: () => document.querySelector('#batch-status')?.textContent,
+  set: (text) => setFooter(text, null),
+  hideBar: hideFooterBar,
+};
 
 /** `finishNeeds` from a new look for FFmpeg, which the summary strip then
  *  shows too. A plain copy runs no FFmpeg, so it isn't looked for. */
@@ -543,6 +547,10 @@ export function initFinishClips({ getExportDirs, getClipNames, onSettingsChange 
     controller.onJobsSnapshot(event.payload || []);
     noteRendered((folders) => foldersLeftToRender(folders, event.payload || []), footer);
   }).catch((err) => console.error('Failed to register render_jobs_snapshot listener (finish):', err));
+
+  listen('takes_deleted', (event) => {
+    noteDeleted(event.payload, (a, b) => normPath(a) === normPath(b), footer);
+  }).catch((err) => console.error('Failed to register takes_deleted listener (finish):', err));
 
   listen('capture_status', (event) => {
     captureRunning = !!(event.payload || {}).running;

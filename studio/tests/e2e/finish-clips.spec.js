@@ -245,6 +245,40 @@ test('the footer says the clips are ready after Set it up closed the message', a
   await expect(page.locator('#batch-status')).toHaveText('2 clips ready.');
 });
 
+test('a take deleted instead of rendered no longer holds the message up', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toHaveCount(1);
+  // Another take of the clip is still on disk: nothing changes.
+  await emit(page, 'takes_deleted', [{ take_folder: `${BLOCK_A}\\take0000`, take_key: 'a', rendered: false }]);
+  await emit(page, 'render_jobs_snapshot', [job('1', BLOCK_B, 'Finished')]);
+  await expect(warnings(page)).toHaveCount(1);
+  await emit(page, 'takes_deleted', [{ take_folder: `${BLOCK_A}\\take0001`, block_folder: BLOCK_A.replaceAll('\\', '/'), take_key: 'b', rendered: false }]);
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(page.locator('#batch-status')).toHaveText('1 clip ready.');
+
+  // Every take deleted: nothing is ready, and nothing is left to say.
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(page.locator('#batch-status')).toContainText('Clips not finished yet');
+  await emit(page, 'takes_deleted', [BLOCK_A, BLOCK_B].map((b) => ({ take_folder: b, block_folder: b, take_key: b, rendered: false })));
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(page.locator('#batch-status')).toHaveText('Status: Waiting...');
+});
+
+test('rendering the clips later leaves a footer line that has moved on alone', async ({ page }) => {
+  await gotoHarness(page);
+  await missingFfmpeg(page);
+  await page.selectOption('#config-finish-clips', 'finish');
+  await page.evaluate((v) => window.__requestFinish(v, 'frame_sequence'), verified());
+  await expect(warnings(page)).toHaveCount(1);
+  await page.evaluate(() => { document.querySelector('#batch-status').textContent = 'Batch cancelled'; });
+  await emit(page, 'render_jobs_snapshot', [job('0', BLOCK_A, 'Finished'), job('1', BLOCK_B, 'Finished')]);
+  await expect(warnings(page)).toHaveCount(0);
+  await expect(page.locator('#batch-status')).toHaveText('Batch cancelled');
+});
+
 test('a Custom codec with no arguments is said before anything else that is missing', async ({ page }) => {
   await gotoHarness(page);
   await missingFfmpeg(page);

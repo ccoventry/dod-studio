@@ -3,7 +3,7 @@
 // FFmpeg or an export folder is missing (finish_needs.js, #440): a toast that
 // stays up, and the Capture footer's line. Both go once the Render tab has
 // rendered those clips. finish_clips.js decides when to show it and hands in
-// its `footer`: `{ set(text), hideBar() }`.
+// its `footer`: `{ text(), set(text), hideBar() }`.
 
 import { showToast } from './toast.js';
 import { STRINGS } from './strings.js';
@@ -60,10 +60,30 @@ export function showFinishNeeds(needs, folders, footer) {
 export function noteRendered(stillToRender, footer) {
   if (!unfinished) return;
   unfinished.left = stillToRender(unfinished.left);
+  endIfNothingLeft(footer);
+}
+
+/**
+ * Called with the backend's `takes_deleted`: a deleted take has nothing left
+ * to render, so the message no longer waits for it, nor counts it as ready
+ * unless it was rendered first. `sameFolder(a, b)` compares two paths.
+ */
+export function noteDeleted(takes, sameFolder, footer) {
+  if (!unfinished) return;
+  for (const { block_folder: gone, rendered } of takes || []) {
+    // No block folder: another take of that clip is still on disk.
+    const left = unfinished.left.filter((folder) => !gone || !sameFolder(folder, gone));
+    if (!rendered) unfinished.clips -= unfinished.left.length - left.length;
+    unfinished.left = left;
+  }
+  endIfNothingLeft(footer);
+}
+
+/** Takes the message down with no clip left to render. The footer line, if it
+ *  is still the message's, says how many are ready, or with none is the idle one. */
+function endIfNothingLeft(footer) {
   if (unfinished.left.length > 0) return;
   const { clips, status } = unfinished;
   clearFinishNeeds();
-  if (document.querySelector('#batch-status')?.textContent === status) {
-    footer.set(STRINGS.FINISH.doneSummary(clips, 0, 0));
-  }
+  if (footer.text() === status) footer.set(clips > 0 ? STRINGS.FINISH.doneSummary(clips, 0, 0) : STRINGS.CAPTURE_CONFIG.STATUS_WAITING);
 }
