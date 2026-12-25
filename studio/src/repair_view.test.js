@@ -9,12 +9,17 @@ describe('breaksAtCell', () => {
     const cut = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true }, size);
     expect(cut.text).toBe('6:50, cut off (20 B unread)');
     expect(cut.title).toBe("Damaged demo: cut off at 6:50. It plays up to there. Repair it if it won't open from the game's console.");
+    const short = breaksAtCell({ after_secs: 410.2, bytes_unread: 20, no_directory: true, cut_at_hole: true, missing_end: true }, size);
+    expect(short.title).toBe(STRINGS.REPAIR.cutOffTitle('6:50', true));
     const gap = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: false, cut_at_hole: false }, size);
     expect(gap.text).toBe('0:39 (300 B unread)');
-    expect(gap.title).toBe(STRINGS.REPAIR.BREAKS_TITLE);
+    expect(gap.title).toBe(STRINGS.REPAIR.breaksTitle());
     // A gap in a file that was also cut off later is a gap where it breaks.
     const both = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false }, size);
     expect(both.text).toBe('0:39 (300 B unread)');
+    const bothShort = breaksAtCell({ after_secs: 39.2, bytes_unread: 300, no_directory: true, cut_at_hole: false, missing_end: true }, size);
+    expect(bothShort.title).toBe(STRINGS.REPAIR.breaksTitle(true));
+    expect(bothShort.title).toContain('a full copy of the demo can');
   });
 });
 
@@ -58,6 +63,13 @@ describe('gapsText', () => {
 });
 
 describe('repairResultText', () => {
+  it('says a connection stall was put right, with no gaps to count (#2297)', () => {
+    expect(repairResultText({ verdict: 'repaired', written: 'C:\\d\\a_repaired.dem', holes: [], seconds_lost: 0, percent_kept: 100, ends_at_last_hole: false, stall_updates: 16 }))
+      .toBe('Repaired: the connection stall in it no longer stops the game. Saved as a_repaired.dem.');
+    // Beside gaps, the gaps are what was lost.
+    expect(repairResultText({ ...repaired, stall_updates: 16 })).toBe(repairResultText(repaired));
+  });
+
   it('says how many gaps, how much was lost and the file it saved', () => {
     expect(repairResultText(repaired))
       .toBe('Repaired: 2 gaps cut out (in all 42 s of recording lost, 96.7% kept). Saved as match_repaired.dem.');

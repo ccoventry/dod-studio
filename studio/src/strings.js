@@ -17,6 +17,7 @@
 import { SHELL_STRINGS } from './strings/shell.js';
 import { SHARED_STRINGS } from './strings/shared.js';
 import { WORKSPACE_STRINGS } from './strings/workspace.js';
+import { LOCAL_COPIES_STRINGS } from './strings/local_copies.js';
 import { MISSING_DEMOS_STRINGS } from './strings/missing_demos.js';
 import { HIGHLIGHT_TAGS_STRINGS } from './strings/highlight_tags.js';
 import { HIGHLIGHTS_STRINGS } from './strings/highlights.js';
@@ -35,6 +36,7 @@ import { REPORT_STRINGS } from './strings/report.js';
 import { FIND_BY_PLAYER_STRINGS } from './strings/find_by_player.js';
 import { WATCH_IN_GAME_STRINGS } from './strings/watch_in_game.js';
 import { QUEUE_ATTENTION_STRINGS } from './strings/queue_attention.js';
+import { FINISH_NEEDS_STRINGS } from './strings/finish_needs.js';
 
 // One area per file under strings/, so a feature PR edits its own area's file and
 // not one 4,000-line file every PR conflicts in (#604). Key names are unique
@@ -43,6 +45,7 @@ export const STRINGS = {
   ...SHELL_STRINGS,
   ...SHARED_STRINGS,
   ...WORKSPACE_STRINGS,
+  ...LOCAL_COPIES_STRINGS,
   ...MISSING_DEMOS_STRINGS,
   ...HIGHLIGHT_TAGS_STRINGS,
   ...HIGHLIGHTS_STRINGS,
@@ -61,4 +64,5 @@ export const STRINGS = {
   ...FIND_BY_PLAYER_STRINGS,
   ...WATCH_IN_GAME_STRINGS,
   ...QUEUE_ATTENTION_STRINGS,
+  ...FINISH_NEEDS_STRINGS,
 };

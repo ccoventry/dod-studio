@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
+use hl_demo_auditor::repair::lost_directory_in;
 use native::log_markdown;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
@@ -105,6 +106,18 @@ pub struct SerializedDemo {
     /// frontend scans again.
     #[serde(default)]
     pub damage: Option<::analysis::DemoDamage>,
+    /// Where a connection stall stops the demo outside DoD Studio (#2297), on the
+    /// `viewdemo` clock: a batch and a preview offer to repair it first. `None` for
+    /// nearly every demo, and for one saved in a project before it was looked for.
+    #[serde(default)]
+    pub stall_stop_secs: Option<f32>,
+    /// Whether a damaged demo's file had lost its directory: cut off before its
+    /// end, with or without a gap ahead of the cut. A whole demo can have the
+    /// key of such a file (#2059), so the queue scan reads one that does. Missing
+    /// from demos in a project saved before it existed; the frontend scans the
+    /// damaged and the empty ones again (`scan_version.js`).
+    #[serde(default)]
+    pub lost_directory: bool,
     /// The `analysis::highlights::HIGHLIGHTS_VERSION` that listed this demo's
     /// highlights; 0 for a demo from a project saved before it was recorded.
     /// Opening a project offers to rescan demos below the current one.
@@ -161,8 +174,8 @@ pub struct ScanOutcome {
 pub struct ScanCopy {
     pub path: String,
     pub same_as: String,
-    /// `same_as` was already in the queue; otherwise it's the copy this scan
-    /// kept.
+    /// `same_as` is a queued demo, its file unchanged; otherwise it's the copy
+    /// this scan kept to scan, which can be a queued demo's changed file.
     pub queued: bool,
     /// `path` is the protocol-47 original an in-place convert kept beside
     /// `same_as` (#1553): the same recording, not an identical file, so the
@@ -249,6 +262,9 @@ fn serialized_demo(
         teams: ::analysis::team_tags(&analysis.state),
         signon_maps: analysis.state.signon_maps.clone(),
         damage: analysis.demo_info.damage.clone(),
+        stall_stop_secs: analysis.demo_info.stall_stop_secs,
+        lost_directory: analysis.demo_info.damage.is_some()
+            && lost_directory_in(file).unwrap_or(false),
         highlights_version: ::analysis::highlights::HIGHLIGHTS_VERSION,
     }
 }
@@ -567,7 +583,12 @@ fn demo_file_key(path: &Path) -> Option<String> {
 /// have whose key matches a queued demo, or another file in this scan. Of
 /// several new files that are one demo, the one with the shortest name is
 /// kept ("match.dem" over "match - Copy.dem" and "match (2).dem"), whatever
-/// order the scan found them in. Only the key (size + first 64 KB) is read
+/// order the scan found them in, but a queued demo's file before a new one, and
+/// one that lost its directory only when all did: an interrupted copy can have the key of the whole demo (#2059).
+/// For the same reason a file with a directory is not the queued demo, nor a
+/// copy of it, when that one was scanned without (`KnownDemo::cut_off`): the
+/// whole demo, copied again, is scanned. A queued demo sent with no key (an
+/// older Studio scanned it) is scanned, never a copy. Only the key (size + first 64 KB) is read
 /// for the rest, never the demo. That read still takes seconds over a
 /// folder of hundreds of demos on a cold disk, so `on_key(done, total)`
 /// reports each one. `cancelled` is asked before each file is keyed (#1992):
@@ -580,15 +601,17 @@ fn skip_known(
     cancelled: &dyn Fn() -> bool,
     on_key: &mut dyn FnMut(u32, u32),
 ) -> Option<(Vec<PathBuf>, Vec<Option<String>>, u32, Vec<ScanCopy>)> {
-    let known_by_path: std::collections::HashMap<String, &str> = known
-        .iter()
-        .map(|k| (same_path_key(&k.path), k.file_key.as_str()))
-        .collect();
-    let queued_by_key: std::collections::HashMap<&str, &str> = known
-        .iter()
-        .filter(|k| !k.file_key.is_empty())
-        .map(|k| (k.file_key.as_str(), k.path.as_str()))
-        .collect();
+    let known_by_path: std::collections::HashMap<String, &KnownDemo> =
+        known.iter().map(|k| (same_path_key(&k.path), k)).collect();
+    let row_of = |path: &Path| {
+        let row = known_by_path.get(&same_path_key(&path.to_string_lossy()));
+        row.copied()
+    };
+    let cut_off = |path: &Path| lost_directory_in(path).unwrap_or(false);
+    // A file that can't be read is no fuller copy.
+    let is_fuller = |path: &Path, queued: &KnownDemo| {
+        queued.cut_off && matches!(lost_directory_in(path), Ok(false))
+    };
     let name_rank = |path: &Path| {
         let name = path
             .file_name()
@@ -597,79 +620,92 @@ fn skip_known(
             .to_lowercase();
         (name.chars().count(), name)
     };
-
+    // A queued demo converted in place from protocol 47 (#1553), or put back
+    // by Undo, is the same recording: its highlights still hold.
+    let is_unchanged = |path: &Path, key: Option<&str>, q: &KnownDemo| {
+        !q.file_key.is_empty()
+            && (key == Some(q.file_key.as_str())
+                || native::utils::demo_hasher::is_same_recording(path, &q.file_key) == Some(true))
+            && !is_fuller(path, q)
+    };
     let total = list.len() as u32;
     let mut entries: Vec<(PathBuf, Option<String>)> = Vec::with_capacity(list.len());
+    // The queued demos to scan again: a file with the old key is no copy of one.
+    let mut replaced = std::collections::HashSet::new();
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
             return None;
         }
         let key = demo_file_key(&path);
         on_key(i as u32 + 1, total);
+        let row =
+            row_of(&path).filter(|q| key.is_some() && !is_unchanged(&path, key.as_deref(), q));
+        replaced.extend(row.map(|q| q.path.as_str()));
         entries.push((path, key));
     }
-    // The copy to keep for each key that no queued demo has.
+    let is_replaced = |q: &KnownDemo| replaced.contains(q.path.as_str());
+    // Of queued demos with one key, a whole one before a cut-off one.
+    let (cut_off_ones, whole_ones): (Vec<_>, Vec<_>) = known
+        .iter()
+        .filter(|k| !k.file_key.is_empty() && !is_replaced(k))
+        .partition(|k| k.cut_off);
+    let queued_by_key: std::collections::HashMap<&str, &KnownDemo> = cut_off_ones
+        .into_iter()
+        .chain(whole_ones)
+        .map(|k| (k.file_key.as_str(), k))
+        .collect();
+    // The copy to keep for each key, for new files that are no queued demo's.
+    // A queued file comes before a new one.
+    let keeper_rank = |path: &Path| (cut_off(path), row_of(path).is_none(), name_rank(path));
     let mut keeper_by_key: std::collections::HashMap<&str, &Path> =
         std::collections::HashMap::new();
     for (path, key) in &entries {
         let Some(key) = key.as_deref() else { continue };
-        if known_by_path.contains_key(&same_path_key(&path.to_string_lossy()))
-            || queued_by_key.contains_key(key)
-        {
-            continue;
-        }
         keeper_by_key
             .entry(key)
             .and_modify(|best| {
-                if name_rank(path) < name_rank(best) {
+                if keeper_rank(path) < keeper_rank(best) {
                     *best = path;
                 }
             })
             .or_insert(path);
     }
 
+    let is_kept_row = |path: &Path| row_of(path).is_some_and(|q| !is_replaced(q));
     let mut keep = Vec::with_capacity(entries.len());
     let mut keys = Vec::with_capacity(entries.len());
     let mut unchanged = 0;
     let mut copies = Vec::new();
     for (path, key) in &entries {
         let path_text = path.to_string_lossy().into_owned();
-        let queued_key = known_by_path.get(&same_path_key(&path_text));
-        // A queued demo converted in place from protocol 47 (#1553), or put
-        // back by Undo, is the same recording: its highlights still hold.
-        let same_recording = || {
-            queued_key.is_some_and(|q| {
-                !q.is_empty()
-                    && native::utils::demo_hasher::is_same_recording(path, q) == Some(true)
-            })
-        };
-        if key.as_deref().is_some_and(|k| queued_key == Some(&k)) || same_recording() {
+        let queued = row_of(path);
+        if key.is_some() && is_kept_row(path) {
             unchanged += 1;
             continue;
         }
         // The original an in-place convert kept beside its converted demo
         // (#1553) is that recording again: a copy, never a second demo.
-        if queued_key.is_none()
+        if queued.is_none()
             && let Some(p) = native::patch::protocol47_files::kept::converted_partner(path)
         {
             let same_as = p.to_string_lossy().into_owned();
-            let queued = known_by_path.contains_key(&same_path_key(&same_as));
+            let partner_queued = known_by_path.contains_key(&same_path_key(&same_as));
             copies.push(ScanCopy {
                 path: path_text,
                 same_as,
-                queued,
+                queued: partner_queued,
                 kept_original: true,
             });
             continue;
         }
         // A queued path that changed on disk is a rescan, never a copy.
-        if queued_key.is_none()
+        if queued.is_none()
             && let Some(k) = key.as_deref()
         {
-            if let Some(same_as) = queued_by_key.get(k) {
+            if let Some(same_as) = queued_by_key.get(k).filter(|q| !is_fuller(path, q)) {
                 copies.push(ScanCopy {
                     path: path_text,
-                    same_as: same_as.to_string(),
+                    same_as: same_as.path.clone(),
                     queued: true,
                     kept_original: false,
                 });
@@ -682,7 +718,7 @@ fn skip_known(
                 copies.push(ScanCopy {
                     path: path_text,
                     same_as: keeper.to_string_lossy().into_owned(),
-                    queued: false,
+                    queued: is_kept_row(keeper),
                     kept_original: false,
                 });
                 continue;

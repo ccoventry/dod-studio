@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+  Minimal harness for clip_relink.js's list of the videos still not found
+  (#1866): the Render tab's Find Moved Videos button and its bar (copied from
+  index.html), and a take index with two renders, the way main.js hands it
+  the open project's. A test controls the scan by registering a
+  `relink_rendered_clips` handler on window.__mockInvokeHandlers before load.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>clip_relink.js still-not-found test harness</title>
+</head>
+<body>
+  <button id="find-moved-videos-btn">Find Moved Videos</button>
+  <div id="find-moved-progress" class="progress-bar-container" hidden><div class="progress-bar-fill" style="width: 0%;"></div></div>
+  <p id="find-moved-status"></p>
+  <button id="find-moved-cancel-btn" hidden>Cancel</button>
+  <div id="toast-container"></div>
+
+  <script type="module">
+    import { startClipRelink } from '/src/clip_relink.js';
+    import { recordRender, projectRenderedVideos } from '/src/take_renders.js';
+
+    const index = { 'session_a/chain_00_b0': ['demo.dem#1#100#400'], 'session_a/chain_01_b0': ['demo.dem#2#500#900'] };
+    const render = (started, path) => ({ started_unix_ms: started, stream: 'all', codec: 'prores', fps: 60, outcome: 'finished', output_path: path });
+    recordRender(index, 'session_a/chain_00_b0', render(1000, 'E:\\Unsorted\\dyelife_row11.mov'));
+    recordRender(index, 'session_a/chain_01_b0', render(2000, 'E:\\Unsorted\\gskill_row12.mov'));
+    window.__takeIndex = index;
+    window.__dirty = 0;
+    window.__listedVideos = () => projectRenderedVideos(window.__takeIndex).map((v) => v.output_path);
+
+    startClipRelink({ getTakeIndex: () => window.__takeIndex, markDirty: () => { window.__dirty += 1; } });
+    window.__harnessReady = true;
+  </script>
+</body>
+</html>

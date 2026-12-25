@@ -45,7 +45,14 @@
     window.__demo = demo;
     initThemedConfirm();
     initDetailPane(() => [demo], () => {}, () => {});
-    createWatchInGame({ getState: () => ({ targetDrives: ['D:\\captures'] }) });
+    // Stands in for local_copies.js's offerFor (#1993): window.__offer, when
+    // set, gets the demo and resolves whether to go on.
+    window.__offered = [];
+    const offerLocalCopies = async (path) => {
+      window.__offered.push(path);
+      return window.__offer ? window.__offer(demo) : true;
+    };
+    createWatchInGame({ getState: () => ({ targetDrives: ['D:\\captures'] }), offerLocalCopies });
     window.__render = () => renderDetailView(demo, 0);
     window.__render();
     window.__harnessReady = true;
