@@ -1,6 +1,6 @@
 # The analyzer cache's field paths at this SCHEMA_VERSION: see
 # analysis/src/cache/shape_tests.rs before changing this file.
-schema_version 23
+schema_version 24
 entry .analysis.demo_info.damage.byte_offset
 entry .analysis.demo_info.damage.bytes_unread
 entry .analysis.demo_info.damage.frame_index
@@ -17,6 +17,7 @@ entry .analysis.demo_info.peak_packet_entities
 entry .analysis.demo_info.playback_frames
 entry .analysis.demo_info.playback_time
 entry .analysis.demo_info.server_info_map_checksum
+entry .analysis.demo_info.stall_stop_secs
 entry .analysis.state.allies_are_british
 entry .analysis.state.capture_areas.attackers[].count
 entry .analysis.state.capture_areas.attackers[].point
