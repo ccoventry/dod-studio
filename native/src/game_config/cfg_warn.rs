@@ -27,10 +27,10 @@ pub(crate) fn warn_about_game_cfgs(config: &PatcherConfig) {
 /// times, which is how a warning worth reading becomes one nobody reads.
 /// Keyed by the whole line as well as the folder, not only by what the
 /// configs set: the line also names the ring and FOV the batch uses, and
-/// those follow Initial Commands and Flush Decals too. Each batch reads the
-/// configs afresh (#2300), so anything the line states that changed between
-/// batches is written again in the next one, and a folder whose configs set
-/// nothing clears its mark.
+/// those follow Initial Commands and Studio's own ring and FOV settings too.
+/// Each batch reads the configs afresh (#2300), so anything the line states
+/// that changed between batches is written again in the next one, and a
+/// folder whose configs set nothing clears its mark.
 fn game_cfgs_line_once(config: &PatcherConfig) -> Option<String> {
     let dir = game_dir_for(config)?;
     let line = found_text(&cfg_scan::scan_cached(&dir)).map(|found| game_cfgs_line(config, &found));
@@ -339,13 +339,25 @@ mod tests {
     }
 
     #[test]
-    fn turning_flush_decals_off_between_batches_writes_the_line_again() {
-        let (_root, mut config) = game_with_movie_cfg("cfg_warn_flush_off", "r_decals 300\n");
+    fn studios_ring_changed_between_batches_writes_the_line_again() {
+        // #2307's review: with Flush Decals off no line is written at all
+        // (`prepare_flushed_source` returns first), but Studio's own ring can
+        // change between batches. The configs state no `r_decals`, so the ring
+        // clause is Studio's pin.
+        let (_root, mut config) = game_with_movie_cfg("cfg_warn_studio_ring", "mirv_fov 100\n");
         let first = game_cfgs_line_once(&config).expect("first batch writes the line");
+        assert!(
+            first.contains(&messages::game_cfgs_ring_pinned_by_studio("r_decals 128")),
+            "{first}"
+        );
 
-        config.decal_flush = false;
-        let second = game_cfgs_line_once(&config).expect("the ring clause changed");
-        assert_ne!(first, second);
+        config.decal_ring_limit = 256;
+        let second =
+            game_cfgs_line_once(&config).expect("Studio's ring changed, so the line is new");
+        assert!(
+            second.contains(&messages::game_cfgs_ring_pinned_by_studio("r_decals 256")),
+            "{second}"
+        );
     }
 
     #[test]
