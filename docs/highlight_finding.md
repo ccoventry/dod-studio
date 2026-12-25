@@ -68,40 +68,50 @@ packet with a hole on the victim decides, up to 75 ms before the kill's: 45 ms i
 MG42 and MG34.
 
 **Measured 2026-12-24** without the game, on three sets of POV demos (28, 33 and 36, a few of them in two
-sets) and 28 HLTV demos, before the look-back grew from one packet and 45 ms. The longer one has not run
-on these demos yet:
+sets) and 28 HLTV demos:
 
 | Checked against | Found |
 |---|---|
-| Kills with a movie note that says they went through something (WSOD25) | 29 of 32 |
-| The same from another set of notes (8 of the kills are in both) | 23 of 29 |
+| Kills with a movie note that says they went through something (WSOD25) | 30 of 33 |
+| The same from another set of notes (some of the kills are in both) | 29 of 31 |
 | Real wallshots among 26 HLTV kills looked at in game (#449) | 6 of 7 |
 | Kills judged not to be one among those 26 (the 0.15 s rule had flagged all) | 6 of 10 marked, wrongly |
-| The same 733 kills in the players' own demos and in the match's HLTV demo | 730 judged alike |
+| The same 733 kills in the players' own demos and in the match's HLTV demo (one-packet look-back) | 730 judged alike |
 
-It marks 862 of 7,648 gun kills in the HLTV demos.
+It marks 865 of 7,648 gun kills in the HLTV demos and 354 of 3,688 in the 36 POV demos.
 
 - **The six wrong hits.** The map is solid on the bullet's line in all six: a door frame, a corridor wall,
   a corner, two windows and a see-through railing. The bullet did go through something, but a viewer sees
   at least part of the victim.
-- **The nine misses.** Four had both holes more than one packet back: 29, 30, 38 and 66 ms before the
-  kill. That is why the look-back is longer now. In the two POV sets those four are not from, holes like
-  that come 46 to 75 ms before 23 kills and that long after 4. 17 of the 23 are at 46 to 56 ms, which is
-  also the MG42's pace; the count by gun is the next measurement, and so is the StG 44, which can fire
-  rounds about 70 ms apart. The other five have no hole that would show a wall, or the note may mean another kill.
+- **The look-back.** With one packet and 45 ms the rule missed four noted kills whose holes came 29, 30, 38
+  and 66 ms before the kill. The longer one finds them. In the three POV sets it adds 87 kills, 36 of them at
+  46 to 75 ms, all with rifles, the BAR, the StG 44 or a pistol. None is an MG42's or MG34's, so their
+  shorter limit is untested.
+- **The five noted kills it still misses** have no hole that would show a wall, or the note may mean another
+  kill.
 
 A newer packet with only a hole on the victim ends the search, so another player's bullet there can hide a
 wallshot.
 
 **What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never placed,
-a later `DeathMsg`, and holes a recording lost read as `false` too. `true` is not "the victim was hidden":
-the holes on a window, a railing and a wall often all belong to entity 0, the world, so only the map's
-`.bsp` can tell some of them apart, and the analyzer has none.
+a later `DeathMsg`, and holes a recording lost read as `false` too. `true` is not "through a wall": most
+of these bullets clip an edge, and the holes on a window, a railing and a wall often all belong to entity 0,
+the world.
 
-**Ideas measured and left out.** Whether the killer could see the victim does not separate the wrong hits:
-of 48 real ones the rule marks, 12 had part or most of the victim in view, and two of the six wrong ones had
-none. Asking the map how far the bullet's line is from a clear view (over 4 units) would drop 3 of the 6
-wrong hits and 4 of the 48 real ones; ten judged kills are too few to set such a limit on.
+**With the map (a side script, not in the app).** The map's `.bsp` says what the solid at the hole is and how
+far to the side it ends. Of the 865 HLTV kills, 437 pass within 2 units of an edge. On 32 of them from nine
+demos, judged from in-game pictures before the script's answer was opened:
+
+| The script said | Wall | Corner or door frame | See-through | Open |
+|---|---|---|---|---|
+| Solid, 16 units or more from its edge (8) | 6 | 1 | 0 | 1 |
+| Solid, nearer to its edge (18) | 1 | 12 | 1 | 4 |
+| See-through only (6) | 2 | 0 | 4 | 0 |
+
+The 16 was chosen after seeing these, so it still needs kills it hasn't seen. The noted kills through a door
+are all 8 units or more from its edge, and the noted corners all 4 or less. The script had a crouched
+killer's eyes 10 units too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), which
+matters for how much of the victim shows; that is fixed and has to run again.
 
 ## Alternatives checked
 
