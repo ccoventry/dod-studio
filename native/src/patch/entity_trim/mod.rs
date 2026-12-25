@@ -77,7 +77,7 @@ pub enum Outcome {
 pub enum TrimError {
     /// The demo would not parse.
     Unreadable(String),
-    /// The demo parses, with nothing in it: its end isn't written yet.
+    /// The demo parses, with nothing in its directory's entries.
     NoFrames,
     /// The demo isn't the file that was read any more, or isn't done being
     /// written (`settled_demo`).
@@ -101,12 +101,17 @@ pub enum TrimError {
     /// The trimmed demo did not pass the check it is put through before
     /// anything plays it.
     CheckFailed(String),
+    /// The copy could not be written.
+    NotSaved(String),
     /// The drive the copy goes on hasn't room for it.
     NoRoom {
         folder: std::path::PathBuf,
         free_bytes: u64,
         needed_bytes: u64,
     },
+    /// The copy without the zeros the demo ends in (`zero_tail_copies`) couldn't
+    /// be made: nothing to do with its entities.
+    ZerosNotLeftOut(Box<TrimError>),
     Cancelled,
 }
 
@@ -154,6 +159,8 @@ impl std::fmt::Display for TrimError {
                 *free_bytes,
                 *needed_bytes,
             )),
+            TrimError::NotSaved(why) => f.write_str(why),
+            TrimError::ZerosNotLeftOut(why) => write!(f, "{why}"),
             TrimError::Cancelled => write!(f, "cancelled"),
         }
     }
@@ -200,8 +207,9 @@ pub fn trim_demo(bytes: &[u8], request: TrimRequest<'_>) -> Result<Outcome, Trim
         progress(Step::Reading(read as f32 / total.max(1) as f32));
     })
     .map_err(|e| TrimError::Unreadable(e.to_string()))?;
-    // A file whose end isn't written yet (a download that set its size first)
-    // reads as a demo with nothing in it, which says nothing of its entities.
+    // A directory whose entries hold no frames says nothing of the demo's
+    // entities. A file whose end isn't written yet (a download that set its
+    // size first) has a directory of zeros, which the parser refuses (#2059).
     if demo.directory.entries.iter().all(|e| e.frames.is_empty()) {
         return Err(TrimError::NoFrames);
     }
@@ -426,16 +434,17 @@ mod tests {
         (bytes, out, dropping)
     }
 
-    /// Its size set, its end not written yet: no frames, so no count either.
+    /// Its size set, its end not written yet: its directory is zeros, which
+    /// does not read (#2059), so no count either.
     #[test]
-    fn a_demo_with_no_frames_is_unreadable_not_under_the_limit() {
+    fn a_demo_whose_end_is_zeros_is_unreadable_not_under_the_limit() {
         let mut bytes = fixture();
         let half = bytes.len() / 2;
         bytes[half..].fill(0);
         let outcome = trim(&bytes, 256, &|| false);
         assert!(
-            matches!(outcome, Err(TrimError::NoFrames)),
-            "a count was made"
+            matches!(&outcome, Err(TrimError::Unreadable(_))),
+            "{outcome:?}"
         );
     }
 

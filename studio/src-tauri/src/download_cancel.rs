@@ -1,5 +1,6 @@
 //! The Cancel of a download a click starts (Get WADs, a map download,
-//! #1616). Each download carries a job id the frontend makes
+//! #1616; the HD page's tool download and build, #1712). Each download
+//! carries a job id the frontend makes
 //! (`download_progress.js` `downloadJobId`), and a Cancel stores that id
 //! rather than setting a flag the download clears when it starts: a Cancel
 //! that reaches the backend before the download does still counts, and one

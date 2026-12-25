@@ -208,6 +208,7 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
         length_secs: 12.5,
         kill_offsets_secs: vec![4.0, 9.0],
         sped_up: Vec::new(),
+        lead_secs: None,
     };
     let manifest = CaptureManifest {
         session_id: "session_1".into(),
@@ -773,6 +774,7 @@ fn on_disk(manifest: &CaptureManifest) -> Vec<VerifiedBlock> {
             skipped_by_game: None,
             no_video: false,
             obs_salvaged: false,
+            obs_not_recorded: false,
         })
         .collect()
 }
@@ -1040,6 +1042,7 @@ fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
         length_secs: secs,
         kill_offsets_secs: vec![],
         sped_up: vec![],
+        lead_secs: None,
     };
     for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
         (&whole, Some(plan(3.0))),

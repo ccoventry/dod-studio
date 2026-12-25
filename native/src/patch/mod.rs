@@ -30,9 +30,9 @@ pub const NETWORK_HEADER_ALIGNMENT: usize = 468;
 pub const DIR_ENTRY_SIZE: usize = 92;
 /// The most directory entries the patcher reads: a real demo has two or three,
 /// so a count past this is garbage, and reading it entry by entry would spin
-/// the batch's preparation for minutes (#2148). `demo_split`'s quick walk
-/// refuses the same.
-pub const MAX_DIR_ENTRIES: i32 = 1024;
+/// the batch's preparation for minutes (#2148). The parser's own limit, as the
+/// count's `i32` on disk; `demo_split`'s quick walk refuses the same.
+pub const MAX_DIR_ENTRIES: i32 = dem::demo_parser::MAX_DIRECTORY_ENTRIES as i32;
 pub const SCANNER_SECTION_BOUNDARY: u8 = 5;
 
 // Frame Type Payload Sizes
@@ -61,6 +61,7 @@ pub mod engine;
 pub mod entity_counts;
 pub mod entity_trim;
 pub mod game_dir;
+pub mod handed_demos;
 pub mod highlevel;
 pub mod launch_settings;
 pub mod le_bytes;
@@ -77,6 +78,7 @@ pub mod trimmed_copies;
 pub mod viewdemo_clock;
 pub mod viewdemo_refresh;
 pub mod watch_batch;
+pub mod zero_tail_copies;
 
 // ── Re-export wall ────────────────────────────────────────────────────────────
 // All items below were previously at the top level of patch.rs.

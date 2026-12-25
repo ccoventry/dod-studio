@@ -18,8 +18,8 @@ use crate::capture_manager::{
     CaptureManifest, VerifiedBlock, record_capture_settings, verify_capture_takes_settling,
 };
 use crate::catch_up_takes::{
-    apply_console_log, apply_obs_take_states, apply_unfinished_takes, follow_moved_takes,
-    read_console_log,
+    apply_console_log, apply_obs_not_recorded, apply_obs_take_states, apply_unfinished_takes,
+    follow_moved_takes, read_console_log,
 };
 use native::log_markdown;
 use serde::Serialize;
@@ -93,6 +93,8 @@ fn catch_up_one(
     follow_moved_takes(&mut manifest);
     // The batch ended long ago: no take is still being flushed.
     let mut blocks = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    // Before the console log: a clip OBS did not record has no partial take.
+    apply_obs_not_recorded(&manifest, &mut blocks);
     apply_console_log(&manifest, &mut blocks, log, log_path);
     apply_unfinished_takes(&manifest, &mut blocks);
     apply_obs_take_states(&manifest, &mut blocks);

@@ -20,7 +20,7 @@ import { isListedFolder } from './game_folder.js';
 import { createMovieCopy } from './movie_copy_ui.js';
 import { refreshPathWarnings, refreshHlaeFfmpegStatus, linkHlaeToFfmpeg } from './config_wiring.js';
 import { switchNavTab, setCaptureDetailSubtab } from './nav.js';
-import { staleIni } from './hlae_ffmpeg_status.js';
+import { staleIni, overrideIsSet } from './hlae_ffmpeg_status.js';
 import { setupChecklist, shouldOpenSetupAtLaunch, engineBuild, stepIndex } from './setup_checklist.js';
 import { renderSetupCard } from './setup_card.js';
 import { prefillSingleInstall } from './install_picker.js';
@@ -108,7 +108,7 @@ export function createSetup({
         // A picked path that is not there says so, naming it (#1658); with
         // nothing picked, an empty row is the PATH message.
         const picked = value('#ffmpeg-override-path-input').trim();
-        const named = picked && picked.toLowerCase() !== 'ffmpeg';
+        const named = overrideIsSet(picked);
         appFfmpegProblem = result?.app_ffmpeg || named ? (result?.app_ffmpeg_problem || null) : null;
         hlaeBundledFfmpeg = result?.state?.state === 'bundled' ? (result.state.path || null) : null;
         hlaeStaleIni = staleIni(result);

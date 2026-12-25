@@ -25,6 +25,9 @@
 //! Studio window lists its highlights at once instead of asking Studio to
 //! read the copy again. The entry keeps the original's file info, so Studio's
 //! list of analysed demos shows the demo once, by its own name.
+//!
+//! A demo under the limit whose end is zeros plays from a copy too, one
+//! without them (`zero_tail_copies`).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -36,6 +39,7 @@ use crate::patch::entity_trim::{
     MapProps, Outcome, Step, Tier, TrimError, TrimRequest, Trimmed, target_for, trim_demo,
 };
 use crate::patch::settled_demo::{CheckedDemos, check_settled};
+use crate::patch::zero_tail_copies::copy_without_zeros;
 
 /// Under `%LOCALAPPDATA%\dod-studio`.
 pub const COPIES_DIR: &str = "trimmed_demos";
@@ -48,7 +52,7 @@ pub const KEEP_COPIES: usize = 8;
 /// Written beside each copy: the [`map_tag`] of the map it was made with.
 const MAP_MARKER: &str = "map";
 /// [`map_tag`] when the map's `.bsp` isn't there to read.
-const NO_MAP_TAG: &str = "none";
+pub(super) const NO_MAP_TAG: &str = "none";
 /// Each copy's name: the original's stem with this after it.
 pub const COPY_SUFFIX: &str = "_trimmed";
 
@@ -85,7 +89,7 @@ impl Engine {
 pub enum Playable {
     /// The original: no snapshot is over the engine's limit.
     Original,
-    /// A trimmed copy at `path`. `made` is false when an earlier batch or
+    /// A trimmed copy at `path`, or one without the zeros the demo ends in. `made` is false when an earlier batch or
     /// preview made it.
     Copy { path: PathBuf, made: bool },
 }
@@ -171,6 +175,9 @@ impl Folders {
 /// written (`settled_demo`), is over the limit and can't be trimmed safely, or
 /// its copy has no room on the drive; the caller must not play it then.
 ///
+/// One that would play as it is but ends in zeros (a copy that stopped at full
+/// size, #2059) plays from a copy without them (`zero_tail_copies`).
+///
 /// A demo that plays as it is is added to `originals`, which the caller checks
 /// again just before the game is told to play.
 pub fn prepare_playable(
@@ -203,10 +210,14 @@ pub fn prepare_playable_in(
     // meanwhile is never believed.
     let id = FileId::of(demo).ok_or_else(|| could_not_be_opened(demo))?;
     let playable = playable_file(folders, demo, &id, engine, cancel, progress)?;
-    if playable == Playable::Original {
-        originals.add(demo, id);
+    if playable != Playable::Original {
+        return Ok(playable);
     }
-    Ok(playable)
+    if let Some((path, made)) = copy_without_zeros(folders, demo, &id)? {
+        return Ok(Playable::Copy { path, made });
+    }
+    originals.add(demo, id);
+    Ok(Playable::Original)
 }
 
 fn could_not_be_opened(demo: &Path) -> TrimError {
@@ -444,9 +455,9 @@ fn save_map_marker(path: &Path, map_tag: &str) {
 /// The marker is written only when these bytes became the copy: a copy the
 /// game held open stays the one made with its own map, and a marker naming
 /// the new map beside it would have it reused with the wrong map for good.
-fn store_copy(path: &Path, bytes: &[u8], map_tag: &str) -> Result<(), TrimError> {
+pub(super) fn store_copy(path: &Path, bytes: &[u8], map_tag: &str) -> Result<(), TrimError> {
     let saved = save_copy(path, bytes).map_err(|e| {
-        TrimError::CheckFailed(crate::messages::trimmed_copies::could_not_be_saved(
+        TrimError::NotSaved(crate::messages::trimmed_copies::could_not_be_saved(
             path.display(),
             e,
         ))
@@ -460,7 +471,7 @@ fn store_copy(path: &Path, bytes: &[u8], map_tag: &str) -> Result<(), TrimError>
 /// `Err` when the drive `copy` goes on hasn't `needed_bytes` free with
 /// [`FREE_SPACE_HEADROOM_BYTES`](crate::shared::movie_copy::FREE_SPACE_HEADROOM_BYTES) to spare. A drive whose free space can't be
 /// told is let through: the write itself still fails cleanly.
-fn check_room(copy: &Path, needed_bytes: u64) -> Result<(), TrimError> {
+pub(super) fn check_room(copy: &Path, needed_bytes: u64) -> Result<(), TrimError> {
     // The free-space query wants a folder that exists.
     let Some(folder) = copy.ancestors().skip(1).find(|p| p.is_dir()) else {
         return Ok(());
