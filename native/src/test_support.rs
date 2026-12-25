@@ -244,8 +244,9 @@ mod tests {
         std::fs::write(target.join("kept"), b"x").unwrap();
         {
             let holder = Scratch::new("test_support_junction_holder");
-            crate::sys::junction::create(&holder.join("_route_0"), &target).unwrap();
-            assert!(holder.join("_route_0").join("kept").exists());
+            let link = holder.join("_dodstudio_capture_link_0");
+            crate::sys::junction::create(&link, &target).unwrap();
+            assert!(link.join("kept").exists());
         }
         assert!(
             target.join("kept").exists(),
