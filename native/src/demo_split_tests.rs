@@ -498,27 +498,40 @@ fn split_names_match_the_table_the_studio_matches_pieces_by() {
     }
 }
 
-/// `ci_fixture.dem` with its directory count zeroed, as a zero-filled
-/// directory reads (#2059's file shape, #2148).
+/// `ci_fixture.dem` with its directory count zeroed and every frame whole
+/// (#2148).
 fn with_empty_directory(mut bytes: Vec<u8>) -> Vec<u8> {
     let directory = usize::try_from(dod::le::i32_at(&bytes, 540).unwrap()).unwrap();
     bytes[directory..directory + 4].copy_from_slice(&0i32.to_le_bytes());
     bytes
 }
 
-/// The strict parse accepts such a directory and gives a demo with no
-/// entries: its maps are none rather than a read of an entry that isn't
-/// there.
-#[test]
-fn a_demo_whose_directory_lists_nothing_has_no_maps() {
-    let demo = dem::open_demo_from_bytes(&with_empty_directory(ci_fixture()))
-        .expect("the strict parse accepts a count of 0");
-    assert!(demo.directory.entries.is_empty());
-    assert!(segments(&demo).is_empty());
+/// The error for the demo in `bytes`: where it breaks, and to repair it.
+fn asks_for_repair(bytes: &[u8]) -> String {
+    let hole = analysis::repair::find_first_hole(bytes).expect("a break to repair");
+    crate::messages::repair::split_needs_repair(&analysis::integrity::clock(hole.after_secs))
 }
 
-/// The quick walk refuses a count of 0, and the full parse it falls back to
-/// says why the maps can't be found instead of listing none.
+/// A copy that stopped after Windows gave the file its full size (#2059): the
+/// directory is among the zeros, but the recording itself breaks where they
+/// start, so the split says where and points at the repair.
+#[test]
+fn the_maps_of_a_copy_that_stopped_at_full_size_ask_for_a_repair() {
+    let mut bytes = ci_fixture();
+    let stopped = bytes.len() * 2 / 3;
+    bytes[stopped..].fill(0);
+    assert!(quick_segments(&bytes).is_none());
+    let dir = crate::test_support::Scratch::new("split_stopped_copy_maps");
+    let demo = dir.path().join("stopped.dem");
+    std::fs::write(&demo, &bytes).unwrap();
+    let err = quick_demo_segments(&demo).unwrap_err();
+    assert_eq!(err, asks_for_repair(&bytes));
+    assert_eq!(demo_segments(&demo).unwrap_err(), err);
+}
+
+/// The quick walk and the full parse it falls back to both refuse a count of
+/// 0, and the error points at the repair, which writes a new directory
+/// (#1983).
 #[test]
 fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
     let bytes = with_empty_directory(ci_fixture());
@@ -527,7 +540,7 @@ fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
     let demo = dir.path().join("empty.dem");
     std::fs::write(&demo, &bytes).unwrap();
     let err = quick_demo_segments(&demo).unwrap_err();
-    assert_eq!(err, crate::messages::demo_split::demo_directory_is_empty());
+    assert_eq!(err, asks_for_repair(&bytes));
     assert_eq!(demo_segments(&demo).unwrap_err(), err);
 }
 
@@ -537,10 +550,11 @@ fn the_maps_of_a_demo_whose_directory_lists_nothing_are_an_error() {
 fn splitting_a_demo_whose_directory_lists_nothing_fails_and_writes_nothing() {
     let dir = crate::test_support::Scratch::new("split_empty_directory_split");
     let demo = dir.path().join("empty.dem");
-    std::fs::write(&demo, with_empty_directory(ci_fixture())).unwrap();
+    let bytes = with_empty_directory(ci_fixture());
+    std::fs::write(&demo, &bytes).unwrap();
     let err = split_file_with_progress(&demo, Keep::AtLeast(60.0), &[], &mut |_| {})
         .expect_err("nothing to split");
-    assert_eq!(err, crate::messages::demo_split::demo_directory_is_empty());
+    assert_eq!(err, asks_for_repair(&bytes));
     let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
     assert_eq!(files.len(), 1, "only the demo itself");
 }
