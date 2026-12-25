@@ -103,7 +103,8 @@ pub(super) struct TakeFacts {
     /// segment can't start at a frame of (an OBS MP4, an AVI with no rate).
     pub(super) pictures: Option<(Pictures, FrameRate)>,
     /// The take's wav length; `None` without a wav (an OBS take, whose sound
-    /// is in its video) or with one whose header can't be read.
+    /// is in its video, or a take with no sound, #2300) or with one whose
+    /// header can't be read.
     pub(super) wav_seconds: Option<f64>,
 }
 
@@ -160,7 +161,8 @@ fn joins_cleanly(codec: RenderCodec, is_hud: bool) -> bool {
 
 /// The segments this render is cut into, or `None` to render it in one
 /// piece: a codec that doesn't join cleanly, a picture a segment can't
-/// start at a frame of, no wav (an OBS take), a take of up to
+/// start at a frame of, no wav (an OBS take, or a take with no sound,
+/// #2300, whose silent track renders in one piece), a take of up to
 /// [`ONE_PIECE_UP_TO_SEGMENTS`] segments, or a wav shorter than the
 /// picture by more than a frame (one piece trims the picture to the sound
 /// with `-shortest`; segments would keep it all).
@@ -644,6 +646,7 @@ mod tests {
             video_file: video.map(str::to_string),
             alpha_folder: hud.then(|| "hudalpha".to_string()),
             partial: None,
+            has_no_sound: false,
         }
     }
 
