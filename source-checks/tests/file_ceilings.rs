@@ -133,8 +133,13 @@ const CEILINGS: &[(&str, usize)] = &[
     // the user-message parsers, all after its `mod tests;` at the top, which
     // hid them from the count. One job, the demo's message formats.
     ("dod/src/lib.rs", 2061),
-    // `native`.
-    ("native/src/game_config/cfg_scan.rs", 1300),
+    // `native`. cfg_scan.rs raised from 1300 to 1411 (1370 plus 3%) by the
+    // userconfig.cfg fix (part of #2273): `ENTRY_POINTS`' doc comment says why
+    // that file is followed through an `exec`, not run at start, and why the
+    // list is in run order; `read_config` stops loops per `exec` chain, so a
+    // config exec'd twice is read at both places, and its `Walk` keeps one
+    // copy of each line read twice and bounds files and reads apart.
+    ("native/src/game_config/cfg_scan.rs", 1411),
     // Added by #2172, each at its size plus 3%. messages.rs is the text
     // catalog for every `native` area, so it grows with the app. Raised from
     // 2237 to 2300 by #2121: its two lines on a batch sent to an open game.
