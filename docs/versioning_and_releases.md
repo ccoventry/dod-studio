@@ -120,7 +120,7 @@ After publishing, the run first keeps the symbols as an artifact named `symbols-
 
     python .github/scripts/upload_symbols.py --cli <path to sentry-cli> --root <the folder target is in> --upload
 
-Reports that came in before the symbols did stay as they are.
+Reports that came in before the symbols did stay as they are. Sentry removes symbols that no report has used for 90 days ([its docs](https://docs.sentry.io/platforms/native/data-management/debug-files/)), so a first crash report from an older release can show addresses only.
 
 ## Bumping to a new minor or major version
 

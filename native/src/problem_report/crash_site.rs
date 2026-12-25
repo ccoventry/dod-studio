@@ -65,6 +65,11 @@ const CONTINUED: &str = "   ";
 const DUMP: &str = "   dump ";
 /// What comes before the build's ID, which the hook logs when it starts.
 const BUILD: &str = "goldsrc-hooks build ";
+
+/// What Windows names its dumps of Studio (`dod-studio.exe.<pid>.dmp`).
+const STUDIO_DUMP_PREFIX: &str = "dod-studio.exe.";
+/// What the notice of a panic of Studio's has for an ID, before its time.
+const PANIC_ID_PREFIX: &str = "panic-";
 /// What comes before the fault at the end of a crash's dump line
 /// (`goldsrc-hooks`' `crash_dump::with_fault`).
 const DUMP_FAULT_MARK: &str = "; fault ";
@@ -113,32 +118,54 @@ fn find(logs_dir: &Path, id: &str) -> Option<CrashSite> {
         .get(..8)
         .filter(|d| d.bytes().all(|b| b.is_ascii_digit()))?;
     match word {
-        "crash" => {
-            let block = Block::of_dump(&hook_log(logs_dir, day)?, CRASH, id)?;
-            Some(game_crash(&block))
-        }
-        "hang" => {
-            let block = Block::of_dump(&hook_log(logs_dir, day)?, HANG, id)?;
-            Some(game_freeze(&block))
-        }
+        "crash" => Some(game_crash(&block_that_day(logs_dir, day, CRASH, id)?)),
+        "hang" => Some(game_freeze(&block_that_day(logs_dir, day, HANG, id)?)),
         "panic" => studio_panic(logs_dir, day, id),
         _ => None,
     }
 }
 
-/// The crash a problem report is about: the one in the dump that goes with it,
-/// so that the dump and the place never disagree, or else the one Studio asked
-/// about (`asked_about`, a notice's ID).
+/// The block of the dump `id` in the hook log of `day`. A game that ran past
+/// midnight named its build in the log of the day before.
+fn block_that_day(logs_dir: &Path, day: &str, word: &str, id: &str) -> Option<Block> {
+    let mut block = Block::of_dump(&hook_log(logs_dir, day)?, word, id)?;
+    if block.build.is_none() {
+        let before = NaiveDate::parse_from_str(day, "%Y%m%d").ok()?.pred_opt()?;
+        let log = hook_log(logs_dir, &before.format("%Y%m%d").to_string());
+        block.build = log.and_then(|log| {
+            let messages: Vec<&str> = log.lines().filter_map(hook_message).collect();
+            last_build(&messages)
+        });
+    }
+    Some(block)
+}
+
+/// The build of the hook DLL that wrote the last of `messages`.
+fn last_build(messages: &[&str]) -> Option<String> {
+    let mut newest_first = messages.iter().rev();
+    let id = newest_first.find_map(|message| message.strip_prefix(BUILD))?;
+    Some(id.trim().to_string())
+}
+
+/// The crash a problem report is about: with a dump the one in the dump, so
+/// that the two never disagree, else the one Studio asked about
+/// (`asked_about`, a notice's ID). Windows' dump of Studio itself is of the
+/// panic asked about: a panic ends Studio, and the notice comes at the next
+/// start.
 pub fn of_report(
     logs_dir: &Path,
     asked_about: Option<&str>,
     files: &[ReportFile],
 ) -> Option<CrashSite> {
-    files
-        .iter()
-        .filter(|f| f.kind == ReportFileKind::CrashDump)
-        .find_map(|f| find(logs_dir, &f.name))
-        .or_else(|| find(logs_dir, asked_about?))
+    let dump = files.iter().find(|f| f.kind == ReportFileKind::CrashDump);
+    let id = match dump {
+        Some(dump) if dump.name.to_lowercase().starts_with(STUDIO_DUMP_PREFIX) => {
+            asked_about.filter(|id| id.starts_with(PANIC_ID_PREFIX))?
+        }
+        Some(dump) => &dump.name,
+        None => asked_about?,
+    };
+    find(logs_dir, id)
 }
 
 fn hook_log(logs_dir: &Path, day: &str) -> Option<String> {
@@ -180,11 +207,7 @@ impl Block {
         let fault = messages[end]
             .rsplit_once(DUMP_FAULT_MARK)
             .map(|(_, fault)| fault.trim());
-        let build = above
-            .iter()
-            .rev()
-            .find_map(|message| message.strip_prefix(BUILD))
-            .map(|id| id.trim().to_string());
+        let build = last_build(above);
         let lines: Vec<&str> = above
             .iter()
             .filter_map(|message| message.strip_prefix(word))
@@ -277,9 +300,10 @@ fn places(block: &Block) -> (Option<String>, Option<String>) {
 /// in, since the next one has something else at that offset. Studio can have
 /// been updated since the crash, so its own version doesn't say.
 fn grouped(place: String, build: Option<&str>) -> String {
-    match build {
-        Some(build) if module_of(&place).starts_with(HOOK_MODULE) => format!("{place} in {build}"),
-        _ => place,
+    if module_of(&place).starts_with(HOOK_MODULE) {
+        format!("{place} in {}", build.unwrap_or("an unknown build"))
+    } else {
+        place
     }
 }
 
@@ -474,10 +498,39 @@ mod tests {
             site.unwrap().place,
             "dodstudio_goldsrc_hooks_910.dll+0x12 in 0.10.0+bbbbbbbbb"
         );
+        // No log says which build it was: not that it was the same one.
+        let site = in_hook_log(DUMP, &[crash, &dump, builds[2]]);
+        assert_eq!(
+            site.unwrap().place,
+            "dodstudio_goldsrc_hooks_910.dll+0x12 in an unknown build"
+        );
         // The game's own offsets are the same in every one.
         let in_the_game = "CRASH: access violation (0xc0000005) at hw.dll+0x1 (0x77)";
         let site = in_hook_log(DUMP, &[builds[0], in_the_game, &dump]);
         assert_eq!(site.unwrap().place, "hw.dll+0x1");
+    }
+
+    #[test]
+    fn a_game_that_ran_past_midnight_has_the_build_from_the_day_before() {
+        let dir = Scratch::new("crash_site_midnight");
+        let write = |day: &str, messages: &str| {
+            let name = format!("dodstudio_goldsrc_hooks_{day}.log");
+            std::fs::write(dir.path().join(name), messages).unwrap();
+        };
+        write(
+            "20261130",
+            "[1] [dodstudio_goldsrc_hooks] goldsrc-hooks build 0.10.0+aaaaaaaaa\n",
+        );
+        write(
+            "20261201",
+            "[1] [dodstudio_goldsrc_hooks] CRASH: access violation at dodstudio_goldsrc_hooks.dll+0x12 (0x1)\n\
+             [1] [dodstudio_goldsrc_hooks] CRASH:   dump D:\\d\\crash_20261201_010000_1.dmp (1.0 MB)\n",
+        );
+        let site = find(dir.path(), "crash_20261201_010000_1.dmp").unwrap();
+        assert_eq!(
+            site.place,
+            "dodstudio_goldsrc_hooks.dll+0x12 in 0.10.0+aaaaaaaaa"
+        );
     }
 
     #[test]
@@ -547,6 +600,17 @@ mod tests {
         assert_eq!(site.kind, CrashKind::StudioPanic);
         assert_eq!(site.place, "src-tauri/src/lib.rs:12");
         assert_eq!(find(dir.path(), "panic-20261220-101010"), None);
+        // Windows' dump of Studio, from the same panic, goes with it.
+        let dump = ReportFile {
+            path: dir.path().join("dod-studio.exe.42.dmp"),
+            name: "dod-studio.exe.42.dmp".into(),
+            kind: ReportFileKind::CrashDump,
+            size_bytes: 1,
+            modified_unix_secs: 0,
+            kept_bytes: None,
+        };
+        let asked = Some("panic-20261220-091502");
+        assert_eq!(of_report(dir.path(), asked, &[dump]), Some(site));
     }
 
     #[test]
@@ -593,9 +657,10 @@ mod tests {
         let later = [dump("crash_20261221_1_1.dmp")];
         assert_eq!(place(asked, &later).as_deref(), Some("hw.dll+0x2"));
         assert_eq!(place(None, &later).as_deref(), Some("hw.dll+0x2"));
-        // No log describes Windows' own dump of the game.
-        let windows = [dump("hl.exe.42.dmp")];
-        assert_eq!(place(asked, &windows).as_deref(), Some("hw.dll+0x1"));
+        // No log describes Windows' own dump of the game, which can be of
+        // another crash than the one asked about.
+        assert_eq!(place(asked, &[dump("hl.exe.42.dmp")]), None);
+        assert_eq!(place(asked, &[dump("dod-studio.exe.42.dmp")]), None);
         assert_eq!(place(asked, &[]).as_deref(), Some("hw.dll+0x1"));
         assert_eq!(place(None, &[]), None);
     }
