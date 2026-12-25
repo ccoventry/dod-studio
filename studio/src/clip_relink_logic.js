@@ -6,6 +6,7 @@
 
 import { STRINGS } from './strings.js';
 import { relocateRender } from './take_renders.js';
+import { counted } from './plural.js';
 
 /**
  * The backend request for `videos` (`projectRenderedVideos` order): each
@@ -71,7 +72,7 @@ export function relinkProgressView(event) {
 
 /** The activity-log line for what the scan changed in the project. */
 export function relinkAppliedLine({ moved, notFound, superseded = 0, changed }, total) {
-  return `[clip-relink] project updated: ${moved} of ${total} video(s) found in a new place, ${notFound} not found, ${superseded} replaced by a later render, ${changed} record(s) changed`;
+  return `[clip-relink] project updated: ${moved} of ${counted(total, 'video', 'videos')} found in a new place, ${notFound} not found, ${superseded} replaced by a later render, ${counted(changed, 'record', 'records')} changed`;
 }
 
 /** The result toast's numbers (`findMovedDone`'s): videos a later render
