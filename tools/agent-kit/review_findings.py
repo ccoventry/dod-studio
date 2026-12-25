@@ -11,9 +11,11 @@ you like and only plain notes after it (no second table, stray row, list or code
     | 2 | The release script's date is wrong (unrelated, since #1500) | low | Filed #2273 (1 line) |
     | 3 | A typo in the review report | nit | No effect: the typo is in the report, not the repo |
 
-Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>` (several
-commits as `Fixed in <a>, <b>: <what>`; each must be one of the PR's commits when the caller
-passes them), `Filed #<n>` or `No effect: <reason of three words or more>`. `Filed #1909` and a `No effect:` that says the step has not run yet are refused: a step still to run
+Every cell is filled, and every Outcome is one of `Fixed in <commit>: <what>, test <name>` or
+`Fixed in <commit>: <what>, no test: <reason>` (several commits as `Fixed in <a>, <b>: ...`; each
+must be one of the PR's commits when the caller passes them; the test clause is checked only in a
+comment posted at or after FIXED_IN_TEST_SINCE), `Filed #<n>` or `No effect: <reason of three
+words or more>`. `Filed #1909` and a `No effect:` that says the step has not run yet are refused: a step still to run
 is `Waiting: ...`, which is no outcome. A severity or
 placeholder word ("low", "nit", "owner's call", "TBD") is not an outcome, nor a reason.
 Only issue comments count (review bodies never: GitHub does not say whether a review is
@@ -46,7 +48,17 @@ FILED_CHECKLIST = re.compile(r"filed #1909(?!\d)", re.IGNORECASE)
 WAITING_REASON = re.compile(
     r"^(waiting|waits|awaiting|pending|not (yet )?run|not run yet|still open|to be run|deferred|owner will run|on #1909)\b",
     re.IGNORECASE)
-OUTCOME_HELP = "`Fixed in <commit>: <what>`, `Filed #<n>` or `No effect: <reason>`"
+# A `Fixed in` row names the test that covers the fix, or says why there is none (#2036): a clause
+# `test <name>` (or `tests <a>, <b>`, `e2e test <name>`) or `no test: <reason>` that starts the
+# <what> or follows a comma in it, so it ends the cell (the name or reason runs to the cell's end).
+TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+[`\"'\u201c]?\w", re.IGNORECASE)
+NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
+# A findings comment posted before the test-clause rule merged followed the rule then in force,
+# which let a `Fixed in` row name no test, so it is not checked against the new one (the open PRs'
+# comments stay valid; the owner sweeps the old rows separately).
+FIXED_IN_TEST_SINCE = datetime(2026, 12, 26, tzinfo=timezone.utc)
+OUTCOME_HELP = ("`Fixed in <commit>: <what>, test <name>`, `Fixed in <commit>: <what>, no test: <reason>`,"
+                " `Filed #<n>` or `No effect: <reason>`")
 # The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
 # the noticed list #2273 (docs/pr_rules.md, "Where an unrelated finding goes").
 STANDING_LISTS = frozenset({1909, 1936, 2273})
@@ -157,15 +169,33 @@ def is_separator(row):
     return bool(parts) and all(SEPARATOR_CELL.match(p) for p in parts)
 
 
-def outcome_problem(cell, commits=None):
+def named_test_problem(what):
+    """What is wrong with a `Fixed in` row's <what> (the text after the colon) under the test-clause
+    rule, or None: it must hold `test <name>` or `no test: <reason>` at its start or after a comma."""
+    no_test = NO_TEST_CLAUSE.search(what)
+    if no_test:
+        reason = no_test.group(1).strip().rstrip(".").strip()
+        if not reason or reason.lower() in PLACEHOLDER_REASONS:
+            return "`Fixed in` row's `no test:` needs a reason (for example `no test: docs wording`), not a placeholder"
+        return None
+    if TEST_CLAUSE.search(what):
+        return None
+    return ("`Fixed in` row names no test: end it with `, test <name>` or `, no test: <reason>`"
+            " (for example `no test: docs wording`)")
+
+
+def outcome_problem(cell, commits=None, need_test=True):
     """What is wrong with one Outcome cell, or None. `commits`: the PR's commit hashes, or
-    None to skip that check."""
+    None to skip that check. `need_test`: whether a `Fixed in` row must name its test or say why
+    it has none (False for a comment posted before FIXED_IN_TEST_SINCE)."""
     fixed = FIXED.match(cell)
     if fixed:
         if commits is not None:
             for short in HEX.findall(fixed.group(1)):
                 if not any(full.lower().startswith(short.lower()) for full in commits):
                     return f"Outcome names commit {short}, which is not one of this PR's commits"
+        if need_test:
+            return named_test_problem(cell[cell.index(":", fixed.end(1)) + 1:])
         return None
     if FILED_CHECKLIST.match(cell):
         return "`Filed #1909` is not an outcome: a test step still to run is `Waiting: ...` and the PR waits"
@@ -182,7 +212,7 @@ def outcome_problem(cell, commits=None):
     return f"Outcome is not {OUTCOME_HELP}"
 
 
-def row_problem(row, commits=None):
+def row_problem(row, commits=None, need_test=True):
     """What is wrong with one finding row, or None."""
     parts = cells(row)
     if len(parts) != len(HEADER):
@@ -190,7 +220,7 @@ def row_problem(row, commits=None):
     empty = [name for name, cell in zip(HEADER, parts) if not cell]
     if empty:
         return f"row has an empty {empty[0].capitalize()} cell: {row[:80]}"
-    problem = outcome_problem(parts[-1], commits)
+    problem = outcome_problem(parts[-1], commits, need_test)
     if problem:
         return f"row's {problem}: {row[:80]}"
     return None
@@ -210,8 +240,9 @@ def after_table_problem(rest):
     return None
 
 
-def body_problem(body, commits=None):
-    """What is wrong with a findings comment's text (heading line included), or None."""
+def body_problem(body, commits=None, need_test=True):
+    """What is wrong with a findings comment's text (heading line included), or None.
+    `need_test`: as outcome_problem's."""
     lines = unfenced_lines(body.lstrip("﻿"))[1:]
     # "none" means nothing else at all, code blocks included.
     content = [line.strip() for line, _f in lines if line.strip()]
@@ -228,7 +259,7 @@ def body_problem(body, commits=None):
     if not data:
         return f"`{HEADING}` table has no finding rows (write just \"none\" if there were none)"
     for row in data:
-        problem = row_problem(row, commits)
+        problem = row_problem(row, commits, need_test)
         if problem:
             return f"`{HEADING}` {problem}"
     problem = after_table_problem(rest)
@@ -260,7 +291,8 @@ def small_filed_numbers(comments):
 
 def findings_problem(comments, commits=None):
     """Why the PR's comments don't carry a finished review-findings comment, or None.
-    `commits`: the PR's commit hashes, checked against each `Fixed in`; None skips that."""
+    `commits`: the PR's commit hashes, checked against each `Fixed in`; None skips that. A comment
+    posted at or after FIXED_IN_TEST_SINCE also needs every `Fixed in` row to name its test."""
     newest = newest_findings(comments)
     if not newest:
         return f"has no comment whose first line is `{HEADING}`"
@@ -269,7 +301,7 @@ def findings_problem(comments, commits=None):
             return (f"the newest comment with a findings heading does not have `{HEADING}` as its exact first"
                     " line (another level, case or suffix, or a blank line or text above it); repost it in the"
                     " exact form")
-        problem = body_problem(comment.body, commits)
+        problem = body_problem(comment.body, commits, comment.time >= FIXED_IN_TEST_SINCE)
         if problem:
             return problem
     return None
