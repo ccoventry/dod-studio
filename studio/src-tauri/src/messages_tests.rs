@@ -399,3 +399,17 @@ fn a_dropped_password_command_is_listed_without_its_value() {
         "{line}"
     );
 }
+
+/// A dropped `connect` keeps its address and hides a password after it
+/// (#1955).
+#[test]
+fn a_dropped_connect_is_listed_without_its_password() {
+    let dropped = native::game_config::cfg_scan::demo_filtered_commands(&[
+        "connect 1.2.3.4:27015 password hunter2".to_string(),
+    ]);
+    let line = dropped_when_patched(&dropped).unwrap();
+    assert!(
+        line.contains("`connect 1.2.3.4:27015 <hidden>`") && !line.contains("hunter2"),
+        "{line}"
+    );
+}

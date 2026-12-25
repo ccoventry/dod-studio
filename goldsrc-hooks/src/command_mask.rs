@@ -10,8 +10,14 @@
 //! - a command named like a password ([`is_secret_name`]: `rcon_password`,
 //!   `sv_password`, `rcon`) keeps its name and loses its arguments;
 //! - so does `setinfo` with a key named like one (`setinfo _pw x`);
+//! - `connect` and `listen` keep their address and lose the rest
+//!   (`connect 1.2.3.4:27015 password x`), as the connect guard shows them;
 //! - a quoted argument holding a space or `;` is a command line of its own
-//!   (an `alias` or `bind` body) and is masked by the same rule.
+//!   (an `alias` or `bind` body, or a quoted name such as
+//!   `"rcon_password x"`) and is masked by the same rule;
+//! - so is an unquoted `alias` or `bind` body (from the third argument on,
+//!   which the engine joins into one) and the line `cmd` forwards (from the
+//!   second).
 //!
 //! It errs towards hiding, like the name rule it builds on.
 
@@ -93,16 +99,54 @@ fn args_of(command: &str) -> Vec<Arg> {
     args
 }
 
-/// Which argument names the password, when `command` sets one: the command
-/// itself, or `setinfo`'s key.
+/// The last argument a log shows of `command` when it may carry a password:
+/// the command itself or `setinfo`'s key when they name one, or `connect`'s
+/// and `listen`'s address.
 fn secret_name_at(command: &str, args: &[Arg]) -> Option<usize> {
     let name = &command[args.first()?.inner.clone()];
     if is_secret_name(name) {
         return Some(0);
     }
+    if name.eq_ignore_ascii_case("connect") || name.eq_ignore_ascii_case("listen") {
+        return Some(1);
+    }
     let key = args.get(1)?;
     (name.eq_ignore_ascii_case("setinfo") && is_secret_name(&command[key.inner.clone()]))
         .then_some(1)
+}
+
+/// Where the command line inside `command` starts, for a command whose
+/// unquoted arguments the engine joins into one: an `alias` or `bind` body
+/// (from the third argument), or the line `cmd` forwards (from the second).
+/// None when there is none, or when it is one quoted argument, which
+/// [`masked_quoted`] reads.
+fn joined_line_from(command: &str, args: &[Arg]) -> Option<usize> {
+    let name = &command[args.first()?.inner.clone()];
+    let first = if name.eq_ignore_ascii_case("alias") || name.eq_ignore_ascii_case("bind") {
+        2
+    } else if name.eq_ignore_ascii_case("cmd") {
+        1
+    } else {
+        return None;
+    };
+    let rest = args.get(first..)?;
+    match rest {
+        [] | [Arg { quoted: true, .. }] => None,
+        _ => Some(args[first - 1].end),
+    }
+}
+
+/// A quoted argument's text masked as a command line of its own, when it
+/// holds a space or `;` and sets a password.
+fn masked_quoted(command: &str, arg: &Arg) -> Option<String> {
+    let inner = &command[arg.inner.clone()];
+    if !arg.quoted || !inner.contains(|c: char| c.is_whitespace() || c == ';') {
+        return None;
+    }
+    match masked(inner) {
+        Cow::Owned(hidden) => Some(hidden),
+        Cow::Borrowed(_) => None,
+    }
 }
 
 /// Appends `command` (one, no `;`) masked to `out`; says whether it hid
@@ -111,22 +155,33 @@ fn push_masked(out: &mut String, command: &str) -> bool {
     let args = args_of(command);
     if let Some(at) = secret_name_at(command, &args) {
         if args.len() <= at + 1 {
-            out.push_str(command);
-            return false;
+            let hidden = args.get(at).and_then(|name| {
+                masked_quoted(command, name).map(|hidden| (name.inner.clone(), hidden))
+            });
+            let Some((inner, hidden)) = hidden else {
+                out.push_str(command);
+                return false;
+            };
+            out.push_str(&command[..inner.start]);
+            out.push_str(&hidden);
+            out.push_str(&command[inner.end..]);
+            return true;
         }
         out.push_str(&command[..args[at].end]);
         out.push(' ');
         out.push_str(HIDDEN);
         return true;
     }
+    if let Some(start) = joined_line_from(command, &args) {
+        let rest = masked(&command[start..]);
+        out.push_str(&command[..start]);
+        out.push_str(&rest);
+        return matches!(rest, Cow::Owned(_));
+    }
     let mut changed = false;
     let mut copied = 0;
-    for arg in args.iter().filter(|a| a.quoted) {
-        let inner = &command[arg.inner.clone()];
-        if !inner.contains(|c: char| c.is_whitespace() || c == ';') {
-            continue;
-        }
-        if let Cow::Owned(hidden) = masked(inner) {
+    for arg in &args {
+        if let Some(hidden) = masked_quoted(command, arg) {
             out.push_str(&command[copied..arg.inner.start]);
             out.push_str(&hidden);
             copied = arg.inner.end;
