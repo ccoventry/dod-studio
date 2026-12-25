@@ -535,7 +535,10 @@ Three properties make this work, and two of them are now measured rather than ar
   measured batch, but its *early* portion does not run at real time — the engine is still settling
   out of fast-forward, and that span consistently measured shorter in wall-clock than its demo
   duration. By `AUDIO_SYNC` it has settled. Triggering there also means only ~1s of pre-roll head
-  ends up in the file instead of five, so there is less to trim.
+  ends up in the file instead of five, so there is less to trim. The take's plan counts that head
+  as video (`TakePlan::lead_secs`, read from the clip's own sound-flush and record-start ticks), so
+  the Render tab's length and kill checks expect it rather than calling a good take a second long
+  (#2357).
 - **Stopping on the echo removes the design's one shaky assumption.** The timer needed demo time to
   track wall clock exactly. It does in the mean, but with **σ ≈ 0.14s** on a 1.0s span — and not
   every block gets the full lead (two of seventeen were clamped, at 454 and 81 ticks, where blocks
