@@ -42,6 +42,10 @@ use crate::hlcr::take_length::{SHORT_MIN_SECONDS, SHORT_SHARE};
 /// that rounding from being a warning while a real miss is far more.
 pub const KILL_MARGIN_SECS: f64 = 0.1;
 
+/// How many frames late a sped-up stretch starts and ends, on average
+/// ([`TakePlan::as_recorded_at`]).
+const LATE_FRAMES: f64 = 1.5;
+
 /// What one recording block was planned to hold.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TakePlan {
@@ -67,6 +71,29 @@ pub struct TakePlan {
     /// get. Not written when `None`, so such a plan keeps its old file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_secs: Option<f64>,
+    /// The block's kills with what each was, for the kill times a render
+    /// carries (`kill_times`, part of #2067): once each, two kills of one
+    /// bullet included, where `kill_offsets_secs` holds one entry per frame
+    /// of a merged block. Empty in every plan written before it, and when the
+    /// video's start isn't known well enough to place them
+    /// (`builder::planned_kills::drop_unplaceable`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kills: Vec<PlannedKill>,
+}
+
+/// One kill of a take.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PlannedKill {
+    /// Seconds of demo time from the recording's first frame, as in
+    /// `kill_offsets_secs`; [`TakePlan::video_secs`] places it in the video.
+    pub at_secs: f64,
+    /// The demo says it was a headshot (`analysis::Headshot::Yes`): false
+    /// when it wasn't and when the demo can't tell.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub headshot: bool,
+    /// The weapon as the highlight names it; empty when it names none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub weapon: String,
 }
 
 /// One stretch of a recording played faster than real time.
@@ -96,6 +123,29 @@ impl TakePlan {
             })
             .sum();
         self.lead_secs.unwrap_or(0.0) + demo_secs - saved
+    }
+
+    /// This plan as HLAE records it at `fps`: each end of a sped-up stretch
+    /// comes about a frame and a half late. Its command runs on the first
+    /// frame past its time (half a frame, on average) and changes the speed
+    /// from the frame after. The last frames of a stretch at 4x are four
+    /// frames of demo time each, so every stretch takes a little more off the
+    /// video: 0.06 s at 4x and 60 fps (measured: 0.05 s over 13 of them).
+    ///
+    /// An OBS plan (one with a lead-in) stays as it is. The game's own frame
+    /// rate decides it there, which no file says; measured with OBS at 60 fps,
+    /// kills after three stretches at 4x were right on one game build and up
+    /// to 0.1 s early on the other.
+    pub fn as_recorded_at(&self, fps: f64) -> Self {
+        let mut plan = self.clone();
+        if fps.is_finite() && fps > 0.0 && self.lead_secs.is_none() {
+            let late = LATE_FRAMES / fps;
+            for stretch in &mut plan.sped_up {
+                stretch.from_secs += late;
+                stretch.to_secs += late * stretch.speed;
+            }
+        }
+        plan
     }
 
     /// The video's planned length in seconds, its lead-in included.
@@ -160,6 +210,7 @@ pub fn plan_for_block(
         kill_offsets_secs,
         sped_up: Vec::new(),
         lead_secs: None,
+        kills: Vec::new(),
     })
 }
 
@@ -215,6 +266,7 @@ mod tests {
             kill_offsets_secs: kills.to_vec(),
             sped_up: Vec::new(),
             lead_secs: None,
+            kills: Vec::new(),
         }
     }
 
@@ -342,6 +394,37 @@ mod tests {
         assert_eq!(length_mismatch(&p, 60.0, 1140), None);
         // The gap recorded at real time: 28 s against 19.
         assert!(length_mismatch(&p, 60.0, 28 * 60).is_some());
+    }
+
+    /// Without it a kill after three gaps is 0.15 s too late, and a good take
+    /// with five reads as too short.
+    #[test]
+    fn a_stretch_ends_late_as_recorded_which_shortens_the_video_more() {
+        let off_by = |gaps: usize, speed: f64, fps: f64| {
+            let mut p = plan(110.0, &[]);
+            p.sped_up = [10.0, 30.0, 50.0, 70.0, 85.0][..gaps]
+                .iter()
+                .map(|&from_secs| SpedUp {
+                    from_secs,
+                    to_secs: from_secs + 12.0,
+                    speed,
+                })
+                .collect();
+            p.video_length_secs() - p.as_recorded_at(fps).video_length_secs()
+        };
+        for (gaps, speed, fps, expected) in [
+            (0, 4.0, 60.0, 0.0),
+            (1, 4.0, 60.0, 0.056),
+            (5, 4.0, 60.0, 0.281),
+            (5, 4.0, 120.0, 0.141),
+            (1, 16.0, 60.0, 0.352),
+        ] {
+            let off = off_by(gaps, speed, fps);
+            assert!((off - expected).abs() < 0.001, "{gaps} at {speed}x: {off}");
+        }
+        let mut obs = ramped();
+        obs.lead_secs = Some(1.0);
+        assert_eq!(obs.as_recorded_at(60.0), obs);
     }
 
     #[test]
