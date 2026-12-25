@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use native::problem_report::crash_site;
 use native::problem_report::delivery::{self, Delivery};
 use native::problem_report::envelope::{ReportId, ReportKind, ReportPlace};
 use native::problem_report::outbox::{Outbox, WaitingReport};
@@ -42,6 +43,8 @@ pub struct SendRequest {
     kind: ReportKind,
     place: Option<ReportPlace>,
     versions: ReportVersions,
+    /// The crash Studio asked about, by its notice's ID.
+    crash_id: Option<String>,
     paths: Vec<PathBuf>,
 }
 
@@ -62,11 +65,22 @@ pub async fn prepare_report(app: AppHandle, request: SendRequest) -> Result<Read
         let files = report_cmd::files_still_there(&request.paths)?;
         native::log_markdown(&msg::readying(files.len()));
         let started = Instant::now();
+        let crash = (request.kind == ReportKind::Problem)
+            .then(|| {
+                crash_site::of_report(
+                    &report_cmd::sources().logs_dir,
+                    request.crash_id.as_deref(),
+                    &files,
+                    &request.versions.studio,
+                )
+            })
+            .flatten();
         let report = OutgoingReport {
             report_text: &request.report_text,
             kind: request.kind,
             place: request.place,
             versions: &request.versions,
+            crash: crash.as_ref(),
             files: &files,
             identity: &Identity::for_this_pc(),
         };

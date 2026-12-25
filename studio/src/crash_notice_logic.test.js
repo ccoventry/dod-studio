@@ -32,6 +32,7 @@ describe('the crash prompt\'s words', () => {
   it('fills the report with where it happened and the crash\'s own line', () => {
     const game = crashReportForm(GAME, NOW);
     expect(game.where).toBe('game');
+    expect(game.crashId).toBe('crash_1.dmp');
     expect(game.description).toContain('(access violation (0xc0000005) at client.dll+0x225cc)');
     expect(crashReportForm(STUDIO, NOW).where).toBe('studio');
     expect(crashReportForm({ ...GAME, detail: null }, NOW).description).not.toContain('()');

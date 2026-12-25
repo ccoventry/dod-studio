@@ -11,6 +11,7 @@ use serde::Serialize;
 use super::bundle::{
     BundleProgress, ReportBundle, ReportError, prepared_report_text, write_sent_zip,
 };
+use super::crash_site::CrashSite;
 use super::envelope::{
     self, Attachment, AttachmentKind, EventDetails, MAX_ENVELOPE_BYTES, ReportId, ReportKind,
     ReportPlace,
@@ -43,6 +44,8 @@ pub struct OutgoingReport<'a> {
     /// `None` for a suggestion.
     pub place: Option<ReportPlace>,
     pub versions: &'a ReportVersions,
+    /// The crash it is about, when the logs say where that was.
+    pub crash: Option<&'a CrashSite>,
     pub files: &'a [ReportFile],
     pub identity: &'a Identity,
 }
@@ -57,6 +60,8 @@ pub struct ReadyReport {
     pub zip_path: PathBuf,
     /// The names of the files that go, a log's or the dump's.
     pub files: Vec<String>,
+    /// Where the crash it is about happened, which goes with it.
+    pub crash: Option<String>,
     /// The crash dump that doesn't fit and stays on this PC.
     pub left_out: Option<LeftOutDump>,
 }
@@ -297,6 +302,7 @@ impl Building<'_> {
             kind: report.kind,
             place: report.place,
             versions: report.versions,
+            crash: report.crash,
         };
         let envelope = envelope::build(self.id, &details, &attachments, chrono::Utc::now());
         let total_bytes = envelope.len() as u64;
@@ -309,6 +315,7 @@ impl Building<'_> {
             total_bytes,
             zip_path: self.zip_path(),
             files: logs.iter().chain(dump).map(|f| f.name.clone()).collect(),
+            crash: report.crash.map(|crash| crash.place.clone()),
             left_out,
         })
     }
@@ -347,6 +354,7 @@ fn read_dump(path: &Path) -> Result<Vec<u8>, ReportError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::problem_report::crash_site::CrashKind;
     use crate::test_support::Scratch;
     use std::io::Read;
 
@@ -385,6 +393,11 @@ mod tests {
                 kind: ReportKind::Problem,
                 place: Some(ReportPlace::Game),
                 versions: &versions(),
+                crash: Some(&CrashSite {
+                    kind: CrashKind::GameCrash,
+                    place: "hw.dll+0x1".into(),
+                    known: None,
+                }),
                 files,
                 identity: &Identity::from_profile(PROFILE),
             },
@@ -442,6 +455,7 @@ mod tests {
         let report = prepare(&ready, &files).unwrap();
         assert_eq!(report.files, ["activity_20261225.md", "crash_1.dmp"]);
         assert_eq!(report.left_out, None);
+        assert_eq!(report.crash.as_deref(), Some("hw.dll+0x1"));
         assert_eq!(
             in_zip(&report.zip_path, "logs/activity_20261225.md"),
             "* Saved a.mp4"

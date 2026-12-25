@@ -65,6 +65,7 @@ export const REPORT_STRINGS = {
     ready: (size) => `Ready to send (${size}). Nothing has been sent yet. It holds:`,
     READY_TEXT: 'What you wrote and the versions above',
     READY_TEXT_AND_DISCORD: 'What you wrote, the versions above and your Discord name',
+    readyCrash: (place) => `Where it crashed or froze: ${place}`,
     READY_CHANGE_NOTE: 'To leave something out, untick it above. Changes you make to the .zip itself are not sent.',
     dumpLeftOut: (name, size, limit) => `${name} (${size}) stays on this PC: it would take the report over the ${limit} that can be sent. Save report… can include it.`,
     SEND_NOW: 'Send now',
