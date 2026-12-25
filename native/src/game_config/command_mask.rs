@@ -4,7 +4,8 @@
 //! text, and a password among them would land there with its value.
 //!
 //! The rule, the same as `goldsrc-hooks`' `command_mask` (both are tested on
-//! `test-fixtures/secret_command_lines.txt`):
+//! `test-fixtures/secret_command_lines.txt`, and `source-checks`'
+//! `command_mask_copies` fails when the code below the imports differs):
 //! - a line holds one command per `;` or line break outside quotes;
 //! - a command named like a password ([`is_secret_name`]: `rcon_password`,
 //!   `sv_password`, `rcon`) keeps its name and loses its arguments;
@@ -140,7 +141,7 @@ fn push_masked(out: &mut String, command: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// `goldsrc-hooks`' copy of the rule is tested on the same list.
+    /// The other crate's copy of the rule is tested on the same list.
     #[test]
     fn the_shared_command_lines_mask_as_listed() {
         let list = include_str!("../../../test-fixtures/secret_command_lines.txt");
