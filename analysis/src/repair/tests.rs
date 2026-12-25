@@ -1209,3 +1209,102 @@ fn a_repair_with_no_holes_loses_zero_seconds_not_minus_zero() {
     assert!(report.seconds_lost().is_sign_positive());
     assert_eq!(format!("{:.0}", report.seconds_lost()), "0");
 }
+
+/// A repaired demo's playback entry closes on its last frame's clock, as the
+/// engine closes one: a demo whose end survived keeps the engine's closing
+/// frame, and one cut off gets the repair's. That one was stamped 0 s, and
+/// Repair & Split read the last map's length from it as 0 and left that map
+/// out (#2368).
+#[test]
+fn a_repaired_demo_closes_on_its_last_frames_clock() {
+    let original = crate::tests_fixture::fixture();
+    let damaged = damaged_fixture(original.len() / 2, 300_000);
+    let (cut, _) = cut_fixture(20);
+    for (name, file) in [("a hole", damaged), ("cut off", cut)] {
+        let outcome = repair(&file).expect("repairs");
+        let RepairOutcome::Repaired { bytes, .. } = outcome else {
+            panic!("{name}: not repaired: {outcome:?}");
+        };
+        let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+        let frames = &demo.directory.entries[1].frames;
+        let [.., last, closing] = &frames[..] else {
+            panic!("{name}: {} playback frames", frames.len());
+        };
+        assert!(
+            matches!(closing.frame_data, FrameData::NextSection),
+            "{name}"
+        );
+        assert!(last.time > 60.0, "{name}: {}", last.time);
+        // The engine stamps its own a moment after the last frame: a demo
+        // whose end survived keeps that one.
+        assert!(
+            (0.0..1.0).contains(&(closing.time - last.time)) && closing.frame >= last.frame,
+            "{name}: closes at {} ({}) after {} ({})",
+            closing.time,
+            closing.frame,
+            last.time,
+            last.frame
+        );
+    }
+}
+
+/// A cut-off file whose last whole frame is one the damage reached, stamped
+/// far ahead: the repair's closing frame takes the clock of the frames
+/// around it, not that one's, or Repair & Split would read the last map as
+/// hours long (#2368).
+#[test]
+fn a_cut_off_demo_closes_on_the_recordings_clock_not_a_damaged_last_frame() {
+    let (mut cut, k) = cut_fixture(20);
+    let end = frame_walk::frames_end(&cut);
+    let (starts, _) = frame_walk::frame_starts(&cut, frame_walk::DEMO_HEADER_SIZE, end);
+    let (damaged, before) = (starts[k - 1], starts[k - 2]);
+    let recording_ends = frame_walk::frame_time(&cut, before).expect("a time");
+    cut[damaged + 1..damaged + 5].copy_from_slice(&50_000f32.to_le_bytes());
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let closing = demo.directory.entries[1].frames.last().expect("frames");
+    assert!(matches!(closing.frame_data, FrameData::NextSection));
+    assert!(
+        (closing.time - recording_ends).abs() < 1.0,
+        "closes at {} after frames at {recording_ends}",
+        closing.time
+    );
+}
+
+/// A sparse recording (a low `fps_max`, a thin HLTV feed) has few frames a
+/// second, so the last couple of dozen span seconds: the closing frame still
+/// takes the last frame's clock, not one a second before it, or Repair &
+/// Split reads the last map short (#2368).
+#[test]
+fn a_sparse_cut_off_demo_closes_on_its_last_frames_clock() {
+    let (mut cut, _) = cut_fixture(20);
+    let end = frame_walk::frames_end(&cut);
+    let e0 = frame_walk::entry0_end(&cut, end).expect("a signon");
+    let (starts, _) = frame_walk::frame_starts(&cut, e0, end);
+    let first = frame_walk::frame_time(&cut, starts[0]).expect("a time");
+    // Ten timed frames a second, from the first playback frame on.
+    let mut last_time = first;
+    for (i, &at) in starts.iter().enumerate() {
+        if cut[at] != frame_walk::NEXT_SECTION && cut[at] != 255 {
+            last_time = first + i as f32 * 0.1;
+            cut[at + 1..at + 5].copy_from_slice(&last_time.to_le_bytes());
+        }
+    }
+    let last_whole = frame_walk::frame_time(&cut, starts[starts.len() - 1]).expect("a time");
+    assert_eq!(last_whole, last_time);
+    let outcome = repair(&cut).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    let demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let closing = demo.directory.entries[1].frames.last().expect("frames");
+    assert!(matches!(closing.frame_data, FrameData::NextSection));
+    assert!(
+        (closing.time - last_whole).abs() < 0.01,
+        "closes at {} after a last frame at {last_whole}",
+        closing.time
+    );
+}
