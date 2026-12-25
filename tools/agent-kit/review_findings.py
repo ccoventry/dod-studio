@@ -55,7 +55,8 @@ TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+[`\"'\u2018\u201c]?\w",
 # Words after `test` that say what happened to tests rather than name one ("test added", "tests
 # pass", "test step 5 now passes"): such a clause names no test.
 NOT_A_TEST_NAME = re.compile(
-    r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?:added|updated|pass|passes|passed|green|run|ran|step|steps|still|now)\b",
+    r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?:added|updated|pass|passes|passed|green|run|ran|step|steps|still|now"
+    r"|covers|covered|ok|fixed|written|included)\b",
     re.IGNORECASE)
 NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # A findings comment posted before the test-clause rule merged followed the rule then in force,

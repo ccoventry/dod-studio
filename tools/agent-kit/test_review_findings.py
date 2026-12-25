@@ -132,7 +132,12 @@ class FixedInTestClauseTests(unittest.TestCase):
                      "Fixed in 1a2b3c4: sorts, tests pass",
                      "Fixed in 1a2b3c4: sorts, test updated",
                      "Fixed in 1a2b3c4: sorts, tests still green",
-                     "Fixed in 1a2b3c4: test step 5 now passes"):
+                     "Fixed in 1a2b3c4: test step 5 now passes",
+                     "Fixed in 1a2b3c4: sorts, test covers it",
+                     "Fixed in 1a2b3c4: sorts, tests ok",
+                     "Fixed in 1a2b3c4: sorts, test fixed",
+                     "Fixed in 1a2b3c4: sorts, test written",
+                     "Fixed in 1a2b3c4: sorts, tests included"):
             with self.subTest(cell=cell):
                 self.assertIn("names no test", self.fixed(cell))
 
