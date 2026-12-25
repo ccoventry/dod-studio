@@ -196,8 +196,8 @@ mod server {
         if pipe == INVALID_HANDLE_VALUE {
             unsafe {
                 crate::debug::report(&format!(
-                    "remote: could not create {name} (error {}); no commands from Studio this session",
-                    GetLastError()
+                    "remote: {}; no commands from Studio this session",
+                    crate::pipe_server::not_made_line(&name, GetLastError())
                 ))
             };
             return;

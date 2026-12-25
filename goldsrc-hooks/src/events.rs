@@ -313,8 +313,8 @@ mod server {
             if pipe == INVALID_HANDLE_VALUE {
                 unsafe {
                     crate::debug::report(&format!(
-                        "events: could not create {name} (error {}); Studio reads qconsole.log instead",
-                        GetLastError()
+                        "events: {}; Studio reads qconsole.log instead",
+                        crate::pipe_server::not_made_line(&name, GetLastError())
                     ))
                 };
                 return;
