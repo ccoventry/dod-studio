@@ -82,7 +82,38 @@ describe('an FFmpeg Override Path that is empty is not blamed', () => {
       const out = hlaeFfmpegStatus(linkedOk, { ffmpegCapture: true, agr: false, override });
       expect(out.text).toBe(`${C.HLAE_FFMPEG_LINKED(TARGET)} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}`);
       expect(out.text).not.toContain("isn't FFmpeg");
+      // A field reading the bare default `ffmpeg` isn't empty.
+      expect(out.text).not.toContain('is empty');
     }
+  });
+
+  it('names the broken FFmpeg found on PATH and why, rather than saying none was found', () => {
+    // An `ffmpeg` on PATH that fails `verify_is_ffmpeg`: the backend gives its
+    // path and the reason, which names it (messages.rs did_not_respond_to_version_flag).
+    const SHIM = 'C:\\shims\\ffmpeg.exe';
+    const why = `${SHIM} did not respond to -version`;
+    const linkedBroken = { ...linkedOk, app_ffmpeg: SHIM, agrees_with_app: false, app_ffmpeg_problem: why };
+    const missingBroken = { ...missing, app_ffmpeg: SHIM, app_ffmpeg_problem: why };
+    for (const override of ['', 'ffmpeg']) {
+      const linked = hlaeFfmpegStatus(linkedBroken, { ...off, override }).text;
+      expect(linked).toBe(`${C.HLAE_FFMPEG_LINKED(TARGET)} ${C.HLAE_FFMPEG_APP_FFMPEG_BROKEN(why)}`);
+      const none = hlaeFfmpegStatus(missingBroken, { ...off, override }).text;
+      expect(none).toBe(`${C.HLAE_FFMPEG_MISSING} ${C.HLAE_FFMPEG_APP_FFMPEG_BROKEN(why)}`);
+      for (const text of [linked, none]) {
+        expect(text).toContain(why);
+        expect(text).toContain('found on PATH');
+        expect(text).not.toContain('none was found');
+        expect(text).not.toContain("isn't FFmpeg");
+      }
+    }
+  });
+
+  it('puts the PATH file in front of a reason that does not name it', () => {
+    const SHIM = 'C:\\shims\\ffmpeg.exe';
+    const reply = { ...linkedOk, app_ffmpeg: SHIM, app_ffmpeg_problem: 'Access is denied. (os error 5)' };
+    expect(hlaeFfmpegStatus(reply, { ...off, override: '' }).text).toBe(
+      `${C.HLAE_FFMPEG_LINKED(TARGET)} ${C.HLAE_FFMPEG_APP_FFMPEG_BROKEN(`${SHIM}: Access is denied. (os error 5)`)}`,
+    );
   });
 
   it('says neither has one when HLAE has none either', () => {

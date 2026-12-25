@@ -34,6 +34,13 @@ export function overrideIsSet(value) {
   return v !== '' && v.toLowerCase() !== 'ffmpeg';
 }
 
+/** The backend's reason a file isn't a working FFmpeg (`verify_is_ffmpeg`)
+ *  names the file nearly always; when it doesn't, put `path` in front so the
+ *  row still says which file was found on PATH. */
+function namingTheFile(why, path) {
+  return why.includes(path) ? why : `${path}: ${why}`;
+}
+
 /**
  * @param {object} result  the `check_hlae_ffmpeg` reply
  * @param {{ ffmpegCapture: boolean, agr: boolean, override?: string }} mode
@@ -44,12 +51,19 @@ export function overrideIsSet(value) {
 export function hlaeFfmpegStatus(result, { ffmpegCapture, agr, override }) {
   const s = result?.state || {};
   const showLink = !!result?.can_link;
-  // The backend reports an unset override with no FFmpeg on PATH as a problem
-  // too, but only a set override can be the wrong program.
-  const badOverride = result?.app_ffmpeg_problem && overrideIsSet(override)
-    ? C.HLAE_FFMPEG_BAD_OVERRIDE(result.app_ffmpeg_problem)
-    : null;
-  const noAppFfmpeg = !!result?.app_ffmpeg_problem && !badOverride;
+  // Only a set override can be the wrong program. With none set, the problem
+  // is the one on PATH: either there is none (the backend reports that as a
+  // problem too), or the file found there doesn't work, and the backend's
+  // reason says how.
+  const problem = result?.app_ffmpeg_problem || null;
+  const set = overrideIsSet(override);
+  const badOverride = problem && set ? C.HLAE_FFMPEG_BAD_OVERRIDE(problem) : null;
+  let appNote = null;
+  if (problem && !set) {
+    appNote = result?.app_ffmpeg
+      ? C.HLAE_FFMPEG_APP_FFMPEG_BROKEN(namingTheFile(problem, result.app_ffmpeg))
+      : C.HLAE_FFMPEG_NO_APP_FFMPEG;
+  }
   // Outranks every message below it, because it questions the thing they are
   // all about: if the hook DLL is not there, capture cannot work regardless of
   // what HLAE's ffmpeg folder contains. Still only a note — an unusual layout
@@ -81,19 +95,14 @@ export function hlaeFfmpegStatus(result, { ffmpegCapture, agr, override }) {
       // real difference and hides the actual problem, and the button would
       // only write the wrong program in.
       if (badOverride) return { text: badOverride, showLink };
-      if (noAppFfmpeg) {
-        return { text: `${C.HLAE_FFMPEG_LINKED(s.target)} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}`, showLink };
-      }
+      if (appNote) return { text: `${C.HLAE_FFMPEG_LINKED(s.target)} ${appNote}`, showLink };
       if (result.agrees_with_app === false && result.app_ffmpeg) {
         return { text: C.HLAE_FFMPEG_DIVERGED(s.target, result.app_ffmpeg), showLink };
       }
       return { text: C.HLAE_FFMPEG_LINKED(s.target), showLink };
     case 'missing':
       if (badOverride) return { text: badOverride, showLink };
-      return {
-        text: noAppFfmpeg ? `${C.HLAE_FFMPEG_MISSING} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}` : C.HLAE_FFMPEG_MISSING,
-        showLink,
-      };
+      return { text: appNote ? `${C.HLAE_FFMPEG_MISSING} ${appNote}` : C.HLAE_FFMPEG_MISSING, showLink };
     default:
       return null;
   }
