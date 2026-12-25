@@ -25,6 +25,8 @@ mod blocks;
 mod helper_cfg;
 pub mod kill_gaps;
 mod passes;
+pub mod planned_kills;
+mod route_links;
 mod safe_stem;
 mod schedule;
 mod speed;
@@ -43,6 +45,8 @@ use helper_cfg::{
     write_helper_cfg,
 };
 use passes::{Pass, plan_batch};
+pub use route_links::batch_capture_links;
+use route_links::{CaptureLinks, OtherBatches, make_capture_links, pick_capture_links};
 #[cfg(test)]
 use safe_stem::NAME_ROOM;
 pub use safe_stem::playdemo_safe_stem;
@@ -78,11 +82,13 @@ pub fn agr_file_name(demo_name: &str, block_index: usize) -> String {
     format!("{demo_name}_b{block_index}.agr")
 }
 
-/// The folder link beside `hl.exe` a block on capture drive `drive_idx` is
-/// written through when each clip keeps the drive the plan gave it: one per
-/// drive, pointing at its session folder ([`make_route_junctions`]).
+/// The first name of the folder link beside `hl.exe` a block on capture
+/// drive `drive_idx` is written through when each clip keeps the drive the
+/// plan gave it: one per drive, pointing at its session folder. A batch
+/// uses the next name when something else has it
+/// ([`route_links::capture_link_name`], #2350).
 pub fn drive_route(drive_idx: usize) -> String {
-    format!("_route_{drive_idx}")
+    route_links::capture_link_name(drive_idx, 1)
 }
 
 /// The folder link beside `hl.exe` a block is written through when the
@@ -100,9 +106,9 @@ pub const TAKE_LINK_PREFIX: &str = "_take_";
 /// How a batch's clips reach their capture drives.
 #[derive(Debug, Clone, Copy)]
 enum Routing<'a> {
-    /// Through each drive's `_route_<N>` link ([`drive_route`]): each clip's
-    /// drive is the plan's.
-    ByDrive,
+    /// Through each drive's capture link, by the name picked for it
+    /// (`links`, [`drive_route`]): each clip's drive is the plan's.
+    ByDrive { links: &'a CaptureLinks },
     /// Through a link of each clip's own beside `hl.exe` in `game_root`
     /// ([`take_link_name`], [`live_routes`]), which Studio may point at
     /// another drive before the clip starts (#1489).
@@ -113,7 +119,7 @@ impl Routing<'_> {
     /// The link name a block's take is written through.
     fn link_name(self, demo_name: &str, block_index: usize, drive_idx: usize) -> String {
         match self {
-            Routing::ByDrive => drive_route(drive_idx),
+            Routing::ByDrive { links } => links.name(drive_idx),
             Routing::PerClip { .. } => take_link_name(demo_name, block_index),
         }
     }
@@ -122,7 +128,7 @@ impl Routing<'_> {
     /// `None` when it writes through its drive's.
     fn own_link(self, name: &str) -> Option<std::path::PathBuf> {
         match self {
-            Routing::ByDrive => None,
+            Routing::ByDrive { .. } => None,
             Routing::PerClip { game_root } => Some(game_root.join(name)),
         }
     }
@@ -139,8 +145,8 @@ impl Routing<'_> {
 ///   argument, converted to UTF-16 and otherwise untouched, straight to
 ///   `_wfopen_s` (the call at `+0x28bfb`). A relative path therefore resolves
 ///   against `hl.exe`'s working directory, which the custom loader leaves at
-///   the game root (`docs/hlae_protocols.md`) — the folder the `_route_N`
-///   junctions are made in.
+///   the game root (`docs/hlae_protocols.md`) — the folder the capture links
+///   are made in.
 /// - **An absolute path cannot get here at all.** GoldSrc's tokenizer splits a
 ///   bare word at `:` (`COM_Parse`; addresses here are the pre-Anniversary
 ///   `hw.dll`'s, `0x1d2b1ae`), so `C:\x.agr` reaches HLAE as `C` — #403's
@@ -275,17 +281,21 @@ pub fn plays_primer(hook_dll: bool) -> bool {
 /// by demo path; a highlight's own `frame_times` stand in otherwise.
 ///
 /// Side effects, in the game's folder: removes the previous batch's cfg
-/// files, writes `dodstudio_helper.cfg`, makes the `_route_<N>` junctions
-/// (or, when each clip routes through its own, its `_take_<demo>_b<N>`
-/// link, [`live_routes`]) and the session folders, and in AGR mode every
-/// block's take folder.
+/// files, writes `dodstudio_helper.cfg`, makes or repoints each capture
+/// drive's link (`route_links`; an older Studio's `_route_<N>` links are
+/// unlinked) or, when each clip routes through its own, its
+/// `_take_<demo>_b<N>` link ([`live_routes`]), and the session folders
+/// (neither in OBS mode, [`RouteLinks`]), and in AGR mode every block's
+/// take folder. A real folder or file with a link's name is never touched:
+/// the link takes the next name.
 /// Logs a warning for rolls shorter than the capture needs, a note for each
 /// Scheduled Command that runs during fast-forward and each post-roll cut at
 /// a demo's end.
 ///
 /// Errors when `game_path` has no parent folder or `primary_media_dir` is
-/// unset (`NotFound`), when a block fits on no capture drive, and when a
-/// folder or the helper cfg can't be made.
+/// unset (`NotFound`), when a block fits on no capture drive, when a drive a
+/// block is routed to gets no capture link (every name taken, or the link
+/// can't be made, #2350), and when a folder or the helper cfg can't be made.
 pub fn build_batch_queue(
     raw_streaks: Vec<CaptureStreak>,
     config: &PatcherConfig,
@@ -296,34 +306,48 @@ pub fn build_batch_queue(
         config,
         global_arrays,
         alloc::plannable_free_bytes,
+        RouteLinks::Make(OtherBatches::now()),
     )
+}
+
+/// Whether a batch's build makes the folder links beside `hl.exe` that the
+/// game records through: each capture drive's link
+/// ([`make_capture_links`]), or a live batch's per-clip links
+/// ([`make_take_links`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RouteLinks {
+    /// A capture batch: they are made, except in OBS mode, where OBS writes
+    /// its own file and the game records nothing through them. Whether
+    /// another batch may be recording decides whether an earlier batch's
+    /// link may be pointed at this one's folder ([`OtherBatches`]).
+    Make(OtherBatches),
+    /// A batch that records nothing (Watch in Game): none is made, so a real
+    /// folder of a link's name beside the game neither stops it nor is
+    /// touched.
+    None,
 }
 
 /// [`build_batch_queue`] for a batch that records nothing: Watch in Game
 /// (#2113), which plays a highlight as its capture would. The plan is the
 /// capture's, but no drive needs room for a take, so none is refused for
-/// lack of it, and the `_route_<N>` junctions and session folders the plan
-/// made under `config.capture_directories` (which the caller points at a
-/// scratch folder of its own) are taken out again at once: the watch's batch
-/// file has no line that records through them (`patch::watch_batch`).
+/// lack of it, and no folder link is made beside the game
+/// ([`RouteLinks::None`]): the watch's batch file has no line that records
+/// through one (`patch::watch_batch`). So a real folder of a link's name
+/// there (#2350) is neither read nor touched by a watch.
 pub fn build_watch_queue(
     raw_streaks: Vec<CaptureStreak>,
     config: &PatcherConfig,
 ) -> Result<Vec<PatchJob>, std::io::Error> {
     // Room on every drive, far from overflowing any sum the planner makes.
     const ROOM: u64 = u64::MAX / 4;
-    let planned = build_batch_queue_with(
+    build_batch_queue_with(
         raw_streaks,
         config,
         &std::collections::HashMap::new(),
         |_| Some(ROOM),
-    );
-    let root = game_root(config);
-    for idx in 0..config.capture_directories.len() {
-        let _ = std::fs::remove_dir(root.join(drive_route(idx)));
-    }
-    remove_take_links(&root);
-    planned.map(|(jobs, _)| jobs)
+        RouteLinks::None,
+    )
+    .map(|(jobs, _)| jobs)
 }
 
 /// [`build_batch_queue`] with each capture directory's free bytes read from
@@ -334,6 +358,7 @@ pub(super) fn build_batch_queue_with(
     config: &PatcherConfig,
     global_arrays: &std::collections::HashMap<std::path::PathBuf, std::sync::Arc<Vec<f32>>>,
     free_of: impl FnMut(&std::path::Path) -> Option<u64>,
+    route_links: RouteLinks,
 ) -> Result<(Vec<PatchJob>, Vec<crate::patch::types::DriveHeadroom>), std::io::Error> {
     let passes = plan_batch(&raw_streaks, config);
     warn_short_rolls(config);
@@ -355,6 +380,21 @@ pub(super) fn build_batch_queue_with(
     }
     drives.note_windows_drive(windows_keep_free);
     let session_dir = make_session_dir(config)?;
+    // OBS mode records through no link: the game only echoes a marker at a
+    // block's start and OBS writes its own file (`helper_cfg`).
+    let route_links = match route_links {
+        RouteLinks::Make(_) if config.capture_mode == crate::patch::CaptureMode::Obs => {
+            RouteLinks::None
+        }
+        other => other,
+    };
+    // Each drive's link name is picked before any clip is routed, since the
+    // helper cfg names it; the links are made once the drives in use are
+    // known, below.
+    let capture_links = match route_links {
+        RouteLinks::Make(others) if !batch_live => pick_capture_links(config, &game_root, others),
+        _ => CaptureLinks::unpicked(),
+    };
 
     let mut helper_cfg = helper_cfg_preamble(config, &dod_dir);
     announce_capture_mode(config);
@@ -388,7 +428,9 @@ pub(super) fn build_batch_queue_with(
                 game_root: &game_root,
             }
         } else {
-            Routing::ByDrive
+            Routing::ByDrive {
+                links: &capture_links,
+            }
         },
     };
     for (job_idx, pass) in passes.into_iter().enumerate() {
@@ -407,13 +449,15 @@ pub(super) fn build_batch_queue_with(
         .iter()
         .flat_map(|j| j.blocks.iter().map(|b| b.drive_index))
         .collect();
-    if batch_live {
-        make_take_links(&jobs)?;
-        crate::log_markdown(&crate::messages::live_routes_on(
-            jobs.iter().map(|j| j.blocks.len()).sum(),
-        ));
-    } else {
-        make_route_junctions(config, &utilized_drives)?;
+    match route_links {
+        RouteLinks::None => {}
+        RouteLinks::Make(_) if batch_live => {
+            make_take_links(&jobs)?;
+            crate::log_markdown(&crate::messages::live_routes_on(
+                jobs.iter().map(|j| j.blocks.len()).sum(),
+            ));
+        }
+        RouteLinks::Make(_) => make_capture_links(capture_links, &utilized_drives)?,
     }
     make_agr_take_folders(config, &jobs)?;
     write_helper_cfg(&dod_dir, &helper_cfg)?;
@@ -688,8 +732,8 @@ fn capture_blocks(
 
 /// The folder a block's take lands in.
 ///
-/// Mirror of the junction target `make_route_junctions` builds, so the two
-/// can't drift: `_route_{drive}` links to `<capture_dir>/<session_id>`, and
+/// Mirror of the junction target `make_capture_links` builds, so the two
+/// can't drift: a drive's capture link points at `<capture_dir>/<session_id>`, and
 /// HLAE writes `<demo_name>_b<block_index>` underneath it. With no capture
 /// directories configured (the drive budget's sentinel), the session dir
 /// under `primary_media_dir`, where output actually lands.
@@ -770,7 +814,8 @@ fn schedule_clips(
             block.record_stop_tick = window.record_stop_tick;
             block.ramped_gaps = ramps.len();
             block.plan = take_plan(&timeline, &window, &cut.kill_frames[i], &ramps, ramp_speed)
-                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode));
+                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode))
+                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
         }
 
         schedule.push_custom_commands(&window, frame_times, streak);
@@ -833,6 +878,26 @@ fn with_recording_lead(
         0.0
     });
     plan
+}
+
+/// `plan` with what each kill of the batch's highlights `sources` was, the
+/// ones the block records (`planned_kills`), on the plan's own clock.
+fn with_kills(
+    plan: crate::hlcr::take_plan::TakePlan,
+    batch: &BatchContext,
+    sources: &[usize],
+    timeline: &kill_gaps::Timeline,
+    window: &ClipWindow,
+) -> crate::hlcr::take_plan::TakePlan {
+    let Some(clock) = timeline.clock else {
+        return plan;
+    };
+    let start = clock.seconds(window.record_start_tick);
+    let highlights = sources.iter().filter_map(|&i| batch.highlights.get(i));
+    crate::hlcr::take_plan::TakePlan {
+        kills: planned_kills::planned_kills(highlights, |tick| clock.seconds(tick) - start),
+        ..plan
+    }
 }
 
 /// Makes every block's take folder ahead of an AGR batch.

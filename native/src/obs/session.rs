@@ -113,10 +113,13 @@ pub struct ObsSession {
     active_since: Option<std::time::Instant>,
     /// When OBS said the recording in progress started, until the clip's
     /// `START_RECORD` marker is held against it.
-    obs_started: Option<std::time::Instant>,
+    obs_started: Option<RecordStarted>,
     /// How late OBS started the recording in progress, once its
     /// `START_RECORD` said so: kept in the take's state file at the stop.
     active_late_ms: Option<u64>,
+    /// The recording in progress's lead-in when it is an odd one
+    /// (`take_state::odd_lead_ms`), kept in the state file the same way.
+    active_lead_ms: Option<u64>,
     /// Scene that was active before the batch switched away, to restore.
     previous_scene: Option<String>,
     /// Profile that was active before the batch switched away, to restore.
@@ -217,6 +220,7 @@ impl ObsSession {
                 active_since: None,
                 obs_started: None,
                 active_late_ms: None,
+                active_lead_ms: None,
                 previous_scene,
                 previous_profile,
                 frame_stats_baseline: None,
@@ -277,7 +281,10 @@ impl ObsSession {
     /// hook DLL without the wait, a patched batch, or a wait that timed out.
     fn check_start(&mut self, clip_started: std::time::Instant) -> Option<LateStart> {
         let obs_started = self.obs_started.take()?;
-        let late = started_late(obs_started, clip_started)?;
+        let Some(late) = started_late(obs_started.at, clip_started) else {
+            self.active_lead_ms = take_state::odd_lead_ms(obs_started.earliest, clip_started);
+            return None;
+        };
         let take_folder = take_folder_of(self.active.as_ref()?);
         let late_ms = late.as_millis() as u64;
         self.active_late_ms = Some(late_ms);
@@ -289,6 +296,7 @@ impl ObsSession {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         log_markdown(&crate::messages::obs_started_late(
@@ -359,8 +367,9 @@ impl ObsSession {
                 waited.as_millis(),
             ));
         }
-        self.obs_started = Some(started.at);
+        self.obs_started = Some(started);
         self.active_late_ms = None;
+        self.active_lead_ms = None;
         // Until the stop: a catch-up after Studio closed mid-clip finds it
         // and knows nobody stopped this recording (#20).
         take_state::save(
@@ -371,6 +380,7 @@ impl ObsSession {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         self.active = Some(dest);
@@ -430,6 +440,7 @@ impl ObsSession {
             salvaged: false,
             not_recorded: false,
             cut_by_batch_end: false,
+            lead_ms: self.active_lead_ms.take(),
         };
         let seconds = self
             .active_since
@@ -439,8 +450,8 @@ impl ObsSession {
 
         let path = match self.try_stop() {
             Ok(p) => {
-                // Studio has seen this recording end: only a late start is
-                // left to say.
+                // Studio has seen this recording end: only a late start or an
+                // odd lead-in is left to say.
                 take_state::save(&take_folder_of(&dest), stopped);
                 p
             }
@@ -625,6 +636,7 @@ impl ObsSession {
             active_since: None,
             obs_started: None,
             active_late_ms: None,
+            active_lead_ms: None,
             previous_scene: None,
             previous_profile: None,
             frame_stats_baseline: None,
@@ -733,8 +745,13 @@ impl ObsSession {
             next_block: 1,
             active: Some(dest.to_path_buf()),
             active_since: Some(obs_started),
-            obs_started: Some(obs_started),
+            obs_started: Some(RecordStarted {
+                at: obs_started,
+                earliest: obs_started,
+                waited_for_previous: None,
+            }),
             active_late_ms: None,
+            active_lead_ms: None,
             previous_scene: None,
             previous_profile: None,
             frame_stats_baseline: None,
@@ -1156,6 +1173,7 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             })
         );
         // The stop ends the recording and keeps the late start.
@@ -1169,6 +1187,22 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
+            })
+        );
+
+        // OBS started inside the lead-in: in time, but its lead is kept for
+        // the kill times (#2067).
+        let mut session = session_recording(&dest, clip);
+        let first_frame = clip + std::time::Duration::from_millis(400);
+        assert_eq!(session.on_marker(&start_record_at(first_frame)), None);
+        let _obs = stops_cleanly(&mut session, &dest);
+        session.finish();
+        assert_eq!(
+            take_state::read(&block),
+            Some(ObsTakeState {
+                lead_ms: Some(400),
+                ..ObsTakeState::default()
             })
         );
 
@@ -1185,6 +1219,7 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         let _obs = stops_cleanly(&mut session, &dest);
@@ -1224,6 +1259,7 @@ mod tests {
                 salvaged: true,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             })
         );
 
@@ -1276,6 +1312,7 @@ mod tests {
                 salvaged: false,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         let seen = Arc::new(Mutex::new(None));
@@ -1305,6 +1342,7 @@ mod tests {
                 salvaged: true,
                 not_recorded: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             }),
             "once it failed"
         );

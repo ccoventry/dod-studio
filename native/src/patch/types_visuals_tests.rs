@@ -28,6 +28,7 @@ fn streak(kills: Vec<(i32, f32, String)>, start_index: usize, end_index: usize) 
         spectated: false,
         steam_id: None,
         recorded_this_demo: false,
+        headshots: Vec::new(),
     }
 }
 
