@@ -16,6 +16,12 @@ use crate::log_markdown;
 use std::path::Path;
 use std::sync::{Arc, atomic::AtomicBool, mpsc::Sender};
 
+/// Whether `label` is the hook's word that the game froze or came back
+/// (#2388): news about the game, never a sign of the batch's progress.
+pub(super) fn is_game_freeze(label: &str) -> bool {
+    game_freeze::parse(label).is_some()
+}
+
 /// The listener's event for one console marker, if it has one: progress,
 /// clip recordings, holds, the kill feed's layout. The hook's per-clip
 /// summary (#1221) goes to the activity log here, since every marker the
