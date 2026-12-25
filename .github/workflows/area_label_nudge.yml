@@ -1,9 +1,12 @@
 # A new issue opened without an `area:` label gets one comment that lists the
 # area labels, so it is labelled when it is filed rather than found by the
 # weekly housekeeping pass (#2039: 10 such issues in the week to 2026-12-13).
-# GitHub can't require a label when an issue is created, and agents file most
-# issues with `gh issue create`, which skips issue forms; CLAUDE.md ("Names")
-# has them pass `--label area:<area>`, and this is the backstop for the rest.
+# GitHub can't require a label when an issue is created, agents file most
+# issues with `gh issue create`, and nothing sets a label unless it is passed;
+# CLAUDE.md ("Names") has them pass `--label area:<area>`, and this is the
+# backstop for the rest. Only issues opened by the owner, a member or a
+# collaborator get the comment: anyone else (a player, a GitHub App) can't set
+# labels, so theirs are left to the housekeeping pass.
 # It only comments: no label is set or removed, and it is no required check.
 #
 # Issue events run the copy of this file on the default branch (main), so it
@@ -30,10 +33,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.issue.number }}
+          ASSOCIATION: ${{ github.event.issue.author_association }}
           LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}
         run: |
           set -euo pipefail
           marker='<!-- area-label-nudge -->'
+          # Only those who can set labels are asked to add one.
+          case "$ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR) ;;
+            *)
+              echo "#$NUMBER was opened by $ASSOCIATION, who can't set labels; left to the housekeeping pass."
+              exit 0
+              ;;
+          esac
           if echo "$LABELS" | jq -e 'any(.[]; startswith("area:"))' > /dev/null; then
             echo "#$NUMBER has an area label."
             exit 0

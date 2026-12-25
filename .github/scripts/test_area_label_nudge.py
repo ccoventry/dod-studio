@@ -83,7 +83,7 @@ class NudgeTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_step(self, labels, labels_now="[]", comments="[]", repo_labels=REPO_LABELS):
+    def run_step(self, labels, labels_now="[]", comments="[]", repo_labels=REPO_LABELS, association="OWNER"):
         log = Path(self.tmp.name) / f"posted-{self.id()}.txt"
         log.unlink(missing_ok=True)
         env = {
@@ -92,6 +92,7 @@ class NudgeTests(unittest.TestCase):
             "GH_TOKEN": "x",
             "REPO": "owner/repo",
             "NUMBER": "7",
+            "ASSOCIATION": association,
             "LABELS": labels,
             "FAKE_LABELS_NOW": labels_now,
             "FAKE_COMMENTS": comments,
@@ -134,6 +135,14 @@ class NudgeTests(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertFalse((Path(self.tmp.name) / "pwned").exists())
 
+    def test_only_those_who_can_set_labels_are_asked(self):
+        for association in ("OWNER", "MEMBER", "COLLABORATOR"):
+            with self.subTest(association=association):
+                self.assertEqual(len(self.run_step("[]", association=association)), 1)
+        for association in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", ""):
+            with self.subTest(association=association):
+                self.assertEqual(self.run_step("[]", association=association), [])
+
     def test_no_area_labels_in_the_repo_means_no_comment(self):
         self.assertEqual(self.run_step("[]", repo_labels=labels_json("bug")), [])
 
@@ -154,6 +163,7 @@ class ShapeTests(unittest.TestCase):
         script = run_script(WORKFLOW, STEP)
         self.assertNotIn("${{", script)
         self.assertIn("LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}", self.text)
+        self.assertIn("ASSOCIATION: ${{ github.event.issue.author_association }}", self.text)
 
 
 if __name__ == "__main__":
