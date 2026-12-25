@@ -16,6 +16,10 @@
 //! - **salvaged**: OBS's `StopRecord` failed at the clip's end (its
 //!   recording had already ended, or the connection dropped), and the take
 //!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
+//! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
+//!   an error) while OBS recorded this clip (#2115). The session's last stop
+//!   succeeds, so only the batch knows; its take check writes this once it
+//!   has found the clip (`capture_manager::mark_cut_short`).
 //!
 //! A whole take that started in time leaves no file. An older Studio that
 //! finds one counts it as part of the take, as it counted the take before.
@@ -38,6 +42,10 @@ pub struct ObsTakeState {
     /// (#2066): a partial take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub salvaged: bool,
+    /// The batch ended while OBS recorded this clip (#2115): the take stops
+    /// where the batch did, not at the clip's end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_by_batch_end: bool,
 }
 
 /// Writes `state` into `block_folder`, or removes the file when there is
@@ -85,6 +93,8 @@ pub enum PartialTake {
     /// OBS started recording `ms` after the clip's first frame (#1109): the
     /// opening is missing.
     StartedLate { ms: u64 },
+    /// The batch ended while this clip recorded (#2115): it stops early.
+    CutByBatchEnd,
     /// OBS's stop failed at the clip's end (#2066): may be cut off.
     Salvaged,
     /// Studio never saw this recording stop (it closed mid-clip or while the
@@ -97,11 +107,14 @@ pub enum PartialTake {
 
 impl ObsTakeState {
     /// Why this take is partial, or `None` for a whole one. One reason per
-    /// take, in the order the batch names them: a late start before a failed
-    /// stop (#2066's order), and a stop Studio never saw last.
+    /// take, in the order Last Batch names them: a late start, then the
+    /// batch's end cutting the clip, then a failed stop (#2066's order), and a
+    /// stop Studio never saw last.
     pub fn partial(&self) -> Option<PartialTake> {
         if let Some(ms) = self.started_late_ms {
             Some(PartialTake::StartedLate { ms })
+        } else if self.cut_by_batch_end {
+            Some(PartialTake::CutByBatchEnd)
         } else if self.salvaged {
             Some(PartialTake::Salvaged)
         } else if self.recording {
@@ -165,6 +178,25 @@ pub fn note_salvaged(block_folder: &Path) {
     );
 }
 
+/// Makes the state file of the clip the batch's end cut say so (#2115). The
+/// session stops that recording cleanly at the batch's end, so the file it
+/// leaves reads whole; only the batch's markers show the clip never reached
+/// its stop, and the Render tab and take cleanup only have the disk. Keeps
+/// whatever else the file says. A write that fails is logged by [`save`].
+pub fn note_cut_by_batch_end(block_folder: &Path) {
+    let state = read(block_folder).unwrap_or_default();
+    if state.cut_by_batch_end {
+        return;
+    }
+    save(
+        block_folder,
+        ObsTakeState {
+            cut_by_batch_end: true,
+            ..state
+        },
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +213,7 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                cut_by_batch_end: false,
             },
         );
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
@@ -189,6 +222,7 @@ mod tests {
             recording: false,
             started_late_ms: Some(605),
             salvaged: false,
+            cut_by_batch_end: false,
         };
         save(block.path(), late);
         assert_eq!(read(block.path()), Some(late));
@@ -232,6 +266,7 @@ mod tests {
             recording,
             started_late_ms: late,
             salvaged,
+            cut_by_batch_end: false,
         };
         assert_eq!(state(false, None, false).partial(), None);
         assert_eq!(
@@ -250,6 +285,61 @@ mod tests {
             state(true, Some(40), false).partial(),
             Some(PartialTake::StartedLate { ms: 40 })
         );
+        // The batch's end cutting the clip (#2115): after a late start,
+        // before a failed stop and a stop never seen, as Last Batch says it.
+        let cut = |recording, late, salvaged| ObsTakeState {
+            cut_by_batch_end: true,
+            ..state(recording, late, salvaged)
+        };
+        assert_eq!(
+            cut(false, None, false).partial(),
+            Some(PartialTake::CutByBatchEnd)
+        );
+        assert_eq!(
+            cut(true, None, true).partial(),
+            Some(PartialTake::CutByBatchEnd)
+        );
+        assert_eq!(
+            cut(false, Some(605), false).partial(),
+            Some(PartialTake::StartedLate { ms: 605 })
+        );
+    }
+
+    /// #2115: the clip the batch's end cut is written to its take, keeping
+    /// what the file already says, once; a file older builds wrote (no
+    /// field) reads as not cut.
+    #[test]
+    fn a_clip_the_batch_end_cut_is_written_to_its_take() {
+        let scratch = Scratch::new("obs_take_state_note_cut");
+        let block = scratch.path().join("b0");
+        std::fs::create_dir_all(block.join("take0000")).unwrap();
+        // The session's clean stop left no file: the take read whole.
+        assert_eq!(partial_take(&block.join("take0000")), None);
+        note_cut_by_batch_end(&block);
+        assert_eq!(
+            partial_take(&block.join("take0000")),
+            Some(PartialTake::CutByBatchEnd)
+        );
+
+        let salvaged = scratch.path().join("b1");
+        std::fs::create_dir_all(&salvaged).unwrap();
+        let before = ObsTakeState {
+            salvaged: true,
+            ..ObsTakeState::default()
+        };
+        save(&salvaged, before);
+        note_cut_by_batch_end(&salvaged);
+        note_cut_by_batch_end(&salvaged);
+        assert_eq!(
+            read(&salvaged),
+            Some(ObsTakeState {
+                cut_by_batch_end: true,
+                ..before
+            })
+        );
+
+        std::fs::write(block.join(FILE), br#"{"recording":false,"salvaged":true}"#).unwrap();
+        assert_eq!(read(&block).map(|s| s.cut_by_batch_end), Some(false));
     }
 
     #[test]
@@ -329,6 +419,7 @@ mod tests {
                 recording: true,
                 started_late_ms: Some(605),
                 salvaged: false,
+                cut_by_batch_end: false,
             },
         );
         note_salvaged(&late);
@@ -339,6 +430,7 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(605),
                 salvaged: true,
+                cut_by_batch_end: false,
             })
         );
     }
@@ -352,6 +444,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(PartialTake::Salvaged).unwrap(),
             serde_json::json!({ "why": "salvaged" })
+        );
+        assert_eq!(
+            serde_json::to_value(PartialTake::CutByBatchEnd).unwrap(),
+            serde_json::json!({ "why": "cut_by_batch_end" })
         );
         assert_eq!(
             serde_json::to_value(PartialTake::NotStopped).unwrap(),

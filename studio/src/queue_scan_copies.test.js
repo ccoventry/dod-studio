@@ -15,6 +15,7 @@ vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./rescan_estimate.js', () => ({ learnFromScan: () => null }));
 vi.mock('./progress_view.js', async (orig) => ({ ...(await orig()), readLastRun: () => 0, rememberLastRun: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
+vi.mock('./repair_status.js', () => ({ forgetRepairTry: vi.fn() }));
 vi.mock('./queue_progress.js', async (orig) => ({
   ...(await orig()), queueProgress: () => ({ begin: () => 'job', show: vi.fn(), end: (_job, line) => h.ends.push(line) }),
 }));
@@ -22,6 +23,7 @@ vi.mock('./queue_progress.js', async (orig) => ({
 import { createQueueScan } from './queue_scan.js';
 import { refreshMapWarnings } from './map_warnings.js';
 import { showToast } from './toast.js';
+import { forgetRepairTry } from './repair_status.js';
 import { demoOf } from './test_fixtures/recording_copies.js';
 
 function make(queued, settleCopies) {
@@ -125,5 +127,12 @@ describe('a scan and copies of one recording', () => {
     expect(t.offerIdenticalCopies).toHaveBeenCalledTimes(1);
     expect(t.offerIdenticalCopies.mock.calls[0][0].map((c) => c.sameAs)).toEqual([full]);
     expect(h.logs.some((l) => l.includes('1 identical copy of a demo'))).toBe(true);
+  });
+
+  it('forgets what a repair of each demo it read came to, added or read again, as the file may not be the one tried (#1974)', async () => {
+    const [full, short] = [demoOf('full', [1, 2]), demoOf('short', [1])];
+    h.outcome = { demos: [demoOf('full', [1, 2]), short], unchanged: 3, copies: [], cancelled: false };
+    await make([full], async () => ({ leftOut: [], replaced: [] })).scan.triggerAutoScan([full.path, short.path]);
+    expect(forgetRepairTry.mock.calls.map(([path]) => path)).toEqual([full.path, short.path]);
   });
 });
