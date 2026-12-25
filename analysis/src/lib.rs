@@ -372,6 +372,7 @@ fn run_replayed_analyzers(state: &mut AnalyzerState, event: &AnalyzerEvent) {
 fn initial_state(demo: &Demo) -> AnalyzerState {
     AnalyzerState {
         pause_replays: pause_replay::find_replays(demo),
+        wallshots: wallshot::WallshotTracker::new(is_hltv_demo(demo)),
         ..Default::default()
     }
 }
