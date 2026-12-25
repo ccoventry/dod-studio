@@ -6,12 +6,14 @@ r"""Counts the uncommented `let _ =` discards for docs/housekeeping.md section 7
 
 The rule (docs/coding_standards.md section 5, "Don't swallow an error"): every `let _ =` in a `.rs`
 file's non-test code, less the two kinds that need no comment, counted when no comment with text
-sits on the statement's lines or on a comment-only line straight above it. The two kinds are a send
-or emit (a call whose name starts with `send`, `try_send` or `emit`: `.send(`, `.send_to(`,
-`.emit_to(`) and a removal of our own file (`remove_file(`, `remove_dir(`, `remove_dir_all(`), read
-from the statement's own call chain, not from what its brackets hold (a spawned closure that sends
-is not a send). A statement runs from `let _ =` to its `;`, so a call split over lines is read
-whole. The script cannot tell our own file from the user's, so every removal is dropped; the review
+sits on the statement's first line, on its last line (the `;`'s) or on a comment-only line straight
+above it; a comment on a line inside its brackets (in a spawned closure's body, say) is not the
+discard's. The two kinds are a send or emit, the forms the standards name (a channel's `send(` or
+`try_send(`; `emit(`, `emit_to(`, `emit_all(`, `emit_filter(`), and a removal (`remove_file(`,
+`remove_dir(`, `remove_dir_all(`), read from the statement's own call chain, not from what its
+brackets hold (a spawned closure that sends is not a send). Any other call named for a send
+(`.send_to(` on a socket, `send_when_ready(`) is a write whose result is an outcome, so it is
+counted. A statement runs from `let _ =` to its `;`, so a call split over lines is read whole. The script cannot tell our own file from the user's, so every removal is dropped; the review
 of each PR judges that. `let _ = x;` with nothing called (a warning silencer, section 7 of the
 standards) is counted, and the total of those is printed too.
 
@@ -34,9 +36,10 @@ from pathlib import Path
 SKIP_DIRS = frozenset({"target", "node_modules", "local", "dist", "pkg"})
 LET_DISCARD = re.compile(r"\blet\s+_\s*=")
 # The two kinds docs/coding_standards.md section 5 lets go without a comment.
-# A call named for a send or an emit (`tx.send(`, `try_send(`, `socket.send_to(`, `app.emit_to(`,
-# `send_when_ready(`); only the statement's own call chain is read (`top_level`).
-SEND_OR_EMIT = re.compile(r"\b(?:try_)?(?:send|emit)\w*\s*\(")
+# A send to a receiver that may be gone, in the forms the standards name (`tx.send(`, `try_send(`,
+# `app.emit(`, `emit_to(`, `emit_all(`, `emit_filter(`), not every call whose name starts so
+# (`socket.send_to(` is a write); only the statement's own call chain is read (`top_level`).
+SEND_OR_EMIT = re.compile(r"\b(?:(?:try_)?send|emit(?:_to|_all|_filter)?)\s*\(")
 REMOVAL = re.compile(r"\bremove_(?:file|dir|dir_all)\s*\(")
 # `if let _ = x {` and `while let _ = x {` test a pattern; they discard nothing.
 CONDITION_BEFORE = re.compile(r"\b(?:if|while)\s*$")
@@ -313,7 +316,9 @@ def discards(src):
         if SEND_OR_EMIT.search(outer) or REMOVAL.search(outer):
             continue
         above = first - 1
-        commented = any(k in comment_lines for k in range(first, last + 1)) or (
+        # Only the statement's own first and last lines, or a comment-only line straight above:
+        # a comment nested in its brackets (a closure's body) says nothing about the discard.
+        commented = first in comment_lines or last in comment_lines or (
             above >= 0 and above in comment_lines and not lines[above].strip())
         if commented:
             continue

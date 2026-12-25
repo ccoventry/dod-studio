@@ -35,10 +35,24 @@ class CountedTests(unittest.TestCase):
 
     def test_sends_emits_and_removals_need_no_comment(self):
         for call in ("tx.send(1)", "tx.try_send(1)", "app.emit(\"x\", ())", "app.emit_to(\"main\", \"x\", ())",
-                     "socket.send_to(&buf, target)", "crate::preview::send_when_ready(&a)",
+                     "app.emit_all(\"x\", ())", "app.emit_filter(\"x\", (), |_| true)",
                      "std::fs::remove_file(&tmp)", "fs::remove_dir_all(&scratch)", "remove_dir(&d)"):
             with self.subTest(call=call):
                 self.assertEqual(lines(f"fn f() {{\n    let _ = {call};\n}}\n"), [])
+
+    def test_a_socket_write_or_other_send_named_call_is_counted(self):
+        for call in ("socket.send_to(&buf, addr)", "crate::preview::send_when_ready(&a)", "sendfile(fd, out)",
+                     "app.emitter()"):
+            with self.subTest(call=call):
+                self.assertEqual(lines(f"fn f() {{\n    let _ = {call};\n}}\n"), [2])
+
+    def test_a_comment_inside_the_statements_brackets_is_not_its_comment(self):
+        src = "fn f() {\n    let _ = spawn(move || {\n        // inner\n        work();\n    });\n}\n"
+        self.assertEqual(lines(src), [2])
+        src = "fn f() {\n    // the summary is best effort\n    let _ = spawn(move || {\n        // inner\n        work();\n    });\n}\n"
+        self.assertEqual(lines(src), [])
+        src = "fn f() {\n    let _ = spawn(move || { // best effort\n        work();\n    });\n}\n"
+        self.assertEqual(lines(src), [])
 
     def test_a_spawned_closure_that_sends_is_not_a_send(self):
         src = "fn f() {\n    let _ = std::thread::spawn(move || {\n        tx.send(1);\n        done();\n    });\n}\n"
