@@ -172,11 +172,15 @@ and the fix builds those on the packet the game's own ring of 64 would.
 update holds with and without the fix.
 
 Repair writes the same thing into a copy (`analysis/src/repair/old_names.rs`),
-for a player without the hook: each old name becomes the low byte of the packet
-the hook would lead it to, and a count that still comes up short is lowered.
-Only a demo with a place where `viewdemo` stops is offered it
-(`server_frames::stall_stop_secs`, kept with the scan). `playdemo` then builds
-on those updates too, where it threw them away before.
+for a player without the hook, with two differences, since `playdemo` plays the
+copy too. An update exactly 63 back gets a nearer name as well (the oldest
+recorded packet less than 63 back): `playdemo` throws it away otherwise, and in
+`solifotw-greetz1` that packet, 87998, is the one the eight updates after it
+are built on. And each count is set to what its update holds, more or fewer,
+since `hw.dll` allocates the packet from it. Only a demo with a place where
+`viewdemo` stops is offered it (`server_frames::stall_stop_secs`, kept with the
+scan); a demo repaired for holes or a cut gets the step too. `playdemo` then
+builds on updates it threw away before.
 
 ## 3. The camera: still DoD's client
 

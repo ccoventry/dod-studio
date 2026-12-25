@@ -45,15 +45,26 @@ pub fn hole_line(number: usize, hole: &Hole) -> String {
     )
 }
 
-/// A repair of a demo whose recorder's connection stalled (#2297).
-pub fn stall_line(messages: usize) -> String {
-    format!("  the recorder's connection stalled: {messages} updates put right, nothing cut out")
+/// A connection stall a repair put right (#2297).
+pub fn stall_line(updates: usize) -> String {
+    let updates = match updates {
+        1 => "1 update".to_string(),
+        n => format!("{n} updates"),
+    };
+    format!("  the recorder's connection stalled: {updates} put right")
 }
 
-/// What was kept and what the checks found, in one line.
+/// What was kept and what the checks found, in one line. A repair with
+/// nothing cut out is checked against the original, which can hold faults of
+/// its own.
 pub fn summary_line(report: &RepairReport) -> String {
+    let checks = if report.holes.is_empty() && !report.ends_at_last_hole {
+        "reads to the end, nothing that was right is wrong now"
+    } else {
+        "reads to the end, no entity update thrown away, every entity count agrees"
+    };
     format!(
-        "  kept {:.1}% of the recording's bytes, {:.0} s lost in all; checks: reads to the end, no entity update thrown away, every entity count agrees",
+        "  kept {:.1}% of the recording's bytes, {:.0} s lost in all; checks: {checks}",
         report.percent_kept(),
         report.seconds_lost()
     )
@@ -110,6 +121,20 @@ pub fn no_such_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stall_says_how_many_updates_it_put_right_and_what_was_checked() {
+        assert_eq!(
+            stall_line(1),
+            "  the recorder's connection stalled: 1 update put right"
+        );
+        assert!(stall_line(8).ends_with("8 updates put right"));
+        let stall = RepairReport {
+            stall_updates: 8,
+            ..Default::default()
+        };
+        assert!(summary_line(&stall).ends_with("nothing that was right is wrong now"));
+    }
 
     #[test]
     fn a_hole_reads_as_minutes_and_seconds_with_the_seconds_lost() {

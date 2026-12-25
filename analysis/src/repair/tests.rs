@@ -2,15 +2,14 @@
 //! (runs in CI), and the four damaged Monday demos of #15 (`#[ignore]`d).
 
 use super::*;
-use dem::bit::BitSliceCast;
-use dem::types::{EngineMessage, FrameData, MessageData, NetMessage};
+use dem::types::FrameData;
 
-fn repair(bytes: &[u8]) -> Result<RepairOutcome, RepairError> {
+pub(super) fn repair(bytes: &[u8]) -> Result<RepairOutcome, RepairError> {
     no_hooks(|hooks| repair_demo(bytes, hooks))
 }
 
 /// Every playback frame's (time, ordinal), in order.
-fn playback_frames(bytes: &[u8]) -> Vec<(f32, i32)> {
+pub(super) fn playback_frames(bytes: &[u8]) -> Vec<(f32, i32)> {
     let demo = dem::open_demo_from_bytes(bytes).expect("parses");
     demo.directory
         .entries
@@ -34,106 +33,6 @@ fn damaged_fixture(at: usize, len: usize) -> Vec<u8> {
 fn a_healthy_demo_is_not_damaged() {
     let outcome = repair(&crate::tests_fixture::fixture()).expect("repairs");
     assert_eq!(outcome, RepairOutcome::NotDamaged);
-}
-
-/// The packet every entity update and client data of `demo` names, by the
-/// naming packet's sequence number.
-fn names(demo: &Demo) -> Vec<(u32, u8)> {
-    let mut names = Vec::new();
-    for (sequence, messages) in crate::server_frames::packets(demo) {
-        for message in messages {
-            let NetMessage::EngineMessage(message) = message else {
-                continue;
-            };
-            let name = match &**message {
-                EngineMessage::SvcDeltaPacketEntities(update) => Some(&update.delta_sequence),
-                EngineMessage::SvcClientData(data) => data.delta_update_mask.as_ref(),
-                _ => None,
-            };
-            names.extend(name.map(|name| (sequence, name.to_u8())));
-        }
-    }
-    names
-}
-
-/// The fixture as a server would have written it to a stalled recorder: from
-/// its middle on, every name is 64 packets older than the packet the update
-/// builds on, and each update declares `more` entities than it holds.
-fn stalled_fixture(more: u32) -> Vec<u8> {
-    let bytes = crate::tests_fixture::fixture();
-    let mut demo = dem::open_demo_from_bytes(&bytes).expect("parses");
-    let frames = &mut demo.directory.entries[1].frames;
-    let middle = frames.len() / 2;
-    let mut renamed = 0;
-    for frame in &mut frames[middle..] {
-        let FrameData::NetworkMessage(packet) = &mut frame.frame_data else {
-            continue;
-        };
-        let MessageData::Parsed(messages) = packet.1.messages_mut() else {
-            continue;
-        };
-        for message in messages {
-            let NetMessage::EngineMessage(message) = message else {
-                continue;
-            };
-            let older = |name: u8| dem::nbit_num!(name.wrapping_sub(64), 8);
-            match &mut **message {
-                EngineMessage::SvcDeltaPacketEntities(update) => {
-                    update.delta_sequence = older(update.delta_sequence.to_u8());
-                    let count = update.entity_count.to_u32() + more;
-                    update.entity_count = dem::nbit_num!(count, 16);
-                    renamed += 1;
-                }
-                EngineMessage::SvcClientData(data) => {
-                    data.delta_update_mask =
-                        data.delta_update_mask.as_ref().map(|n| older(n.to_u8()));
-                }
-                _ => {}
-            }
-        }
-    }
-    assert!(renamed > 1000, "{renamed}");
-    demo.write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
-        .expect("writes")
-        .expect("not cancelled")
-}
-
-/// Nothing is cut out: the repair gives every update the name of the packet
-/// it was built on, which is what the healthy fixture names.
-#[test]
-fn a_connection_stall_is_repaired_by_naming_the_packets_the_server_used() {
-    use crate::server_frames::stall_stop_secs;
-    let healthy = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("parses");
-    assert_eq!(stall_stop_secs(&healthy), None);
-    let stalled = stalled_fixture(0);
-    let at = stall_stop_secs(&dem::open_demo_from_bytes(&stalled).expect("parses"));
-    assert!(at.is_some_and(|at| at > 0.0), "{at:?}");
-
-    let outcome = repair(&stalled).expect("repairs");
-    let RepairOutcome::Repaired { bytes, report } = outcome else {
-        panic!("not repaired: {outcome:?}");
-    };
-    assert!(report.stall_messages > 1000, "{report:?}");
-    assert!(report.holes.is_empty() && !report.ends_at_last_hole);
-    assert_eq!(report.percent_kept(), 100.0);
-    assert_eq!(report.checks.stall_stop_secs, None);
-    let repaired = dem::open_demo_from_bytes(&bytes).expect("parses");
-    assert_eq!(names(&repaired), names(&healthy));
-    assert_eq!(playback_frames(&bytes), playback_frames(&stalled));
-    assert_eq!(repair(&bytes).expect("repairs"), RepairOutcome::NotDamaged);
-}
-
-/// An entity that entered in a packet that never arrived: no name brings it
-/// back, so the count is what the update holds.
-#[test]
-fn a_stall_that_lost_an_entity_declares_what_it_holds() {
-    let outcome = repair(&stalled_fixture(1)).expect("repairs");
-    let RepairOutcome::Repaired { bytes, .. } = outcome else {
-        panic!("not repaired: {outcome:?}");
-    };
-    let repaired = dem::open_demo_from_bytes(&bytes).expect("parses");
-    let healthy = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("parses");
-    assert_eq!(check_demo(&repaired), check_demo(&healthy));
 }
 
 #[test]

@@ -266,8 +266,10 @@ pub(crate) fn packets(demo: &Demo) -> impl Iterator<Item = (u32, &[NetMessage])>
 }
 
 /// Where `viewdemo` stops in a POV demo without `goldsrc-hooks`' fix, on its
-/// clock (the last `SvcTime`, seconds): the first update that names a packet
-/// the server no longer had and so comes up short of the entities it declares.
+/// clock (the last `SvcTime`, seconds): the first update that comes up short of
+/// the entities it declares, once one has named a packet the server no longer
+/// had. That one needn't be the short one: a stall of 256 packets or more wraps
+/// the one-byte names, and an update in it can look recent.
 /// `None` when none does, which is nearly every demo, and for an HLTV demo,
 /// whose names are always right.
 pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
@@ -276,23 +278,22 @@ pub fn stall_stop_secs(demo: &Demo) -> Option<f32> {
     }
     let mut world = ViewdemoWorld::stock();
     let mut clock = 0.0;
+    let mut has_stalled = false;
     for (sequence, messages) in packets(demo) {
         for message in messages {
             let NetMessage::EngineMessage(message) = message else {
                 continue;
             };
-            let back = match &**message {
-                EngineMessage::SvcTime(time) => {
-                    clock = time.time;
-                    continue;
-                }
+            match &**message {
+                EngineMessage::SvcTime(time) => clock = time.time,
                 EngineMessage::SvcDeltaPacketEntities(update) => {
-                    packets_back(sequence, update.delta_sequence.to_u8())
+                    let back = packets_back(sequence, update.delta_sequence.to_u8());
+                    has_stalled |= back >= SERVER_FRAMES;
                 }
-                _ => 0,
-            };
+                _ => {}
+            }
             let built = world.build(sequence, message);
-            if back >= SERVER_FRAMES && built.is_some_and(|b| b.held < b.declared) {
+            if has_stalled && built.is_some_and(|b| b.held < b.declared) {
                 return Some(clock);
             }
         }

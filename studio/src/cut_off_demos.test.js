@@ -370,7 +370,7 @@ describe('a connection stall that stops a demo outside DoD Studio (#2297)', () =
     expect(confirm).toHaveBeenCalledTimes(1);
     const [message, options] = confirm.mock.calls[0];
     expect(options.title).toBe('2 demos can be repaired first');
-    expect(message).toMatch(/a cut-off one up to the cut/);
+    expect(message).toMatch(/as usual \(a cut-off demo's up to the cut\)/);
     expect(options.details.map((d) => d.primary)).toEqual(['cut_match.dem', 'stalled.dem']);
     expect(lines).toHaveLength(2);
   });

@@ -49,10 +49,12 @@ pub fn repair_done(
     took: &str,
 ) -> String {
     let holes = report.holes.len();
-    let cut = if report.stall_messages > 0 {
-        let messages = report.stall_messages;
-        format!(", {messages} update(s) of a connection stall put right")
-    } else if holes == 0 {
+    let stall = match report.stall_updates {
+        0 => String::new(),
+        1 => ", 1 update of a connection stall put right".to_string(),
+        updates => format!(", {updates} updates of a connection stall put right"),
+    };
+    let cut = if holes == 0 {
         String::new()
     } else {
         let seconds_lost = report.seconds_lost();
@@ -67,7 +69,7 @@ pub fn repair_done(
             "; the recording breaks and the rest could not be read, so the repair ends there"
         }
     };
-    format!("[repair] done in {took}: {path} -> {written}{cut}{ends}")
+    format!("[repair] done in {took}: {path} -> {written}{stall}{cut}{ends}")
 }
 
 pub fn repair_not_damaged(path: &str, took: &str) -> String {
@@ -128,14 +130,23 @@ mod tests {
     }
 
     #[test]
-    fn a_connection_stall_put_right_is_logged_without_gaps() {
+    fn a_connection_stall_put_right_is_logged_with_any_gaps() {
         let report = RepairReport {
-            stall_messages: 16,
+            stall_updates: 8,
             ..Default::default()
         };
         assert_eq!(
             repair_done("a.dem", "a_repaired.dem", &report, "3 s"),
-            "[repair] done in 3 s: a.dem -> a_repaired.dem, 16 update(s) of a connection stall put right"
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 8 updates of a connection stall put right"
+        );
+        let with_gaps = RepairReport {
+            stall_updates: 1,
+            holes: two_holes(),
+            ..Default::default()
+        };
+        assert_eq!(
+            repair_done("a.dem", "a_repaired.dem", &with_gaps, "3 s"),
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 1 update of a connection stall put right, 2 gap(s) cut out, 42 s of recording lost"
         );
     }
 

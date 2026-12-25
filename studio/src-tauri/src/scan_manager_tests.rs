@@ -418,10 +418,11 @@ fn fixture_path() -> std::path::PathBuf {
 }
 
 #[test]
-fn a_scanned_demo_carries_the_current_highlights_version() {
+fn a_scanned_demo_carries_its_highlights_version_and_where_a_stall_stops_it() {
     let path = fixture_path();
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let analysis = ::analysis::Analysis::try_from_bytes(&bytes).unwrap();
+    let mut analysis = ::analysis::Analysis::try_from_bytes(&bytes).unwrap();
+    analysis.demo_info.stall_stop_secs = Some(335.5);
     let highlights = (
         100.0,
         Vec::new(),
@@ -441,6 +442,7 @@ fn a_scanned_demo_carries_the_current_highlights_version() {
         "0 means 'scanned before it was recorded'"
     );
     let json = serde_json::to_value(&demo).unwrap();
+    assert_eq!(json["stall_stop_secs"], 335.5, "the offer to repair it");
     assert_eq!(
         json["highlights_version"],
         ::analysis::highlights::HIGHLIGHTS_VERSION

@@ -1,0 +1,362 @@
+//! Repairs of demos a connection stall stops (#2297): the fixture with its
+//! names made old, and stalls built packet by packet.
+
+use super::old_names::restate_old_names;
+use super::tests::{playback_frames, repair};
+use super::*;
+use crate::entity_replay::tests::{changes, delta, full};
+use dem::bit::BitSliceCast;
+use dem::nbit_num;
+use dem::types::{
+    Delta, EngineMessage, FrameData, MessageData, NetMessage, SvcClientData, SvcHltv, SvcTime,
+};
+
+/// The packet every entity update and client data of `demo` names, by the
+/// naming packet's sequence number.
+fn names(demo: &Demo) -> Vec<(u32, u8)> {
+    let mut names = Vec::new();
+    for (sequence, messages) in crate::server_frames::packets(demo) {
+        for message in messages {
+            let NetMessage::EngineMessage(message) = message else {
+                continue;
+            };
+            let name = match &**message {
+                EngineMessage::SvcDeltaPacketEntities(update) => Some(&update.delta_sequence),
+                EngineMessage::SvcClientData(data) => data.delta_update_mask.as_ref(),
+                _ => None,
+            };
+            names.extend(name.map(|name| (sequence, name.to_u8())));
+        }
+    }
+    names
+}
+
+/// The fixture as a server would have written it to a stalled recorder: from
+/// its middle on, every name is 64 packets older than the packet the update
+/// builds on, and each update declares `more` entities than it holds.
+fn stalled_fixture(more: u32) -> Vec<u8> {
+    let bytes = crate::tests_fixture::fixture();
+    let mut demo = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let frames = &mut demo.directory.entries[1].frames;
+    let middle = frames.len() / 2;
+    let mut renamed = 0;
+    for frame in &mut frames[middle..] {
+        let FrameData::NetworkMessage(packet) = &mut frame.frame_data else {
+            continue;
+        };
+        let MessageData::Parsed(messages) = packet.1.messages_mut() else {
+            continue;
+        };
+        // Client data stands beside the entity update it is built with.
+        let is_update = |m: &NetMessage| matches!(m, NetMessage::EngineMessage(m) if matches!(**m, EngineMessage::SvcDeltaPacketEntities(_)));
+        if !messages.iter().any(is_update) {
+            continue;
+        }
+        for message in messages {
+            let NetMessage::EngineMessage(message) = message else {
+                continue;
+            };
+            let older = |name: u8| dem::nbit_num!(name.wrapping_sub(64), 8);
+            match &mut **message {
+                EngineMessage::SvcDeltaPacketEntities(update) => {
+                    update.delta_sequence = older(update.delta_sequence.to_u8());
+                    let count = update.entity_count.to_u32() + more;
+                    update.entity_count = dem::nbit_num!(count, 16);
+                    renamed += 1;
+                }
+                EngineMessage::SvcClientData(data) => {
+                    data.delta_update_mask =
+                        data.delta_update_mask.as_ref().map(|n| older(n.to_u8()));
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(renamed > 1000, "{renamed}");
+    demo.write_to_bytes_reusing_source_cancellable(&bytes, &|| false)
+        .expect("writes")
+        .expect("not cancelled")
+}
+
+/// Nothing is cut out: the repair gives every update the name of the packet
+/// it was built on, which is what the healthy fixture names.
+#[test]
+fn a_connection_stall_is_repaired_by_naming_the_packets_the_server_used() {
+    let healthy = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("parses");
+    assert_eq!(stall_stop_secs(&healthy), None);
+    let stalled = stalled_fixture(0);
+    let at = stall_stop_secs(&dem::open_demo_from_bytes(&stalled).expect("parses"));
+    assert!(at.is_some_and(|at| at > 0.0), "{at:?}");
+
+    let outcome = repair(&stalled).expect("repairs");
+    let RepairOutcome::Repaired { bytes, report } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    assert!(report.stall_updates > 1000, "{report:?}");
+    assert!(report.holes.is_empty() && !report.ends_at_last_hole);
+    assert_eq!(report.percent_kept(), 100.0);
+    let repaired = dem::open_demo_from_bytes(&bytes).expect("parses");
+    assert_eq!(stall_stop_secs(&repaired), None);
+    assert_eq!(names(&repaired), names(&healthy));
+    assert_eq!(playback_frames(&bytes), playback_frames(&stalled));
+    assert_eq!(repair(&bytes).expect("repairs"), RepairOutcome::NotDamaged);
+}
+
+/// An entity that entered in a packet that never arrived: no name brings it
+/// back, so the count is what the update holds.
+#[test]
+fn a_stall_that_lost_an_entity_declares_what_it_holds() {
+    let outcome = repair(&stalled_fixture(1)).expect("repairs");
+    let RepairOutcome::Repaired { bytes, .. } = outcome else {
+        panic!("not repaired: {outcome:?}");
+    };
+    let repaired = dem::open_demo_from_bytes(&bytes).expect("parses");
+    let healthy = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("parses");
+    assert_eq!(
+        StallCheck::of(&repaired).checks,
+        StallCheck::of(&healthy).checks
+    );
+}
+
+/// A demo with holes, or cut off, gets the stall put right as well: the game
+/// would throw its updates away, which a repair never allows.
+#[test]
+fn a_stalled_demo_that_is_damaged_too_is_repaired_for_both() {
+    let stalled = stalled_fixture(0);
+    let mut with_a_hole = stalled.clone();
+    let at = stalled.len() / 4;
+    with_a_hole[at..at + 300_000].fill(0xEE);
+    let cut_off = stalled[..stalled.len() * 9 / 10].to_vec();
+    for (bytes, holes) in [(with_a_hole, 1), (cut_off, 0)] {
+        let outcome = repair(&bytes).expect("repairs");
+        let RepairOutcome::Repaired { bytes, report } = outcome else {
+            panic!("not repaired: {outcome:?}");
+        };
+        assert_eq!(report.holes.len(), holes, "{report:?}");
+        assert!(report.stall_updates > 1000, "{report:?}");
+        assert_eq!(report.checks.discarded_packets, 0, "{report:?}");
+        assert_eq!(report.checks.count_disagreements, 0, "{report:?}");
+        let repaired = dem::open_demo_from_bytes(&bytes).expect("parses");
+        assert_eq!(stall_stop_secs(&repaired), None);
+    }
+}
+
+/// The packet the recorder's last acknowledgement was for, in [`stall`].
+const HELD: u32 = 1000;
+
+/// A stall as a server writes it: a full packet [`HELD`], then an update for
+/// each packet up to `last` that names it, built on the packet its slot of 64
+/// held by then, as `client data` beside each is. Packet `p` holds the entities
+/// `world(p)`; the packets in `lost` never reached the recorder. Each packet's
+/// clock is its number.
+fn stall(last: u32, lost: &[u32], world: impl Fn(u32) -> BTreeSet<u16>) -> Demo {
+    let mut demo = dem::open_demo_from_bytes(&crate::tests_fixture::fixture()).expect("parses");
+    let frame = demo.directory.entries[1]
+        .frames
+        .iter()
+        .find(|f| matches!(f.frame_data, FrameData::NetworkMessage(_)))
+        .expect("a network frame")
+        .clone();
+    let packet = |sequence: u32, messages: Vec<EngineMessage>| {
+        let mut frame = frame.clone();
+        if let FrameData::NetworkMessage(packet) = &mut frame.frame_data {
+            packet.1.sequence_info.incoming_sequence = sequence as i32;
+            let messages = messages.into_iter().map(Box::new);
+            *packet.1.messages_mut() =
+                MessageData::Parsed(messages.map(NetMessage::EngineMessage).collect());
+        }
+        frame
+    };
+    let moved = || delta(&[("origin[0]", 1.0)]);
+    let entities: Vec<(u16, Delta)> = world(HELD).into_iter().map(|e| (e, moved())).collect();
+    let mut frames = vec![packet(HELD, vec![full(&entities)])];
+    for sequence in HELD + 1..=last {
+        if lost.contains(&sequence) {
+            continue;
+        }
+        let since = sequence - HELD;
+        let base = match since % 64 {
+            0 => sequence,
+            slot if since > 64 => sequence - slot,
+            _ => HELD,
+        };
+        let (old, new) = (world(base), world(sequence));
+        let mut listed: Vec<(u16, Option<Delta>)> = old
+            .symmetric_difference(&new)
+            .map(|e| (*e, new.contains(e).then(moved)))
+            .collect();
+        if base != sequence && !listed.iter().any(|(e, _)| *e == 3) {
+            listed.push((3, Some(moved())));
+        }
+        listed.sort_by_key(|(e, _)| *e);
+        let mut update = changes(HELD as i32, &listed);
+        if let EngineMessage::SvcDeltaPacketEntities(update) = &mut update {
+            update.entity_count = nbit_num!(new.len(), 16);
+        }
+        let client_data = SvcClientData {
+            has_delta_update_mask: true,
+            delta_update_mask: Some(nbit_num!(HELD & 0xff, 8)),
+            client_data: Delta::default(),
+            weapon_data: None,
+        };
+        let time = SvcTime {
+            time: sequence as f32,
+        };
+        frames.push(packet(
+            sequence,
+            vec![
+                EngineMessage::SvcTime(time),
+                EngineMessage::SvcClientData(client_data),
+                update,
+            ],
+        ));
+        // The engine writes a second frame of a packet now and then.
+        frames.push(packet(sequence, Vec::new()));
+    }
+    demo.directory.entries.truncate(2);
+    demo.directory.entries[0].frames.clear();
+    demo.directory.entries[1].frames = frames;
+    demo
+}
+
+/// 47 entities, and 7 more from the 10th packet of the stall on: greetz1's
+/// numbers.
+fn greetz1(packet: u32) -> BTreeSet<u16> {
+    let last = if packet < HELD + 10 { 47 } else { 54 };
+    (1..=last).collect()
+}
+
+/// Repairs `demo` in place and gives what its checks say.
+fn repaired(demo: &mut Demo) -> Vec<Refusal> {
+    let before = StallCheck::of(demo);
+    assert!(before.stop_secs.is_some(), "{before:?}");
+    assert!(restate_old_names(demo) > 0);
+    let after = StallCheck::of(demo);
+    assert_eq!(after.checks.discarded_packets, 0, "{after:?}");
+    assert_eq!(after.checks.count_disagreements, 0, "{after:?}");
+    after.refusals(&before)
+}
+
+/// `solifotw-greetz1`'s stall. `playdemo` throws away the update exactly 63
+/// back too, and the ones after it are built on that packet, so it needs a
+/// nearer name for them to hold what they declare there.
+#[test]
+fn a_stall_whose_slot_packet_was_lost_builds_on_the_one_before_it() {
+    let mut demo = stall(HELD + 84, &[HELD + 64, HELD + 65], greetz1);
+    // The first update past the ring: 66 back, as in greetz1.
+    assert_eq!(stall_stop_secs(&demo), Some((HELD + 66) as f32));
+    assert_eq!(repaired(&mut demo), []);
+    let names = names(&demo);
+    let name_of = |sequence: u32| -> Vec<u32> {
+        let named = names.iter().filter(|(s, _)| *s == sequence);
+        named
+            .map(|(s, name)| s - crate::server_frames::packets_back(*s, *name))
+            .collect()
+    };
+    // Client data, then the update.
+    assert_eq!(name_of(HELD + 62), [HELD, HELD]);
+    assert_eq!(name_of(HELD + 63), [HELD, HELD + 1]);
+    assert_eq!(name_of(HELD + 66), [HELD + 63, HELD + 63]);
+    assert_eq!(name_of(HELD + 84), [HELD + 63, HELD + 63]);
+}
+
+/// Entity 60 enters and entity 5 leaves in the lost packet, each alone: no
+/// update lists it, and the count is what the update holds either way.
+#[test]
+fn an_entity_that_entered_or_left_in_a_lost_packet_is_counted_as_held() {
+    for (entered, left) in [(true, false), (false, true)] {
+        let world = |packet: u32| {
+            let mut entities = greetz1(packet);
+            if packet >= HELD + 64 {
+                if entered {
+                    entities.insert(60);
+                }
+                if left {
+                    entities.remove(&5);
+                }
+            }
+            entities
+        };
+        let mut demo = stall(HELD + 90, &[HELD + 64], world);
+        assert_eq!(repaired(&mut demo), [], "entered {entered}, left {left}");
+    }
+}
+
+/// Past 256 packets the one-byte names wrap: an update can look a few packets
+/// old, be built on one of hundreds before, and stop `viewdemo`.
+#[test]
+fn a_stall_long_enough_to_wrap_the_names_is_found_and_repaired() {
+    let slots: Vec<u32> = (1..=5).map(|round| HELD + 64 * round).collect();
+    let mut demo = stall(HELD + 330, &slots, greetz1);
+    assert_eq!(repaired(&mut demo), []);
+    // The names before the wrap alone are fine, the ones after it stop.
+    let world = |packet: u32| match packet {
+        p if p >= HELD + 256 => (1..=60).collect(),
+        _ => (1..=47).collect(),
+    };
+    let mut demo = stall(HELD + 330, &slots, world);
+    assert!(stall_stop_secs(&demo).is_some_and(|at| at > (HELD + 256) as f32));
+    assert_eq!(repaired(&mut demo), []);
+}
+
+#[test]
+fn an_hltv_demo_is_never_taken_for_stalled() {
+    let mut demo = stall(HELD + 84, &[HELD + 64], greetz1);
+    let frame = &mut demo.directory.entries[1].frames[0];
+    if let FrameData::NetworkMessage(packet) = &mut frame.frame_data
+        && let MessageData::Parsed(messages) = packet.1.messages_mut()
+    {
+        let hltv = EngineMessage::SvcHltv(SvcHltv { mode: 0 });
+        messages.push(NetMessage::EngineMessage(Box::new(hltv)));
+    }
+    assert_eq!(stall_stop_secs(&demo), None);
+}
+
+/// The scan reads it off the file, for Studio's queue to carry.
+#[test]
+fn an_analysis_says_where_a_stall_stops_the_demo() {
+    let at = |bytes: &[u8]| {
+        let analysis = crate::Analysis::try_from_bytes(bytes).expect("analyses");
+        analysis.demo_info.stall_stop_secs
+    };
+    assert!(at(&stalled_fixture(0)).is_some_and(|at| at > 0.0));
+    assert_eq!(at(&crate::tests_fixture::fixture()), None);
+}
+
+/// A result may have the original's faults, none of its own.
+#[test]
+fn a_stalls_repair_is_refused_for_what_it_makes_worse() {
+    let check = |frames, discarded_packets, disagreeing: &[usize], stop_secs| StallCheck {
+        checks: RepairChecks {
+            frames,
+            discarded_packets,
+            ..Default::default()
+        },
+        disagreeing: disagreeing.iter().map(|frame| (1, *frame, 0)).collect(),
+        stop_secs,
+    };
+    let before = check(10, 3, &[4, 5, 6], Some(1.0));
+    let refused = |after: StallCheck| after.refusals(&before);
+    assert_eq!(refused(check(10, 3, &[4, 5, 6], None)), []);
+    assert_eq!(refused(check(10, 0, &[], None)), []);
+    assert_eq!(
+        refused(check(9, 0, &[], None)),
+        [Refusal::FramesLost {
+            kept: 10,
+            parsed: 9
+        }]
+    );
+    assert_eq!(
+        refused(check(10, 5, &[], None)),
+        [Refusal::PacketsDiscarded { count: 2 }]
+    );
+    // Fewer than before, and one of them new.
+    assert_eq!(
+        refused(check(10, 0, &[4, 7], None)),
+        [Refusal::CountsDisagree { count: 1 }]
+    );
+    assert_eq!(
+        refused(check(10, 0, &[], Some(2.0))),
+        [Refusal::StillStalls { at_secs: 2.0 }]
+    );
+}

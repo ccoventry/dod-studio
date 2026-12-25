@@ -144,8 +144,8 @@ async function cutOff(paths, find, log, kind) {
 
 /** The demos of `demos` among `paths` that a connection stall stops outside
  *  DoD Studio (#2297): `[{ path, clock }]`, `clock` where. One that is damaged
- *  too, or in `cut` (cut off before its end), is not listed: its damage is
- *  what Repair works on. Pure. */
+ *  too, or in `cut` (cut off before its end), is not listed: it is offered
+ *  the repair of its damage, which puts the stall right as well. Pure. */
 export function stalledAmong(paths, demos, cut = []) {
   return (demos || [])
     .filter((d) => Number.isFinite(d?.stall_stop_secs) && !d.damage

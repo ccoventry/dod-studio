@@ -627,8 +627,9 @@ mod tests {
     /// Nor v17 from anything older than v16 (#1539): a step exists only from
     /// v16, so older entries stay a miss. v18 (#1541) has a step from v17,
     /// v19 (#1555) one from v18, and v20 (#1591) one from v19. Nor v21
-    /// (#448): a v20 entry has no player movement to total up, so every
-    /// older entry is a miss.
+    /// (#448): a v20 entry has no player movement to total up. Nor v22
+    /// (#2297): a v21 entry has no entity updates to find a connection stall
+    /// in, so every older entry is a miss.
     #[test]
     fn the_test_default_is_the_real_table_plus_one_step_to_the_current_schema() {
         let table = test_default();
@@ -644,9 +645,9 @@ mod tests {
     }
 
     #[test]
-    fn no_entry_upgrades_to_21() {
+    fn no_older_entry_upgrades_to_22() {
         let current = super::super::SCHEMA_VERSION;
-        assert_eq!(current, 21);
+        assert_eq!(current, 22);
         for version in 0..current {
             assert!(chain(MIGRATIONS, version, current).is_none(), "v{version}");
         }

@@ -65,7 +65,7 @@ const cutOffOffer = (one, does) => `${one ? 'It plays' : 'They play'} up to the 
 // The same offer for a demo with a connection stall (#2297), which Studio
 // plays through and the game alone stops at; and for both kinds at once.
 const stallOffer = (one, does) => `The connection stalled during ${one ? 'the recording' : 'these recordings'}, and the game by itself stops there. DoD Studio plays through it, so ${one ? 'its' : 'their'} highlights ${does} as usual. Repairing is optional, and makes the ${one ? 'demo' : 'demos'} playable outside DoD Studio too.`;
-const mixedOffer = (does) => `DoD Studio plays all of them, a cut-off one up to the cut, so the highlights before that ${does} as usual. Repairing is optional, and makes the demos playable outside DoD Studio too.`;
+const mixedOffer = (does) => `DoD Studio plays all of them, so their highlights ${does} as usual (a cut-off demo's up to the cut). Repairing is optional, and makes the demos playable outside DoD Studio too.`;
 // What Repair first worked on, for its log lines: cut-off demos alone, or any
 // with a connection stall among them.
 const repairedKind = (total, anyStalled) => `${anyStalled ? '' : 'cut-off '}${plural(total, 'demo', 'demos')}`;
