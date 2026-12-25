@@ -285,7 +285,8 @@ net, and the take check below keeps such a clip from being counted captured. The
 after a batch counts a take captured only when a file is under its folder, not the empty
 `take0000\all` folder OBS mode makes before a start. A clip whose start did not happen (its folder
 could not be made, or OBS's start failed) is not captured whatever its folder holds, and Last
-Batch shows it as Missing, also after a catch-up (#2271).
+Batch shows it as Missing. After a catch-up, which reports in its toast and the activity log
+rather than on Last Batch, the clip stays uncaptured and its highlight stays ticked (#2271).
 
 **OBS's own boxes come to the front**: "Failed to start recording" (above) and "New update
 available" when OBS starts with update checks on (OBS Settings → General). Studio's Launch OBS, and
