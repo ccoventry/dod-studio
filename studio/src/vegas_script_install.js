@@ -67,7 +67,10 @@ export function startVegasScriptInstall({
   let busy = false;
   /** Each drawn row's tick box, by script id, for where focus goes. */
   let boxes = new Map();
-  const notice = createVegasNewScriptNotice({ storage, toast, openWindow: (ids) => open(ids) });
+  /** Ids to tick once the window lists them: the new-script notice's, kept
+   *  while an Install or a Send to Recycle Bin runs or the menu is read. */
+  const toTick = new Set();
+  const notice = createVegasNewScriptNotice({ storage, toast, openWindow: (ids) => pointTo(ids) });
 
   const isOpen = () => !!modal && modal.style.display !== 'none';
 
@@ -189,7 +192,18 @@ export function startVegasScriptInstall({
     }
   }
 
-  /** Runs `work` with the window's controls off, then draws it again. */
+  /** Ticks the ids waiting in `toTick` that the window lists; the rest
+   *  wait for a read that lists them. */
+  function tickWaiting() {
+    const listed = new Set(scripts.map((s) => s.id));
+    [...toTick].filter((id) => listed.has(id)).forEach((id) => {
+      ticks.add(id);
+      toTick.delete(id);
+    });
+  }
+
+  /** Runs `work` with the window's controls off, then draws it again, with
+   *  any ids the notice asked for meanwhile ticked. */
   async function whileBusy(work) {
     busy = true;
     render();
@@ -197,6 +211,7 @@ export function startVegasScriptInstall({
       await work();
     } finally {
       busy = false;
+      tickWaiting();
       render();
     }
   }
@@ -214,6 +229,7 @@ export function startVegasScriptInstall({
    *  notice's, which defaultTicks leaves out once any script is installed). */
   async function open(alsoTick = []) {
     if (busy) return;
+    alsoTick.forEach((id) => toTick.add(id));
     show(true);
     setStatus(S.READING);
     scripts = [];
@@ -221,8 +237,6 @@ export function startVegasScriptInstall({
       try {
         await readMenu();
         ticks = defaultTicks(scripts);
-        const listed = new Set(scripts.map((s) => s.id));
-        alsoTick.filter((id) => listed.has(id)).forEach((id) => ticks.add(id));
         // Every script is listed now, so none is new any more.
         notice.rememberAll(scripts);
         setStatus('');
@@ -232,6 +246,24 @@ export function startVegasScriptInstall({
     });
     // Install is off when nothing starts ticked (every copy current).
     focusFirst(installBtn, boxes.get(scripts[0]?.id), closeBtn);
+  }
+
+  /** The notice's Show scripts: opens the window with `ids` ticked. The
+   *  toast sits above the window, so the window may be open already: then
+   *  the ticks the user set stay and `ids` are added to them, at once, or
+   *  once an Install or a Send to Recycle Bin that runs has ended. */
+  async function pointTo(ids) {
+    ids.forEach((id) => toTick.add(id));
+    if (busy) {
+      show(true);
+      return;
+    }
+    if (!isOpen()) {
+      await open();
+      return;
+    }
+    tickWaiting();
+    render();
   }
 
   async function installTicked() {

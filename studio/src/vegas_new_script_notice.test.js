@@ -52,6 +52,8 @@ describe('the new VEGAS script notice (#2310)', () => {
       .toBe("This update adds 3 VEGAS scripts you don't have yet: Kill Markers, Check My Movie and Fill Custom Bins.");
     expect(S.newScriptsNotice(['Kill Markers', 'Check My Movie']))
       .toBe("This update adds 2 VEGAS scripts you don't have yet: Kill Markers and Check My Movie.");
+    expect(S.newScriptsNotice(['Kill Markers']))
+      .toBe("This update adds a VEGAS script you don't have yet: Kill Markers.");
   });
 
   it('uses the title from the strings catalogue when it has one', () => {

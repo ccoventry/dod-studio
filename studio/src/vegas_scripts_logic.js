@@ -36,9 +36,10 @@ export function defaultTicks(scripts) {
 }
 
 /**
- * The scripts Studio shipped before it pointed out new ones: older Studios
- * always copied these two together, so someone who has Studio's scripts has
- * seen both. The ids known when nothing is stored yet.
+ * The scripts Studio shipped before it pointed out new ones: every release
+ * that shipped a script (v0.2.1 on) shipped both, so someone who has
+ * Studio's scripts from a release has seen both. The ids known when nothing
+ * is stored yet.
  */
 export const SCRIPTS_BEFORE_NOTICE = Object.freeze(['nameplates', 'relink_clips']);
 

@@ -58,7 +58,7 @@ export const VEGAS_SCRIPTS_STRINGS = {
     buttonMarkTitle: (n) => `${n} of your VEGAS scripts ${plural(n, 'is', 'are')} out of date or ${plural(n, 'has an old copy', 'have old copies')} beside ${plural(n, 'it', 'them')}. Open Add Scripts to VEGAS… to update.`,
     // The notice shown once at start-up when an update adds scripts someone
     // with Studio's scripts doesn't have (vegas_new_script_notice.js).
-    newScriptsNotice: (titles) => `This update adds ${titles.length === 1 ? 'a VEGAS script' : `${titles.length} VEGAS scripts`} you don't have yet: ${listOf(titles)}.`,
+    newScriptsNotice: (titles) => `This update adds ${plural(titles.length, 'a VEGAS script', `${titles.length} VEGAS scripts`)} you don't have yet: ${listOf(titles)}.`,
     NEW_SCRIPTS_ACTION: 'Show scripts',
   },
 };
