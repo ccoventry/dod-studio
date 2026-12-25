@@ -155,9 +155,8 @@ export function matchSplitHighlights(original, pieces) {
   const taken = new Set();
   matchByKills(all, candidates, own, taken, result);
   matchByKills(all, candidates, aside, null, found);
-  // By the original's key: the pieces have their own, and a repaired one can
-  // have other ticks after the gap.
-  return addSetAside(result, withinRecording(found, original.file_key, { rewritten: true }), taken);
+  // By the original's key, as the pieces have their own.
+  return addSetAside(result, withinRecording(found, original.file_key), taken);
 }
 
 /**

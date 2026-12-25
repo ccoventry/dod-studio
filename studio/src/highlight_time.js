@@ -9,6 +9,14 @@
 //  - kills[i][1]: kill i's absolute time in seconds
 // Both follow the selected Kill Range, as start_tick/end_tick did.
 
+/** Seconds two kill times may differ by and still be the same kill. Every
+ *  real piece/copy pair agrees to 0.0000 s. A lone kill of two different
+ *  recordings can look alike closer than this (0.0056 s in a project of 444
+ *  demos, 176 of them HLTV), which is why one is never enough: see
+ *  same_highlight.js's MIN_SHARED_KILLS and isShortCutOf. studio/scripts/copy_survey.mjs
+ *  measures both. */
+export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
+
 /** Frames a kill in a short cut may be off the full demo's: cutting a file
  *  off can drop or add one at its start (2 of 12 test cuts were 1 off). */
 export const CUT_FRAME_TOLERANCE = 2;

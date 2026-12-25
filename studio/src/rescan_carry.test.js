@@ -214,7 +214,13 @@ describe('carrying work across a rescan', () => {
       expect(moves(later(full, 50), 'k-other')).toBe(false);
     });
 
-    it('a single kill needs its tick, also at the same size and start: a damaged copy can lack that moment', () => {
+    it('goes to a repaired copy, whose kills after the gap have other ticks and the same times', () => {
+      const repaired = full.map(([tick, secs, weapon]) => [tick - 500, secs, weapon]);
+      expect(moves(repaired, 'k-other')).toBe(true);
+      expect(moves(repaired.slice(0, 1), 'k-other', full.slice(0, 1))).toBe(true);
+    });
+
+    it('a single kill needs its tick or time, also at the same size and start: a damaged copy can lack that moment', () => {
       const [one] = full;
       expect(moves([one], 'k-whole', [one])).toBe(true);
       expect(moves(later([one], 500), 'k-whole', [one])).toBe(false);

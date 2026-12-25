@@ -49,7 +49,11 @@ describe('repairCarryReport (#15)', () => {
     const other = matchSplitHighlights(row('k-before'), lookAlike());
     expect(other.carried).toEqual([]);
     expect(other.setAside.map((s) => s.notes)).toEqual(['n']);
-    expect(matchSplitHighlights(row('k-now'), lookAlike()).carried).toHaveLength(1);
+    // Nor to another moment of this one, which Repair couldn't bring back.
+    expect(matchSplitHighlights(row('k-now'), lookAlike()).carried).toEqual([]);
+    // Found again: Repair keeps a kill's time, and moves its tick after a gap.
+    const again = () => repaired([hl([[5000, 90, 'K98']])]);
+    ['k-now', 'k-before'].forEach((key) => expect(matchSplitHighlights(row(key), again()).carried).toHaveLength(1));
   });
 
   it('names each highlight whose work was not kept', () => {

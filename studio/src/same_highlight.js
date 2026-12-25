@@ -41,15 +41,7 @@
 
 import { hasWork } from './split_carry.js';
 import { fileNameOf } from './path_display.js';
-import { CUT_FRAME_TOLERANCE } from './highlight_time.js';
-
-/** Seconds two kill times may differ by and still be the same kill. Every
- *  real piece/copy pair agrees to 0.0000 s. A lone kill of two different
- *  recordings can look alike closer than this (0.0056 s in a project of 444
- *  demos, 176 of them HLTV), which is why one is never enough: see
- *  MIN_SHARED_KILLS and isShortCutOf. studio/scripts/copy_survey.mjs
- *  measures both. */
-export const KILL_TIME_TOLERANCE_SECONDS = 0.02;
+import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS } from './highlight_time.js';
 
 /** Kills two demos must share before they count as one recording, unless
  *  one is named as the other's Split Maps piece or is a short cut of it

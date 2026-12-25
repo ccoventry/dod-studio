@@ -6,7 +6,7 @@
 // (rescan_carry.js), Repair or Split Maps does (split_carry.js), or the whole
 // demo is added beside the damaged one (queue_covered_demos.js).
 
-import { CUT_FRAME_TOLERANCE } from './highlight_time.js';
+import { CUT_FRAME_TOLERANCE, KILL_TIME_TOLERANCE_SECONDS } from './highlight_time.js';
 
 export function highlightsSetAside(demo) {
   return demo?.setAside || [];
@@ -28,16 +28,17 @@ export function keepSetAside(demo, highlights) {
  * `found`, the matches by kills for work set aside, with only those within
  * the recording it was made on: a row can hold work of two demos that were at
  * its path in turn, and a highlight of one or two kills fits another demo, or
- * another moment, easily. `key` is of the file the work goes to, or, when that
- * one was `rewritten` (Repair, Split Maps), of the file it was made from.
- * Proof is that key on two kills or more, or a kill at the same tick, give or
- * take what a cut moves it by. The rest stays set aside.
+ * another moment, easily. `key` is of the file the work goes to, or of the one
+ * that was split or repaired. Proof is that key on two kills or more, or a
+ * kill at the same tick, give or take what a cut moves it by, or at the same
+ * time, which Repair keeps where it moves the ticks. The rest stays set aside.
  */
-export function withinRecording(found, key, { rewritten = false } = {}) {
-  const ticks = (s) => (s.kills || []).map(([tick]) => tick);
+export function withinRecording(found, key) {
+  const isSameKill = ([tick, secs], [otherTick, otherSecs]) => Math.abs(otherTick - tick) <= CUT_FRAME_TOLERANCE
+    || Math.abs(otherSecs - secs) <= KILL_TIME_TOLERANCE_SECONDS;
   const isWithin = ({ from, to, exact }) => exact || !from.source_key || !key
-    || (from.source_key === key && (rewritten || ticks(from).length > 1))
-    || ticks(from).some((a) => ticks(to).some((b) => Math.abs(a - b) <= CUT_FRAME_TOLERANCE));
+    || (from.source_key === key && (from.kills || []).length > 1)
+    || (from.kills || []).some((kill) => (to.kills || []).some((other) => isSameKill(kill, other)));
   return {
     carried: found.carried.filter(isWithin),
     uncarried: [...found.uncarried, ...found.carried.filter((c) => !isWithin(c)).map(({ from }) => ({ from }))],
