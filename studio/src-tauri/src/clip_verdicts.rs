@@ -251,7 +251,7 @@ fn mark_skipped_demos(
     verified: &mut [VerifiedBlock],
     skipped: &[SkippedDemo],
 ) {
-    let ordinals = clip_verdict::demo_ordinals(&manifest.blocks);
+    let ordinals = demo_ordinals(&manifest.blocks);
     for skip in skipped {
         let mut count = 0;
         for (block, _) in verified
@@ -279,7 +279,7 @@ fn mark_skipped_demos(
 /// the count says (#861's `resolve_block` does the same). With no tick, or
 /// none matching, the block at `stopped`. Without markers both counts are 0
 /// and there is none. The clip the batch's end cut short (#1081), and the
-/// one a freeze held still (#2388, `clip_verdicts`).
+/// one a freeze held still (#2388, `mark_frozen`).
 pub(crate) fn recording_block(manifest: &CaptureManifest, records: Records) -> Option<usize> {
     if !records.recording() {
         return None;
@@ -898,7 +898,7 @@ mod tests {
     /// it began. A freeze still going is no length yet, and one with no clip
     /// recording when it began was recorded by no clip.
     #[test]
-    fn only_a_freezes_end_inside_a_clip_is_kept() {
+    fn a_freeze_is_kept_once_for_the_clip_recording_when_it_began() {
         let mut evidence = ClipEvidence::default();
         evidence.note_freeze(FROZEN, recording_clip(1));
         assert!(evidence.freezes.is_empty());

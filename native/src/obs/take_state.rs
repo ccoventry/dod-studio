@@ -21,7 +21,7 @@
 //! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
 //!   an error) while OBS recorded this clip (#2115). The session's last stop
 //!   succeeds, so only the batch knows; its take check writes this once it
-//!   has found the clip (`capture_manager::mark_cut_short`).
+//!   has found the clip (`clip_verdicts::mark_cut_short`).
 //!
 //! A whole take that started in time leaves no file. An older Studio that
 //! finds one counts it as part of the take, as it counted the take before.
