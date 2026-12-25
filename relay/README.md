@@ -41,7 +41,7 @@ Everything runs on Cloudflare's free plan, and works in a phone's browser. Menu 
 2. **Same page, Create application > GitHub:** connect GitHub, give it only this repository, and pick it.
 3. **On the set-up page:**
    - Project name: `dod-studio-relay`
-   - Branch: `dev`. Cloudflare picks `main` by itself, which has no `relay/` until a release; if the page has no branch field, let the first build fail, set **Settings > Build > Branch control** to `dev`, and retry the build.
+   - Branch: `dev`. Cloudflare picks `main` by itself, which has no `relay/` until a release; if the page has no branch field, let the first build fail, set **Settings > Build > Production branch** to `dev`, and push a commit to `dev`, which starts a new build (retrying the failed one may build `main` again).
    - Root directory: `relay`
    - Build command: empty
    - Deploy command: `npx wrangler@4.177.0 deploy`
@@ -49,7 +49,7 @@ Everything runs on Cloudflare's free plan, and works in a phone's browser. Menu 
 
    Then **Save and Deploy**.
 4. **Sentry, Settings > Projects > the project > Security & Privacy:** turn on **Prevent Storing of IP Addresses**, and leave the data scrubbers on and **Store Minidumps As Attachments** off. Then, under **Client Keys (DSN)**, copy the DSN.
-5. **Cloudflare, the `dod-studio-relay` Worker > Settings > Variables and Secrets > Add:** type **Secret**, name `SENTRY_DSN`, value the DSN. Then **Deploy**.
+5. **Cloudflare, the `dod-studio-relay` Worker > Settings > Variables and Secrets > Add:** type **Secret** (not Text, which shows the key to anyone who opens the page), name `SENTRY_DSN`, value the DSN. Then **Deploy**.
 6. **Open the relay's address,** `https://dod-studio-relay.<your subdomain>.workers.dev`: it says `"ready":true` once the DSN is in and reads as one.
 7. **The Worker's Settings > Build > Build watch paths:** include `relay/*` only, so other pushes don't redeploy it.
 
