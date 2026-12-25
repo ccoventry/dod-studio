@@ -353,7 +353,7 @@ mod tests {
             &super::super::setup::realesrgan_dir(&tools),
             &super::super::build::dev_scripts_dir(),
             &game.join("hl.exe"),
-            &AtomicBool::new(false),
+            &|| false,
             &mut |_| {},
         )
         .unwrap();

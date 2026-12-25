@@ -32,6 +32,7 @@ fn test_build_batch_queue_grouping() {
         spectated: false,
         steam_id: None,
         recorded_this_demo: false,
+        headshots: Vec::new(),
     };
 
     let streak2 = CaptureStreak {
@@ -56,6 +57,7 @@ fn test_build_batch_queue_grouping() {
         spectated: false,
         steam_id: None,
         recorded_this_demo: false,
+        headshots: Vec::new(),
     };
 
     let streak3 = CaptureStreak {
@@ -80,6 +82,7 @@ fn test_build_batch_queue_grouping() {
         spectated: false,
         steam_id: None,
         recorded_this_demo: false,
+        headshots: Vec::new(),
     };
 
     let raw_streaks = vec![streak1, streak2, streak3];
@@ -117,6 +120,7 @@ fn streak_at(demo: &str, player: &str, start_tick: i32) -> CaptureStreak {
         spectated: false,
         steam_id: None,
         recorded_this_demo: false,
+        headshots: Vec::new(),
     }
 }
 

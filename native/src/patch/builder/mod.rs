@@ -25,6 +25,7 @@ mod blocks;
 mod helper_cfg;
 pub mod kill_gaps;
 mod passes;
+pub mod planned_kills;
 mod route_links;
 mod safe_stem;
 mod schedule;
@@ -812,7 +813,9 @@ fn schedule_clips(
             block.record_start_tick = window.record_start_tick;
             block.record_stop_tick = window.record_stop_tick;
             block.ramped_gaps = ramps.len();
-            block.plan = take_plan(&timeline, &window, &cut.kill_frames[i], &ramps, ramp_speed);
+            block.plan = take_plan(&timeline, &window, &cut.kill_frames[i], &ramps, ramp_speed)
+                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode))
+                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
         }
 
         schedule.push_custom_commands(&window, frame_times, streak);
@@ -847,6 +850,54 @@ fn take_plan(
         clock.seconds(tick) - start
     });
     Some(plan)
+}
+
+/// `plan` with the lead-in its video holds ahead of the record start
+/// (#2357): OBS starts each take's recording on its `AUDIO_SYNC`, at the
+/// sound flush (`push_clip_stages`), so the video runs that much longer than
+/// the record window. Read from the two ticks, so a sound flush clamped to a
+/// short pre-roll gives its own, shorter lead, and one clamped to the record
+/// start at the demo's first frame gives `Some(0.0)`: recorded, so the
+/// checks don't take it for a plan written before the lead-in. HLAE and AGR
+/// start on `START_RECORD` and keep none (`None`).
+fn with_recording_lead(
+    mut plan: crate::hlcr::take_plan::TakePlan,
+    timeline: &kill_gaps::Timeline,
+    window: &ClipWindow,
+    mode: crate::patch::CaptureMode,
+) -> crate::hlcr::take_plan::TakePlan {
+    if mode != crate::patch::CaptureMode::Obs {
+        return plan;
+    }
+    let lead = timeline.clock.map_or(0.0, |clock| {
+        clock.seconds(window.record_start_tick) - clock.seconds(window.sound_flush_tick)
+    });
+    plan.lead_secs = Some(if lead.is_finite() && lead > 0.0 {
+        lead
+    } else {
+        0.0
+    });
+    plan
+}
+
+/// `plan` with what each kill of the batch's highlights `sources` was, the
+/// ones the block records (`planned_kills`), on the plan's own clock.
+fn with_kills(
+    plan: crate::hlcr::take_plan::TakePlan,
+    batch: &BatchContext,
+    sources: &[usize],
+    timeline: &kill_gaps::Timeline,
+    window: &ClipWindow,
+) -> crate::hlcr::take_plan::TakePlan {
+    let Some(clock) = timeline.clock else {
+        return plan;
+    };
+    let start = clock.seconds(window.record_start_tick);
+    let highlights = sources.iter().filter_map(|&i| batch.highlights.get(i));
+    crate::hlcr::take_plan::TakePlan {
+        kills: planned_kills::planned_kills(highlights, |tick| clock.seconds(tick) - start),
+        ..plan
+    }
 }
 
 /// Makes every block's take folder ahead of an AGR batch.

@@ -261,7 +261,7 @@ job 0: D:/demos/charlie_pov.dem -> <root>\game\dod\dodstudio_chain_01.dem (Some(
   director 1000 #1: 2 kills: 2 kills
   director 60000 echo [dod-studio] DEMO_END
   route (1000, 1100, 0)
-  block {"demo_name":"dodstudio_chain_01","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_01_b0","take_key":"session_golden/dodstudio_chain_01_b0","source_streak_indices":[7],"start_tick":1000,"end_tick":1100,"record_start_tick":900,"record_stop_tick":1200,"ramped_gaps":0,"plan":{"length_secs":3.0,"kill_offsets_secs":[1.0,2.0]}}
+  block {"demo_name":"dodstudio_chain_01","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_01_b0","take_key":"session_golden/dodstudio_chain_01_b0","source_streak_indices":[7],"start_tick":1000,"end_tick":1100,"record_start_tick":900,"record_stop_tick":1200,"ramped_gaps":0,"plan":{"length_secs":3.0,"kill_offsets_secs":[1.0,2.0],"kills":[{"at_secs":1.0,"weapon":"Weapon::Kar"},{"at_secs":2.0,"weapon":"Weapon::Kar"}]}}
 job 1: D:/demos/alpha_pov.dem -> <root>\game\dod\dodstudio_chain_02.dem (Some("m00cat"))
   init mirv_fov 90
   init cl_righthand 1
@@ -341,9 +341,9 @@ job 1: D:/demos/alpha_pov.dem -> <root>\game\dod\dodstudio_chain_02.dem (Some("m
   route (20000, 21600, 0)
   route (3000, 3500, 0)
   route (4000, 4100, 0)
-  block {"demo_name":"dodstudio_chain_02","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_02_b0","take_key":"session_golden/dodstudio_chain_02_b0","source_streak_indices":[3,5],"start_tick":3000,"end_tick":3500,"record_start_tick":2900,"record_stop_tick":3600,"ramped_gaps":0,"plan":{"length_secs":7.0,"kill_offsets_secs":[1.0,2.0,3.5,5.0,6.0]}}
-  block {"demo_name":"dodstudio_chain_02","block_index":1,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_02_b1","take_key":"session_golden/dodstudio_chain_02_b1","source_streak_indices":[6],"start_tick":4000,"end_tick":4100,"record_start_tick":3900,"record_stop_tick":4200,"ramped_gaps":0,"plan":{"length_secs":3.0,"kill_offsets_secs":[1.0,2.0]}}
-  block {"demo_name":"dodstudio_chain_02","block_index":2,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_02_b2","take_key":"session_golden/dodstudio_chain_02_b2","source_streak_indices":[4],"start_tick":20000,"end_tick":21600,"record_start_tick":19900,"record_stop_tick":21700,"ramped_gaps":1,"plan":{"length_secs":18.0,"kill_offsets_secs":[1.0,16.0,17.0],"sped_up":[{"from_secs":3.0,"to_secs":12.0,"speed":4.0}]}}
+  block {"demo_name":"dodstudio_chain_02","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_02_b0","take_key":"session_golden/dodstudio_chain_02_b0","source_streak_indices":[3,5],"start_tick":3000,"end_tick":3500,"record_start_tick":2900,"record_stop_tick":3600,"ramped_gaps":0,"plan":{"length_secs":7.0,"kill_offsets_secs":[1.0,2.0,3.5,5.0,6.0],"kills":[{"at_secs":1.0,"weapon":"Weapon::Kar"},{"at_secs":2.0,"weapon":"Weapon::Kar"},{"at_secs":3.5,"weapon":"Weapon::Kar"},{"at_secs":5.0,"weapon":"Weapon::Kar"},{"at_secs":6.0,"weapon":"Weapon::Kar"}]}}
+  block {"demo_name":"dodstudio_chain_02","block_index":1,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_02_b1","take_key":"session_golden/dodstudio_chain_02_b1","source_streak_indices":[6],"start_tick":4000,"end_tick":4100,"record_start_tick":3900,"record_stop_tick":4200,"ramped_gaps":0,"plan":{"length_secs":3.0,"kill_offsets_secs":[1.0,2.0],"kills":[{"at_secs":1.0,"weapon":"Weapon::Kar"},{"at_secs":2.0,"weapon":"Weapon::Kar"}]}}
+  block {"demo_name":"dodstudio_chain_02","block_index":2,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_02_b2","take_key":"session_golden/dodstudio_chain_02_b2","source_streak_indices":[4],"start_tick":20000,"end_tick":21600,"record_start_tick":19900,"record_stop_tick":21700,"ramped_gaps":1,"plan":{"length_secs":18.0,"kill_offsets_secs":[1.0,16.0,17.0],"sped_up":[{"from_secs":3.0,"to_secs":12.0,"speed":4.0}],"kills":[{"at_secs":1.0,"weapon":"Weapon::Kar"},{"at_secs":16.0,"weapon":"Weapon::Kar"},{"at_secs":17.0,"weapon":"Weapon::Kar"}]}}
 job 2: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_03.dem (Some("Nifty"))
   init mirv_fov 90
   init cl_righthand 1
@@ -416,8 +416,8 @@ job 2: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_03.dem (Some("
   director 60000 echo [dod-studio] DEMO_END
   route (9000, 9200, 0)
   route (30000, 30150, 0)
-  block {"demo_name":"dodstudio_chain_03","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_03_b0","take_key":"session_golden/dodstudio_chain_03_b0","source_streak_indices":[1],"start_tick":9000,"end_tick":9200,"record_start_tick":8900,"record_stop_tick":9300,"ramped_gaps":0,"plan":{"length_secs":4.0,"kill_offsets_secs":[1.0,3.0]}}
-  block {"demo_name":"dodstudio_chain_03","block_index":1,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_03_b1","take_key":"session_golden/dodstudio_chain_03_b1","source_streak_indices":[2],"start_tick":30000,"end_tick":30150,"record_start_tick":29900,"record_stop_tick":30250,"ramped_gaps":0,"plan":{"length_secs":3.5,"kill_offsets_secs":[1.0,2.5]}}
+  block {"demo_name":"dodstudio_chain_03","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_03_b0","take_key":"session_golden/dodstudio_chain_03_b0","source_streak_indices":[1],"start_tick":9000,"end_tick":9200,"record_start_tick":8900,"record_stop_tick":9300,"ramped_gaps":0,"plan":{"length_secs":4.0,"kill_offsets_secs":[1.0,3.0],"kills":[{"at_secs":1.0,"weapon":"Weapon::Kar"},{"at_secs":3.0,"weapon":"Weapon::Kar"}]}}
+  block {"demo_name":"dodstudio_chain_03","block_index":1,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_03_b1","take_key":"session_golden/dodstudio_chain_03_b1","source_streak_indices":[2],"start_tick":30000,"end_tick":30150,"record_start_tick":29900,"record_stop_tick":30250,"ramped_gaps":0,"plan":{"length_secs":3.5,"kill_offsets_secs":[1.0,2.5],"kills":[{"at_secs":1.0,"weapon":"Weapon::Kar"},{"at_secs":2.5,"weapon":"Weapon::Kar"}]}}
 job 3: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_04.dem (Some("stealthlol"))
   init mirv_fov 90
   init cl_righthand 1
@@ -469,4 +469,4 @@ job 3: D:/demos/bravo_hltv.dem -> <root>\game\dod\dodstudio_chain_04.dem (Some("
   director 9000 #1: 2 kills: 2 kills
   director 60000 echo [dod-studio] DEMO_END
   route (9000, 9300, 0)
-  block {"demo_name":"dodstudio_chain_04","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_04_b0","take_key":"session_golden/dodstudio_chain_04_b0","source_streak_indices":[0],"start_tick":9000,"end_tick":9300,"record_start_tick":8900,"record_stop_tick":9400,"ramped_gaps":0,"plan":{"length_secs":5.0,"kill_offsets_secs":[1.0,4.0]}}
+  block {"demo_name":"dodstudio_chain_04","block_index":0,"drive_index":0,"take_folder":"<root>\\takes\\session_golden\\dodstudio_chain_04_b0","take_key":"session_golden/dodstudio_chain_04_b0","source_streak_indices":[0],"start_tick":9000,"end_tick":9300,"record_start_tick":8900,"record_stop_tick":9400,"ramped_gaps":0,"plan":{"length_secs":5.0,"kill_offsets_secs":[1.0,4.0],"kills":[{"at_secs":1.0,"weapon":"Weapon::Kar"},{"at_secs":4.0,"weapon":"Weapon::Kar"}]}}

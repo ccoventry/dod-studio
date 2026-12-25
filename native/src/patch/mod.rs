@@ -61,6 +61,7 @@ pub mod engine;
 pub mod entity_counts;
 pub mod entity_trim;
 pub mod game_dir;
+pub mod handed_demos;
 pub mod highlevel;
 pub mod launch_settings;
 pub mod le_bytes;

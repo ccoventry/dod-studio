@@ -43,6 +43,15 @@ describe('which demos an older Studio scanned', () => {
     expect(scanIsCurrent(current('a.dem', { streaks: [hl({ flag_tags: undefined })] }))).toBe(false);
   });
 
+  // #2059: a build before it read a full-size cut copy as an empty, undamaged demo.
+  it('a damaged or empty demo with no word on its directory is older, once', () => {
+    for (const row of [{ playback_frames: 0 }, { playback_frames: 900, damage: { reason: 'x' } }]) {
+      expect(scanIsCurrent(current('a.dem', row))).toBe(false);
+      expect(scanIsCurrent(current('a.dem', { ...row, lost_directory: false }))).toBe(true);
+    }
+    expect(scanIsCurrent(current('a.dem', { playback_frames: 900 }))).toBe(true);
+  });
+
   it('outdatedDemos leaves out current and missing demos', () => {
     const missing = current('m.dem', { highlights_version: 0 });
     Object.defineProperty(missing, 'missing', { value: true });

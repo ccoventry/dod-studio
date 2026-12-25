@@ -41,6 +41,8 @@ pub mod repair;
 mod round;
 mod scoreboard;
 mod segment;
+/// Which packet a server built an update on, when it names an older one (#2297).
+pub mod server_frames;
 mod team_tag;
 #[cfg(test)]
 mod tests_fixture;
