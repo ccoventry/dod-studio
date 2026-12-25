@@ -416,6 +416,30 @@ fn the_room_counts_only_demos_the_folder_does_not_have() {
 }
 
 #[test]
+fn the_room_counts_a_finished_numbered_copy_as_there() {
+    let f = Folders::new("room_numbered");
+    let demo = f.demo("x.dem", b"12345");
+    fs::write(f.local.join("x.dem"), b"another demo").unwrap();
+    let needed = || copy_room(&f.local, std::slice::from_ref(&demo.path), &[]).needed_bytes;
+    assert_eq!(needed(), 5);
+    fs::write(f.local.join("x (2).dem"), b"12345").unwrap();
+    assert_eq!(needed(), 0);
+}
+
+#[test]
+fn a_folder_that_takes_no_file_is_said_by_the_demos_own_name() {
+    let f = Folders::new("refused_name");
+    let demo = f.demo("carp.dem", b"HLDEMO");
+    let mut request = f.request(&[demo]);
+    // No folder of that name, so no file can be made in it.
+    request.folder = f.local.join("gone");
+    let report = copy(&request);
+    let why = &report.failed[0].why;
+    assert!(why.contains("carp.dem could not be written"), "{why}");
+    assert!(!why.contains("dodstudio-part"), "{why}");
+}
+
+#[test]
 fn the_room_counts_a_demo_whose_file_there_is_a_rows_or_another_demos() {
     let f = Folders::new("room_taken");
     let one = f.demo("a/x.dem", b"12345");

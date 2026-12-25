@@ -1768,6 +1768,12 @@ button.danger-btn {
   word-break: break-word;
 }
 
+/* The copy reports often enough to restart the bar's easing each time, which
+   held it near the start while the numbers ran on. */
+.local-copies-content .progress-bar-fill {
+  transition: none;
+}
+
 /* Two lines' room, so a longer file name doesn't move the bar. */
 .local-copies-status {
   min-height: 2.6em;

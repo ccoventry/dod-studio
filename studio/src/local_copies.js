@@ -142,9 +142,10 @@ export function createLocalCopies({
   }
 
   async function copyRows(rows, folder, inUse) {
-    await rememberFolder(folder);
     const report = await runCopy(rows, folder);
     if (!report) return false;
+    // A folder that took none of them isn't suggested next time.
+    if (report.failed.length === 0 || report.copied.length > 0) await rememberFolder(folder);
     const demoAt = new Map(rows.map((r) => [r.path, r.demo]));
     // A review the game asked for may have started since the question.
     const free = report.copied.filter(({ from }) => !inUse(from));

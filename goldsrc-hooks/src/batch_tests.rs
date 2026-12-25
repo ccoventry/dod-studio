@@ -1,3 +1,4 @@
+use super::late_load::played_past;
 use super::*;
 use crate::fast_load::Pace;
 
@@ -121,6 +122,62 @@ fn commands_run_once_in_order_and_a_seek_comes_after_them() {
     assert_eq!(cursor.due(&e, 20.0), (vec![], Then::Play));
     assert_eq!(cursor.due(&e, 21.0), (vec!["c".to_string()], Then::Play));
     assert_eq!(cursor.due(&e, 31.0), (vec![], Then::Next));
+}
+
+/// #1993: a demo on Google Drive played for 45 s while it loaded, and was at
+/// 1210.6 s with its first clip at 1202 s: the clip recorded no frames.
+#[test]
+fn a_demo_that_played_past_its_first_clip_while_it_loaded_goes_back() {
+    let far = entries(&[
+        "at\t0\techo DEMO_START",
+        "seek\t0\t1160",
+        "at\t1160\tsys_fast_forward",
+        "at\t1190\tsys_normal_speed",
+        "at\t1197\tsys_record_start",
+        "next\t1210",
+    ]);
+    assert_eq!(played_past(&far, 1150.0, 1210.6), Some(1160.0));
+    // From there the clip's lines run in their own time.
+    let mut cursor = Cursor { next: 0 };
+    assert_eq!(
+        cursor.due(&far, 1160.0),
+        (
+            vec!["echo DEMO_START".to_string(), "sys_fast_forward".into()],
+            Then::Play
+        )
+    );
+    // Loaded in time: the opening jump is still ahead, nothing goes back.
+    assert_eq!(played_past(&far, 1150.0, 1152.0), None);
+    // A little past the jump's end, with the clip's run-up still ahead: the
+    // run-up is only shorter.
+    assert_eq!(played_past(&far, 1150.0, 1165.0), None);
+}
+
+#[test]
+fn a_first_clip_near_the_recordings_start_goes_back_only_when_it_was_passed() {
+    // Its run-up starts before the recording does.
+    let near = entries(&[
+        "seek\t0\t1130",
+        "at\t1130\tsys_fast_forward",
+        "at\t1160\tsys_normal_speed",
+        "at\t1167\tsys_record_start",
+        "next\t1180",
+    ]);
+    assert_eq!(played_past(&near, 1150.0, 1151.0), None);
+    assert_eq!(played_past(&near, 1150.0, 1165.0), Some(1150.0));
+    // A batch file with no opening jump.
+    let plain = entries(&["at\t1160\ta", "next\t1180"]);
+    assert_eq!(played_past(&plain, 1150.0, 1159.0), None);
+    assert_eq!(played_past(&plain, 1150.0, 1160.0), Some(1150.0));
+    // The second pass starts earlier than the first one's lines, and waits
+    // for its `back`.
+    let passes = entries(&[
+        "at\t1160\ta",
+        "back\t1170\t1155",
+        "at\t1156\tb",
+        "next\t1180",
+    ]);
+    assert_eq!(played_past(&passes, 1150.0, 1158.0), None);
 }
 
 #[test]

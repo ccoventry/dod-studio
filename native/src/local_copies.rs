@@ -106,18 +106,24 @@ pub fn copy_room(folder: &Path, paths: &[String], taken: &[String]) -> CopyRoom 
     }
 }
 
-/// `demo`'s size, or `None` when `folder` has a file of its name and size that
-/// isn't in `taken`, which it then joins.
+/// `demo`'s size, or `None` when `folder` has a file of its size that isn't in
+/// `taken`, which it then joins, under one of the names the copy looks at
+/// ([`names_for`]).
 fn bytes_to_copy(demo: &Path, folder: &Path, taken: &mut Vec<String>) -> Option<u64> {
     let bytes = fs::metadata(demo).ok()?.len();
-    let there = folder.join(demo.file_name()?);
-    let key = path_key(&there.to_string_lossy());
-    let is_there = fs::metadata(&there).is_ok_and(|m| m.is_file() && m.len() == bytes);
-    if !is_there || taken.contains(&key) {
-        return Some(bytes);
+    for name in names_for(demo) {
+        let there = folder.join(name);
+        // The copy would take this name.
+        let Ok(meta) = fs::metadata(&there) else {
+            break;
+        };
+        let key = path_key(&there.to_string_lossy());
+        if meta.is_file() && meta.len() == bytes && !taken.contains(&key) {
+            taken.push(key);
+            return None;
+        }
     }
-    taken.push(key);
-    None
+    Some(bytes)
 }
 
 /// What a copy job is asked for.
@@ -525,8 +531,10 @@ impl CopyJob<'_> {
             file_name_of(source),
             std::process::id()
         ));
+        // Under the name the copy gets, not the partial one, which is gone by
+        // the time this is read.
         let write_error = |e| CopyError::Write {
-            path: path.clone(),
+            path: self.folder.join(file_name_of(source)),
             source: e,
         };
         let mut input = File::open(source).map_err(read_error)?;

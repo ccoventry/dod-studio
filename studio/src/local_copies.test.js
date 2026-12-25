@@ -134,6 +134,16 @@ describe('the copy', () => {
     expect(t.toasts[0][1]).toContain('the drive is full.');
   });
 
+  it('that failed for every demo does not suggest its folder next time', async () => {
+    const t = setUp([demo('G:\\a.dem')], {
+      folder: 'C:\\Windows\\Help',
+      report: () => ({ copied: [], failed: [{ path: 'G:\\a.dem', why: 'Access is denied' }], cancelled: false }),
+    });
+    expect(await t.copies.offer(t.demos)).toBe(false);
+    expect(getLocalCopyFolder()).toBe('');
+    expect(t.persist).toHaveBeenCalledTimes(0);
+  });
+
   it('that could not start is said, and its window closes', async () => {
     const t = setUp([demo('G:\\a.dem')], { report: () => { throw new Error('busy'); } });
     expect(await t.copies.offer(t.demos)).toBe(false);

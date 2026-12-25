@@ -88,7 +88,7 @@ let currentSame = NO_SAME_HIGHLIGHTS;
 
 // The first argument (every demo) names the highlights a take is shared with
 // (capture_history.js).
-export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, offerLocalCopies, sameHighlights } = {}) {
+export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, offerLocalCopies, isReviewing = () => false, sameHighlights } = {}) {
   currentOnSelectionChange = onSelectionChange || null;
   currentOnDirty = onDirty || null;
   if (getProjectTeams) currentGetProjectTeams = getProjectTeams;
@@ -266,6 +266,12 @@ window.addEventListener("DOMContentLoaded", () => {
         return;
       }
       if (!currentDemo || !currentDemo.streaks) return;
+      // The game refuses a preview while a review runs (#880), after Studio
+      // had said it was sent: nothing is asked, copied or sent.
+      if (isReviewing()) {
+        showToast(STRINGS.REVIEW.refusedToast('viewdemo'), 'warning', 8000);
+        return;
+      }
       // A group previews one part: the one holding the first ticked
       // highlight, else the first (#1646); a preview plays one demo file.
       const parts = liveParts();
@@ -282,6 +288,8 @@ window.addEventListener("DOMContentLoaded", () => {
       // (#1983); a row's Repair & Split it waited on stops it (logged). Still disabled while it repairs.
       const cut = present ? await confirmCutOffDemos([previewDemo.path], { preview: true, demos: [previewDemo] }) : { go: false };
       updatePreviewButtonStates();
+      // Greyed out, the button couldn't get the focus back from a question.
+      if (document.activeElement === document.body) btnLaunchPreview.focus({ preventScroll: true });
       if (!cut.go) return cut.split?.length && showToast(cutOffStopLine(cut, true), 'error');
       const toPreview = demoToPreview(previewDemo, cut);
       if (!toPreview) {
