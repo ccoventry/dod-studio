@@ -12,6 +12,7 @@ import { isCaptureRunning } from './capture_pane.js';
 import { confirmCloseDuringRenders } from './render_close_prompt.js';
 import { isCombineRunning } from './combine_clips.js';
 import { confirmCloseDuringP47 } from './p47_close_prompt.js';
+import { stopTakingOpenFiles } from './ipc_bridge.js';
 
 /**
  * @param {object} app  needsSavePrompt() and requestUnsavedChangesConfirmation()
@@ -41,6 +42,9 @@ export function startCloseGuard({ needsSavePrompt, requestUnsavedChangesConfirma
       // 'save' already wrote the file inside the modal's Save button
       // handler; 'discard' falls through to close as-is either way.
     }
+    // Every prompt has said close: a file opened from Explorer from here on
+    // opens in a new window, not in this one while it saves and goes (#2080).
+    await stopTakingOpenFiles();
     await persistAppSettings();
     await appWindow.destroy();
   });

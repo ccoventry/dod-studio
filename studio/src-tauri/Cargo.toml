@@ -49,7 +49,9 @@ sysinfo = { workspace = true }
 winreg = "0.55"
 # Telling when a file dialog has appeared (pick_paths.rs). The version the
 # dialog plugin's rfd already uses, so nothing new is built.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+# Also the owner-only descriptor and the answer's flush of the Open from
+# Explorer pipe (pipe_security.rs, open_files.rs, #2080).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # Its tests log through native; this sends the activity log to a temp folder (#1883),

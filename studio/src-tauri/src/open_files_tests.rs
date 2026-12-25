@@ -142,7 +142,7 @@ fn a_client_that_left_before_the_wait_is_still_read() {
     drop(client);
     assert_eq!(wait_for_client(&pipe), Ok(()));
     assert_eq!(
-        read_request(pipe, READ_DEADLINE).as_deref(),
+        read_request(&std::fs::File::from(pipe), READ_DEADLINE).as_deref(),
         Ok(&b"open D:\\a.dem\n"[..])
     );
 }
@@ -171,7 +171,11 @@ fn held_client(tag: &str, sent: &[u8]) -> (std::os::windows::io::OwnedHandle, st
 fn a_whole_request_from_a_client_still_holding_its_end_is_kept() {
     let (pipe, _client) = held_client("whole", b"open D:\\a.dem\n");
     assert_eq!(
-        read_request(pipe, std::time::Duration::from_millis(200)).as_deref(),
+        read_request(
+            &std::fs::File::from(pipe),
+            std::time::Duration::from_millis(200)
+        )
+        .as_deref(),
         Ok(&b"open D:\\a.dem\n"[..])
     );
 }
@@ -183,9 +187,15 @@ fn a_whole_request_from_a_client_still_holding_its_end_is_kept() {
 fn a_cut_or_empty_request_is_dropped_and_says_which() {
     let deadline = std::time::Duration::from_millis(200);
     let (pipe, _client) = held_client("cut", b"open D:\\a.d");
-    assert_eq!(read_request(pipe, deadline), Err(Dropped::Cut(11)));
+    assert_eq!(
+        read_request(&std::fs::File::from(pipe), deadline),
+        Err(Dropped::Cut(11))
+    );
     let (pipe, _client) = held_client("empty", b"");
-    assert_eq!(read_request(pipe, deadline), Err(Dropped::Silent));
+    assert_eq!(
+        read_request(&std::fs::File::from(pipe), deadline),
+        Err(Dropped::Silent)
+    );
 }
 
 /// A wait that fails reports its error code instead of passing as a
@@ -211,7 +221,7 @@ fn a_failed_wait_gives_its_error_code() {
 #[cfg(windows)]
 fn serve<F: Fn(Vec<PathBuf>) + Send + 'static>(pipe: String, on_files: F) {
     match claim_or_forward(&pipe, &[]) {
-        Launch::Serving(server) => server.serve(on_files),
+        Launch::Serving(server) => server.serve(|| None, on_files),
         _ => panic!("the test's pipe was already taken"),
     }
 }
@@ -239,9 +249,12 @@ fn copies_started_together_end_up_in_one() {
                     Launch::Serving(server) => {
                         // Its own file is opened from its command line.
                         let _ = tx.send(vec![file]);
-                        server.serve(move |files| {
-                            let _ = tx.send(files);
-                        });
+                        server.serve(
+                            || None,
+                            move |files| {
+                                let _ = tx.send(files);
+                            },
+                        );
                         "serving"
                     }
                     Launch::Forwarded => "forwarded",
@@ -361,9 +374,12 @@ fn a_copy_that_found_the_pipe_taken_serves_it_once_free() {
         panic!("a bare launch beside a running copy took the pipe");
     };
     let (tx, rx) = std::sync::mpsc::channel();
-    server.serve(move |files| {
-        let _ = tx.send(files);
-    });
+    server.serve(
+        || None,
+        move |files| {
+            let _ = tx.send(files);
+        },
+    );
     drop(old_copy);
     let file = [PathBuf::from(r"D:\later.dem")];
     let mut sent = false;
@@ -546,7 +562,7 @@ fn a_failed_handover_says_whether_it_timed_out_or_failed() {
     let _busy = busy_pipe(&pipe);
     let files = [PathBuf::from(r"D:\a.dem")];
     let wait = std::time::Duration::from_millis(200);
-    match forward_within(&pipe, &files, wait) {
+    match forward_within(&pipe, &files, wait, ANSWER_WAIT) {
         Err(HandoverFailed::TimedOut { waited }) => {
             assert!(waited >= wait, "gave up after {waited:?}");
             assert!(waited < std::time::Duration::from_secs(2), "{waited:?}");
@@ -554,7 +570,12 @@ fn a_failed_handover_says_whether_it_timed_out_or_failed() {
         other => panic!("a busy pipe gave {other:?}"),
     }
     assert_eq!(
-        forward_within(r"\\.\pipe\dodstudio-open-nobody-serves-this", &files, wait),
+        forward_within(
+            r"\\.\pipe\dodstudio-open-nobody-serves-this",
+            &files,
+            wait,
+            ANSWER_WAIT
+        ),
         Err(HandoverFailed::Failed(2))
     );
 }
@@ -672,4 +693,600 @@ fn a_burst_that_never_pauses_is_logged_while_it_runs() {
     assert!(capped.contains("handed over by"), "{capped}");
     drop(tally);
     logger.join().unwrap();
+}
+
+/// A copy's request ends with the line that asks for an answer; an older
+/// copy's request, and a path that happens to end in "end", don't (#2080).
+#[test]
+fn a_request_asks_for_an_answer_and_an_older_one_does_not() {
+    let request = request_text(&[PathBuf::from(r"D:\demos\a.dem")]);
+    assert_eq!(request, "open D:\\demos\\a.dem\nend\n");
+    assert!(asks_for_answer(request.as_bytes()));
+    assert!(!asks_for_answer(b"open D:\\demos\\a.dem\n"));
+    assert!(!asks_for_answer(b"open D:\\demos\\end\n"));
+    assert!(!asks_for_answer(b"open D:\\a.dem\nend"));
+}
+
+/// The running copy's log lines for files it did not take say how many
+/// (#2080).
+#[test]
+fn files_not_taken_are_counted_in_the_log() {
+    assert!(crate::messages::open_with::refused_while_closing(1).contains("offered 1 file while"));
+    assert!(
+        crate::messages::open_with::sender_stopped_waiting(2, 232)
+            .contains("its 2 files (error 232)")
+    );
+}
+
+/// A request that asks for an answer is read as soon as its last line is
+/// in, while its sender still holds its end to hear back, not at the
+/// deadline (#2080).
+#[cfg(windows)]
+#[test]
+fn a_request_that_asks_for_an_answer_is_read_while_its_sender_waits() {
+    let (pipe, _client) = held_client("asks", b"open D:\\a.dem\nend\n");
+    let started = std::time::Instant::now();
+    assert_eq!(
+        read_request(
+            &std::fs::File::from(pipe),
+            std::time::Duration::from_secs(10)
+        )
+        .as_deref(),
+        Ok(&b"open D:\\a.dem\nend\n"[..])
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "read only at the deadline, after {:?}",
+        started.elapsed()
+    );
+}
+
+/// A running copy that stops answering (frozen, #2080): a sender whose
+/// request lands in the instance kept ahead hears nothing, so it opens its
+/// files itself; once the copy wakes it drops that request rather than
+/// open the files a second time, and later senders get through.
+#[cfg(windows)]
+#[test]
+fn files_offered_to_a_frozen_copy_stay_with_the_sender_and_open_once() {
+    let pipe = pipe_name(
+        Path::new(&format!("frozen-{}", std::process::id())),
+        "open-files-test",
+    );
+    let first = [PathBuf::from(r"D:\first.dem")];
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (thaw, frozen) = std::sync::mpsc::channel::<()>();
+    serve(pipe.clone(), move |files| {
+        if files == [PathBuf::from(r"D:\first.dem")] {
+            let _ = frozen.recv();
+        }
+        let _ = tx.send(files);
+    });
+    // Taken at once: the answer comes before the files are handled, and
+    // handling them then freezes the server.
+    assert_eq!(
+        forward_within(&pipe, &first, FORWARD_TIMEOUT, ANSWER_WAIT),
+        Ok(())
+    );
+    let wait = std::time::Duration::from_millis(300);
+    match forward_within(&pipe, &[PathBuf::from(r"D:\b.dem")], FORWARD_TIMEOUT, wait) {
+        Err(HandoverFailed::Unanswered { waited }) => assert!(waited >= wait, "{waited:?}"),
+        other => panic!("a sender to a frozen copy gave {other:?}"),
+    }
+    thaw.send(()).unwrap();
+    let five = std::time::Duration::from_secs(5);
+    assert_eq!(rx.recv_timeout(five).unwrap(), first);
+    let later = [PathBuf::from(r"D:\c.dem")];
+    assert_eq!(forward_to_running(&pipe, &later), Ok(()));
+    // b.dem's copy opened it; the woken copy never passes it on.
+    assert_eq!(rx.recv_timeout(five).unwrap(), later);
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(300))
+            .is_err()
+    );
+}
+
+/// A closing copy takes nothing: the sender hears the pipe let go at once,
+/// without waiting out the answer, and a copy started with files opens a
+/// window of its own (#2080).
+#[cfg(windows)]
+#[test]
+fn a_closing_copy_takes_nothing_and_the_sender_opens_its_files() {
+    let pipe = pipe_name(
+        Path::new(&format!("closing-copy-{}", std::process::id())),
+        "open-files-test",
+    );
+    let Launch::Serving(server) = claim_or_forward(&pipe, &[]) else {
+        panic!("the test's pipe was already taken");
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    server.serve(
+        || Some(Refusal::Closing),
+        move |files| {
+            let _ = tx.send(files);
+        },
+    );
+    let files = [PathBuf::from(r"D:\a.dem")];
+    let started = std::time::Instant::now();
+    assert_eq!(
+        forward_within(&pipe, &files, FORWARD_TIMEOUT, ANSWER_WAIT),
+        Err(HandoverFailed::NotTaken)
+    );
+    assert!(
+        started.elapsed() < ANSWER_WAIT,
+        "waited {:?} for an answer from a copy that had let go",
+        started.elapsed()
+    );
+    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Alone(_)));
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(300))
+            .is_err()
+    );
+}
+
+/// A newer copy beside an older running one, whose pipe takes writes only
+/// and never answers: the newer copy can't tell whether the older one will
+/// open its files (it may be closing), so it keeps them and opens a window
+/// of its own rather than risk losing them (#2080).
+#[cfg(windows)]
+#[test]
+fn a_newer_copy_keeps_its_files_from_an_older_running_copy() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    // The pipe as copies before #2080 made it: inbound only.
+    const OLDER_COPY_ACCESS: u32 = 0x1;
+    let pipe = pipe_name(
+        Path::new(&format!("older-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = pipe.encode_utf16().chain([0]).collect();
+    // Safety: a NUL-terminated name; no other pointers.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            OLDER_COPY_ACCESS | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            0,
+            64 * 1024,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(raw, INVALID_HANDLE_VALUE);
+    // Safety: a pipe handle nothing else owns.
+    let _older = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let files = [PathBuf::from(r"D:\a.dem")];
+    let wait = std::time::Duration::from_millis(200);
+    assert_eq!(
+        forward_within(&pipe, &files, wait, wait),
+        Err(HandoverFailed::Failed(5))
+    );
+    assert!(matches!(claim_or_forward(&pipe, &files), Launch::Alone(_)));
+}
+
+/// The window thread's ping (#2080's review): a thread that runs the
+/// callback answers; one that never runs it is no answer once the wait is
+/// out, and one that drops it unrun is no answer at once.
+#[test]
+fn a_thread_that_runs_the_ping_responds() {
+    let wait = std::time::Duration::from_secs(5);
+    assert!(responds_within(
+        |reply| {
+            std::thread::spawn(reply);
+        },
+        wait
+    ));
+}
+
+#[test]
+fn a_ping_never_run_is_no_answer_once_the_wait_is_out() {
+    let held = std::sync::Mutex::new(Vec::new());
+    let wait = std::time::Duration::from_millis(200);
+    let started = std::time::Instant::now();
+    assert!(!responds_within(
+        |reply| held.lock().unwrap().push(reply),
+        wait
+    ));
+    assert!(started.elapsed() >= wait, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_ping_dropped_unrun_is_no_answer_at_once() {
+    let started = std::time::Instant::now();
+    assert!(!responds_within(drop, std::time::Duration::from_secs(5)));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A copy whose window does not answer its ping takes nothing: the sender
+/// hears the pipe let go and opens its files itself, as from a closing copy
+/// (#2080's review).
+#[cfg(windows)]
+#[test]
+fn a_copy_whose_window_does_not_answer_takes_nothing() {
+    let pipe = pipe_name(
+        Path::new(&format!("hung-window-{}", std::process::id())),
+        "open-files-test",
+    );
+    let Launch::Serving(server) = claim_or_forward(&pipe, &[]) else {
+        panic!("the test's pipe was already taken");
+    };
+    let held = std::sync::Mutex::new(Vec::new());
+    let (tx, rx) = std::sync::mpsc::channel();
+    server.serve(
+        move || {
+            let hung = |reply| held.lock().unwrap().push(reply);
+            (!responds_within(hung, std::time::Duration::from_millis(200)))
+                .then_some(Refusal::NotResponding)
+        },
+        move |files| {
+            let _ = tx.send(files);
+        },
+    );
+    assert_eq!(
+        forward_within(
+            &pipe,
+            &[PathBuf::from(r"D:\a.dem")],
+            FORWARD_TIMEOUT,
+            ANSWER_WAIT
+        ),
+        Err(HandoverFailed::NotTaken)
+    );
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(300))
+            .is_err()
+    );
+}
+
+/// Studio that has decided to close or restart, while its window is still
+/// there, takes nothing (#2080's review). The flag and the decision
+/// (`closing_now`): calling `studio_is_closing` or `refusal` here would link
+/// Tauri's window code into the test exe, which then can't start without the
+/// app's manifest (comctl32's TaskDialogIndirect).
+#[test]
+fn a_copy_that_stopped_taking_files_is_closing() {
+    stop_taking_open_files();
+    assert!(stopped_taking_files());
+    fn unasked() -> bool {
+        panic!("the window is looked up only when the rest says no")
+    }
+    assert!(closing_now(stopped_taking_files(), false, unasked));
+    assert!(closing_now(false, true, unasked));
+    assert!(closing_now(false, false, || true));
+    assert!(!closing_now(false, false, || false));
+}
+
+/// The pipe's first instance and a client that has sent a whole request and
+/// holds its end, opened to read the answer as a sender does.
+#[cfg(windows)]
+fn waiting_sender(tag: &str) -> (std::fs::File, std::fs::File) {
+    use std::io::Write;
+    let name = pipe_name(
+        Path::new(&format!("{tag}-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let pipe = make_pipe(&wide, PipeInstance::First).unwrap();
+    let mut client = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&name)
+        .unwrap();
+    client.write_all(b"open D:\\a.dem\nend\n").unwrap();
+    assert_eq!(wait_for_client(&pipe), Ok(()));
+    let pipe = std::fs::File::from(pipe);
+    let read = read_request(&pipe, std::time::Duration::from_secs(2));
+    assert_eq!(read.as_deref(), Ok(&b"open D:\\a.dem\nend\n"[..]));
+    (pipe, client)
+}
+
+/// A sender that closes its end without reading the answer (it gave up a
+/// moment before): the files are not taken, so they open once, in the
+/// sender's window (#2080's review).
+#[cfg(windows)]
+#[test]
+fn an_answer_the_sender_never_read_takes_nothing() {
+    let (pipe, client) = waiting_sender("unread");
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(client);
+    });
+    assert!(!answer_taken(&pipe, 1, &|| None));
+    closer.join().unwrap();
+}
+
+/// The control: a sender that reads the answer has its files taken.
+#[cfg(windows)]
+#[test]
+fn an_answer_the_sender_read_takes_the_files() {
+    use std::io::Read;
+    let (pipe, mut client) = waiting_sender("read");
+    let reader = std::thread::spawn(move || {
+        let mut answer = [0u8];
+        client.read_exact(&mut answer).unwrap();
+        answer[0]
+    });
+    assert!(answer_taken(&pipe, 1, &|| None));
+    assert_eq!(reader.join().unwrap(), TAKEN);
+}
+
+/// A sender that holds its end and never reads (frozen) can't hold the
+/// serving thread past the wait.
+#[cfg(windows)]
+#[test]
+fn a_sender_that_never_reads_the_answer_is_let_go() {
+    use std::io::Write;
+    let (mut pipe, client) = waiting_sender("never-reads");
+    // Should the cancel not work, the flush ends when this lets go, and the
+    // test fails on the time and the code rather than hang.
+    let backstop = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        drop(client);
+    });
+    pipe.write_all(&[TAKEN]).unwrap();
+    let wait = std::time::Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let flushed = flush_within(&pipe, wait);
+    let took = started.elapsed();
+    assert_eq!(flushed, Err(995), "after {took:?}");
+    assert!(
+        took >= wait && took < std::time::Duration::from_secs(3),
+        "{took:?}"
+    );
+    backstop.join().unwrap();
+}
+
+/// A sender not run again until after the wait (a PC under heavy load) finds
+/// the answer thrown away, so it opens its files itself rather than read a
+/// `TAKEN` the running copy gave up on and dropped the files for (#2080's
+/// review, round 2).
+#[cfg(windows)]
+#[test]
+fn an_answer_given_up_on_is_not_heard_later() {
+    use std::io::Read;
+    let (pipe, client) = waiting_sender("given-up");
+    // Should the cancel not work, this reads the answer at 3 s, and the test
+    // fails on the result rather than hang.
+    let mut late = client.try_clone().unwrap();
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let backstop = std::thread::spawn(move || {
+        let waited = stopped.recv_timeout(std::time::Duration::from_secs(3));
+        if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            let _ = late.read(&mut [0u8]);
+        }
+    });
+    let heard = heard_within(&pipe, std::time::Duration::from_millis(300));
+    stop.send(()).unwrap();
+    backstop.join().unwrap();
+    assert_eq!(heard, Err(995));
+    assert_eq!(
+        wait_for_answer(&client, std::time::Duration::from_millis(100)),
+        Err(HandoverFailed::NotTaken)
+    );
+}
+
+/// Opens the pipe `name` to read and write as this user one integrity level
+/// down: medium when the tests run elevated (high), as a non-elevated copy
+/// beside an elevated Studio is, else low. The Windows error, or 0 when it
+/// opened, and whether the tests run elevated.
+#[cfg(windows)]
+fn open_error_one_level_down(name: &str) -> (i32, bool) {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        CreateWellKnownSid, DuplicateTokenEx, GetLengthSid, GetSidSubAuthority,
+        GetSidSubAuthorityCount, GetTokenInformation, ImpersonateLoggedOnUser, RevertToSelf,
+        SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityImpersonation, SetTokenInformation,
+        TOKEN_ADJUST_DEFAULT, TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL,
+        TOKEN_QUERY, TokenImpersonation, TokenIntegrityLevel, WinLowLabelSid, WinMediumLabelSid,
+    };
+    use windows_sys::Win32::System::SystemServices::{
+        SE_GROUP_INTEGRITY, SECURITY_MANDATORY_HIGH_RID,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // Safety: each call writes only into the buffers given, sized as asked;
+    // the impersonation ends before anything else runs on this thread.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        assert_ne!(
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE,
+                &mut token
+            ),
+            0
+        );
+        let mut size = 0u32;
+        GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            std::ptr::null_mut(),
+            0,
+            &mut size,
+        );
+        let mut own = vec![0u64; (size as usize).div_ceil(8)];
+        assert_ne!(
+            GetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                own.as_mut_ptr().cast(),
+                size,
+                &mut size
+            ),
+            0
+        );
+        let own_sid = (*own.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        let rid = *GetSidSubAuthority(own_sid, u32::from(*GetSidSubAuthorityCount(own_sid)) - 1);
+        let elevated = rid >= SECURITY_MANDATORY_HIGH_RID as u32;
+        let mut lower = vec![0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut lower_size = SECURITY_MAX_SID_SIZE;
+        let kind = if elevated {
+            WinMediumLabelSid
+        } else {
+            WinLowLabelSid
+        };
+        assert_ne!(
+            CreateWellKnownSid(
+                kind,
+                std::ptr::null_mut(),
+                lower.as_mut_ptr().cast(),
+                &mut lower_size
+            ),
+            0
+        );
+        let mut down: HANDLE = std::ptr::null_mut();
+        let access = TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_DEFAULT;
+        let duplicated = DuplicateTokenEx(
+            token,
+            access,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut down,
+        );
+        CloseHandle(token);
+        assert_ne!(duplicated, 0);
+        let label = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: lower.as_mut_ptr().cast(),
+                Attributes: SE_GROUP_INTEGRITY as u32,
+            },
+        };
+        let label_size =
+            std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(label.Label.Sid);
+        assert_ne!(
+            SetTokenInformation(
+                down,
+                TokenIntegrityLevel,
+                (&raw const label).cast(),
+                label_size
+            ),
+            0
+        );
+        assert_ne!(ImpersonateLoggedOnUser(down), 0);
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name);
+        assert_ne!(RevertToSelf(), 0);
+        CloseHandle(down);
+        let code = match opened {
+            Ok(_) => 0,
+            Err(e) => e.raw_os_error().unwrap_or(-1),
+        };
+        (code, elevated)
+    }
+}
+
+/// A copy one integrity level below Studio can't hand it files: a
+/// non-elevated copy keeps its files from an elevated Studio and opens its
+/// own window, as with the default descriptor before #2080 (#2080's review,
+/// round 2). Elevated, the control shows the label is what refuses it: a
+/// pipe with the default descriptor lets the same open in.
+#[cfg(windows)]
+#[test]
+fn a_copy_at_a_lower_integrity_level_cannot_open_the_pipe() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let name = pipe_name(
+        Path::new(&format!("labelled-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let _pipe = make_pipe(&wide, PipeInstance::First).unwrap();
+    let (refused, elevated) = open_error_one_level_down(&name);
+    assert_eq!(refused, 5);
+
+    let default = pipe_name(
+        Path::new(&format!("unlabelled-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = default.encode_utf16().chain([0]).collect();
+    // Safety: a NUL-terminated name; no other pointers.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(raw, INVALID_HANDLE_VALUE);
+    // Safety: a pipe handle nothing else owns.
+    let _default = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let (control, _) = open_error_one_level_down(&default);
+    if elevated {
+        assert_eq!(control, 0, "the default descriptor lets a medium copy in");
+    } else {
+        // Not elevated, an unlabelled pipe is medium already and refuses a
+        // low copy too: the label changes nothing here.
+        eprintln!("not elevated: the label's control does not apply");
+    }
+}
+
+/// Opens the pipe `name` to read as the anonymous logon, an identity other
+/// than the user's: the Windows error, or 0 when it opened.
+#[cfg(windows)]
+fn open_error_as_anonymous(name: &str) -> i32 {
+    use windows_sys::Win32::Security::{ImpersonateAnonymousToken, RevertToSelf};
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+    // Safety: no pointers; the impersonation ends before anything else runs
+    // on this thread.
+    unsafe { assert_ne!(ImpersonateAnonymousToken(GetCurrentThread()), 0) };
+    let opened = std::fs::OpenOptions::new().read(true).open(name);
+    // Safety: no pointers.
+    unsafe { assert_ne!(RevertToSelf(), 0) };
+    match opened {
+        Ok(_) => 0,
+        Err(e) => e.raw_os_error().unwrap_or(-1),
+    }
+}
+
+/// Another account can't connect to the pipe, though it is duplex now; the
+/// user's own copies still can (#2080's review, like the hook's pipes, #478).
+#[cfg(windows)]
+#[test]
+fn another_account_cannot_open_the_pipe() {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let name = pipe_name(
+        Path::new(&format!("owner-only-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let _pipe = make_pipe(&wide, PipeInstance::First).unwrap();
+    assert_eq!(open_error_as_anonymous(&name), 5);
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&name)
+        .expect("the user's own read-write open");
+
+    // The control: the same open succeeds on a duplex pipe with the default
+    // descriptor.
+    let default = pipe_name(
+        Path::new(&format!("default-dacl-{}", std::process::id())),
+        "open-files-test",
+    );
+    let wide: Vec<u16> = default.encode_utf16().chain([0]).collect();
+    // Safety: a NUL-terminated name; no other pointers.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(raw, INVALID_HANDLE_VALUE);
+    // Safety: a pipe handle nothing else owns.
+    let _default = unsafe { OwnedHandle::from_raw_handle(raw) };
+    assert_eq!(open_error_as_anonymous(&default), 0);
 }

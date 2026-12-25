@@ -95,6 +95,11 @@ const CEILINGS: &[(&str, usize)] = &[
     // Added by #2172 at its size (1209) plus 3%: decides whether the next
     // capture fits on the drive (Continue / Hold / CannotFit).
     ("studio/src-tauri/src/capture_room_manager.rs", 1245),
+    // Added by #2080 at its size (1003) plus 3%: the Open from Explorer
+    // handover, still its one job; the answer (closing, not responding, the
+    // flushed reply) took it over the prompt. Its descriptor is in
+    // pipe_security.rs and its tests in open_files_tests.rs.
+    ("studio/src-tauri/src/open_files.rs", 1033),
     // The hook DLL's biggest areas.
     ("goldsrc-hooks/src/studio_panel.rs", 3500),
     ("goldsrc-hooks/src/texture_hires.rs", 4050),

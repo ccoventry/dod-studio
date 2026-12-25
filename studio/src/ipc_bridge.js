@@ -63,6 +63,17 @@ export async function takeOpenFiles() {
     });
 }
 
+/** Tells the backend Studio is closing, so a file opened from Explorer from
+ *  now on opens in a new window rather than in this one, which is about to
+ *  go (#2080). Best-effort: a failure only leaves that short gap, so it is
+ *  logged to the console and the close goes on. */
+export async function stopTakingOpenFiles() {
+  return invoke("stop_taking_open_files")
+    .catch((err) => {
+      console.error("IPC Execution Error (stop_taking_open_files):", err);
+    });
+}
+
 /** The `.dodstudio` name a just-loaded `.json` project could switch to
  *  (#528, project_convert.js), or null when there's nothing to offer or the
  *  check failed. */
