@@ -133,7 +133,8 @@ function rangeTarget(original, place) {
  * `pieces` are the scanned demos, each with `splitIndex` (the split's
  * `Written.index`) when known. The highlights an earlier rescan set aside
  * (set_aside.js) are looked for too: Repair can bring back what a damaged
- * file's scan couldn't read. Pure: changes nothing.
+ * file's scan couldn't read. Those still not found are `uncarried` too: they
+ * go on with another demo, which is news. Pure: changes nothing.
  *
  * Resolves `{ carried: [{ from, to, piece, start_index, end_index, narrowed }],
  * joined, uncarried: [{ from, reason }], setAside, holder, withWork }`:
@@ -156,7 +157,9 @@ export function matchSplitHighlights(original, pieces) {
   matchByKills(all, candidates, own, taken, result);
   matchByKills(all, candidates, aside, null, found);
   // By the original's key, as the pieces have their own.
-  return addSetAside(result, withinRecording(found, original.file_key), taken);
+  const { carried, uncarried } = withinRecording(found, original.file_key);
+  result.uncarried.push(...uncarried.map((u) => ({ reason: UNCARRIED_REASON.NOT_FOUND, ...u })));
+  return addSetAside(result, { carried, uncarried: [] }, taken);
 }
 
 /**

@@ -63,7 +63,8 @@ export function gaveWayCount(result) {
  * `result`, the same for the demo's own: onto a highlight in `taken` (it has
  * work that came later) they are `joined` instead of carried. Fills in
  * `result.setAside`, all that found no match, and `result.withWork`, which
- * leaves out those set aside before and still not matched: they aren't news.
+ * leaves out those of `aside` not matched: they were set aside before with
+ * this demo, and aren't news.
  */
 export function addSetAside(result, aside, taken) {
   result.joined = [];

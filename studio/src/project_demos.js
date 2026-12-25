@@ -239,8 +239,10 @@ export function createProjectDemos({
 
   // Start Capture Batch's check: a demo can go missing after the queue was
   // loaded. True when every demo with a highlight picked is where the queue
-  // says, after any the user chose to relocate. `onProgress({ done, total })`
-  // counts the changed-demo check, for Start Capture's line (#953).
+  // says, after any the user chose to relocate; false when one is missing, or
+  // null when one has changed, about which the user was asked here.
+  // `onProgress({ done, total })` counts the changed-demo check, for Start
+  // Capture's line (#953).
   async function pickedDemosPresent({ onProgress = null } = {}) {
     const picked = getDemos().filter((d) => (d.streaks || []).some((s) => s.selected === true));
     if (picked.length === 0) return true;
@@ -263,7 +265,7 @@ export function createProjectDemos({
     });
     logFrontendEvent(changedDemosLine(changed.length, !!rescan));
     if (rescan) await scan(changed);
-    return false;
+    return null;
   }
 
   /**

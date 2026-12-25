@@ -192,7 +192,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     getDemos: queue.getDemos, replaceDemos: queue.replace, getTakeIndex: () => takeIndex, lookedUp: reviewLibrary.lookedUp, isBroughtIn: reviewLibrary.isBroughtIn,
     isHeld: () => batchGuard.isHeld() || isCatchUpPending() || reviewMode.isReviewing(), replaceInGroup: demoGroups.replacePart,
     checkedRows: { get: getCheckedDemoPaths, set: (paths) => { setCheckedDemoPaths(paths); queue.renderQueue(); } },
-    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), regroupMatches: () => regroupMatches(),
+    onMoved: (streaks) => streaks.forEach(updateStreakVisuals), redrawRows: queue.renderQueue, regroupMatches: () => regroupMatches(),
     markDirty: () => markProjectDirty(), saveIfOnlyChange: projectSession.saveIfOnlyChange,
   });
   // File → Open Recent (#935), saved in the settings file.

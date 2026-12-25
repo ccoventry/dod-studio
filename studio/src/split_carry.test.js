@@ -35,9 +35,9 @@ describe('matching a split demo\'s highlights (#217)', () => {
     const kept = matchSplitHighlights(original, [piece('p2.dem', [], 1), piece('p1.dem', [])]);
     expect(kept.holder.path).toBe('p1.dem');
     expect(kept.setAside).toEqual([own, aside]);
-    // The one set aside before was named then.
-    expect(kept.uncarried.map((u) => u.from)).toEqual([own]);
-    expect(carryReport(original, kept, ['p1.dem', 'p2.dem']).toast.text).toContain('stay with p1.dem');
+    // The one set aside before too: it is with another demo now.
+    expect(kept.uncarried.map((u) => u.from)).toEqual([own, aside]);
+    expect(carryReport(original, kept, ['p1.dem', 'p2.dem']).toast.text).toContain('on 0 of 2 highlights. The other 2 couldn\'t be matched in the split demos: their marks and notes stay with p1.dem');
 
     const none = matchSplitHighlights(original, [piece('p2.dem', [], 1)]);
     expect(none.holder).toBeNull();

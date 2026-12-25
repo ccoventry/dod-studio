@@ -41,6 +41,9 @@ describe('repairCarryReport (#15)', () => {
     expect(result.carried.map((c) => [c.from, c.to])).toEqual([[one, again[0]], [two, again[2]]]);
     expect(result.setAside).toEqual([lost]);
     expect(result.holder.path).toBe('D:/demos/match_repaired.dem');
+    const report = repairCarryReport(damaged, result, 'D:/demos/match_repaired.dem');
+    expect(report.toast.text).toContain('kept the work on 2 of 3 highlights. The other 1 couldn\'t be matched in the repaired demo: its marks and notes stay with match_repaired.dem');
+    expect(report.log.filter((line) => line.includes('SET ASIDE'))).toHaveLength(1);
   });
 
   it('gives work made on another demo that was at that path to no highlight of this one (#1972)', () => {
@@ -49,6 +52,7 @@ describe('repairCarryReport (#15)', () => {
     const other = matchSplitHighlights(row('k-before'), lookAlike());
     expect(other.carried).toEqual([]);
     expect(other.setAside.map((s) => s.notes)).toEqual(['n']);
+    expect(repairCarryReport(row('k-before'), other, 'x').log[1]).toMatch(/SET ASIDE .*: no highlight in the repaired demo/);
     // Nor to another moment of this one, which Repair couldn't bring back.
     expect(matchSplitHighlights(row('k-now'), lookAlike()).carried).toEqual([]);
     // Found again: Repair keeps a kill's time, and moves its tick after a gap.

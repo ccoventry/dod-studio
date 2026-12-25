@@ -109,6 +109,7 @@ function offerEntry({ demo, keepers }, gone) {
  *   replaceInGroup(gone, replacement) demo_groups.js's replacePart;
  *   checkedRows `{ get, set }`, the paths of the ticked rows;
  *   onMoved(streaks) redraws highlights whose Kill Range may have changed;
+ *   redrawRows() the rows, whose bookmark follows the work;
  *   regroupMatches() after demos left; markDirty(); and
  *   saveIfOnlyChange(change) project_session.js's, for a no.
  *   `disk`, `ask`, `toast`, `log`, `now` and `progress` are for tests.
@@ -123,6 +124,7 @@ export function createQueueCoveredDemos({
   replaceInGroup = () => {},
   checkedRows = { get: () => [], set: () => {} },
   onMoved = () => {},
+  redrawRows = () => {},
   regroupMatches = () => {},
   markDirty = () => {},
   saveIfOnlyChange = async (change) => change(),
@@ -348,6 +350,7 @@ export function createQueueCoveredDemos({
       keepSetAside(row, result.setAside);
       found.forEach((c) => claimed.add(c.to));
       onMoved(found.map((c) => c.to));
+      redrawRows();
       markDirty();
       toast(S.setAsideMovedToast(found.length, name, copyName, gaveWayCount(result)), 'info', NAMES_TOAST_MS);
     }

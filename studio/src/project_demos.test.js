@@ -524,6 +524,15 @@ describe('Start Capture Batch', () => {
     expect(changedDemos.mock.lastCall[0].map((d) => d.cut_off)).toEqual([false, true]);
   });
 
+  it.each([[true, 1], [false, 0]])('stops for a changed demo with null, not as for a missing one (Rescan: %s)', async (rescan, scans) => {
+    locateMissingDemos.mockResolvedValueOnce([]);
+    changedDemos.mockResolvedValueOnce(['C:/old/a.dem']);
+    themedConfirm.mockResolvedValueOnce(rescan);
+    const scan = vi.fn();
+    expect(await setUp([picked()], { scan }).pickedDemosPresent()).toBeNull();
+    expect(scan).toHaveBeenCalledTimes(scans);
+  });
+
   it('starts when every picked demo is there and unchanged', async () => {
     locateMissingDemos.mockResolvedValueOnce([]);
     changedDemos.mockResolvedValueOnce([]);

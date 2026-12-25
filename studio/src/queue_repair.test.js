@@ -74,6 +74,7 @@ describe('repairing a queued demo', () => {
       renderQueue: vi.fn(),
     }).repairQueuedDemo(original);
     expect(written.setAside).toEqual([aside]);
+    expect(showToast).toHaveBeenLastCalledWith(expect.stringContaining('stay with damaged_repaired.dem'), 'warning', 10000);
   });
 
   it("shows the progress of the repair of the file it started on, and of no other", async () => {

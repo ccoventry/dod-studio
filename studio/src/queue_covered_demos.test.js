@@ -23,6 +23,7 @@ function setup(demos, { missing = [], changed = [], answer = true, checked = [],
   t.ask = vi.fn(async () => answer);
   t.replaceInGroup = vi.fn();
   t.onMoved = vi.fn();
+  t.rowsRedrawnWith = [];
   t.regroup = vi.fn();
   t.save = vi.fn(async (change) => change());
   t.progress = { begin: vi.fn(() => 'job'), end: vi.fn() };
@@ -35,6 +36,7 @@ function setup(demos, { missing = [], changed = [], answer = true, checked = [],
     replaceInGroup: t.replaceInGroup,
     checkedRows: { get: () => t.checked, set: (paths) => { t.checked = paths; } },
     onMoved: t.onMoved,
+    redrawRows: () => t.rowsRedrawnWith.push(t.demos.map((d) => (d.setAside || []).length)),
     regroupMatches: t.regroup,
     markDirty: () => { t.dirty += 1; },
     saveIfOnlyChange: t.save,
@@ -277,6 +279,7 @@ describe('a scan adding demos (settleAdded)', () => {
       expect(old.streaks[1]).toMatchObject({ status: 'Captured', selected: true });
       expect(resolveTake(t.takeIndex, 'take')).toEqual([streakUid(old.path, old.streaks[1])]);
       expect(row.setAside).toBeUndefined();
+      expect(t.rowsRedrawnWith).toEqual([[0, 0, 0]]); // its bookmark goes with the work
       expect(t.names()).toEqual(['a.dem', 'a_old.dem', 'b.dem']);
       expect(t.toasts).toEqual(["The marks and notes on 2 highlights that the last scan of a.dem couldn't match are now on a_old.dem."]);
     }
