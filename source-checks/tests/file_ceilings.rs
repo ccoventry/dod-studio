@@ -60,10 +60,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // no sound is held to (the logic is in take_length.rs). Raised to 2314 by
     // #2271's review: `VerifiedBlock::obs_not_recorded` and its fill, so Last
     // Batch shows a clip OBS didn't record as Missing, not "not reached"; the
-    // marking is in clip_verdicts.rs. Raised to 2390 by #1955: the three
-    // errors of `first_banned_command_error` quote the command with a
-    // password's value hidden (the rule is in `game_config::command_mask`).
-    ("studio/src-tauri/src/capture_manager.rs", 2390),
+    // marking is in clip_verdicts.rs.
+    ("studio/src-tauri/src/capture_manager.rs", 2314),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
