@@ -646,9 +646,10 @@ from there with no step. Holding the pitch sent there turned the camera back
 a fifth of the pause's step in one frame, as on dev (0.60 view degrees at
 `wsod25_grp2_h1_hltv` player 3 at 8:19:55, #2313's PC step 5). The
 trade-off: were no end to come after the passed one (the crawl runs past the
-look-ahead), the camera would hold that carry-on, a steady fifth of the
-pause's step past the pitch sent, for the crawl. With no end given at all (a
-crawl longer than the 8 s look-ahead until its end comes into view, or a
+look-ahead), the camera would hold that carry-on, up to a fifth (a fifth at
+`ex_interp` 0.02 and below) of the pause's step past the pitch sent, for the
+crawl. With no end given at all (a crawl longer than the 8 s look-ahead
+until its end comes into view, or a
 look-ahead with nothing for that stretch) the line holds the pitch sent, as
 it always did: the engine's carry-on there is often along the step from the
 crawl before's 0 to a pause's pitch, an artifact, so the camera steps back

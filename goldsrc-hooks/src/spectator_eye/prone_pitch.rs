@@ -90,9 +90,10 @@
 //! early, 0.1 s with them on their messages). An end already passed gives the
 //! line no end, so the camera holds the carry-on until the real end comes
 //! into view, a snapshot later as a rule, and the line starts again from
-//! there; were none to come, it would hold the carry-on, a fifth of the
-//! pause's step past the pitch sent, for the crawl. With no end given at all
-//! (a crawl longer than [`RESUME_AHEAD_SECONDS`], or nothing in the
+//! there; were none to come, it would hold the carry-on, up to a fifth of
+//! the pause's step past the pitch sent (a fifth at `ex_interp` 0.02 and
+//! below), for the crawl. With no end given at all (a crawl longer than
+//! [`RESUME_AHEAD_SECONDS`], or nothing in the
 //! look-ahead for that stretch) the line holds the pitch sent from its
 //! message, as it did before #1922: the carry-on is often an artifact of the
 //! crawl before. Otherwise the line starts at the message and the camera
@@ -535,9 +536,10 @@ impl PronePitch {
                 // step. Holding the pitch sent there stepped the camera back a
                 // fifth of the pause's step in one frame (0.60 view degrees at
                 // `wsod25_grp2_h1_hltv` 8:19:55); with no end after it the
-                // carry-on is held, a steady offset of that fifth. With no end
-                // given at all (a crawl longer than the look-ahead, or nothing
-                // in it for that stretch) the line holds its start for the
+                // carry-on is held, an offset of up to that fifth (a fifth at
+                // `ex_interp` 0.02 and below). With no end given at all (a
+                // crawl longer than the look-ahead, or nothing in it for
+                // that stretch) the line holds its start for the
                 // whole crawl, so it holds the pitch sent, as it always did,
                 // rather than the engine's carry-on, which is often an
                 // artifact of the crawl before (a step from its 0 to the
