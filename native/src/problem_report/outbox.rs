@@ -2,7 +2,8 @@
 //! in `%APPDATA%\dod-studio\reports\outbox\` (#2147). A report goes in right
 //! before Studio first tries to send it and out once the relay says it has
 //! it, so a lost connection, a closed Studio or a crash in between loses
-//! nothing. What is in the file is exactly what is sent.
+//! nothing. What is in the file is exactly what is sent. When one goes out is
+//! [`super::delivery`]'s to say.
 
 use std::path::{Path, PathBuf};
 
@@ -18,6 +19,12 @@ pub const KEEP_DAYS: i64 = 14;
 const SECS_PER_DAY: i64 = 24 * 60 * 60;
 
 const EXTENSION: &str = "envelope";
+
+/// Held open and locked while a report is sent ([`Outbox::take_turn`]).
+const TURN_FILE_NAME: &str = "sending.lock";
+
+/// The most characters of a report's first line the list shows.
+const MAX_TITLE_CHARS: usize = 80;
 
 /// Why a waiting report could not be written, read or removed.
 #[derive(Debug)]
@@ -60,7 +67,8 @@ impl std::error::Error for OutboxError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WaitingReport {
     pub id: ReportId,
-    /// The first line of what the user wrote.
+    /// The first line of what the user wrote, cut when it is long. The user's
+    /// own words: they never go in the activity log.
     pub title: String,
     pub written_unix_secs: i64,
 }
@@ -71,9 +79,10 @@ pub struct Outbox {
 }
 
 impl Outbox {
-    /// `%APPDATA%\dod-studio\reports\outbox\`.
-    pub fn for_this_pc() -> Self {
-        Self::at(super::reports_dir().join("outbox"))
+    /// `outbox\` in this PC's reports folder. A local build
+    /// (`is_local_build`) has its own ([`super::sending_dir`]).
+    pub fn for_this_pc(is_local_build: bool) -> Self {
+        Self::at(super::sending_dir(is_local_build).join("outbox"))
     }
 
     pub fn at(dir: PathBuf) -> Self {
@@ -99,15 +108,25 @@ impl Outbox {
             })
     }
 
-    /// Whether the report `id` is waiting.
-    pub fn holds(&self, id: &ReportId) -> bool {
-        self.path(id).is_file()
+    /// The envelope of the report `id`, or `None` when it isn't waiting.
+    pub fn read(&self, id: &ReportId) -> Result<Option<Vec<u8>>, OutboxError> {
+        let path = self.path(id);
+        match std::fs::read(&path) {
+            Ok(envelope) => Ok(Some(envelope)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(OutboxError::Read { path, source }),
+        }
     }
 
-    /// The envelope of the report `id`.
-    pub fn read(&self, id: &ReportId) -> Result<Vec<u8>, OutboxError> {
-        let path = self.path(id);
-        std::fs::read(&path).map_err(|source| OutboxError::Read { path, source })
+    /// Waits until no other report is being sent, by this Studio or another
+    /// one that is open, and keeps the turn until the result is dropped. The
+    /// system gives it back if Studio ends first.
+    pub fn take_turn(&self) -> Result<std::fs::File, OutboxError> {
+        let path = self.dir.join(TURN_FILE_NAME);
+        std::fs::create_dir_all(&self.dir)
+            .and_then(|()| std::fs::File::create(&path))
+            .and_then(|file| file.lock().map(|()| file))
+            .map_err(|source| OutboxError::Write { path, source })
     }
 
     /// Takes the report `id` out. One that is already gone is fine.
@@ -134,23 +153,43 @@ impl Outbox {
     }
 
     /// Removes the reports written more than [`KEEP_DAYS`] days before
-    /// `now_unix_secs` and returns them, so the caller can say so.
-    pub fn drop_old(&self, now_unix_secs: i64) -> Result<Vec<WaitingReport>, OutboxError> {
+    /// `now_unix_secs` and returns them, so the caller can say so, with any
+    /// that could not be removed. A file that is no whole report (a crash
+    /// while it was written) goes when it is that old too: it can hold logs,
+    /// and nothing else would ever remove it.
+    pub fn drop_old(&self, now_unix_secs: i64) -> (Vec<WaitingReport>, Vec<OutboxError>) {
         let oldest = now_unix_secs - KEEP_DAYS * SECS_PER_DAY;
-        let old: Vec<WaitingReport> = self
-            .waiting()
-            .into_iter()
-            .filter(|r| r.written_unix_secs < oldest)
-            .collect();
-        for report in &old {
-            self.remove(&report.id)?;
+        let waiting = self.waiting();
+        let mut problems = self.remove_old_leftovers(&waiting, oldest);
+        let mut dropped = Vec::new();
+        for report in waiting {
+            if report.written_unix_secs >= oldest {
+                continue;
+            }
+            match self.remove(&report.id) {
+                Ok(()) => dropped.push(report),
+                Err(e) => problems.push(e),
+            }
         }
-        Ok(old)
+        (dropped, problems)
     }
 
-    /// [`Self::drop_old`] by this PC's clock.
-    pub fn drop_old_now(&self) -> Result<Vec<WaitingReport>, OutboxError> {
-        self.drop_old(chrono::Utc::now().timestamp())
+    /// Removes the files last written before `oldest` that are none of
+    /// `waiting`, and returns what could not be removed.
+    fn remove_old_leftovers(&self, waiting: &[WaitingReport], oldest: i64) -> Vec<OutboxError> {
+        let reports: Vec<PathBuf> = waiting.iter().map(|r| self.path(&r.id)).collect();
+        std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| !reports.contains(path) && !path.ends_with(TURN_FILE_NAME))
+            .filter(|path| super::modified_unix_secs(path).is_some_and(|at| at < oldest))
+            .filter_map(|path| {
+                let source = remove_if_there(&path).err()?;
+                Some(OutboxError::Remove { path, source })
+            })
+            .collect()
     }
 }
 
@@ -161,6 +200,16 @@ fn remove_if_there(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// A report's first line as the list shows it: someone can write a whole
+/// report as one line.
+fn shortened(title: &str) -> String {
+    if title.chars().count() <= MAX_TITLE_CHARS {
+        return title.to_string();
+    }
+    let start: String = title.chars().take(MAX_TITLE_CHARS - 1).collect();
+    format!("{}…", start.trim_end())
+}
+
 fn waiting_report(path: &Path) -> Option<WaitingReport> {
     if path.extension()? != EXTENSION {
         return None;
@@ -169,17 +218,20 @@ fn waiting_report(path: &Path) -> Option<WaitingReport> {
     let summary = summary(&std::fs::read(path).ok()?)?;
     Some(WaitingReport {
         id,
-        title: summary.title,
+        title: shortened(&summary.title),
         written_unix_secs: summary.written_unix_secs,
     })
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::test_support::Scratch;
 
-    fn envelope(title: &str, at: i64) -> Vec<u8> {
+    pub(in super::super) const DAY: i64 = SECS_PER_DAY;
+
+    /// The lines of an envelope the outbox reads.
+    pub(in super::super) fn envelope(title: &str, at: i64) -> Vec<u8> {
         format!(
             "{{}}\n{{}}\n{}\n",
             serde_json::json!({ "message": { "formatted": title }, "timestamp": at })
@@ -187,7 +239,7 @@ mod tests {
         .into_bytes()
     }
 
-    fn titles(reports: &[WaitingReport]) -> Vec<&str> {
+    pub(in super::super) fn titles(reports: &[WaitingReport]) -> Vec<&str> {
         reports.iter().map(|r| r.title.as_str()).collect()
     }
 
@@ -200,13 +252,11 @@ mod tests {
         outbox.keep(&second, &envelope("second", 20)).unwrap();
         outbox.keep(&first, &envelope("first", 10)).unwrap();
         assert_eq!(titles(&outbox.waiting()), ["first", "second"]);
-        assert_eq!(outbox.read(&first).unwrap(), envelope("first", 10));
-        assert!(outbox.holds(&first));
+        assert_eq!(outbox.read(&first).unwrap(), Some(envelope("first", 10)));
         outbox.remove(&first).unwrap();
-        assert!(!outbox.holds(&first));
         outbox.remove(&first).unwrap();
         assert_eq!(titles(&outbox.waiting()), ["second"]);
-        assert!(matches!(outbox.read(&first), Err(OutboxError::Read { .. })));
+        assert_eq!(outbox.read(&first).unwrap(), None);
     }
 
     #[test]
@@ -237,7 +287,50 @@ mod tests {
         outbox
             .keep(&ReportId::random(), &envelope("kept", limit))
             .unwrap();
-        assert_eq!(titles(&outbox.drop_old(now).unwrap()), ["old"]);
+        let (dropped, problems) = outbox.drop_old(now);
+        assert_eq!(titles(&dropped), ["old"]);
+        assert!(problems.is_empty());
         assert_eq!(titles(&outbox.waiting()), ["kept"]);
+    }
+
+    #[test]
+    fn a_leftover_that_is_no_report_goes_once_it_is_old() {
+        let dir = Scratch::new("outbox_leftovers");
+        let outbox = Outbox::at(dir.path().to_path_buf());
+        let _turn = outbox.take_turn().unwrap();
+        let now = 1_798_189_200;
+        let file = |name: &str, age_days: i64| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "half a repo").unwrap();
+            let at = filetime::FileTime::from_unix_time(now - age_days * SECS_PER_DAY, 0);
+            filetime::set_file_mtime(&path, at).unwrap();
+            path
+        };
+        let old = [file("a.part", 15), file("b.envelope", 15)];
+        let new = file("c.part", 1);
+        assert!(outbox.drop_old(now).1.is_empty());
+        assert!(old.iter().all(|path| !path.exists()));
+        assert!(new.exists());
+        assert!(dir.path().join(TURN_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn a_long_first_line_is_cut_in_the_list() {
+        let dir = Scratch::new("outbox_title");
+        let outbox = Outbox::at(dir.path().to_path_buf());
+        outbox
+            .keep(&ReportId::random(), &envelope(&"é".repeat(500), 1))
+            .unwrap();
+        let title = &outbox.waiting()[0].title;
+        assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+        assert!(title.ends_with('…'));
+    }
+
+    #[test]
+    fn a_local_builds_reports_are_kept_apart_from_the_installed_studios() {
+        assert_ne!(
+            Outbox::for_this_pc(true).dir,
+            Outbox::for_this_pc(false).dir
+        );
     }
 }

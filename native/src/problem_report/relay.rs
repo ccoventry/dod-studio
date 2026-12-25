@@ -50,6 +50,9 @@ pub enum SendOutcome {
     },
     /// The relay won't take this report, however often it is sent.
     Refused { detail: String },
+    /// It was no longer in the outbox when its turn came: another sending
+    /// took it, or the user deleted it.
+    NoLongerWaiting,
 }
 
 /// Why a report didn't arrive.
@@ -72,6 +75,14 @@ const TOO_MANY_STATUS: u16 = 429;
 #[derive(Deserialize)]
 struct Accepted {
     id: String,
+}
+
+/// The relay's own refusal. A proxy or a firewall on the way can answer with
+/// the same status, and says nothing about the report.
+#[derive(Deserialize)]
+struct RelayRefusal {
+    #[serde(rename = "error")]
+    _word: String,
 }
 
 /// Posts `envelope`, the report `id`, to `url`. `progress` gets the bytes
@@ -148,7 +159,8 @@ fn outcome(id: &ReportId, status: u16, wait_secs: Option<u64>, text: &str) -> Se
         return SendOutcome::Sent;
     }
     let detail = msg::relay_answered(status, text);
-    if REFUSED_STATUSES.contains(&status) {
+    let is_the_relays = || serde_json::from_str::<RelayRefusal>(text).is_ok();
+    if REFUSED_STATUSES.contains(&status) && is_the_relays() {
         return SendOutcome::Refused { detail };
     }
     let reason = if status == TOO_MANY_STATUS {
@@ -306,8 +318,13 @@ mod tests {
         let id = ReportId::random();
         for status in [400, 411, 413, 415] {
             assert!(matches!(
-                outcome(&id, status, None, ""),
+                outcome(&id, status, None, r#"{"error":"bad_report","reason":"x"}"#),
                 SendOutcome::Refused { .. }
+            ));
+            // A proxy's answer, not the relay's.
+            assert!(matches!(
+                outcome(&id, status, None, "<html>Too large</html>"),
+                SendOutcome::NotYet { .. }
             ));
         }
         for status in [301, 403, 404, 405, 500, 502, 503] {

@@ -1,16 +1,16 @@
 //! Help > Report a problem's Send to DoD Studio (#2147): getting a report
 //! ready to look at, sending the one the user looked at, and the ones that
-//! are still waiting. The rules live in `native::problem_report`; these
-//! commands check the files, send progress and write the activity log.
+//! are still waiting. The rules live in `native::problem_report` (when a
+//! report is kept or removed in its `delivery`); these commands check the
+//! files, send progress and write the activity log.
 //!
-//! A report leaves this PC only from [`deliver`], and only once the user
-//! pressed Send on it: at once, on Try now, or when Studio next starts.
+//! A report leaves this PC only from [`post`], and only once the user pressed
+//! Send on it: at once, on Try now, or when Studio next starts.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::Instant;
 
-use lock_recover::lock_or_recover;
+use native::problem_report::delivery;
 use native::problem_report::envelope::{ReportId, ReportKind, ReportPlace};
 use native::problem_report::outbox::{Outbox, WaitingReport};
 use native::problem_report::outgoing::{OutgoingReport, ReadyFolder, ReadyReport};
@@ -27,12 +27,10 @@ const PROGRESS_EVENT: &str = "report_send_progress";
 /// At most one progress event this often (CLAUDE.md, ~30 a second).
 const PROGRESS_EVERY_MS: u128 = 33;
 
-/// Held while a report is sent, so the start's sending and the user's never
-/// send one report twice at once.
-static SENDING: Mutex<()> = Mutex::new(());
-
 #[derive(Clone, Serialize)]
 struct SendProgress {
+    /// Which report: the start's sending can run beside the dialog's.
+    id: ReportId,
     sent_bytes: u64,
     total_bytes: u64,
 }
@@ -47,11 +45,11 @@ pub struct SendRequest {
     paths: Vec<PathBuf>,
 }
 
-/// What the start's sending did.
+/// What the start's sending did ([`delivery::AllSent`]).
 #[derive(Default, Serialize)]
 pub struct StartSending {
     sent: Vec<WaitingReport>,
-    /// Waited too long and were removed unsent.
+    refused: Vec<WaitingReport>,
     dropped: Vec<WaitingReport>,
 }
 
@@ -72,8 +70,7 @@ pub async fn prepare_report(app: AppHandle, request: SendRequest) -> Result<Read
             files: &files,
             identity: &Identity::for_this_pc(),
         };
-        let ready =
-            ReadyFolder::for_this_pc().prepare(&report, &mut report_cmd::progress_events(&app));
+        let ready = ready_folder().prepare(&report, &mut report_cmd::progress_events(&app));
         match ready {
             Ok(ready) => {
                 native::log_markdown(&msg::ready(&ready, started.elapsed().as_secs_f64()));
@@ -88,52 +85,38 @@ pub async fn prepare_report(app: AppHandle, request: SendRequest) -> Result<Read
     .await
 }
 
-/// Removes the report that is ready: the user chose not to send it, or
-/// changed the form.
+/// Removes the ready report `id`: the user chose not to send it, or changed
+/// the form.
 #[tauri::command(async)]
-pub fn discard_ready_report() -> Result<(), String> {
-    ReadyFolder::for_this_pc().clear().map_err(|e| {
+pub fn discard_ready_report(id: ReportId) -> Result<(), String> {
+    ready_folder().discard(&id).map_err(|e| {
         native::log_markdown(&msg::ready_not_removed(&e));
         e.to_string()
     })
 }
 
-/// Sends the report `id`, which must be the one that is ready. It goes in the
-/// outbox first and stays there unless it arrives, or the relay refuses it
-/// for good (the dialog still has it then).
+/// Sends the ready report `id` and says what came of it.
 #[tauri::command]
 pub async fn send_ready_report(app: AppHandle, id: ReportId) -> Result<SendOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let url = relay_url()?;
-        let _held = lock_or_recover(&SENDING);
-        let (ready, outbox) = (ReadyFolder::for_this_pc(), Outbox::for_this_pc());
-        let envelope = ready.envelope(&id).map_err(logged)?;
-        outbox.keep(&id, &envelope).map_err(logged)?;
-        if let Err(e) = ready.clear() {
+        let ready = ready_folder();
+        let outcome =
+            delivery::send_ready(&ready, &outbox(), &id, &mut post(&app, &url)).map_err(logged)?;
+        if let Err(e) = ready.discard(&id) {
             native::log_markdown(&msg::ready_not_removed(&e));
-        }
-        let outcome = deliver(&app, &url, &outbox, &id, &envelope);
-        if matches!(outcome, SendOutcome::Refused { .. }) {
-            outbox.remove(&id).map_err(logged)?;
         }
         Ok(outcome)
     }))
     .await
 }
 
-/// Sends the waiting report `id` now. One that is no longer waiting has just
-/// been sent by the start's sending, which this waits for.
+/// Sends the waiting report `id` now and says what came of it.
 #[tauri::command]
 pub async fn send_waiting_report(app: AppHandle, id: ReportId) -> Result<SendOutcome, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
         let url = relay_url()?;
-        let _held = lock_or_recover(&SENDING);
-        let outbox = Outbox::for_this_pc();
-        if !outbox.holds(&id) {
-            return Ok(SendOutcome::Sent);
-        }
-        let envelope = outbox.read(&id).map_err(logged)?;
-        Ok(deliver(&app, &url, &outbox, &id, &envelope))
+        delivery::send_waiting(&outbox(), &id, &mut post(&app, &url)).map_err(logged)
     }))
     .await
 }
@@ -141,59 +124,59 @@ pub async fn send_waiting_report(app: AppHandle, id: ReportId) -> Result<SendOut
 /// The reports the user sent that haven't arrived yet, oldest first.
 #[tauri::command(async)]
 pub fn waiting_reports() -> Vec<WaitingReport> {
-    Outbox::for_this_pc().waiting()
+    outbox().waiting()
 }
 
-/// Removes the waiting report `id`, so it is never sent. Doesn't wait for a
-/// sending that is running: one that has started can't be called back.
+/// Removes the waiting report `id`, so it is never sent. One that is being
+/// sent right now can't be called back; the page has its button off then.
 #[tauri::command(async)]
 pub fn delete_waiting_report(id: ReportId) -> Result<(), String> {
-    Outbox::for_this_pc().remove(&id).map_err(logged)?;
+    outbox().remove(&id).map_err(logged)?;
     native::log_markdown(&msg::waiting_deleted(id.short()));
     Ok(())
 }
 
-/// Studio's start: removes a report that was got ready and never sent, and
-/// the ones that waited too long, then sends the waiting ones, oldest first.
-/// Stops at the first that doesn't arrive: the next would go the same way.
+/// Studio's start: removes what was got ready and never sent, and sends the
+/// waiting reports.
 #[tauri::command]
 pub async fn send_waiting_reports(app: AppHandle) -> Result<StartSending, String> {
     crate::messages::flatten_spawn_blocking(tokio::task::spawn_blocking(move || {
-        if let Err(e) = ReadyFolder::for_this_pc().clear() {
-            native::log_markdown(&msg::ready_not_removed(&e));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        for problem in ready_folder().remove_leftovers(now) {
+            native::log_markdown(&msg::ready_not_removed(&problem));
         }
-        let _held = lock_or_recover(&SENDING);
-        let outbox = Outbox::for_this_pc();
-        let mut done = StartSending {
-            dropped: outbox.drop_old_now().map_err(logged)?,
-            ..Default::default()
-        };
+        let outbox = outbox();
+        if outbox.waiting().is_empty() {
+            for problem in outbox.drop_old(now).1 {
+                native::log_markdown(&msg::local_failure(&problem));
+            }
+            return Ok(StartSending::default());
+        }
+        let url = relay_url()?;
+        let done = delivery::send_all(&outbox, now, &mut post(&app, &url));
+        for problem in &done.problems {
+            native::log_markdown(&msg::local_failure(problem));
+        }
         for report in &done.dropped {
             native::log_markdown(&msg::waiting_dropped(report.id.short()));
         }
-        let waiting = outbox.waiting();
-        if waiting.is_empty() {
-            return Ok(done);
-        }
-        let url = relay_url()?;
-        for report in waiting {
-            // Deleted by the user since the list was read, or unreadable
-            // (logged): the others still go.
-            if !outbox.holds(&report.id) {
-                continue;
-            }
-            let Ok(envelope) = outbox.read(&report.id).map_err(logged) else {
-                continue;
-            };
-            match deliver(&app, &url, &outbox, &report.id, &envelope) {
-                SendOutcome::Sent => done.sent.push(report),
-                SendOutcome::NotYet { .. } => break,
-                SendOutcome::Refused { .. } => {}
-            }
-        }
-        Ok(done)
+        Ok(StartSending {
+            sent: done.sent,
+            refused: done.refused,
+            dropped: done.dropped,
+        })
     }))
     .await
+}
+
+fn ready_folder() -> ReadyFolder {
+    ReadyFolder::for_this_pc(crate::updater_manager::is_local_build())
+}
+
+fn outbox() -> Outbox {
+    Outbox::for_this_pc(crate::updater_manager::is_local_build())
 }
 
 /// Where this build sends reports, or why it doesn't.
@@ -206,45 +189,33 @@ fn relay_url() -> Result<String, String> {
     })
 }
 
-/// Posts `envelope`, which `outbox` holds as `id`, with progress events, and
-/// takes it out of the outbox once it arrived. Logs the start and the end.
-fn deliver(
-    app: &AppHandle,
-    url: &str,
-    outbox: &Outbox,
-    id: &ReportId,
-    envelope: &[u8],
-) -> SendOutcome {
-    let total_bytes = envelope.len() as u64;
-    native::log_markdown(&msg::sending(id.short(), total_bytes));
-    let started = Instant::now();
-    let mut last_event = None;
-    let version = app.package_info().version.to_string();
-    let outcome = relay::send(url, id, envelope, &version, &mut |sent_bytes| {
-        let now = started.elapsed().as_millis();
-        let too_soon = last_event.is_some_and(|last| now - last < PROGRESS_EVERY_MS);
-        if too_soon && sent_bytes < total_bytes {
-            return;
-        }
-        last_event = Some(now);
-        let progress = SendProgress {
-            sent_bytes,
-            total_bytes,
-        };
-        let _ = app.emit(PROGRESS_EVENT, progress);
-    });
-    native::log_markdown(&msg::sending_ended(
-        id.short(),
-        &outcome,
-        started.elapsed().as_secs_f64(),
-    ));
-    if outcome == SendOutcome::Sent
-        && let Err(e) = outbox.remove(id)
-    {
-        // It would only be sent again, and Sentry keeps one of the two.
-        native::log_markdown(&msg::local_failure(&e));
+/// Posts a report to `url` with progress events, and logs the start and the
+/// end.
+fn post<'a>(app: &'a AppHandle, url: &'a str) -> impl FnMut(&ReportId, &[u8]) -> SendOutcome + 'a {
+    move |id, envelope| {
+        let total_bytes = envelope.len() as u64;
+        native::log_markdown(&msg::sending(id.short(), total_bytes));
+        let started = Instant::now();
+        let mut last_event = None;
+        let version = app.package_info().version.to_string();
+        let outcome = relay::send(url, id, envelope, &version, &mut |sent_bytes| {
+            let now = started.elapsed().as_millis();
+            let too_soon = last_event.is_some_and(|last| now - last < PROGRESS_EVERY_MS);
+            if too_soon && sent_bytes < total_bytes {
+                return;
+            }
+            last_event = Some(now);
+            let progress = SendProgress {
+                id: id.clone(),
+                sent_bytes,
+                total_bytes,
+            };
+            let _ = app.emit(PROGRESS_EVENT, progress);
+        });
+        let secs = started.elapsed().as_secs_f64();
+        native::log_markdown(&msg::sending_ended(id.short(), &outcome, secs));
+        outcome
     }
-    outcome
 }
 
 /// Logs `error` and gives it back as the text the page shows.

@@ -441,8 +441,8 @@ function createProblemReport(deps) {
     isBusy: () => busy,
     setBusy,
     snapshot: form,
-    // A quick Send right after opening still gets the files and versions.
-    collect: () => loading.then(() => collect({ withDiscordName: true })),
+    loaded: () => loading,
+    collect: () => collect({ withDiscordName: true }),
     setProgress,
     hideProgress,
     reportGone: showGone,

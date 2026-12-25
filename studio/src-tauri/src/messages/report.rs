@@ -111,6 +111,9 @@ pub fn sending_ended(short_id: &str, outcome: &SendOutcome, secs: f64) -> String
         SendOutcome::Refused { detail } => {
             format!("[report] Report {short_id} was refused: {detail}")
         }
+        SendOutcome::NoLongerWaiting => {
+            format!("[report] Report {short_id} was no longer waiting to be sent")
+        }
     }
 }
 

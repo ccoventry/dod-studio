@@ -27,7 +27,7 @@ test.beforeEach(async ({ page }) => {
       send_ready_report: () => ({ status: 'sent' }),
       waiting_reports: () => window.__waiting,
       delete_waiting_report: (args) => { window.__waiting = window.__waiting.filter((w) => w.id !== args.id); return null; },
-      send_waiting_reports: () => ({ sent: [], dropped: [] }),
+      send_waiting_reports: () => ({ sent: [], refused: [], dropped: [] }),
     };
   }, { files: FILES, id: ID });
 });
@@ -93,7 +93,7 @@ test("Don't send and any change to the form throw the ready copy away", async ({
   await getReady(page);
   await page.locator('#report-dont-send-btn').click();
   await expect(page.locator('#report-ready')).toBeHidden();
-  expect(await calls(page, 'discard_ready_report')).toHaveLength(1);
+  expect((await calls(page, 'discard_ready_report')).map((c) => c.args)).toEqual([{ id: ID }]);
   await expect(page.locator('#report-description')).toHaveValue('It froze on dod_anzio');
 
   for (const change of [
@@ -189,9 +189,58 @@ test('everything is off while a report is sent', async ({ page }) => {
 
 test("Studio's start says which waiting report was sent", async ({ page }) => {
   await page.addInitScript((id) => {
-    window.__mockInvokeHandlers.send_waiting_reports = () => ({ sent: [{ id, title: 'It froze', written_unix_secs: 1 }], dropped: [] });
+    window.__mockInvokeHandlers.send_waiting_reports = () => ({ sent: [{ id, title: 'It froze', written_unix_secs: 1798189200 }], refused: [], dropped: [] });
   }, ID);
   await page.goto('/index.html');
   await waitForBoot(page);
-  await expect(page.locator('.toast', { hasText: 'Your report "It froze" has been sent. Report ID 3f2a9c1e.' })).toBeVisible();
+  await expect(page.locator('.toast', { hasText: /^Your report from [\d :-]+ has been sent\. Report ID 3f2a9c1e\./ })).toBeVisible();
+  // The message is logged, so the user's words must not be in it.
+  expect(await page.evaluate(() => JSON.stringify(window.__mockInvocations))).not.toContain('It froze');
+});
+
+test("a waiting report can't be deleted or sent again while the start is sending it", async ({ page }) => {
+  await page.addInitScript((id) => {
+    window.__waiting = [{ id, title: 'It froze', written_unix_secs: 1798189200 }];
+    window.__mockInvokeHandlers.send_waiting_reports = () => new Promise((resolve) => {
+      window.__endStart = () => { resolve({ sent: [], refused: [], dropped: [] }); };
+    });
+  }, ID);
+  await openDialog(page);
+  const buttons = page.locator('#report-waiting-list button');
+  await expect(buttons).toHaveCount(2);
+  for (const button of await buttons.all()) await expect(button).toBeDisabled();
+  await page.evaluate(() => window.__endStart());
+  for (const button of await buttons.all()) await expect(button).toBeEnabled();
+});
+
+test('Send pressed before the logs are listed still sends the ticked ones and knows its own form', async ({ page }) => {
+  await page.addInitScript(() => {
+    const first = window.__mockInvokeHandlers.report_files;
+    window.__mockInvokeHandlers.report_files = () => new Promise((resolve) => { window.__releaseListing = () => resolve(first()); });
+  });
+  await page.goto('/index.html');
+  await waitForBoot(page);
+  await page.evaluate(() => document.querySelector('#report-menu-btn').click());
+  await page.locator('#report-description').fill('It froze');
+  await page.locator('#report-send-btn').click();
+  await page.evaluate(() => window.__releaseListing());
+  await expect(page.locator('#report-ready')).toBeVisible();
+  expect((await calls(page, 'prepare_report'))[0].args.request.paths).toEqual(['L/activity_20261225.md']);
+  await page.locator('#report-send-now-btn').click();
+  await expect(page.locator('#report-send-result')).toContainText('Sent.');
+  await expect(page.locator('#report-new-btn')).toBeVisible();
+});
+
+test("another report's progress is not shown as this one's", async ({ page }) => {
+  await openDialog(page);
+  await getReady(page);
+  await page.evaluate(() => { window.__mockInvokeHandlers.send_ready_report = () => new Promise(() => {}); });
+  await page.locator('#report-send-now-btn').click();
+  const line = page.locator('#report-progress-text');
+  await expect(line).toHaveText('Sending the report…');
+  const progress = (id) => page.evaluate((which) => window.__mockEmit('report_send_progress', { id: which, sent_bytes: 40, total_bytes: 100 }), id);
+  await progress('another');
+  await expect(line).toHaveText('Sending the report…');
+  await progress(ID);
+  await expect(line).toHaveText('Sending the report… 40%');
 });

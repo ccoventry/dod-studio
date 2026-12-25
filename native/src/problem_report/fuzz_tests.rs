@@ -119,17 +119,77 @@ fn the_scrub_never_panics_on_multi_byte_text() {
     }
 }
 
+/// What a path in a log line is made of and what can end one, besides
+/// [`FRAGMENTS`].
+const PATH_FRAGMENTS: [&str; 24] = [
+    "\"",
+    "\\\"",
+    "'",
+    "`",
+    "”",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "..",
+    ".",
+    "~",
+    "%TEMP%",
+    "<user>",
+    "<",
+    "|",
+    ".dem",
+    ".mp4 clips",
+    "3/40",
+    "MB/s",
+    "and/or",
+    "https://",
+];
+
 #[test]
-fn the_folder_cut_never_panics_or_leaves_a_folder_of_a_quoted_path() {
+fn the_folder_cut_never_panics() {
     let mut rng = Lcg(2147);
-    for _ in 0..50_000 {
-        let text = random_text(&mut rng);
+    for _ in 0..100_000 {
+        let pieces = 1 + rng.next() % 12;
+        let text: String = (0..pieces)
+            .map(|_| {
+                let at = rng.next() % (FRAGMENTS.len() + PATH_FRAGMENTS.len());
+                FRAGMENTS
+                    .get(at)
+                    .unwrap_or_else(|| &PATH_FRAGMENTS[at - FRAGMENTS.len()])
+            })
+            .copied()
+            .collect();
         cut_folder_paths(&text);
-        let quoted = format!("before \"D:\\Secret folder\\{text}\\a.dem\" after");
-        // A name with a character no path can hold ends the path early, but
-        // the folders before it are gone by then.
-        let cut = cut_folder_paths(&quoted);
-        assert!(!cut.contains("D:\\Secret"), "{quoted} became {cut}");
+    }
+}
+
+/// Pieces a folder's name can be made of.
+const FOLDER_FRAGMENTS: [&str; 14] = [
+    "Jane", " ", "'s", "(x)", "[2026]", "{a}", ", ", ".mp4", ".", "é", "3", " MB", " and", "-",
+];
+
+#[test]
+fn no_folder_of_a_quoted_path_is_left() {
+    let mut rng = Lcg(934);
+    for _ in 0..50_000 {
+        let folder = |rng: &mut Lcg| -> String {
+            let pieces = rng.next() % 5;
+            let name: String = (0..pieces)
+                .map(|_| FOLDER_FRAGMENTS[rng.next() % FOLDER_FRAGMENTS.len()])
+                .collect();
+            format!("F{name}F")
+        };
+        let separator = ["\\", "/", "\\\\"][rng.next() % 3];
+        let folders = [folder(&mut rng), folder(&mut rng)].join(separator);
+        let line = format!("Saved \"D:{separator}{folders}{separator}take 1.mp4\" in 2 s");
+        assert_eq!(
+            cut_folder_paths(&line),
+            "Saved \"take 1.mp4\" in 2 s",
+            "{line}"
+        );
     }
 }
 

@@ -30,10 +30,17 @@ pub fn cant_write(path: impl Display, err: impl Display) -> String {
     format!("Couldn't write the report to {path}: {err}")
 }
 
-/// A report's text with a line saying which crash dump was too large to send.
+/// A report's text for a crash dump that was too large to send: its line goes
+/// from the file list at the end, and one says that it stayed.
 pub fn with_dump_left_out(report_text: &str, name: &str, bytes: u64) -> String {
+    let mut lines: Vec<&str> = report_text.lines().collect();
+    let in_list = format!("- {name} (");
+    if let Some(at) = lines.iter().rposition(|l| l.starts_with(&in_list)) {
+        lines.remove(at);
+    }
     format!(
-        "{report_text}\nNot attached: {name} ({}), too large to send. It is still on the PC the report came from.\n",
+        "{}\nNot attached: {name} ({}), too large to send. It is still on the PC the report came from.\n",
+        lines.join("\n"),
         megabytes(bytes)
     )
 }
@@ -53,9 +60,11 @@ pub fn cant_ready_report(path: impl Display, err: impl Display) -> String {
     format!("Couldn't get the report ready in {path}: {err}")
 }
 
-/// A report to be sent that is not the one the user looked at last.
+/// A report to be sent whose ready copy is gone.
 pub fn report_not_ready(short_id: &str) -> String {
-    format!("Report {short_id} is no longer ready to send")
+    format!(
+        "Report {short_id} is no longer ready. Press Don't send, then Send to DoD Studio… again"
+    )
 }
 
 /// A report that could not be kept for sending.

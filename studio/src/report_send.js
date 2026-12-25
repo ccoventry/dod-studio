@@ -56,14 +56,15 @@ function rowButton(text, title, onClick) {
 /**
  * The sending part of the dialog. `form` is the dialog's own
  * (report_problem.js): `isBusy()`, `setBusy(on)`, `snapshot()` (the form as
- * sameReportForm compares it), `collect()` (resolves the report's text and
+ * sameReportForm compares it), `loaded()` (resolves once the files and
+ * versions have been read), `collect()` (resolves the report's text and
  * the ticked files that are still there), `setProgress({ pct, indeterminate,
  * text })`, `hideProgress()`, `reportGone(names)` (names ticked files that
  * went missing) and `settle(snapshot)` (the form now holds nothing that
  * hasn't gone).
  *
  * `deps` lets tests swap what it reaches: `prepare(request, onProgress)`,
- * `discard()`, `send(id, onProgress)`, `sendWaiting(id, onProgress)`,
+ * `discard(id)`, `send(id, onProgress)`, `sendWaiting(id, onProgress)`,
  * `listWaiting()`, `deleteWaiting(id)`, `sendAllWaiting()`,
  * `revealFile(path)`, `copyText(text)`, `toast(text, kind, ms)`,
  * `log(line)`.
@@ -74,6 +75,7 @@ export function createReportSending(form, deps) {
   let waiting = []; // the reports that haven't arrived yet
   let kept = null; // { id, form }: this form's report, when it is one of them
   let sentId = null; // the ID the Copy button copies
+  let startSending = false; // Studio's start is sending the waiting ones
 
   const isWaiting = () => !!kept && waiting.some((w) => w.id === kept.id) && sameReportForm(kept.form, form.snapshot());
 
@@ -107,10 +109,10 @@ export function createReportSending(form, deps) {
       text.textContent = waitingText(report);
       li.append(
         text,
-        rowButton(R.TRY_NOW, R.TRY_NOW_TITLE, () => sendOne(report.id, deps.sendWaiting)),
-        rowButton(R.DELETE_WAITING, R.DELETE_WAITING_TITLE, () => removeWaiting(report.id)),
+        rowButton(R.TRY_NOW, startSending ? R.START_SENDING_TITLE : R.TRY_NOW_TITLE, () => sendOne(report.id, deps.sendWaiting)),
+        rowButton(R.DELETE_WAITING, startSending ? R.START_SENDING_TITLE : R.DELETE_WAITING_TITLE, () => removeWaiting(report.id)),
       );
-      for (const button of li.querySelectorAll('button')) button.disabled = form.isBusy();
+      for (const button of li.querySelectorAll('button')) button.disabled = form.isBusy() || startSending;
       return li;
     }));
     drawSendButton();
@@ -149,9 +151,12 @@ export function createReportSending(form, deps) {
   function prepare() {
     if (ready || !canSave(form.snapshot().description)) return Promise.resolve();
     return whileBusy(async () => {
-      const held = form.snapshot(); // the inputs are off while this runs
       showResult('', null);
       form.setProgress({ indeterminate: true, text: R.STATUS_READYING });
+      // Send can be pressed before the logs are listed, which ticks them. The
+      // inputs are off from here on.
+      await form.loaded();
+      const held = form.snapshot();
       const { missing, ...details } = await form.collect();
       const report = await deps.prepare(sendRequest(details), ({ done_bytes: done, total_bytes: total, file }) => {
         const pct = total > 0 ? Math.round((done / total) * 100) : 100;
@@ -167,11 +172,10 @@ export function createReportSending(form, deps) {
 
   /** Throws the ready copy away. */
   function dropReady() {
+    const { id } = ready.report;
     ready = null;
     drawReady();
-    // A copy that couldn't be removed is logged by the backend and removed
-    // before the next one, or when Studio next starts.
-    deps.discard().catch(() => {});
+    deps.discard(id).catch(() => {}); // the backend logged it; a leftover copy goes at a later start
   }
 
   function dontSend() {
@@ -186,7 +190,8 @@ export function createReportSending(form, deps) {
     return whileBusy(async () => {
       showResult('', null);
       form.setProgress({ indeterminate: true, text: R.STATUS_SENDING });
-      const outcome = await send(id, ({ sent_bytes: sent, total_bytes: total }) => {
+      const outcome = await send(id, ({ id: which, sent_bytes: sent, total_bytes: total }) => {
+        if (which !== id) return; // one of the start's, which this waits for
         const pct = total > 0 ? Math.round((sent / total) * 100) : 100;
         // All of it is up: what is left is the answer.
         form.setProgress(pct < 100 ? { pct, text: R.statusSending(pct) } : { indeterminate: true, text: R.STATUS_WAITING_ANSWER });
@@ -204,6 +209,7 @@ export function createReportSending(form, deps) {
     const held = [ready && { id: ready.report.id, form: ready.form }, kept].find((h) => h?.id === id);
     if (ready?.report.id === id) ready = null;
     if (!held) return;
+    // A waiting report that was refused is removed: the form still has it.
     if (outcome.status === 'sent') form.settle(held.form);
     kept = outcome.status === 'not_yet' ? held : null;
   }
@@ -246,13 +252,14 @@ export function createReportSending(form, deps) {
 
   /** Studio's start: sends what waited and says what came of it. */
   async function sendOnStart() {
-    let done;
+    startSending = true;
     try {
-      done = await deps.sendAllWaiting();
+      const done = await deps.sendAllWaiting();
+      for (const { text, kind } of startMessages(done || {})) deps.toast(text, kind, START_TOAST_MS);
     } catch {
-      return; // the backend logged why; the reports stay in the list with Try now
+      // The backend logged why; the reports stay in the list with Try now.
     }
-    for (const { text, kind } of startMessages(done || {})) deps.toast(text, kind, START_TOAST_MS);
+    startSending = false;
     if (waiting.length) await readWaiting(); // the dialog was opened meanwhile
   }
 

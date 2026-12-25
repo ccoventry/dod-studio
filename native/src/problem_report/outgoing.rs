@@ -1,7 +1,8 @@
 //! Gets a report ready to send (#2147): the same contents as a saved report,
 //! with the logs' folder paths cut, in one envelope under the relay's size
-//! limit. It waits in `%APPDATA%\dod-studio\reports\ready\`, where the user
-//! can open what is in it, until they send it or don't. Nothing here sends.
+//! limit. It waits in a folder of its own in
+//! `%APPDATA%\dod-studio\reports\ready\`, where the user can open what is in
+//! it, until they send it or don't. Nothing here sends.
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,13 @@ pub const ZIP_NAME: &str = "dodstudio-report.zip";
 /// Room for the envelope's own lines: the event's JSON and each file's
 /// header. Checked again once it is built.
 const ENVELOPE_LINES_BYTES: u64 = 64 * 1024;
+
+const ENVELOPE_NAME: &str = "report.envelope";
+
+/// A ready report older than this when Studio starts is a leftover: the user
+/// neither sent it nor turned it down before Studio closed. A newer one may be
+/// open in another Studio window.
+const LEFTOVER_AFTER_SECS: i64 = 60 * 60;
 
 /// What the user wants to send.
 pub struct OutgoingReport<'a> {
@@ -67,13 +75,12 @@ pub enum OutgoingError {
     Report(ReportError),
     /// The report is over [`MAX_ENVELOPE_BYTES`] even with no crash dump.
     TooLarge { bytes: u64 },
-    /// The ready folder could not be made or emptied, or the report not
-    /// written to it.
+    /// The report's folder could not be made, written to or removed.
     Folder {
         path: PathBuf,
         source: std::io::Error,
     },
-    /// The report `id` is not the one that is ready.
+    /// The report `id` is not ready, or no longer.
     NotReady { id: ReportId },
 }
 
@@ -108,56 +115,110 @@ impl From<ReportError> for OutgoingError {
     }
 }
 
-/// The folder the one report that is ready is in.
+/// The folder the reports that are ready are in, each in one named for its
+/// ID: a zip the user still has open must not stop the next report, and two
+/// Studio windows can each have one.
 pub struct ReadyFolder {
     dir: PathBuf,
 }
 
 impl ReadyFolder {
-    /// `%APPDATA%\dod-studio\reports\ready\`.
-    pub fn for_this_pc() -> Self {
-        Self::at(super::reports_dir().join("ready"))
+    /// `ready\` in this PC's reports folder. A local build
+    /// (`is_local_build`) has its own ([`super::sending_dir`]).
+    pub fn for_this_pc(is_local_build: bool) -> Self {
+        Self::at(super::sending_dir(is_local_build).join("ready"))
     }
 
     pub fn at(dir: PathBuf) -> Self {
         Self { dir }
     }
 
-    /// Removes the report that is ready, if any. Its files are copies this
-    /// module made.
-    pub fn clear(&self) -> Result<(), OutgoingError> {
-        match std::fs::remove_dir_all(&self.dir) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(self.failed(e)),
-            _ => Ok(()),
-        }
+    fn report_dir(&self, id: &ReportId) -> PathBuf {
+        self.dir.join(id.as_str())
     }
 
-    /// The envelope of the report `id`, when it is the one that is ready.
+    /// Removes the ready report `id`. One that is already gone is fine.
+    pub fn discard(&self, id: &ReportId) -> Result<(), OutgoingError> {
+        remove_folder(&self.report_dir(id))
+    }
+
+    /// Removes the reports got ready more than an hour before
+    /// `now_unix_secs`, and returns what could not be removed.
+    pub fn remove_leftovers(&self, now_unix_secs: i64) -> Vec<OutgoingError> {
+        std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                super::modified_unix_secs(path)
+                    .is_some_and(|at| at < now_unix_secs - LEFTOVER_AFTER_SECS)
+            })
+            .filter_map(|path| remove_folder(&path).err())
+            .collect()
+    }
+
+    /// The envelope of the ready report `id`.
     pub fn envelope(&self, id: &ReportId) -> Result<Vec<u8>, OutgoingError> {
-        std::fs::read(self.envelope_path(id)).map_err(|e| match e.kind() {
+        let path = self.report_dir(id).join(ENVELOPE_NAME);
+        std::fs::read(&path).map_err(|source| match source.kind() {
             std::io::ErrorKind::NotFound => OutgoingError::NotReady { id: id.clone() },
-            _ => self.failed(e),
+            _ => OutgoingError::Folder { path, source },
         })
     }
 
-    /// Gets `report` ready, in place of the one that was. A crash dump that
-    /// would take it over the size limit is left out, and the report's text
-    /// says so. Calls `progress` as the logs are read and compressed.
+    /// Gets `report` ready under a new ID. A crash dump that would take it
+    /// over the size limit is left out, and the report's text says so. Calls
+    /// `progress` as the logs are read and compressed.
     pub fn prepare(
         &self,
         report: &OutgoingReport<'_>,
         progress: &mut dyn FnMut(BundleProgress),
     ) -> Result<ReadyReport, OutgoingError> {
-        self.clear()?;
-        std::fs::create_dir_all(&self.dir).map_err(|e| self.failed(e))?;
-        let result = self.build(report, progress);
+        let id = ReportId::random();
+        let dir = self.report_dir(&id);
+        std::fs::create_dir_all(&dir).map_err(|source| OutgoingError::Folder {
+            path: dir.clone(),
+            source,
+        })?;
+        let result = Building { id: &id, dir: &dir }.build(report, progress);
         if result.is_err() {
             // What is left of a failed one is no use and holds the logs.
-            let _ = self.clear();
+            let _ = self.discard(&id);
         }
         result
     }
 
+    /// A ready report that holds `envelope`, for the tests of what is done
+    /// with one.
+    #[cfg(test)]
+    pub(super) fn with_envelope(&self, envelope: &[u8]) -> ReportId {
+        let id = ReportId::random();
+        std::fs::create_dir_all(self.report_dir(&id)).unwrap();
+        std::fs::write(self.report_dir(&id).join(ENVELOPE_NAME), envelope).unwrap();
+        id
+    }
+}
+
+fn remove_folder(path: &Path) -> Result<(), OutgoingError> {
+    match std::fs::remove_dir_all(path) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+            Err(OutgoingError::Folder {
+                path: path.to_path_buf(),
+                source,
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// One report being got ready in its folder.
+struct Building<'a> {
+    id: &'a ReportId,
+    dir: &'a Path,
+}
+
+impl Building<'_> {
     fn build(
         &self,
         report: &OutgoingReport<'_>,
@@ -223,21 +284,20 @@ impl ReadyFolder {
         if let Some(dump) = dump {
             attachments.push(masked_dump(dump, report.identity)?);
         }
-        let id = ReportId::random();
         let details = EventDetails {
             text: &prepared_report_text(text, report.identity),
             kind: report.kind,
             place: report.place,
             versions: report.versions,
         };
-        let envelope = envelope::build(&id, &details, &attachments, chrono::Utc::now());
+        let envelope = envelope::build(self.id, &details, &attachments, chrono::Utc::now());
         let total_bytes = envelope.len() as u64;
         if total_bytes > MAX_ENVELOPE_BYTES {
             return Err(OutgoingError::TooLarge { bytes: total_bytes });
         }
-        std::fs::write(self.envelope_path(&id), &envelope).map_err(|e| self.failed(e))?;
+        std::fs::write(self.dir.join(ENVELOPE_NAME), &envelope).map_err(|e| self.failed(e))?;
         Ok(ReadyReport {
-            id,
+            id: self.id.clone(),
             total_bytes,
             zip_path: self.zip_path(),
             files: logs.iter().chain(dump).map(|f| f.name.clone()).collect(),
@@ -249,13 +309,9 @@ impl ReadyFolder {
         self.dir.join(ZIP_NAME)
     }
 
-    fn envelope_path(&self, id: &ReportId) -> PathBuf {
-        self.dir.join(id.as_str()).with_extension("envelope")
-    }
-
     fn failed(&self, source: std::io::Error) -> OutgoingError {
         OutgoingError::Folder {
-            path: self.dir.clone(),
+            path: self.dir.to_path_buf(),
             source,
         }
     }
@@ -314,7 +370,10 @@ mod tests {
     fn prepare(ready: &ReadyFolder, files: &[ReportFile]) -> Result<ReadyReport, OutgoingError> {
         ready.prepare(
             &OutgoingReport {
-                report_text: r"It froze in D:\Users\Name\Videos",
+                report_text: concat!(
+                    r"It froze in D:\Users\Name\Videos",
+                    "\nAttached files:\n- hl.exe.1.dmp (10.0 MB)\n"
+                ),
                 kind: ReportKind::Problem,
                 place: Some(ReportPlace::Game),
                 versions: &versions(),
@@ -409,7 +468,8 @@ mod tests {
         );
         assert!(report.total_bytes < 10_000);
         let text = in_zip(&report.zip_path, "report.txt");
-        assert!(text.contains("hl.exe.1.dmp"), "{text}");
+        assert_eq!(text.matches("hl.exe.1.dmp").count(), 1, "{text}");
+        assert!(text.contains("Not attached: hl.exe.1.dmp"), "{text}");
     }
 
     #[test]
@@ -442,25 +502,35 @@ mod tests {
             prepare(&ready, &files),
             Err(OutgoingError::TooLarge { .. })
         ));
-        assert!(!dir.path().join("ready").exists());
+        let left = std::fs::read_dir(dir.path().join("ready")).unwrap();
+        assert_eq!(left.count(), 0);
     }
 
     #[test]
-    fn only_the_last_report_got_ready_can_be_sent() {
-        let dir = Scratch::new("outgoing_last");
+    fn two_ready_reports_do_not_touch_each_other() {
+        let dir = Scratch::new("outgoing_two");
         let ready = ReadyFolder::at(dir.path().join("ready"));
         let first = prepare(&ready, &[]).unwrap();
         let second = prepare(&ready, &[]).unwrap();
+        ready.discard(&first.id).unwrap();
+        ready.discard(&first.id).unwrap();
         assert!(matches!(
             ready.envelope(&first.id),
             Err(OutgoingError::NotReady { .. })
         ));
         assert!(ready.envelope(&second.id).is_ok());
-        ready.clear().unwrap();
-        ready.clear().unwrap();
-        assert!(matches!(
-            ready.envelope(&second.id),
-            Err(OutgoingError::NotReady { .. })
-        ));
+        assert!(second.zip_path.is_file());
+    }
+
+    #[test]
+    fn only_a_ready_report_from_over_an_hour_ago_is_a_leftover() {
+        let dir = Scratch::new("outgoing_leftover");
+        let ready = ReadyFolder::at(dir.path().join("ready"));
+        let report = prepare(&ready, &[]).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        assert!(ready.remove_leftovers(now).is_empty());
+        assert!(ready.envelope(&report.id).is_ok());
+        assert!(ready.remove_leftovers(now + 2 * 60 * 60).is_empty());
+        assert!(!report.zip_path.exists());
     }
 }

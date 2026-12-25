@@ -17,6 +17,7 @@
 //! - [`outgoing`]: a report got ready for the user to look at and send.
 //! - [`outbox`]: the reports the user sent that haven't arrived yet.
 //! - [`relay`]: posts one and reads the answer.
+//! - [`delivery`]: when a report goes in and out of the outbox.
 //! - [`versions`]: Studio, channel, engine build, HLAE, Windows.
 //! - [`crash_notices`]: the crashes since Studio last looked, which it asks
 //!   the user to report.
@@ -24,6 +25,7 @@
 pub mod bundle;
 pub mod crash_notices;
 pub mod cut_paths;
+pub mod delivery;
 pub mod envelope;
 pub mod files;
 pub mod identity;
@@ -47,7 +49,26 @@ pub use identity::Identity;
 pub use versions::{ReportVersions, VersionSources, report_versions};
 
 /// `%APPDATA%\dod-studio\reports`, what Studio keeps about reports: the crash
-/// notices, the report that is ready and the ones waiting to be sent.
+/// notices, the reports that are ready and the ones waiting to be sent.
 pub(crate) fn reports_dir() -> std::path::PathBuf {
     crate::shared::paths::get_appdata_dir().join("reports")
+}
+
+/// Where the ready and the waiting reports are. A build made on this PC has
+/// its own folder, since it sends to another address: else a test's waiting
+/// report would go to the real relay when the installed Studio starts, and a
+/// real one to the test's.
+fn sending_dir(is_local_build: bool) -> std::path::PathBuf {
+    if is_local_build {
+        reports_dir().join("local_build")
+    } else {
+        reports_dir()
+    }
+}
+
+/// When `path` was last written, in Unix seconds, or `None` when that can't
+/// be read.
+fn modified_unix_secs(path: &std::path::Path) -> Option<i64> {
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    Some(chrono::DateTime::<chrono::Utc>::from(modified).timestamp())
 }

@@ -2348,18 +2348,19 @@ export async function prepareReport(request, onProgress) {
   return invokeWithProgress("prepare_report", { request }, 'report_progress', onProgress);
 }
 
-/** Removes the report that is ready. Throws the backend's error. */
-export async function discardReadyReport() {
-  return invoke("discard_ready_report").catch((err) => {
+/** Removes the ready report `id`. Throws the backend's error. */
+export async function discardReadyReport(id) {
+  return invoke("discard_ready_report", { id }).catch((err) => {
     console.error("IPC Execution Error (discard_ready_report):", err);
     throw err;
   });
 }
 
-/** Sends the ready report `id`: `{ status: 'sent' | 'not_yet' | 'refused',
- *  reason, wait_secs, detail }`. One that is 'not_yet' is kept and listed by
- *  waitingReports(). `onProgress` gets `{ sent_bytes, total_bytes }`. Throws
- *  when nothing could be sent. */
+/** Sends the ready report `id`: `{ status: 'sent' | 'not_yet' | 'refused' |
+ *  'no_longer_waiting', reason, wait_secs, detail }`. One that is 'not_yet' is
+ *  kept and listed by waitingReports(). `onProgress` gets `{ id, sent_bytes,
+ *  total_bytes }`, also for another report being sent. Throws when nothing
+ *  could be sent. */
 export async function sendReadyReport(id, onProgress) {
   return invokeWithProgress("send_ready_report", { id }, 'report_send_progress', onProgress);
 }
@@ -2386,9 +2387,9 @@ export async function deleteWaitingReport(id) {
   });
 }
 
-/** Studio's start: sends the waiting reports and resolves `{ sent, dropped }`,
- *  the ones that arrived and the ones removed because they waited too long.
- *  Throws the backend's error. */
+/** Studio's start: sends the waiting reports and resolves `{ sent, refused,
+ *  dropped }`: the ones that arrived, and the ones removed because they were
+ *  refused or waited too long. Throws the backend's error. */
 export async function sendWaitingReports() {
   return invoke("send_waiting_reports").catch((err) => {
     console.error("IPC Execution Error (send_waiting_reports):", err);

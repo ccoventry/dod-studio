@@ -60,11 +60,13 @@ export function waitText(secs) {
 }
 
 /** What came of sending the report `id`, for the dialog: `outcome` is the
- *  backend's `{ status: 'sent' | 'not_yet' | 'refused', reason, wait_secs }`. */
+ *  backend's `{ status: 'sent' | 'not_yet' | 'refused' | 'no_longer_waiting',
+ *  reason, wait_secs }`. */
 export function outcomeText(id, outcome) {
   const R = STRINGS.REPORT;
   if (outcome.status === 'sent') return R.sent(shortId(id));
   if (outcome.status === 'refused') return R.SEND_REFUSED;
+  if (outcome.status === 'no_longer_waiting') return R.NO_LONGER_WAITING;
   const why = {
     no_connection: R.NOT_SENT_NO_CONNECTION,
     too_many: R.NOT_SENT_TOO_MANY,
@@ -91,11 +93,15 @@ export function waitingText(report) {
 }
 
 /** The messages for what Studio's start did with the waiting reports
- *  ({ sent, dropped }, each a list of reports): `[{ text, kind }]`. */
-export function startMessages({ sent = [], dropped = [] }) {
+ *  ({ sent, refused, dropped }, each a list of reports): `[{ text, kind }]`.
+ *  They name a report by its date and ID, never by the user's words: a
+ *  message goes in the activity log, and that goes in later reports. */
+export function startMessages({ sent = [], refused = [], dropped = [] }) {
   const R = STRINGS.REPORT;
+  const date = (r) => fileDateText(r.written_unix_secs);
   return [
-    ...sent.map((r) => ({ text: R.waitingSent(r.title, shortId(r.id)), kind: 'success' })),
-    ...dropped.map((r) => ({ text: R.waitingDropped(r.title), kind: 'warning' })),
+    ...sent.map((r) => ({ text: R.waitingSent(date(r), shortId(r.id)), kind: 'success' })),
+    ...refused.map((r) => ({ text: R.waitingRefused(date(r), shortId(r.id)), kind: 'warning' })),
+    ...dropped.map((r) => ({ text: R.waitingDropped(date(r), shortId(r.id)), kind: 'warning' })),
   ];
 }

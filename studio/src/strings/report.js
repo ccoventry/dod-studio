@@ -36,10 +36,10 @@ export const REPORT_STRINGS = {
     SHOW_FILE_TITLE: 'Show this file in Explorer',
     VERSIONS_LABEL: 'Always included',
     VERSIONS_READING: 'Reading the versions…',
-    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved. In the logs, your PC name and the Steam sign-ins this PC remembers are masked where they name the PC or the account: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps them, so a demo, map or player name elsewhere in a line keeps its name, and the logs still name the demos, maps and players you worked with. A password setting\'s value is blanked in the logs: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins masked as words, but it can still hold anything else that was in memory. Some can stay in a log or a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space. A saved report stays on this PC until you send the file yourself.',
+    PRIVACY: 'Your Windows user name is taken out of the paths in every log before it is saved or sent. In the logs, your PC name and the Steam sign-ins this PC remembers are masked where they name the PC or the account: as a network PC or a whole folder in a path, as the PC in PC\\user, after an @, and after a user, account, login, computer or host label, with or without the word name after it (User name:, Host Name:). Anywhere else a log keeps them, so a demo, map or player name elsewhere in a line keeps its name, and the logs still name the demos, maps and players you worked with. A password setting\'s value is blanked in the logs: a setting whose name holds password or passwd, or pw, pwd, pass, key or token joined to another word by _ (like _pw or cl_pass2), and key, pass, pw, pwd or token on its own, or a name holding rcon or secret, when quoted or right before =. A crash dump has your user name masked in its paths, and your PC name and the Steam sign-ins masked as words, but it can still hold anything else that was in memory. Some can stay in a log or a dump: a PC name under 6 letters outside a network path, a Steam sign-in under 6 letters outside Steam\'s own setting, a name run together with other letters or digits, a PC name or sign-in right before .dll or .exe, and in a log a PC name or sign-in as the last folder of a path without quotes, right before a space. A saved report stays on this PC until you send the file yourself.',
     // Where a sent report goes. The numbers are Sentry's free plan (30 days)
     // and the outbox's KEEP_DAYS (14).
-    SEND_PRIVACY: "Send to DoD Studio first shows you what would go, and sends it only when you press Send now. It goes over the internet to DoD Studio's private project at Sentry (sentry.io), a service for collecting reports, where only the people who work on DoD Studio can read it. Sentry deletes it after about 30 days. Your internet address is not kept with it. In the logs it sends, folder paths are cut down to the last name, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4.",
+    SEND_PRIVACY: "Send to DoD Studio first shows you what would go, and sends it only when you press Send now. It goes over the internet to DoD Studio's private project at Sentry (sentry.io), a service for collecting reports, where only the people who work on DoD Studio can read it. Sentry deletes it after about 30 days. Your internet address is not kept with it. In the logs it sends, folder paths are cut down to the last name, so D:\\Videos\\Match 1\\a.mp4 becomes a.mp4. A crash dump you tick keeps the folder paths that were in memory.",
     SAVE_BUTTON: 'Save report…',
     SEND_BUTTON: 'Send to DoD Studio…',
     SEND_TITLE: 'Gets the report ready and shows you what is in it. Nothing is sent yet',
@@ -70,16 +70,20 @@ export const REPORT_STRINGS = {
     waitMinutes: (minutes) => `You can try again in ${counted(minutes, 'minute', 'minutes')}.`,
     waitHours: (hours) => `You can try again in ${counted(hours, 'hour', 'hours')}.`,
     NOT_SENT_KEPT: 'The report is kept on this PC, and Studio sends it the next time it starts.',
+    NO_LONGER_WAITING: 'This report is no longer waiting: it was sent a moment ago, or removed.',
     SEND_REFUSED: 'The report was not accepted, and sending it again will not help. Use Save report… instead.',
     WAITING_LABEL: 'Waiting to be sent',
     waitingRow: (title, date) => (date ? `${title} (${date})` : title),
     TRY_NOW: 'Try now',
     TRY_NOW_TITLE: 'Sends this report now',
     DELETE_WAITING: 'Delete',
+    START_SENDING_TITLE: 'Studio is sending the waiting reports now',
     DELETE_WAITING_TITLE: 'Removes this report from this PC, so it is never sent',
     deleteWaitingFailed: (err) => `The waiting report could not be deleted: ${err}`,
-    waitingSent: (title, id) => `Your report "${title}" has been sent. Report ID ${id}.`,
-    waitingDropped: (title) => `Your report "${title}" could not be sent for two weeks and was removed.`,
+    // Named by date and ID, not by the user's words: a message is logged.
+    waitingSent: (date, id) => `Your report from ${date} has been sent. Report ID ${id}.`,
+    waitingRefused: (date, id) => `Your report from ${date} (ID ${id}) was not accepted and has been removed. Please report it again.`,
+    waitingDropped: (date, id) => `Your report from ${date} (ID ${id}) could not be sent for two weeks and has been removed.`,
     // Shown only while the form is what the saved zip holds, so nothing
     // unsaved is cleared (#1621).
     NEW_BUTTON: 'Start a new report',

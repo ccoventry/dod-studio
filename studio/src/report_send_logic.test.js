@@ -55,6 +55,10 @@ describe('what came of sending', () => {
     expect(R.SEND_REFUSED).not.toContain('kept');
   });
 
+  it('one that is gone is not called sent', () => {
+    expect(outcomeText(ID, { status: 'no_longer_waiting' })).toBe(R.NO_LONGER_WAITING);
+  });
+
   it('a wait is rounded up, in minutes up to an hour and hours after', () => {
     expect(waitText(null)).toBe('');
     expect(waitText(0)).toBe('');
@@ -93,12 +97,15 @@ describe('the waiting reports', () => {
     expect(waitingText({ title: 'It froze', written_unix_secs: 1798189200 })).toMatch(/^It froze \(2026-12-2\d \d{2}:\d{2}\)$/);
   });
 
-  it('the start says which were sent, with their IDs, and which were removed', () => {
-    const messages = startMessages({ sent: [{ id: ID, title: 'It froze' }], dropped: [{ id: ID, title: 'Old one' }] });
-    expect(messages).toEqual([
-      { text: 'Your report "It froze" has been sent. Report ID 3f2a9c1e.', kind: 'success' },
-      { text: 'Your report "Old one" could not be sent for two weeks and was removed.', kind: 'warning' },
-    ]);
+  it('the start names each report by date and ID, never by the user\'s words, which would be logged', () => {
+    const report = { id: ID, title: 'My private words', written_unix_secs: 1798189200 };
+    const messages = startMessages({ sent: [report], refused: [report], dropped: [report] });
+    expect(messages.map((m) => m.kind)).toEqual(['success', 'warning', 'warning']);
+    expect(messages[0].text).toMatch(/^Your report from 2026-12-2\d \d{2}:\d{2} has been sent\. Report ID 3f2a9c1e\.$/);
+    for (const { text } of messages) {
+      expect(text).toContain('3f2a9c1e');
+      expect(text).not.toContain('private');
+    }
     expect(startMessages({})).toEqual([]);
   });
 

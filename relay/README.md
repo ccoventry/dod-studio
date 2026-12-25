@@ -6,7 +6,7 @@ Studio's side is Help > Report a problem > Send to DoD Studio: `native/src/probl
 
 ## What it takes
 
-`POST /api/1/envelope/`, which is where the `sentry` crate posts with the DSN `https://<anything>@<relay address>/1`. The body is one Sentry envelope: one event, up to 10 attachments (files or a minidump), and the crate's own small note of reports it lost, if any. Anything else is refused.
+`POST /api/1/envelope/`, the same path Sentry's own libraries post to. The body is one Sentry envelope: one event, up to 10 attachments (files or a minidump), and the small note of lost reports that Sentry's own libraries add, if any (Studio's reports have none). Anything else is refused.
 
 | Limit | Value | Where |
 |---|---|---|
@@ -24,8 +24,8 @@ A refusal is JSON with a fixed `error` word (`src/relay.mjs`), and a `Retry-Afte
 What the code that sends to it has to do:
 - **Set a `User-Agent`.** Cloudflare's Browser Integrity Check, always on for `workers.dev`, can refuse a request without one before the relay runs ([workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)).
 - **Compress the logs before attaching them,** so a report with every log fits in 10 MB. The request itself must not be compressed.
-- **Read the answer itself, and keep the report unless it is a 200.** The crate's own transports only log what they were told, so they can't say whether a report arrived.
-- **Leave the crate's sessions and tracing off,** as they are by default. Both add things the relay refuses.
+- **Read the answer itself, and keep the report unless it is a 200.** The 200 must name this report's ID: a network's sign-in page can answer 200 too.
+- **Send nothing but the report.** Sessions, traces and other items Sentry's libraries can add are refused.
 
 ## What it keeps
 
