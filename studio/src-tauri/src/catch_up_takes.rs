@@ -16,7 +16,8 @@
 //   (`take_length::is_unfinished_take`), for when the log is gone.
 // - OBS mode's take state (`obs::take_state`): Studio drives OBS, so a
 //   recording Studio never stopped (it closed mid-clip, while the game went
-//   on) and a late start are known only from what it wrote down.
+//   on), a late start and a recording that never started (#2271) are known
+//   only from what it wrote down.
 //
 // Each marks a take not captured, not renderable and left on disk, as a
 // watched batch does.
@@ -225,6 +226,28 @@ pub(crate) fn apply_unfinished_takes(
     marked
 }
 
+/// Marks each clip whose OBS recording did not start (#2271) not captured,
+/// whatever its folder holds, from the state the session kept beside it
+/// (`obs::take_state`). Runs before `apply_console_log`, so a clip the game
+/// was playing unrecorded when it closed is not also called cut short with
+/// a partial take. Returns how many it marked.
+pub(crate) fn apply_obs_not_recorded(
+    manifest: &CaptureManifest,
+    blocks: &mut [VerifiedBlock],
+) -> usize {
+    let mut marked = 0;
+    for (v, block) in blocks.iter_mut().zip(&manifest.blocks) {
+        if !v.captured || v.rendered {
+            continue;
+        }
+        if native::obs::take_state::read(&block.take_folder).is_some_and(|s| s.not_recorded) {
+            crate::clip_verdicts::mark_one_not_recorded(v);
+            marked += 1;
+        }
+    }
+    marked
+}
+
 /// Marks each OBS take Studio never stopped, or that OBS started late, from
 /// the state the session kept beside it (`obs::take_state`). Returns how
 /// many it marked.
@@ -345,6 +368,7 @@ mod tests {
                 skipped_by_game: None,
                 no_video: false,
                 obs_salvaged: false,
+                obs_not_recorded: false,
             })
             .collect()
     }
@@ -486,6 +510,7 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(605),
                 salvaged: false,
+                not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
             },
@@ -496,6 +521,7 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
             },
@@ -509,6 +535,76 @@ mod tests {
         assert_eq!(blocks[1].cut_by, Some(CutBy::StudioClosed));
         // No state file: a whole take.
         assert!(blocks[2].captured);
+    }
+
+    /// #2271 after a mid-batch close: a file where clip 2's take folder
+    /// goes, so its OBS recording never started. The disk alone counts it
+    /// captured; the session's state file says nothing was recorded.
+    #[test]
+    fn a_clip_obs_did_not_record_is_not_captured_after_studio_closed() {
+        let takes = Scratch::new("catch_up_obs_not_recorded");
+        let m = manifest(vec![
+            block(&takes.path().join("b0"), "chain_01", 0, 900),
+            block(&takes.path().join("b1"), "chain_01", 1, 2000),
+        ]);
+        for b in &m.blocks {
+            std::fs::create_dir_all(&b.take_folder).unwrap();
+            std::fs::write(b.take_folder.join("take0000"), b"x").unwrap();
+        }
+        take_state::save(
+            &m.blocks[1].take_folder,
+            ObsTakeState {
+                not_recorded: true,
+                ..ObsTakeState::default()
+            },
+        );
+        let mut blocks =
+            crate::capture_manager::verify_capture_takes_settling(&m, None, &mut |_| {});
+        assert!(blocks[1].captured, "the disk alone counts it captured");
+        assert_eq!(apply_obs_not_recorded(&m, &mut blocks), 1);
+        assert_eq!(apply_obs_take_states(&m, &mut blocks), 0);
+        assert!(blocks[0].captured);
+        assert!(!blocks[1].captured && !blocks[1].renderable);
+        assert!(blocks[1].obs_not_recorded && !blocks[1].cut_short);
+    }
+
+    /// The same, with the game closing while clip 2 played unrecorded: in
+    /// `catch_up_one`'s order the console log finds clip 2 already not
+    /// captured, so it is not called cut short with a partial take.
+    #[test]
+    fn a_clip_obs_did_not_record_is_not_cut_short_when_the_game_closed_in_it() {
+        let takes = Scratch::new("catch_up_obs_not_recorded_game_closed");
+        let m = manifest(vec![
+            block(&takes.path().join("b0"), "chain_01", 0, 900),
+            block(&takes.path().join("b1"), "chain_01", 1, 2000),
+        ]);
+        for b in &m.blocks {
+            std::fs::create_dir_all(&b.take_folder).unwrap();
+            std::fs::write(b.take_folder.join("take0000"), b"x").unwrap();
+        }
+        take_state::save(
+            &m.blocks[1].take_folder,
+            ObsTakeState {
+                not_recorded: true,
+                ..ObsTakeState::default()
+            },
+        );
+        let text = log(&[
+            "DEMO_START 1 1 2",
+            "START_RECORD - Tick 900",
+            "STOP_RECORD - Tick 1000",
+            "START_RECORD - Tick 2000",
+        ]);
+        let mut blocks =
+            crate::capture_manager::verify_capture_takes_settling(&m, None, &mut |_| {});
+        assert_eq!(apply_obs_not_recorded(&m, &mut blocks), 1);
+        assert_eq!(
+            apply_console_log(&m, &mut blocks, Some(&text), Path::new("q.log")),
+            0
+        );
+        assert!(blocks[0].captured);
+        assert!(!blocks[1].captured && blocks[1].obs_not_recorded);
+        assert!(!blocks[1].cut_short && blocks[1].cut_by.is_none());
     }
 
     /// A clip sent to another drive just before Studio closed: its manifest

@@ -20,6 +20,8 @@
 //!   of it, so the clip is whole but its video holds less or more ahead of
 //!   it than planned ([`lead_ms`](ObsTakeState::lead_ms)): its kill times
 //!   would be off.
+//! - **not recorded**: OBS's recording of the clip did not start (#2271),
+//!   so whatever its folder holds is not the clip's recording.
 //! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
 //!   an error) while OBS recorded this clip (#2115). The session's last stop
 //!   succeeds, so only the batch knows; its take check writes this once it
@@ -53,6 +55,11 @@ pub struct ObsTakeState {
     /// (#2066): a partial take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub salvaged: bool,
+    /// OBS's recording of this clip did not start (#2271): its folder could
+    /// not be made or the start failed, so nothing in it is the clip's
+    /// recording. Not a partial take: there is no take.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_recorded: bool,
     /// The batch ended while OBS recorded this clip (#2115): the take stops
     /// where the batch did, not at the clip's end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -282,6 +289,7 @@ mod tests {
                 recording: true,
                 started_late_ms: None,
                 salvaged: false,
+                not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
             },
@@ -292,6 +300,7 @@ mod tests {
             recording: false,
             started_late_ms: Some(605),
             salvaged: false,
+            not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
         };
@@ -337,6 +346,7 @@ mod tests {
             recording,
             started_late_ms: late,
             salvaged,
+            not_recorded: false,
             cut_by_batch_end: false,
             lead_ms: None,
         };
@@ -491,6 +501,7 @@ mod tests {
                 recording: true,
                 started_late_ms: Some(605),
                 salvaged: false,
+                not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
             },
@@ -503,6 +514,7 @@ mod tests {
                 recording: false,
                 started_late_ms: Some(605),
                 salvaged: true,
+                not_recorded: false,
                 cut_by_batch_end: false,
                 lead_ms: None,
             })
