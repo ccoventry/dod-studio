@@ -42,8 +42,8 @@
 //! gets past it. What it trips on is in the recording: there a run of
 //! updates is built on a packet more than 64 back (the engine keeps 64),
 //! and applied to that packet they come up entities short of the count
-//! they declare (measured in the file on the PC; a copy with only those
-//! counts changed plays past). Why the recording holds them is not known.
+//! they declare (measured in the file; a copy with only those counts
+//! changed plays past). Why the recording holds them is not known.
 //!
 //! The file's frames read to the end, so Repair, which only cuts frame
 //! damage out, finds nothing to cut (`analysis::repair::repair_demo` returns

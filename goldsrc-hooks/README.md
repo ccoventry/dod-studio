@@ -630,11 +630,10 @@ On by default; `GOLDSRC_HOOKS_DEMO_CONSOLE_KEYS=0` turns it off.
 
 `src/demo_damage.rs` notices a `playdemo` (or `timedemo`) that stops on a
 damaged frame, or at the engine's entity limit (256 on the pre-Anniversary
-build), or a POV demo loaded with `dem_forcehltv 1` that stops in the
-message parser (a line that says only where it stopped, no Repair, #2297;
-who made the demo is read from the file on the first frame after a forced
-load), and says so in
-the console, the hook log and a `DEMO_DAMAGED` / `DEMO_ENTITY_LIMIT` /
+build), or a POV demo loaded with `dem_forcehltv 1` that stops in the message
+parser (a line that says only where it stopped, no Repair, #2297; who made the
+demo is read from the file on the first frame after a forced load), and says
+so in the console, the hook log and a `DEMO_DAMAGED` / `DEMO_ENTITY_LIMIT` /
 `DEMO_FORCED_HLTV` event to Studio (#1373): one entry detour on each of
 `Host_EndGame` and `Host_Error`, both builds
 (`tools/verify_demo_damage_offsets.py`). Under `viewdemo`, which reaches
@@ -642,10 +641,9 @@ neither, `src/demo_damage/viewdemo.rs` holds what the demo player loaded
 against a walk of the file's frames once the load ends. A damaged demo also
 gets a line on the DoD Studio window's loading strip, a centre print while
 nothing is being captured (`pfnCenterPrint`, checked per build by
-`tools/verify_center_print_offsets.py`), and a `damaged` request over
-Studio's game pipe, which shows a toast with Repair
-(`src/demo_damage/tell.rs`). It only reads. On by default;
-`GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off.
+`tools/verify_center_print_offsets.py`), and a `damaged` request over Studio's
+game pipe, which shows a toast with Repair (`src/demo_damage/tell.rs`). It
+only reads. On by default; `GOLDSRC_HOOKS_DEMO_DAMAGE=0` turns it off.
 
 `src/old_protocol.rs` plays DoD Studio's converted copy of a 2004-era
 protocol-47 demo started with `viewdemo` (the in-game Load Demo window, the
