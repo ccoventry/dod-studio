@@ -8,7 +8,8 @@ use native::moved_demos::{FileMatch, KnownDemo};
 /// The demos whose file is still there but is no longer the one that was
 /// scanned: its key (size + first 64 KB) differs from the saved one, or its
 /// end does (#1972). Their highlights are frame numbers in the old file, so
-/// they don't line up (#21).
+/// they don't line up (#21). A whole demo over a copy cut off before its end is
+/// one: the highlights after the cut aren't listed (#2059).
 /// Missing files and demos with no saved key are left out.
 ///
 /// `checked(done, total)` runs after each demo, so Start Capture's line can
@@ -21,10 +22,11 @@ pub fn changed_demos_with_progress(
     for (i, d) in demos.iter().enumerate() {
         // The same recording in the other protocol (converted in place from
         // protocol 47, #1553) is not a changed demo: its ticks line up.
+        let path = Path::new(&d.path);
         if !d.file_key.is_empty()
-            && Path::new(&d.path).is_file()
+            && path.is_file()
             && matches!(
-                d.compare(Path::new(&d.path)),
+                d.compare(path),
                 FileMatch::Different | FileMatch::DifferentEnd
             )
         {
@@ -62,16 +64,19 @@ mod tests {
         std::fs::write(&replaced, b"HLDEMO the scanned file, too").unwrap();
         let demos = vec![
             KnownDemo {
+                cut_off: false,
                 path: same.to_string_lossy().into_owned(),
                 file_key: demo_key_text(&same).unwrap(),
                 file_tail: None,
             },
             KnownDemo {
+                cut_off: false,
                 path: replaced.to_string_lossy().into_owned(),
                 file_key: demo_key_text(&replaced).unwrap(),
                 file_tail: None,
             },
             KnownDemo {
+                cut_off: false,
                 path: scratch
                     .path()
                     .join("gone.dem")
@@ -96,6 +101,7 @@ mod tests {
         let mut bytes = vec![7u8; 100_000];
         std::fs::write(&path, &bytes).unwrap();
         let scanned = KnownDemo {
+            cut_off: false,
             path: path.to_string_lossy().into_owned(),
             file_key: demo_key_text(&path).unwrap(),
             file_tail: DemoEnd::of(&path).map(|end| end.text().to_owned()),
@@ -116,6 +122,34 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_demo_copied_over_its_cut_off_copy_is_changed() {
+        let scratch = Scratch::new("changed_fuller");
+        let path = scratch.path().join("a.dem");
+        let whole = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-fixtures/ci_fixture.dem"
+        ))
+        .unwrap();
+        let mut stopped = whole.clone();
+        stopped[whole.len() / 2..].fill(0);
+        std::fs::write(&path, &stopped).unwrap();
+        let mut demo = KnownDemo {
+            cut_off: true,
+            path: path.to_string_lossy().into_owned(),
+            file_key: demo_key_text(&path).unwrap(),
+            file_tail: None,
+        };
+        let changed = |demo: &KnownDemo| {
+            !changed_demos_with_progress(std::slice::from_ref(demo), |_, _| {}).is_empty()
+        };
+        assert!(!changed(&demo));
+        std::fs::write(&path, &whole).unwrap();
+        assert!(changed(&demo));
+        demo.cut_off = false;
+        assert!(!changed(&demo));
+    }
+
+    #[test]
     fn a_demo_that_cannot_be_read_is_not_as_scanned() {
         let scratch = Scratch::new("not_as_scanned");
         let same = scratch.path().join("same.dem");
@@ -125,6 +159,7 @@ mod tests {
             std::fs::write(path, b"HLDEMO the scanned file").unwrap();
         }
         let known = |path: &Path, file_key: String| KnownDemo {
+            cut_off: false,
             path: path.to_string_lossy().into_owned(),
             file_key,
             file_tail: None,
@@ -161,11 +196,13 @@ mod tests {
         std::fs::write(&same, b"HLDEMO the scanned one").unwrap();
         let demos = vec![
             KnownDemo {
+                cut_off: false,
                 path: same.to_string_lossy().into_owned(),
                 file_key: demo_key_text(&same).unwrap(),
                 file_tail: None,
             },
             KnownDemo {
+                cut_off: false,
                 path: scratch
                     .path()
                     .join("gone.dem")

@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use hl_demo_auditor::repair::lost_directory_in;
 use serde::{Deserialize, Serialize};
 
 use crate::log_markdown;
@@ -41,9 +42,32 @@ pub struct KnownDemo {
     /// a project saved before ends were (#1972): the key alone decides.
     #[serde(default)]
     pub file_tail: Option<String>,
+    /// That file had lost its directory: cut off before its end. With no end
+    /// saved, this still tells a whole copy of the same key from it (#2059).
+    #[serde(default)]
+    pub cut_off: bool,
 }
 
 impl KnownDemo {
+    /// What tells this demo's file from others with its key.
+    fn end(&self) -> SavedEnd<'_> {
+        match self.file_tail.as_deref() {
+            Some(tail) => SavedEnd::Tail(tail),
+            None if self.cut_off => SavedEnd::CutOff,
+            None => SavedEnd::Unknown,
+        }
+    }
+
+    /// Whether the file at `path`, which starts as this demo's did, also ends
+    /// as it did, as far as the row says. `None` when it can't be read.
+    pub fn ends_as(&self, path: &Path) -> Option<bool> {
+        match self.end() {
+            SavedEnd::Tail(tail) => ends_as(path, Some(tail)),
+            SavedEnd::CutOff => lost_directory_in(path).ok(),
+            SavedEnd::Unknown => Some(true),
+        }
+    }
+
     /// Whether the file at `path` is the one this demo was scanned from, in
     /// either protocol (#1553). Reads its first 64 KB, and its last 64 KB
     /// when the start fits and an end is saved.
@@ -51,13 +75,24 @@ impl KnownDemo {
         match is_same_recording(path, &self.file_key) {
             None => FileMatch::Unreadable,
             Some(false) => FileMatch::Different,
-            Some(true) => match ends_as(path, self.file_tail.as_deref()) {
+            Some(true) => match self.ends_as(path) {
                 None => FileMatch::Unreadable,
                 Some(false) => FileMatch::DifferentEnd,
                 Some(true) => FileMatch::Same,
             },
         }
     }
+}
+
+/// What a row says about how its demo's file ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SavedEnd<'a> {
+    /// The end itself ([`DemoEnd::text`]).
+    Tail(&'a str),
+    /// Only that it was cut off before its end.
+    CutOff,
+    /// Nothing: the key alone decides.
+    Unknown,
 }
 
 /// A project demo that is no longer at its saved path, and the file that
@@ -146,6 +181,25 @@ pub struct RelocatedDemo {
     pub file_key: String,
     #[serde(default)]
     pub file_tail: Option<String>,
+    #[serde(default)]
+    pub cut_off: bool,
+}
+
+impl RelocatedDemo {
+    /// Whether the file it is read from now is the very one it was scanned
+    /// from, not that recording in the other protocol.
+    fn is_same_file(&self) -> bool {
+        let row = KnownDemo {
+            path: self.to.clone(),
+            file_key: self.file_key.clone(),
+            file_tail: self.file_tail.clone(),
+            cut_off: self.cut_off,
+        };
+        let to = Path::new(&self.to);
+        !row.file_key.is_empty()
+            && demo_key_text(to).as_deref() == Some(row.file_key.as_str())
+            && row.ends_as(to) == Some(true)
+    }
 }
 
 /// Moves each relocated demo's analyzer cache entry to its new path, so the
@@ -170,11 +224,8 @@ fn follow_cache_entries_in(root: &Path, demos: &[RelocatedDemo]) -> usize {
     // A loop, not a filter: following writes and removes cache files.
     let mut followed = 0;
     for d in demos {
-        let to = Path::new(&d.to);
-        if !d.file_key.is_empty()
-            && demo_key_text(to).as_deref() == Some(d.file_key.as_str())
-            && ends_as(to, d.file_tail.as_deref()) == Some(true)
-            && analysis::cache::follow_moved_demo(root, Path::new(&d.from), to)
+        if d.is_same_file()
+            && analysis::cache::follow_moved_demo(root, Path::new(&d.from), Path::new(&d.to))
         {
             followed += 1;
         }
@@ -339,8 +390,8 @@ struct Wanted<'a> {
     index: usize,
     path: &'a str,
     key: &'a str,
-    /// How it ends; `None` when that was not saved.
-    tail: Option<&'a str>,
+    /// Its row, asked how it ends.
+    demo: &'a KnownDemo,
     size: u64,
     /// The file at the same place under the new folder.
     at_same_place: Option<PathBuf>,
@@ -351,12 +402,31 @@ struct FoundFile {
     path: PathBuf,
     /// Read only when a demo it may be has its end saved.
     end: Option<DemoEnd>,
+    /// Read only when a demo it may be is known just to have been cut off.
+    cut_off: Option<bool>,
 }
 
 impl FoundFile {
-    /// Whether it ends as a demo saved with `tail` does.
-    fn ends_as(&self, tail: Option<&str>) -> bool {
-        tail.is_none_or(|t| self.end.as_ref().is_some_and(|end| end.is(t)))
+    /// The file at `path`, read for what tells demos with these `ends` apart.
+    fn read(path: &Path, ends: &[SavedEnd]) -> Self {
+        let any_tail = ends.iter().any(|end| matches!(end, SavedEnd::Tail(_)));
+        Self {
+            path: path.to_path_buf(),
+            end: any_tail.then(|| DemoEnd::of(path)).flatten(),
+            cut_off: ends
+                .contains(&SavedEnd::CutOff)
+                .then(|| lost_directory_in(path).ok())
+                .flatten(),
+        }
+    }
+
+    /// Whether it ends as a demo saved with `end` does.
+    fn ends_as(&self, end: SavedEnd) -> bool {
+        match end {
+            SavedEnd::Tail(tail) => self.end.as_ref().is_some_and(|end| end.is(tail)),
+            SavedEnd::CutOff => self.cut_off == Some(true),
+            SavedEnd::Unknown => true,
+        }
     }
 }
 
@@ -398,7 +468,7 @@ impl<'a> Search<'a> {
                     index,
                     path: &d.path,
                     key: &d.file_key,
-                    tail: d.file_tail.as_deref(),
+                    demo: d,
                     size: FileKey::from_text(&d.file_key)?.size,
                     at_same_place: None,
                 })
@@ -474,7 +544,7 @@ impl<'a> Search<'a> {
         for i in 0..total {
             on_progress(LocateProgress::SamePlace { done: i, total });
             let Wanted {
-                key, tail, size, ..
+                key, demo, size, ..
             } = self.wanted[i];
             let Some(place) = roots.place_of(self.wanted[i].path) else {
                 continue;
@@ -487,7 +557,7 @@ impl<'a> Search<'a> {
             if !keys.is_some_and(|k| k.are_of(key)) {
                 continue;
             }
-            match ends_as(&place, tail) {
+            match demo.ends_as(&place) {
                 Some(true) => {
                     self.used.insert(id);
                     self.wanted[i].at_same_place = Some(place);
@@ -527,26 +597,19 @@ impl<'a> Search<'a> {
         let Some(keys) = self.read_keys(&found.path, in_cloud, |s| sizes.contains(&s)) else {
             return;
         };
-        let (starts_as, tails): (Vec<usize>, Vec<Option<&str>>) = self
+        let (starts_as, ends): (Vec<usize>, Vec<SavedEnd>) = self
             .open()
             .filter(|w| keys.are_of(w.key))
-            .map(|w| (w.index, w.tail))
+            .map(|w| (w.index, w.demo.end()))
             .unzip();
-        if tails.is_empty() {
+        if ends.is_empty() {
             return;
         }
-        let file = FoundFile {
-            path: found.path.clone(),
-            end: tails
-                .iter()
-                .any(Option::is_some)
-                .then(|| DemoEnd::of(&found.path))
-                .flatten(),
-        };
-        if !tails.iter().any(|tail| file.ends_as(*tail)) {
+        let file = FoundFile::read(&found.path, &ends);
+        if !ends.iter().any(|end| file.ends_as(*end)) {
             // One whose end can't be read is no candidate either, but nothing
             // says that it is damaged.
-            if file.end.is_some() {
+            if file.end.is_some() || file.cut_off.is_some() {
                 self.ends_differ
                     .insert(same_path_key(&found.path.to_string_lossy()));
                 self.ends_differ_from.extend(starts_as);
@@ -653,7 +716,10 @@ impl<'a> Search<'a> {
             .collect();
         let mut given = HashMap::new();
         for (end_saved, by_name) in [(true, true), (true, false), (false, true), (false, false)] {
-            for w in self.open().filter(|w| w.tail.is_some() == end_saved) {
+            for w in self
+                .open()
+                .filter(|w| (w.demo.end() != SavedEnd::Unknown) == end_saved)
+            {
                 if given.contains_key(&w.index) {
                     continue;
                 }
@@ -661,7 +727,7 @@ impl<'a> Search<'a> {
                     continue;
                 };
                 let pick = files.iter().position(|f| {
-                    f.ends_as(w.tail) && (!by_name || same_name(&f.path, Path::new(w.path)))
+                    f.ends_as(w.demo.end()) && (!by_name || same_name(&f.path, Path::new(w.path)))
                 });
                 if let Some(at) = pick {
                     given.insert(w.index, files.remove(at).path.as_path());

@@ -227,7 +227,7 @@ export function createQueueMatchGroups({ getDemos, renderQueue, parseMissingByDe
 
   /**
    * Demos pointed at another file of the same recording (#1973): their
-   * analyzer cache entries follow them (`moves`, `[{ from, to, file_key, file_tail }]`)
+   * analyzer cache entries follow them (`moves`, `[{ from, to, file_key, file_tail, cut_off }]`)
    * and the queue is grouped again, so their match and half come back
    * without a scan. The grouping reads the cache by path, so it waits for
    * an entry to follow: with none, it would take the match away from a

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use analysis::cache::{ReadStamp, read_stamp};
 use native::moved_demos::KnownDemo;
-use native::utils::demo_hasher::{DemoEnd, FileKey, ends_as, is_same_recording};
+use native::utils::demo_hasher::{DemoEnd, FileKey, is_same_recording};
 use serde::Deserialize;
 
 /// A demo in the queue, as the page hands it to a scan.
@@ -55,12 +55,12 @@ impl QueuedDemo {
 
     /// Whether the file is still the one scanned. A demo converted in place
     /// from protocol 47 (#1553), or put back by Undo, is: its highlights still
-    /// hold.
+    /// hold. A whole demo over a copy cut off before its end isn't (#2059).
     fn is_unchanged(&self, path: &Path, key: Option<&str>) -> bool {
         let scanned = &self.demo.file_key;
         !scanned.is_empty()
             && (key == Some(scanned.as_str()) || is_same_recording(path, scanned) == Some(true))
-            && ends_as(path, self.demo.file_tail.as_deref()) == Some(true)
+            && self.demo.ends_as(path) == Some(true)
     }
 
     /// Whether `key` is of a file as big as the one scanned.
@@ -144,6 +144,7 @@ mod tests {
         write(&path, 7, 1000);
         let row = QueuedDemo {
             demo: KnownDemo {
+                cut_off: false,
                 path: path.to_string_lossy().into_owned(),
                 file_key: demo_key_text(&path).unwrap(),
                 file_tail: DemoEnd::of(&path).map(|end| end.text().to_owned()),
@@ -229,15 +230,16 @@ mod tests {
     #[test]
     fn a_queued_demo_reads_what_the_page_sends() {
         let row: QueuedDemo = serde_json::from_str(
-            r#"{"path":"a.dem","file_key":"1-0","file_tail":"e1","modified_unix_secs":5,"outdated":true}"#,
+            r#"{"path":"a.dem","file_key":"1-0","file_tail":"e1","cut_off":true,"modified_unix_secs":5,"outdated":true}"#,
         )
         .unwrap();
         assert_eq!(row.demo.path, "a.dem");
         assert_eq!(row.demo.file_tail.as_deref(), Some("e1"));
+        assert!(row.demo.cut_off);
         assert_eq!((row.modified_unix_secs, row.outdated), (Some(5), true));
         let older: QueuedDemo =
             serde_json::from_str(r#"{"path":"a.dem","file_key":"1-0"}"#).unwrap();
-        assert_eq!(older.demo.file_tail, None);
+        assert_eq!((older.demo.file_tail, older.demo.cut_off), (None, false));
         assert_eq!((older.modified_unix_secs, older.outdated), (None, false));
     }
 }

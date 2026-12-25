@@ -29,7 +29,7 @@ import { allHighlights, highlightsSetAside } from './set_aside.js';
  *   renameDemoPath(oldPath, newPath) master_pane.js's, so a row keeps its tick,
  *   offerOthers({ from, to }) missing_demos_look.js's, run after Locate
  *   matched, and onRelocated(moves) queue_match_groups.js's followRelocated,
- *   handed `[{ from, to, file_key, file_tail }]` once rows point at their new
+ *   handed `[{ from, to, file_key, file_tail, cut_off }]` once rows point at their new
  *   files, so their match and half come back (#1973).
  *
  * Every check waits for the disk, and the queue can change meanwhile (a
@@ -364,8 +364,8 @@ export function createProjectDemos({
   //   or one of a queued demo whose own file is missing, is offered in that
   //   row's place: same file, so the row keeps its highlights, statuses and
   //   notes. Several copies of one row: the shortest name is offered.
-  // - Copies of each other within this scan: the scan kept one (the shortest
-  //   name). Picked by hand, they're listed in a dialog; from a folder, a toast.
+  // - Copies of each other within this scan, none queued: the scan kept one
+  //   (the shortest name). Picked by hand, they're listed in a dialog; from a folder, a toast.
   async function offerIdenticalCopies(copies, pickedFiles) {
     const byName = (a, b) => fileNameOf(a.demo.path).length - fileNameOf(b.demo.path).length
       || fileNameOf(a.demo.path).localeCompare(fileNameOf(b.demo.path));
@@ -412,7 +412,7 @@ export function createProjectDemos({
   }
 
   // Points a demo, its highlights and the take index at a new file (#21).
-  // Returns the move, `{ from, to, file_key, file_tail }`, for followMoves.
+  // Returns the move, `{ from, to, file_key, file_tail, cut_off }`, for followMoves.
   function relocateDemo(demo, newPath) {
     const oldPath = demo.path;
     demo.path = newPath;
@@ -428,8 +428,8 @@ export function createProjectDemos({
     renameDemoInTakeIndex(getTakeIndex(), oldPath, newPath);
     renameDemoPath(oldPath, newPath);
     renameDemoJobs(oldPath, newPath); // a Split or Repair running on it (#2137)
-    const { file_key, file_tail } = knownDemo(demo);
-    return { from: oldPath, to: newPath, file_key, file_tail };
+    const { path, ...file } = knownDemo(demo);
+    return { from: oldPath, to: path, ...file };
   }
 
   // Hands the moves on, not waited for: the rows are already at their new

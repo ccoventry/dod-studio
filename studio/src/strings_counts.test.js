@@ -17,6 +17,7 @@ const CATALOG = [
   ['WORKSPACE.totalsLabel', (n) => [0, n], 'Total: 0 of 1 demo', 'Total: 0 of 2 demos'],
   ['TEAMS.unreadNote', (n) => [n], '1 demo in the queue was scanned before teams were read.', '2 demos in the queue were scanned before teams were read.'],
   ['MAIN.loadedDemosToast', (n) => [n], 'Loaded 1 demo from project file', 'Loaded 2 demos from project file'],
+  ['REVIEW.libraryBroughtInToast', (n) => [names(n), n], 'Brought in your saved Review marks: 1 highlight in a.dem.', 'Brought in your saved Review marks: 2 highlights in 2 demos.'],
   ['MAIN.relocatedDemosToast', (n) => [n], 'Updated the location of 1 moved demo.', 'Updated the location of 2 moved demos.'],
   ['MAIN.missingDemosToast', (n) => [names(n)], '1 demo in this project could not be found: a.dem. Its highlights can\'t be captured until it\'s back.', '2 demos in this project could not be found: a.dem, b.dem. Their highlights can\'t be captured until they\'re back.'],
   ['MAIN.leftMissingToast', (n) => [names(n)], 'Left 1 moved demo as missing: a.dem. Each row has a Use found copy button.', 'Left 2 moved demos as missing: a.dem, b.dem. Each row has a Use found copy button.'],

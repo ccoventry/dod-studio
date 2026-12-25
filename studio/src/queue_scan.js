@@ -256,10 +256,9 @@ export function createQueueScan({
       // Demos already queued and unchanged on disk are skipped, not
       // re-parsed; ones an older Studio scanned (older highlight detection,
       // or a field a scan now fills missing: scan_version.js) are scanned,
-      // past the analyzer cache when their file is another one now.
-      const known = getDemos()
-        .filter((d) => d.file_key)
-        .map((d) => queuedDemo(d, !scanIsCurrent(d)));
+      // past the analyzer cache when their file is another one now. One with
+      // no key goes too, so its file is never taken for a new one's copy.
+      const known = getDemos().map((d) => queuedDemo(d, !scanIsCurrent(d)));
       const outcome = await scanDirectory(mine.id, pathsToScan, known, readScanWorkers(), includeSubfolders());
       const {
         demos: scanned, unchanged, copies: unparsedCopies = [], cancelled = false,
@@ -281,13 +280,12 @@ export function createQueueScan({
       // picked on its own it would add nothing without a word: say why.
       const { kept: keptOriginals, rest: identical } = splitKeptOriginals(unparsedCopies);
       identical.forEach((c) => {
-        const sameAs = c.queued
-          ? getDemos().find((d) => samePath(d.path, c.same_as))
-          : newlyScanned.find((d) => samePath(d.path, c.same_as));
-        if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs, queued: Boolean(c.queued) });
+        // `queued`: a row whose file is unchanged. A changed one counts only by
+        // its new scan, which a cancel or a failed read leaves out.
+        const sameAs = (c.queued ? getDemos() : newlyScanned).find((d) => samePath(d.path, c.same_as));
+        if (sameAs) copies.push({ demo: { path: c.path, name: fileNameOf(c.path) }, sameAs });
       });
-      // The frontend fallback's copies are all of queued demos.
-      copies.forEach((c) => { if (c.queued === undefined) c.queued = getDemos().includes(c.sameAs); });
+      copies.forEach((c) => { c.queued = getDemos().some((d) => samePath(d.path, c.sameAs.path)); });
 
       // Merge: replace any existing demo with the same path, append new ones.
       // (Prior behavior replaced the whole master list with the result of

@@ -5,12 +5,18 @@ const row = (more = {}) => ({ path: 'D:/demos/a.dem', name: 'a.dem', file_key: '
 
 describe('knownDemo', () => {
   it('hands on the key and end, for the row or for another file', () => {
-    expect(knownDemo(row())).toEqual({ path: 'D:/demos/a.dem', file_key: '10-aa', file_tail: 'e1' });
+    expect(knownDemo(row())).toEqual({ path: 'D:/demos/a.dem', file_key: '10-aa', file_tail: 'e1', cut_off: false });
     expect(knownDemo(row(), 'E:/b.dem').path).toBe('E:/b.dem');
   });
 
   it('sends no end for a row from an older project', () => {
-    expect(JSON.parse(JSON.stringify(knownDemo({ path: 'D:/a.dem' })))).toEqual({ path: 'D:/a.dem', file_key: '' });
+    expect(JSON.parse(JSON.stringify(knownDemo({ path: 'D:/a.dem' })))).toEqual({ path: 'D:/a.dem', file_key: '', cut_off: false });
+  });
+
+  it('says of a row whose file had lost its directory that it was cut off (#2059)', () => {
+    const cut = [{ lost_directory: true }, { damage: { reason: 'the file was cut off before its end' } }];
+    expect(cut.map((more) => knownDemo(row({ file_tail: undefined, ...more })).cut_off)).toEqual([true, true]);
+    expect(knownDemo(row({ lost_directory: false, damage: { reason: 'x' } })).cut_off).toBe(false);
   });
 });
 

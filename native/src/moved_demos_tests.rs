@@ -51,6 +51,7 @@ fn demo_at(path: &Path, content: &[u8]) -> KnownDemo {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
     KnownDemo {
+        cut_off: false,
         path: path.to_string_lossy().into_owned(),
         file_key: demo_key_text(path).unwrap(),
         file_tail: DemoEnd::of(path).map(|end| end.text().to_owned()),
@@ -81,6 +82,7 @@ fn gone_from(scratch: &Scratch, path: &Path, content: &[u8]) -> KnownDemo {
     let probe = demo_at(&scratch.path().join("probe").join("probe.dem"), content);
     std::fs::remove_file(&probe.path).unwrap();
     KnownDemo {
+        cut_off: false,
         path: path.to_string_lossy().into_owned(),
         ..probe
     }
@@ -112,11 +114,13 @@ fn a_moved_demo_is_found_by_its_key_in_a_subfolder() {
 
     let demos = vec![
         KnownDemo {
+            cut_off: false,
             path: moved.to_string_lossy().into_owned(),
             file_key: key,
             file_tail: None,
         },
         KnownDemo {
+            cut_off: false,
             path: kept.to_string_lossy().into_owned(),
             file_key: demo_key_text(&kept).unwrap(),
             file_tail: None,
@@ -160,6 +164,7 @@ fn a_nearby_move_is_found_even_behind_a_big_folder() {
     std::fs::rename(&moved, project.join("subfolder").join("match.dem")).unwrap();
 
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: moved.to_string_lossy().into_owned(),
         file_key: key,
         file_tail: None,
@@ -199,6 +204,7 @@ fn search_levels_down(name: &str, levels: usize) -> MissingDemo {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::rename(&original, dir.join("match.dem")).unwrap();
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: original.to_string_lossy().into_owned(),
         file_key: key,
         file_tail: None,
@@ -234,6 +240,7 @@ fn the_time_budget_stops_the_search_and_says_so() {
     std::fs::create_dir_all(scratch.path().join("sub")).unwrap();
     std::fs::rename(&original, scratch.path().join("sub").join("match.dem")).unwrap();
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: original.to_string_lossy().into_owned(),
         file_key: key,
         file_tail: None,
@@ -265,11 +272,13 @@ fn a_missing_demo_with_no_key_or_no_match_is_reported_without_a_candidate() {
     let gone = scratch.path().join("gone.dem");
     let demos = vec![
         KnownDemo {
+            cut_off: false,
             path: gone.to_string_lossy().into_owned(),
             file_key: String::new(),
             file_tail: None,
         },
         KnownDemo {
+            cut_off: false,
             path: scratch
                 .path()
                 .join("gone2.dem")
@@ -295,6 +304,7 @@ fn nothing_missing_means_no_search_to_report() {
     let here = scratch.path().join("here.dem");
     std::fs::write(&here, b"HLDEMO here").unwrap();
     let demos = vec![KnownDemo {
+        cut_off: false,
         path: here.to_string_lossy().into_owned(),
         file_key: demo_key_text(&here).unwrap(),
         file_tail: None,
@@ -514,6 +524,7 @@ fn an_online_only_file_is_not_read_and_the_answer_says_so() {
     assert!(!found[1].online_only);
     // One the user picked by hand is read.
     let picked = KnownDemo {
+        cut_off: false,
         path: new.join("b.dem").to_string_lossy().into_owned(),
         ..others[0].clone()
     };
@@ -659,6 +670,46 @@ fn a_picked_damaged_copy_is_told_from_the_demo_and_from_another() {
     assert_eq!(row.compare(Path::new(&other.path)), FileMatch::Different);
 }
 
+/// #2059: a copy that stopped at its full size has the whole demo's key. A row
+/// that says only that its file was cut off isn't of the whole one.
+#[test]
+fn a_whole_demo_is_not_the_cut_off_copy_a_row_was_scanned_from() {
+    let scratch = Scratch::new("locate_cut_off");
+    let new = scratch.path().join("new");
+    let (_, whole) = both_protocols();
+    let mut stopped = whole.clone();
+    stopped[whole.len() / 2..].fill(0);
+    let row = KnownDemo {
+        cut_off: true,
+        ..with_no_end(gone_from(
+            &scratch,
+            &scratch.path().join("old/a.dem"),
+            &stopped,
+        ))
+    };
+    demo_at(&new.join("a.dem"), &whole);
+    assert_eq!(row.compare(&new.join("a.dem")), FileMatch::DifferentEnd);
+    let look = |row: &KnownDemo| {
+        locate(
+            std::slice::from_ref(row),
+            std::slice::from_ref(&new),
+            &mut |_| {},
+        )
+    };
+    let found = look(&row);
+    assert_eq!(candidates(&found), vec![None]);
+    assert!(found[0].ends_differ);
+    demo_at(&new.join("b.dem"), &stopped);
+    assert_eq!(row.compare(&new.join("b.dem")), FileMatch::Same);
+    assert_eq!(candidates(&look(&row)), vec![text(&new.join("b.dem"))]);
+    // One that says nothing of its end goes by the key, as before.
+    let older = KnownDemo {
+        cut_off: false,
+        ..row
+    };
+    assert_eq!(candidates(&look(&older)), vec![text(&new.join("a.dem"))]);
+}
+
 /// The page compares these words, and sends rows with no `file_tail`.
 #[test]
 fn what_the_page_sends_and_reads_keeps_its_spelling() {
@@ -675,7 +726,7 @@ fn what_the_page_sends_and_reads_keeps_its_spelling() {
     );
     let row: KnownDemo =
         serde_json::from_str(r#"{"path":"D:/demos/a.dem","file_key":"1-00"}"#).unwrap();
-    assert_eq!(row.file_tail, None);
+    assert_eq!((row.file_tail, row.cut_off), (None, false));
 }
 
 #[test]
@@ -841,6 +892,7 @@ fn a_demo_converted_from_protocol_47_is_still_the_one_that_was_scanned() {
     let row = gone_from(&scratch, &old.join("a.dem"), &p47);
     demo_at(&new.join("moved.dem"), &p48);
     let picked = KnownDemo {
+        cut_off: false,
         path: new.join("moved.dem").to_string_lossy().into_owned(),
         ..row.clone()
     };
@@ -911,6 +963,7 @@ fn moved_with_entry(root: &Path, old: &Path, new: &Path, content: &[u8]) -> Relo
         to: new.to_string_lossy().into_owned(),
         file_key: demo.file_key,
         file_tail: demo.file_tail,
+        cut_off: demo.cut_off,
     }
 }
 

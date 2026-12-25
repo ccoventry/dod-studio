@@ -4,12 +4,15 @@
 // 64 KB, #1972). A copy damaged after its start has the key and another end.
 // The backend reads and compares them (native::moved_demos::KnownDemo); a row
 // from a project saved before ends were has no `file_tail`, and goes by its
-// key alone.
+// key alone, or by whether the scan read a file cut off before its end
+// (#2059).
+
+import { scannedCutOff } from './repair_view.js';
 
 /** A row as the backend's file checks take it. `path` is the file to look
  *  at, the row's own unless another is given. */
 export function knownDemo(demo, path = demo.path) {
-  return { path, file_key: demo.file_key || '', file_tail: demo.file_tail || undefined };
+  return { path, file_key: demo.file_key || '', file_tail: demo.file_tail || undefined, cut_off: scannedCutOff(demo) };
 }
 
 /** A queued row as a scan takes it, to skip it while its file is unchanged.

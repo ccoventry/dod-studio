@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::capture_manager::SerializedStreak;
 use crate::scan_known::{EndBeforeParse, QueuedDemo, QueuedFile, modified_unix_secs};
+use hl_demo_auditor::repair::lost_directory_in;
 use native::log_markdown;
 use native::moved_demos::{KnownDemo, same_path_key};
 use native::patch::CaptureStreak;
@@ -112,6 +113,13 @@ pub struct SerializedDemo {
     /// frontend scans again.
     #[serde(default)]
     pub damage: Option<::analysis::DemoDamage>,
+    /// Whether a damaged demo's file had lost its directory: cut off before its
+    /// end, with or without a gap ahead of the cut. A whole demo can have the
+    /// key of such a file (#2059), so the queue scan reads one that does. Missing
+    /// from demos in a project saved before it existed; the frontend scans the
+    /// damaged and the empty ones again (`scan_version.js`).
+    #[serde(default)]
+    pub lost_directory: bool,
     /// The `analysis::highlights::HIGHLIGHTS_VERSION` that listed this demo's
     /// highlights; 0 for a demo from a project saved before it was recorded.
     /// Opening a project offers to rescan demos below the current one.
@@ -172,8 +180,8 @@ pub struct ScanOutcome {
 pub struct ScanCopy {
     pub path: String,
     pub same_as: String,
-    /// `same_as` was already in the queue; otherwise it's the copy this scan
-    /// kept.
+    /// `same_as` is a queued demo, its file unchanged; otherwise it's the copy
+    /// this scan kept to scan, which can be a queued demo's changed file.
     pub queued: bool,
     /// `path` is the protocol-47 original an in-place convert kept beside
     /// `same_as` (#1553): the same recording, not an identical file, so the
@@ -264,6 +272,8 @@ fn serialized_demo(
         teams: ::analysis::team_tags(&analysis.state),
         signon_maps: analysis.state.signon_maps.clone(),
         damage: analysis.demo_info.damage.clone(),
+        lost_directory: analysis.demo_info.damage.is_some()
+            && lost_directory_in(file).unwrap_or(false),
         highlights_version: ::analysis::highlights::HIGHLIGHTS_VERSION,
     }
 }
@@ -594,16 +604,17 @@ struct SortedFiles {
     replaced: Vec<PathBuf>,
 }
 
-/// Sorts `list` into the files still to scan, those skipped because `known`
-/// has the same path with the same key and end (`scan_known`), and the
-/// identical copies skipped: files at a path `known` doesn't have that are a
-/// queued demo, or another file in this scan (`scan_copies`). Only a file's
-/// key (size and first 64 KB) is read and, where it fits, the last 64 KB,
-/// never the demo. That still takes seconds over a folder of hundreds of
-/// demos on a cold disk, so `on_key(done, total)` reports each file once both
-/// were read. `cancelled` is asked before each file is looked at (#1992): a
-/// stop ends the step after the file being read and returns `None`, so a
-/// Cancel Scan click never waits for the whole folder.
+/// Sorts `list` into the files still to scan, those skipped because `known` has
+/// the same path with the same key and end (`scan_known`), and the identical
+/// copies skipped: files at a path `known` doesn't have that are a queued demo,
+/// or another file in this scan (`scan_copies`). A whole demo over or beside a
+/// copy of it cut off before its end is neither (#2059). Only a file's key
+/// (size and first 64 KB) is read and, where it fits, the last 64 KB, never the
+/// demo. That still takes seconds over a folder of hundreds of demos on a cold
+/// disk, so `on_key(done, total)` reports each file once both were read.
+/// `cancelled` is asked before each file is looked at (#1992): a stop ends the
+/// step after the file being read and returns `None`, so a Cancel Scan click
+/// never waits for the whole folder.
 fn skip_known(
     list: Vec<PathBuf>,
     known: &[QueuedDemo],
@@ -623,21 +634,34 @@ fn skip_known(
     let total = list.len() as u32;
     let mut entries: Vec<(PathBuf, Option<String>, Option<QueuedFile>)> =
         Vec::with_capacity(list.len());
-    let mut new_files = crate::scan_copies::NewFiles::beside(known.iter().map(|k| &k.demo));
+    // A row an older Studio scanned, whose end nothing says, may be of a file
+    // it misread (`scan_version.js`): one with its key is read, and the page
+    // tells whether it is a copy (demo_copies.js).
+    let comparable = known
+        .iter()
+        .filter(|k| !k.outdated || k.demo.file_tail.is_some());
+    let mut files = crate::scan_copies::ScannedFiles::beside(comparable.map(|k| &k.demo));
     for (i, path) in list.into_iter().enumerate() {
         if cancelled() {
             return None;
         }
         let key = demo_file_key(&path);
         // A queued path that changed on disk is a rescan, never a copy.
-        let queued = queued_at(&path).map(|queued| queued.look_at(&path, key.as_deref()));
-        if let (None, Some(key)) = (&queued, &key) {
-            new_files.add(&path, key);
+        let row = queued_at(&path);
+        let queued = row.map(|row| row.look_at(&path, key.as_deref()));
+        if let Some(key) = &key {
+            match (row, &queued) {
+                (Some(row), Some(now)) => {
+                    let unchanged = matches!(now, QueuedFile::Unchanged { .. });
+                    files.add_row(&row.demo, &path, key, unchanged);
+                }
+                _ => files.add_new(&path, key),
+            }
         }
         on_key(i as u32 + 1, total);
         entries.push((path, key, queued));
     }
-    let mut identical = new_files.into_copies();
+    let mut identical = files.into_copies();
 
     let mut sorted = SortedFiles::default();
     for (path, key, queued) in entries {
@@ -667,11 +691,11 @@ fn skip_known(
         // (#1553) is that recording again: a copy, never a second demo.
         if let Some(p) = native::patch::protocol47_files::kept::converted_partner(&path) {
             let same_as = p.to_string_lossy().into_owned();
-            let queued = known_by_path.contains_key(&same_path_key(&same_as));
+            let partner_queued = known_by_path.contains_key(&same_path_key(&same_as));
             sorted.copies.push(ScanCopy {
                 path: path_text,
                 same_as,
-                queued,
+                queued: partner_queued,
                 kept_original: true,
             });
             continue;
