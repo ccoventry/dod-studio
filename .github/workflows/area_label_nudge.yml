@@ -1,0 +1,65 @@
+# A new issue opened without an `area:` label gets one comment that lists the
+# area labels, so it is labelled when it is filed rather than found by the
+# weekly housekeeping pass (#2039: 10 such issues in the week to 2026-12-13).
+# GitHub can't require a label when an issue is created, and agents file most
+# issues with `gh issue create`, which skips issue forms; CLAUDE.md ("Names")
+# has them pass `--label area:<area>`, and this is the backstop for the rest.
+# It only comments: no label is set or removed, and it is no required check.
+#
+# Issue events run the copy of this file on the default branch (main), so it
+# only starts working once this file reaches main.
+name: Area label nudge
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  nudge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Comment when the new issue has no area label
+        # The labels reach the script only through env, never as `${{ }}` in
+        # `run:`: an expression there is pasted into the script before it runs,
+        # and whoever opens an issue can choose what it holds (#2165).
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          LABELS: ${{ toJSON(github.event.issue.labels.*.name) }}
+        run: |
+          set -euo pipefail
+          marker='<!-- area-label-nudge -->'
+          if echo "$LABELS" | jq -e 'any(.[]; startswith("area:"))' > /dev/null; then
+            echo "#$NUMBER has an area label."
+            exit 0
+          fi
+          # A label added in the seconds since the issue was opened counts too.
+          # Each answer is read whole before grep: `grep -q` stops at its first
+          # match, and with pipefail the writer it cut off would fail the test.
+          now=$(gh api "repos/$REPO/issues/$NUMBER/labels" --jq '.[].name')
+          if grep -q '^area:' <<< "$now"; then
+            echo "#$NUMBER was given an area label after it opened."
+            exit 0
+          fi
+          # A re-run of this job doesn't post a second comment.
+          comments=$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments" --jq '.[].body')
+          if grep -qF "$marker" <<< "$comments"; then
+            echo "#$NUMBER already has this comment."
+            exit 0
+          fi
+          areas=$(gh api --paginate "repos/$REPO/labels" --jq '.[].name | select(startswith("area:"))' \
+            | sort | sed 's/.*/`&`/' | paste -sd ',' - | sed 's/,/, /g')
+          if [ -z "$areas" ]; then
+            echo "The repo has no area labels; nothing to suggest."
+            exit 0
+          fi
+          body="$(printf '%s\n%s\n\n%s\n' "$marker" \
+            "This issue has no \`area:\` label. Please add the one it belongs to: $areas." \
+            "_Posted by the Area label nudge workflow (#2039)._")"
+          gh api -X POST "repos/$REPO/issues/$NUMBER/comments" -f body="$body" --silent
+          echo "Commented on #$NUMBER."

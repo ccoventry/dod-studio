@@ -4,7 +4,7 @@ A checklist for keeping the repository, its issues and PRs, its docs and the age
 
 ## When
 
-- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part), plus whether `main` was merged back into `dev` after the last release (section 9, release drift).
+- **Light pass, at the end of every working session:** branches, worktrees and test files, published pages, the agents' notes, and the lessons of the session (sections 4, 10, 11 and 12's first part), plus whether `main` was merged back into `dev` after the last release (section 9, release drift), and whether every issue filed this session carries an `area:` label (section 2, naming and labels; #2039).
 - **Full pass, weekly:** every section below. Nobody has to remember to ask: the main session (the one the owner is talking to; not subagents, reviews or unattended passes) reads the log at the end of section 12 when it starts, and when the last `full` row there is more than 7 days old, its first reply says so in one line and offers the pass (CLAUDE.md, housekeeping bullet). Only full passes are logged. A decline is not logged in the repo, since every row costs a docs PR: it lasts that day only, so the next day asks again.
 
 ## Rules for a pass
