@@ -47,8 +47,8 @@ const BODY_REACH: f32 = 48.0;
 /// How old a packet may be for its holes to count as the killing shot's. In
 /// 36 POV demos, holes that show a wallshot came 46 to 75 ms before 20 kills
 /// and that long after only 3, so most of the 20 look like the kill's own with
-/// a late `DeathMsg`. At 76 to 100 ms it is 9 and 5. The guns in them fire no
-/// faster than a round in 98 ms, so none is the same burst's last shot.
+/// a late `DeathMsg`. At 76 to 100 ms it is 9 and 5. The automatic guns in them
+/// fire no faster than a round in 98 ms, so it is not the burst's last shot.
 const PACKET_REACH: Duration = Duration::from_millis(75);
 /// The same for an HLTV demo, where 14 kills have them 63 to 75 ms before and
 /// 9 after, and for the MG42, which fires a round every 50 ms, and the MG34.

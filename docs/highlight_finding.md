@@ -70,7 +70,7 @@ MG42 and MG34.
 **Measured 2026-12-24** without the game, on three sets of POV demos (28, 33 and 36, a few of them in two
 sets) and 28 HLTV demos:
 
-| Checked against | Found |
+| Checked against, kills with both players placed | Found |
 |---|---|
 | Kills with a movie note that says they went through something (WSOD25) | 30 of 33 |
 | The same from another set of notes (some of the kills are in both) | 29 of 31 |
@@ -78,25 +78,26 @@ sets) and 28 HLTV demos:
 | Kills judged not to be one among those 26 (the 0.15 s rule had flagged all) | 6 of 10 marked, wrongly |
 | The same 733 kills in the players' own demos and in the match's HLTV demo (one-packet look-back) | 730 judged alike |
 
-It marks 865 of 7,648 gun kills in the HLTV demos and 354 of 3,688 in the 36 POV demos.
+It marks 865 of 7,648 gun kills with both players placed in the HLTV demos and 354 of 3,688 in the 36 POV
+demos.
 
 - **The six wrong hits.** The map is solid on the bullet's line in all six: a door frame, a corridor wall,
   a corner, two windows and a see-through railing. The bullet did go through something, but a viewer sees
   at least part of the victim.
 - **The look-back.** With one packet and 45 ms the rule missed four noted kills whose holes came 29, 30, 38
-  and 66 ms before the kill. The longer one finds them. In the three POV sets it adds 87 kills, 36 of them at
+  and 66 ms before the kill. The longer one finds them. In the three POV sets it adds 87 marks, 36 of them at
   46 to 75 ms, all with rifles, the BAR, the StG 44 or a pistol. None is an MG42's or MG34's, so their
   shorter limit is untested.
-- **The five noted kills it still misses** have no hole that would show a wall, or the note may mean another
-  kill.
+- **The five noted kills it still misses** have no hole that would show a wall before the kill, or the note may
+  mean another kill.
 
 A newer packet with only a hole on the victim ends the search, so another player's bullet there can hide a
 wallshot.
 
 **What it can't say.** `false` is not "in the open": a kill whose killer or victim the demo never placed,
 a later `DeathMsg`, and holes a recording lost read as `false` too. `true` is not "through a wall": most
-of these bullets clip an edge, and the holes on a window, a railing and a wall often all belong to entity 0,
-the world.
+of these bullets clip an edge, and the holes on a window and on a wall often both belong to entity 0, the
+world.
 
 **With the map (a side script, not in the app).** The map's `.bsp` says what the solid at the hole is and how
 far to the side it ends. Of the 865 HLTV kills, 437 pass within 2 units of an edge. On 32 of them from nine
@@ -108,10 +109,15 @@ demos, judged from in-game pictures before the script's answer was opened:
 | Solid, nearer to its edge (18) | 1 | 12 | 1 | 4 |
 | See-through only (6) | 2 | 0 | 4 | 0 |
 
-The 16 was chosen after seeing these, so it still needs kills it hasn't seen. The noted kills through a door
-are all 8 units or more from its edge, and the noted corners all 4 or less. The script had a crouched
-killer's eyes 10 units too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), which
-matters for how much of the victim shows; that is fixed and has to run again.
+11 of the 32 verdicts were close calls. The 16 was chosen after seeing these, so it still needs kills it
+hasn't seen, and it doesn't fit everything: 6 of the noted kills through a wall or an object end 2 to 12
+units from its edge, none of the 6 real ones of #449 is 16 or more from one, and one of its wrong hits is
+64 from it, on a wall with a window's texture. The noted kills through a door are all 8 or more from its
+edge, and the noted corners all 4 or less.
+
+Two faults in the script were found after that and are fixed, but it has not run again: a crouched killer's
+eyes were 10 units too low (they are 18 above the origin, see `goldsrc_spectator_camera.md`), and the way to
+an edge read too short when the bullet met the wall at an angle.
 
 ## Alternatives checked
 
