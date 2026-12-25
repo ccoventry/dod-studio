@@ -688,8 +688,14 @@ fn mark_short_takes(
     verified: &mut [VerifiedBlock],
     settle: Option<std::time::Duration>,
 ) {
+    // The plan holds a take with no sound to its length (#2300).
     let judge = |i: usize| {
-        native::hlcr::take_length::short_take(&manifest.blocks[i].take_folder, manifest.capture_fps)
+        let block = &manifest.blocks[i];
+        native::hlcr::take_length::short_take(
+            &block.take_folder,
+            manifest.capture_fps,
+            block.plan.as_ref(),
+        )
     };
     let mut short: Vec<(usize, native::hlcr::take_length::ShortTake)> = verified
         .iter()
@@ -1107,9 +1113,7 @@ fn check_takes(
     }
     for block in blocks.iter().filter(|b| b.cut_short) {
         let why = match block.short_take {
-            Some(s) => {
-                crate::messages::capture::take_stopped_writing_video(s.video_secs, s.audio_secs)
-            }
+            Some(s) => crate::messages::capture::take_stopped_writing_video(&s),
             None => block.cut_by.unwrap_or(end.cut_by).log_text().to_string(),
         };
         log_markdown(&crate::messages::capture::take_verify_cut_short(

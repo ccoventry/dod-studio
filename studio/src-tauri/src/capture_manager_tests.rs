@@ -1012,11 +1012,57 @@ fn a_take_that_stopped_writing_early_is_not_captured() {
         verified[1].short_take,
         Some(native::hlcr::take_length::ShortTake {
             video_secs: 0.5,
-            audio_secs: 3.0
+            expected_secs: 3.0,
+            against: native::hlcr::take_length::MeasuredAgainst::Sound,
         })
     );
     // An OBS take's length isn't read: it isn't judged.
     assert!(verified[2].captured && !verified[2].cut_short);
+}
+
+/// #2300: a take HLAE wrote with the game's sound export off has no wav.
+/// It is still captured and renderable (it renders with a silent track),
+/// and with no sound to measure, a short one is held to the block's plan.
+#[test]
+fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
+    let scratch = Scratch::new("silent_take_2300");
+    let whole = scratch.path().join("chain_01_b0");
+    let short = scratch.path().join("chain_01_b1");
+    let unplanned = scratch.path().join("chain_01_b2");
+    // 10 fps: 3.0 s of video each, against plans of 3 s, 10 s and none.
+    for folder in [&whole, &short, &unplanned] {
+        bmp_take(folder, 30, 0);
+        std::fs::remove_file(folder.join("take0000").join("sound.wav")).unwrap();
+    }
+    let mut manifest = cut_short_manifest(&[("chain_01", 0), ("chain_01", 1), ("chain_01", 2)]);
+    manifest.capture_fps = 10;
+    let plan = |secs| native::hlcr::take_plan::TakePlan {
+        length_secs: secs,
+        kill_offsets_secs: vec![],
+        sped_up: vec![],
+    };
+    for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
+        (&whole, Some(plan(3.0))),
+        (&short, Some(plan(10.0))),
+        (&unplanned, None),
+    ]) {
+        block.take_folder = folder.to_path_buf();
+        block.plan = planned;
+    }
+
+    let verified = verify_capture_takes_settling(&manifest, None, &mut |_| {});
+    assert!(verified[0].captured && verified[0].renderable && !verified[0].cut_short);
+    assert!(!verified[1].captured && !verified[1].renderable && verified[1].cut_short);
+    assert_eq!(
+        verified[1].short_take,
+        Some(native::hlcr::take_length::ShortTake {
+            video_secs: 3.0,
+            expected_secs: 10.0,
+            against: native::hlcr::take_length::MeasuredAgainst::Plan,
+        })
+    );
+    // No plan to hold it to: not judged.
+    assert!(verified[2].captured && verified[2].renderable && !verified[2].cut_short);
 }
 
 /// A clip Cancel cut short is short too; the reason it gives is Cancel.
@@ -1029,7 +1075,8 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     blocks[1].cut_short = true;
     blocks[1].short_take = Some(native::hlcr::take_length::ShortTake {
         video_secs: 1.0,
-        audio_secs: 9.0,
+        expected_secs: 9.0,
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     });
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[1].cut_short && !blocks[1].captured);
@@ -1040,7 +1087,8 @@ fn a_short_take_cancel_cut_gives_cancel_as_the_reason() {
     blocks[0].cut_short = true;
     blocks[0].short_take = Some(native::hlcr::take_length::ShortTake {
         video_secs: 1.0,
-        audio_secs: 9.0,
+        expected_secs: 9.0,
+        against: native::hlcr::take_length::MeasuredAgainst::Sound,
     });
     mark_cut_short(&manifest, &mut blocks, counts(2, 1), CutBy::Cancel);
     assert!(blocks[0].cut_short && blocks[0].short_take.is_some());
