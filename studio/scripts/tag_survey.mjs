@@ -335,14 +335,18 @@ function autosCommand() {
   const seen = new Set();
   const kills = [];
   let read = 0;
+  let unlisted = 0;
   for (const line of readFileSync(pattern, 'utf8').split('\n').filter(Boolean)) {
     const p = JSON.parse(line);
     const demo = fileName(p.path).toLowerCase().replace(/\.dem$/, '');
     // A demo and a piece cut from it hold the same kills: count one of them.
     const recording = demo.replace(/_dod_.*$/, '');
     read += 1;
+    // Studio lists no highlight for some kills, so no tag would show on them.
+    const listed = p.rows.filter((row) => row.recorder).flatMap((row) => row.kills.map((k) => k.t));
     for (const life of p.lives) {
       life.kill_list.forEach((k, i) => {
+        if (!listed.some((t) => Math.abs(t - k.t) < 0.06)) { unlisted += 1; return; }
         const gun = studioGun(k.weapon);
         const kind = isSniperRifle(gun) ? 'sniper' : weaponKind(gun);
         if (!k.detail.view || !['sniper', 'rifle', 'pistol', 'automatic'].includes(kind)) return;
@@ -361,7 +365,7 @@ function autosCommand() {
   }
   const kinds = ['sniper', 'rifle', 'pistol', 'automatic'];
   const of = (kind) => kills.filter((k) => k.kind === kind);
-  console.log(`${read} files, ${kills.length} gun kills, each counted once`);
+  console.log(`${read} files, ${kills.length} gun kills, each counted once; ${unlisted} more left out, in no highlight Studio lists (kills in cut pieces count twice here)`);
   for (const kind of kinds) {
     const all = of(kind);
     const hits = all.filter((k) => isFlick(k.last));
