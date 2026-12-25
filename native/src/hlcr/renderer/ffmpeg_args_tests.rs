@@ -14,7 +14,7 @@ fn config(codec: RenderCodec, custom: &str) -> RenderConfig {
         target_codec: codec,
         custom_codec_args: custom.to_string(),
         max_concurrent_renders: 1,
-        tags: FileTags::default(),
+        clip_tag: None,
         resumable_renders: true,
         live_thread_share: Default::default(),
         segment_runners: Default::default(),

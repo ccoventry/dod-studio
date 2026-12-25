@@ -1043,6 +1043,7 @@ fn a_take_with_no_sound_is_captured_and_held_to_its_plan() {
         kill_offsets_secs: vec![],
         sped_up: vec![],
         kills: Vec::new(),
+        lead_secs: 0.0,
     };
     for (block, (folder, planned)) in manifest.blocks.iter_mut().zip([
         (&whole, Some(plan(3.0))),

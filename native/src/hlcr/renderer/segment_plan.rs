@@ -657,7 +657,7 @@ mod tests {
             target_codec: codec,
             custom_codec_args: String::new(),
             max_concurrent_renders: 1,
-            tags: FileTags::default(),
+            clip_tag: None,
             resumable_renders: true,
             live_thread_share: Default::default(),
             segment_runners: Default::default(),
