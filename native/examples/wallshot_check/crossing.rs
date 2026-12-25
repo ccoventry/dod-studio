@@ -114,7 +114,7 @@ pub struct CrossMap<'a> {
     brushes: Vec<Brush>,
 }
 
-type Point = [f32; 3];
+pub type Point = [f32; 3];
 
 fn dot(a: Point, b: Point) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -125,18 +125,18 @@ fn sub(a: Point, b: Point) -> Point {
 }
 
 /// `a` moved `by` units along `way`.
-fn moved(a: Point, way: Point, by: f32) -> Point {
+pub fn moved(a: Point, way: Point, by: f32) -> Point {
     [0, 1, 2].map(|i| a[i] + way[i] * by)
 }
 
-fn toward(a: Point, b: Point) -> (Point, f32) {
+pub fn toward(a: Point, b: Point) -> (Point, f32) {
     let way = sub(b, a);
     let length = dot(way, way).sqrt().max(0.001);
     (way.map(|x| x / length), length)
 }
 
 /// Two directions at right angles to `way` and each other.
-fn across(way: Point) -> (Point, Point) {
+pub fn across(way: Point) -> (Point, Point) {
     let flat = way[0].hypot(way[1]);
     let right = match flat > 0.001 {
         true => [way[1] / flat, -way[0] / flat, 0.0],
@@ -278,17 +278,8 @@ impl<'a> CrossMap<'a> {
     fn gap(&self, live: &Live, a: Point, way: Point, crossing: &Crossing) -> Option<u32> {
         let from = moved(a, way, crossing.from - GAP_PAD);
         let to = moved(a, way, crossing.to + GAP_PAD);
-        let sides = [
-            self.side(
-                live,
-                crossing,
-                moved(a, way, crossing.from),
-                way.map(|x| -x),
-            ),
-            self.side(live, crossing, moved(a, way, crossing.to), way),
-        ];
         let mut least: Option<f32> = None;
-        for normal in sides {
+        for normal in self.sides(live, a, way, crossing) {
             let (right, up) = across(normal);
             for turn in 0..GAP_TURNS {
                 let angle = turn as f32 / GAP_TURNS as f32 * std::f32::consts::TAU;
@@ -305,6 +296,15 @@ impl<'a> CrossMap<'a> {
             }
         }
         least.map(|by| by.round() as u32)
+    }
+
+    /// Which way the solid's near and far side look where the line meets them.
+    pub fn sides(&self, live: &Live, a: Point, way: Point, crossing: &Crossing) -> [Point; 2] {
+        let (near, far) = (moved(a, way, crossing.from), moved(a, way, crossing.to));
+        [
+            self.side(live, crossing, near, way.map(|x| -x)),
+            self.side(live, crossing, far, way),
+        ]
     }
 
     /// Which way the solid's side at `p` looks, or `way` where it has no face.

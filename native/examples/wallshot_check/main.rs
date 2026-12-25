@@ -14,7 +14,7 @@
 //!
 //! ```text
 //! cargo run --release -p native --example wallshot_check --
-//!     [--maps DIR]... [--clips FILE] [--explain] [--all] [--csv FILE]
+//!     [--maps DIR]... [--clips FILE] [--explain] [--look] [--all] [--csv FILE]
 //!     <demo, folder or @list.txt>...
 //! ```
 //!
@@ -24,7 +24,8 @@
 //! the demo player's clock: the nearest kill is scored. `from-to` is a clip of
 //! several kills, and counts as a yes when the rule marks any of them. In a POV
 //! demo only the recorder's kills are looked at. `--csv` writes every kill
-//! where any rule fired, with `--all` every placed gun kill; `--explain` prints the holes around each known clip.
+//! where any rule fired, with `--all` every placed gun kill; `--explain` prints the holes around each known clip
+//! and `--look` draws the solid its bullet went through.
 //!
 //! The tables at the end split kills by how much of the victim the map lets
 //! the killer see over the half second before (`Seen`). The server checks a
@@ -37,6 +38,7 @@
 )]
 
 mod crossing;
+mod look;
 mod sight;
 
 use analysis::Analysis;
@@ -710,6 +712,7 @@ struct Run {
     map_folders: Vec<PathBuf>,
     clips: Vec<Clip>,
     explain: bool,
+    look: bool,
     all: bool,
     csv: String,
 }
@@ -898,6 +901,10 @@ impl Run {
                     );
                     for line in &v.lines {
                         println!("  hole {line}");
+                    }
+                    if let Some((map, hole)) = cross_map.as_ref().zip(v.hole).filter(|_| self.look)
+                    {
+                        look::look(map, &death.live, killer.eyes(), hole);
                     }
                     let (eyes, end) = (killer.eyes(), victim.origin);
                     let line = cross_map
@@ -1153,6 +1160,7 @@ fn main() {
         map_folders: Vec::new(),
         clips: Vec::new(),
         explain: false,
+        look: false,
         all: false,
         csv: "demo,map,type,time,killer,victim,weapon,distance,rule,old,body in sight,\
               bullet path,wall from killer,known answer,whose,seen,edge,thickness,why not,class,gap,shown,holes,\
@@ -1166,6 +1174,7 @@ fn main() {
             "--maps" => run.map_folders.push(args.next().expect("a folder").into()),
             "--clips" => run.clips = read_clips(&args.next().expect("a file")),
             "--explain" => run.explain = true,
+            "--look" => run.look = true,
             "--all" => run.all = true,
             "--csv" => csv_path = args.next(),
             _ => demos.extend(demos_of(&arg)),
@@ -1173,7 +1182,7 @@ fn main() {
     }
     assert!(
         !demos.is_empty(),
-        "usage: wallshot_check [--maps DIR]... [--clips FILE] [--explain] [--all] [--csv FILE] <demo, folder or @list>..."
+        "usage: wallshot_check [--maps DIR]... [--clips FILE] [--explain] [--look] [--all] [--csv FILE] <demo, folder or @list>..."
     );
     for (i, demo) in demos.iter().enumerate() {
         eprintln!("{}/{} {}", i + 1, demos.len(), demo.display());

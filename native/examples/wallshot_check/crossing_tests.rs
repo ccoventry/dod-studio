@@ -315,3 +315,18 @@ fn a_railing_hides_nobody() {
         1
     );
 }
+
+#[test]
+fn a_corner_with_more_wall_right_behind_it_is_no_edge() {
+    // The front block ends 8 beside the bullet; the one behind it goes on.
+    let front = block([100.0, -200.0, -100.0], [123.0, 8.0, 100.0], BRICK);
+    let behind = block([107.0, 8.0, -100.0], [123.0, 200.0, 100.0], BRICK);
+    let gap = |blocks: Vec<Block>| {
+        let bsp = map_of(&[blocks]);
+        let map = CrossMap::new(&bsp, &[]);
+        let found = map.crossed(&Live::new(), EYES, [123.0, 0.0, 0.0]);
+        found.expect("the front block").gap
+    };
+    assert_eq!(gap(vec![front]), Some(10));
+    assert_eq!(gap(vec![front, behind]), None);
+}
