@@ -481,21 +481,36 @@ fn rereads_of_an_unreadable_config_count_toward_the_read_limit() {
     assert!(scan.effective("fps_max").is_none(), "{:?}", scan.settings);
 }
 
-/// The settings cap counts different lines: one config exec'd over and over
-/// does not fill it before `config.cfg`, and its copies do not pile up.
-#[test]
-fn a_config_execd_many_times_does_not_fill_the_settings_cap() {
-    let dir = scratch("settings_cap_reruns");
+/// One config exec'd over and over, from `autoexec.cfg`, in `dir`: 300
+/// lines of `movie.cfg`, read 30 times.
+fn movie_cfg_execd_30_times(dir: &Path) {
     let movie: String = (0..300)
         .map(|n| format!("movie_cvar{n} \"{n}\"\n"))
         .collect();
     std::fs::write(dir.join("movie.cfg"), movie).unwrap();
     std::fs::write(dir.join("autoexec.cfg"), "exec movie.cfg\n".repeat(30)).unwrap();
+}
+
+/// The settings cap counts different lines: one config exec'd over and over
+/// does not fill it before `config.cfg`.
+#[test]
+fn a_config_execd_many_times_does_not_fill_the_settings_cap() {
+    let dir = scratch("settings_cap_reruns");
+    movie_cfg_execd_30_times(&dir);
     std::fs::write(dir.join("config.cfg"), "r_decals \"300\"\n").unwrap();
 
     let scan = scan(&dir);
     assert_eq!(scan.effective("r_decals").unwrap().value, "300");
     assert_eq!(scan.settings.len(), 301);
+}
+
+/// The copies of a config read over and over are trimmed mid-walk, so they
+/// do not pile up, each row keeps its origin, and the final trim leaves the
+/// same rows in the same order.
+#[test]
+fn copies_of_a_config_read_over_and_over_are_trimmed_as_the_walk_goes() {
+    let dir = scratch("settings_trim_reruns");
+    movie_cfg_execd_30_times(&dir);
 
     let mut walk = Walk::default();
     let mut out = CfgScan::default();
@@ -512,6 +527,16 @@ fn a_config_execd_many_times_does_not_fill_the_settings_cap() {
         out.settings.len()
     );
     assert_eq!(walk.origins.len(), out.settings.len());
+
+    walk.keep_last_copies(&mut out);
+    let rows: Vec<(String, usize)> = out
+        .settings
+        .iter()
+        .map(|s| (s.file_name(), s.line))
+        .collect();
+    let movie_lines: Vec<(String, usize)> =
+        (1..=300).map(|n| ("movie.cfg".to_string(), n)).collect();
+    assert_eq!(rows, movie_lines);
 }
 
 /// A large config exec'd over and over stops at the parse budget, not at
