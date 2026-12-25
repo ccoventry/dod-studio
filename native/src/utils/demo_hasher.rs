@@ -220,8 +220,7 @@ mod tests {
     /// the key covers whole has the same (empty) end as any other such file.
     #[test]
     fn an_end_covers_the_last_64_kb_past_the_key() {
-        let dir = std::env::temp_dir().join(format!("demo_end_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::Scratch::new("demo_end");
         let path = dir.join("a.dem");
         let end_with = |len: usize, changed: Option<usize>| {
             let mut bytes: Vec<u8> = (0..len).map(|i| (i * 7 % 251) as u8).collect();
@@ -247,7 +246,6 @@ mod tests {
         }
         assert_eq!(end_with(10, None), end_with(64 * KB, Some(0)));
         assert_eq!(DemoEnd::of(&dir.join("gone.dem")), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A demo that loaded a map just before its end has a server info there,
@@ -262,8 +260,7 @@ mod tests {
         let p48 = std::fs::read(fixture).unwrap();
         let p47 = crate::patch::protocol47::tests_support::as_protocol_47(&p48);
         let head = hl_demo_auditor::KEY_BYTES as usize;
-        let dir = std::env::temp_dir().join(format!("demo_end_swap_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_support::Scratch::new("demo_end_swap");
         let end_of = |name: &str, demo: &[u8]| {
             let mut bytes = vec![0; head];
             bytes.extend_from_slice(&demo[crate::patch::DEMO_HEADER_SIZE..head]);
@@ -274,7 +271,6 @@ mod tests {
         assert_ne!(end48.text(), end47.text());
         assert!(end48.is(end47.text()));
         assert!(end47.is(end48.text()));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
