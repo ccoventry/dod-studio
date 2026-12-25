@@ -46,13 +46,16 @@ const R = STRINGS.REPAIR;
  * stays with an "Add its maps" button alone, run as the path's split job
  * (queue_multimap.js startSplit).
  * `repairLabel` words the Repair button where the row's "Damaged · " would
- * repeat the line around it (Highlight Details' warning, #1668). `onOffer(offer)`
- * hears what the hint offers each time that changes: 'offered', 'cannot' (no
- * gap to cut out), 'split' (already repaired and split) or 'running' (a job
- * for this demo started or was joined), so the text around it can stop saying
- * "Repair" when there is nothing to press, and 'cut_off' in place of
- * 'offered' for a file cut off before its end, which plays up to the cut
- * while the console's playdemo refuses it until it is repaired (#1983).
+ * repeat the line around it (Highlight Details' warning, #1668). `onOffer(offer,
+ * tried)` hears what the hint offers each time that changes: 'checking'
+ * (the repair check has not answered: the button shows, but nothing is said
+ * of what Repair can do, #1974), 'offered', 'cannot' (no gap to cut out),
+ * 'split' (already repaired and split) or 'running' (a job for this demo
+ * started or was joined), so the text around it can stop saying "Repair"
+ * when there is nothing to press, and 'cut_off' in place of 'offered' for a
+ * file cut off before its end, which plays up to the cut while the console's
+ * playdemo refuses it until it is repaired (#1983). `tried` is what the last
+ * repair of the demo came to (repair_status.js's `lastTry`), or null.
  *
  * One job runs per demo path (`jobs` below): every hint built for that path,
  * the row's and Highlight Details', shows its bar, and a redraw during the job
@@ -85,6 +88,9 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
   const piecesBtn = handlers.addPieces && !isMultiMapDemo(demo) ? addPiecesButton(demo, () => pieces, handlers.addPieces) : null;
   if (piecesBtn) hint.append(piecesBtn);
   let splitBtn = null;
+  // An answer already kept counts as answered; else the check below answers,
+  // with null when it fails (then Repair is offered, as before the answer).
+  let answered = canRepair !== null;
   const show = () => {
     if (hint.dataset.running) return;
     // Repair & Split once there is a second map: the row's own, or the
@@ -113,7 +119,8 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
     const cutOff = offered && repairable.lastCutOff?.(demo.path) === true;
     repairBtn.title = cutOff ? R.queueButtonTitleCutOff(clock) : R.queueButtonTitle(clock);
     hint.hidden = addPieces ? false : done || !offered;
-    onOffer(done ? 'split' : cutOff ? 'cut_off' : offered ? 'offered' : 'cannot');
+    const offer = done ? 'split' : !answered ? 'checking' : cutOff ? 'cut_off' : offered ? 'offered' : 'cannot';
+    onOffer(offer, repairable.lastTry?.(demo.path) ?? null);
   };
   // A job's end can change the answer (a repair that found nothing to cut
   // out, or one whose repair is saved now but not in the queue).
@@ -126,6 +133,7 @@ export function damagedRepairHint(demo, handlers, { status = splitStatus, repair
   show();
   checkCopy();
   repairable.checkMaps(demo.path, own).then((scanned) => {
+    answered = true;
     canRepair = repairable.last(demo.path);
     maps = repairMaps(own, scanned);
     show();

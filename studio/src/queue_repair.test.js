@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // That a running Repair or Repair & Split keeps its demo in the queue
-// (#2137); the repair itself is covered by repair_view.test.js and
-// repair_split.test.js.
+// (#2137), and that a queued demo's repair remembers what it came to, for
+// Highlight Details (#1974): from its row, and from a cut-off demo's Repair
+// first before a batch or a preview (#2046, through setCutOffRepair). The
+// repair itself is covered by repair_view.test.js and repair_split.test.js.
+const h = vi.hoisted(() => ({ cutOffRepair: null }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock('./ipc_bridge.js', () => ({ logFrontendEvent: vi.fn(), repairDemo: vi.fn() }));
 vi.mock('./repair_split.js', () => ({ repairThenSplit: vi.fn() }));
-vi.mock('./repair_status.js', () => ({ noteRepairResult: vi.fn() }));
+vi.mock('./repair_status.js', () => ({ noteRepairFailed: vi.fn(), noteRepairResult: vi.fn() }));
+vi.mock('./cut_off_demos.js', () => ({ setCutOffRepair: (repair) => { h.cutOffRepair = repair; } }));
 vi.mock('./detail_pane.js', () => ({ updateStreakVisuals: vi.fn() }));
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 vi.mock('./queue_progress.js', () => ({
@@ -19,6 +23,7 @@ const { logFrontendEvent, repairDemo } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
 const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
+const { noteRepairFailed, noteRepairResult } = await import('./repair_status.js');
 
 const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: [] };
 
@@ -117,5 +122,42 @@ describe('repairing a queued demo', () => {
     expect(busyRemoveText([damaged])).toContain('its repair is added');
     end({ ok: true, cancelled: true, added: [] });
     await adding;
+  });
+});
+
+const demo = { path: 'C:/demos/a.dem', streaks: [] };
+
+function make() {
+  const app = {
+    getDemos: () => [demo], removeDemo: vi.fn(), scan: vi.fn(), getTakeIndex: () => ({}), refreshQueue: vi.fn(), renderQueue: vi.fn(),
+  };
+  return { app, ...createQueueRepair(app) };
+}
+
+describe("a queued demo's repair remembers what it came to (#1974)", () => {
+  it('remembers a repair from its row that threw as failed, and keeps the row', async () => {
+    const err = new Error('the demo start does not read');
+    repairDemo.mockRejectedValueOnce(err);
+    const { app, repairQueuedDemo } = make();
+    expect(await repairQueuedDemo(demo)).toBe(false);
+    expect(noteRepairFailed).toHaveBeenCalledWith(demo.path, err);
+    expect(noteRepairResult).not.toHaveBeenCalled();
+    expect(app.removeDemo).not.toHaveBeenCalled();
+  });
+
+  it("remembers a cut-off demo's Repair first that threw as failed (#2046)", async () => {
+    const err = new Error('locked');
+    repairDemo.mockRejectedValueOnce(err);
+    make();
+    expect(await h.cutOffRepair(demo, vi.fn())).toBe(false);
+    expect(noteRepairFailed).toHaveBeenCalledWith(demo.path, err);
+  });
+
+  it('remembers a refused repair', async () => {
+    const result = { verdict: 'refused', reasons: ['x'], holes: [] };
+    repairDemo.mockResolvedValueOnce(result);
+    const { repairQueuedDemo } = make();
+    expect(await repairQueuedDemo(demo)).toBe(false);
+    expect(noteRepairResult).toHaveBeenCalledWith(demo.path, result);
   });
 });

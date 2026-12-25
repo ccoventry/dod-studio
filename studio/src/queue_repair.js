@@ -14,7 +14,7 @@ import { repairProgressView, repairResultText } from './repair_view.js';
 import { SPLIT_SHARE, nest, placed, queueProgress } from './queue_progress.js';
 import { applyCarriedWork, carryReport, matchSplitHighlights } from './split_carry.js';
 import { repairThenSplit } from './repair_split.js';
-import { noteRepairResult } from './repair_status.js';
+import { noteRepairFailed, noteRepairResult } from './repair_status.js';
 import { repairCarryReport } from './repair_carry.js';
 import { renameUidsInTakeIndex } from './take_index.js';
 import { updateStreakVisuals } from './detail_pane.js';
@@ -144,13 +144,14 @@ export function createQueueRepair({
     try {
       result = await repairDemo(startedOn);
     } catch (err) {
+      noteRepairFailed(startedOn, err);
       showToast(R.queueFailed(name, err), 'error', 8000);
       progress.end(job, R.queueFailed(name, err));
       return false;
     } finally {
       unlisten();
     }
-    noteRepairResult(demo.path, result);
+    noteRepairResult(startedOn, result);
     if (result.verdict !== 'repaired') {
       notSaved(name, job, result);
       return false;
