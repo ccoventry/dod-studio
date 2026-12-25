@@ -65,11 +65,6 @@ const CONTINUED: &str = "   ";
 const DUMP: &str = "   dump ";
 /// What comes before the build's ID, which the hook logs when it starts.
 const BUILD: &str = "goldsrc-hooks build ";
-
-/// What Windows names its dumps of Studio (`dod-studio.exe.<pid>.dmp`).
-const STUDIO_DUMP_PREFIX: &str = "dod-studio.exe.";
-/// What the notice of a panic of Studio's has for an ID, before its time.
-const PANIC_ID_PREFIX: &str = "panic-";
 /// What comes before the fault at the end of a crash's dump line
 /// (`goldsrc-hooks`' `crash_dump::with_fault`).
 const DUMP_FAULT_MARK: &str = "; fault ";
@@ -149,22 +144,14 @@ fn last_build(messages: &[&str]) -> Option<String> {
 
 /// The crash a problem report is about: with a dump the one in the dump, so
 /// that the two never disagree, else the one Studio asked about
-/// (`asked_about`, a notice's ID). Windows' dump of Studio itself is of the
-/// panic asked about: a panic ends Studio, and the notice comes at the next
-/// start.
+/// (`asked_about`, a notice's ID).
 pub fn of_report(
     logs_dir: &Path,
     asked_about: Option<&str>,
     files: &[ReportFile],
 ) -> Option<CrashSite> {
     let dump = files.iter().find(|f| f.kind == ReportFileKind::CrashDump);
-    let id = match dump {
-        Some(dump) if dump.name.to_lowercase().starts_with(STUDIO_DUMP_PREFIX) => {
-            asked_about.filter(|id| id.starts_with(PANIC_ID_PREFIX))?
-        }
-        Some(dump) => &dump.name,
-        None => asked_about?,
-    };
+    let id = dump.map_or(asked_about, |dump| Some(dump.name.as_str()))?;
     find(logs_dir, id)
 }
 
@@ -600,17 +587,6 @@ mod tests {
         assert_eq!(site.kind, CrashKind::StudioPanic);
         assert_eq!(site.place, "src-tauri/src/lib.rs:12");
         assert_eq!(find(dir.path(), "panic-20261220-101010"), None);
-        // Windows' dump of Studio, from the same panic, goes with it.
-        let dump = ReportFile {
-            path: dir.path().join("dod-studio.exe.42.dmp"),
-            name: "dod-studio.exe.42.dmp".into(),
-            kind: ReportFileKind::CrashDump,
-            size_bytes: 1,
-            modified_unix_secs: 0,
-            kept_bytes: None,
-        };
-        let asked = Some("panic-20261220-091502");
-        assert_eq!(of_report(dir.path(), asked, &[dump]), Some(site));
     }
 
     #[test]
@@ -660,7 +636,6 @@ mod tests {
         // No log describes Windows' own dump of the game, which can be of
         // another crash than the one asked about.
         assert_eq!(place(asked, &[dump("hl.exe.42.dmp")]), None);
-        assert_eq!(place(asked, &[dump("dod-studio.exe.42.dmp")]), None);
         assert_eq!(place(asked, &[]).as_deref(), Some("hw.dll+0x1"));
         assert_eq!(place(None, &[]), None);
     }
