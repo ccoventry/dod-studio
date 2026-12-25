@@ -17,7 +17,7 @@ function fakeElement() {
     textContent: '',
     addEventListener: (type, fn) => { (listeners[type] ||= []).push(fn); },
     removeEventListener: (type, fn) => { listeners[type] = (listeners[type] || []).filter((f) => f !== fn); },
-    fire: (type) => [...(listeners[type] || [])].forEach((fn) => fn({ type })),
+    fire: (type, init = {}) => [...(listeners[type] || [])].forEach((fn) => fn({ type, ...init })),
     listenerCount: (type) => (listeners[type] || []).length,
   };
 }
@@ -73,7 +73,7 @@ describe('askRenderRecovery', () => {
     let settled = false;
     askRenderRecovery(SUMMARY).then(() => { settled = true; });
     modal().fire('click');
-    modal().fire('keydown');
+    modal().fire('keydown', { key: 'Escape' });
     await Promise.resolve();
     expect(settled).toBe(false);
     expect(modal().style.display).toBe('flex');
