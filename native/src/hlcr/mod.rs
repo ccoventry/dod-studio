@@ -5,6 +5,8 @@ pub mod capture_room;
 pub mod clip_id;
 pub mod combine;
 pub mod config;
+pub mod kill_list;
+pub mod kill_times;
 pub mod render_locate;
 pub mod renderer;
 pub mod scanner;

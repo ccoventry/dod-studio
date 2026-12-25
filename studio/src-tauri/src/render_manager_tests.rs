@@ -49,6 +49,37 @@ fn attempt(stream: &str, outcome: RenderOutcome, path: &str) -> RenderAttempt {
     }
 }
 
+/// #2067: a finished render whose file can't hold its kill times has them
+/// listed in app data, under the fingerprint the project keeps.
+#[test]
+fn a_finished_avi_has_its_kill_times_listed_under_its_fingerprint() {
+    use native::hlcr::take_meta::{self, SessionMeta};
+    use native::hlcr::take_plan::{PlannedKill, TakePlan};
+    let scratch = crate::test_support::Scratch::new("render_kill_list");
+    let take = scratch.path().join("take");
+    std::fs::create_dir_all(&take).unwrap();
+    let mut meta = SessionMeta::new("s", 300);
+    meta.plan = Some(TakePlan {
+        length_secs: 10.0,
+        kill_offsets_secs: vec![2.0],
+        sped_up: vec![],
+        lead_secs: None,
+        kills: vec![PlannedKill {
+            at_secs: 2.0,
+            headshot: true,
+            weapon: "K98".to_string(),
+        }],
+    });
+    take_meta::write(&take, &meta).unwrap();
+    let video = scratch.path().join("clip.avi");
+    std::fs::write(&video, video.display().to_string()).unwrap();
+    let render = attempt("all", RenderOutcome::Finished, &video.to_string_lossy());
+    let hash = leave_marks_of_render(&render, "s/take", &take.to_string_lossy()).unwrap();
+    let list = kill_list::list_dir().join(format!("{hash}.txt"));
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), "v1//2.000,hs,K98");
+    let _ = std::fs::remove_file(list);
+}
+
 fn entry(stream: &str, outcome: RenderOutcome, path: &str, exists: bool) -> HistoryEntry {
     HistoryEntry {
         attempt: attempt(stream, outcome, path),

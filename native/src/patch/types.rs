@@ -183,6 +183,12 @@ pub struct CaptureStreak {
     /// this only lets the UI badge the recorder's rows.
     #[serde(default)]
     pub recorded_this_demo: bool,
+    /// Whether each of `kills` was a headshot (#1128), as Studio's scan told
+    /// the frontend, for the kill times a render carries
+    /// (`hlcr::kill_times`). Empty when the scan is older than them, and in
+    /// a streak straight from the scanner (`clip_facts` holds them there).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headshots: Vec<analysis::Headshot>,
 }
 
 impl CaptureStreak {

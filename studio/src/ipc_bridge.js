@@ -491,6 +491,56 @@ export async function cancelMovieCopy() {
     });
 }
 
+/** Which of `paths` are on Google Drive, `[{ path, bytes }]` (#1993), or null
+ *  when that couldn't be told. Reads no demo. */
+export async function demosOnGoogleDrive(paths) {
+  return invoke('demos_on_google_drive', { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (demos_on_google_drive):", err);
+      logFrontendEvent(STRINGS.LOCAL_COPIES.lookFailedLog(err));
+      return null;
+    });
+}
+
+/** Whether `folder` can take copies of `paths` (`taken`: the rows' files):
+ *  `{ exists, on_google_drive, free_bytes (null when unknown), needed_bytes,
+ *  headroom_bytes }`, or null when that couldn't be told. */
+export async function localCopyRoom(folder, paths, taken) {
+  return invoke('local_copy_room', { folder, paths, taken })
+    .catch((err) => {
+      console.error("IPC Execution Error (local_copy_room):", err);
+      return null;
+    });
+}
+
+/** Copies `demos` (`[{ path, file_key }]`) to `folder`, never onto a file in
+ *  `taken`. Resolves `{ copied: [{ from, to, made }], failed: [{ path, why }],
+ *  cancelled }`; `onProgress` gets each `local_copy_progress` event. */
+export async function startLocalCopies({ folder, demos, taken, onProgress }) {
+  const unlisten = await listen('local_copy_progress', (event) => onProgress(event.payload)).catch((err) => {
+    // The copies are made all the same, without their progress.
+    console.error('Failed to listen to local_copy_progress:', err);
+    return null;
+  });
+  try {
+    return await invoke('start_local_copies', { folder, demos, taken })
+      .catch((err) => {
+        console.error("IPC Execution Error (start_local_copies):", err);
+        throw err;
+      });
+  } finally {
+    unlisten?.();
+  }
+}
+
+export async function cancelLocalCopies() {
+  return invoke('cancel_local_copies')
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_local_copies):", err);
+      throw err;
+    });
+}
+
 /** The language file a dod copy lacks (#925): `{ folder, language, needed,
  *  rename_from }`, or null when it has it (or is dod). Best-effort: null on
  *  error, which only leaves the warning out. */

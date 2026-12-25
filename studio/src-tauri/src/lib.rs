@@ -46,6 +46,7 @@ mod hook_batch;
 mod hook_dll_list;
 mod installs_manager;
 mod launch_error_boxes;
+mod local_copies_manager;
 mod manifest_file;
 mod map_builds_manager;
 mod map_manager;
@@ -61,6 +62,7 @@ mod open_files;
 mod overview_manager;
 mod packet_limit_manager;
 mod panic_log;
+mod patched_route;
 mod pick_paths;
 mod player_index_cmd;
 mod player_search_cmd;
@@ -217,6 +219,7 @@ pub fn run() {
         .manage(demo_repair_manager::DemoRepairManager::default())
         .manage(protocol47_convert_manager::Protocol47ConvertManager::default())
         .manage(movie_copy_manager::MovieCopyManager::default())
+        .manage(local_copies_manager::LocalCopiesManager::default())
         .manage(combine_manager::CombineManager::default())
         .manage(obs_test_manager::ObsTestManager::default())
         .manage(demo_rename_manager::DemoRenameManager::default())
@@ -303,6 +306,10 @@ pub fn run() {
             movie_copy_manager::movie_copy_plan,
             movie_copy_manager::start_movie_copy,
             movie_copy_manager::cancel_movie_copy,
+            local_copies_manager::demos_on_google_drive,
+            local_copies_manager::local_copy_room,
+            local_copies_manager::start_local_copies,
+            local_copies_manager::cancel_local_copies,
             players_tab::list_logo_pngs,
             players_tab::list_crosshair_sprites,
             players_tab::crosshair_sprite_image,
