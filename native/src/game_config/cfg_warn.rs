@@ -6,37 +6,44 @@ use super::init_commands::{DecalPin, decal_pin};
 use super::{cfg_scan, game_dir_for};
 use crate::messages::game_cfgs_line as messages;
 use crate::patch::types::PatcherConfig;
+use lock_recover::lock_or_recover;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 /// Report anything the game's configs set that the pipeline depends on.
 ///
 /// Read-only, and advisory: the user's configs are theirs to change. This only
 /// makes sure a value the app never hears about does not stay invisible.
 pub(crate) fn warn_about_game_cfgs(config: &PatcherConfig) {
-    let Some(dir) = game_dir_for(config) else {
-        return;
-    };
-    let scan = cfg_scan::scan_cached(&dir);
+    if let Some(line) = game_cfgs_line_once(config) {
+        crate::log_markdown(&line);
+    }
+}
+
+/// The game-configs line for `config`, unless the same line was already
+/// written for its game folder. This is called per demo, and a batch of forty
+/// would otherwise write the same paragraph into the activity log forty
+/// times, which is how a warning worth reading becomes one nobody reads.
+/// Keyed by the whole line as well as the folder, not only by what the
+/// configs set: the line also names the ring and FOV the batch uses, and
+/// those follow Initial Commands and Studio's own ring and FOV settings too.
+/// Each batch reads the configs afresh (#2300), so anything the line states
+/// that changed between batches is written again in the next one, and a
+/// folder whose configs set nothing clears its mark.
+fn game_cfgs_line_once(config: &PatcherConfig) -> Option<String> {
+    let dir = game_dir_for(config)?;
+    let line = found_text(&cfg_scan::scan_cached(&dir)).map(|found| game_cfgs_line(config, &found));
+    line_once(&dir, line)
+}
+
+/// What `scan` sets that the pipeline depends on, as the warning lists it, or
+/// `None` when it sets nothing.
+fn found_text(scan: &cfg_scan::CfgScan) -> Option<String> {
     let found = scan.effective_settings();
     if found.is_empty() {
-        return;
+        return None;
     }
-
-    // Once per folder per run. This is called per demo, and a batch of forty
-    // would otherwise write the same paragraph into the activity log forty
-    // times — which is how a warning worth reading becomes one nobody reads.
-    {
-        static WARNED: std::sync::OnceLock<
-            std::sync::RwLock<std::collections::HashSet<std::path::PathBuf>>,
-        > = std::sync::OnceLock::new();
-        let warned = WARNED.get_or_init(Default::default);
-        let Ok(mut w) = warned.write() else {
-            return;
-        };
-        if !w.insert(dir.clone()) {
-            return;
-        }
-    }
-
     let lines: Vec<String> = found
         .iter()
         .map(|s| {
@@ -49,8 +56,24 @@ pub(crate) fn warn_about_game_cfgs(config: &PatcherConfig) {
             )
         })
         .collect();
+    Some(lines.join(", "))
+}
 
-    crate::log_markdown(&game_cfgs_line(config, &lines.join(", ")));
+/// `line` unless it is the one last written for `dir`. `None` (the configs
+/// set nothing) clears the folder's mark, so a value set again is written
+/// again.
+fn line_once(dir: &Path, line: Option<String>) -> Option<String> {
+    static WARNED: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    let mut warned = lock_or_recover(WARNED.get_or_init(Default::default));
+    let Some(line) = line else {
+        warned.remove(dir);
+        return None;
+    };
+    if warned.get(dir) == Some(&line) {
+        return None;
+    }
+    warned.insert(dir.to_path_buf(), line.clone());
+    Some(line)
 }
 
 /// The game-configs line for `config`, listing `found`: it says the configs'
@@ -258,6 +281,95 @@ mod tests {
         assert!(
             line.contains(messages::GAME_CFGS_FOV_IS_THE_CONFIGS),
             "{line}"
+        );
+    }
+
+    #[test]
+    fn a_value_changed_between_batches_is_warned_about_again() {
+        let (root, config) = game_with_movie_cfg("cfg_warn_changed", "r_decals 512\n");
+        let first = game_cfgs_line_once(&config).expect("first batch writes the line");
+        assert!(
+            first.contains("`r_decals 512` in `movie.cfg` line 1"),
+            "{first}"
+        );
+        assert_eq!(game_cfgs_line_once(&config), None, "once per batch's demos");
+
+        std::fs::write(root.join("dod").join("movie.cfg"), "r_decals 0\n").unwrap();
+        let second = game_cfgs_line_once(&config).expect("a changed value is written again");
+        assert!(
+            second.contains("`r_decals 0` in `movie.cfg` line 1"),
+            "{second}"
+        );
+    }
+
+    #[test]
+    fn a_value_removed_and_set_again_is_warned_about_again() {
+        let (root, config) = game_with_movie_cfg("cfg_warn_back", "r_decals 512\n");
+        let movie_cfg = root.join("dod").join("movie.cfg");
+        assert!(game_cfgs_line_once(&config).is_some());
+        std::fs::write(&movie_cfg, "echo hi\n").unwrap();
+        assert_eq!(game_cfgs_line_once(&config), None);
+        std::fs::write(&movie_cfg, "r_decals 512\n").unwrap();
+        assert!(game_cfgs_line_once(&config).is_some());
+    }
+
+    #[test]
+    fn a_ring_changed_in_initial_commands_between_batches_is_written_again() {
+        // Row 18 of #2307's review: the configs are the same in both batches,
+        // but the line names the ring the batch uses, and Initial Commands'
+        // `r_decals 64` changes it.
+        let (_root, mut config) = game_with_movie_cfg("cfg_warn_init_ring", "r_decals 300\n");
+        let first = game_cfgs_line_once(&config).expect("first batch writes the line");
+        assert!(
+            first.contains(&messages::game_cfgs_ring_is_the_configs("r_decals 300")),
+            "{first}"
+        );
+
+        config.init_commands = vec!["r_decals 64".to_string()];
+        let second = game_cfgs_line_once(&config).expect("the ring changed, so the line is new");
+        assert!(
+            second.contains(&messages::game_cfgs_ring_is_initial_commands(64)),
+            "{second}"
+        );
+        assert_eq!(
+            game_cfgs_line_once(&config),
+            None,
+            "the same line is not written twice"
+        );
+    }
+
+    #[test]
+    fn studios_ring_changed_between_batches_writes_the_line_again() {
+        // #2307's review: with Flush Decals off no line is written at all
+        // (`prepare_flushed_source` returns first), but Studio's own ring can
+        // change between batches. The configs state no `r_decals`, so the ring
+        // clause is Studio's pin.
+        let (_root, mut config) = game_with_movie_cfg("cfg_warn_studio_ring", "mirv_fov 100\n");
+        let first = game_cfgs_line_once(&config).expect("first batch writes the line");
+        assert!(
+            first.contains(&messages::game_cfgs_ring_pinned_by_studio("r_decals 128")),
+            "{first}"
+        );
+
+        config.decal_ring_limit = 256;
+        let second =
+            game_cfgs_line_once(&config).expect("Studio's ring changed, so the line is new");
+        assert!(
+            second.contains(&messages::game_cfgs_ring_pinned_by_studio("r_decals 256")),
+            "{second}"
+        );
+    }
+
+    #[test]
+    fn a_fov_changed_in_initial_commands_between_batches_is_written_again() {
+        let (_root, mut config) = game_with_movie_cfg("cfg_warn_init_fov", "mirv_fov 100\n");
+        assert!(game_cfgs_line_once(&config).is_some());
+
+        config.init_commands = vec!["mirv_fov 110".to_string()];
+        let second = game_cfgs_line_once(&config).expect("the FOV changed, so the line is new");
+        assert!(
+            second.contains(&messages::game_cfgs_fov_is_initial_commands(110)),
+            "{second}"
         );
     }
 }

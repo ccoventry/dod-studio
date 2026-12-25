@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./ipc_bridge.js', () => ({ scanGameConfigs: vi.fn() }));
 
 import { scanGameConfigs } from './ipc_bridge.js';
-import { refreshCfgWarnings } from './cfg_warnings.js';
+import { refreshCfgWarnings, describeSource } from './cfg_warnings.js';
 import { STRINGS } from './strings.js';
 
 // No DOM in these tests: just enough of one for the banners to land in.
@@ -146,5 +146,13 @@ describe('a line of several commands', () => {
 
     expect(schedBanner()).toContain(STRINGS.CFG.HAZARD_TITLE);
     expect(schedBanner().split(STRINGS.CFG.hazardRow(line)).length - 1).toBe(1);
+  });
+});
+
+describe("Studio's own sound export value", () => {
+  it('names where the value comes from instead of an unknown setting (#2300)', () => {
+    const text = describeSource({ value: '1', kind: 'app' }, 'mirv_movie_export_sound');
+    expect(text).toBe(STRINGS.CFG.sourceApp(STRINGS.CFG.SETTING_FOR_CVAR.mirv_movie_export_sound));
+    expect(text).not.toContain(STRINGS.CFG.UNKNOWN_SETTING);
   });
 });

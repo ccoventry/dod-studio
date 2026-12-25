@@ -24,12 +24,13 @@ pub fn too_long_commands(commands: &[String]) -> Vec<String> {
 ///
 /// Extracted so it can be asked ahead of a capture as well as during one. The
 /// app's own additions override whatever the game's configs set — `capture_fps`
-/// beats a `mirv_movie_fps` in `movie.cfg` — and a user is entitled to know
-/// that before it happens rather than by noticing the result. The decal pin is
-/// the exception: it is left out when Initial Commands state an `r_decals`
-/// the pipeline reads, and when a config the game runs at start-up states
-/// one it is that config's value, sent again after the demo loads (see
-/// `decal_pin`, #2057).
+/// beats a `mirv_movie_fps` in `movie.cfg` — or fill in what nothing states,
+/// and a user is entitled to know that before it happens rather than by
+/// noticing the result. Sound export and the decal pin are the exceptions:
+/// each is left out when Initial Commands state it (for the pin, an `r_decals`
+/// the pipeline reads), and when only a config the game runs at start-up
+/// states it, that config's own value is sent again (`sound_export`, #2300;
+/// `decal_pin`, #2057, after the demo loads).
 pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
     let mut out = config.init_commands.clone();
     out.push("sys_autodir".to_string());
@@ -42,6 +43,12 @@ pub fn final_init_commands(config: &PatcherConfig) -> Vec<String> {
         config.capture_fps
     };
     out.push(format!("mirv_movie_fps {movie_fps}"));
+    // HLAE writes a take's `sound.wav` only with sound export on, and leaves
+    // it off. Studio's 1 when nothing states it, a config's own value again
+    // when only a config does, nothing when Initial Commands do, so a user's
+    // 0 stands (#2300; `sound_export`). None in OBS mode: HLAE records
+    // nothing there.
+    out.extend(super::sound_export::sound_export_default(config));
 
     // A batch runs at full speed with another window in front: without it the
     // engine waits up to 20 ms for input every frame while it isn't the active
@@ -151,26 +158,51 @@ pub(super) fn decal_pin_after_configs(config: &PatcherConfig) -> Option<DecalPin
     (ring > 0 && ring < MAX_RENDER_DECALS).then_some(DecalPin::StudiosDefault(ring))
 }
 
-/// Gives `jobs`, planned for a Seek Between Clips batch, the decal pin a
-/// patched batch needs, for a batch that falls back to patching once its
-/// jobs are built. `config` is the batch's config with `hook_runs_batch`
-/// already off. A seeking batch counts the `r_decals` of a config an Initial
-/// Command `exec`s and adds no pin for it; a patched one cannot, since the
-/// demo filter drops the `exec` (#1975). That pin is the only command the
-/// two kinds differ by, so it is added after the user's lines, as
-/// [`final_init_commands`] adds it, to each job without it.
-pub fn pin_decals_for_patched_batch(jobs: &mut [PatchJob], config: &PatcherConfig) {
-    let Some(pin) = decal_pin(config).map(DecalPin::command) else {
-        return;
-    };
-    for job in jobs.iter_mut().filter(|j| !j.init_commands.contains(&pin)) {
-        let at = job
-            .init_commands
+/// Fits `jobs`, planned for a Seek Between Clips batch, to a batch that
+/// falls back to patching once its jobs are built. `config` is the batch's
+/// config with `hook_runs_batch` already off. A seeking batch counts what a
+/// config an Initial Command `exec`s sets; a patched one cannot, since the
+/// demo filter drops the `exec` (#1975). So two of Studio's own commands can
+/// be missing: the decal pin and sound export (#2300). A patched batch never
+/// states more than a seeking one, so each is only added, where
+/// [`final_init_commands`] puts it, to each job without it, and the activity
+/// log gets the sound line again when the patched batch's differs.
+pub fn fit_jobs_to_patched_batch(jobs: &mut [PatchJob], config: &PatcherConfig) {
+    // Right after Studio's `mirv_movie_fps`, before the run-in-background line.
+    let sound = super::sound_export::sound_export_default(config);
+    add_to_each(jobs, sound, |job| {
+        job.init_commands
             .iter()
-            .position(|c| c.starts_with(crate::patch::builder::SPEC_LOCK))
-            .unwrap_or(job.init_commands.len());
-        job.init_commands.insert(at, pin.clone());
+            .rposition(|c| c.starts_with(RUN_IN_BACKGROUND))
+            .unwrap_or_else(|| before_spec_lock(job))
+    });
+    // Last of Studio's own, before the spec lock.
+    add_to_each(
+        jobs,
+        decal_pin(config).map(DecalPin::command),
+        before_spec_lock,
+    );
+    super::sound_export::log_again_for_patched(config);
+}
+
+/// Inserts `command`, if any, at `at` in each job of `jobs` without it.
+fn add_to_each(jobs: &mut [PatchJob], command: Option<String>, at: impl Fn(&PatchJob) -> usize) {
+    let Some(command) = command else { return };
+    for job in jobs
+        .iter_mut()
+        .filter(|j| !j.init_commands.contains(&command))
+    {
+        let index = at(job);
+        job.init_commands.insert(index, command.clone());
     }
+}
+
+/// Where the builder's spec lock stands in `job`'s init commands, or their end.
+fn before_spec_lock(job: &PatchJob) -> usize {
+    job.init_commands
+        .iter()
+        .position(|c| c.starts_with(crate::patch::builder::SPEC_LOCK))
+        .unwrap_or(job.init_commands.len())
 }
 
 #[cfg(test)]
@@ -217,7 +249,7 @@ mod tests {
         let mut jobs = vec![job(planned), job(with_lock)];
 
         config.hook_runs_batch = false;
-        pin_decals_for_patched_batch(&mut jobs, &config);
+        fit_jobs_to_patched_batch(&mut jobs, &config);
 
         assert_eq!(jobs[0].init_commands, final_init_commands(&config));
         let mut expected = final_init_commands(&config);
@@ -293,7 +325,7 @@ mod tests {
         let (_root, config) = game_with_movie_cfg("resend_ring_patched", "r_decals 300\n", &[]);
         let mut jobs = vec![job(final_init_commands(&config))];
 
-        pin_decals_for_patched_batch(&mut jobs, &config);
+        fit_jobs_to_patched_batch(&mut jobs, &config);
 
         assert_eq!(r_decals_lines(&jobs[0].init_commands), ["r_decals 300"]);
     }
@@ -363,7 +395,113 @@ mod tests {
         };
         let mut jobs = vec![job(final_init_commands(&config))];
         let before = jobs[0].init_commands.clone();
-        pin_decals_for_patched_batch(&mut jobs, &config);
+        fit_jobs_to_patched_batch(&mut jobs, &config);
         assert_eq!(jobs[0].init_commands, before);
+    }
+
+    #[test]
+    fn sound_export_is_turned_on_when_nothing_states_it() {
+        // #2300: HLAE leaves it at 0, and then no take gets a sound.wav.
+        let (_root, exe) = fake_game("sound_on", "echo hi\n", None);
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            ..PatcherConfig::default()
+        };
+        assert!(
+            final_init_commands(&config).contains(&"mirv_movie_export_sound 1".to_string()),
+            "{:?}",
+            final_init_commands(&config)
+        );
+    }
+
+    #[test]
+    fn a_config_that_turns_sound_export_off_is_not_overruled() {
+        // Its own 0 is sent again, never Studio's 1 (#2300).
+        let (_root, exe) = fake_game(
+            "sound_off_kept",
+            "exec movie.cfg\n",
+            Some("mirv_movie_export_sound 0\n"),
+        );
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            ..PatcherConfig::default()
+        };
+        let commands = final_init_commands(&config);
+        let sound: Vec<&String> = commands
+            .iter()
+            .filter(|c| c.starts_with("mirv_movie_export_sound"))
+            .collect();
+        assert_eq!(sound, ["mirv_movie_export_sound 0"], "{commands:?}");
+    }
+
+    #[test]
+    fn an_initial_exec_states_sound_export_only_when_seeking() {
+        // A patched batch's demo filter drops the `exec`, so its 0 never
+        // runs and Studio's own 1 goes in; a seeking batch runs it (#1975).
+        let (root, exe) = fake_game("sound_exec", "echo hi\n", None);
+        std::fs::write(
+            root.join("dod").join("quiet.cfg"),
+            "mirv_movie_export_sound 0\n",
+        )
+        .unwrap();
+        let mut config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            init_commands: vec!["exec quiet.cfg".to_string()],
+            hook_runs_batch: false,
+            ..PatcherConfig::default()
+        };
+        let on = "mirv_movie_export_sound 1".to_string();
+        assert!(final_init_commands(&config).contains(&on), "patched");
+        config.hook_runs_batch = true;
+        assert!(!final_init_commands(&config).contains(&on), "seeking");
+    }
+
+    #[test]
+    fn a_batch_that_falls_back_to_patching_gets_the_sound_export_the_exec_stood_for() {
+        // #2300: planned seeking, the exec'd config's 1 stood in for Studio's;
+        // patched, the demo filter drops the exec and nothing would set it.
+        let (root, exe) = fake_game("fallback_sound", "echo hi\n", None);
+        std::fs::write(
+            root.join("dod").join("loud.cfg"),
+            "mirv_movie_export_sound 1\n",
+        )
+        .unwrap();
+        let mut config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            hook_runs_batch: true,
+            init_commands: vec!["exec loud.cfg".to_string()],
+            ..PatcherConfig::default()
+        };
+        let on = "mirv_movie_export_sound 1".to_string();
+        let planned = final_init_commands(&config);
+        assert!(!planned.contains(&on), "{planned:?}");
+        let spec_lock = format!("{} 1", crate::patch::builder::SPEC_LOCK);
+        let mut with_lock = planned.clone();
+        with_lock.push(spec_lock.clone());
+        let mut jobs = vec![job(planned), job(with_lock)];
+
+        config.hook_runs_batch = false;
+        fit_jobs_to_patched_batch(&mut jobs, &config);
+
+        assert_eq!(jobs[0].init_commands, final_init_commands(&config));
+        let mut expected = final_init_commands(&config);
+        expected.push(spec_lock);
+        assert_eq!(jobs[1].init_commands, expected);
+        assert!(jobs.iter().all(|j| j.init_commands.contains(&on)));
+    }
+
+    #[test]
+    fn an_obs_batch_gets_no_sound_export() {
+        let (_root, exe) = fake_game("sound_obs_none", "echo hi\n", None);
+        let config = PatcherConfig {
+            game_path: exe.to_string_lossy().to_string(),
+            capture_mode: crate::patch::CaptureMode::Obs,
+            ..PatcherConfig::default()
+        };
+        assert!(
+            !final_init_commands(&config)
+                .iter()
+                .any(|c| c.starts_with("mirv_movie_export_sound"))
+        );
     }
 }

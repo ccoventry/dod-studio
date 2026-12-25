@@ -182,6 +182,8 @@ Rebuilds a highlight recorded in **AGR for Blender** capture mode (3.1) in Blend
 | **OBS** | OBS Studio over obs-websocket v5, started and stopped from console-log markers | `take0000/all/video.<ext>` with audio muxed in, no wav |
 | **AGR for Blender** | HLAE `mirv_agr`, no video: every drawn model's bones and the camera, at the AGR FPS (#450); the clip's sound through HLAE's movie recorder, its picture sent to FFmpeg's null muxer (needs HLAE's FFmpeg) | one `.agr` file per clip, for the Blender page (2.9), and its sound beside it as a `.wav` of the same name, in sync to about 2 ms over 42 s |
 
+**Sound.** HLAE writes a take's `sound.wav` only with `mirv_movie_export_sound` on, and leaves it off. Studio sends `mirv_movie_export_sound` with its own capture commands, except in OBS mode: `1` when nothing sets it, and a config's own value again when only a config the game runs at start-up sets it, so a game left open from an earlier batch (#725) records as the configs say. When Initial Commands set it (or, in a Seek Between Clips batch, a config they `exec`), Studio sends nothing. A `0` is kept wherever it is set. Each capture batch's activity log says whether its takes have sound and which file and line, Initial Command or Scheduled Command decided it, and warns when they will have none; a Watch in Game writes no such line (#2300).
+
 There is no Separate HUD setting. The alpha launch flags are sent on every launch, so typing `mirv_movie_separate_hud 1` into Initial Commands still produces a usable HUD alpha stream.
 
 ### 3.2 Planning
@@ -207,7 +209,7 @@ Nothing in your original demo changes. The app writes:
 
 - `dod/dodstudio_primer.dem`, only when the batch launches without the hook DLL: a copy of the first demo that plays for 500 frames and then chains to the first real job. It exists because the first demo of a game session renders too dark. With the hook DLL there is no primer (#365): the first demo is sent over its pipe after `config.cfg`/`movie.cfg` have run (#705), which plays it at full brightness on PRE (measured in #1822), and `ds_map_fix_dark_first_load` (on by default, #1933) also fixes a demo named at launch (#397; the 25th Anniversary build never had the bug).
 - `dod/dodstudio_chain_NN.dem`: one patched copy per demo and player. Each carries:
-  - your Initial Commands plus the app's own (`mirv_movie_fps`, OBS frame pacing, and `r_decals` when the decal flush needs it and you did not set it in Initial Commands or a config they `exec` (Seek Between Clips only: a patched batch drops the `exec`): a config the game runs at start-up has its own value sent again, since loading a demo sets `r_decals` to `mp_decals`, and otherwise the app sends its own);
+  - your Initial Commands plus the app's own (`mirv_movie_fps`, `mirv_movie_export_sound` outside OBS mode (see **Sound** in 3.1), OBS frame pacing, and `r_decals` when the decal flush needs it and you did not set it in Initial Commands or a config they `exec` (Seek Between Clips only: a patched batch drops the `exec`): a config the game runs at start-up has its own value sent again, since loading a demo sets `r_decals` to `mp_decals`, and otherwise the app sends its own);
   - per block: return to normal speed, sync audio, point `mirv_movie_filename` at the block's folder, start recording, stop recording, fast-forward again;
   - your Scheduled Commands, anchored to the first or last kill;
   - a director text label per highlight, `echo` markers the app reads back from `qconsole.log`, and a breadcrumb every 5000 frames;

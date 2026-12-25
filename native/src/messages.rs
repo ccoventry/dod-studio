@@ -51,6 +51,7 @@ pub mod render;
 pub mod repair;
 pub mod runtime_batch;
 pub mod schedule;
+pub mod sound_export;
 pub mod source_copies;
 pub mod take_delete;
 pub mod take_tidy;
@@ -1898,7 +1899,8 @@ pub fn agr_sound_empty(take: impl std::fmt::Display, agr: impl std::fmt::Display
 pub fn agr_sound_missing(take: impl std::fmt::Display, folder: impl std::fmt::Display) -> String {
     format!(
         "⚠️ **AGR sound** — {take}: no `sound.wav` under {folder}, so its `.agr` has no sound \
-         beside it. HLAE's movie recorder needs its FFmpeg for AGR mode's sound."
+         beside it. HLAE writes one only with `mirv_movie_export_sound` on (the batch's Sound \
+         line says whether it was) and, in AGR mode, with its FFmpeg found."
     )
 }
 

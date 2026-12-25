@@ -1043,32 +1043,13 @@ pub fn scan(game_dir: &Path) -> CfgScan {
     out
 }
 
-/// `scan`, reading each folder at most once per process.
-///
-/// The pipeline asks per demo — once to resolve the capture FOV and once to
-/// report — so a batch of forty demos would otherwise re-read and re-parse the
-/// same configs eighty times. Configs do not change mid-batch, and if the user
-/// edits one the next run picks it up.
+/// `scan`, read once per batch: while a batch holds the folder
+/// (`game_config::hold_followed_execs`), every call gets that hold's first
+/// read, so its jobs, flush and log agree; outside every hold, a fresh read.
+/// Once per process was too long: a config saved between two batches has to
+/// count in the second (#2300).
 pub fn scan_cached(game_dir: &Path) -> std::sync::Arc<CfgScan> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::RwLock<std::collections::HashMap<PathBuf, std::sync::Arc<CfgScan>>>,
-    > = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let key = normalise(game_dir);
-
-    if let Ok(read) = cache.read()
-        && let Some(hit) = read.get(&key)
-    {
-        return std::sync::Arc::clone(hit);
-    }
-
-    let scanned = std::sync::Arc::new(scan(game_dir));
-    if let Ok(mut write) = cache.write() {
-        // Another thread may have inserted while this one was scanning. Either
-        // result is correct; keeping the stored one keeps them all identical.
-        return std::sync::Arc::clone(write.entry(key).or_insert(scanned));
-    }
-    scanned
+    super::init_stated::start_up_scan(game_dir)
 }
 
 // ── Following an Initial Command's `exec` ────────────────────────────────────

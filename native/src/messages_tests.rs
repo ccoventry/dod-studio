@@ -644,3 +644,48 @@ fn old_previews_removed_counts_copies() {
         "🧹 **Cleanup** — removed 3 old Launch Preview copies from `d`"
     );
 }
+
+#[test]
+fn sound_export_lines_keep_their_wording() {
+    use super::sound_export::*;
+    let cvar = "mirv_movie_export_sound";
+    assert_eq!(
+        on_by_studio(cvar, "1", false),
+        "🔊 **Sound**: on. Nothing in Initial Commands or the game's configs sets \
+         `mirv_movie_export_sound`, so Studio sends `mirv_movie_export_sound 1` and each take \
+         gets its `sound.wav`."
+    );
+    assert!(on_by_studio(cvar, "1", true).ends_with("each `.agr` gets its sound beside it."));
+    assert_eq!(
+        on_as_stated(cvar, "1", config_line("movie.cfg", 3)),
+        "🔊 **Sound**: on, from `mirv_movie_export_sound 1` in `movie.cfg` line 3."
+    );
+    assert_eq!(
+        off(
+            cvar,
+            "0",
+            exec_line("quiet.cfg", 1, "exec quiet.cfg"),
+            false
+        ),
+        "⚠️ **No sound in this batch's takes**: `mirv_movie_export_sound 0` in `quiet.cfg` line \
+         1 (run by `exec quiet.cfg` in Initial Commands) turns HLAE's sound export off, so no \
+         take gets a `sound.wav`, and Render Studio lists only takes with sound. Studio keeps \
+         the value as set. To record sound, remove that line or set it to 1."
+    );
+    assert_eq!(
+        off(cvar, "0", INITIAL_COMMANDS, true),
+        "⚠️ **No sound in this batch's takes**: `mirv_movie_export_sound 0` in Initial Commands \
+         turns HLAE's sound export off, so no `.agr` gets its sound beside it as a `.wav`. Studio \
+         keeps the value as set. To record sound, remove that line or set it to 1."
+    );
+    assert_eq!(
+        scheduled_before(2.5),
+        "Scheduled Commands (2.5 s before each highlight)"
+    );
+    assert_eq!(
+        agr_sound_missing("t1", "D:/c"),
+        "⚠️ **AGR sound** — t1: no `sound.wav` under D:/c, so its `.agr` has no sound beside it. \
+         HLAE writes one only with `mirv_movie_export_sound` on (the batch's Sound line says \
+         whether it was) and, in AGR mode, with its FFmpeg found."
+    );
+}
