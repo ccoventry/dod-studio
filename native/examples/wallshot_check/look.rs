@@ -58,6 +58,7 @@ pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
         on.retain(|c| matches!(c.kind, Kind::Solid | Kind::Unseen));
         on
     };
+    println!("  each way to the side, in units from 4 before the solid:");
     // Each way to the side, what the check's own steps meet until one is open.
     for normal in map.sides(live, eyes, way, &found.crossing) {
         let (right, up) = across(normal);
@@ -65,6 +66,7 @@ pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
             let angle = turn as f32 / 16.0 * std::f32::consts::TAU;
             let along = moved(right.map(|x| x * angle.cos()), up, angle.sin());
             let mut met: Vec<String> = Vec::new();
+            let mut last = String::new();
             let mut open = None;
             for step in GAP_STEPS {
                 let shift = |by: f32| moved(moved(eyes, way, by), along, step as f32);
@@ -77,8 +79,9 @@ pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
                     |c: &Crossing| format!("*{} {:.0}-{:.0} {:?}", c.model, c.from, c.to, c.kind);
                 let on: Vec<String> = on.iter().map(what).collect();
                 let on = on.join(" and ");
-                if met.last().is_none_or(|last| !last.ends_with(&on)) {
+                if on != last {
                     met.push(format!("from {step}: {on}"));
+                    last = on;
                 }
             }
             println!("  along {along:.2?}: open at {open:?}, {}", met.join("; "));
@@ -103,7 +106,7 @@ pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
         },
     );
     grid(
-        "as the killer sees it, by the near side's plane: # on it, < before it, 1-9 tens of units behind it, . further or see-through",
+        "as the killer sees it, by the near side's plane: # on it, < before it, 1 up to 10 units behind it, 2 up to 20 and so on, . further or see-through",
         |x, y| {
             let at = moved(moved(entry, right, x), up, y);
             let (way, _) = toward(eyes, at);
