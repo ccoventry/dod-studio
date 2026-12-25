@@ -30,6 +30,7 @@ pub fn look(map: &CrossMap, live: &Live, eyes: Point, hole: Point) {
     let Crossing { from, to, .. } = found.crossing;
     let (way, length) = toward(eyes, hole);
     let (right, up) = across(way);
+    println!("  look: eyes {eyes:.1?}, hole {hole:.1?}");
     println!(
         "  look: way {way:.3?}, hole at {length:.0}, solid {from:.1}-{to:.1}, gap {:?}, {}",
         found.gap, found.label

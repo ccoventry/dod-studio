@@ -611,7 +611,9 @@ fn find_map(name: &str, demo: &Path, folders: &[PathBuf]) -> Option<SightMap> {
             places.push(base.join(game).join("maps").join(&file));
         }
     }
-    let bytes = std::fs::read(places.into_iter().find(|p| p.is_file())?).ok()?;
+    let place = places.into_iter().find(|p| p.is_file())?;
+    let bytes = std::fs::read(&place).ok()?;
+    eprintln!("map {}, {} bytes", place.display(), bytes.len());
     let entities = parse_entities(&bytes).unwrap_or_default();
     Some(SightMap::new(Bsp::parse(&bytes).ok()?, &entities))
 }
