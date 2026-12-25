@@ -22,3 +22,6 @@ pub fn no_usable_map_name(path: impl Display) -> String {
 pub fn no_wallshot_tags(why: impl Display) -> String {
     format!("Demos of this map get no Wallshot or Corner shot tags: {why}")
 }
+
+/// A scan found kills through something solid, and no game is set.
+pub const NO_GAME_FOR_WALLSHOTS: &str = "No Wallshot or Corner shot tags in this scan: they need the game's maps, and no Half-Life Executable is set.";

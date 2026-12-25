@@ -212,6 +212,33 @@ fn an_hltv_demo_keeps_when_each_brush_was_first_sent() {
 }
 
 #[test]
+fn a_brushs_first_frame_is_the_demos_own_frame_count() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test-fixtures/dodstudio_benchmark_anzio.dem"
+    ))
+    .expect("the benchmark demo");
+    let demo = dem::open_demo_from_bytes(&bytes).expect("the parsed demo");
+    let mut frames = demo.directory.entries.iter().flat_map(|e| &e.frames);
+    let packet = frames
+        .find(|f| matches!(f.frame_data, FrameData::NetworkMessage(_)))
+        .expect("a packet");
+    let mut tracker = BrushTracker::new(true);
+    tracker.apply(&server_info(12));
+    tracker.apply(&resources());
+    let mut state = AnalyzerState {
+        brushes: tracker,
+        frame_index: 77,
+        ..AnalyzerState::default()
+    };
+    let door = full(&[(DOOR, thing(10, [0.0; 3], 0.0))]);
+    use_brush_updates(&mut state, &AnalyzerEvent::Frame(packet));
+    use_brush_updates(&mut state, &AnalyzerEvent::EngineMessage(&door));
+    use_brush_updates(&mut state, &AnalyzerEvent::Finalization);
+    assert_eq!(state.sent_brushes, Some(vec![(1, 77)]));
+}
+
+#[test]
 fn a_new_map_forgets_the_old_ones_brushes() {
     let mut tracker = started(true);
     packet(&mut tracker, 2, 20.0, &[(SHUTTER, None)]);

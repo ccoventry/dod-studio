@@ -124,7 +124,7 @@ Without those 4, all judged a wall, it is 12 of 13 and 10 of 12. 5 of the 29 ver
 this leaves open:
 
 - **Only walls and corners were drawn**, 4 units or more from an edge, so these 29 don't test the
-  see-through and plain-view answers. None lies 9 to 11, 16 to 19 or 33 to 47 units in, and they were drawn by
+  see-through and plain-view answers. None lies 9 to 11, 17 to 23 or 33 to 43 units in, and they were drawn by
   distance, so 16 of 17 is not a rate for all 101. On the first 32, where the faults were found, 6 of its 7
   walls are now right and no kill judged see-through or open is one.
 - **The wall that looked like a corner** is a wall on the map: the corner in the picture is about 8 units away,
@@ -145,7 +145,9 @@ this leaves open:
   missed. An HLTV demo is sent everything, so there a breakable it has stopped sending, or not sent yet, is
   gone. On the same 28 HLTV demos (2026-12-25) that changed what the map shows around 14 of the 865 kills: one
   went from wall to corner (the one above) and two from corner to plain view. None of the 61 judged kills
-  changed kind. In all 28 every breakable missing at the end had been sent before, so "not sent yet" is untested.
+  changed kind. The script differs in two
+  ways: it takes how an entity is drawn from the demo, the app from the map, and it counts any break message
+  that fits, also for a brush that had left the snapshot before. In all 28 every breakable missing at the end had been sent before, so "not sent yet" is untested.
 
 ## Alternatives checked
 

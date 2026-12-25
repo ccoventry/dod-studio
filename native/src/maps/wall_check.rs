@@ -15,7 +15,7 @@ use analysis::{Analysis, BulletPath, KillPosition};
 use lock_recover::lock_or_recover;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 
 /// The gap from which a solid is a wall and not a corner. The kills judged in
 /// game on 2026-12-24 were corners up to 13 units from an edge.
@@ -115,11 +115,23 @@ impl WallMap {
 type ReadMap = Arc<OnceLock<Option<Arc<WallMap>>>>;
 
 /// The maps of a game install, each read once however many demos want it.
-#[derive(Default)]
 pub struct WallMaps {
     /// The folder of the game's exe; `None` finds no map.
     game_root: Option<PathBuf>,
+    /// The log says once that there is no game to read maps from.
+    told_no_game: Once,
     read: Mutex<HashMap<(String, u32), ReadMap>>,
+}
+
+impl Default for WallMaps {
+    /// No game, so no map.
+    fn default() -> Self {
+        Self {
+            game_root: None,
+            told_no_game: Once::new(),
+            read: Mutex::default(),
+        }
+    }
 }
 
 impl WallMaps {
@@ -127,7 +139,7 @@ impl WallMaps {
     pub fn new(game_exe: Option<&Path>) -> Self {
         Self {
             game_root: game_exe.and_then(Path::parent).map(Path::to_path_buf),
-            read: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -135,9 +147,13 @@ impl WallMaps {
     /// Studio's own map builds do. Only a demo with a wallshot is asked about,
     /// so a folder without any reads no map.
     pub fn of(&self, demo: &Path, analysis: &Analysis) -> Option<Arc<WallMap>> {
-        let root = self.game_root.as_deref()?;
         let mut kills = analysis.state.kill_positions.iter();
         kills.find(|k| k.wallshot.is_some())?;
+        let Some(root) = self.game_root.as_deref() else {
+            let tell = || crate::log_markdown(crate::messages::map_check::NO_GAME_FOR_WALLSHOTS);
+            self.told_no_game.call_once(tell);
+            return None;
+        };
         let reference = map_reference(demo).ok()?;
         let key = (reference.map_name.clone(), reference.expected_checksum?);
         // Only the demos of one map wait while it is read.

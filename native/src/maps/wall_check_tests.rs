@@ -169,6 +169,8 @@ fn a_demo_is_judged_by_its_own_build_of_the_map_alone() {
         map.through(&analysis, &kill)
     };
     assert_eq!(judged(Some(frame - 1)), Some(Through::Wall));
+    let same_packet = judged(Some(frame));
+    assert_eq!(same_packet, Some(Through::Wall), "sent with the kill");
     assert_eq!(judged(Some(frame + 1)), None, "sent only later");
     assert_eq!(judged(None), None, "never sent");
 
