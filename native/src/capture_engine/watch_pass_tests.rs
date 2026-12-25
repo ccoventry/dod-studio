@@ -475,9 +475,11 @@ fn a_freeze_before_the_open_games_echo_reaches_the_listener() {
 
 /// The freeze lines keep their place among the pass's other lines, which
 /// #2406's freeze mark reads to tell which clip a freeze fell in: a clip's
-/// start and the game coming back, read in one pass, reach the listener in
-/// that order, in a launched game and in an open game past its echo, where
-/// the sort lets the freeze line through on its own.
+/// start, the game coming back and the clip's end, read in one pass, reach
+/// the listener in that order, in a launched game and in an open game past
+/// its echo. The freeze line sits between the two, so the test fails if
+/// freeze lines go ahead of the pass's other lines or after them (finding
+/// 17 of #2402's fourth re-check).
 #[test]
 fn a_freeze_line_keeps_its_place_among_the_passs_lines() {
     let rig = Rig::new("watch_pass_freeze_order");
@@ -499,6 +501,7 @@ fn a_freeze_line_keeps_its_place_among_the_passs_lines() {
         for line in [
             "[dod-studio] START_RECORD - Tick 900",
             "[dod-studio] GAME_RESUMED\t40.0",
+            "[dod-studio] STOP_RECORD - Tick 1500",
         ] {
             rig.markers.send(piped(line)).unwrap();
         }
@@ -512,6 +515,10 @@ fn a_freeze_line_keeps_its_place_among_the_passs_lines() {
             Ok(EngineEvent::GameFreeze(
                 crate::capture_engine::GameFreeze::Resumed(_)
             ))
+        ));
+        assert!(matches!(
+            rig.events.try_recv(),
+            Ok(EngineEvent::ClipRecorded(Some(1500)))
         ));
         assert!(rig.events.try_recv().is_err());
     }
