@@ -5,9 +5,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
 const {
-  DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, isDemoJobRunning, refuseBusyDemos, refuseDuringDemoJobs, renameDemoJobs,
+  DEMO_JOB, beginDemoJob, beginDemoJobRun, busyRemoveText, demoJobOf, holdDemoJobsForRescan, isDemoJobRunning,
+  refuseBusyDemos, refuseDemoJobDuringRescan, refuseDuringDemoJobs, renameDemoJobs,
 } = await import('./queue_demo_jobs.js');
 const { showToast } = await import('./toast.js');
+const { STRINGS } = await import('./strings.js');
 
 const demo = (name) => ({ path: `C:/demos/${name}`, name });
 
@@ -155,5 +157,71 @@ describe('whether the project can be replaced', () => {
     } finally {
       end();
     }
+  });
+});
+
+describe('what the refusal to replace the project says', () => {
+  it('counts the demos with the word that fits', () => {
+    const W = STRINGS.WORKSPACE;
+    expect(W.projectWhileJobsRefused(1)).toBe('1 demo is being split or repaired: this project stays open until that ends.');
+    expect(W.projectWhileJobsRefused(2)).toBe('2 demos are being split or repaired: this project stays open until that ends.');
+  });
+
+  it('names a Repair & Split as both, since it holds the project through the split too', () => {
+    const end = beginDemoJob('C:/demos/damaged.dem', DEMO_JOB.REPAIR_SPLIT);
+    try {
+      expect(refuseDuringDemoJobs()).toBe(true);
+      expect(showToast).toHaveBeenCalledExactlyOnceWith(
+        '"damaged.dem" is being repaired and split: this project stays open until that ends.', 'warning', 8000);
+      // Its remove refusal reads as a Repair's, as it did.
+      expect(busyRemoveText([demo('damaged.dem')])).toBe(
+        '"damaged.dem" stays in the queue while it is being repaired. Remove it once the repair ends.');
+    } finally {
+      end();
+    }
+  });
+});
+
+// Split all and Repair all go on with this project's list between two
+// demos, while no job runs yet (#2262).
+describe('a Split all or Repair all run', () => {
+  it('holds the project between its demos, and lets it go once it ends', () => {
+    const end = beginDemoJobRun(DEMO_JOB.SPLIT);
+    expect(refuseDuringDemoJobs()).toBe(true);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(
+      'Split all is running: this project stays open until it ends.', 'warning', 8000);
+    end();
+    end();
+    expect(refuseDuringDemoJobs()).toBe(false);
+  });
+
+  it('names Repair all, and a demo whose job runs before the run', () => {
+    const endRun = beginDemoJobRun(DEMO_JOB.REPAIR);
+    expect(refuseDuringDemoJobs()).toBe(true);
+    expect(showToast).toHaveBeenLastCalledWith(
+      'Repair all is running: this project stays open until it ends.', 'warning', 8000);
+    const endJob = beginDemoJob('C:/demos/damaged.dem', DEMO_JOB.REPAIR);
+    expect(refuseDuringDemoJobs()).toBe(true);
+    expect(showToast).toHaveBeenLastCalledWith(
+      '"damaged.dem" is being repaired: this project stays open until the repair ends.', 'warning', 8000);
+    endJob();
+    endRun();
+    expect(refuseDuringDemoJobs()).toBe(false);
+  });
+});
+
+// Rescan Recent Sessions opens other sessions: a job begun meanwhile would
+// end in one of them (#2262).
+describe('a Split or Repair asked for while Rescan Recent Sessions runs', () => {
+  it('is refused with a toast naming the demo, and starts once the run ends', () => {
+    expect(refuseDemoJobDuringRescan('C:/demos/two_maps.dem')).toBe(false);
+    expect(showToast).not.toHaveBeenCalled();
+    const release = holdDemoJobsForRescan();
+    expect(refuseDemoJobDuringRescan('C:/demos/two_maps.dem')).toBe(true);
+    expect(showToast).toHaveBeenCalledExactlyOnceWith(
+      '"two_maps.dem" can\'t be split or repaired while Rescan Recent Sessions runs. Try again once it ends.', 'warning', 8000);
+    release();
+    release();
+    expect(refuseDemoJobDuringRescan('C:/demos/two_maps.dem')).toBe(false);
   });
 });

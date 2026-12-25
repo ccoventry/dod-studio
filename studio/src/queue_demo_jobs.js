@@ -16,13 +16,26 @@ import { showToast } from './toast.js';
 import { fileNameOf, pathKey } from './path_display.js';
 import { STRINGS } from './strings.js';
 
-/** The kind of job running for a demo, as the refusal names it. */
-export const DEMO_JOB = { SPLIT: 'split', REPAIR: 'repair' };
+/** The kind of job running for a demo, as the refusal names it: a Repair &
+ *  Split is one job, held through its repair, its split and its pieces' scan. */
+export const DEMO_JOB = { SPLIT: 'split', REPAIR: 'repair', REPAIR_SPLIT: 'repair-split' };
 
 /** The jobs running, in the order they began: `{ key, path, kind }`, `key`
  *  being the pathKey of the demo's file and `path` the file as given (for a
  *  refusal to name), both of which can change while a job runs. */
 let running = [];
+
+/** The Split all and Repair all runs under way (`DEMO_JOB.SPLIT` or
+ *  `DEMO_JOB.REPAIR` each): between one demo's job and the next, while the
+ *  next demo is checked, `running` is empty, yet the run goes on with this
+ *  project's demos (#2262). */
+let runs = [];
+
+/** Rescan Recent Sessions runs under way: it opens other sessions quietly
+ *  and reopens the first at the end, so a job begun meanwhile (from the
+ *  game's damaged-demo notice, which sits above its window) would end in
+ *  another session (#2262). */
+let rescans = 0;
 
 /**
  * Notes that a `kind` job runs for the demo at `path`. Returns the function
@@ -32,6 +45,45 @@ export function beginDemoJob(path, kind) {
   const job = { key: pathKey(path), path, kind };
   running.push(job);
   return () => { running = running.filter((j) => j !== job); };
+}
+
+/**
+ * Notes that a Split all (`kind` DEMO_JOB.SPLIT) or Repair all
+ * (DEMO_JOB.REPAIR) run is under way, so the project stays open for the
+ * whole run and not only while each demo's job runs. Returns the function
+ * that notes its end; call it once, in a `finally`.
+ */
+export function beginDemoJobRun(kind) {
+  const run = { kind };
+  runs.push(run);
+  return () => { runs = runs.filter((r) => r !== run); };
+}
+
+/**
+ * Notes that a Rescan Recent Sessions run is opening other sessions, from
+ * its first open to its reopen of the session that was open before. Returns
+ * the function that notes its end; call it once, in a `finally`.
+ */
+export function holdDemoJobsForRescan() {
+  rescans += 1;
+  let held = true;
+  return () => {
+    if (held) rescans -= 1;
+    held = false;
+  };
+}
+
+/**
+ * While a Rescan Recent Sessions run opens other sessions, refuses a Split
+ * or Repair of the demo at `path` with a warning toast and returns true for
+ * the caller to start nothing; otherwise returns false (#2262). The job
+ * would end after the run had opened another session, and land its pieces
+ * or repaired copy there.
+ */
+export function refuseDemoJobDuringRescan(path) {
+  if (!rescans) return false;
+  showToast(STRINGS.WORKSPACE.demoJobWhileRescanRefused(fileNameOf(path)), 'warning', 8000);
+  return true;
 }
 
 /** The demo at `from` was pointed at `to` (an identical copy, Locate…): its
@@ -67,7 +119,7 @@ export function busyRemoveText(busy) {
   if (busy.length === 1) {
     const [demo] = busy;
     const name = demo.name || demo.path;
-    return demoJobOf(demo) === DEMO_JOB.REPAIR ? W.removeWhileRepairRefused(name) : W.removeWhileSplitRefused(name);
+    return demoJobOf(demo) === DEMO_JOB.SPLIT ? W.removeWhileSplitRefused(name) : W.removeWhileRepairRefused(name);
   }
   return W.removeWhileJobsRefused(busy.length);
 }
@@ -95,15 +147,17 @@ function busyProjectText(jobs) {
   if (firsts.length === 1) {
     const [{ path, kind }] = firsts;
     const name = fileNameOf(path);
+    if (kind === DEMO_JOB.REPAIR_SPLIT) return W.projectWhileRepairSplitRefused(name);
     return kind === DEMO_JOB.REPAIR ? W.projectWhileRepairRefused(name) : W.projectWhileSplitRefused(name);
   }
   return W.projectWhileJobsRefused(firsts.length);
 }
 
 /**
- * While any Split or Repair runs, says so with a warning toast and returns
- * true for the caller to stop; otherwise returns false and does nothing
- * (#2262). A job that ends after another project was opened (or a New
+ * While any Split or Repair runs, or a Split all or Repair all run is under
+ * way, says so with a warning toast and returns true for the caller to stop;
+ * otherwise returns false and does nothing (#2262). A job running names its
+ * demo; between two demos of a run, the run is named. A job that ends after another project was opened (or a New
  * Session started) would scan its pieces or repaired copy into that project
  * and carry the old project's highlight work onto them, so nothing replaces
  * the project until every job has ended. Ask it right before the project is
@@ -111,7 +165,11 @@ function busyProjectText(jobs) {
  * Split all or Repair all may start a job meanwhile.
  */
 export function refuseDuringDemoJobs() {
-  if (!running.length) return false;
-  showToast(busyProjectText(running), 'warning', 8000);
+  const W = STRINGS.WORKSPACE;
+  if (running.length) showToast(busyProjectText(running), 'warning', 8000);
+  else if (runs.length) {
+    const text = runs[0].kind === DEMO_JOB.REPAIR ? W.projectWhileRepairAllRefused : W.projectWhileSplitAllRefused;
+    showToast(text, 'warning', 8000);
+  } else return false;
   return true;
 }

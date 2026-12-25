@@ -132,6 +132,21 @@ describe('while a queued demo is being split or repaired', () => {
     await session.newSession({ quiet: true });
     expect(app.replaceDemos).toHaveBeenCalledWith([]);
   });
+
+  // Rescan Recent Sessions' own opens: it asked before it began, and it
+  // starts no job meanwhile (refuseDemoJobDuringRescan). Guarding these
+  // would stop every run that met a job without a word.
+  it("a quiet open, and Rescan Recent's reopen, still load while a job runs", async () => {
+    begin('C:/demos/two_maps.dem', DEMO_JOB.SPLIT);
+    const { app, session } = makeSession();
+    await session.loadProjectFile('D:/p/a.dodstudio', { quiet: true });
+    expect(readProjectFile).toHaveBeenLastCalledWith('D:/p/a.dodstudio');
+    await session.loadProjectFile('D:/p/prior.dodstudio', { rescanOffer: false });
+    expect(readProjectFile).toHaveBeenLastCalledWith('D:/p/prior.dodstudio');
+    expect(readProjectFile).toHaveBeenCalledTimes(2);
+    expect(app.loadDemos).toHaveBeenCalledTimes(2);
+    expect(showToast).not.toHaveBeenCalledWith(SPLIT_REFUSED, 'warning', 8000);
+  });
 });
 
 describe('a job that starts while the replace waits on the user (Split all, Repair all)', () => {

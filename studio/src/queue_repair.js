@@ -22,7 +22,7 @@ import { setCutOffRepair } from './cut_off_demos.js';
 import { showToast } from './toast.js';
 import { durationTextMs } from './time_format.js';
 import { fileNameOf, samePath } from './path_display.js';
-import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJob, refuseDemoJobDuringRescan } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -71,12 +71,15 @@ export function createQueueRepair({
     if (result?.verdict === 'not_damaged') renderQueue();
   }
 
-  // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
-  // can't be removed meanwhile (#2137); resolves what `job` resolves.
-  async function asRepairJob(demo, job) {
+  // Runs `job(startedOn)`, the file it starts on, as a `kind` job (a Repair
+  // or a Repair & Split) of `demo`, which can't be removed meanwhile (#2137);
+  // resolves what `job` resolves, or false when Rescan Recent Sessions would
+  // open another session before it ended (#2262).
+  async function asRepairJob(demo, kind, job) {
+    if (refuseDemoJobDuringRescan(demo.path)) return false;
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
-    const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);
+    const endJob = beginDemoJob(startedOn, kind);
     try {
       return await job(startedOn);
     } finally {
@@ -88,7 +91,7 @@ export function createQueueRepair({
   // to the repaired demo. Resolves to the repaired demo's queue entry (true
   // when its scan did not add it), or false when it was not repaired.
   function repairQueuedDemo(demo, { update } = {}) {
-    return asRepairJob(demo, (startedOn) => repairOne(demo, update, startedOn));
+    return asRepairJob(demo, DEMO_JOB.REPAIR, (startedOn) => repairOne(demo, update, startedOn));
   }
 
   async function repairOne(demo, update, startedOn) {
@@ -150,7 +153,7 @@ export function createQueueRepair({
   // split of it, on one bar; the original's row goes and its work moves to
   // the first map's piece, as a split's does. The _repaired.dem is kept.
   function repairAndSplitQueuedDemo(demo, { update } = {}) {
-    return asRepairJob(demo, () => repairAndSplitOne(demo, update));
+    return asRepairJob(demo, DEMO_JOB.REPAIR_SPLIT, () => repairAndSplitOne(demo, update));
   }
 
   async function repairAndSplitOne(demo, update) {
