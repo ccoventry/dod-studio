@@ -3147,7 +3147,12 @@ fn an_empty_real_folder_at_the_links_name_is_left_and_the_next_name_used() {
     let real = root.join("game").join(drive_route(0));
     std::fs::create_dir_all(&real).unwrap();
 
-    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
+    let links = pick_capture_links(&config, &game_root(&config), OtherBatches::NoneRunning);
+    let drive_0 = std::collections::HashSet::from([0]);
+    let lines = links.passed_over_for(&drive_0);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains(&real.display().to_string()), "{lines:?}");
+    make_capture_links(links, &drive_0).unwrap();
 
     assert!(real.is_dir() && !crate::sys::junction::is_junction(&real));
     let next = root.join("game").join(capture_link_name(0, 2));
@@ -3278,7 +3283,17 @@ fn a_drive_with_every_name_taken_but_no_clip_doesnt_stop_the_build() {
     for attempt in 1..=10 {
         std::fs::create_dir_all(root.join("game").join(capture_link_name(1, attempt))).unwrap();
     }
-    make_drive_0_link(&config, OtherBatches::NoneRunning).unwrap();
+    let links = pick_capture_links(&config, &game_root(&config), OtherBatches::NoneRunning);
+    // Drive 1 gets no link, so its ten names are not logged as passed over.
+    let drive_0 = std::collections::HashSet::from([0]);
+    assert!(links.passed_over_for(&drive_0).is_empty());
+    assert_eq!(
+        links
+            .passed_over_for(&std::collections::HashSet::from([0, 1]))
+            .len(),
+        10
+    );
+    make_capture_links(links, &drive_0).unwrap();
     crate::sys::junction::remove(&root.join("game").join(drive_route(0))).unwrap();
 }
 

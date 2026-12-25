@@ -118,6 +118,11 @@ pub(super) struct CaptureLinks {
     /// Each drive's pick, or why none could be picked (raised only when a
     /// clip is routed to that drive).
     drives: Vec<std::io::Result<DriveLink>>,
+    /// Each drive's names left as they are, as activity-log lines, by drive
+    /// index: logged only for the drives a clip is routed to
+    /// ([`CaptureLinks::passed_over_for`]), since a drive with no clip gets
+    /// no link and so used no next name.
+    passed_over: Vec<Vec<String>>,
 }
 
 impl CaptureLinks {
@@ -135,6 +140,17 @@ impl CaptureLinks {
             .and_then(|link| link.path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| capture_link_name(drive_idx, 1))
+    }
+
+    /// The activity-log lines for the names left as they are on the drives
+    /// in `drives`, the drives a clip is routed to, in drive order.
+    pub(super) fn passed_over_for(&self, drives: &std::collections::HashSet<usize>) -> Vec<String> {
+        self.passed_over
+            .iter()
+            .enumerate()
+            .filter(|(drive_idx, _)| drives.contains(drive_idx))
+            .flat_map(|(_, lines)| lines.iter().cloned())
+            .collect()
     }
 }
 
@@ -155,25 +171,32 @@ fn session_dir(
 /// Picks every capture drive's link name beside `hl.exe` in `game_root`,
 /// reading only what is there (nothing is made or changed but old
 /// `_route_<N>` links, [`remove_old_route_links`]). Each name left as it is
-/// gets a line in the activity log.
+/// gets a line, which [`make_capture_links`] logs for the drives in use.
 pub(super) fn pick_capture_links(
     config: &crate::patch::PatcherConfig,
     game_root: &Path,
     others: OtherBatches,
 ) -> CaptureLinks {
     remove_old_route_links(game_root, others);
+    let (drives, passed_over) = config
+        .capture_directories
+        .iter()
+        .enumerate()
+        .map(|(drive_idx, dir)| {
+            let mut passed_over = Vec::new();
+            let pick = pick_drive_link(config, game_root, drive_idx, dir, others, &mut passed_over);
+            (pick, passed_over)
+        })
+        .unzip();
     CaptureLinks {
-        drives: config
-            .capture_directories
-            .iter()
-            .enumerate()
-            .map(|(drive_idx, dir)| pick_drive_link(config, game_root, drive_idx, dir, others))
-            .collect(),
+        drives,
+        passed_over,
     }
 }
 
 /// The first of drive `drive_idx`'s names ([`capture_link_name`]) that can
-/// be its link; errors naming the capture folder when none can, or when its
+/// be its link, with a line in `passed_over` for each name left as it is
+/// before it; errors naming the capture folder when none can, or when its
 /// path can't be made absolute.
 fn pick_drive_link(
     config: &crate::patch::PatcherConfig,
@@ -181,6 +204,7 @@ fn pick_drive_link(
     drive_idx: usize,
     capture_dir: &Path,
     others: OtherBatches,
+    passed_over: &mut Vec<String>,
 ) -> std::io::Result<DriveLink> {
     let session_dir = session_dir(config, capture_dir)?;
     for attempt in 1..=NAMES_PER_DRIVE {
@@ -193,7 +217,7 @@ fn pick_drive_link(
                 step,
             });
         }
-        crate::log_markdown(&passed_over_line(&path, state));
+        passed_over.push(passed_over_line(&path, state));
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
@@ -241,6 +265,8 @@ fn names_the_same_folder(target: &Path, folder: &Path) -> bool {
 /// Makes the link of every drive in `drives` that a clip is routed to, as
 /// picked: each session folder first, so one that can't be made stops the
 /// batch with no link of this batch made or changed yet, then each link.
+/// The names those drives passed over are logged first; another drive's are
+/// not, since it gets no link.
 ///
 /// Errors, before the game starts, when a drive in `drives` got no name
 /// ([`pick_capture_links`]), when its session folder can't be made, and when
@@ -251,6 +277,9 @@ pub(super) fn make_capture_links(
     links: CaptureLinks,
     drives: &std::collections::HashSet<usize>,
 ) -> std::io::Result<()> {
+    for line in links.passed_over_for(drives) {
+        crate::log_markdown(&line);
+    }
     let mut used = Vec::with_capacity(drives.len());
     for (drive_idx, pick) in links.drives.into_iter().enumerate() {
         if drives.contains(&drive_idx) {
@@ -437,6 +466,30 @@ mod tests {
         assert!(!is_old_route_name("_route_0_old"));
         assert!(!is_old_route_name("my_route_0"));
         assert!(!is_old_route_name("_dodstudio_capture_link_0"));
+    }
+
+    #[test]
+    fn only_the_drives_in_use_log_the_names_they_passed_over() {
+        let links = CaptureLinks {
+            drives: Vec::new(),
+            passed_over: vec![
+                vec!["drive 0 left a".to_string()],
+                vec!["drive 1 left a".to_string(), "drive 1 left b".to_string()],
+                Vec::new(),
+            ],
+        };
+        let used = |drives: &[usize]| links.passed_over_for(&drives.iter().copied().collect());
+        assert_eq!(used(&[0]), vec!["drive 0 left a"]);
+        assert_eq!(used(&[2]), Vec::<String>::new());
+        assert_eq!(
+            used(&[1, 0]),
+            vec!["drive 0 left a", "drive 1 left a", "drive 1 left b"]
+        );
+        assert!(
+            CaptureLinks::unpicked()
+                .passed_over_for(&[0].into())
+                .is_empty()
+        );
     }
 
     #[test]
