@@ -28,6 +28,7 @@ use std::path::Path;
 use native::capture_engine::ClipSummary;
 use native::capture_engine::GameFreeze;
 use native::capture_engine::clip_verdict::{self, ClipVerdict, demo_ordinals, recording_order};
+use native::hlcr::take_plan::TakePlan;
 use native::log_markdown;
 
 use crate::capture_manager::{CaptureManifest, CutBy, Records, VerifiedBlock};
@@ -132,6 +133,37 @@ fn video_fps(manifest: &CaptureManifest) -> Option<f64> {
     let hlae_video = mode == native::patch::CaptureMode::DirectToVideo.to_str_id()
         || mode == native::patch::CaptureMode::FrameSequence.to_str_id();
     (hlae_video && manifest.capture_fps > 0).then_some(f64::from(manifest.capture_fps))
+}
+
+/// The plan to record beside a take with this `verdict`: without its kills
+/// when the clip isn't whole. It may have started late, and then every kill
+/// sits that much too late in its video (#2067).
+pub(crate) fn plan_to_record(
+    plan: Option<TakePlan>,
+    verdict: Option<ClipVerdict>,
+) -> Option<TakePlan> {
+    plan.map(|mut plan| {
+        if verdict.is_some() {
+            plan.kills.clear();
+        }
+        plan
+    })
+}
+
+/// [`plan_to_record`] for the take at `folder` while its batch still runs,
+/// from the hook's summaries so far.
+pub(crate) fn plan_so_far(
+    manifest: &CaptureManifest,
+    reports: &[ClipSummary],
+    folder: &Path,
+) -> Option<TakePlan> {
+    let verdicts = clip_verdict::verdicts(&manifest.blocks, reports, video_fps(manifest));
+    let (block, verdict) = manifest
+        .blocks
+        .iter()
+        .zip(verdicts)
+        .find(|(block, _)| block.take_folder == folder)?;
+    plan_to_record(block.plan.clone(), verdict)
 }
 
 /// Marks each take OBS started recording after its clip's first frame
@@ -387,7 +419,7 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
     use native::capture_engine::clip_verdict::{ClipFailure, ShortClip};
-    use native::hlcr::take_plan::TakePlan;
+    use native::hlcr::take_plan::PlannedKill;
 
     fn manifest(mode: &str, plans: &[Option<f64>]) -> CaptureManifest {
         CaptureManifest {
@@ -411,6 +443,8 @@ mod tests {
                         length_secs,
                         kill_offsets_secs: vec![1.0],
                         sped_up: Vec::new(),
+                        lead_secs: None,
+                        kills: Vec::new(),
                     }),
                     planned_bytes: None,
                     route_link: None,
@@ -917,5 +951,31 @@ mod tests {
         assert_eq!(video_fps(&manifest("frame_sequence", &[])), Some(60.0));
         assert_eq!(video_fps(&manifest("obs", &[])), None);
         assert_eq!(video_fps(&manifest("agr", &[])), None);
+    }
+
+    /// #2067: with Render While Capturing a clip renders before the batch's
+    /// end judges it, so a short one is told from the hook's summaries so far.
+    #[test]
+    fn a_short_clip_is_recorded_without_its_kills_while_the_batch_runs_too() {
+        let mut batch = manifest("obs", &[Some(10.0), Some(10.0)]);
+        for block in &mut batch.blocks {
+            let plan = block.plan.as_mut().unwrap();
+            plan.kills = vec![PlannedKill {
+                at_secs: 1.0,
+                headshot: false,
+                weapon: String::new(),
+            }];
+        }
+        let reports = [
+            report(1, "start=5 stop=15 markers=START_RECORD,STOP_RECORD"),
+            report(2, "start=22 stop=30 markers=START_RECORD,STOP_RECORD"),
+        ];
+        let kills = |reports: &[ClipSummary], folder: &str| {
+            plan_so_far(&batch, reports, Path::new(folder)).map(|plan| plan.kills.len())
+        };
+        assert_eq!(kills(&reports, "a_b0"), Some(1), "whole");
+        assert_eq!(kills(&reports, "a_b1"), Some(0), "short");
+        assert_eq!(kills(&[], "a_b1"), Some(1), "not reported yet");
+        assert_eq!(kills(&reports, "elsewhere"), None);
     }
 }

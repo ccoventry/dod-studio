@@ -38,8 +38,13 @@
 //! (`pipe_security`). Off with `GOLDSRC_HOOKS_REMOTE=0`, like the command
 //! pipe: both are Studio talking to the game.
 
-// The pipe itself is 32-bit only; a host build compiles the rest for the tests.
-#![cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+#![cfg_attr(
+    not(target_arch = "x86"),
+    allow(
+        dead_code,
+        reason = "the pipe itself is 32-bit only; a host build compiles the rest for the tests"
+    )
+)]
 
 use std::ffi::{CStr, c_char};
 use std::sync::OnceLock;
@@ -326,13 +331,10 @@ mod server {
         ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, FlushFileBuffers, PIPE_ACCESS_OUTBOUND, WriteFile,
+        FlushFileBuffers, PIPE_ACCESS_OUTBOUND, WriteFile,
     };
     use windows_sys::Win32::System::IO::CancelSynchronousIo;
-    use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-    };
+    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
     use super::{
@@ -389,24 +391,16 @@ mod server {
 
     /// Makes the pipe `name`, open to `security`'s accounts on this PC only.
     /// `INVALID_HANDLE_VALUE` when it can't, or when anything else made the
-    /// name first (`FILE_FLAG_FIRST_PIPE_INSTANCE`): then nothing is served
-    /// rather than shared.
+    /// name first: then nothing is served rather than shared
+    /// ([`crate::pipe_server::make_one_instance`]).
     pub(super) fn make_pipe(name: &str, security: &crate::pipe_security::OwnerOnly) -> HANDLE {
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // Safety: a NUL-terminated name, plain flags and a descriptor that
-        // outlives the call.
-        unsafe {
-            CreateNamedPipeW(
-                wide.as_ptr(),
-                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                64 * 1024,
-                0,
-                0,
-                security.attributes(),
-            )
-        }
+        crate::pipe_server::make_one_instance(&crate::pipe_server::OneInstance {
+            name,
+            access: PIPE_ACCESS_OUTBOUND,
+            out_buffer_bytes: 64 * 1024,
+            in_buffer_bytes: 0,
+            security: Some(security),
+        })
     }
 
     /// One client at a time, one request per connection, on one pipe

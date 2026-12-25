@@ -8,8 +8,9 @@
 //! writes the plan to a file instead of patching a copy of each demo, and sends
 //! `ds_capture_batch start "<file>"` over the game's pipe (#413). For each demo
 //! the batch loads it with `viewdemo`, waits for the whole file to be read,
-//! runs the demo's init commands, then runs its timed commands on the demo
-//! player's clock. Where the patched demo would fast-forward to the next clip,
+//! runs the demo's init commands, goes back if the demo played past its first
+//! timed line meanwhile ([`late_load`]), then runs its timed commands on the
+//! demo player's clock. Where the patched demo would fast-forward to the next clip,
 //! the batch seeks there (`ds_demo_seek_to`'s stepped seek, #601). At the
 //! demo's `next` time it moves on to the next demo, and after the last one it
 //! runs the `end` commands.
@@ -34,7 +35,12 @@
 //! - `end <command>`: after the last demo (outside any section).
 //!
 //! Times are the demo player's clock, the one `ds_demo_seek_to` takes. Lines
-//! starting with `//` and blank lines are skipped.
+//! starting with `//` and blank lines are skipped, but for one:
+//!
+//! - `//check <size>:<modified>`: the demo's file as Studio last saw it
+//!   ([`DemoStamp`]): one that is another file on its turn is skipped
+//!   (#1978). A comment to an older hook DLL, which refuses a file with any
+//!   other line it doesn't know.
 //!
 //! ## Going back in one demo (#1085)
 //!
@@ -56,11 +62,14 @@
 //!
 //! Commands and [`poll`] run on the game's main thread.
 
+mod late_load;
+
 use lock_recover::lock_or_recover;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use crate::demo_check::{self, DemoStamp};
 use crate::names::console_name;
 // The same waits as the review's (#1994): a demo that hasn't loaded in
 // `LOAD_TIMEOUT` has its load stopped and is skipped.
@@ -113,6 +122,8 @@ pub(crate) struct DemoPlan {
     /// Sorted by time within each pass (each ending at a `back`); lines at
     /// one time keep the file's order.
     pub entries: Vec<Entry>,
+    /// The file Studio checked; `None` from a Studio that doesn't say.
+    pub handed: Option<DemoStamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -167,6 +178,12 @@ pub(crate) fn parse(text: &str) -> Result<Plan, String> {
     for (i, line) in lines.enumerate() {
         let number = i + 2;
         let trimmed = line.trim();
+        if let Some(stamp) = trimmed.strip_prefix(demo_check::BATCH_LINE) {
+            if let Some(demo) = plan.demos.last_mut() {
+                demo.handed = DemoStamp::parse(stamp);
+            }
+            continue;
+        }
         if trimmed.is_empty() || trimmed.starts_with("//") {
             continue;
         }
@@ -439,8 +456,8 @@ const HELD_ALONE: Duration = Duration::from_secs(10);
 /// has had no reader for [`HELD_ALONE`]. Only Studio's `go` ends a hold, so
 /// without this a Studio that closed or crashed would leave the game paused
 /// for good, and the next Studio's catch-up (#760) waits for the game to
-/// close. Without the pipe (`GOLDSRC_HOOKS_EVENTS=0`) there is no telling,
-/// so the hold stays.
+/// close. Without the pipe (`GOLDSRC_HOOKS_EVENTS=0`, or its name taken by
+/// another program, #2265) there is no telling, so the hold stays.
 pub(crate) fn studio_gone(pipe_in_use: bool, gone_for: Option<Duration>) -> bool {
     pipe_in_use && gone_for.is_some_and(|d| d >= HELD_ALONE)
 }
@@ -496,6 +513,9 @@ fn trace(line: &str) {
 }
 
 fn run(line: &str) -> bool {
+    #[cfg(test)]
+    let ok = tests::record_run(line);
+    #[cfg(not(test))]
     let ok =
         std::ffi::CString::new(format!("{line}\n")).is_ok_and(|l| crate::engine::client_cmd(&l));
     if !ok {
@@ -504,7 +524,8 @@ fn run(line: &str) -> bool {
     ok
 }
 
-/// Loads demo `at`, or ends the batch after the last.
+/// Loads demo `at`, or ends the batch after the last. One that isn't the
+/// file Studio checked any more is skipped (#1978).
 fn go_to(guard: &mut Option<Batch>, at: usize) {
     let Some(batch) = guard.as_mut() else { return };
     if at >= batch.plan.demos.len() {
@@ -513,6 +534,10 @@ fn go_to(guard: &mut Option<Batch>, at: usize) {
     }
     batch.at = at;
     let demo = batch.plan.demos[at].demo.clone();
+    if demo_check::changed(&demo, batch.plan.demos[at].handed) {
+        skip(guard, demo_check::CHANGED.into());
+        return;
+    }
     let dod = crate::texture_hires::game_dir();
     match crate::review_load::viewdemo_line(&dod.to_string_lossy(), &demo) {
         Ok(line) if run(line.trim_end()) => {
@@ -669,6 +694,7 @@ pub fn poll() {
             }
             let _ = crate::demo_seek::set_time_scale(1.0);
             let _ = crate::demo_seek::set_paused(false);
+            late_load::go_back(batch.at, &plan.entries, &c);
             // The window and the menu would be in every frame recorded.
             crate::studio_panel::close_for_playback();
             batch.phase = Phase::Playing {
@@ -736,9 +762,10 @@ pub fn poll() {
                 };
                 return;
             }
-            // Without the events pipe (`GOLDSRC_HOOKS_EVENTS=0`) Studio can't
-            // hear the wait, so it never answers: the lead-in plays on as
-            // before, and Studio's late-start check stays the net.
+            // Without the events pipe (`GOLDSRC_HOOKS_EVENTS=0`, or its name
+            // taken, #2265) Studio can't hear the wait, so it never answers:
+            // the lead-in plays on as before, and Studio's late-start check
+            // stays the net.
             if wait_for_recording && crate::events::pipe_in_use() {
                 // Paused in the same frame the clip's AUDIO_SYNC echo was
                 // queued, so Studio can't have answered this wait yet: a

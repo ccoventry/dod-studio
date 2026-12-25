@@ -61,6 +61,7 @@ pub mod engine;
 pub mod entity_counts;
 pub mod entity_trim;
 pub mod game_dir;
+pub mod handed_demos;
 pub mod highlevel;
 pub mod launch_settings;
 pub mod le_bytes;
@@ -100,7 +101,7 @@ pub use map_text::{MapText, TextSelection, TextStats, hide_map_text, map_text};
 pub use engine::{PatchStage, StreamPatcher};
 
 pub use builder::{
-    TakeLinksGuard, WorkspaceGuard, build_batch_queue, build_watch_queue,
+    TakeLinksGuard, WorkspaceGuard, batch_capture_links, build_batch_queue, build_watch_queue,
     estimate_batch_capture_blocks, playdemo_safe_stem, spawn_patch_batch,
 };
 

@@ -165,6 +165,12 @@
 //!   starts from 0, not the last demo's count (#1983). Every engine build,
 //!   7561 included. On by default;
 //!   `GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET=0` turns it off.
+//! - `demo_old_updates`: `viewdemo` plays through a long stall in a recorder's
+//!   connection, where the server named a packet it no longer had and
+//!   `Core.dll` built on it: the game stopped with "Server disconnected"
+//!   (#2297). A packet that still comes up short of entities is stored with
+//!   the ones it has. On by default; `GOLDSRC_HOOKS_DEMO_OLD_UPDATES=0` turns
+//!   it off.
 //! - `spectator_chase_pvs`: an HLTV demo's chase cameras draw the players and
 //!   models around them, which the engine culled from the map's origin
 //!   (issue #918), with `ds_spec_fix_chase_culling` (on by default, a fault
@@ -330,6 +336,9 @@
 //! starting value, but the launch line is the better route: it is visible in
 //! the command that started the session.
 
+// Every `allow` says why it is there (#2034).
+#![warn(clippy::allow_attributes_without_reason)]
+
 mod anim_fix;
 mod batch;
 mod batch_end;
@@ -358,12 +367,14 @@ mod debug;
 mod debug_texture;
 mod decals;
 mod demo_bar_progress;
+mod demo_check;
 mod demo_console_keys;
 mod demo_damage;
 mod demo_directory_reset;
 mod demo_file;
 mod demo_list_folders;
 mod demo_locate;
+mod demo_old_updates;
 mod demo_other_drives;
 mod demo_player_file;
 mod demo_reload;
@@ -443,6 +454,9 @@ mod particle_hide;
 mod patch;
 mod pe;
 mod pipe_security;
+mod pipe_server;
+#[cfg(test)]
+mod pipe_squatter;
 mod player_crosshair;
 mod player_info;
 mod player_names;
@@ -613,6 +627,13 @@ unsafe extern "system" fn worker_thread(_lp_param: *mut std::ffi::c_void) -> u32
     // directory, so on unless asked not to.
     demo_directory_reset::ENABLED.store(
         env_flag("GOLDSRC_HOOKS_DEMO_DIRECTORY_RESET", true),
+        Ordering::Relaxed,
+    );
+    // Changes only a demo recorded through such a stall, one with a packet
+    // short of entities, and Studio's repaired copies, so on unless asked not
+    // to.
+    demo_old_updates::ENABLED.store(
+        env_flag("GOLDSRC_HOOKS_DEMO_OLD_UPDATES", true),
         Ordering::Relaxed,
     );
     // `ds_spec_fix_chase_culling` decides; see the comment above.
