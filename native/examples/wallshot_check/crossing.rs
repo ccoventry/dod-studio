@@ -30,7 +30,7 @@ const SOLID_BRUSH_CLASSES: &[&str] = &[
     "momentary_rot_button",
 ];
 /// The offsets `gap` tries, in units.
-pub const GAP_STEPS: [u32; 13] = [1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 48, 64];
+pub const GAP_STEPS: [u32; 16] = [1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 96];
 /// How many directions around the bullet's line it tries them in.
 const GAP_TURNS: u32 = 16;
 /// How far before and after the solid the shifted lines run too.
@@ -38,6 +38,8 @@ const GAP_PAD: f32 = 4.0;
 /// How far a hole may be from the solid's own far side: holes come in eighths
 /// of a unit, and the bullet's line is off by the players' own positions.
 const HOLE_REACH: f32 = 10.0;
+/// How far past the hole to look for the solid's far side.
+const PAST_HOLE: f32 = 128.0;
 /// `func_breakable`'s `material` for glass and unbreakable glass. It is 0,
 /// glass, when the map leaves it out.
 const GLASS: [i32; 2] = [0, 7];
@@ -100,8 +102,8 @@ pub struct Crossing {
 #[derive(Clone, Debug)]
 pub struct Crossed {
     pub crossing: Crossing,
-    /// How far along its side, at the least, the solid ends: small at an edge.
-    /// None past the widest step.
+    /// How far from the bullet's line, at the least, the solid ends: small at
+    /// an edge. None past the widest step.
     pub gap: Option<u32>,
     /// What it is: the class, how it is drawn and its far side's texture.
     pub label: String,
@@ -247,15 +249,17 @@ impl<'a> CrossMap<'a> {
     }
 
     /// What a bullet from `eyes` had gone through when it left its mark at
-    /// `hole`: the solid that ends nearest to the hole.
+    /// `hole`: the solid that ends nearest to the hole. A solid that only
+    /// starts there was not gone through: another bullet stopped on its front.
     pub fn crossed(&self, live: &Live, eyes: Point, hole: Point) -> Option<Crossed> {
         let (way, length) = toward(eyes, hole);
-        let end = moved(hole, way, HOLE_REACH);
+        let end = moved(hole, way, PAST_HOLE);
         let off = |c: &Crossing| (c.to - length).abs();
         let crossing = self
             .crossings(live, eyes, end)
             .into_iter()
-            .filter(|c| off(c) <= HOLE_REACH || (c.from..=c.to).contains(&length))
+            .filter(|c| c.from < length - 1.0)
+            .filter(|c| off(c) <= HOLE_REACH || c.to > length)
             .min_by(|x, y| off(x).total_cmp(&off(y)))?;
         let gap = self.gap(live, eyes, way, &crossing);
         let label = self.label(live, &crossing, moved(eyes, way, crossing.to), way);
@@ -266,10 +270,11 @@ impl<'a> CrossMap<'a> {
         })
     }
 
-    /// How far away, at the least, the solid the line crosses ends: how far it
-    /// can slide along the solid's near or far side until it meets nothing
-    /// that hides. Sliding it straight sideways instead would run a slanted
-    /// line out of a thin wall that goes on.
+    /// How far away the solid the line crosses ends, at the least. The line
+    /// slides along the solid's near and far side until it meets nothing that
+    /// hides: straight sideways, a slanted line would leave a thin wall that
+    /// goes on. What counts is how far that took it across its own way: along
+    /// the side, a slanted line past a wall's end would seem deep in it.
     fn gap(&self, live: &Live, a: Point, way: Point, crossing: &Crossing) -> Option<u32> {
         let from = moved(a, way, crossing.from - GAP_PAD);
         let to = moved(a, way, crossing.to + GAP_PAD);
@@ -282,17 +287,24 @@ impl<'a> CrossMap<'a> {
             ),
             self.side(live, crossing, moved(a, way, crossing.to), way),
         ];
-        GAP_STEPS.into_iter().find(|step| {
-            sides.iter().any(|normal| {
-                let (right, up) = across(*normal);
-                (0..GAP_TURNS).any(|turn| {
-                    let angle = turn as f32 / GAP_TURNS as f32 * std::f32::consts::TAU;
-                    let (x, y) = (angle.cos() * *step as f32, angle.sin() * *step as f32);
-                    let shift = |p: Point| moved(moved(p, right, x), up, y);
+        let mut least: Option<f32> = None;
+        for normal in sides {
+            let (right, up) = across(normal);
+            for turn in 0..GAP_TURNS {
+                let angle = turn as f32 / GAP_TURNS as f32 * std::f32::consts::TAU;
+                let along = moved(right.map(|x| x * angle.cos()), up, angle.sin());
+                let open = GAP_STEPS.into_iter().find(|step| {
+                    let shift = |p: Point| moved(p, along, *step as f32);
                     !self.hidden(live, shift(from), shift(to))
-                })
-            })
-        })
+                });
+                if let Some(step) = open {
+                    let sideways = moved(along, way, -dot(along, way));
+                    let by = dot(sideways, sideways).sqrt() * step as f32;
+                    least = Some(least.map_or(by, |least| least.min(by)));
+                }
+            }
+        }
+        least.map(|by| by.round() as u32)
     }
 
     /// Which way the solid's side at `p` looks, or `way` where it has no face.

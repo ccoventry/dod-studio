@@ -189,17 +189,26 @@ fn a_slanted_shot_through_a_thin_walls_middle_is_far_from_its_edge() {
         let hole = [104.0, 4.0 * slant, 0.0];
         let found = map.crossed(&Live::new(), eyes, hole).expect("the wall");
         assert_eq!(found.gap, None, "{degrees} degrees");
-        // Leaving 10 from its end it is near the edge at any angle; the steepest
-        // one went in 25 from it.
-        let along = |p: Point| [p[0], p[1] + 490.0 - 4.0 * slant, p[2]];
+        // Leaving 3 from its end it is near the edge at any angle.
+        let along = |p: Point| [p[0], p[1] + 497.0 - 4.0 * slant, p[2]];
         let found = map
             .crossed(&Live::new(), along(eyes), along(hole))
             .expect("the wall's end");
         assert!(
-            found.gap.is_some_and(|g| g <= 32),
+            found.gap.is_some_and(|g| g <= 6),
             "{degrees} degrees: {:?}",
             found.gap
         );
+    }
+}
+
+#[test]
+fn a_hole_on_a_solids_front_is_no_bullet_through_it() {
+    let bsp = map_of(&[vec![wall()]]);
+    let map = CrossMap::new(&bsp, &[]);
+    for x in [99.5, 100.0, 100.5] {
+        let found = map.crossed(&Live::new(), EYES, [x, 0.0, 0.0]);
+        assert!(found.is_none(), "{x}: {found:?}");
     }
 }
 
@@ -216,7 +225,7 @@ fn a_shot_across_a_walls_corner_is_near_the_edge_on_either_side() {
         .crossed(&Live::new(), [0.0, -95.0, 0.0], [105.0, -200.0, 0.0])
         .expect("the corner");
     assert!((found.crossing.to - found.crossing.from - 7.07).abs() < 0.1);
-    assert_eq!(found.gap, Some(6));
+    assert_eq!(found.gap, Some(4));
 }
 
 #[test]
