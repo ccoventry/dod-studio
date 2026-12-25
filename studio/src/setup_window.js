@@ -267,7 +267,11 @@ export function createSetupWindow(deps) {
     const on = (id, fn) => contentEl.querySelector(`#${id}`)?.addEventListener('click', fn);
     on('setup-hl-browse', () => deps.pickHl());
     contentEl.querySelector('#setup-game-folder')
-      ?.addEventListener('change', (e) => deps.setGameFolder(e.target.value));
+      ?.addEventListener('change', async (e) => {
+        await deps.setGameFolder(e.target.value);
+        // A warning about the folder is the step's last line, below this list.
+        contentEl.querySelector('.setup-note.warn:last-child')?.scrollIntoView({ block: 'nearest' });
+      });
     on('setup-hl-language-show', () => deps.showLanguageFile());
     on('setup-hl-movie-copy', () => deps.openMovieCopy());
     on('setup-hlae-browse', () => deps.pickHlae());
