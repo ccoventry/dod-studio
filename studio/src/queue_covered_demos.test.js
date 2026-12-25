@@ -221,6 +221,16 @@ describe('a scan adding demos (settleAdded)', () => {
         expect(w.streaks[1].curation).toBe('Skip');
         expect(w.streaks[1].notes).toMatch(/own[^]*n/);
       });
+
+      it('and where the first work set aside had none, which the log says of the mark left out', async () => {
+        const one = demoOf('m1', [1], { damage: { bytes_unread: 400 }, setAside: [highlightOf(2, { status: 'Captured' })] });
+        const [two, w] = [damaged(), whole()];
+        const t = setup([one, two, w], { isBroughtIn: broughtIn(w, { curation: 'Skip', notes: 'saved' }) });
+        await t.copies.settleAdded([w]);
+        expect(w.streaks[1]).toMatchObject({ curation: 'Skip', status: 'Captured' });
+        expect(w.streaks[1].notes).toMatch(/saved[^]*n/);
+        expect(t.logs.join('\n')).toMatch(/kept its own Review mark over the work set aside earlier.*Review: Keep/);
+      });
     });
   });
 

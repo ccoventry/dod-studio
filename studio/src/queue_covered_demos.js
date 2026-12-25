@@ -209,8 +209,8 @@ export function createQueueCoveredDemos({
   }
 
   /** Moves one leaving demo's work. `added`: the scan's demos, if one asked;
-   *  `claimed`: the staying highlights that already took a project demo's
-   *  marks in this pass. Returns on how many highlights some moved (`moved`),
+   *  `claimed`: the staying highlights that a project demo's work already
+   *  reached in this pass. Returns on how many highlights some moved (`moved`),
    *  some stayed behind (`keptOut`) and a status replaced the staying one's
    *  (`overruled`), moveOne's log lines (`workLines`), and whether a captured
    *  take now points at the staying copy (`takesMoved`). */
@@ -290,8 +290,9 @@ export function createQueueCoveredDemos({
   /** Moves the work set aside with `row` onto `copy` (#1972), after the row's
    *  own work if the row left. Marks brought in from the saved ones as `copy`
    *  was added give way to it, as to a row's own work (movePlan, whose
-   *  `claimed` it shares). When the row's own work came first and had no mark
-   *  or Kill Range, the saved one filled that in and stays. */
+   *  `claimed` it shares). When the work that came first, the row's own or
+   *  set aside, had no mark or Kill Range, the saved one filled that in and
+   *  stays. */
   function giveBackSetAside({ row, copy }, added, claimed) {
     const { name, keepers: [copyName] } = namesFor({ demo: row, keepers: [copy] });
     if (getDemos().includes(row) && (isHeld() || demoJobOf(row))) {

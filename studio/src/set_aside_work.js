@@ -26,8 +26,9 @@ function inKillsOf(to, { from, start_index, end_index }) {
  * Applies `result` (matchRescanHighlights' or matchSplitHighlights') for the
  * highlights of `original`. Returns old uid -> new uid for the take index.
  * `isSaved(to)`: its marks were only just brought in from the saved ones, and
- * give way to the first work that meets them. Each of `result.joined` gets moveWork's `behind`, `overruled` and
- * `gaveWay`, for the activity log. Callers redraw both lists' highlights.
+ * give way to the first work that meets them. Each of `result.joined` gets
+ * moveWork's `behind`, `overruled` and `gaveWay`, for the activity log. Callers
+ * redraw both lists' highlights.
  */
 export function applyMatchedWork(original, result, { isSaved = () => false } = {}) {
   const renames = applyCarriedWork(original, result.carried);
