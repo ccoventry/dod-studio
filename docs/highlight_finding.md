@@ -125,7 +125,7 @@ this leaves open:
   distance, so 16 of 17 is not a rate for all 102. On the first 32, where the faults were found, 6 of its 7
   walls are now right and no kill judged see-through or open is one.
 - **The wall that looked like a corner** is a wall on the map: the corner in the picture is about 8 units away,
-  but 7 units behind it the same block goes on, to 49 units. The table keeps the blind verdict. The sure
+  but from there the same block goes on 7 units deeper, to 49 units. The table keeps the blind verdict. The sure
   corner among the first 32 that the script calls a wall is one too: the opening ends 20 units above the hole.
 - **12 to 15 units is a toss-up**: of the 7 kills there in both sets, 3 were judged a wall and 4 a corner. The
   judge drew the line at about 12, and 2 of the 3 are one player's shots through the same board. Only 11 of
@@ -138,8 +138,9 @@ this leaves open:
 - **Shot-out things.** The script now leaves out what broke at least 0.25 s before the kill. In the benchmark
   demo a breakable leaves the snapshot in the packet that carries the server's break message
   (`TE_BREAKMODEL`, with its place and size). A player's demo also lacks what is out of view, so there only
-  that message counts; in an HLTV demo a missing entity does too. This has not run on real maps yet, and the
-  numbers above are from before it.
+  that message counts, and a break out of the player's range is missed. An HLTV demo is sent everything, so
+  there a missing breakable counts as gone. This has not run on real maps yet, and the numbers above are from
+  before it.
 
 ## Alternatives checked
 
