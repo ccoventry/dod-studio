@@ -10,6 +10,7 @@ use dem::nbit_num;
 use dem::types::{
     Delta, EngineMessage, FrameData, MessageData, NetMessage, SvcClientData, SvcHltv, SvcTime,
 };
+use std::collections::BTreeSet;
 
 /// The packet every entity update and client data of `demo` names, by the
 /// naming packet's sequence number.
