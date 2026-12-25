@@ -9,14 +9,18 @@
 //! take. Not captured, so never rendered or deleted automatically, the same
 //! as a clip Cancel cut short (#1081).
 //!
-//! The audio is the yardstick rather than the batch's planned record span:
-//! the plan converts frames to seconds by the demo's average frame rate
-//! (the scanner only times the demo's opening frames), which is off by the
-//! recorder's frame-rate swings. Measured on a real 300 fps take: planned
-//! 18.49 s, video and audio both 19.33 s.
+//! The audio is the yardstick because it measures what HLAE actually ran.
+//! The batch's planned record span is the fallback: since #1084 it is on
+//! the `viewdemo` clock, and plans match their takes to within a frame
+//! (`capture_engine::clip_verdict`, #1398: 16.75 s of 16.76 s). A take with no sound at
+//! all (the game's sound export was off, #2300) has no audio to measure, so
+//! its video is held to the plan instead, with the same slack `take_plan`'s
+//! length check allows; a take with neither is not judged.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+use super::take_plan::TakePlan;
 
 /// How much shorter than its audio a take's video may be and still count as
 /// whole: a tenth, and never less than half a second, so a frame or two at
@@ -25,11 +29,27 @@ use std::path::{Path, PathBuf};
 pub const SHORT_SHARE: f64 = 0.1;
 pub const SHORT_MIN_SECONDS: f64 = 0.5;
 
-/// A take whose video stops well before its audio, in seconds.
+/// A take whose video stops well before it should, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct ShortTake {
     pub video_secs: f64,
-    pub audio_secs: f64,
+    /// How long the video should run: its audio's length, or the plan's for
+    /// a take with no sound (#2300). Sent as `audio_secs`, the name the
+    /// Capture tab's Last Batch reads.
+    #[serde(rename = "audio_secs")]
+    pub expected_secs: f64,
+    /// Which of the two `expected_secs` is.
+    pub against: MeasuredAgainst,
+}
+
+/// What a take's video length is measured against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasuredAgainst {
+    /// The take's own `sound.wav`.
+    Sound,
+    /// The batch's plan for the block: the take has no sound (#2300).
+    Plan,
 }
 
 /// Whether `video` seconds against `audio` seconds is short. An unknown or
@@ -63,23 +83,39 @@ pub(crate) fn take_folders(block_folder: &Path) -> Vec<PathBuf> {
 }
 
 /// The take under `block_folder` (or the take folder itself) checked
-/// against its own audio, its video counted at `capture_fps` frames a
-/// second. `None` when it's whole or either length is unknown: an OBS take
-/// (audio inside a video whose frames aren't counted), an AGR take, no wav,
-/// or no capture rate.
-pub fn short_take(block_folder: &Path, capture_fps: i32) -> Option<ShortTake> {
+/// against its own audio, or against `plan` (the batch's plan for the
+/// block) when it has no wav (#2300), its video counted at `capture_fps`
+/// frames a second. `None` when it's whole or either length is unknown: an
+/// OBS take (audio inside a video whose frames aren't counted), an AGR take,
+/// no wav and no plan, or no capture rate.
+pub fn short_take(
+    block_folder: &Path,
+    capture_fps: i32,
+    plan: Option<&TakePlan>,
+) -> Option<ShortTake> {
     if capture_fps <= 0 {
         return None;
     }
     take_folders(block_folder).into_iter().find_map(|folder| {
         let frames = super::scanner::take_frame_count(&folder)?;
-        let audio_secs = wav_seconds(&super::scanner::take_wav(&folder)?)?;
+        let (expected_secs, against) = expected_length(&folder, plan)?;
         let video_secs = frames as f64 / f64::from(capture_fps);
-        is_short(video_secs, audio_secs).then_some(ShortTake {
+        is_short(video_secs, expected_secs).then_some(ShortTake {
             video_secs,
-            audio_secs,
+            expected_secs,
+            against,
         })
     })
+}
+
+/// How long the take in `folder` should run, in seconds: its wav's length,
+/// or the plan's video length when it has no wav. A wav whose header can't
+/// be read is not passed over for the plan: that take has sound, unread.
+fn expected_length(folder: &Path, plan: Option<&TakePlan>) -> Option<(f64, MeasuredAgainst)> {
+    match super::scanner::take_wav(folder) {
+        Some(wav) => wav_seconds(&wav).map(|secs| (secs, MeasuredAgainst::Sound)),
+        None => plan.map(|plan| (plan.video_length_secs(), MeasuredAgainst::Plan)),
+    }
 }
 
 /// How much of the file to read looking for the `fmt ` and `data` chunks:
@@ -316,18 +352,79 @@ mod tests {
         // 30 frames at 10 fps: 3 s of video against 10 s of audio.
         bmp_take(&block.path().join("take0000"), 30, 10.0);
         assert_eq!(
-            short_take(block.path(), 10),
+            short_take(block.path(), 10, None),
             Some(ShortTake {
                 video_secs: 3.0,
-                audio_secs: 10.0
+                expected_secs: 10.0,
+                against: MeasuredAgainst::Sound,
             })
         );
         // No capture rate: not judged.
-        assert_eq!(short_take(block.path(), 0), None);
+        assert_eq!(short_take(block.path(), 0, None), None);
 
         let whole = Scratch::new("take_length_bmp_whole");
         bmp_take(&whole.path().join("take0000"), 30, 3.0);
-        assert_eq!(short_take(whole.path(), 10), None);
+        assert_eq!(short_take(whole.path(), 10, None), None);
+    }
+
+    /// A plan `secs` long, recorded at real time.
+    fn plan(secs: f64) -> TakePlan {
+        TakePlan {
+            length_secs: secs,
+            kill_offsets_secs: Vec::new(),
+            sped_up: Vec::new(),
+        }
+    }
+
+    /// A frame sequence HLAE wrote with its sound off (#2300).
+    fn no_sound_bmp_take(take: &Path, frames: usize) {
+        let stream = take.join("all");
+        std::fs::create_dir_all(&stream).unwrap();
+        for i in 0..frames {
+            std::fs::write(stream.join(format!("{i:05}.bmp")), b"bmp").unwrap();
+        }
+    }
+
+    /// #2300: with no sound to measure, a take is held to its plan, and
+    /// says so.
+    #[test]
+    fn a_take_with_no_sound_is_checked_against_its_plan() {
+        let block = Scratch::new("take_length_silent_plan");
+        // 30 frames at 10 fps: 3 s of video against a 10 s plan.
+        no_sound_bmp_take(&block.path().join("take0000"), 30);
+        assert_eq!(
+            short_take(block.path(), 10, Some(&plan(10.0))),
+            Some(ShortTake {
+                video_secs: 3.0,
+                expected_secs: 10.0,
+                against: MeasuredAgainst::Plan,
+            })
+        );
+        // Within the slack of a 3.2 s plan: whole.
+        assert_eq!(short_take(block.path(), 10, Some(&plan(3.2))), None);
+        // Longer than the plan is never short.
+        assert_eq!(short_take(block.path(), 10, Some(&plan(1.0))), None);
+    }
+
+    /// A take whose wav can't be read still has sound: it is not held to
+    /// the plan in its place, so unread sound never marks it partial.
+    #[test]
+    fn a_take_whose_wav_cant_be_read_is_not_held_to_the_plan() {
+        let block = Scratch::new("take_length_unread_wav");
+        let take = block.path().join("take0000");
+        // 30 frames at 10 fps: 3 s of video, which a 10 s plan would call short.
+        no_sound_bmp_take(&take, 30);
+        std::fs::write(take.join("sound.wav"), b"not a wav header at all").unwrap();
+        assert_eq!(short_take(block.path(), 10, Some(&plan(10.0))), None);
+    }
+
+    /// A take with sound is measured against its sound, never the plan, even
+    /// when the plan says it should be longer.
+    #[test]
+    fn a_take_with_sound_is_never_held_to_the_plan() {
+        let block = Scratch::new("take_length_sound_not_plan");
+        bmp_take(&block.path().join("take0000"), 30, 3.0);
+        assert_eq!(short_take(block.path(), 10, Some(&plan(10.0))), None);
     }
 
     #[test]
@@ -337,16 +434,16 @@ mod tests {
         let stream = block.path().join("take0000").join("all");
         std::fs::create_dir_all(&stream).unwrap();
         std::fs::write(stream.join("video.mp4"), b"not counted").unwrap();
-        assert_eq!(short_take(block.path(), 60), None);
-        // Frames but no audio.
+        assert_eq!(short_take(block.path(), 60, Some(&plan(10.0))), None);
+        // Frames but no audio, and no plan to hold them to.
         let silent = Scratch::new("take_length_no_wav");
         let stream = silent.path().join("take0000").join("all");
         std::fs::create_dir_all(&stream).unwrap();
         std::fs::write(stream.join("00000.bmp"), b"bmp").unwrap();
-        assert_eq!(short_take(silent.path(), 60), None);
+        assert_eq!(short_take(silent.path(), 60, None), None);
         // Nothing there at all.
         let empty = Scratch::new("take_length_empty");
-        assert_eq!(short_take(empty.path(), 60), None);
+        assert_eq!(short_take(empty.path(), 60, Some(&plan(10.0))), None);
     }
 
     #[test]
@@ -360,7 +457,7 @@ mod tests {
         std::fs::write(take.join("all").join("video.avi"), avi).unwrap();
         std::fs::write(take.join("sound.wav"), wav(4.0)).unwrap();
         assert_eq!(
-            short_take(block.path(), 300).map(|s| s.video_secs),
+            short_take(block.path(), 300, None).map(|s| s.video_secs),
             Some(0.0)
         );
     }
@@ -384,10 +481,10 @@ mod tests {
                 "{name}: {:?} frames, audio {:?} s, short: {:?}",
                 super::super::scanner::take_frame_count(&take),
                 super::super::scanner::take_wav(&take).and_then(|w| wav_seconds(&w)),
-                short_take(block, 300)
+                short_take(block, 300, None)
             );
         }
-        assert_eq!(short_take(&full, 300), None);
-        assert!(short_take(&cut, 300).is_some());
+        assert_eq!(short_take(&full, 300, None), None);
+        assert!(short_take(&cut, 300, None).is_some());
     }
 }

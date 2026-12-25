@@ -195,10 +195,77 @@ pub(super) fn threads_per_process(available: Option<usize>, max_concurrent: usiz
     }
 }
 
+/// The silent track a take with no sound renders with (#2300): FFmpeg's
+/// `anullsrc` as an input, at the format of HLAE's own `sound.wav`, 22,050 Hz
+/// stereo (`docs/hlae_protocols.md`), so the clip's sound track reads like
+/// every other take's. The source never ends by itself: the render's
+/// `-shortest` ends it with the picture, and [`silent_track_secs`] bounds it
+/// too where the picture's length is known, so an FFmpeg whose `-shortest`
+/// missed the picture's end could not write sound until the drive fills.
+pub(super) const SILENT_TRACK: [&str; 4] = ["-f", "lavfi", "-i", "anullsrc=r=22050:cl=stereo"];
+
+/// The bytes of [`SILENT_TRACK`] in an uncompressed render: 16-bit PCM at
+/// 22,050 Hz stereo, for as long as `frame_count` frames at `fps` (#2300).
+pub(super) fn silent_track_bytes(frame_count: usize, fps: u32) -> u64 {
+    const BYTES_PER_SECOND: u64 = 22_050 * 2 * 2;
+    if fps == 0 {
+        return 0;
+    }
+    (frame_count as u64 * BYTES_PER_SECOND).div_ceil(u64::from(fps))
+}
+
+/// How long a take with no sound's silent track may run: its picture's
+/// length plus a second, which `-shortest` then trims to the picture.
+/// The length is the larger of the row's frame count and the frames on disk
+/// now: a scan can stage a take that is still being written, and a Queued
+/// row keeps its count across later scans, so the row's count alone could
+/// cut the render short. The picture's rate is the one a frame sequence is
+/// read at, or a video's own from its AVI header (HLAE writes a video take
+/// as an AVI). `None` where either is unknown: no frames counted (an
+/// autosave-recovered stub whose take is gone) or an unreadable header, and
+/// `-shortest` alone ends the track.
+fn silent_track_secs(clip: &ClipData, fps: u32) -> Option<f64> {
+    let stream = Path::new(&clip.take_folder).join(&clip.img_folder);
+    let frames = clip
+        .frame_count
+        .max(crate::hlcr::scanner::stream_frame_count(&stream));
+    if frames == 0 {
+        return None;
+    }
+    let rate = match clip.video_file.as_deref() {
+        None => f64::from(fps),
+        Some(video) => {
+            let (rate, scale) = crate::hlcr::scanner::avi_frame_rate(&stream.join(video))?;
+            f64::from(rate) / f64::from(scale)
+        }
+    };
+    (rate > 0.0).then(|| frames as f64 / rate + 1.0)
+}
+
+/// The input that gives a render its sound: the take's wav, or
+/// [`SILENT_TRACK`] for a take with no sound, bounded by
+/// [`silent_track_secs`]. `None` for an OBS take, whose sound is in its
+/// video.
+fn sound_input(clip: &ClipData, fps: u32) -> Option<Vec<String>> {
+    match clip.wav_file.as_deref() {
+        Some(wav) => Some(vec!["-i".to_string(), wav.to_string()]),
+        None if clip.has_no_sound => {
+            let mut args = Vec::new();
+            if let Some(secs) = silent_track_secs(clip, fps) {
+                args.extend(["-t".to_string(), format!("{secs:.3}")]);
+            }
+            args.extend(SILENT_TRACK.map(str::to_string));
+            Some(args)
+        }
+        None => None,
+    }
+}
+
 /// The input arguments for a take's shape: a BMP sequence or a video per
 /// stream folder, one picture or the HUD's colour and alpha pair, with its
-/// wav or (an OBS take) the audio already in the video. Paths are relative:
-/// FFmpeg runs in the take folder.
+/// wav, a silent track (a take with no sound, #2300) or (an OBS take) the
+/// audio already in the video. Paths are relative: FFmpeg runs in the take
+/// folder.
 ///
 /// `-framerate` is given only for a BMP sequence. It tells FFmpeg how to
 /// interpret an untimed image sequence; a video carries its own timing, and
@@ -206,15 +273,20 @@ pub(super) fn threads_per_process(available: Option<usize>, max_concurrent: usiz
 /// take cannot suffer the FPS mismatch that BMP takes can — there is no
 /// second number to disagree with.
 ///
-/// The wav `expect`s hold because `check_inputs` refuses a HUD take
-/// without one, and the scanner never admits a BMP take without one
-/// (`take_shape_is_renderable`).
-pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
+/// The sound `expect`s hold because `check_inputs` refuses a HUD take
+/// without a wav unless it has no sound at all, and the scanner admits a
+/// BMP take only on the same terms (`take_shape_is_renderable`).
+pub(super) fn input_args(clip: &ClipData, fps: u32) -> Vec<String> {
     // The alpha half of a HUD pair, as the scanner recorded it. Older autosaves
     // predate the field, so fall back to the literal the renderer used to
     // hardcode — that is exactly what those takes were scanned as.
     let alpha_folder = clip.alpha_folder.as_deref().unwrap_or("hudalpha");
     let is_hud = clip.clip_type == ClipType::HudOnly;
+    let sound_args = sound_input(clip, fps);
+    let sound: Option<Vec<&str>> = sound_args
+        .as_ref()
+        .map(|args| args.iter().map(String::as_str).collect());
+    let fps = &fps.to_string();
     let mut args: Vec<String> = Vec::new();
     let mut push = |items: &[&str]| args.extend(items.iter().map(|s| s.to_string()));
 
@@ -222,21 +294,14 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
         if is_hud {
             #[expect(
                 clippy::expect_used,
-                reason = "the clip was checked for a wav file earlier in this build"
+                reason = "the clip was checked for a wav file or no sound earlier in this build"
             )]
-            let wav = clip
-                .wav_file
-                .as_deref()
-                .expect("validated by check_inputs: HUD clips require a wav");
+            let sound = sound.expect("validated by check_inputs: HUD clips require a wav or none");
             let hud_color_input = format!("{}/{}", clip.img_folder, video);
             let hud_alpha_input = format!("{}/{}", alpha_folder, video);
+            push(&["-i", &hud_color_input, "-i", &hud_alpha_input]);
+            push(&sound);
             push(&[
-                "-i",
-                &hud_color_input,
-                "-i",
-                &hud_alpha_input,
-                "-i",
-                wav,
                 "-filter_complex",
                 HUD_ALPHA_MERGE_TO_HUD,
                 "-map",
@@ -244,9 +309,10 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
                 "-map",
                 "2:a",
             ]);
-        } else if let Some(wav) = clip.wav_file.as_deref() {
+        } else if let Some(sound) = sound {
             let video_input = format!("{}/{}", clip.img_folder, video);
-            push(&["-i", &video_input, "-i", wav]);
+            push(&["-i", &video_input]);
+            push(&sound);
         } else {
             // An OBS take: the video already carries its own audio stream, so
             // there is nothing to mux against. A single input with no `-map`
@@ -258,12 +324,9 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
     } else if is_hud {
         #[expect(
             clippy::expect_used,
-            reason = "the clip was checked for a wav file earlier in this build"
+            reason = "the clip was checked for a wav file or no sound earlier in this build"
         )]
-        let wav = clip
-            .wav_file
-            .as_deref()
-            .expect("validated by check_inputs: HUD clips require a wav");
+        let sound = sound.expect("validated by check_inputs: HUD clips require a wav or none");
         let hud_color_input = format!("{}/%05d.bmp", clip.img_folder);
         let hud_alpha_input = format!("{}/%05d.bmp", alpha_folder);
         push(&[
@@ -285,8 +348,9 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             fps,
             "-i",
             &hud_alpha_input,
-            "-i",
-            wav,
+        ]);
+        push(&sound);
+        push(&[
             "-filter_complex",
             HUD_ALPHA_MERGE_TO_HUD,
             "-map",
@@ -297,12 +361,10 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
     } else {
         #[expect(
             clippy::expect_used,
-            reason = "the clip was checked for a wav file earlier in this build"
+            reason = "the scanner admits a BMP take only with a wav or no sound at all"
         )]
-        let wav = clip
-            .wav_file
-            .as_deref()
-            .expect("admitted by take_shape_is_renderable: BMP takes require a wav");
+        let sound =
+            sound.expect("admitted by take_shape_is_renderable: BMP takes have a wav or no sound");
         let img_input = format!("{}/%05d.bmp", clip.img_folder);
         push(&[
             // Skip probe/analyze on known BMP sequences.
@@ -314,9 +376,8 @@ pub(super) fn input_args(clip: &ClipData, fps: &str) -> Vec<String> {
             fps,
             "-i",
             &img_input,
-            "-i",
-            wav,
         ]);
+        push(&sound);
     }
     args
 }
@@ -338,7 +399,7 @@ pub(super) struct FfmpegArgs<'a> {
 impl FfmpegArgs<'_> {
     pub(super) fn to_args(&self) -> Vec<String> {
         let mut args: Vec<String> = vec!["-y".to_string(), "-hide_banner".to_string()];
-        args.extend(input_args(self.clip, &self.fps.to_string()));
+        args.extend(input_args(self.clip, self.fps));
         args.extend(self.encode.video_args.iter().map(|s| s.to_string()));
         args.extend(["-threads".to_string(), self.threads.to_string()]);
         args.extend(
@@ -384,570 +445,5 @@ pub(super) fn tag_args(tag: &str, file_ext: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    fn config(codec: RenderCodec, custom: &str) -> RenderConfig {
-        RenderConfig {
-            ffmpeg_path: "ffmpeg".to_string(),
-            source_folder: String::new(),
-            export_directories: Vec::new(),
-            fps: 300,
-            target_codec: codec,
-            custom_codec_args: custom.to_string(),
-            max_concurrent_renders: 1,
-            clip_tag: None,
-            resumable_renders: true,
-            live_thread_share: Default::default(),
-            segment_runners: Default::default(),
-        }
-    }
-
-    fn clip(
-        clip_type: ClipType,
-        img: &str,
-        wav: Option<&str>,
-        video: Option<&str>,
-        alpha: Option<&str>,
-    ) -> ClipData {
-        ClipData {
-            clip_name: None,
-            take_folder: String::new(),
-            clip_type,
-            img_folder: img.to_string(),
-            wav_file: wav.map(str::to_string),
-            base_name: "t".to_string(),
-            frame_count: 10,
-            width: 0,
-            height: 0,
-            date: "-".to_string(),
-            video_file: video.map(str::to_string),
-            alpha_folder: alpha.map(str::to_string),
-            partial: None,
-        }
-    }
-
-    fn encode_line(is_hud: bool, codec: RenderCodec, custom: &str) -> String {
-        let config = config(codec, custom);
-        let e = encode_settings(is_hud, &config).unwrap();
-        format!("{} {}", e.video_args.join(" "), e.file_ext)
-    }
-
-    /// ProRes renders through `prores_aw` with its numbered profiles
-    /// (#1854); `prores_ks` took about 3x as long.
-    #[test]
-    fn each_prores_choice_renders_with_prores_aw_and_its_own_profile() {
-        let args = |c: RenderCodec| prores_args(c).join(" ");
-        assert_eq!(
-            args(RenderCodec::ProRes),
-            "-c:v prores_aw -profile:v 3 -pix_fmt yuv422p10le"
-        );
-        assert_eq!(
-            args(RenderCodec::ProRes422),
-            "-c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le"
-        );
-        assert_eq!(
-            args(RenderCodec::ProResLt),
-            "-c:v prores_aw -profile:v 1 -pix_fmt yuv422p10le"
-        );
-        assert_eq!(
-            args(RenderCodec::ProRes4444),
-            "-c:v prores_aw -profile:v 4 -pix_fmt yuv444p10le"
-        );
-        assert_eq!(args(RenderCodec::DnxHr), "");
-    }
-
-    /// Both NVENC choices render at a constant QP of 15, which has no
-    /// bitrate ceiling, not `-cq 15`, which NVENC's VBR caps at about
-    /// 120 Mb/s at 1440p 300 fps (#1853).
-    #[test]
-    fn nvenc_renders_at_constant_qp_15_without_cq() {
-        for codec in [RenderCodec::NvencH264, RenderCodec::NvencHevc] {
-            let line = encode_line(false, codec, "");
-            assert!(line.contains(" -rc constqp -qp 15 "), "{codec:?}: {line}");
-            assert!(!line.contains("-cq"), "{codec:?}: {line}");
-        }
-    }
-
-    /// Every codec's encoder arguments and container: as renders ran them
-    /// before #1177 split `run_render_job` (captured from its command lines),
-    /// with ProRes through `prores_aw` (#1854) and NVENC at constant QP and
-    /// HEVC NVENC (#1853) since.
-    #[test]
-    fn each_codec_has_its_encoder_and_container() {
-        use RenderCodec::*;
-        let cases = [
-            (
-                NvencH264,
-                "-c:v h264_nvenc -preset p6 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p .mp4",
-            ),
-            (
-                NvencHevc,
-                "-c:v hevc_nvenc -preset p6 -tune hq -rc constqp -qp 15 -pix_fmt yuv420p -tag:v hvc1 .mp4",
-            ),
-            (
-                H264Software,
-                "-c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p .mp4",
-            ),
-            (
-                ProRes,
-                "-c:v prores_aw -profile:v 3 -pix_fmt yuv422p10le .mov",
-            ),
-            (
-                ProRes422,
-                "-c:v prores_aw -profile:v 2 -pix_fmt yuv422p10le .mov",
-            ),
-            (
-                ProResLt,
-                "-c:v prores_aw -profile:v 1 -pix_fmt yuv422p10le .mov",
-            ),
-            (
-                ProRes4444,
-                "-c:v prores_aw -profile:v 4 -pix_fmt yuv444p10le .mov",
-            ),
-            (
-                DnxHr,
-                "-c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p .mov",
-            ),
-            (HuffYuv, "-c:v huffyuv -pix_fmt yuv422p .avi"),
-            (Uncompressed, "-c:v rawvideo -pix_fmt yuyv422 .avi"),
-            (UncompressedRgb, "-c:v rawvideo -pix_fmt bgr24 .avi"),
-        ];
-        for (codec, expected) in cases {
-            assert_eq!(encode_line(false, codec, ""), expected, "{codec:?}");
-            // The HUD stream is always ProRes 4444 with alpha in a MOV.
-            assert_eq!(
-                encode_line(true, codec, ""),
-                "-c:v prores_ks -profile:v 4444 -pix_fmt yuva444p10le .mov",
-                "{codec:?}"
-            );
-        }
-        assert_eq!(
-            encode_line(false, Custom, "  -c:v   ffv1 -level 3 "),
-            "-c:v ffv1 -level 3 .mkv"
-        );
-    }
-
-    /// Each Uncompressed choice writes a format VEGAS 14 and 21 import
-    /// (#1739): YUY2, or plain RGB (BI_RGB, no FourCC); never planar
-    /// 4:2:2's Y42B, which they refuse. Skipped (passes) where no
-    /// FFmpeg runs.
-    #[test]
-    fn each_uncompressed_choice_writes_its_own_fourcc() {
-        let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
-            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
-            return;
-        };
-        // The video stream's BITMAPINFOHEADER: the `strf` after the `strh`
-        // whose type is `vids`; biBitCount at +14, biCompression at +16.
-        fn video_format(avi: &[u8]) -> ([u8; 4], u16) {
-            let find = |from: usize, tag: &[u8]| {
-                avi[from..]
-                    .windows(4)
-                    .position(|w| w == tag)
-                    .map(|i| from + i)
-            };
-            let mut at = 0;
-            let strh = loop {
-                let i = find(at, b"strh").expect("no video strh");
-                if &avi[i + 8..i + 12] == b"vids" {
-                    break i;
-                }
-                at = i + 4;
-            };
-            let bih = find(strh, b"strf").expect("no strf") + 8;
-            let bits = u16::from_le_bytes([avi[bih + 14], avi[bih + 15]]);
-            let compression = avi[bih + 16..bih + 20].try_into().unwrap();
-            (compression, bits)
-        }
-        let dir = crate::test_support::Scratch::new("uncompressed_fourcc");
-        // biCompression 0 is BI_RGB: plain RGB.
-        let cases = [
-            (RenderCodec::Uncompressed, *b"YUY2", 16),
-            (RenderCodec::UncompressedRgb, [0; 4], 24),
-        ];
-        for (codec, compression, bits) in cases {
-            let out = dir.join(format!("{}.avi", codec.to_str_id()));
-            let config = config(codec, "");
-            let e = encode_settings(false, &config).unwrap();
-            let status = std::process::Command::new(&ffmpeg)
-                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
-                .args(["-i", "testsrc2=size=64x48:rate=30", "-frames:v", "3"])
-                .args(&e.video_args)
-                .arg(&out)
-                .status()
-                .expect("FFmpeg starts");
-            assert!(status.success(), "FFmpeg failed to write {}", out.display());
-            let bytes = std::fs::read(&out).unwrap();
-            assert_eq!(video_format(&bytes), (compression, bits), "{codec:?}");
-        }
-    }
-
-    /// Each ProRes choice's `prores_aw` arguments run in a real FFmpeg and
-    /// write the profile's own QuickTime tag, which is how VEGAS and the
-    /// segment join (`combine.rs`) tell the profiles apart (#1854).
-    /// Skipped (passes) where no FFmpeg runs.
-    #[test]
-    fn each_prores_choice_writes_its_profile_tag_in_a_real_ffmpeg() {
-        let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
-            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
-            return;
-        };
-        let dir = crate::test_support::Scratch::new("prores_aw_profiles");
-        for (codec, tag) in [
-            (RenderCodec::ProRes, "apch"),
-            (RenderCodec::ProRes422, "apcn"),
-            (RenderCodec::ProResLt, "apcs"),
-            (RenderCodec::ProRes4444, "ap4h"),
-        ] {
-            let config = config(codec, "");
-            let e = encode_settings(false, &config).unwrap();
-            let out = dir.join(format!("{}{}", codec.to_str_id(), e.file_ext));
-            let status = std::process::Command::new(&ffmpeg)
-                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
-                .args(["-i", "testsrc2=size=64x48:rate=30", "-frames:v", "3"])
-                .args(&e.video_args)
-                .arg(&out)
-                .status()
-                .expect("FFmpeg starts");
-            assert!(status.success(), "FFmpeg failed to write {}", out.display());
-            let bytes = std::fs::read(&out).unwrap();
-            assert!(
-                bytes.windows(4).any(|w| w == tag.as_bytes()),
-                "{codec:?}: no {tag} in {}",
-                out.display()
-            );
-        }
-    }
-
-    /// Both NVENC choices' arguments run in a real FFmpeg on an NVIDIA GPU
-    /// (#1853). Ignored: CI has no GPU.
-    #[test]
-    #[ignore = "needs an NVIDIA GPU and an FFmpeg with h264_nvenc and hevc_nvenc: DODSTUDIO_TEST_FFMPEG, else ffmpeg on PATH"]
-    fn each_nvenc_choice_renders_in_a_real_ffmpeg() {
-        let ffmpeg = crate::test_support::test_ffmpeg().expect(
-            "no FFmpeg: set DODSTUDIO_TEST_FFMPEG to ffmpeg.exe's path, or put ffmpeg on PATH",
-        );
-        let dir = crate::test_support::Scratch::new("nvenc_constqp");
-        for (codec, tag) in [
-            (RenderCodec::NvencH264, "avc1"),
-            (RenderCodec::NvencHevc, "hvc1"),
-        ] {
-            let config = config(codec, "");
-            let e = encode_settings(false, &config).unwrap();
-            let out = dir.join(format!("{}{}", codec.to_str_id(), e.file_ext));
-            let status = std::process::Command::new(&ffmpeg)
-                .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
-                .args(["-i", "testsrc2=size=256x144:rate=300", "-frames:v", "30"])
-                .args(&e.video_args)
-                .arg(&out)
-                .status()
-                .expect("FFmpeg starts");
-            assert!(status.success(), "FFmpeg failed to write {}", out.display());
-            let bytes = std::fs::read(&out).unwrap();
-            assert!(
-                bytes.windows(4).any(|w| w == tag.as_bytes()),
-                "{codec:?}: no {tag} in {}",
-                out.display()
-            );
-        }
-    }
-
-    #[test]
-    fn custom_without_arguments_and_skip_have_no_encoder() {
-        assert_eq!(
-            encode_settings(false, &config(RenderCodec::Custom, "  ")),
-            Err("Custom codec selected but no FFmpeg arguments were entered.".to_string())
-        );
-        assert_eq!(
-            encode_settings(false, &config(RenderCodec::SourceCopy, "")),
-            Err("Internal error: SourceCopy reached the FFmpeg codec path.".to_string())
-        );
-        // The HUD stream ignores the choice, so neither is refused for it.
-        assert!(encode_settings(true, &config(RenderCodec::Custom, "")).is_ok());
-    }
-
-    #[test]
-    fn mp4_gets_aac_and_every_other_container_pcm() {
-        assert_eq!(audio_codec_args(".mp4"), ["-c:a", "aac", "-b:a", "192k"]);
-        for ext in [".mov", ".avi", ".mkv"] {
-            assert_eq!(audio_codec_args(ext), ["-c:a", "pcm_s16le"]);
-        }
-    }
-
-    #[test]
-    fn threads_are_shared_between_concurrent_renders() {
-        assert_eq!(threads_per_process(Some(16), 2), 8);
-        assert_eq!(threads_per_process(Some(16), 3), 5);
-        assert_eq!(threads_per_process(Some(2), 4), 1);
-        assert_eq!(threads_per_process(None, 4), 2);
-    }
-
-    /// Each take shape's inputs, as renders ran them before #1177 split
-    /// `run_render_job` (captured from its command lines).
-    #[test]
-    fn each_take_shape_has_its_inputs() {
-        let bmp_in = "-probesize 32 -analyzeduration 0 -framerate 30 -i";
-        let merge = "-filter_complex [1:v]format=gbrp,extractplanes=r[alpha];[0:v][alpha]alphamerge[hud] -map [hud] -map 2:a";
-        let cases = [
-            (
-                clip(ClipType::Single, "all", Some("sound.wav"), None, None),
-                format!("{bmp_in} all/%05d.bmp -i sound.wav"),
-            ),
-            (
-                clip(
-                    ClipType::HudOnly,
-                    "hudcolor",
-                    Some("sound.wav"),
-                    None,
-                    Some("hudalpha"),
-                ),
-                format!(
-                    "{bmp_in} hudcolor/%05d.bmp {bmp_in} hudalpha/%05d.bmp -i sound.wav {merge}"
-                ),
-            ),
-            // An older autosave with no alpha folder recorded.
-            (
-                clip(ClipType::HudOnly, "hudcolor", Some("sound.wav"), None, None),
-                format!(
-                    "{bmp_in} hudcolor/%05d.bmp {bmp_in} hudalpha/%05d.bmp -i sound.wav {merge}"
-                ),
-            ),
-            (
-                clip(
-                    ClipType::Single,
-                    "all",
-                    Some("alt.wav"),
-                    Some("video.avi"),
-                    None,
-                ),
-                "-i all/video.avi -i alt.wav".to_string(),
-            ),
-            (
-                clip(
-                    ClipType::HudOnly,
-                    "hudcolor",
-                    Some("sound.wav"),
-                    Some("video.avi"),
-                    Some("hudalpha"),
-                ),
-                format!("-i hudcolor/video.avi -i hudalpha/video.avi -i sound.wav {merge}"),
-            ),
-            (
-                clip(ClipType::Single, "all", None, Some("video.mp4"), None),
-                "-i all/video.mp4".to_string(),
-            ),
-        ];
-        for (clip, expected) in cases {
-            assert_eq!(input_args(&clip, "30").join(" "), expected, "{clip:?}");
-        }
-    }
-
-    /// The whole command line for a BMP take to H.264, as captured from a
-    /// render before #1177 split `run_render_job`.
-    #[test]
-    fn a_whole_command_line_runs_inputs_encoder_threads_audio_then_output() {
-        let clip = clip(ClipType::Single, "all", Some("sound.wav"), None, None);
-        let config = config(RenderCodec::H264Software, "");
-        let encode = encode_settings(false, &config).unwrap();
-        let out_file = PathBuf::from("export").join("bmp_h264.mp4");
-        let args = FfmpegArgs {
-            clip: &clip,
-            fps: 30,
-            encode: &encode,
-            threads: 8,
-            out_file: &out_file,
-            clip_tag: None,
-        }
-        .to_args();
-        let mut expected: Vec<String> = "-y -hide_banner -probesize 32 -analyzeduration 0 -framerate 30 -i all/%05d.bmp -i sound.wav -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -threads 8 -c:a aac -b:a 192k -shortest -progress pipe:1 -loglevel error"
-            .split(' ')
-            .map(str::to_string)
-            .collect();
-        expected.push(out_file.to_string_lossy().into_owned());
-        assert_eq!(args, expected);
-    }
-
-    #[test]
-    fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
-        let clip = clip(ClipType::Single, "all", Some("sound.wav"), None, None);
-        let config = config(RenderCodec::ProRes, "");
-        let encode = encode_settings(false, &config).unwrap();
-        let out_file = PathBuf::from("export").join("clip.mov");
-        let args = FfmpegArgs {
-            clip: &clip,
-            fps: 30,
-            encode: &encode,
-            threads: 8,
-            out_file: &out_file,
-            clip_tag: Some("v1/s/t/1/all"),
-        }
-        .to_args();
-        let tail: Vec<&str> = args[args.len() - 5..].iter().map(String::as_str).collect();
-        let out = out_file.to_string_lossy();
-        assert_eq!(
-            tail,
-            [
-                "-metadata",
-                "dodstudio_clip=v1/s/t/1/all",
-                "-movflags",
-                "use_metadata_tags",
-                &out
-            ]
-        );
-    }
-
-    /// A direct-to-video HUD take run through the renderer's real inputs and
-    /// merge (#1662): a `hudalpha` from the old "x264 lossless" option is
-    /// `yuv444p`, which `extractplanes=r` alone refuses ("Requested planes
-    /// not available"), and an RGB one must come out exactly as it did
-    /// before `format=gbrp` was added. Skipped (passes) where no FFmpeg runs.
-    #[test]
-    fn a_hud_take_renders_with_a_yuv_or_an_rgb_alpha_video() {
-        let Some(ffmpeg) = crate::test_support::test_ffmpeg() else {
-            eprintln!("no FFmpeg: set DODSTUDIO_TEST_FFMPEG to run this test");
-            return;
-        };
-        let take = crate::test_support::Scratch::new("hud_alpha_formats");
-        let run = |args: &[String]| {
-            std::process::Command::new(&ffmpeg)
-                .current_dir(take.path())
-                .args(["-y", "-hide_banner", "-loglevel", "error"])
-                .args(args)
-                .output()
-                .expect("FFmpeg runs")
-        };
-        let make = |folder: &str, codec: &str| {
-            std::fs::create_dir_all(take.join(folder)).unwrap();
-            let mut args: Vec<String> = ["-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30"]
-                .map(String::from)
-                .to_vec();
-            args.extend(["-frames:v", "6"].map(String::from));
-            args.extend(codec.split_whitespace().map(String::from));
-            args.push(format!("{folder}/video.avi"));
-            let out = run(&args);
-            out.status.success().then_some(()).ok_or(out)
-        };
-        make("hudcolor", "-c:v utvideo -pix_fmt gbrp").expect("makes the HUD colour");
-        let wav = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1"];
-        let mut wav: Vec<String> = wav.map(String::from).to_vec();
-        wav.push("sound.wav".into());
-        assert!(run(&wav).status.success(), "makes sound.wav");
-
-        let hud = clip(
-            ClipType::HudOnly,
-            "hudcolor",
-            Some("sound.wav"),
-            Some("video.avi"),
-            Some("hudalpha"),
-        );
-        // The renderer's real arguments, or the same with the merge graph this
-        // PR replaced, written out so a later change to the constant can't
-        // turn "before" into a copy of "now".
-        const OLD_GRAPH: &str = "[1:v]extractplanes=r[alpha];[0:v][alpha]alphamerge[hud]";
-        let args_with = |old_graph: bool| {
-            let mut args: Vec<String> = input_args(&hud, "30")
-                .into_iter()
-                .map(|a| {
-                    if old_graph && a == HUD_ALPHA_MERGE_TO_HUD {
-                        OLD_GRAPH.to_string()
-                    } else {
-                        a
-                    }
-                })
-                .collect();
-            args.extend(["-f", "framemd5", "-"].map(String::from));
-            args
-        };
-        assert_ne!(
-            args_with(false),
-            args_with(true),
-            "the HUD inputs must use the merge constant"
-        );
-        let render = |old_graph: bool| run(&args_with(old_graph));
-        let video_frames = |framemd5: &[u8]| {
-            String::from_utf8_lossy(framemd5)
-                .lines()
-                .filter(|l| l.starts_with("0,"))
-                .map(|l| l.rsplit(',').next().unwrap_or("").trim().to_string())
-                .collect::<Vec<_>>()
-        };
-
-        // An RGB alpha: the same frames as the graph without `format=gbrp`.
-        make("hudalpha", "-c:v utvideo -pix_fmt gbrp").expect("makes an RGB alpha");
-        let now = render(false);
-        assert!(
-            now.status.success(),
-            "{}",
-            String::from_utf8_lossy(&now.stderr)
-        );
-        let before = render(true);
-        assert!(
-            before.status.success(),
-            "the old graph renders an RGB alpha"
-        );
-        assert_eq!(video_frames(&now.stdout).len(), 6);
-        assert_eq!(video_frames(&now.stdout), video_frames(&before.stdout));
-
-        // An old x264 lossless take's alpha (`yuv444p`).
-        if !crate::test_support::ffmpeg_has_encoder(&ffmpeg, "libx264") {
-            eprintln!("this FFmpeg has no libx264: the yuv444p alpha case is skipped");
-            return;
-        }
-        make("hudalpha", "-c:v libx264 -qp 0 -pix_fmt yuv444p")
-            .expect("makes an old x264 lossless alpha");
-        let old_take = render(false);
-        assert!(
-            old_take.status.success(),
-            "a yuv444p alpha must render: {}",
-            String::from_utf8_lossy(&old_take.stderr)
-        );
-        assert_eq!(video_frames(&old_take.stdout).len(), 6);
-    }
-
-    #[test]
-    fn only_mov_and_mp4_get_the_movflags() {
-        assert_eq!(tag_args("t", ".mp4").len(), 4);
-        assert_eq!(tag_args("t", ".mkv"), ["-metadata", "dodstudio_clip=t"]);
-        assert_eq!(tag_args("t", ".avi").len(), 2);
-    }
-
-    /// The tag args as a real FFmpeg takes them, read back by Studio's own
-    /// reader from each codec's container (#1442): ProRes and the HUD pass
-    /// (MOV), H.264 (MP4).
-    #[test]
-    #[ignore = "needs FFmpeg: set DOD_FFMPEG to ffmpeg.exe's path"]
-    fn a_real_ffmpeg_render_keeps_the_tag_where_studio_reads_it() {
-        let ffmpeg = std::env::var("DOD_FFMPEG").expect("DOD_FFMPEG must name ffmpeg.exe");
-        let dir = crate::test_support::Scratch::new("ffmpeg_clip_tag");
-        for (is_hud, codec) in [
-            (false, RenderCodec::ProRes),
-            (false, RenderCodec::H264Software),
-            (true, RenderCodec::ProRes),
-        ] {
-            let config = config(codec, "");
-            let encode = encode_settings(is_hud, &config).unwrap();
-            let out = dir.path().join(format!("clip_{is_hud}{}", encode.file_ext));
-            let tag = format!("v1/s/t/{}/all", out.display().to_string().len());
-            let status = std::process::Command::new(&ffmpeg)
-                .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi"])
-                .args(["-i", "testsrc2=size=64x48:rate=30:duration=0.2"])
-                .args(&encode.video_args)
-                .args(tag_args(&tag, encode.file_ext))
-                .arg(&out)
-                .status()
-                .unwrap();
-            assert!(status.success(), "{}", out.display());
-            assert_eq!(
-                crate::hlcr::clip_id::mov_tags::read_mov_tag(
-                    &out,
-                    crate::hlcr::clip_id::METADATA_KEY
-                ),
-                Some(tag),
-                "{}",
-                out.display()
-            );
-        }
-    }
-}
+#[path = "ffmpeg_args_tests.rs"]
+mod tests;
