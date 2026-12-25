@@ -10,6 +10,7 @@ Compatibility: VEGAS Pro 14 or newer (the scripts use `ScriptPortal.Vegas`). Son
 |---|---|---|
 | **[DoD Studio] Nameplates** | Puts each player's nameplate on a track above their clips, from the clip list **Export VEGAS EDL…** saves beside the EDL. Select the clips first, or none for every clip. | [`vegas_nameplates.md`](vegas_nameplates.md) |
 | **[DoD Studio] Relink Clips** | Points a VEGAS project's clips at their moved or renamed videos and keeps your edit, from the list **Export VEGAS Relink List…** saves. | [`vegas_relink.md`](vegas_relink.md) |
+| **[DoD Studio] Kill Markers** | Puts a marker on the timeline at every kill in your clips, labelled like `HS kill 2 of 4`, from the kill times Studio saves with each clip: nothing to export. Select the clips first, or none for every clip. | [`vegas_kill_markers.md`](vegas_kill_markers.md) |
 
 Every script's name starts `[DoD Studio] `, so they sit together in VEGAS's Tools > Scripting menu. More scripts will join this list; each gets a row here and in the window.
 

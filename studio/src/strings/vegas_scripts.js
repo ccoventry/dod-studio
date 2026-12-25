@@ -22,6 +22,10 @@ export const VEGAS_SCRIPTS_STRINGS = {
         title: 'Relink Clips',
         description: "Points a VEGAS project's clips at their moved or renamed videos and keeps your edit, from the list Export VEGAS Relink List… saves.",
       },
+      kill_markers: {
+        title: 'Kill Markers',
+        description: "Puts a marker on the timeline at every kill in your clips, labelled like HS kill 2 of 4. It reads the kill times Studio saves with each clip, so there's nothing to export.",
+      },
     },
     folderLine: (path) => `They go in ${path}. VEGAS Pro 14 or newer lists them under Tools > Scripting after Tools > Scripting > Rescan Script Menu Folder.`,
     READING: "Reading VEGAS's script menu…",

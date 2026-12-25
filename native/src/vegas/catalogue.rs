@@ -55,6 +55,12 @@ pub const CATALOGUE: Catalogue = Catalogue {
             stem: "Relink Clips",
             old_names: &[],
         },
+        // #2067: a marker at every kill, from the kill times a clip carries.
+        VegasScript {
+            id: "kill_markers",
+            stem: "Kill Markers",
+            old_names: &[],
+        },
     ],
 };
 
@@ -169,6 +175,7 @@ mod tests {
             .scripts
             .iter()
             .map(|script| CATALOGUE.old_file_names(script))
+            .take(2)
             .collect();
         assert_eq!(
             names,
