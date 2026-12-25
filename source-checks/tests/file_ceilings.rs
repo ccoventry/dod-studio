@@ -63,9 +63,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // marking is in clip_verdicts.rs. Raised to 2320 by #2067: a patched batch
     // drops the kill times it can't place from its jobs and its manifest, and
     // each captured OBS take keeps its own (the rules are in planned_kills.rs
-    // and kill_list.rs). Raised to 2323 by #621's tags: the `shots` and `through`
-    // fields a highlight carries to the page.
-    ("studio/src-tauri/src/capture_manager.rs", 2323),
+    // and kill_list.rs). Raised to 2338 by #2388: the listener's
+    // arm for the hook's freeze warning and `freeze_payload`, the event's
+    // shape, with its test (the parsing is native's markers/game_freeze.rs,
+    // the warning freeze_warning.js). Raised to 2341 by #621's tags: the `shots`
+    // and `through` fields a highlight carries to the page.
+    ("studio/src-tauri/src/capture_manager.rs", 2341),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022

@@ -2,6 +2,20 @@ use super::*;
 use crate::test_support::Scratch;
 use native::patch::PatchStage;
 
+/// A freeze and its end reach the Capture page's warning as `frozen` and the
+/// seconds to one decimal (#2388).
+#[test]
+fn freeze_payload_says_frozen_or_back_and_for_how_long() {
+    use native::capture_engine::GameFreeze;
+    use std::time::Duration;
+    let p = freeze_payload(GameFreeze::Frozen(Duration::from_millis(20_340)));
+    assert_eq!(p["frozen"], true);
+    assert_eq!(p["seconds"], 20.3);
+    let p = freeze_payload(GameFreeze::Resumed(Duration::from_secs(41)));
+    assert_eq!(p["frozen"], false);
+    assert_eq!(p["seconds"], 41.0);
+}
+
 /// The drop-rate event carries percentages to one decimal and the take
 /// folder as the batch planned it (#172).
 #[test]

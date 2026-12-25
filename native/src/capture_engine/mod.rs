@@ -25,7 +25,7 @@ mod watch;
 mod workspace;
 
 pub use game::batch_game_pid;
-pub use markers::{BatchProblem, ClipSummary};
+pub use markers::{BatchProblem, ClipSummary, GameFreeze};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -108,6 +108,10 @@ pub enum EngineEvent {
     /// The hook's batch skipped a demo, and why (#2025): its clips have no
     /// takes. Also sent, with no demo, when the batch file could not be read.
     BatchProblem(BatchProblem),
+    /// The hook saw the game draw no frame for its hang threshold (20 s by
+    /// default), or frames come back after such a freeze (#2388). A warning
+    /// only: the batch goes on waiting.
+    GameFreeze(GameFreeze),
 }
 
 /// The hook batch command that asks for `hold` (true) or `go` (false), #861.

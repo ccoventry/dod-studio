@@ -1411,6 +1411,19 @@ button.danger-btn {
   display: none;
 }
 
+/* The game drew no frame mid-batch (#2388), under the status line. */
+#game-freeze-warning {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+#game-freeze-warning[hidden] {
+  display: none;
+}
+
 /* Demos the game's batch skipped, and why (#2025), one line each. */
 #skipped-demos-warning {
   margin: 0;
