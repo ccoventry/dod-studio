@@ -25,6 +25,7 @@ mod blocks;
 mod helper_cfg;
 pub mod kill_gaps;
 mod passes;
+pub mod planned_kills;
 mod safe_stem;
 mod schedule;
 mod speed;
@@ -770,7 +771,8 @@ fn schedule_clips(
             block.record_stop_tick = window.record_stop_tick;
             block.ramped_gaps = ramps.len();
             block.plan = take_plan(&timeline, &window, &cut.kill_frames[i], &ramps, ramp_speed)
-                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode));
+                .map(|plan| with_recording_lead(plan, &timeline, &window, config.capture_mode))
+                .map(|plan| with_kills(plan, batch, &cut.sources[i], &timeline, &window));
         }
 
         schedule.push_custom_commands(&window, frame_times, streak);
@@ -833,6 +835,26 @@ fn with_recording_lead(
         0.0
     });
     plan
+}
+
+/// `plan` with what each kill of the batch's highlights `sources` was, the
+/// ones the block records (`planned_kills`), on the plan's own clock.
+fn with_kills(
+    plan: crate::hlcr::take_plan::TakePlan,
+    batch: &BatchContext,
+    sources: &[usize],
+    timeline: &kill_gaps::Timeline,
+    window: &ClipWindow,
+) -> crate::hlcr::take_plan::TakePlan {
+    let Some(clock) = timeline.clock else {
+        return plan;
+    };
+    let start = clock.seconds(window.record_start_tick);
+    let highlights = sources.iter().filter_map(|&i| batch.highlights.get(i));
+    crate::hlcr::take_plan::TakePlan {
+        kills: planned_kills::planned_kills(highlights, |tick| clock.seconds(tick) - start),
+        ..plan
+    }
 }
 
 /// Makes every block's take folder ahead of an AGR batch.

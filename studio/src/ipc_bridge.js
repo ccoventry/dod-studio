@@ -129,9 +129,8 @@ export async function writeProjectFile(path, contents) {
  * Resolves `{ demos, unchanged }`. `known` is `[{ path, file_key, cut_off }]` for demos
  * already in the queue: the backend skips each one whose file is unchanged on
  * disk and counts it in `unchanged` instead of parsing it again.
- * `includeSubfolders` false reads only each folder's own demos (#531).
- * `gamePath` is the game's exe: its maps tell a wallshot from a corner shot
- * (#621).
+ * `includeSubfolders` false reads only each folder's own demos (#531);
+ * `gamePath`, the game's exe, finds the maps the wallshot tag needs (#621).
  */
 /**
  * Files and folders dropped from Windows (#530), sorted on disk: resolves
@@ -489,6 +488,56 @@ export async function cancelMovieCopy() {
   return invoke('cancel_movie_copy')
     .catch((err) => {
       console.error("IPC Execution Error (cancel_movie_copy):", err);
+      throw err;
+    });
+}
+
+/** Which of `paths` are on Google Drive, `[{ path, bytes }]` (#1993), or null
+ *  when that couldn't be told. Reads no demo. */
+export async function demosOnGoogleDrive(paths) {
+  return invoke('demos_on_google_drive', { paths })
+    .catch((err) => {
+      console.error("IPC Execution Error (demos_on_google_drive):", err);
+      logFrontendEvent(STRINGS.LOCAL_COPIES.lookFailedLog(err));
+      return null;
+    });
+}
+
+/** Whether `folder` can take copies of `paths` (`taken`: the rows' files):
+ *  `{ exists, on_google_drive, free_bytes (null when unknown), needed_bytes,
+ *  headroom_bytes }`, or null when that couldn't be told. */
+export async function localCopyRoom(folder, paths, taken) {
+  return invoke('local_copy_room', { folder, paths, taken })
+    .catch((err) => {
+      console.error("IPC Execution Error (local_copy_room):", err);
+      return null;
+    });
+}
+
+/** Copies `demos` (`[{ path, file_key }]`) to `folder`, never onto a file in
+ *  `taken`. Resolves `{ copied: [{ from, to, made }], failed: [{ path, why }],
+ *  cancelled }`; `onProgress` gets each `local_copy_progress` event. */
+export async function startLocalCopies({ folder, demos, taken, onProgress }) {
+  const unlisten = await listen('local_copy_progress', (event) => onProgress(event.payload)).catch((err) => {
+    // The copies are made all the same, without their progress.
+    console.error('Failed to listen to local_copy_progress:', err);
+    return null;
+  });
+  try {
+    return await invoke('start_local_copies', { folder, demos, taken })
+      .catch((err) => {
+        console.error("IPC Execution Error (start_local_copies):", err);
+        throw err;
+      });
+  } finally {
+    unlisten?.();
+  }
+}
+
+export async function cancelLocalCopies() {
+  return invoke('cancel_local_copies')
+    .catch((err) => {
+      console.error("IPC Execution Error (cancel_local_copies):", err);
       throw err;
     });
 }

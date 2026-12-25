@@ -60,9 +60,12 @@ const CEILINGS: &[(&str, usize)] = &[
     // no sound is held to (the logic is in take_length.rs). Raised to 2314 by
     // #2271's review: `VerifiedBlock::obs_not_recorded` and its fill, so Last
     // Batch shows a clip OBS didn't record as Missing, not "not reached"; the
-    // marking is in clip_verdicts.rs.
-    // Raised by 2 by #2373: the `shots` field a highlight carries to the page.
-    ("studio/src-tauri/src/capture_manager.rs", 2325),
+    // marking is in clip_verdicts.rs. Raised to 2320 by #2067: a patched batch
+    // drops the kill times it can't place from its jobs and its manifest, and
+    // each captured OBS take keeps its own (the rules are in planned_kills.rs
+    // and kill_list.rs). Raised to 2323 by #621's tags: the `shots` and `through`
+    // fields a highlight carries to the page.
+    ("studio/src-tauri/src/capture_manager.rs", 2323),
     // Raised from 2100 to 2102 by #1886: the import and the call that log a Custom
     // codec's argument hash line (the logic is in render_custom_args_log).
     // Raised from 2102 to 2118 by #2024, over the 2072 lines left once #2022
@@ -80,7 +83,8 @@ const CEILINGS: &[(&str, usize)] = &[
     // protocol-47 original as a copy, and the flag that tells the page it is
     // one; the decision is `native`'s (`protocol47_files::kept`). The scan's
     // progress event lives in `scan_events.rs` (#1737). Lowered to 1161 by
-    // #2172, its size (1127) plus 3%.
+    // #2172, its size (1127) plus 3%. Raised to its size by #621's tags: the
+    // game's maps, passed to each demo's facts (`ScanOptions`).
     ("studio/src-tauri/src/scan_manager.rs", 1180),
     ("studio/src-tauri/src/audit_manager.rs", 850),
     // Raised from 820 by #1293: four saved panel sizes, fields of the
@@ -138,7 +142,9 @@ const CEILINGS: &[(&str, usize)] = &[
     ("native/src/obs/client.rs", 1271),
     // Raised to 1201 by #2300: a take with no sound passes the input checks
     // and gets its activity-log line (the silent track is in ffmpeg_args.rs).
-    ("native/src/hlcr/renderer.rs", 1201),
+    // Raised to 1212 by #2067: the job carries its take's kill times and logs
+    // them (the rules are in kill_times.rs).
+    ("native/src/hlcr/renderer.rs", 1212),
     ("native/src/maps/bsp.rs", 1139),
     ("native/src/patch/types.rs", 1082),
     // Added by #2241 at its size (1019) plus 3%: Rename Demos, still its one
