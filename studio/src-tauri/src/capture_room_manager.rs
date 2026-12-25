@@ -33,6 +33,7 @@ use lines::{
     drive_label, holding_lines, moved_lines, partial_on, room_look, stuck_reason, unplanned_reason,
 };
 use lock_recover::lock_or_recover;
+use native::capture_engine::ClipSummary;
 use native::hlcr::capture_room::{
     ClipSizeModel, OutputRatio, PendingTake, TakeRenderState, render_coming,
 };
@@ -146,6 +147,9 @@ struct State {
     /// Take folders whose OBS stop failed and that were salvaged (#2066):
     /// partial takes too.
     salvaged: Vec<PathBuf>,
+    /// The hook's summary of each clip so far (#1221): one that came up
+    /// short is rendered without its kill times (#2067).
+    reports: Vec<ClipSummary>,
     /// The block recording now, if any.
     recording: Option<usize>,
     /// The block a running watcher waits to have room for; `None`: no
@@ -765,6 +769,21 @@ impl CaptureRoom {
                 index + 1,
                 format_gb(bytes),
             ));
+            // The batch's end writes the take's whole file; its render starts
+            // before that and needs the plan for the kill times (#2067).
+            // Copied out first: the write waits on the drive, and a clip being
+            // moved to another one waits on the manifest.
+            let reports = room.lock().reports.clone();
+            let planned = lock_or_recover(&room.manifest)
+                .as_ref()
+                .filter(|m| m.session_id == room.session_id)
+                .map(|m| {
+                    let plan = crate::clip_verdicts::plan_so_far(m, &reports, &block.folder);
+                    (plan, m.settings.clone())
+                });
+            if let Some((plan, settings)) = planned {
+                native::hlcr::take_meta::note_plan(&block.folder, plan, settings);
+            }
             let _ = room.app.emit(
                 "capture_clip_ready",
                 serde_json::json!({
@@ -792,6 +811,11 @@ impl CaptureRoom {
     /// before the clip's `STOP_RECORD` reaches the room.
     pub(crate) fn clip_salvaged(&self, folder: &Path) {
         self.lock().note_salvaged(folder);
+    }
+
+    /// The hook summed up a clip, as it ended.
+    pub(crate) fn clip_reported(&self, clip: &ClipSummary) {
+        self.lock().reports.push(clip.clone());
     }
 
     /// The game held (`BATCH_HELD`) or went on (`BATCH_GOING`). The hook

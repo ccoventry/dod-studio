@@ -5,6 +5,8 @@
 
 use std::fmt::{Debug, Display};
 
+use crate::hlcr::kill_times::NoKillTimes;
+
 const GB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A job's reservation on an export drive was given back.
@@ -39,6 +41,73 @@ pub fn reservation_made(
 /// Which frame rate the job reads its frames at, and where that came from.
 pub fn render_fps(job_id: impl Display, fps_used: u32, source: impl Display) -> String {
     format!("[render-fps] job {job_id} — reading the frames at {fps_used} fps, {source}")
+}
+
+/// The kill times that go with the job's video, or why it gets none (part of
+/// #2067).
+pub fn kill_times(job_id: impl Display, kills: &Result<String, NoKillTimes>) -> String {
+    let what = match kills {
+        Ok(text) => match crate::hlcr::kill_times::count(text) {
+            1 => "1 kill time goes with the video".to_string(),
+            n => format!("{n} kill times go with the video"),
+        },
+        Err(why) => format!("the video gets no kill times: {}", no_kill_times(*why)),
+    };
+    format!("[render] job {job_id}: {what}")
+}
+
+/// A video's kill times could not be kept in app data (`kill_list`, part of
+/// #2067): its file can't hold them, so a VEGAS script finds none for it.
+pub fn kill_times_not_kept(video: impl Display, error: impl Display) -> String {
+    format!(
+        "[kill-times] couldn't keep the kill times of {video}: {error}; no kill markers for it in VEGAS"
+    )
+}
+
+/// How many of an OBS batch's videos had their kill times kept in app data,
+/// for clips edited straight from their take folders.
+pub fn kill_times_kept_for_obs(kept: usize, videos: usize) -> String {
+    let videos = match videos {
+        1 => "1 video".to_string(),
+        n => format!("{n} videos"),
+    };
+    format!("[kill-times] this OBS batch left {videos}, {kept} with kill times kept")
+}
+
+/// One of an OBS batch's videos has no kill times, and why.
+pub fn no_kill_times_for_obs(video: impl Display, why: NoKillTimes) -> String {
+    format!("[kill-times] none for {video}: {}", no_kill_times(why))
+}
+
+/// A patched OBS batch: OBS's start isn't exact enough to place its kills.
+pub fn kill_times_dropped_for_patched_obs(clips: usize) -> String {
+    let clips = match clips {
+        1 => "1 clip gets".to_string(),
+        n => format!("{n} clips get"),
+    };
+    format!(
+        "[kill-times] {clips} no kill times: without Seek Between Clips the game doesn't wait for OBS to record"
+    )
+}
+
+/// A take rendered while its batch runs could not have its plan saved first.
+pub fn plan_not_noted(take_folder: impl Display, error: impl Display) -> String {
+    format!(
+        "[kill-times] couldn't save what the take at {take_folder} was planned to hold: {error}; its video gets no kill times"
+    )
+}
+
+fn no_kill_times(why: NoKillTimes) -> &'static str {
+    match why {
+        NoKillTimes::NotSaved => "the take has none saved, or it came up short",
+        NoKillTimes::LengthOff => "the take is not as long as planned",
+        NoKillTimes::LeadOff => "OBS may have started recording it earlier or later than planned",
+        NoKillTimes::NoneInVideo => "every kill falls outside the take",
+        NoKillTimes::SpeedChanged => {
+            "the take's commands change the game's speed (sys_timescale or dem_speed)"
+        }
+        NoKillTimes::Retimed => "the Custom codec's arguments cut or retime the video",
+    }
 }
 
 /// A take with no sound renders with a silent track (#2300).
@@ -487,6 +556,36 @@ mod tests {
         assert_eq!(
             fps_from_render_settings("D:/t"),
             "Render Settings' Source FPS (the take doesn't say what it was captured at; D:/t)"
+        );
+    }
+
+    #[test]
+    fn an_obs_batch_counts_its_videos_and_clips_in_words_that_fit() {
+        assert_eq!(
+            kill_times_kept_for_obs(1, 1),
+            "[kill-times] this OBS batch left 1 video, 1 with kill times kept"
+        );
+        assert_eq!(
+            kill_times_kept_for_obs(1, 2),
+            "[kill-times] this OBS batch left 2 videos, 1 with kill times kept"
+        );
+        assert!(kill_times_dropped_for_patched_obs(1).contains(" 1 clip gets no kill times"));
+        assert!(kill_times_dropped_for_patched_obs(2).contains(" 2 clips get no kill times"));
+    }
+
+    #[test]
+    fn a_job_says_how_many_kill_times_it_has_or_why_none() {
+        assert_eq!(
+            kill_times("j1", &Ok("v1/9.000/1.000,hs,/2.000,,".to_string())),
+            "[render] job j1: 2 kill times go with the video"
+        );
+        assert_eq!(
+            kill_times("j1", &Ok("v1//1.000,,".to_string())),
+            "[render] job j1: 1 kill time goes with the video"
+        );
+        assert_eq!(
+            kill_times("j1", &Err(NoKillTimes::LengthOff)),
+            "[render] job j1: the video gets no kill times: the take is not as long as planned"
         );
     }
 
