@@ -51,12 +51,24 @@ WAITING_REASON = re.compile(
 # A `Fixed in` row names the test that covers the fix, or says why there is none (#2036): a clause
 # `test <name>` (or `tests <a>, <b>`, `e2e test <name>`) or `no test: <reason>` that starts the
 # <what> or follows a comma in it, so it ends the cell (the name or reason runs to the cell's end).
-TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+[`\"'\u201c]?\w", re.IGNORECASE)
+TEST_CLAUSE = re.compile(r"(?:^|,)\s*(?:e2e\s+)?tests?\s+[`\"'\u2018\u201c]?\w", re.IGNORECASE)
+# Words after `test` that say what happened to tests rather than name one ("test added", "tests
+# pass", "test step 5 now passes"): such a clause names no test.
+NOT_A_TEST_NAME = re.compile(
+    r"(?:^|,)\s*(?:e2e\s+)?tests?\s+(?:added|updated|pass|passes|passed|green|run|ran|step|steps|still|now)\b",
+    re.IGNORECASE)
 NO_TEST_CLAUSE = re.compile(r"(?:^|,)\s*no test:\s*(.*)$", re.IGNORECASE)
 # A findings comment posted before the test-clause rule merged followed the rule then in force,
 # which let a `Fixed in` row name no test, so it is not checked against the new one (the open PRs'
-# comments stay valid; the owner sweeps the old rows separately).
-FIXED_IN_TEST_SINCE = datetime(2026, 12, 26, tzinfo=timezone.utc)
+# comments stay valid; the owner sweeps the old rows separately). The cut-over is never before the
+# merge, since comments posted before it were written to the old rule; a gap after the merge where
+# the new rule is not checked yet is safe.
+# MERGE STEP (#2036): the session merging the PR that brings this rule in sets this, in a last
+# commit just before the merge, to the first 00:00 UTC after the planned merge, and the same date
+# in docs/pr_rules.md and tools/agent-kit/README.md (test_review_findings checks that they agree).
+# If the merge slips past that midnight, it moves to the next one first. Until then it is the
+# placeholder 2099-01-01, so no comment is held to the clause.
+FIXED_IN_TEST_SINCE = datetime(2099, 1, 1, tzinfo=timezone.utc)
 OUTCOME_HELP = ("`Fixed in <commit>: <what>, test <name>`, `Fixed in <commit>: <what>, no test: <reason>`,"
                 " `Filed #<n>` or `No effect: <reason>`")
 # The standing lists, never closed and never a new issue: a low or nit unrelated find is filed on
@@ -178,7 +190,7 @@ def named_test_problem(what):
         if not reason or reason.lower() in PLACEHOLDER_REASONS:
             return "`Fixed in` row's `no test:` needs a reason (for example `no test: docs wording`), not a placeholder"
         return None
-    if TEST_CLAUSE.search(what):
+    if any(not NOT_A_TEST_NAME.match(what, m.start()) for m in TEST_CLAUSE.finditer(what)):
         return None
     return ("`Fixed in` row names no test: end it with `, test <name>` or `, no test: <reason>`"
             " (for example `no test: docs wording`)")

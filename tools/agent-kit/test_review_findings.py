@@ -1,3 +1,4 @@
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -107,7 +108,10 @@ class FixedInTestClauseTests(unittest.TestCase):
                      "Fixed in 1a2b3c4, 5d6e7f8: sorts by time, tests test_a, test_b",
                      "Fixed in 1a2b3c4: test \"stays forgotten through a save\"",
                      "Fixed in 1a2b3c4: the toast has Undo, e2e test \"the toast's Undo lists them\"",
-                     "Fixed in `1a2b3c4`: sorts by time, Test test_newest"):
+                     "Fixed in `1a2b3c4`: sorts by time, Test test_newest",
+                     "Fixed in 1a2b3c4: sorts by time, test \u2018test_newest\u2019",
+                     "Fixed in 1a2b3c4: test added, test test_newest",
+                     "Fixed in 1a2b3c4: sorts by time, test steps_keep_their_order"):
             with self.subTest(cell=cell):
                 self.assertIsNone(self.fixed(cell))
 
@@ -123,7 +127,12 @@ class FixedInTestClauseTests(unittest.TestCase):
                      "Fixed in 1a2b3c4: covered by the existing clip tests",
                      "Fixed in 1a2b3c4: the test step now passes",
                      "Fixed in 1a2b3c4: sorts by time, tested",
-                     "Fixed in 1a2b3c4: sorts by time, test"):
+                     "Fixed in 1a2b3c4: sorts by time, test",
+                     "Fixed in 1a2b3c4: sorts, test added",
+                     "Fixed in 1a2b3c4: sorts, tests pass",
+                     "Fixed in 1a2b3c4: sorts, test updated",
+                     "Fixed in 1a2b3c4: sorts, tests still green",
+                     "Fixed in 1a2b3c4: test step 5 now passes"):
             with self.subTest(cell=cell):
                 self.assertIn("names no test", self.fixed(cell))
 
@@ -156,6 +165,21 @@ class FixedInTestClauseTests(unittest.TestCase):
 
     def test_the_cut_over_is_one_aware_utc_time(self):
         self.assertEqual(rf.FIXED_IN_TEST_SINCE.utcoffset(), timedelta(0))
+
+    def test_the_cut_over_is_a_utc_midnight(self):
+        # The merge step sets it to the first 00:00 UTC after the merge (the MERGE STEP note).
+        self.assertEqual(rf.FIXED_IN_TEST_SINCE.timetz().replace(tzinfo=None), datetime.min.time())
+
+    def test_the_docs_quote_the_cut_overs_date(self):
+        # Moving the constant can't leave the docs behind: each doc names FIXED_IN_TEST_SINCE once,
+        # with the constant's date after it.
+        repo = Path(__file__).resolve().parents[2]
+        want = rf.FIXED_IN_TEST_SINCE.strftime("%Y-%m-%d")
+        for doc in ("docs/pr_rules.md", "tools/agent-kit/README.md"):
+            with self.subTest(doc=doc):
+                text = (repo / doc).read_text(encoding="utf-8")
+                quoted = re.findall(r"FIXED_IN_TEST_SINCE`[^0-9`|]{0,40}?(\d{4}-\d{2}-\d{2})", text)
+                self.assertEqual(quoted, [want])
 
     def test_the_help_text_names_both_forms(self):
         self.assertIn("test <name>", rf.OUTCOME_HELP)
