@@ -1,4 +1,5 @@
-use crate::{AnalyzerEvent, AnalyzerState, Player, time::GameTime};
+use crate::{AnalyzerEvent, AnalyzerState, Connection, Player, time::GameTime};
+use dem::types::EngineMessage;
 use dod::UserMessage;
 use std::time::Duration;
 
@@ -168,6 +169,13 @@ pub fn with_mortality_detection(state: &mut AnalyzerState, event: &AnalyzerEvent
         return;
     };
 
+    // `use_player_updates` has read this update already: a player it marked
+    // gone, by a disconnect or another player taking the slot, has left.
+    if let AnalyzerEvent::EngineMessage(EngineMessage::SvcUpdateUserInfo(_)) = event {
+        end_lives_of_players_who_left(state);
+        return;
+    }
+
     let mortality_change = match event {
         AnalyzerEvent::UserMessage(UserMessage::DeathMsg(death_msg)) => {
             Some((death_msg.victim_client_index, Mortality::Dead))
@@ -195,6 +203,23 @@ pub fn with_mortality_detection(state: &mut AnalyzerState, event: &AnalyzerEvent
     });
 }
 
+/// Ends the life of every player who is alive but no longer connected, at
+/// the current time. A player who leaves alive is no longer living in the
+/// demo, so the time away is no part of that life, and the spawn after a
+/// rejoin starts a new one (#2364). This ends the life only: a death is
+/// counted from the scoreboard, not from mortality.
+fn end_lives_of_players_who_left(state: &mut AnalyzerState) {
+    let now = &state.current_time;
+    for player in state
+        .players
+        .iter_mut()
+        .filter(|player| matches!(player.connection, Connection::Disconnected))
+        .filter(|player| player.is_alive())
+    {
+        player.mortality_changed(MortalityChange::new(now.clone(), Mortality::Dead));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +229,124 @@ mod tests {
             panic!("PStatus did not parse");
         };
         with_mortality_detection(state, &AnalyzerEvent::UserMessage(msg));
+    }
+
+    fn at(state: &mut AnalyzerState, seconds: u64) {
+        state.current_time.viewdemo_offset = Duration::from_secs(seconds);
+    }
+
+    /// A user-info update through the analyzers in `run_analyzers`' order:
+    /// the player list first, then mortality.
+    fn user_info(state: &mut AnalyzerState, slot: u8, user_info: &str) {
+        let message = EngineMessage::SvcUpdateUserInfo(dem::types::SvcUpdateUserInfo {
+            index: slot,
+            id: 1,
+            user_info: dem::types::ByteString(format!("{user_info}\0").into_bytes()),
+            cd_key_hash: dem::types::ByteString(vec![0; 16]),
+        });
+        let event = AnalyzerEvent::EngineMessage(&message);
+        crate::player::use_player_updates(state, &event);
+        with_mortality_detection(state, &event);
+    }
+
+    /// `id` joins (or is sent again) in `slot` as `name`.
+    fn join(state: &mut AnalyzerState, slot: u8, id: u8, name: &str) {
+        user_info(
+            state,
+            slot,
+            &format!("\\name\\{name}\\*sid\\7656119800000000{id}"),
+        );
+    }
+
+    /// The engine's disconnect: an update for the slot with no fields.
+    fn leave(state: &mut AnalyzerState, slot: u8) {
+        user_info(state, slot, "");
+    }
+
+    fn death(state: &mut AnalyzerState, killer: u8, victim: u8) {
+        let Ok(msg) = UserMessage::new(b"DeathMsg", &[killer, victim, 10]) else {
+            panic!("DeathMsg did not parse");
+        };
+        with_mortality_detection(state, &AnalyzerEvent::UserMessage(msg));
+    }
+
+    fn lifespans_of(state: &AnalyzerState, name: &str) -> Vec<Duration> {
+        let Some(player) = state.players.iter().find(|p| p.name == name) else {
+            panic!("no player {name}");
+        };
+        player.lifespans()
+    }
+
+    #[test]
+    fn a_disconnect_while_alive_ends_the_life_and_the_rejoin_spawn_starts_another() {
+        let mut state = AnalyzerState::default();
+        join(&mut state, 0, 1, "a");
+        at(&mut state, 526);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 543);
+        leave(&mut state, 0);
+        assert!(state.players[0].is_dead());
+        at(&mut state, 560);
+        join(&mut state, 0, 1, "a");
+        at(&mut state, 570);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 584);
+        death(&mut state, 0, 1);
+        assert_eq!(
+            lifespans_of(&state, "a"),
+            [Duration::from_secs(17), Duration::from_secs(14)]
+        );
+    }
+
+    #[test]
+    fn a_player_who_leaves_alive_for_good_lives_until_the_disconnect() {
+        let mut state = AnalyzerState::default();
+        join(&mut state, 0, 1, "a");
+        at(&mut state, 10);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 25);
+        leave(&mut state, 0);
+        at(&mut state, 900);
+        with_mortality_detection(&mut state, &AnalyzerEvent::Finalization);
+        assert_eq!(lifespans_of(&state, "a"), [Duration::from_secs(15)]);
+    }
+
+    #[test]
+    fn a_player_whose_slot_another_takes_while_alive_has_left() {
+        let mut state = AnalyzerState::default();
+        join(&mut state, 0, 1, "a");
+        at(&mut state, 10);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 30);
+        join(&mut state, 0, 2, "b");
+        assert_eq!(lifespans_of(&state, "a"), [Duration::from_secs(20)]);
+    }
+
+    #[test]
+    fn an_update_for_a_player_still_connected_keeps_the_life() {
+        let mut state = AnalyzerState::default();
+        join(&mut state, 0, 1, "a");
+        at(&mut state, 10);
+        p_status(&mut state, 1, 0);
+        // A name change sends the slot's user info again.
+        at(&mut state, 20);
+        join(&mut state, 0, 1, "a2");
+        at(&mut state, 40);
+        death(&mut state, 0, 1);
+        assert_eq!(lifespans_of(&state, "a2"), [Duration::from_secs(30)]);
+    }
+
+    #[test]
+    fn a_dead_player_who_leaves_gets_no_second_death() {
+        let mut state = AnalyzerState::default();
+        join(&mut state, 0, 1, "a");
+        at(&mut state, 10);
+        p_status(&mut state, 1, 0);
+        at(&mut state, 20);
+        death(&mut state, 0, 1);
+        at(&mut state, 30);
+        leave(&mut state, 0);
+        assert_eq!(state.players[0].mortality.len(), 2);
     }
 
     #[test]
