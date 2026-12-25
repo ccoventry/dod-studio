@@ -8,7 +8,7 @@
 // ("Error: Corrupt demo file.", docs/goldsrc_hw_dll_survey.md §14.2). Before a capture batch or a
 // Launch Preview starts on one, Studio offers to repair it first or start
 // anyway (warn, don't restrict). Repair tries to write a new directory after
-// the last whole frame, and can still fail (#2008, #2059), so a demo it
+// the last whole frame, and can still fail (#2008), so a demo it
 // can't repair is played as it is (native's demos_without_directory and
 // demo_repairable).
 
