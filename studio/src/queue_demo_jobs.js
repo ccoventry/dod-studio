@@ -13,14 +13,15 @@
 // the game's damaged-demo notice counts too.
 
 import { showToast } from './toast.js';
-import { pathKey } from './path_display.js';
+import { fileNameOf, pathKey } from './path_display.js';
 import { STRINGS } from './strings.js';
 
 /** The kind of job running for a demo, as the refusal names it. */
 export const DEMO_JOB = { SPLIT: 'split', REPAIR: 'repair' };
 
-/** The jobs running, in the order they began: `{ key, kind }`, `key` being
- *  the pathKey of the demo's file, which can change while a job runs. */
+/** The jobs running, in the order they began: `{ key, path, kind }`, `key`
+ *  being the pathKey of the demo's file and `path` the file as given (for a
+ *  refusal to name), both of which can change while a job runs. */
 let running = [];
 
 /**
@@ -28,7 +29,7 @@ let running = [];
  * that notes its end; call it once, in a `finally`.
  */
 export function beginDemoJob(path, kind) {
-  const job = { key: pathKey(path), kind };
+  const job = { key: pathKey(path), path, kind };
   running.push(job);
   return () => { running = running.filter((j) => j !== job); };
 }
@@ -37,7 +38,11 @@ export function beginDemoJob(path, kind) {
  *  jobs go with it, since what they write still comes back to its row. */
 export function renameDemoJobs(from, to) {
   const [old, now] = [pathKey(from), pathKey(to)];
-  running.forEach((j) => { if (j.key === old) j.key = now; });
+  running.forEach((j) => {
+    if (j.key !== old) return;
+    j.key = now;
+    j.path = to;
+  });
 }
 
 /** The kinds of the jobs running for `demo`. */
@@ -79,4 +84,34 @@ export function refuseBusyDemos(demos) {
   if (!busy.length) return demos;
   showToast(busyRemoveText(busy), 'warning', 8000);
   return demos.filter((d) => !demoJobOf(d));
+}
+
+/** The toast refusing to open another project or start a New Session while
+ *  `jobs` (each `{ key, path, kind }`, as `running` holds them) run: a demo
+ *  with two jobs is one demo, named by its first. */
+function busyProjectText(jobs) {
+  const W = STRINGS.WORKSPACE;
+  const firsts = jobs.filter((j, i) => jobs.findIndex((o) => o.key === j.key) === i);
+  if (firsts.length === 1) {
+    const [{ path, kind }] = firsts;
+    const name = fileNameOf(path);
+    return kind === DEMO_JOB.REPAIR ? W.projectWhileRepairRefused(name) : W.projectWhileSplitRefused(name);
+  }
+  return W.projectWhileJobsRefused(firsts.length);
+}
+
+/**
+ * While any Split or Repair runs, says so with a warning toast and returns
+ * true for the caller to stop; otherwise returns false and does nothing
+ * (#2262). A job that ends after another project was opened (or a New
+ * Session started) would scan its pieces or repaired copy into that project
+ * and carry the old project's highlight work onto them, so nothing replaces
+ * the project until every job has ended. Ask it right before the project is
+ * replaced, and again after any prompt or picker the replace awaits, since
+ * Split all or Repair all may start a job meanwhile.
+ */
+export function refuseDuringDemoJobs() {
+  if (!running.length) return false;
+  showToast(busyProjectText(running), 'warning', 8000);
+  return true;
 }

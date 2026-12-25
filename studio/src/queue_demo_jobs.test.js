@@ -4,7 +4,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // would scan its pieces or repaired copy back into the queue when it ends.
 vi.mock('./toast.js', () => ({ showToast: vi.fn() }));
 
-const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, isDemoJobRunning, refuseBusyDemos, renameDemoJobs } = await import('./queue_demo_jobs.js');
+const {
+  DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf, isDemoJobRunning, refuseBusyDemos, refuseDuringDemoJobs, renameDemoJobs,
+} = await import('./queue_demo_jobs.js');
 const { showToast } = await import('./toast.js');
 
 const demo = (name) => ({ path: `C:/demos/${name}`, name });
@@ -120,6 +122,36 @@ describe('which queued demos can be removed', () => {
     try {
       expect(busyRemoveText([{ path: 'C:/demos/x.dem' }])).toBe(
         '"C:/demos/x.dem" stays in the queue while it is being split. Remove it once the split ends.');
+    } finally {
+      end();
+    }
+  });
+});
+
+// Opening another project or starting a New Session while a job runs (#2262):
+// the job would scan what it wrote into the new project. project_session.js
+// asks this; project_session_demo_jobs.test.js covers its callers.
+describe('whether the project can be replaced', () => {
+  it('can with no toast when no job runs', () => {
+    expect(refuseDuringDemoJobs()).toBe(false);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it('cannot while a job runs, and can again once it ends', () => {
+    const end = beginDemoJob('C:/demos/two_maps.dem', DEMO_JOB.SPLIT);
+    expect(refuseDuringDemoJobs()).toBe(true);
+    end();
+    expect(refuseDuringDemoJobs()).toBe(false);
+    expect(showToast).toHaveBeenCalledOnce();
+  });
+
+  it('names the file the demo was pointed at since its job began', () => {
+    const end = beginDemoJob('C:/demos/damaged.dem', DEMO_JOB.REPAIR);
+    try {
+      renameDemoJobs('C:/demos/damaged.dem', 'D:/copies/found.dem');
+      expect(refuseDuringDemoJobs()).toBe(true);
+      expect(showToast).toHaveBeenCalledExactlyOnceWith(
+        '"found.dem" is being repaired: this project stays open until the repair ends.', 'warning', 8000);
     } finally {
       end();
     }
