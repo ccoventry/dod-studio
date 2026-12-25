@@ -46,6 +46,7 @@ describe('what came of sending', () => {
   it('one that did not arrive says why and that it is kept', () => {
     expect(outcomeText(ID, { status: 'not_yet', reason: 'no_connection', wait_secs: null })).toBe(`${R.NOT_SENT_NO_CONNECTION} ${R.NOT_SENT_KEPT}`);
     expect(outcomeText(ID, { status: 'not_yet', reason: 'unavailable', wait_secs: null })).toBe(`${R.NOT_SENT_UNAVAILABLE} ${R.NOT_SENT_KEPT}`);
+    expect(outcomeText(ID, { status: 'not_yet', reason: 'broke_off', wait_secs: null })).toBe(`${R.NOT_SENT_BROKE_OFF} ${R.NOT_SENT_KEPT}`);
     expect(outcomeText(ID, { status: 'not_yet', reason: 'too_many', wait_secs: 420 }))
       .toBe(`${R.NOT_SENT_TOO_MANY} You can try again in 7 minutes. ${R.NOT_SENT_KEPT}`);
   });

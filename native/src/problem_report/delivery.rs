@@ -62,7 +62,8 @@ pub struct Delivery {
 
 /// Sends the ready report `id`. It is in the outbox before this waits for any
 /// other sending, so closing Studio meanwhile doesn't lose it. The ready copy
-/// is left to the caller to remove.
+/// is left to the caller to remove. On an error the report is not kept: the
+/// ready copy is what the user still has, and not sending that must be enough.
 pub fn send_ready(
     ready: &ReadyFolder,
     outbox: &Outbox,
@@ -70,7 +71,11 @@ pub fn send_ready(
     post: &mut Post<'_>,
 ) -> Result<Delivery, DeliveryError> {
     outbox.keep(id, &ready.envelope(id)?)?;
-    Ok(send_waiting(outbox, id, post)?)
+    send_waiting(outbox, id, post).map_err(|e| {
+        // When this fails too, the page finds the report among the waiting.
+        let _ = outbox.remove(id);
+        e.into()
+    })
 }
 
 /// Sends the waiting report `id`, after any other sending has ended. One that
@@ -135,7 +140,8 @@ pub fn send_all(outbox: &Outbox, now_unix_secs: i64, post: &mut Post<'_>) -> All
             SendOutcome::NoLongerWaiting => {}
             SendOutcome::NotYet { reason, .. } => {
                 not_arrived.push(report.id);
-                // Without these two the fault can be this one report's.
+                // Any other reason can be this one report's (a large one on
+                // a slow connection).
                 if matches!(reason, NotYet::NoConnection | NotYet::TooMany) {
                     break;
                 }
@@ -284,16 +290,33 @@ mod tests {
     #[test]
     fn one_report_the_relay_cannot_take_now_does_not_stop_the_others() {
         let dir = Scratch::new("delivery_one_bad");
-        let (outbox, ids) = outbox(&dir, &[("bad", 16), ("fine", 15)]);
-        let done = send_all(&outbox, NOW, &mut |id, _| {
-            if *id == ids[0] {
-                not_yet_because(NotYet::Unavailable)
-            } else {
-                SendOutcome::Sent
-            }
-        });
-        assert_eq!(titles(&done.sent), ["fine"]);
-        assert_eq!(titles(&done.dropped), ["bad"]);
+        for reason in [NotYet::Unavailable, NotYet::BrokeOff] {
+            let (outbox, ids) = outbox(&dir, &[("bad", 16), ("fine", 15)]);
+            let done = send_all(&outbox, NOW, &mut |id, _| {
+                if *id == ids[0] {
+                    not_yet_because(reason)
+                } else {
+                    SendOutcome::Sent
+                }
+            });
+            assert_eq!(titles(&done.sent), ["fine"]);
+            assert_eq!(titles(&done.dropped), ["bad"]);
+        }
+    }
+
+    #[test]
+    fn an_error_before_sending_leaves_nothing_waiting() {
+        let dir = Scratch::new("delivery_undone");
+        let ready = ReadyFolder::at(dir.path().join("ready"));
+        let id = ready.with_envelope(&envelope("mine", NOW));
+        let outbox_dir = dir.path().join("outbox");
+        // A folder where the lock file goes: no turn can be taken.
+        std::fs::create_dir_all(outbox_dir.join("sending.lock")).unwrap();
+        let outbox = Outbox::at(outbox_dir);
+        let result = send_ready(&ready, &outbox, &id, &mut |_, _| unreachable!());
+        assert!(matches!(result, Err(DeliveryError::Outbox(_))));
+        assert!(outbox.waiting().is_empty());
+        assert!(ready.envelope(&id).is_ok());
     }
 
     #[test]

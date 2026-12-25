@@ -72,6 +72,7 @@ export function outcomeText(id, outcome, goneReport = null) {
   if (outcome.status === 'no_longer_waiting') return R.NO_LONGER_WAITING;
   const why = {
     no_connection: R.NOT_SENT_NO_CONNECTION,
+    broke_off: R.NOT_SENT_BROKE_OFF,
     too_many: R.NOT_SENT_TOO_MANY,
   }[outcome.reason] || R.NOT_SENT_UNAVAILABLE;
   return [why, waitText(outcome.wait_secs), R.NOT_SENT_KEPT].filter(Boolean).join(' ');

@@ -59,8 +59,10 @@ pub enum SendOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NotYet {
-    /// No answer from the relay: no connection, or one that broke off.
+    /// There is no connection to the relay.
     NoConnection,
+    /// The connection broke off, or was too slow for a report this large.
+    BrokeOff,
     /// Too many reports for now, from here or from everyone.
     TooMany,
     /// The relay or Sentry is not working.
@@ -134,7 +136,11 @@ pub fn send(
             outcome(id, status, wait_secs, &text)
         }
         Err(error) => SendOutcome::NotYet {
-            reason: NotYet::NoConnection,
+            reason: if body.sent == 0 {
+                NotYet::NoConnection
+            } else {
+                NotYet::BrokeOff
+            },
             wait_secs: None,
             detail: error.to_string(),
         },
@@ -349,6 +355,29 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_connection_that_ends_during_the_report_broke_off() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 1024]).unwrap();
+        });
+        let id = ReportId::random();
+        let outcome = send(&url, &id, &vec![0; 4 << 20], "1", &mut |_| {});
+        server.join().unwrap();
+        assert!(
+            matches!(
+                outcome,
+                SendOutcome::NotYet {
+                    reason: NotYet::BrokeOff,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
     }
 
     #[test]

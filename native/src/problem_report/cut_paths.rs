@@ -12,7 +12,8 @@
 //! two paths can go with them, a folder name should not stay. A path that
 //! names a folder keeps that folder's own name (`D:\Videos\Match 1` becomes
 //! `Match 1`), and a network PC named alone becomes [`NETWORK_PC`]. Inside
-//! quotes the end is known, and the whole path goes.
+//! quotes the end is known, and the whole path goes, with any words after it
+//! that a folder's name could hold too.
 //!
 //! What stays as it is:
 //! - a web address;
@@ -21,8 +22,9 @@
 //!   (`D:Jane\clips`), which Studio never writes;
 //! - without quotes, the first words of a relative path whose first folder has
 //!   spaces in its name (`Jane Doe\clips\a.mp4` becomes `Jane a.mp4`);
-//! - without quotes, what follows a file's name and one of [`LINKING_WORDS`]
-//!   (`D:\a.zip from Jane\b`), which reads as the start of another path.
+//! - without quotes, what follows a file's name and a comma, an open bracket
+//!   or one of [`LINKING_WORDS`] (`D:\a.zip from Jane\b`), which reads as the
+//!   start of another path; and what follows a program's options.
 
 use super::scrub::{OTHER_USER_PLACEHOLDER, separator_len, separators_len};
 
@@ -100,6 +102,8 @@ pub fn cut_folder_paths(text: &str) -> String {
 fn cut_line(line: &str, out: &mut String) {
     let mut at = 0;
     let mut before = None;
+    // The brackets the text has opened so far, not those in a path's folders.
+    let mut open_brackets = 0u32;
     while let Some(c) = line[at..].chars().next() {
         let rest = &line[at..];
         if starts_a_word(before) {
@@ -115,12 +119,17 @@ fn cut_line(line: &str, out: &mut String) {
                 before = Some('_');
                 continue;
             }
-            if let Some(name_at) = path_name_at(rest, before) {
+            if let Some(name_at) = path_name_at(rest, before, open_brackets > 0) {
                 at += name_at;
                 // The kept name is not the start of another path.
                 before = Some('_');
                 continue;
             }
+        }
+        match c {
+            '(' => open_brackets += 1,
+            ')' => open_brackets = open_brackets.saturating_sub(1),
+            _ => {}
         }
         out.push(c);
         before = Some(c);
@@ -191,13 +200,20 @@ fn network_pc_len(rest: &str) -> Option<usize> {
         .map_or(0, |t| t.trim_end_matches('.').len());
     let end = end + domain;
     match separators_len(&rest[end..]) {
-        0 => Some(end),
+        // `\\PC$\demos` and `\\PC@SSL\demos` are shares.
+        0 => (!first_word(&rest[end..]).contains(['\\', '/'])).then_some(end),
         seps => {
             let after = &rest[end + seps..];
             let has_folder = after.starts_with(|c: char| !c.is_whitespace() && !ends_a_name(c));
             (!has_folder).then_some(end + seps)
         }
     }
+}
+
+/// `text` up to its first blank or to what ends any path.
+fn first_word(text: &str) -> &str {
+    let end = text.find(|c: char| c.is_whitespace() || ends_any_path(c));
+    &text[..end.unwrap_or(text.len())]
 }
 
 /// Whether `c` right after a separator says that no folder follows.
@@ -222,8 +238,9 @@ const MIN_NAMES_FROM_A_SLASH: usize = 3;
 
 /// Where the last name of the path at the start of `rest` begins, or `None`
 /// when no path with a folder in it starts there. `before` is the character
-/// before it, whose closing partner ends the path.
-fn path_name_at(rest: &str, before: Option<char>) -> Option<usize> {
+/// before it, whose closing partner ends the path; `in_brackets` says that a
+/// `(` before it is still open, so a `)` ends it too (`1) Jane` is a folder).
+fn path_name_at(rest: &str, before: Option<char>, in_brackets: bool) -> Option<usize> {
     let quoted = quoted_len(rest, before)
         .map(|len| &rest[..len])
         .filter(|text| is_one_path(text));
@@ -234,7 +251,10 @@ fn path_name_at(rest: &str, before: Option<char>) -> Option<usize> {
     let end = if quoted.is_some() {
         End::OfText
     } else {
-        End::Guessed(closing_partner(before))
+        End::Guessed {
+            closer: closing_partner(before),
+            in_brackets,
+        }
     };
     let walked = walk(text, &lead, &end)?;
     let is_path = walked.names_a_file
@@ -435,7 +455,10 @@ enum End {
     OfText,
     /// Somewhere before the end of the line, at the latest where the bracket
     /// it was written in closes, when it was.
-    Guessed(Option<char>),
+    Guessed {
+        closer: Option<char>,
+        in_brackets: bool,
+    },
 }
 
 /// What closes the quote or bracket a path was written in.
@@ -474,14 +497,18 @@ fn name_at<'a>(rest: &'a str, at: usize, lead: &Lead, end: &End) -> Name<'a> {
                 separators,
             };
         }
-        let End::Guessed(closer) = end else {
+        let End::Guessed {
+            closer,
+            in_brackets,
+        } = end
+        else {
             continue;
         };
         if text[i..].starts_with(OTHER_USER_PLACEHOLDER) {
             skip_to = i + OTHER_USER_PLACEHOLDER.len();
             continue;
         }
-        let mut closes = Some(c) == *closer || c == ')';
+        let mut closes = Some(c) == *closer || (*in_brackets && c == ')');
         if matches!(c, '(' | '[' | '{') {
             open_brackets += 1;
         } else if matches!(c, ')' | ']' | '}') && open_brackets > 0 {
@@ -556,8 +583,9 @@ const MAX_UNIT_LEN: usize = 6;
 /// follows is something else: another path (`b to ..\`, `b to %TEMP%\`,
 /// `b to \\PC\`), a count (`b (3/40)`), a speed (`b, 40 MB/s`) or "and/or".
 /// `rest` starts at the name's separator. A count or a speed is written with
-/// `/`: `Clips 2025\2026\` is two folders.
-fn ends_before_its_separator(name: &str, rest: &str) -> bool {
+/// `/`: `Clips 2025\2026\` is two folders. So is `8/8/` in a path written
+/// with `/` (`path_separator`), and after a `\` it is a date (`12/25/2026`).
+fn ends_before_its_separator(name: &str, rest: &str, path_separator: Option<char>) -> bool {
     let Some(blank) = name.rfind(char::is_whitespace) else {
         return false;
     };
@@ -576,35 +604,50 @@ fn ends_before_its_separator(name: &str, rest: &str) -> bool {
             .strip_prefix(unit)
             .is_some_and(|t| separator_len(t) == 0 && !t.starts_with(char::is_alphanumeric))
     };
+    let count = word.trim_start_matches(['(', '[']);
+    let is_number = count.starts_with(|c: char| c.is_ascii_digit())
+        && count.bytes().all(|b| b.is_ascii_digit() || b == b'.');
     let is_unit = word.len() <= MAX_UNIT_LEN && word.bytes().all(|b| b.is_ascii_alphabetic());
+    let is_unit = is_unit || is_number;
     if (word == "and" && ends_with("or")) || (is_unit && ends_with("s")) {
         return true;
     }
-    let count = word.trim_start_matches(['(', '[']);
-    let is_number = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
     let next = after
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(after.len());
-    is_number(count)
+    // `3/40.` ends a sentence, `10.0` is a number, `2.dem` a file.
+    let after_next = after[next..].trim_start_matches('.');
+    is_number
         && next > 0
-        && separator_len(&after[next..]) == 0
-        && !after[next..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && (separator_len(after_next) == 0 || path_separator == Some('\\'))
+        && !after_next.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '-'))
 }
 
 /// Whether a name that starts with a file's (`a.dem and dod`) ends its path
 /// there although a separator follows, because that one is another path's:
-/// it is a `/` in a path written with `\`, or a linking word or a mark stands
-/// before the last word. Otherwise the name is a folder's (`ktp.zip
+/// it is a `/` in a path written with `\`; a linking word or a mark stands
+/// before the last word; a bracket opened after the file's name is still open;
+/// or they are a program's options. Otherwise the name is a folder's (`ktp.zip
 /// (unpacked)`).
 fn ends_after_its_file(name: &str, separator: char, path_separator: Option<char>) -> bool {
     if separator == '/' && path_separator == Some('\\') {
+        return true;
+    }
+    if name.matches('(').count() > name.matches(')').count() {
+        return true;
+    }
+    let is_option = |word: &str| {
+        word.strip_prefix(['-', '+'])
+            .is_some_and(|t| t.starts_with(char::is_alphabetic))
+    };
+    if name.to_ascii_lowercase().contains(".exe") && name.split_whitespace().any(is_option) {
         return true;
     }
     let Some(blank) = name.rfind(char::is_whitespace) else {
         return false;
     };
     let before = name[..blank].trim_end();
-    before.ends_with([',', ';', '=', '-', '+', '&'])
+    before.ends_with([',', ';', '='])
         || LINKING_WORDS.contains(&before.rsplit(char::is_whitespace).next().unwrap_or(before))
 }
 
@@ -619,7 +662,7 @@ struct Walked {
 /// Walks the names of the path that starts with `lead` and returns its last
 /// one, or `None` when it has none (a bare `D:\`).
 fn walk(rest: &str, lead: &Lead, end: &End) -> Option<Walked> {
-    let guessed = matches!(end, End::Guessed(_));
+    let guessed = matches!(end, End::Guessed { .. });
     let mut at = lead.len;
     let mut last: Option<Walked> = None;
     let mut path_separator = rest[..at].chars().rfind(|c| matches!(c, '\\' | '/'));
@@ -641,7 +684,7 @@ fn walk(rest: &str, lead: &Lead, end: &End) -> Option<Walked> {
             return Some(here);
         };
         let ended = guessed
-            && (ends_before_its_separator(name.text, &rest[name_end..])
+            && (ends_before_its_separator(name.text, &rest[name_end..], path_separator)
                 || (file == FileName::ThenText
                     && ends_after_its_file(name.text, separator, path_separator)));
         if ended {
@@ -792,6 +835,13 @@ mod tests {
                 "Take take0001 done (3/40)",
             ),
             (r"Take D:\caps\take0001 is 3/40", "Take take0001 is 3/40"),
+            (r"D:\caps\take0001 is 3/40.", "take0001 is 3/40."),
+            (r"D:\caps is 5.0/10.0 GB", "caps is 5.0/10.0 GB"),
+            (r"D:\caps at 3.2/s", "caps at 3.2/s"),
+            (
+                r"D:\Demos 12/25/2026 was scanned",
+                "Demos 12/25/2026 was scanned",
+            ),
         ]);
     }
 
@@ -848,6 +898,34 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_numbered_with_a_bracket_does_not_end_the_path() {
+        check(&[
+            (r"Scanning D:\1) Jane Doe\demos", "Scanning demos"),
+            (r"D:\1) Jane scrims\week 2\a.dem", "a.dem"),
+            (r"D:\Clips (old) 2) Jane\demos\match", "match"),
+            (
+                r"(from D:\Jane\demos) and (D:\1\b) x",
+                "(from demos) and (b) x",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn what_a_program_was_started_with_stays() {
+        check(&[
+            (
+                r"D:\hlae\hlae.exe -noGui -game dod +exec dod\cfg\x.cfg",
+                "hlae.exe -noGui -game dod +exec x.cfg",
+            ),
+            (
+                r"Playing D:\Jane\a.dem (cfg dod\x.cfg)",
+                "Playing a.dem (cfg x.cfg)",
+            ),
+            (r"D:\ktp.zip - Copy\Jane Doe\demos", "demos"),
+        ]);
+    }
+
+    #[test]
     fn a_path_from_the_root_or_with_ffmpegs_colon_is_cut() {
         check(&[
             (r"in \Users\Jane\clips", "in clips"),
@@ -871,6 +949,9 @@ mod tests {
             (r#""\\\\NAS-Jane""#, r#""<network PC>""#),
             (r"\\NAS-Jane\demos", "demos"),
             (r"\\NAS-Jane; next", "<network PC>; next"),
+            (r"\\wsl$\Ubuntu\clips", "clips"),
+            (r"\\Jane&Bob\clips\x", "x"),
+            (r"\\NAS-Jane@SSL\DavWWWRoot\Jane clips\a.dem", "a.dem"),
             (r"\\NAS-Jane!", "<network PC>!"),
             (r"lost \\NÄS-Jane.", "lost <network PC>."),
             (r"\\nas.jane.example.com is off", "<network PC> is off"),

@@ -65,6 +65,7 @@ export const REPORT_STRINGS = {
     idCopied: (id) => `Report ID ${id} copied`,
     idNotCopied: (err) => `The ID could not be copied: ${err}`,
     NOT_SENT_NO_CONNECTION: 'Not sent: there is no connection to DoD Studio.',
+    NOT_SENT_BROKE_OFF: 'Not sent: the connection was lost or too slow for this report.',
     NOT_SENT_TOO_MANY: 'Not sent: DoD Studio has all the reports it can take for now.',
     NOT_SENT_UNAVAILABLE: "Not sent: DoD Studio can't take reports right now.",
     waitMinutes: (minutes) => `You can try again in ${counted(minutes, 'minute', 'minutes')}.`,
