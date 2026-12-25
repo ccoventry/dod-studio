@@ -1,3 +1,4 @@
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -92,6 +93,102 @@ class OutcomeTests(unittest.TestCase):
 
     def test_a_hash_among_the_prs_commits_passes_in_any_case(self):
         self.assertIsNone(row("| 1 | a | low | Fixed in 1A2B3C4: x |", commits={"1a2b3c4" + "0" * 33}))
+
+
+class FixedInTestClauseTests(unittest.TestCase):
+    """#2036: a `Fixed in` row in a comment posted at or after the cut-over names its test or says
+    why it has none."""
+
+    def fixed(self, cell, when=None, commits=None):
+        when = rf.FIXED_IN_TEST_SINCE if when is None else when
+        return rf.findings_problem([rf.Comment(when, HEAD + f"| 1 | a | high | {cell} |\n")], commits)
+
+    def test_a_row_that_names_its_test_passes(self):
+        for cell in ("Fixed in 1a2b3c4: sorts by time, test test_newest",
+                     "Fixed in 1a2b3c4, 5d6e7f8: sorts by time, tests test_a, test_b",
+                     "Fixed in 1a2b3c4: test \"stays forgotten through a save\"",
+                     "Fixed in 1a2b3c4: the toast has Undo, e2e test \"the toast's Undo lists them\"",
+                     "Fixed in `1a2b3c4`: sorts by time, Test test_newest",
+                     "Fixed in 1a2b3c4: sorts by time, test \u2018test_newest\u2019",
+                     "Fixed in 1a2b3c4: test added, test test_newest",
+                     "Fixed in 1a2b3c4: sorts by time, test steps_keep_their_order"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(self.fixed(cell))
+
+    def test_a_row_with_no_test_and_a_reason_passes(self):
+        for cell in ("Fixed in 1a2b3c4: one line in the guide, no test: docs wording",
+                     "Fixed in 1a2b3c4: no test: comment only",
+                     "Fixed in 1a2b3c4: the label reads Save, No test: wording of a label."):
+            with self.subTest(cell=cell):
+                self.assertIsNone(self.fixed(cell))
+
+    def test_a_row_with_neither_is_refused(self):
+        for cell in ("Fixed in 1a2b3c4: sorts by time",
+                     "Fixed in 1a2b3c4: covered by the existing clip tests",
+                     "Fixed in 1a2b3c4: the test step now passes",
+                     "Fixed in 1a2b3c4: sorts by time, tested",
+                     "Fixed in 1a2b3c4: sorts by time, test",
+                     "Fixed in 1a2b3c4: sorts, test added",
+                     "Fixed in 1a2b3c4: sorts, tests pass",
+                     "Fixed in 1a2b3c4: sorts, test updated",
+                     "Fixed in 1a2b3c4: sorts, tests still green",
+                     "Fixed in 1a2b3c4: test step 5 now passes",
+                     "Fixed in 1a2b3c4: sorts, test covers it",
+                     "Fixed in 1a2b3c4: sorts, tests ok",
+                     "Fixed in 1a2b3c4: sorts, test fixed",
+                     "Fixed in 1a2b3c4: sorts, test written",
+                     "Fixed in 1a2b3c4: sorts, tests included"):
+            with self.subTest(cell=cell):
+                self.assertIn("names no test", self.fixed(cell))
+
+    def test_no_test_with_an_empty_or_placeholder_reason_is_refused(self):
+        for cell in ("Fixed in 1a2b3c4: sorts by time, no test:", "Fixed in 1a2b3c4: sorts by time, no test: ",
+                     "Fixed in 1a2b3c4: sorts by time, no test: .", "Fixed in 1a2b3c4: sorts by time, no test: TBD",
+                     "Fixed in 1a2b3c4: no test: n/a"):
+            with self.subTest(cell=cell):
+                self.assertIn("`no test:` needs a reason", self.fixed(cell))
+
+    def test_the_commit_check_still_comes_first(self):
+        self.assertIn("not one of this PR's commits",
+                      self.fixed("Fixed in 0000000: x, test test_x", commits={"1a2b3c4" + "0" * 33}))
+
+    def test_a_comment_posted_before_the_cut_over_is_not_held_to_it(self):
+        before = rf.FIXED_IN_TEST_SINCE - timedelta(seconds=1)
+        self.assertIsNone(self.fixed("Fixed in 1a2b3c4: sorts by time", when=before))
+        self.assertIn("names no test", self.fixed("Fixed in 1a2b3c4: sorts by time",
+                                                  when=rf.FIXED_IN_TEST_SINCE + timedelta(days=3)))
+
+    def test_only_the_newest_comments_time_decides(self):
+        old_form = HEAD + "| 1 | a | high | Fixed in 1a2b3c4: sorts by time |\n"
+        comments = [rf.Comment(rf.FIXED_IN_TEST_SINCE - timedelta(days=1), old_form),
+                    rf.Comment(rf.FIXED_IN_TEST_SINCE + timedelta(minutes=1), old_form)]
+        self.assertIn("names no test", rf.findings_problem(comments))
+
+    def test_filed_and_no_effect_rows_need_no_test(self):
+        self.assertIsNone(self.fixed("Filed #2273 (1 line)"))
+        self.assertIsNone(self.fixed("No effect: the typo is in the report"))
+
+    def test_the_cut_over_is_one_aware_utc_time(self):
+        self.assertEqual(rf.FIXED_IN_TEST_SINCE.utcoffset(), timedelta(0))
+
+    def test_the_cut_over_is_a_utc_midnight(self):
+        # The merge step sets it to the first 00:00 UTC after the merge (the MERGE STEP note).
+        self.assertEqual(rf.FIXED_IN_TEST_SINCE.timetz().replace(tzinfo=None), datetime.min.time())
+
+    def test_the_docs_quote_the_cut_overs_date(self):
+        # Moving the constant can't leave the docs behind: each doc names FIXED_IN_TEST_SINCE once,
+        # with the constant's date after it.
+        repo = Path(__file__).resolve().parents[2]
+        want = rf.FIXED_IN_TEST_SINCE.strftime("%Y-%m-%d")
+        for doc in ("docs/pr_rules.md", "tools/agent-kit/README.md"):
+            with self.subTest(doc=doc):
+                text = (repo / doc).read_text(encoding="utf-8")
+                quoted = re.findall(r"FIXED_IN_TEST_SINCE`[^0-9`|]{0,40}?(\d{4}-\d{2}-\d{2})", text)
+                self.assertEqual(quoted, [want])
+
+    def test_the_help_text_names_both_forms(self):
+        self.assertIn("test <name>", rf.OUTCOME_HELP)
+        self.assertIn("no test: <reason>", rf.OUTCOME_HELP)
 
 
 class RowShapeTests(unittest.TestCase):
