@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hlaeFfmpegStatus, staleIni, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
+import { hlaeFfmpegStatus, staleIni, overrideIsSet, HLAE_FFMPEG_INPUTS } from './hlae_ffmpeg_status.js';
 import { STRINGS } from './strings.js';
 
 const C = STRINGS.CAPTURE_CONFIG;
@@ -53,6 +53,57 @@ describe('HLAE FFmpeg row (#1571)', () => {
     const ok = { state: { state: 'linked', ini: INI, target: GONE, target_exists: true, ours: true }, usable: true, can_link: true, agrees_with_app: true };
     expect(hlaeFfmpegStatus(ok, { ffmpegCapture: true, agr: false }).text).toBe(C.HLAE_FFMPEG_LINKED(GONE));
     expect(staleIni(ok)).toBeNull();
+  });
+});
+
+describe('an FFmpeg Override Path that is empty is not blamed', () => {
+  // What the backend says when the override is empty and PATH has no FFmpeg
+  // (native/src/messages.rs NO_FFMPEG_ON_PATH).
+  const NONE_ON_PATH = 'no ffmpeg.exe was found on PATH, and no override is set';
+  const TARGET = 'C:\\tools\\ffmpeg.exe';
+  const linkedOk = {
+    state: { state: 'linked', ini: INI, target: TARGET, target_exists: true, ours: true },
+    usable: true,
+    can_link: true,
+    app_ffmpeg: null,
+    agrees_with_app: null,
+    app_ffmpeg_problem: NONE_ON_PATH,
+  };
+  const missing = {
+    state: { state: 'missing', folder: 'C:\\HLAE\\ffmpeg' },
+    usable: false,
+    can_link: true,
+    app_ffmpeg_problem: NONE_ON_PATH,
+  };
+  const off = { ffmpegCapture: false, agr: false };
+
+  it('says HLAE is pointed at its FFmpeg and Render Studio has none, when nothing is set', () => {
+    for (const override of ['', 'ffmpeg', '  FFmpeg ', undefined]) {
+      const out = hlaeFfmpegStatus(linkedOk, { ffmpegCapture: true, agr: false, override });
+      expect(out.text).toBe(`${C.HLAE_FFMPEG_LINKED(TARGET)} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}`);
+      expect(out.text).not.toContain("isn't FFmpeg");
+    }
+  });
+
+  it('says neither has one when HLAE has none either', () => {
+    const out = hlaeFfmpegStatus(missing, { ...off, override: 'ffmpeg' });
+    expect(out.text).toBe(`${C.HLAE_FFMPEG_MISSING} ${C.HLAE_FFMPEG_NO_APP_FFMPEG}`);
+    expect(out.text).not.toContain("isn't FFmpeg");
+  });
+
+  it('still blames an override that is set and is not FFmpeg', () => {
+    const why = 'ffplay.exe isn\'t ffmpeg.exe';
+    const bad = { ...linkedOk, app_ffmpeg_problem: why };
+    expect(hlaeFfmpegStatus(bad, { ...off, override: 'C:\\tools\\ffplay.exe' }).text)
+      .toBe(C.HLAE_FFMPEG_BAD_OVERRIDE(why));
+    expect(hlaeFfmpegStatus({ ...missing, app_ffmpeg_problem: why }, { ...off, override: 'ffmpeg.exe' }).text)
+      .toBe(C.HLAE_FFMPEG_BAD_OVERRIDE(why));
+  });
+
+  it('reads blank and the bare default as unset, like the backend', () => {
+    expect(['', '  ', 'ffmpeg', 'FFMPEG', undefined].map(overrideIsSet)).toEqual([false, false, false, false, false]);
+    expect(overrideIsSet('ffmpeg.exe')).toBe(true);
+    expect(overrideIsSet('D:\\tools\\ffmpeg.exe')).toBe(true);
   });
 });
 
