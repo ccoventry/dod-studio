@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { STRINGS } from './strings.js';
 import { alreadySplitNote, damageNotice, sizeText } from './analyzer_damage.js';
 
 describe('damageNotice', () => {
@@ -29,6 +30,13 @@ describe('damageNotice', () => {
     // The analysis's reason, as now and with the longer words an earlier build saved.
     for (const reason of ['the file was cut off before its end', 'the file was cut off before its end and its directory is missing: viewdemo plays it']) {
       expect(damageNotice({ demo_info: { damage: { ...damage, reason } } })).toBe(expected);
+    }
+  });
+
+  it('says a full copy can bring back the end the file lacks, for a cut and for a gap ahead of it', () => {
+    for (const cutOff of [true, false]) {
+      const report = { demo_info: { damage: { read_up_to_secs: 410.2, bytes_unread: 20, reason: 'x' } } };
+      expect(damageNotice(report, { cutOff, missingEnd: true })).toBe(damageNotice(report, { cutOff }) + STRINGS.REPAIR.MISSING_END);
     }
   });
 

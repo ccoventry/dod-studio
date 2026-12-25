@@ -34,6 +34,10 @@ use crate::utils::demo_hasher::{
 pub struct KnownDemo {
     pub path: String,
     pub file_key: String,
+    /// The file it was scanned from had lost its directory, so one with the
+    /// same key that has it is a fuller copy (`scan_manager`'s `skip_known`).
+    #[serde(default)]
+    pub cut_off: bool,
 }
 
 /// A project demo that is no longer at its saved path, and the file that

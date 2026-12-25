@@ -175,6 +175,8 @@ fn prepare_as(
         native::patch::source_copies::copy_all(&copies)
             .map_err(crate::messages::failed_to_copy_demos_for_batch)?;
     }
+    // Last, so a copy made just now is there to look at (#1978).
+    let text = native::patch::handed_demos::batch_with_checks(&text);
     if let Err(e) = std::fs::write(&path, text) {
         native::patch::source_copies::remove_all(copies.iter().map(|c| c.copy.as_path()));
         return Err(crate::messages::preview::could_not_write_batch_file(

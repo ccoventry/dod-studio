@@ -430,6 +430,13 @@ describe('Start Capture Batch', () => {
     expect(changedDemos).not.toHaveBeenCalled();
   });
 
+  it('asks about a demo scanned cut off before its end as one a fuller file can replace (#2059)', async () => {
+    locateMissingDemos.mockResolvedValueOnce([]);
+    changedDemos.mockResolvedValueOnce([]);
+    await setUp([picked(), { ...picked(), path: 'C:/old/cut.dem', lost_directory: true }]).pickedDemosPresent();
+    expect(changedDemos.mock.lastCall[0].map((d) => d.cut_off)).toEqual([false, true]);
+  });
+
   it('starts when every picked demo is there and unchanged', async () => {
     locateMissingDemos.mockResolvedValueOnce([]);
     changedDemos.mockResolvedValueOnce([]);
