@@ -24,7 +24,7 @@ import { fileNameOf } from './path_display.js';
 // it stopped that load (#1994; native::review_queue::LOAD_TIMEOUT_REASON).
 const LOAD_TIMEOUT_REASON = 'load_timeout';
 
-// What settleMissingDemos answers when nothing asks about missing demos.
+// What settleMissingDemos answers when nothing asks about the demos.
 const NOTHING_MISSING = async () => ({ ok: true, touched: false, dropped: new Set() });
 
 /** The review toasts' Stop button: ends the review in the game, and says so
@@ -57,7 +57,9 @@ async function gameRunning() {
  *    and the players "Players I pick" reviews
  *  - settleMissingDemos(demos): review_missing_demos.js's, which asks what to
  *    do about each of a review's demos whose file is gone (Locate, Use found
- *    copy, Remove, Skip, or cancel the review)
+ *    copy, Remove, Skip, or cancel the review), with local_copies.js's offer
+ *    to copy those on Google Drive after it (#1993); `{ fromGame }` tells it
+ *    the game asked, so the user is looking at the game and not at Studio
  *  - sameHighlights: queue_same_highlights.js's lookups (#1584): reviewSkips()
  *    (a repeat -> its kept highlight's key, left out when that is in the
  *    review too) and markOf(streak) (a mark shown from another copy counts
@@ -192,7 +194,7 @@ export function initReviewMode({ getDemos, getCheckedPaths, getShownPaths, getRe
       // one, or with a located one's new path.
       const reviewed = new Set(highlights.map((h) => h.demo));
       const asked = getDemos().filter((d) => paths.includes(d.path));
-      const settled = await settleMissingDemos(getDemos().filter((d) => reviewed.has(d.path)));
+      const settled = await settleMissingDemos(getDemos().filter((d) => reviewed.has(d.path)), { fromGame });
       if (!settled.ok) return STRINGS.REVIEW.NOT_STARTED;
       let keptPaths = paths;
       if (settled.touched) {

@@ -79,17 +79,21 @@ let captureHistory = null;
 // demo_file_recheck.js's ensurePresent: Launch Preview and the analyzer button
 // look at the demo's file first, so one renamed away says so (#21).
 let currentEnsureDemoFiles = async () => true;
+// local_copies.js's offer: Launch Preview asks before it plays a demo from
+// Google Drive (#1993).
+let currentOfferLocalCopies = async () => true;
 // queue_same_highlights.js's lookups (#1584): the highlight another copy of
 // the recording holds in this one's place, and the answers on the other copy.
 let currentSame = NO_SAME_HIGHLIGHTS;
 
 // The first argument (every demo) names the highlights a take is shared with
 // (capture_history.js).
-export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, sameHighlights } = {}) {
+export function initDetailPane(getAllDemos, onSelectionChange, onDirty, { getProjectTeams, getTakeIndex, ensureDemoFiles, offerLocalCopies, sameHighlights } = {}) {
   currentOnSelectionChange = onSelectionChange || null;
   currentOnDirty = onDirty || null;
   if (getProjectTeams) currentGetProjectTeams = getProjectTeams;
   if (ensureDemoFiles) currentEnsureDemoFiles = ensureDemoFiles;
+  if (offerLocalCopies) currentOfferLocalCopies = offerLocalCopies;
   if (sameHighlights) currentSame = sameHighlights;
   captureHistory = getTakeIndex
     ? createCaptureHistory({ getTakeIndex, getDemos: getAllDemos, fetchStates: takeCaptureStates, locateVideos: locateRenderedVideos, reveal: revealInExplorer })
@@ -272,7 +276,7 @@ window.addEventListener("DOMContentLoaded", () => {
       }
       // Disabled while it looks: a file on a sleeping drive can take a while.
       btnLaunchPreview.disabled = true;
-      const present = await currentEnsureDemoFiles([previewDemo]);
+      const present = (await currentEnsureDemoFiles([previewDemo])) && (await currentOfferLocalCopies([previewDemo]));
       // A demo cut off before its end plays up to the cut; Repair first
       // swaps its repaired copy into the queue, which is previewed instead
       // (#1983); a row's Repair & Split it waited on stops it (logged). Still disabled while it repairs.

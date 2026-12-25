@@ -59,6 +59,7 @@ import { readHlPath, startHlPathWatch } from './hl_path_watch.js';
 import { renderQueueFooter } from './queue_footer.js';
 import { startAppShortcuts } from './app_shortcuts.js';
 import { createProjectDemos } from './project_demos.js';
+import { createLocalCopies } from './local_copies.js';
 import { createMissingDemos } from './missing_demos.js';
 import { createReviewMissingDemos } from './review_missing_demos.js';
 import { createQueueState } from './queue_state.js';
@@ -309,6 +310,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     isHeld: () => batchGuard.isHeld() || isBatchStillRunningInGame(),
   });
 
+  // Demos on Google Drive, copied to this PC before the game plays them (#1993): local_copies.js.
+  const localCopies = createLocalCopies({ getDemos: queue.getDemos, useLocalCopies: projectDemos.useLocalCopies,
+    getGame: () => ({ hlPath: readHlPath(), gameFolder: getGameFolder() }), persist: () => persistAppSettings() });
+
   // Demos that recorded more than one map (#217): queue_split.js.
   const { splitQueuedDemo, captureDemosReady } = createQueueSplit({
     getDemos: queue.getDemos,
@@ -433,8 +438,8 @@ window.addEventListener("DOMContentLoaded", async () => {
     getGamePath: readHlPath,
     hltvPick,
     // Review reaching a demo whose file is gone asks what to do: review_missing_demos.js.
-    settleMissingDemos: createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
-      confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo }),
+    settleMissingDemos: localCopies.thenOffer(createReviewMissingDemos({ getDemos: queue.getDemos, lookMissing, locateDemoByHand, useFoundCopies,
+      confirmTrackedRemove: (demo) => requestTrackedDeleteConfirm(demo), removeDemo: removeQueuedDemo })),
     sameHighlights,
   });
   // Right-click menu on the queue's rows: demo_context_menu.js.
@@ -452,9 +457,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     targetDrives: folderPools.targetDrives(),
     currentScannedDemos: queue.getDemos(),
     projectPath: projectSession.currentPath(),
-  }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, captureDemosReady);
+  }), persistAppSettings, onHighlightStatusChange, () => takeIndex, folderPools.updateExportPoolIndicator, localCopies.batchReady(captureDemosReady));
   createObsCaptureTest({ getState: () => ({ targetDrives: folderPools.targetDrives() }), persist: () => persistAppSettings() });
-  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }) });
+  createWatchInGame({ getState: () => ({ targetDrives: folderPools.targetDrives() }), offerLocalCopies: localCopies.offerFor });
   // Saving, renaming or deleting a profile changes its name in the capture
   // summary strip without touching a field the strip listens to.
   initCommandProfiles({
@@ -562,7 +567,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // kill range, status, notes) — all of it is part of the `demos` written
     // by saveProjectSession(), so all of it marks the project dirty.
     markProjectDirty();
-  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles, sameHighlights });
+  }, { getProjectTeams: () => projectTeams, getTakeIndex: () => takeIndex, ensureDemoFiles, offerLocalCopies: localCopies.offer, sameHighlights });
 
   // The Demo Analyzer's Explorer shares the pinned folders with Capture Studio.
   demoFolders.startAnalyzerPane();

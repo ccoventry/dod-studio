@@ -20,6 +20,7 @@ const SRC = path.dirname(fileURLToPath(import.meta.url));
 const MAX_ROOM_PERCENT = 5;
 const CEILINGS = {
   'capture_pane.js': 1453, // +4: the picked list built the same way before and after Repair first, demos damaged before their map left out both times (#1983, #2228); +6: Cancel Batch stops Repair first while it repairs (three cut-off demos took 33 s), its logic in cut_off_demos.js (#1983); +11: Repair first does not start a batch that would leave picked highlights out (the picked list read again after it, the check and its logged stop line), the check in cut_off_demos.js (#1983); +5: the before-batch offer to repair demos cut off before their end (its import, the call with its repair step, and reading the queue again after a repair), its logic in cut_off_demos.js (#1983); +3: Start Capture Batch leaves out a demo damaged before its map starts: the import of no_map_demos.js's leaveOutDemosWithNoMap, a line more in buildCapturePayload's doc comment for its picked demos, and the leave-out's comment and refusal less the picked list now built once, its logic in no_map_demos.js (#2228); +2: the batch's end and its take check reported to batch_serial, so the close prompt's cancel waits for the marks (#1981's review); +4: Start Capture Batch waits while a Watch in Game or Test Capture starts, its import and check (#2113's review); +1: the progress-only comment names Test Capture beside the OBS capture test (#2113); +2: skipped_demos_line's import and its one startSkippedDemosLine wiring line, its logic in skipped_demos_line.js (#2025); +9: configCheckRequest, the config checks' request shared with the setting values view (#478); +1: the import of batch_serial's bumpBatchSerial for the close prompt (#1835); was 1406 for hl_path_watch's readHlPath (#1630)
+  'main.js': 605, // its budget, with the reasons, is main_js_budget.test.js's; here since it passed PROMPT_LINES (#1993)
   'hd_pane.js': 1315, // lowered from 1350 to its size (1277) plus 3% (#2172)
   'render_pane.js': 1203, // +2: Tidy Take Folders' import and its one startTakeTidy wiring line, its logic in take_tidy.js (#1527); +1: the import of render_clear_refusals' toastRenderFailure for the Clear Queue refusal warnings (#1881)
   'overviews_pane.js': 1150,
@@ -28,7 +29,7 @@ const CEILINGS = {
   'detail_pane.js': 809, // +12: Launch Preview offers Repair first for a demo cut off before its end and previews the repaired copy, its import and the check, its logic in cut_off_demos.js (#1983); +3: the Try column's import, heading and cell, Watch in Game and Test Capture (#2113), the cell and its wiring in watch_in_game_cell.js; +25: a demo group's parts listed as one (#1646 part 2); +3: the damaged-demo warning's import and call (#1668), its logic in detail_damage_warning_logic.js; +16: a typed note redraws its row's same-highlight parts and the header box (#1590), the redraw itself in same_highlight_rows.js
   // Every frontend call into the backend goes through it, one thin wrapper per
   // command (#2172: its size, 2313, plus 3%).
-  'ipc_bridge.js': 2382,
+  'ipc_bridge.js': 2416, // +34: the four calls that find and copy demos on Google Drive (#1993)
   // Over the 600-line prompt when it came in (#2172), at their size plus 3%.
   'strings/capture_config.js': 1014,
   // Over the prompt once #1866's Find Moved Videos list (its toasts, labels and

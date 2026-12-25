@@ -1723,6 +1723,58 @@ button.danger-btn {
   justify-content: flex-end;
 }
 
+/* Demos on Google Drive, before the game plays them (#1993). */
+.local-copies-content {
+  width: 560px;
+  max-width: 92vw;
+  padding: 20px;
+}
+
+.local-copies-list {
+  max-height: 30vh;
+}
+
+.local-copies-demo {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+  word-break: break-word;
+}
+
+.local-copies-demo .moved-demos-folder {
+  grid-column: 1 / -1;
+}
+
+.local-copies-size {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.local-copies-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 6px;
+}
+
+.local-copies-label {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.local-copies-folder {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* Two lines' room, so a longer file name doesn't move the bar. */
+.local-copies-status {
+  min-height: 2.6em;
+  margin-top: 10px;
+  word-break: break-word;
+}
+
 #analyzer-choice-modal .analyzer-choice-content {
   max-width: 560px;
   padding: 20px;

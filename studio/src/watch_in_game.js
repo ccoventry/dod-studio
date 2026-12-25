@@ -48,8 +48,10 @@ function setBusy(value) {
 /**
  * Wires the rows' Try buttons. `getState()` gives `{ targetDrives }` for the
  * capture settings, as Start Capture Batch reads them.
+ * `offerLocalCopies(path)` is local_copies.js's offerFor: it asks about a demo
+ * on Google Drive (#1993) and resolves whether to go on.
  */
-export function createWatchInGame({ getState }) {
+export function createWatchInGame({ getState, offerLocalCopies = async () => true }) {
   const strip = document.getElementById('watch-progress');
   const lineEl = document.getElementById('watch-progress-text');
   const bar = document.getElementById('watch-progress-bar');
@@ -92,6 +94,20 @@ export function createWatchInGame({ getState }) {
     return null;
   };
 
+  // Whether `streak` can be tried now; says why not. The question about a demo
+  // on Google Drive can stay open for long, so what else runs is looked at
+  // again after it. `streak.source_demo` is the copy's path once there is one.
+  const canTry = async (streak) => {
+    const refused = () => {
+      const why = refusal();
+      if (why) showToast(why, 'warning');
+      return why !== null;
+    };
+    if (refused()) return false;
+    if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return false; }
+    return (await offerLocalCopies(streak.source_demo)) && !refused();
+  };
+
   const gameIsOpen = async () => {
     try {
       return await checkEngineProcesses();
@@ -111,9 +127,7 @@ export function createWatchInGame({ getState }) {
   };
 
   const watch = async (demo, streak) => {
-    const why = refusal();
-    if (why) { showToast(why, 'warning'); return; }
-    if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return; }
+    if (!(await canTry(streak))) return;
     const settings = batchSettingsPayload(getState ? getState() : {});
     if (!settings) return;
     setBusy(true);
@@ -206,9 +220,7 @@ export function createWatchInGame({ getState }) {
   };
 
   const testCapture = async (demo, streak) => {
-    const why = refusal();
-    if (why) { showToast(why, 'warning'); return; }
-    if (!(streak.kills || []).length) { showToast(STRINGS.WATCH_IN_GAME.TEST_NO_HIGHLIGHT_KILLS, 'warning'); return; }
+    if (!(await canTry(streak))) return;
     const settings = batchSettingsPayload(getState ? getState() : {});
     if (!settings) return;
     const payload = testCapturePayload(settings, streak);

@@ -919,6 +919,8 @@ pub fn could_not_list_to_copy(source: impl Display, err: impl Display) -> String
 
 pub const MOVIE_COPY_ALREADY_RUNNING: &str = "A movie copy is already running";
 
+pub const LOCAL_COPIES_ALREADY_RUNNING: &str = "Demos are already being copied to this PC";
+
 pub const OVERVIEW_IMAGE_NOT_RAW_BYTES: &str = "the high-quality image did not arrive as raw bytes";
 
 pub fn not_a_sprite_file_name(sprite: &str) -> String {
