@@ -252,7 +252,7 @@ fn plan(length_secs: f64, kills: &[f64]) -> TakePlan {
         length_secs,
         kill_offsets_secs: kills.to_vec(),
         sped_up: Vec::new(),
-        lead_secs: 0.0,
+        lead_secs: None,
     }
 }
 
@@ -384,7 +384,7 @@ fn an_old_obs_take_holding_the_usual_lead_in_reads_ok() {
     // the PC run's takes had. Against the plan as written it was a warning.
     let (plan, fps) = recorded_plan(take.path());
     assert_eq!(fps, Some(120.0));
-    assert!((plan.unwrap().lead_secs - 1.0).abs() < 1e-9);
+    assert!((plan.unwrap().lead_secs.unwrap() - 1.0).abs() < 1e-9);
     assert!(old_take_findings(take.path(), 1323).is_empty());
     assert_eq!(
         kinds(&plan_findings(
@@ -569,7 +569,7 @@ async fn checks_a_real_take_and_caches_the_result() {
         length_secs: 20.0,
         kill_offsets_secs: vec![2.0, 9.0],
         sped_up: Vec::new(),
-        lead_secs: 0.0,
+        lead_secs: None,
     };
     let meta = take_meta::SessionMeta {
         plan: Some(plan),

@@ -541,8 +541,10 @@ Three properties make this work, and two of them are now measured rather than ar
   ends up in the file instead of five, so there is less to trim. The take's plan counts that head
   as video (`TakePlan::lead_secs`, read from the clip's own sound-flush and record-start ticks), so
   the Render tab's length and kill checks expect it rather than calling a good take a second long
-  (#2357). A take whose plan was saved before that is checked with the lead its saved settings
-  give, the pre-roll up to a second (`take_plan::with_old_obs_lead`).
+  (#2357). Every OBS plan records its lead, a lead of zero included (a clip whose sound flush is
+  clamped to its record start at the demo's first frame). A take whose plan was saved before that,
+  with no lead recorded, is checked with the lead its saved settings give, the pre-roll up to a
+  second (`take_plan::with_old_obs_lead`).
 - **Stopping on the echo removes the design's one shaky assumption.** The timer needed demo time to
   track wall clock exactly. It does in the mean, but with **σ ≈ 0.14s** on a 1.0s span — and not
   every block gets the full lead (two of seventeen were clamped, at 454 and 81 ticks, where blocks

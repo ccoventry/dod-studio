@@ -529,7 +529,7 @@ fn frame_rate(
 /// An OBS take whose plan predates its lead-in gets the one its saved
 /// settings say it recorded (`take_plan::with_old_obs_lead`, #2357); a take
 /// with no settings saved keeps its plan as written.
-fn recorded_plan(take_folder: &Path) -> (Option<TakePlan>, Option<f64>) {
+pub(crate) fn recorded_plan(take_folder: &Path) -> (Option<TakePlan>, Option<f64>) {
     match super::take_meta::read_for_take(take_folder) {
         Some(meta) => (
             meta.plan.map(|plan| match &meta.settings {

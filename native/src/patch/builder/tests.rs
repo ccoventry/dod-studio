@@ -1547,7 +1547,7 @@ fn test_an_obs_plan_holds_the_lead_in_from_its_audio_sync() {
     let lead = batch_lead_in_secs(&jobs, &streaks);
     assert!((lead - 1.0).abs() < 0.01, "batch lead-in {lead}");
     assert!(
-        (plan.lead_secs - lead).abs() < 0.002,
+        (plan.lead_secs.unwrap() - lead).abs() < 0.002,
         "plan {plan:?}, batch {lead}"
     );
     assert!((plan.video_length_secs() - (plan.length_secs + lead)).abs() < 0.002);
@@ -1572,12 +1572,12 @@ fn test_an_old_obs_plan_is_given_the_lead_in_the_builder_gives_its_take() {
         let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
         let lead = batch_lead_in_secs(&jobs, &streaks);
         let old = crate::hlcr::take_plan::TakePlan {
-            lead_secs: 0.0,
+            lead_secs: None,
             ..plan.clone()
         };
         let given = with_old_obs_lead(old, "obs", f64::from(config.pre_roll_seconds));
         assert!(
-            (given.lead_secs - lead).abs() < 0.002,
+            (given.lead_secs.unwrap() - lead).abs() < 0.002,
             "pre-roll {pre_roll}: given {given:?}, batch {lead}"
         );
         assert!((given.video_length_secs() - plan.video_length_secs()).abs() < 0.002);
@@ -1597,7 +1597,52 @@ fn test_a_frame_sequence_plan_has_no_lead_in() {
     )
     .unwrap();
     let plan = jobs[1].blocks[0].plan.clone().expect("a plan");
-    assert_eq!(plan.lead_secs, 0.0, "{plan:?}");
+    assert_eq!(plan.lead_secs, None, "{plan:?}");
+}
+
+#[test]
+fn test_an_obs_take_clamped_at_the_demo_start_records_a_lead_of_zero() {
+    // A first kill 2 s into the demo: the 5 s start lead and the sound flush
+    // both clamp to its first frame, so OBS starts recording on the record
+    // start and the video holds no lead-in. The plan says so, a lead of
+    // zero, which must survive the take's file and not be read as a plan
+    // written before #2357, given a second it doesn't have and warned short.
+    let mut config = mock_config();
+    config.capture_mode = crate::patch::CaptureMode::Obs;
+    config.record_start_lead = 5.0;
+    config.record_stop_trail = 5.0;
+    config.pre_roll_seconds = 4.0;
+    let mut streak = streak_with_kills(200, 200, &[200]);
+    streak.viewdemo_times = vec![2.0];
+    let (jobs, _) =
+        build_batch_queue(vec![streak], &config, &std::collections::HashMap::new()).unwrap();
+    let block = &jobs[1].blocks[0];
+    assert_eq!(block.record_start_tick, 0, "clamped to the demo's start");
+    let plan = block.plan.clone().expect("a plan");
+    assert_eq!(plan.lead_secs, Some(0.0), "{plan:?}");
+
+    let take = Scratch::new("builder_obs_take_clamped_at_demo_start");
+    let meta = crate::hlcr::take_meta::SessionMeta {
+        plan: Some(plan.clone()),
+        settings: Some(crate::hlcr::take_settings::CaptureSettings {
+            mode: crate::patch::CaptureMode::Obs.to_str_id().to_string(),
+            fps: 120,
+            before: config.pre_roll_seconds,
+            ..Default::default()
+        }),
+        ..crate::hlcr::take_meta::SessionMeta::new("s", 120)
+    };
+    crate::hlcr::take_meta::write(take.path(), &meta).unwrap();
+    let (checked, _) = crate::hlcr::take_checks::recorded_plan(take.path());
+    let checked = checked.expect("the plan read back");
+    // The take is the 7 s record window, no more: no Length finding at its
+    // span (a second more is past the 0.7 s slack).
+    let frames = (plan.length_secs * 120.0).round() as u64;
+    assert_eq!(frames, 840, "{plan:?}");
+    let found =
+        crate::hlcr::take_checks::plan_findings(Some(&checked), Some(120.0), Some(frames), None);
+    assert!(found.is_empty(), "{found:?}");
+    assert_eq!(checked, plan);
 }
 
 /// Each take's lead-in in the hook batch, in order: the seconds from each
@@ -1626,7 +1671,13 @@ fn batch_lead_ins_secs(jobs: &[PatchJob], streaks: &[CaptureStreak]) -> Vec<f64>
 fn plan_leads_secs(job: &PatchJob) -> Vec<f64> {
     job.blocks
         .iter()
-        .map(|b| b.plan.as_ref().expect("a plan").lead_secs)
+        .map(|b| {
+            b.plan
+                .as_ref()
+                .expect("a plan")
+                .lead_secs
+                .expect("an OBS lead")
+        })
         .collect()
 }
 
@@ -2845,9 +2896,9 @@ fn a_patched_obs_batch_keeps_its_takes_lead_in() {
     assert_eq!(kill_gaps::keep_gaps(&mut jobs), 1);
     let plan = jobs[1].blocks[0].plan.as_ref().expect("a plan");
     assert!(plan.sped_up.is_empty(), "{plan:?}");
-    assert!((plan.lead_secs - 1.0).abs() < 0.01, "{plan:?}");
+    assert!((plan.lead_secs.unwrap() - 1.0).abs() < 0.01, "{plan:?}");
     assert_eq!(plan.lead_secs, before.lead_secs);
-    assert!((plan.video_length_secs() - (plan.length_secs + plan.lead_secs)).abs() < 1e-9);
+    assert!((plan.video_length_secs() - (plan.length_secs + plan.lead_secs.unwrap())).abs() < 1e-9);
 }
 
 #[test]
