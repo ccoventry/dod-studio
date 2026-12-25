@@ -49,7 +49,10 @@ pub fn repair_done(
     took: &str,
 ) -> String {
     let holes = report.holes.len();
-    let cut = if holes == 0 {
+    let cut = if report.stall_messages > 0 {
+        let messages = report.stall_messages;
+        format!(", {messages} update(s) of a connection stall put right")
+    } else if holes == 0 {
         String::new()
     } else {
         let seconds_lost = report.seconds_lost();
@@ -121,6 +124,18 @@ mod tests {
         assert_eq!(
             repair_done("a.dem", "a_repaired.dem", &report, "3 s"),
             "[repair] done in 3 s: a.dem -> a_repaired.dem, 2 gap(s) cut out, 42 s of recording lost"
+        );
+    }
+
+    #[test]
+    fn a_connection_stall_put_right_is_logged_without_gaps() {
+        let report = RepairReport {
+            stall_messages: 16,
+            ..Default::default()
+        };
+        assert_eq!(
+            repair_done("a.dem", "a_repaired.dem", &report, "3 s"),
+            "[repair] done in 3 s: a.dem -> a_repaired.dem, 16 update(s) of a connection stall put right"
         );
     }
 

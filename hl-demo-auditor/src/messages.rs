@@ -45,6 +45,11 @@ pub fn hole_line(number: usize, hole: &Hole) -> String {
     )
 }
 
+/// A repair of a demo whose recorder's connection stalled (#2297).
+pub fn stall_line(messages: usize) -> String {
+    format!("  the recorder's connection stalled: {messages} updates put right, nothing cut out")
+}
+
 /// What was kept and what the checks found, in one line.
 pub fn summary_line(report: &RepairReport) -> String {
     format!(
@@ -78,6 +83,12 @@ pub fn refusal(reason: &Refusal) -> String {
         }
         Refusal::CountsDisagree { count } => {
             format!("{count} entity counts disagree with what the game holds")
+        }
+        Refusal::StillStalls { at_secs } => {
+            format!(
+                "the game would still stop at {}, where the recorder's connection stalled",
+                clock(*at_secs)
+            )
         }
         Refusal::JoinWithoutSnapshot { join } => {
             format!(

@@ -102,6 +102,8 @@ pub const MIGRATIONS: &[Migration] = &[
     // No step to 21 (#448): how far each player walked comes from the demo's
     // entity snapshots, which no entry keeps. The steps above stay for the day
     // a later step chains from 21; until then a shipped build upgrades nothing.
+    // No step to 22 (#2297): where a connection stall stops a POV demo comes
+    // from its entity updates, which no entry keeps.
 ];
 
 const NO_HEADER_CHECKSUM: &str = "an HLTV demo's map build is in its server info";

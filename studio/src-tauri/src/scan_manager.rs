@@ -105,6 +105,12 @@ pub struct SerializedDemo {
     /// frontend scans again.
     #[serde(default)]
     pub damage: Option<::analysis::DemoDamage>,
+    /// Where a connection stall in the recording stops the demo outside DoD
+    /// Studio (#2297), on the `viewdemo` clock: a batch and a preview offer to
+    /// repair it first. `None` for nearly every demo, and for a demo from a
+    /// project saved before it was looked for.
+    #[serde(default)]
+    pub stall_stop_secs: Option<f32>,
     /// The `analysis::highlights::HIGHLIGHTS_VERSION` that listed this demo's
     /// highlights; 0 for a demo from a project saved before it was recorded.
     /// Opening a project offers to rescan demos below the current one.
@@ -249,6 +255,7 @@ fn serialized_demo(
         teams: ::analysis::team_tags(&analysis.state),
         signon_maps: analysis.state.signon_maps.clone(),
         damage: analysis.demo_info.damage.clone(),
+        stall_stop_secs: analysis.demo_info.stall_stop_secs,
         highlights_version: ::analysis::highlights::HIGHLIGHTS_VERSION,
     }
 }

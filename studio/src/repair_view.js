@@ -5,7 +5,7 @@
 // Analyzer's Repair now. The repair itself is demo_repair_manager.rs, which
 // sends `repair_progress` events ({ path, progress: { step, fraction } }) and
 // resolves a RepairResult ({ verdict, written, holes, seconds_lost,
-// percent_kept, ends_at_last_hole, reasons }).
+// percent_kept, ends_at_last_hole, stall_messages, reasons }).
 //
 // Pure, apart from the bar's own elements.
 
@@ -76,6 +76,7 @@ export function repairResultText(result) {
     case 'repaired': {
       const kept = result.percent_kept.toFixed(1);
       const name = fileNameOf(result.written || '');
+      if (result.stall_messages > 0) return R.stallRepaired(name);
       // The break after which nothing could be read is not one of `holes`
       // (each of those has recording on both sides): damage that runs to
       // the end of the file has no gap at all.

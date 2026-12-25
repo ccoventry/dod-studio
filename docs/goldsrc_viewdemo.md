@@ -170,6 +170,13 @@ recorder's weapon, health and view) that names one packet for the whole hole
 game's own ring of 64 would. `analysis/examples/old_base_probe.rs` lists a
 demo's old names and what each update holds with and without the fix.
 
+Repair writes the same thing into a copy (`analysis/src/repair/old_names.rs`),
+for a player without the hook: each old name becomes the low byte of the packet
+the hook would lead it to, and a count that still comes up short is lowered.
+Only a demo with a place where `viewdemo` stops is offered it
+(`server_frames::stall_stop_secs`, kept with the scan). `playdemo` then builds
+on those updates too, where it threw them away before.
+
 ## 3. The camera: still DoD's client
 
 `viewdemo` does not compute the view for an HLTV demo, so it does not get

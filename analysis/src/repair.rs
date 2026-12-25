@@ -16,6 +16,11 @@
 //! 4. **Checks**: the result parses, the engine discards no entity packet, and
 //!    every count agrees. A result that fails one is refused, never returned.
 //!
+//! A demo with no hole can still stop `viewdemo` outside DoD Studio, where the
+//! recorder's connection stalled (#2297). Its repair is `old_names.rs` alone:
+//! nothing is cut out, and the same checks run. A demo with both is repaired
+//! for its holes only.
+//!
 //! Everything here is bytes in, bytes and a report out: no files, no threads,
 //! so it also builds for the wasm web analyzer. Why each step is the way it
 //! is, and every live crash that taught it: `docs/goldsrc_demo_salvage.md`.
@@ -27,6 +32,7 @@ mod entity_count;
 mod frame_walk;
 mod join_state;
 mod joins;
+mod old_names;
 mod snapshot;
 mod view_range;
 
@@ -34,6 +40,7 @@ pub use directory::{lost_directory, lost_directory_with};
 pub(crate) use frame_walk::{frames_end, only_zeros_from};
 pub use snapshot::JoinReport;
 
+use crate::server_frames::stall_stop_secs;
 use bridge::{BridgeError, BridgeHooks, Bridged};
 use dem::types::Demo;
 
@@ -108,6 +115,9 @@ pub struct RepairChecks {
     /// Packets whose declared entity count is not the set the engine carries:
     /// must be 0, or the engine writes past the end of the frame it allocated.
     pub count_disagreements: usize,
+    /// Where a connection stall still stops `viewdemo` in the result
+    /// ([`stall_stop_secs`]).
+    pub stall_stop_secs: Option<f32>,
 }
 
 /// Why a repair was refused.
@@ -137,6 +147,11 @@ pub enum Refusal {
         /// How many counts.
         count: usize,
     },
+    /// `viewdemo` would still stop at a connection stall.
+    StillStalls {
+        /// Where, on the `viewdemo` clock.
+        at_secs: f32,
+    },
     /// A join got no snapshot: no frame carrying entity data followed it.
     JoinWithoutSnapshot {
         /// Index of the join, in order.
@@ -161,6 +176,9 @@ pub struct RepairReport {
     /// Frames whose view (origin, angles, health) the damage reached, ramp
     /// frames copying one included, given a clean frame's view.
     pub views_restated: usize,
+    /// Messages of a connection stall that named a packet the server no longer
+    /// had, given the one it used (#2297). 0 for a repair that cut out holes.
+    pub stall_messages: usize,
     /// Bytes of the original's frames kept, and the original's frames.
     pub bytes_kept: u64,
     /// Bytes in all of the original's frames.
@@ -189,8 +207,8 @@ impl RepairReport {
 /// What a repair came to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RepairOutcome {
-    /// The frames walk to the end and the directory reads: there is no hole
-    /// to repair.
+    /// The frames walk to the end, the directory reads and no connection
+    /// stall stops `viewdemo`: there is nothing to repair.
     NotDamaged,
     /// The repaired demo, which passed every check.
     Repaired {
@@ -271,8 +289,9 @@ pub fn no_hooks<R>(run: impl FnOnce(RepairHooks) -> R) -> R {
     })
 }
 
-/// Repairs the demo in `bytes`: cuts out every hole, rebuilds each join, and
-/// checks the result. Never returns a result that fails a check
+/// Repairs the demo in `bytes`: cuts out every hole, rebuilds each join (or,
+/// with no hole, puts a connection stall's updates right), and checks the
+/// result. Never returns a result that fails a check
 /// ([`RepairOutcome::Refused`] says which). Pure: reads nothing, writes
 /// nothing.
 ///
@@ -306,7 +325,8 @@ pub fn repair_demo(bytes: &[u8], hooks: RepairHooks) -> Result<RepairOutcome, Re
         },
     )?;
     if bridged.cuts.is_empty() && bridged.bytes.is_empty() {
-        return Ok(RepairOutcome::NotDamaged);
+        drop(bridged);
+        return repair_stall(bytes, &mut report_step, is_cancelled);
     }
     let mut report = report_from_bridge(&bridged);
     let frames_kept = frame_walk::frame_starts(
@@ -355,6 +375,89 @@ pub fn repair_demo(bytes: &[u8], hooks: RepairHooks) -> Result<RepairOutcome, Re
     } else {
         RepairOutcome::Refused { report, reasons }
     })
+}
+
+/// Repairs a demo with no hole in it, whose recorder's connection stalled so
+/// long that `viewdemo` stops there without `goldsrc-hooks`' fix (#2297). A
+/// demo that doesn't parse is damaged inside a frame, which nothing here
+/// repairs.
+fn repair_stall(
+    bytes: &[u8],
+    report_step: &mut dyn FnMut(RepairStep, f32),
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<RepairOutcome, RepairError> {
+    let cancelled = || {
+        if is_cancelled() {
+            Err(RepairError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    cancelled()?;
+    let Ok(mut demo) = parse(bytes, &mut |f| report_step(RepairStep::Reading, f)) else {
+        return Ok(RepairOutcome::NotDamaged);
+    };
+    cancelled()?;
+    if stall_stop_secs(&demo).is_none() {
+        return Ok(RepairOutcome::NotDamaged);
+    }
+    let before = check_demo(&demo);
+    let mut report = RepairReport {
+        stall_messages: old_names::restate_old_names(&mut demo),
+        bytes_kept: bytes.len() as u64,
+        bytes_total: bytes.len() as u64,
+        ..Default::default()
+    };
+    report_step(RepairStep::Writing, 0.0);
+    let repaired = demo
+        .write_to_bytes_reusing_source_cancellable(bytes, is_cancelled)
+        .map_err(|e| RepairError::DoesNotWrite(e.to_string()))?
+        .ok_or(RepairError::Cancelled)?;
+    drop(demo);
+    report_step(RepairStep::Checking, 0.0);
+    report.checks = check(&repaired, &mut |f| report_step(RepairStep::Checking, f));
+    let reasons = stall_refusals(&report.checks, &before);
+    report_step(RepairStep::Checking, 1.0);
+    Ok(if reasons.is_empty() {
+        RepairOutcome::Repaired {
+            bytes: repaired,
+            report,
+        }
+    } else {
+        RepairOutcome::Refused { report, reasons }
+    })
+}
+
+/// Every check a stall's repair fails, against the original's: the game itself
+/// threw some of the stall's updates away, so the result may hold as many of
+/// those as the recording did, never more.
+fn stall_refusals(checks: &RepairChecks, before: &RepairChecks) -> Vec<Refusal> {
+    if let Some(reason) = &checks.parse_error {
+        return vec![Refusal::DoesNotParse {
+            reason: reason.clone(),
+        }];
+    }
+    let mut reasons = Vec::new();
+    if checks.frames != before.frames {
+        reasons.push(Refusal::FramesLost {
+            kept: before.frames,
+            parsed: checks.frames,
+        });
+    }
+    if checks.discarded_packets > before.discarded_packets {
+        reasons.push(Refusal::PacketsDiscarded {
+            count: checks.discarded_packets - before.discarded_packets,
+        });
+    }
+    if checks.count_disagreements > before.count_disagreements {
+        reasons.push(Refusal::CountsDisagree {
+            count: checks.count_disagreements - before.count_disagreements,
+        });
+    }
+    if let Some(at_secs) = checks.stall_stop_secs {
+        reasons.push(Refusal::StillStalls { at_secs });
+    }
+    reasons
 }
 
 /// Where a demo's frames first stop making sense: the first hole a repair
@@ -433,16 +536,18 @@ fn report_from_bridge(bridged: &Bridged) -> RepairReport {
 
 /// Reads a repaired demo back and checks what the engine will make of it.
 fn check(repaired: &[u8], progress: &mut dyn FnMut(f32)) -> RepairChecks {
-    let demo = match parse(repaired, progress) {
-        Ok(demo) => demo,
-        Err(e) => {
-            return RepairChecks {
-                parse_error: Some(e.to_string()),
-                ..Default::default()
-            };
-        }
-    };
-    let counts = entity_count::check_entity_counts(&demo);
+    match parse(repaired, progress) {
+        Ok(demo) => check_demo(&demo),
+        Err(e) => RepairChecks {
+            parse_error: Some(e.to_string()),
+            ..Default::default()
+        },
+    }
+}
+
+/// What the engine will make of a demo that parses.
+fn check_demo(demo: &Demo) -> RepairChecks {
+    let counts = entity_count::check_entity_counts(demo);
     RepairChecks {
         parse_error: None,
         frames: demo
@@ -455,6 +560,7 @@ fn check(repaired: &[u8], progress: &mut dyn FnMut(f32)) -> RepairChecks {
         entity_packets: counts.packets,
         discarded_packets: counts.flushed,
         count_disagreements: counts.disagreements,
+        stall_stop_secs: stall_stop_secs(demo),
     }
 }
 
