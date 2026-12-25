@@ -85,16 +85,17 @@ struct ObsVideo {
 }
 
 /// What the log says of an OBS batch's videos: a line for each that has no
-/// kill times, and the count. When no take has any saved, only the count: a
-/// patched batch, which said why when it started.
+/// kill times, and the count. When none of several takes has any saved, only
+/// the count: that is a patched batch, which said why when it started.
 fn batch_lines(videos: &[ObsVideo]) -> Vec<String> {
     use crate::messages::render::{kill_times_kept_for_obs, no_kill_times_for_obs};
     if videos.is_empty() {
         return Vec::new();
     }
-    let none_saved = videos
-        .iter()
-        .all(|v| v.kept == Some(Err(NoKillTimes::NotSaved)));
+    let none_saved = videos.len() > 1
+        && videos
+            .iter()
+            .all(|v| v.kept == Some(Err(NoKillTimes::NotSaved)));
     let mut lines: Vec<String> = videos
         .iter()
         .filter(|_| !none_saved)
@@ -291,6 +292,7 @@ mod tests {
         assert!(said[1].contains("b2.mp4: the take has none"), "{said:?}");
         assert!(said[2].contains("4 videos, 1 with"), "{said:?}");
         assert_eq!(lines(&[short, short]).len(), 1, "a patched batch");
+        assert_eq!(lines(&[short]).len(), 2, "one clip, cut short");
         assert!(lines(&[]).is_empty());
     }
 

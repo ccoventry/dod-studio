@@ -88,8 +88,9 @@ const RETIMING_FILTERS: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoKillTimes {
     /// The take's file holds no kills with their times: captured before they
-    /// were saved, called short at the batch's end, or in OBS mode by a batch that couldn't hold the game for
-    /// OBS's start (`builder::planned_kills::drop_unplaceable`).
+    /// were saved, called short at the batch's end, or in OBS mode by a batch
+    /// that couldn't hold the game for OBS's start
+    /// (`builder::planned_kills::drop_unplaceable`).
     NotSaved,
     /// The video is not as long as its plan, so the kills aren't where the
     /// plan puts them.
@@ -424,6 +425,31 @@ mod tests {
         assert_eq!(text(&p, Some(10.0)).unwrap(), "v1/10.000/0.000,,/10.000,,");
         let outside = plan(10.0, vec![kill(30.0, false, "")]);
         assert_eq!(text(&outside, None), Err(NoKillTimes::NoneInVideo));
+    }
+
+    /// 99 frames at 10 fps with an 8 s gap at 2x: planned as 10 s with the kill
+    /// at 8 s, recorded 0.075 s shorter with the kill as much earlier.
+    #[test]
+    fn a_counted_takes_kills_are_where_its_gaps_were_recorded() {
+        let dir = Scratch::new("kill_times_gap");
+        let mut meta = SessionMeta::new("s", 10);
+        let mut planned = plan(14.0, vec![kill(12.0, false, "K98")]);
+        planned.sped_up = vec![SpedUp {
+            from_secs: 2.0,
+            to_secs: 10.0,
+            speed: 2.0,
+        }];
+        meta.plan = Some(planned);
+        take_meta::write(dir.path(), &meta).unwrap();
+        let stream = dir.path().join("all");
+        std::fs::create_dir(&stream).unwrap();
+        for i in 0..99 {
+            std::fs::write(stream.join(format!("{i:05}.bmp")), "").unwrap();
+        }
+        assert_eq!(
+            for_take(dir.path(), Some(10)).unwrap(),
+            "v1/9.900/7.925,,K98"
+        );
     }
 
     #[test]
