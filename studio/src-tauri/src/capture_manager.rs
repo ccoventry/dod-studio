@@ -1018,29 +1018,50 @@ pub(crate) fn record_capture_settings(manifest: &CaptureManifest, blocks: &[Veri
         native::hlcr::take_meta::SessionMeta::new(manifest.session_id.clone(), manifest.capture_fps)
     };
 
+    let (mut captured, mut listed) = (0, 0);
     for block in blocks.iter().filter(|b| b.captured) {
         let folder = Path::new(&block.take_folder);
-        // A take rendered while the batch ran (#861) already has a history;
-        // writing the settings keeps it.
-        let meta = native::hlcr::take_meta::SessionMeta {
-            renders: native::hlcr::take_meta::read_history(folder),
-            // What the plan held for this block, so the take's length and
-            // kills can be checked against it (#1084).
-            plan: manifest
-                .blocks
-                .iter()
-                .find(|b| b.take_folder == folder)
-                .and_then(|b| b.plan.clone()),
-            // Everything else the batch captured with (part of #1085).
-            settings: manifest.settings.clone(),
-            ..meta.clone()
-        };
-        if let Err(e) = native::hlcr::take_meta::write(folder, &meta) {
+        // What the plan held for this block, so the take's length and
+        // kills can be checked against it (#1084).
+        let mut plan = manifest
+            .blocks
+            .iter()
+            .find(|b| b.take_folder == folder)
+            .and_then(|b| b.plan.clone());
+        if let Some(plan) = plan.as_mut().filter(|_| block.clip_verdict.is_some()) {
+            // A clip that came up short may have started late, and then
+            // every kill sits that much too late in it (#2067).
+            plan.kills.clear();
+        }
+        // One step to the history's other writers: a render that starts or
+        // ends now must not save back a copy without the rate (#14).
+        let written = native::hlcr::take_meta::with_history_lock(|| {
+            let meta = native::hlcr::take_meta::SessionMeta {
+                // A take rendered while the batch ran (#861) already has a
+                // history; writing the settings keeps it.
+                renders: native::hlcr::take_meta::read_history(folder),
+                plan,
+                // Everything else the batch captured with (part of #1085).
+                settings: manifest.settings.clone(),
+                ..meta.clone()
+            };
+            native::hlcr::take_meta::write(folder, &meta)
+        });
+        if let Err(e) = written {
             log_markdown(
                 &crate::messages::capture::take_verify_settings_not_recorded(folder.display(), e),
             );
         }
-        native::hlcr::kill_list::keep_for_captured_take(folder, &manifest.capture_mode);
+        captured += 1;
+        listed += usize::from(native::hlcr::kill_list::keep_for_captured_take(
+            folder,
+            &manifest.capture_mode,
+        ));
+    }
+    if manifest.capture_mode == native::patch::CaptureMode::Obs.to_str_id() {
+        log_markdown(&native::messages::render::kill_times_kept_for_obs(
+            listed, captured,
+        ));
     }
 }
 
@@ -1647,24 +1668,11 @@ pub async fn start_capture_batch_impl(
         // Fast-forwarded gaps need the hook's demo player (#831): a patched
         // batch records them at real time, and its takes' labels say so.
         if runtime_batch.is_none() {
-            let kept = native::patch::builder::kill_gaps::keep_gaps(&mut patch_jobs);
-            if kept > 0 {
-                log_markdown(&native::patch::builder::kill_gaps::kept_gaps_message(kept));
-            }
-            patch_jobs
-                .iter_mut()
-                .flat_map(|job| &mut job.blocks)
-                .for_each(native::patch::builder::planned_kills::drop_unplaceable);
-            // The manifest was written before the route was known, and its
-            // blocks carry the plans the takes are checked against, on disk
-            // too for a batch caught up on after a restart.
-            if let Some(manifest) = lock_or_recover(&manifest_arc).as_mut() {
-                for block in &mut manifest.blocks {
-                    native::patch::builder::kill_gaps::keep_block_gaps(block);
-                    native::patch::builder::planned_kills::drop_unplaceable(block);
-                }
-                crate::manifest_file::write(manifest, "planned", None);
-            }
+            crate::patched_route::fit_plans(
+                &crate::manifest_file::manifests_dir(),
+                &mut patch_jobs,
+                lock_or_recover(&manifest_arc).as_mut(),
+            );
         }
 
         // ── Write each job's patched demo before the capture engine copies it ───

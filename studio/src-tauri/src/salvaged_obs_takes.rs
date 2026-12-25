@@ -129,6 +129,7 @@ mod tests {
             started_late_ms,
             salvaged: true,
             cut_by_batch_end: false,
+            lead_ms: None,
         })
     }
 

@@ -117,6 +117,9 @@ pub struct ObsSession {
     /// How late OBS started the recording in progress, once its
     /// `START_RECORD` said so: kept in the take's state file at the stop.
     active_late_ms: Option<u64>,
+    /// The recording in progress's lead-in when it is short
+    /// (`take_state::short_lead_ms`), kept in the state file the same way.
+    active_lead_ms: Option<u64>,
     /// Scene that was active before the batch switched away, to restore.
     previous_scene: Option<String>,
     /// Profile that was active before the batch switched away, to restore.
@@ -214,6 +217,7 @@ impl ObsSession {
                 active_since: None,
                 obs_started: None,
                 active_late_ms: None,
+                active_lead_ms: None,
                 previous_scene,
                 previous_profile,
                 frame_stats_baseline: None,
@@ -265,7 +269,10 @@ impl ObsSession {
     /// hook DLL without the wait, a patched batch, or a wait that timed out.
     fn check_start(&mut self, clip_started: std::time::Instant) -> Option<LateStart> {
         let obs_started = self.obs_started.take()?;
-        let late = started_late(obs_started, clip_started)?;
+        let Some(late) = started_late(obs_started, clip_started) else {
+            self.active_lead_ms = take_state::short_lead_ms(obs_started, clip_started);
+            return None;
+        };
         let take_folder = take_folder_of(self.active.as_ref()?);
         let late_ms = late.as_millis() as u64;
         self.active_late_ms = Some(late_ms);
@@ -276,6 +283,7 @@ impl ObsSession {
                 started_late_ms: Some(late_ms),
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         log_markdown(&crate::messages::obs_started_late(
@@ -342,6 +350,7 @@ impl ObsSession {
         }
         self.obs_started = Some(started.at);
         self.active_late_ms = None;
+        self.active_lead_ms = None;
         // Until the stop: a catch-up after Studio closed mid-clip finds it
         // and knows nobody stopped this recording (#20).
         take_state::save(
@@ -351,6 +360,7 @@ impl ObsSession {
                 started_late_ms: None,
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         self.active = Some(dest);
@@ -395,6 +405,7 @@ impl ObsSession {
             started_late_ms: self.active_late_ms.take(),
             salvaged: false,
             cut_by_batch_end: false,
+            lead_ms: self.active_lead_ms.take(),
         };
         let seconds = self
             .active_since
@@ -590,6 +601,7 @@ impl ObsSession {
             active_since: None,
             obs_started: None,
             active_late_ms: None,
+            active_lead_ms: None,
             previous_scene: None,
             previous_profile: None,
             frame_stats_baseline: None,
@@ -686,6 +698,7 @@ impl ObsSession {
             active_since: Some(obs_started),
             obs_started: Some(obs_started),
             active_late_ms: None,
+            active_lead_ms: None,
             previous_scene: None,
             previous_profile: None,
             frame_stats_baseline: None,
@@ -1039,6 +1052,7 @@ mod tests {
                 started_late_ms: Some(120),
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             })
         );
         // The stop ends the recording and keeps the late start.
@@ -1051,6 +1065,22 @@ mod tests {
                 started_late_ms: Some(120),
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
+            })
+        );
+
+        // OBS started inside the lead-in: in time, but its lead is kept for
+        // the kill times (#2067).
+        let mut session = session_recording(&dest, clip);
+        let first_frame = clip + std::time::Duration::from_millis(400);
+        assert_eq!(session.on_marker(&start_record_at(first_frame)), None);
+        let _obs = stops_cleanly(&mut session, &dest);
+        session.finish();
+        assert_eq!(
+            take_state::read(&block),
+            Some(ObsTakeState {
+                lead_ms: Some(400),
+                ..ObsTakeState::default()
             })
         );
 
@@ -1066,6 +1096,7 @@ mod tests {
                 started_late_ms: None,
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         let _obs = stops_cleanly(&mut session, &dest);
@@ -1104,6 +1135,7 @@ mod tests {
                 started_late_ms: Some(80),
                 salvaged: true,
                 cut_by_batch_end: false,
+                lead_ms: None,
             })
         );
 
@@ -1155,6 +1187,7 @@ mod tests {
                 started_late_ms: None,
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         let seen = Arc::new(Mutex::new(None));
@@ -1183,6 +1216,7 @@ mod tests {
                 started_late_ms: None,
                 salvaged: true,
                 cut_by_batch_end: false,
+                lead_ms: None,
             }),
             "once it failed"
         );

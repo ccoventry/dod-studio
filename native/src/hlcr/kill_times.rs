@@ -8,10 +8,11 @@
 //! an MKV, an OBS video nothing re-encoded) has it in Studio's app data
 //! instead (`kill_list`).
 //!
-//! The text is `v1/<kill>/<kill>/...`, each kill `<seconds>,<hs or
-//! nothing>,<weapon or nothing>`, in time order: `v1/4.510,hs,K98/9.200,,MP40`.
-//! `vegas/[DoD Studio] Kill Markers.cs` reads it, so a change of shape gets a
-//! new version prefix.
+//! The text is `v1/<length>/<kill>/<kill>/...`: the video's length in seconds
+//! (empty when it isn't known), so a reader can tell a file another program
+//! cut, then each kill as `<seconds>,<hs or nothing>,<weapon or nothing>`, in
+//! time order: `v1/12.400/4.510,hs,K98/9.200,,MP40`. The VEGAS script that
+//! places the markers reads it, so a change of shape gets a new version prefix.
 //!
 //! A take whose video may not hold its kills where the plan says gets none:
 //! no marker is better than one in the wrong place.
@@ -19,8 +20,12 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use super::take_plan::{KILL_MARGIN_SECS, TakePlan, length_mismatch};
+use super::take_plan::{KILL_MARGIN_SECS, TakePlan};
 use super::take_settings::CaptureSettings;
+use crate::capture_engine::clip_verdict::SHORT_TOLERANCE_SECS;
+use crate::game_config::cfg_scan::commands_in;
+use crate::game_config::console_line::name_and_value;
+use crate::obs::take_state::{self, LEAD_SLACK};
 
 /// The metadata key a render writes its kill times under, beside
 /// `clip_id::METADATA_KEY`.
@@ -36,6 +41,36 @@ const HEADSHOT: &str = "hs";
 /// another rate than the plan counts, for as long as it was set.
 const SPEED_CVAR: &str = "sys_timescale";
 
+/// FFmpeg options and filters that cut, delay or retime a video. A Custom
+/// render with one of them no longer has its kills where the take has them.
+const RETIMING_OPTIONS: &[&str] = &[
+    "-ss",
+    "-sseof",
+    "-t",
+    "-to",
+    "-itsoffset",
+    "-itsscale",
+    "-frames",
+    "-vframes",
+    "-fs",
+];
+const RETIMING_FILTERS: &[&str] = &[
+    "setpts",
+    "trim",
+    "tpad",
+    "atempo",
+    "minterpolate",
+    "framestep",
+    "select",
+    "loop",
+    "reverse",
+    "concat",
+    "mpdecimate",
+    "decimate",
+    "tinterlace",
+    "telecine",
+];
+
 /// Why a take's video gets no kill times.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoKillTimes {
@@ -46,39 +81,75 @@ pub enum NoKillTimes {
     /// The video is not as long as its plan, so the kills aren't where the
     /// plan puts them.
     LengthOff,
+    /// OBS started inside the clip's lead-in, so the video holds less of it
+    /// than planned (`take_state::kept_lead_ms`).
+    LeadShort,
     /// Every kill falls outside the video.
     NoneInVideo,
     /// The take's own commands changed the game's speed ([`SPEED_CVAR`]).
     SpeedChanged,
+    /// The Custom codec's arguments cut or retime the video.
+    Retimed,
 }
 
-/// The kill times of the video made from the take in `take_folder`, whose
-/// frames are read at `fps`, or why it gets none. Reads the take's
-/// `dodstudio_take.json` and counts its frames where that is cheap (an OBS
-/// video's length isn't checked).
-pub fn for_take(take_folder: &Path, fps: u32) -> Result<String, NoKillTimes> {
+/// The kill times of a video rendered from the take in `take_folder` with
+/// `custom_args` (a Custom codec's, else `None`), or why it gets none;
+/// otherwise as [`for_take`].
+pub fn for_render(
+    take_folder: &Path,
+    fps: u32,
+    custom_args: Option<&str>,
+) -> Result<String, NoKillTimes> {
+    if custom_args.is_some_and(retimes) {
+        return Err(NoKillTimes::Retimed);
+    }
+    for_take(take_folder, Some(fps))
+}
+
+/// The kill times of the video the take in `take_folder` is, or why it gets
+/// none. `fps` is the rate its frames are read at, `None` when only the video
+/// itself says. Reads the take's `dodstudio_take.json` and counts its frames
+/// where that is cheap (an OBS video's length isn't checked).
+pub fn for_take(take_folder: &Path, fps: Option<u32>) -> Result<String, NoKillTimes> {
     let meta = super::take_meta::read_for_take(take_folder).ok_or(NoKillTimes::NotSaved)?;
     if meta.settings.as_ref().is_some_and(changes_speed) {
         return Err(NoKillTimes::SpeedChanged);
     }
     let plan = meta.plan.ok_or(NoKillTimes::NotSaved)?;
-    let frames = super::scanner::take_frame_count(take_folder);
-    text(&plan, frames.map(|n| (n as u64, f64::from(fps))))
+    if take_state::kept_lead_ms(take_folder).is_some_and(|ms| lead_is_short(&plan, ms)) {
+        return Err(NoKillTimes::LeadShort);
+    }
+    let recorded_secs = super::scanner::take_frame_count(take_folder)
+        .zip(fps.filter(|&fps| fps > 0))
+        .map(|(frames, fps)| frames as f64 / f64::from(fps));
+    text(&plan, recorded_secs)
 }
 
-/// The text for a video of `plan`, holding `frames` at a rate (both `None`
-/// when they aren't known: its length is then taken as planned).
-fn text(plan: &TakePlan, frames: Option<(u64, f64)>) -> Result<String, NoKillTimes> {
+/// Whether a take planned as `plan` lacks part of its lead-in, `lead_ms` of
+/// it recorded. A clip near its demo's start is planned with a short one.
+fn lead_is_short(plan: &TakePlan, lead_ms: u64) -> bool {
+    plan.lead_secs - lead_ms as f64 / 1000.0 > LEAD_SLACK.as_secs_f64()
+}
+
+/// The text for a video of `plan` that is `recorded_secs` long, `None` when
+/// nobody counted: its length is then taken as planned, and left out.
+///
+/// The length has to match far closer than the take checks ask
+/// (`length_mismatch`, a tenth of the clip): a take that began a second late
+/// is a second short, and every kill in it a second off. Takes come within a
+/// frame of their plan ([`SHORT_TOLERANCE_SECS`]).
+fn text(plan: &TakePlan, recorded_secs: Option<f64>) -> Result<String, NoKillTimes> {
     if plan.kills.is_empty() {
         return Err(NoKillTimes::NotSaved);
     }
-    if frames.is_some_and(|(count, fps)| length_mismatch(plan, fps, count).is_some()) {
+    let planned_secs = plan.video_length_secs();
+    let video_secs = recorded_secs.unwrap_or(planned_secs);
+    if (planned_secs - video_secs).abs() > SHORT_TOLERANCE_SECS {
         return Err(NoKillTimes::LengthOff);
     }
-    let video_secs = match frames {
-        Some((count, fps)) if fps > 0.0 => count as f64 / fps,
-        _ => plan.video_length_secs(),
-    };
+    if !video_secs.is_finite() || video_secs <= 0.0 {
+        return Err(NoKillTimes::NoneInVideo);
+    }
     let mut kills: Vec<(f64, bool, String)> = plan
         .kills
         .iter()
@@ -90,7 +161,8 @@ fn text(plan: &TakePlan, frames: Option<(u64, f64)>) -> Result<String, NoKillTim
         return Err(NoKillTimes::NoneInVideo);
     }
     kills.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out = VERSION.to_string();
+    let length = recorded_secs.map_or_else(String::new, |secs| format!("{secs:.3}"));
+    let mut out = format!("{VERSION}/{length}");
     for (at, headshot, weapon) in kills {
         let headshot = if headshot { HEADSHOT } else { "" };
         // Writing to a String never fails.
@@ -101,7 +173,7 @@ fn text(plan: &TakePlan, frames: Option<(u64, f64)>) -> Result<String, NoKillTim
 
 /// How many kills a text made here holds.
 pub fn count(text: &str) -> usize {
-    text.split('/').count().saturating_sub(1)
+    text.split('/').count().saturating_sub(2)
 }
 
 /// A weapon's name with the text's own separators and any control character
@@ -124,23 +196,33 @@ fn field(weapon: &str) -> String {
         .to_string()
 }
 
-/// Whether the take's Initial or Scheduled Commands set [`SPEED_CVAR`] to
-/// anything but 1.
+/// Whether the take's Initial or Scheduled Commands change [`SPEED_CVAR`]:
+/// any command that names it, an alias's body included, but a plain
+/// `sys_timescale 1`. A config they `exec` isn't read.
 fn changes_speed(settings: &CaptureSettings) -> bool {
     settings
         .lines
         .iter()
         .chain(settings.commands.iter().map(|c| &c.command))
-        .flat_map(|line| line.split(';'))
-        .any(|command| {
-            let mut words = command.split_whitespace();
-            words
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case(SPEED_CVAR))
-                && words
-                    .next()
-                    .is_some_and(|value| value.trim_matches('"').parse::<f32>() != Ok(1.0))
-        })
+        .flat_map(|line| commands_in(line))
+        .filter(|command| command.to_ascii_lowercase().contains(SPEED_CVAR))
+        .any(|command| !sets_normal_speed(&command))
+}
+
+/// Whether `command` is `sys_timescale 1`, its words quoted or not.
+fn sets_normal_speed(command: &str) -> bool {
+    name_and_value(command).is_some_and(|(name, value)| {
+        name.eq_ignore_ascii_case(SPEED_CVAR) && value.parse::<f32>() == Ok(1.0)
+    })
+}
+
+/// Whether a Custom codec's arguments cut or retime the video.
+fn retimes(custom_args: &str) -> bool {
+    custom_args.split_whitespace().any(|word| {
+        // An option can name its stream: `-frames:v`.
+        let option = word.split(':').next().unwrap_or(word);
+        RETIMING_OPTIONS.contains(&option) || RETIMING_FILTERS.iter().any(|f| word.contains(f))
+    })
 }
 
 #[cfg(test)]
@@ -175,14 +257,14 @@ mod tests {
             vec![kill(9.2, false, "MP40"), kill(4.51, true, "Weapon::K98")],
         );
         let text = text(&p, None).unwrap();
-        assert_eq!(text, "v1/4.510,hs,K98/9.200,,MP40");
+        assert_eq!(text, "v1//4.510,hs,K98/9.200,,MP40");
         assert_eq!(count(&text), 2);
     }
 
     #[test]
     fn a_kill_with_no_weapon_leaves_it_empty_and_separators_in_a_name_go() {
         let p = plan(5.0, vec![kill(1.0, false, " "), kill(2.0, false, "a/b,c")]);
-        assert_eq!(text(&p, None).unwrap(), "v1/1.000,,/2.000,,a b c");
+        assert_eq!(text(&p, None).unwrap(), "v1//1.000,,/2.000,,a b c");
     }
 
     #[test]
@@ -194,14 +276,64 @@ mod tests {
             speed: 4.0,
         }];
         p.lead_secs = 1.0;
-        assert_eq!(text(&p, None).unwrap(), "v1/6.000,,/15.000,,");
+        assert_eq!(text(&p, None).unwrap(), "v1//6.000,,/15.000,,");
     }
 
     #[test]
     fn a_video_off_its_planned_length_gets_none() {
         let p = plan(10.0, vec![kill(2.0, false, "K98")]);
-        assert!(text(&p, Some((3000, 300.0))).is_ok());
-        assert_eq!(text(&p, Some((1500, 300.0))), Err(NoKillTimes::LengthOff));
+        for whole in [9.8, 10.0, 10.2] {
+            assert_eq!(
+                text(&p, Some(whole)).unwrap(),
+                format!("v1/{whole:.3}/2.000,,K98")
+            );
+        }
+        for off in [5.0, 9.7, 10.3] {
+            assert_eq!(text(&p, Some(off)), Err(NoKillTimes::LengthOff), "{off}");
+        }
+        // A tenth of a long clip is far too much for a marker.
+        let long = plan(19.0, vec![kill(2.0, false, "K98")]);
+        assert_eq!(text(&long, Some(17.2)), Err(NoKillTimes::LengthOff));
+    }
+
+    #[test]
+    fn a_plan_with_no_length_gets_none() {
+        for secs in [-0.05, 0.0, f64::NAN, f64::INFINITY] {
+            let p = plan(secs, vec![kill(0.0, false, "")]);
+            assert_eq!(text(&p, None), Err(NoKillTimes::NoneInVideo), "{secs}");
+        }
+    }
+
+    #[test]
+    fn a_take_obs_started_inside_its_lead_in_gets_none() {
+        let mut p = plan(10.0, vec![kill(2.0, false, "")]);
+        p.lead_secs = 1.0;
+        assert!(lead_is_short(&p, 600));
+        assert!(!lead_is_short(&p, 800));
+        p.lead_secs = 0.4;
+        assert!(!lead_is_short(&p, 400), "planned short");
+        assert!(lead_is_short(&p, 0));
+    }
+
+    #[test]
+    fn a_custom_render_that_cuts_or_retimes_the_video_gets_none() {
+        for args in [
+            "-ss 2 -c:v ffv1",
+            "-vf setpts=2*PTS -c:v ffv1",
+            "-frames:v 100",
+            "-t 3",
+            "-vf scale=1280:-1,tpad=start_duration=1",
+        ] {
+            assert!(retimes(args), "{args}");
+        }
+        for args in ["-c:v ffv1 -level 3", "-c:v libx265 -tag:v hvc1 -crf 12", ""] {
+            assert!(!retimes(args), "{args}");
+        }
+        let dir = Scratch::new("kill_times_custom");
+        assert_eq!(
+            for_render(dir.path(), 300, Some("-ss 2")),
+            Err(NoKillTimes::Retimed)
+        );
     }
 
     #[test]
@@ -215,10 +347,7 @@ mod tests {
                 kill(12.0, false, ""),
             ],
         );
-        assert_eq!(
-            text(&p, Some((1000, 100.0))).unwrap(),
-            "v1/0.000,,/10.000,,"
-        );
+        assert_eq!(text(&p, Some(10.0)).unwrap(), "v1/10.000/0.000,,/10.000,,");
         let outside = plan(10.0, vec![kill(30.0, false, "")]);
         assert_eq!(text(&outside, None), Err(NoKillTimes::NoneInVideo));
     }
@@ -226,14 +355,14 @@ mod tests {
     #[test]
     fn a_take_without_saved_kills_gets_none() {
         let dir = Scratch::new("kill_times_none");
-        assert_eq!(for_take(dir.path(), 300), Err(NoKillTimes::NotSaved));
+        assert_eq!(for_take(dir.path(), Some(300)), Err(NoKillTimes::NotSaved));
         let mut meta = SessionMeta::new("s", 300);
         meta.plan = Some(TakePlan {
             kill_offsets_secs: vec![2.0],
             ..plan(10.0, Vec::new())
         });
         take_meta::write(dir.path(), &meta).unwrap();
-        assert_eq!(for_take(dir.path(), 300), Err(NoKillTimes::NotSaved));
+        assert_eq!(for_take(dir.path(), Some(300)), Err(NoKillTimes::NotSaved));
     }
 
     #[test]
@@ -246,15 +375,23 @@ mod tests {
             ..CaptureSettings::default()
         };
         for (line, expected) in [
-            ("sys_timescale 1", Ok("v1/2.000,hs,K98".to_string())),
+            (
+                "sys_timescale 1; \"sys_timescale\" \"1.0\"",
+                Ok("v1//2.000,hs,K98".to_string()),
+            ),
             (
                 "cl_bob 0; SYS_TIMESCALE \"0.5\"",
                 Err(NoKillTimes::SpeedChanged),
             ),
+            (
+                "alias slowmo \"sys_timescale 0.5; cl_bob 0\"",
+                Err(NoKillTimes::SpeedChanged),
+            ),
+            ("\"sys_timescale\" \"0.5\"", Err(NoKillTimes::SpeedChanged)),
         ] {
             meta.settings = Some(with_line(line));
             take_meta::write(dir.path(), &meta).unwrap();
-            assert_eq!(for_take(dir.path(), 300), expected, "{line}");
+            assert_eq!(for_take(dir.path(), Some(300)), expected, "{line}");
         }
     }
 }

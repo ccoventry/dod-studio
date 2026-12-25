@@ -16,15 +16,19 @@
 //! - **salvaged**: OBS's `StopRecord` failed at the clip's end (its
 //!   recording had already ended, or the connection dropped), and the take
 //!   is whatever OBS wrote before that (#2066): cut off, not the whole clip.
+//! - **lead short**: OBS started inside the clip's lead-in, so the clip is
+//!   whole but its video holds less ahead of it than planned
+//!   ([`lead_ms`](ObsTakeState::lead_ms)): its kill times would be off.
 //! - **cut by the batch's end**: the batch ended (Cancel, the game closing,
 //!   an error) while OBS recorded this clip (#2115). The session's last stop
 //!   succeeds, so only the batch knows; its take check writes this once it
 //!   has found the clip (`capture_manager::mark_cut_short`).
 //!
-//! A whole take that started in time leaves no file. An older Studio that
+//! A whole take that started in time, a lead-in ahead, leaves no file. An older Studio that
 //! finds one counts it as part of the take, as it counted the take before.
 
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The file, in the block folder beside `dodstudio_take.json`. Listed in
 /// `take_meta::is_metadata`, so it never counts as captured output.
@@ -38,6 +42,12 @@ pub struct ObsTakeState {
     /// OBS started recording this many ms after the clip's first frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_late_ms: Option<u64>,
+    /// How many ms of lead-in OBS recorded ahead of the clip's first frame,
+    /// kept only when that is clearly less than the second a clip is given
+    /// ([`short_lead_ms`]). A clip near its demo's start is planned with
+    /// less, so what this means is the plan's to say (`hlcr::kill_times`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_ms: Option<u64>,
     /// The take was salvaged from what OBS left after its stop failed
     /// (#2066): a partial take.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -46,6 +56,34 @@ pub struct ObsTakeState {
     /// where the batch did, not at the clip's end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_by_batch_end: bool,
+}
+
+/// The lead-in a clip's recording has: the second from its `AUDIO_SYNC`, on
+/// which OBS starts, to its `START_RECORD` (`obs::TRIGGER_MARKER`).
+const LEAD_IN: Duration = Duration::from_secs(1);
+
+/// How far a lead-in may be off and still count as whole: both moments are
+/// when Studio read them, each up to a few tens of ms after it happened
+/// (`obs::session::started_late`).
+pub const LEAD_SLACK: Duration = Duration::from_millis(250);
+
+/// The lead-in in ms of a recording OBS started at `obs_started` for a clip
+/// whose first frame came at `clip_started`, when it is short of
+/// [`LEAD_IN`] by more than [`LEAD_SLACK`]; `None` for a whole one.
+pub(super) fn short_lead_ms(obs_started: Instant, clip_started: Instant) -> Option<u64> {
+    let lead = clip_started.saturating_duration_since(obs_started);
+    (lead + LEAD_SLACK < LEAD_IN).then_some(lead.as_millis() as u64)
+}
+
+/// The short lead-in kept for the take in `take_folder` (its block folder, or
+/// the `take0000` in it), 0 for a late start; `None` for a whole one, or a
+/// take OBS didn't record.
+pub fn kept_lead_ms(take_folder: &Path) -> Option<u64> {
+    let state = [Some(take_folder), take_folder.parent()]
+        .into_iter()
+        .flatten()
+        .find_map(read)?;
+    state.lead_ms.or(state.started_late_ms.map(|_| 0))
 }
 
 /// Writes `state` into `block_folder`, or removes the file when there is
@@ -203,6 +241,39 @@ mod tests {
     use crate::test_support::Scratch;
 
     #[test]
+    fn only_a_lead_in_clearly_under_a_second_is_kept() {
+        let obs = Instant::now();
+        for (lead, kept) in [(1010, None), (760, None), (740, Some(740)), (0, Some(0))] {
+            let clip = obs + Duration::from_millis(lead);
+            assert_eq!(short_lead_ms(obs, clip), kept, "{lead} ms");
+        }
+    }
+
+    #[test]
+    fn a_short_lead_in_is_read_from_the_block_and_its_take_folder() {
+        let block = Scratch::new("obs_take_lead");
+        let take = block.path().join("take0000");
+        std::fs::create_dir_all(&take).unwrap();
+        assert_eq!(kept_lead_ms(&take), None);
+        let short = ObsTakeState {
+            lead_ms: Some(400),
+            ..ObsTakeState::default()
+        };
+        save(block.path(), short);
+        assert_eq!(kept_lead_ms(block.path()), Some(400));
+        assert_eq!(kept_lead_ms(&take), Some(400));
+        assert_eq!(partial_take(&take), None, "the clip itself is whole");
+        save(
+            block.path(),
+            ObsTakeState {
+                started_late_ms: Some(80),
+                ..ObsTakeState::default()
+            },
+        );
+        assert_eq!(kept_lead_ms(&take), Some(0));
+    }
+
+    #[test]
     fn a_recording_is_kept_until_it_stops_and_a_late_start_after() {
         let block = Scratch::new("obs_take_state");
         assert_eq!(read(block.path()), None);
@@ -214,6 +285,7 @@ mod tests {
                 started_late_ms: None,
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         assert_eq!(read(block.path()).map(|s| s.recording), Some(true));
@@ -223,6 +295,7 @@ mod tests {
             started_late_ms: Some(605),
             salvaged: false,
             cut_by_batch_end: false,
+            lead_ms: None,
         };
         save(block.path(), late);
         assert_eq!(read(block.path()), Some(late));
@@ -267,6 +340,7 @@ mod tests {
             started_late_ms: late,
             salvaged,
             cut_by_batch_end: false,
+            lead_ms: None,
         };
         assert_eq!(state(false, None, false).partial(), None);
         assert_eq!(
@@ -420,6 +494,7 @@ mod tests {
                 started_late_ms: Some(605),
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         note_salvaged(&late);
@@ -431,6 +506,7 @@ mod tests {
                 started_late_ms: Some(605),
                 salvaged: true,
                 cut_by_batch_end: false,
+                lead_ms: None,
             })
         );
     }

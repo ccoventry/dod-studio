@@ -190,16 +190,20 @@ pub fn write(block_folder: &Path, meta: &SessionMeta) -> std::io::Result<()> {
 /// its file while its batch still runs, for a render that starts before the
 /// batch's end writes the whole record (Render While Capturing, #861): its
 /// kill times come from the plan. The capture rate stays unknown (#2010)
-/// and the history as it is. Logged, not returned, when it can't be saved:
-/// the video then only lacks its kill times.
+/// and the history as it is. A file that already has a plan keeps it: the
+/// batch's end got there first, and knows more (a clip that came up short).
+/// Logged, not returned, when it can't be saved: the video then only lacks
+/// its kill times.
 pub fn note_plan(
     block_folder: &Path,
     plan: Option<super::take_plan::TakePlan>,
     settings: Option<super::take_settings::CaptureSettings>,
 ) {
     let saved = update_file(block_folder, |meta| {
-        meta.plan = plan;
-        meta.settings = settings;
+        if meta.plan.is_none() {
+            meta.plan = plan;
+            meta.settings = settings;
+        }
     });
     if let Err(e) = saved {
         crate::log_markdown(&crate::messages::render::plan_not_noted(

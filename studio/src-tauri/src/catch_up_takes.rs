@@ -487,6 +487,7 @@ mod tests {
                 started_late_ms: Some(605),
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         take_state::save(
@@ -496,6 +497,7 @@ mod tests {
                 started_late_ms: None,
                 salvaged: false,
                 cut_by_batch_end: false,
+                lead_ms: None,
             },
         );
         let mut blocks = verified(&m);

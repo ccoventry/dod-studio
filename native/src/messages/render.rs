@@ -57,10 +57,25 @@ pub fn kill_times(job_id: impl Display, kills: &Result<String, NoKillTimes>) -> 
 }
 
 /// A video's kill times could not be kept in app data (`kill_list`, part of
-/// #2067): its file can't hold them, so Kill Markers finds none for it.
+/// #2067): its file can't hold them, so a VEGAS script finds none for it.
 pub fn kill_times_not_kept(video: impl Display, error: impl Display) -> String {
     format!(
-        "[kill-times] couldn't keep the kill times of {video}: {error}; the VEGAS script Kill Markers will skip it"
+        "[kill-times] couldn't keep the kill times of {video}: {error}; no kill markers for it in VEGAS"
+    )
+}
+
+/// How many of an OBS batch's videos had their kill times kept in app data,
+/// for clips edited straight from their take folders.
+pub fn kill_times_kept_for_obs(kept: usize, captured: usize) -> String {
+    format!(
+        "[kill-times] kept the kill times of {kept} of the {captured} videos OBS recorded in this batch"
+    )
+}
+
+/// A patched OBS batch: OBS's start isn't exact enough to place its kills.
+pub fn kill_times_dropped_for_patched_obs(clips: usize) -> String {
+    format!(
+        "[kill-times] {clips} clips get no kill times: without Seek Between Clips the game doesn't wait for OBS to record"
     )
 }
 
@@ -75,8 +90,10 @@ fn no_kill_times(why: NoKillTimes) -> &'static str {
     match why {
         NoKillTimes::NotSaved => "the take has none saved",
         NoKillTimes::LengthOff => "the take is not as long as planned",
+        NoKillTimes::LeadShort => "OBS started recording it late",
         NoKillTimes::NoneInVideo => "every kill falls outside the take",
         NoKillTimes::SpeedChanged => "the take's commands change the game's speed (sys_timescale)",
+        NoKillTimes::Retimed => "the Custom codec's arguments cut or retime the video",
     }
 }
 
@@ -532,11 +549,11 @@ mod tests {
     #[test]
     fn a_job_says_how_many_kill_times_it_has_or_why_none() {
         assert_eq!(
-            kill_times("j1", &Ok("v1/1.000,hs,/2.000,,".to_string())),
+            kill_times("j1", &Ok("v1/9.000/1.000,hs,/2.000,,".to_string())),
             "[render] job j1: 2 kill times go with the video"
         );
         assert_eq!(
-            kill_times("j1", &Ok("v1/1.000,,".to_string())),
+            kill_times("j1", &Ok("v1//1.000,,".to_string())),
             "[render] job j1: 1 kill time goes with the video"
         );
         assert_eq!(

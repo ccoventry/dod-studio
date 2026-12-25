@@ -18,11 +18,18 @@ How a captured highlight becomes a clip on a VEGAS Pro 21 timeline today, what e
 
 Studio writes where each kill is in the video beside the clip's ID (#1442), for a VEGAS script that marks them on the timeline (part of #2067).
 
-- **Where they come from.** The batch's plan for the take (`TakePlan`, #1084) places each kill in seconds of demo time from the recording's first frame, with its headshot and weapon (`builder/planned_kills.rs`). `TakePlan::video_secs` turns that into a place in the video: fast-forwarded gaps (#831) and OBS's lead-in (#2357) counted. The render keeps every frame of the take, so take time is video time. Expect a frame or two of the demo either way: kill times are rounded to the demo's frames, and recording starts the frame after its command.
-- **What is written.** One text, `v1/4.510,hs,K98/9.200,,MP40`: per kill its seconds in the video, `hs` for a headshot (nothing when it wasn't one or the demo can't tell), and the weapon (`native/src/hlcr/kill_times.rs`). A change of shape gets a new version prefix, since scripts already installed read it.
+- **Where they come from.** The batch's plan for the take (`TakePlan`, #1084) places each kill of the highlight's Kill Range in seconds of demo time from the recording's first frame, with its headshot and weapon (`builder/planned_kills.rs`); a kill outside the range that is still in the picture isn't one of them. `TakePlan::video_secs` turns that into a place in the video: fast-forwarded gaps (#831) and OBS's lead-in (#2357) counted. The render keeps every frame of the take, so take time is video time. Expect a frame or two of the demo either way: kill times are rounded to the demo's frames, and recording starts the frame after its command.
+- **What is written.** One text, `v1/12.400/4.510,hs,K98/9.200,,MP40`: the video's length in seconds (empty for an OBS video, whose frames Studio doesn't count), then per kill its seconds in the video, `hs` for a headshot (nothing when it wasn't one or the demo can't tell), and the weapon (`native/src/hlcr/kill_times.rs`). The length lets a reader tell a file that another program cut and that kept the tag. A change of shape gets a new version prefix, since scripts already installed read it.
 - **Inside the file** for MOV and MP4 renders (ProRes, DNxHR, H.264, HEVC, the HUD pass): the metadata key `dodstudio_kills`, next to `dodstudio_clip`. It goes wherever the file goes.
 - **In Studio's app data** for files that can't hold it: AVI renders, MKV from a Custom codec, and OBS videos, both the one in the take folder and a Skip copy (neither is re-encoded). One small file per video, `%APPDATA%\dod-studio\clip_kills\<hash>.txt`, named by a hash of the video's first and last MB (`clip_id/fingerprint.rs`, `kill_list.rs`). It survives a rename or a move, and works only on the PC Studio runs on.
-- **Which clips get none:** a take captured before this, one whose video isn't as long as planned, one whose commands change `sys_timescale`, and an OBS take from a patched batch. Only the hook's batch (Seek Between Clips) holds the game until OBS records (#1109); without that, a slow OBS start shortens the lead-in by an amount nobody measures. A Rough Cut join carries none: it is several clips in one file.
+- **Which clips get none**, since a marker in the wrong place is worse than no marker. The activity log says which and why, per render and for an OBS batch as a count:
+  - a take captured before this;
+  - a take more than a quarter second off its planned length, or one Last Batch calls short: it may have started late, and then every kill sits that much too late in it. An OBS video's own length isn't checked, the game's side of the recording is;
+  - an OBS take whose recording started inside the lead-in (the game's wait for OBS timed out, or an older hook DLL doesn't wait);
+  - an OBS take from a patched batch. Only the hook's batch (Seek Between Clips) holds the game until OBS records (#1109);
+  - one whose Initial or Scheduled Commands change `sys_timescale`, in an alias too. A config they `exec` isn't read for it;
+  - a render with a Custom codec whose arguments cut or retime the video (`-ss`, `setpts` and the like);
+  - a Rough Cut join: it is several clips in one file.
 
 ## What it costs (measured)
 

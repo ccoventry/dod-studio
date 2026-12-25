@@ -17,6 +17,8 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
+use super::{clip_id, kill_times};
+
 /// What `ffmpeg -i` says about one clip.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct ClipInfo {
@@ -300,6 +302,11 @@ pub fn combine_args(plan: &CombinePlan, list: &Path, output: &Path) -> Vec<Strin
             ]
             .map(String::from),
         );
+        // FFmpeg copies the first clip's tags, and an MKV keeps Studio's: a
+        // video of several clips has neither one clip's ID nor its kill times.
+        for key in [clip_id::METADATA_KEY, kill_times::METADATA_KEY] {
+            args.extend(["-metadata".to_string(), format!("{key}=")]);
+        }
     }
     args.extend(["-progress", "pipe:1", "-loglevel", "error"].map(String::from));
     args.push(output.to_string_lossy().into_owned());
@@ -600,7 +607,9 @@ mod tests {
         assert!(filter.contains("anullsrc=r=48000:cl=stereo,atrim=duration=62.500[a1]"));
         assert!(filter.ends_with("[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]"));
         assert!(!args.contains(&"list.txt".to_string()));
-        assert_eq!(args.last().unwrap(), "out.mp4");
+        // Neither the first clip's ID nor its kill times.
+        let line = args.join(" ");
+        assert!(line.ends_with("-metadata dodstudio_clip= -metadata dodstudio_kills= out.mp4"));
     }
 
     /// Joins two short generated clips for real, both ways. Needs an FFmpeg:

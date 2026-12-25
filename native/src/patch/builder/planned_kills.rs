@@ -49,12 +49,14 @@ pub(super) fn planned_kills<'a>(
 /// OBS mode. Only the hook's batch holds the game until OBS records (#1109):
 /// without that, a slow OBS start eats into the lead-in by an amount nobody
 /// measures, and every kill would sit that much too late. A block of another
-/// mode has no lead-in and keeps its kills.
-pub fn drop_unplaceable(block: &mut CaptureBlock) {
-    if let Some(plan) = &mut block.plan
-        && plan.lead_secs > 0.0
-    {
-        plan.kills.clear();
+/// mode has no lead-in and keeps its kills. Returns whether it took any.
+pub fn drop_unplaceable(block: &mut CaptureBlock) -> bool {
+    match &mut block.plan {
+        Some(plan) if plan.lead_secs > 0.0 && !plan.kills.is_empty() => {
+            plan.kills.clear();
+            true
+        }
+        _ => false,
     }
 }
 
@@ -162,7 +164,8 @@ mod tests {
         ] {
             let mut blocks = golden_blocks(mode);
             assert!(blocks.iter().all(|b| !kills_of(b).is_empty()));
-            blocks.iter_mut().for_each(drop_unplaceable);
+            let dropped = blocks.iter_mut().map(drop_unplaceable);
+            assert!(dropped.into_iter().all(|dropped| dropped != placed));
             assert!(blocks.iter().all(|b| kills_of(b).is_empty() != placed));
         }
     }

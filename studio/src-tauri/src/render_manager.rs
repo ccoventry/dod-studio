@@ -208,14 +208,8 @@ static STREAM_TAG_FAILURES: std::sync::LazyLock<Mutex<StreamTagFailures>> =
 /// keep. `attempt.output_path` is the final name (the one `OutputPath`
 /// reported). A stream that can't be written (a FAT/exFAT export drive) is
 /// logged once per drive per batch; the in-file tag and the fingerprint
-/// still find the clip. Also keeps the video's kill times in app data when
-/// the file can't hold them (`kill_list`, part of #2067), from the take in
-/// `take_folder`.
-fn stamp_finished_render(
-    attempt: &RenderAttempt,
-    take_key: &str,
-    take_folder: &str,
-) -> Option<String> {
+/// still find the clip.
+fn stamp_finished_render(attempt: &RenderAttempt, take_key: &str) -> Option<String> {
     let path = std::path::Path::new(&attempt.output_path);
     let stamp = stamp_new_render(
         path,
@@ -231,10 +225,20 @@ fn stamp_finished_render(
             ));
         }
     }
-    if let Some(hash) = &stamp.content_hash {
-        kill_list::keep_for_render(std::path::Path::new(take_folder), attempt, hash);
-    }
     stamp.content_hash
+}
+
+/// Leaves what later finds a finished render and its kills: its tags
+/// ([`stamp_finished_render`]) and, when the file can't hold them, its kill
+/// times in app data (`kill_list`, #2067). Returns the video's fingerprint.
+fn leave_marks_of_render(
+    attempt: &RenderAttempt,
+    take_key: &str,
+    take_folder: &str,
+) -> Option<String> {
+    let hash = stamp_finished_render(attempt, take_key)?;
+    kill_list::keep_for_render(std::path::Path::new(take_folder), attempt, &hash);
+    Some(hash)
 }
 
 /// The first non-empty line of an FFmpeg error log, cut to a readable
@@ -907,7 +911,7 @@ fn apply_render_update(
                 let content_hash = finished_attempt
                     .as_ref()
                     .zip(key.as_deref())
-                    .and_then(|(attempt, key)| stamp_finished_render(attempt, key, take_folder));
+                    .and_then(|(attempt, key)| leave_marks_of_render(attempt, key, take_folder));
                 log_markdown(&crate::messages::render::take_finished(
                     &id,
                     &key,

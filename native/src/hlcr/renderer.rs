@@ -630,10 +630,15 @@ impl RenderJob {
         Self {
             job_id,
             clip,
-            config,
             tx,
             cancel,
-            kill_times: kill_times::for_take(&take_folder, fps_used),
+            kill_times: kill_times::for_render(
+                &take_folder,
+                fps_used,
+                (config.target_codec == RenderCodec::Custom)
+                    .then_some(config.custom_codec_args.as_str()),
+            ),
+            config,
             take_folder,
             fps_used,
             fps_from_take,

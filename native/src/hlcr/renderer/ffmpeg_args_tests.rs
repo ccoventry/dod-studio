@@ -602,7 +602,7 @@ fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
         out_file: &out_file,
         tags: FileTags {
             clip: Some("v1/s/t/1/all"),
-            kills: Some("v1/4.510,hs,K98"),
+            kills: Some("v1/9.000/4.510,hs,K98"),
         },
     }
     .to_args();
@@ -614,7 +614,7 @@ fn a_tagged_mov_render_writes_the_tag_as_a_kept_custom_key_before_the_output() {
             "-metadata",
             "dodstudio_clip=v1/s/t/1/all",
             "-metadata",
-            "dodstudio_kills=v1/4.510,hs,K98",
+            "dodstudio_kills=v1/9.000/4.510,hs,K98",
             "-movflags",
             "use_metadata_tags",
             &out
@@ -763,7 +763,7 @@ fn a_real_ffmpeg_render_keeps_the_tag_where_studio_reads_it() {
         let encode = encode_settings(is_hud, &config).unwrap();
         let out = dir.path().join(format!("clip_{is_hud}{}", encode.file_ext));
         let tag = format!("v1/s/t/{}/all", out.display().to_string().len());
-        let kills = "v1/0.050,hs,M1 Carbine/0.100,,";
+        let kills = "v1/0.200/0.050,hs,M1 Carbine/0.100,,";
         let tags = FileTags {
             clip: Some(&tag),
             kills: Some(kills),

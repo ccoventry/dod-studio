@@ -788,13 +788,13 @@ mod tests {
         let out = PathBuf::from("out").join("clip.partial.mov");
         let tags = FileTags {
             clip: Some("v1/s/t/1/all"),
-            kills: Some("v1/4.510,,"),
+            kills: Some("v1/9.000/4.510,,"),
         };
         let args = join_args(&list, &out, ".mov", tags);
         assert_eq!(
             args.join(" "),
             format!(
-                "-y -hide_banner -xerror -f concat -i {} -map 0 -c copy -progress pipe:1 -loglevel error -metadata dodstudio_clip=v1/s/t/1/all -metadata dodstudio_kills=v1/4.510,, -movflags use_metadata_tags {}",
+                "-y -hide_banner -xerror -f concat -i {} -map 0 -c copy -progress pipe:1 -loglevel error -metadata dodstudio_clip=v1/s/t/1/all -metadata dodstudio_kills=v1/9.000/4.510,, -movflags use_metadata_tags {}",
                 list.display(),
                 out.display()
             )

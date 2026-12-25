@@ -6,7 +6,7 @@
 //! script, and an OBS video nobody re-encoded is not Studio's to rewrite. For
 //! those, one small text file per video goes in
 //! `%APPDATA%\dod-studio\clip_kills`, named by the video's content hash
-//! (`clip_id::fingerprint`), so `vegas/[DoD Studio] Kill Markers.cs` finds it
+//! (`clip_id::fingerprint`), so the VEGAS script that places them finds it
 //! after the video is renamed, moved or copied, on the PC Studio runs on. The
 //! script works the same hash out itself: a change to one is a change to both.
 //!
@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use super::clip_id::{fingerprint, mov_tags};
 use super::kill_times;
 use super::take_meta::RenderAttempt;
+use crate::hlcr::config::RenderCodec;
+use crate::patch::CaptureMode;
 
 /// The folder in app data.
 const LIST_DIR: &str = "clip_kills";
@@ -42,7 +44,9 @@ fn keep_for_render_in(
     if holds_its_own(Path::new(&attempt.output_path)) {
         return Ok(());
     }
-    match kill_times::for_take(take_folder, attempt.fps) {
+    let custom_args =
+        (attempt.codec == RenderCodec::Custom.to_str_id()).then_some(&*attempt.custom_codec_args);
+    match kill_times::for_render(take_folder, attempt.fps, custom_args) {
         Ok(text) => save(list, content_hash, &text),
         Err(_) => Ok(()),
     }
@@ -53,33 +57,36 @@ fn keep_for_render_in(
 /// when OBS recorded it: that file can go straight onto a timeline from its
 /// take folder, with no render to carry them. Does nothing for the other
 /// modes, whose takes are always rendered first. A list that can't be written
-/// is logged: the capture stands.
-pub fn keep_for_captured_take(block: &Path, capture_mode: &str) {
-    if capture_mode == crate::patch::CaptureMode::Obs.to_str_id() {
-        log_failure(block, keep_for_obs_take_in(&list_dir(), block));
+/// is logged: the capture stands. Returns whether it has one now.
+pub fn keep_for_captured_take(block: &Path, capture_mode: &str) -> bool {
+    if capture_mode != CaptureMode::Obs.to_str_id() {
+        return false;
     }
+    log_failure(block, keep_for_obs_take_in(&list_dir(), block)).unwrap_or(false)
 }
 
-fn log_failure(video: &Path, kept: io::Result<()>) {
-    if let Err(e) = kept {
+fn log_failure<T>(video: &Path, kept: io::Result<T>) -> Option<T> {
+    kept.map_err(|e| {
         crate::log_markdown(&crate::messages::render::kill_times_not_kept(
             video.display(),
             e,
         ));
-    }
+    })
+    .ok()
 }
 
 /// Keeps the kill times of the OBS video under `block` in the folder `list`.
 /// A Skip copy of it is found by the same file (the same bytes, the same
-/// hash). Does nothing for a take with no video, or none to give.
-fn keep_for_obs_take_in(list: &Path, block: &Path) -> io::Result<()> {
-    let Ok(text) = kill_times::for_take(block, 0) else {
-        return Ok(());
+/// hash). Does nothing, and says so, for a take with no video or none to give.
+fn keep_for_obs_take_in(list: &Path, block: &Path) -> io::Result<bool> {
+    let Ok(text) = kill_times::for_take(block, None) else {
+        return Ok(false);
     };
     let Some(video) = obs_video(block) else {
-        return Ok(());
+        return Ok(false);
     };
-    save(list, &fingerprint::content_hash(&video)?, &text)
+    save(list, &fingerprint::content_hash(&video)?, &text)?;
+    Ok(true)
 }
 
 /// The video under `block`, where OBS mode folds each recording into
@@ -96,7 +103,12 @@ fn holds_its_own(video: &Path) -> bool {
     mov_tags::read_mov_tag(video, kill_times::METADATA_KEY).is_some()
 }
 
-fn list_dir() -> PathBuf {
+/// Where the lists are: app data, or a temp folder in a test build, which
+/// must not write to the user's own (`redirects_by_build`).
+pub fn list_dir() -> PathBuf {
+    if crate::redirects_by_build() {
+        return std::env::temp_dir().join("dod_studio_test_clip_kills");
+    }
     crate::shared::paths::get_appdata_dir().join(LIST_DIR)
 }
 
@@ -121,11 +133,11 @@ mod tests {
     fn a_list_is_saved_under_the_videos_hash_and_replaced_whole() {
         let dir = Scratch::new("kill_list_save");
         let list = dir.path().join("clip_kills");
-        save(&list, "abc123", "v1/1.000,hs,Garand/2.000,,").unwrap();
-        save(&list, "abc123", "v1/1.000,,").unwrap();
+        save(&list, "abc123", "v1//1.000,hs,Garand/2.000,,").unwrap();
+        save(&list, "abc123", "v1//1.000,,").unwrap();
         assert_eq!(
             std::fs::read_to_string(list.join("abc123.txt")).unwrap(),
-            "v1/1.000,,"
+            "v1//1.000,,"
         );
         assert_eq!(std::fs::read_dir(&list).unwrap().count(), 1);
     }
@@ -185,9 +197,9 @@ mod tests {
         let video = obs_take(&block);
         let expected = (
             format!("{}.txt", fingerprint::content_hash(&video).unwrap()),
-            "v1/3.000,hs,K98".to_string(),
+            "v1//3.000,hs,K98".to_string(),
         );
-        keep_for_obs_take_in(&list, &block).unwrap();
+        assert!(keep_for_obs_take_in(&list, &block).unwrap());
         assert_eq!(only_list(&list), expected);
 
         let copy = dir.path().join("copy.mp4");
@@ -198,13 +210,30 @@ mod tests {
     }
 
     #[test]
+    fn a_custom_render_that_cuts_the_video_makes_no_list() {
+        let dir = Scratch::new("kill_list_custom");
+        let (block, list) = (dir.path().join("block"), dir.path().join("list"));
+        obs_take(&block);
+        let video = dir.path().join("cut.mkv");
+        std::fs::write(&video, b"what FFmpeg wrote").unwrap();
+        let mut render = finished(&video);
+        render.codec = "custom".to_string();
+        render.custom_codec_args = "-ss 2 -c:v ffv1".to_string();
+        keep_for_render_in(&list, &block, &render, "abc").unwrap();
+        assert!(!list.exists());
+        render.custom_codec_args = "-c:v ffv1".to_string();
+        keep_for_render_in(&list, &block, &render, "abc").unwrap();
+        assert_eq!(only_list(&list).0, "abc.txt");
+    }
+
+    #[test]
     fn a_take_with_no_kill_times_or_no_video_makes_no_list() {
         let dir = Scratch::new("kill_list_nothing");
         let (block, list) = (dir.path().join("block"), dir.path().join("list"));
         std::fs::create_dir_all(&block).unwrap();
-        keep_for_obs_take_in(&list, &block).unwrap();
+        assert!(!keep_for_obs_take_in(&list, &block).unwrap());
         std::fs::remove_file(obs_take(&block)).unwrap();
-        keep_for_obs_take_in(&list, &block).unwrap();
+        assert!(!keep_for_obs_take_in(&list, &block).unwrap());
         assert!(!list.exists());
     }
 }

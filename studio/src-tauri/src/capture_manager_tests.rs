@@ -249,6 +249,60 @@ fn a_blocks_plan_is_recorded_beside_its_take() {
     assert_eq!(take_meta::read_for_take(&unplanned).unwrap().plan, None);
 }
 
+/// #2067: an OBS video goes on a timeline straight from its take folder, so
+/// the batch's end lists its kills in app data; not one that came up short,
+/// whose kills may sit elsewhere, and not another mode's take, whose render
+/// carries them.
+#[test]
+fn the_batchs_end_lists_the_kills_of_a_whole_obs_take_only() {
+    use native::capture_engine::clip_verdict::{ClipVerdict, ShortClip};
+    use native::hlcr::take_plan::{PlannedKill, TakePlan};
+    use native::hlcr::{clip_id, kill_list, take_meta};
+    let short = ClipVerdict::Short(ShortClip {
+        recorded_secs: 8.0,
+        planned_secs: 10.0,
+        kills_outside: 0,
+    });
+    for (mode, verdict, listed, kept) in [
+        ("obs", None, true, 1),
+        ("obs", Some(short), false, 0),
+        ("direct_to_video", None, false, 1),
+    ] {
+        let scratch = Scratch::new(format!("obs_kill_list_{mode}_{listed}_{kept}"));
+        let block = scratch.path().join("dodstudio_chain_01_b0");
+        let video = block.join("take0000").join("all").join("video.mp4");
+        std::fs::create_dir_all(video.parent().unwrap()).unwrap();
+        // Its own bytes, so its list has a name no other test's has.
+        std::fs::write(&video, scratch.path().display().to_string()).unwrap();
+        let mut manifest = cut_short_manifest(&[("chain_01", 0)]);
+        manifest.capture_fps = 120;
+        manifest.capture_mode = mode.to_string();
+        manifest.blocks[0].take_folder = block.clone();
+        manifest.blocks[0].plan = Some(TakePlan {
+            length_secs: 10.0,
+            kill_offsets_secs: vec![4.0],
+            sped_up: vec![],
+            lead_secs: 1.0,
+            kills: vec![PlannedKill {
+                at_secs: 4.0,
+                headshot: true,
+                weapon: "K98".to_string(),
+            }],
+        });
+        let mut verified = verify_capture_takes(&manifest, &mut |_| {});
+        verified[0].captured = true;
+        verified[0].clip_verdict = verdict;
+        record_capture_settings(&manifest, &verified);
+
+        let plan = take_meta::read_for_take(&block).unwrap().plan.unwrap();
+        assert_eq!(plan.kills.len(), kept, "{mode} {verdict:?}");
+        let hash = clip_id::fingerprint::content_hash(&video).unwrap();
+        let list = kill_list::list_dir().join(format!("{hash}.txt"));
+        assert_eq!(list.is_file(), listed, "{mode} {verdict:?}");
+        let _ = std::fs::remove_file(list);
+    }
+}
+
 fn names(n: usize) -> Vec<String> {
     (1..=n).map(|i| format!("demo{i}.dem")).collect()
 }
