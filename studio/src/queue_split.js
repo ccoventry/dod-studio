@@ -150,12 +150,13 @@ export function createQueueSplit({ getDemos, removeDemo, scan, getTakeIndex, ref
   // would, the work carried, nothing written again. A Cancel Scan during a
   // split or a Repair & Split leaves the row with its pieces on disk, and
   // splitting again would write a second set ("name (2).dem"). Refused
-  // while a repair of the demo runs (queue_repair_hint.js): its scan would
+  // while a repair of the demo runs, from its row (queue_repair_hint.js) or
+  // from the game's damaged-demo notice (the job registry): its scan would
   // swap the same row out a second time. Runs as the demo's split job, so
-  // a second one, a Split, or a remove waits for it (#2137).
+  // a second one, a Split, a repair or a remove waits for it (#2137).
   async function addSplitPieces(demo, files) {
     if (isDemoJobRunning(demo, DEMO_JOB.SPLIT) || !files?.length) return false;
-    if (isRepairing(demo.path)) {
+    if (isRepairing(demo.path) || isDemoJobRunning(demo, DEMO_JOB.REPAIR)) {
       logFrontendEvent(STRINGS.MAIN.queueAddPiecesBusyLog(fileNameOf(demo.path)));
       return false;
     }

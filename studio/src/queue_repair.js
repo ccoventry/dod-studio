@@ -25,7 +25,7 @@ import { fileNameOf, samePath } from './path_display.js';
 import { swapInScanned } from './queue_swap.js';
 import { repairedCopyStatus } from './repaired_copy.js';
 import { splitStatus } from './split_status.js';
-import { DEMO_JOB, beginDemoJob } from './queue_demo_jobs.js';
+import { DEMO_JOB, beginDemoJob, isDemoJobRunning } from './queue_demo_jobs.js';
 import { STRINGS } from './strings.js';
 
 const R = STRINGS.REPAIR;
@@ -94,8 +94,17 @@ export function createQueueRepair({
   }
 
   // Runs `job(startedOn)`, the file it starts on, as a Repair of `demo`, which
-  // can't be removed meanwhile (#2137); resolves what `job` resolves.
+  // can't be removed meanwhile (#2137); resolves what `job` resolves. While a
+  // split job runs for the demo (a Split, or Add its maps) it starts nothing,
+  // logs why and resolves false (not repaired): that job's scan swaps the
+  // same row out, and this one's would swap it a second time. The row's
+  // buttons refuse that already (queue_repair_hint.js); this covers the
+  // game's damaged-demo notice too.
   async function asRepairJob(demo, job) {
+    if (isDemoJobRunning(demo, DEMO_JOB.SPLIT)) {
+      logFrontendEvent(R.queueRepairBusySplitLog(fileNameOf(demo.path)));
+      return false;
+    }
     // Its events name the file it started on, whatever the row points at since.
     const startedOn = demo.path;
     const endJob = beginDemoJob(startedOn, DEMO_JOB.REPAIR);

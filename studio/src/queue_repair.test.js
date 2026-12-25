@@ -15,10 +15,10 @@ vi.mock('./queue_progress.js', () => ({
 }));
 
 const { createQueueRepair } = await import('./queue_repair.js');
-const { repairDemo } = await import('./ipc_bridge.js');
+const { logFrontendEvent, repairDemo } = await import('./ipc_bridge.js');
 const { listen } = await import('@tauri-apps/api/event');
 const { repairThenSplit } = await import('./repair_split.js');
-const { DEMO_JOB, demoJobOf } = await import('./queue_demo_jobs.js');
+const { DEMO_JOB, beginDemoJob, busyRemoveText, demoJobOf } = await import('./queue_demo_jobs.js');
 
 const damaged = { path: 'C:/demos/damaged.dem', name: 'damaged.dem', streaks: [] };
 
@@ -92,5 +92,30 @@ describe('repairing a queued demo', () => {
     end({ ok: true, cancelled: true, added: [] });
     expect(await adding).toBe(true);
     expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  // The game's damaged-demo notice calls repairQueuedDemo directly, past
+  // the row's buttons' check (queue_repair_hint.js isSplitting).
+  it('refuses a repair while a split job of the demo runs, and registers nothing (#1735)', async () => {
+    const endSplit = beginDemoJob(damaged.path, DEMO_JOB.SPLIT);
+    try {
+      expect(await queueRepair().repairQueuedDemo(damaged)).toBe(false);
+      expect(repairDemo).not.toHaveBeenCalled();
+      expect(logFrontendEvent).toHaveBeenCalledWith(expect.stringContaining('damaged.dem not repaired'));
+      expect(demoJobOf(damaged)).toBe(DEMO_JOB.SPLIT);
+    } finally {
+      endSplit();
+    }
+    expect(demoJobOf(damaged)).toBeNull();
+  });
+
+  it('names adding its repair in the remove refusal while Add its repair runs (#1735)', async () => {
+    let end;
+    const scan = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    const adding = queueRepair(scan).addQueuedRepair(damaged, 'C:/demos/damaged_repaired.dem');
+    await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+    expect(busyRemoveText([damaged])).toContain('its repair is added');
+    end({ ok: true, cancelled: true, added: [] });
+    await adding;
   });
 });
