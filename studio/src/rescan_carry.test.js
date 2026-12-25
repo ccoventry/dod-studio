@@ -195,20 +195,30 @@ describe('carrying work across a rescan', () => {
   });
 
   // #1972: a row can hold the work of two demos that were at its path in turn.
-  it('gives set-aside work to a file only within one recording: its size and start, or a kill at the same tick', () => {
+  describe('set-aside work stays within its recording', () => {
     const full = [[100, 10, 'K98'], [300, 12, 'K98'], [600, 15, 'K98']];
-    const at = (kills, source_key) => matchSetAside(
-      { ...demo([]), setAside: [hl(kills, { notes: 'n', source_key })] },
-      { ...demo([hl(full)]), file_key: 'k-whole' },
-    );
-    const later = full.map(([tick, secs, weapon]) => [tick + 50, secs + 0.5, weapon]);
-    // Made on this file, on a copy cut short in the highlight, or before the key was kept.
-    [[later, 'k-whole'], [full.slice(0, 2), 'k-short'], [later, undefined]].forEach(([kills, key]) => {
-      expect(at(kills, key).setAside).toEqual([]);
+    const later = (kills, ticks) => kills.map(([tick, secs, weapon]) => [tick + ticks, secs + ticks / 100, weapon]);
+    const aside = (kills, source_key) => ({ ...demo([]), setAside: [hl(kills, { notes: 'n', source_key })] });
+    const fresh = (kills) => ({ ...demo([hl(kills)]), file_key: 'k-whole' });
+    const moves = (kills, key, to = full) => {
+      const answers = [matchSetAside, matchRescanHighlights].map((match) => match(aside(kills, key), fresh(to)));
+      expect(answers[0].setAside).toEqual(answers[1].setAside);
+      return answers[0].setAside.length === 0;
+    };
+
+    it('goes to a file of its size and start, or with a kill at the same tick, a frame or two off', () => {
+      expect(moves(later(full, 50), 'k-whole')).toBe(true);
+      expect(moves(full.slice(0, 2), 'k-short')).toBe(true);
+      expect(moves(later(full, 2), 'k-cut')).toBe(true);
+      expect(moves(later(full, 50), undefined)).toBe(true);
+      expect(moves(later(full, 50), 'k-other')).toBe(false);
     });
-    const other = at(later, 'k-other');
-    expect([other.carried, other.joined]).toEqual([[], []]);
-    expect(other.setAside.map((s) => s.notes)).toEqual(['n']);
+
+    it('a single kill needs its tick, also at the same size and start: a damaged copy can lack that moment', () => {
+      const [one] = full;
+      expect(moves([one], 'k-whole', [one])).toBe(true);
+      expect(moves(later([one], 500), 'k-whole', [one])).toBe(false);
+    });
   });
 
   it('no toast and no log when nothing rescanned had work on it', () => {

@@ -41,6 +41,7 @@
 
 import { hasWork } from './split_carry.js';
 import { fileNameOf } from './path_display.js';
+import { CUT_FRAME_TOLERANCE } from './highlight_time.js';
 
 /** Seconds two kill times may differ by and still be the same kill. Every
  *  real piece/copy pair agrees to 0.0000 s. A lone kill of two different
@@ -283,10 +284,6 @@ function containedPairs({ entries, byKill }) {
   });
   return pairs;
 }
-
-/** Frames a kill in a short cut may be off the full demo's: cutting a file
- *  off can drop or add one at its start (2 of 12 test cuts were 1 off). */
-const CUT_FRAME_TOLERANCE = 2;
 
 /** True when each of `inner`'s kills has the very time of `outer`'s, `at`
  *  on, not just one within the tolerance, and the same frame number (within

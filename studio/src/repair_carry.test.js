@@ -43,6 +43,15 @@ describe('repairCarryReport (#15)', () => {
     expect(result.holder.path).toBe('D:/demos/match_repaired.dem');
   });
 
+  it('gives work made on another demo that was at that path to no highlight of this one (#1972)', () => {
+    const row = (source_key) => ({ ...original([]), file_key: 'k-now', setAside: [hl([[9000, 90, 'K98']], { notes: 'n', source_key })] });
+    const lookAlike = () => repaired([hl([[20000, 200, 'K98']])]);
+    const other = matchSplitHighlights(row('k-before'), lookAlike());
+    expect(other.carried).toEqual([]);
+    expect(other.setAside.map((s) => s.notes)).toEqual(['n']);
+    expect(matchSplitHighlights(row('k-now'), lookAlike()).carried).toHaveLength(1);
+  });
+
   it('names each highlight whose work was not kept', () => {
     const from = hl([[9000, 90, 'K98']], { notes: 'nice' });
     const result = matchSplitHighlights(original([from]), repaired([]));

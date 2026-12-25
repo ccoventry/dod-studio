@@ -18,7 +18,7 @@
 // back too (#1972). Every later rescan looks for those again.
 
 import { hasWork, matchByKills, workLossLines } from './split_carry.js';
-import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside } from './set_aside.js';
+import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { applyMatchedWork } from './set_aside_work.js';
 import { fileNameOf } from './path_display.js';
 import { STRINGS } from './strings.js';
@@ -68,28 +68,15 @@ export function matchRescanHighlights(previous, fresh) {
   const all = { streaks: allHighlights(previous) };
   const taken = new Set();
   const result = { ...findIn(all, fresh, own, taken), holder: fresh };
-  return addSetAside(result, findIn(all, fresh, highlightsSetAside(previous), null), taken);
-}
-
-/** Whether a match by kills is within one recording: `fresh` has the size and
- *  start of the file the work was made on, or a kill is at the same tick in
- *  both, as in a cut-short copy. The work set aside with one row can be from
- *  two demos that were at its path in turn, and a highlight of one or two
- *  kills fits another recording easily. */
-function isOneRecording({ from, to, exact }, fresh) {
-  return exact || !from.source_key || !fresh.file_key || from.source_key === fresh.file_key
-    || (to.kills || []).some(([tick]) => (from.kills || []).some(([other]) => other === tick));
+  const aside = withinRecording(findIn(all, fresh, highlightsSetAside(previous), null), fresh?.file_key);
+  return addSetAside(result, aside, taken);
 }
 
 /** matchRescanHighlights for `row`'s set-aside highlights alone, in another
  *  file of the same recording: a highlight there with work of its own keeps it. */
 export function matchSetAside(row, fresh) {
   const taken = new Set((fresh.streaks || []).filter(hasWork));
-  const all = findIn({ streaks: allHighlights(row) }, fresh, highlightsSetAside(row), null);
-  const found = {
-    carried: all.carried.filter((c) => isOneRecording(c, fresh)),
-    uncarried: [...all.uncarried, ...all.carried.filter((c) => !isOneRecording(c, fresh)).map(({ from }) => ({ from }))],
-  };
+  const found = withinRecording(findIn({ streaks: allHighlights(row) }, fresh, highlightsSetAside(row), null), fresh.file_key);
   return addSetAside({ carried: [], uncarried: [], holder: row }, found, taken);
 }
 

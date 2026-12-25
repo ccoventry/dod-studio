@@ -28,7 +28,7 @@ import { isRangeModified, streakUid } from './take_index.js';
 import { highlightStartSeconds } from './highlight_time.js';
 import { clockRound } from './time_format.js';
 import { fileNameOf } from './path_display.js';
-import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside } from './set_aside.js';
+import { addSetAside, allHighlights, gaveWayCount, highlightsSetAside, withinRecording } from './set_aside.js';
 import { STRINGS } from './strings.js';
 
 /** Seconds a kill's gap from the first kill may differ by between scans. */
@@ -155,7 +155,9 @@ export function matchSplitHighlights(original, pieces) {
   const taken = new Set();
   matchByKills(all, candidates, own, taken, result);
   matchByKills(all, candidates, aside, null, found);
-  return addSetAside(result, found, taken);
+  // By the original's key: the pieces have their own, and a repaired one can
+  // have other ticks after the gap.
+  return addSetAside(result, withinRecording(found, original.file_key, { rewritten: true }), taken);
 }
 
 /**

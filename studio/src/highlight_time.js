@@ -9,6 +9,10 @@
 //  - kills[i][1]: kill i's absolute time in seconds
 // Both follow the selected Kill Range, as start_tick/end_tick did.
 
+/** Frames a kill in a short cut may be off the full demo's: cutting a file
+ *  off can drop or add one at its start (2 of 12 test cuts were 1 off). */
+export const CUT_FRAME_TOLERANCE = 2;
+
 function selectedRange(streak) {
   const kills = streak.kills || [];
   const last = Math.max(kills.length - 1, 0);

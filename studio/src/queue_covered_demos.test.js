@@ -334,6 +334,15 @@ describe('a scan adding demos (settleAdded)', () => {
       }
     });
 
+    it('logs what the whole one had of its own already', async () => {
+      const [stopped, full] = [cutOff([1]), whole()];
+      stopped.streaks[0].curation = 'Maybe';
+      full.streaks[0].curation = 'Keep';
+      const t = await settle([full, stopped], [stopped]);
+      expect(full.streaks[0].curation).toBe('Keep');
+      expect(t.logs.join('\n')).toMatch(/m3\.dem kept its own Review mark\. The copy that left had: .*Maybe/);
+    });
+
     it('stays when a highlight of it is in no demo that stays', async () => {
       const [stopped, other] = [cutOff([1, 2]), whole({ streaks: [highlightOf(2), highlightOf(3)] })];
       expect((await settle([stopped, other], [stopped, other])).names()).toEqual(['stopped.dem', 'm3.dem']);

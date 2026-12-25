@@ -65,7 +65,7 @@ export const COVERED_DEMOS_STRINGS = {
       ? `${entries[0].name} wasn't added: all its highlights are in ${nameList(entries[0].keepers)}.`
       : `${entries.length} demos weren't added, because all their highlights are in another copy: ${firstFew(entries, ({ name, keepers }) => `${name} (in ${nameList(keepers)})`)}.`)
       + workNote(work),
-    // Copies cut off before their end, beside the whole demo (#2059): `keepers` is that one.
+    // Copies cut off before their end, beside the whole demo (#2059): `keepers` is that one, or the copy it left for.
     cutOffToast: (entries, work) => (entries.length === 1
       ? `${entries[0].name} wasn't added: it is a copy of ${entries[0].keepers[0]} that was cut off before its end.`
       : `${entries.length} demos weren't added, because they are copies that were cut off before their end: ${firstFew(entries, ({ name, keepers }) => `${name} (of ${keepers[0]})`)}.`)
