@@ -32,6 +32,12 @@ import { STRINGS } from './strings.js';
  * meanwhile, is left in). `app.onMissing(files)`, when given, hears the
  * file names a finished scan left out, for the caller's toast.
  *
+ * `opts.beforeGrouping(demos)`, when given, runs in the scan's turn (as
+ * runScan's) only when the swap would go ahead then: not after a Cancel
+ * Scan, and not while one of `paths` is missing. A kept original then keeps
+ * its demo group place (#2256). What it returns, when a function, is called
+ * if the original is kept after all, to give that place back.
+ *
  * Resolves null when the original was kept, else `{ from, added }`: `from`
  * the original's row that came out, which is the one to carry the work
  * from, or null when its row had already left the queue (nothing is carried
@@ -46,12 +52,22 @@ export async function swapInScanned(app, original, paths, opts = {}) {
   // The paths this scan added, as runScan reports them: told once they are
   // in, so a scan that throws afterwards still has them taken back.
   let added = [];
-  const takeBack = () => getDemos()
-    .filter((d) => added.some((p) => samePath(d.path, p)))
-    .forEach((d) => removeDemo(d));
+  const allIn = () => paths.every((p) => getDemos().some((d) => samePath(d.path, p)));
+  let giveBack = null;
+  const takeBack = () => {
+    giveBack?.();
+    getDemos()
+      .filter((d) => added.some((p) => samePath(d.path, p)))
+      .forEach((d) => removeDemo(d));
+  };
+  const beforeGrouping = opts.beforeGrouping && ((demos, scanState) => {
+    if (scanState?.cancelled || paths.length === 0 || !allIn()) return;
+    const undo = opts.beforeGrouping(demos);
+    if (typeof undo === 'function') giveBack = undo;
+  });
   let result;
   try {
-    result = await scan(paths, { ...opts, onAdded: (p) => { added = p; } });
+    result = await scan(paths, { ...opts, beforeGrouping, onAdded: (p) => { added = p; } });
   } catch (err) {
     takeBack();
     throw err;

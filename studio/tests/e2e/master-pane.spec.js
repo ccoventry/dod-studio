@@ -240,10 +240,10 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await page.evaluate(() => window.__beginJob('gone.dem', 'SPLIT'));
     await page.locator('#clear-selected-btn').click();
     await expect(toasts(page)).toContainText('"gone.dem" stays in the queue while it is being split. Remove it once the split ends.');
-    await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 1 selected demo(s) from the queue?');
+    await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 1 selected demo from the queue?');
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(row(page, 'moved.dem')).toHaveCount(0);
-    await expect(toasts(page)).toContainText('Removed 1 demo(s) from the queue.');
+    await expect(toasts(page)).toContainText('Removed 1 demo from the queue.');
     await expect(toasts(page)).not.toContainText('hidden by the search filter');
     expect(await page.evaluate(() => window.__names())).toEqual(['here.dem', 'gone.dem']);
     expect(await page.evaluate(() => window.__checked())).toEqual(['C:\\demos\\gone.dem']);
@@ -255,7 +255,7 @@ test.describe('removing a demo while its Split or Repair runs (#2137)', () => {
     await tick(page, 'moved.dem');
     await tick(page, 'gone.dem');
     await page.locator('#clear-selected-btn').click();
-    await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 2 selected demo(s) from the queue?');
+    await expect(page.locator('#themed-confirm-message')).toHaveText('Remove 2 selected demos from the queue?');
     await page.evaluate(() => window.__beginJob('gone.dem', 'REPAIR'));
     await page.locator('#themed-confirm-ok-btn').click();
     await expect(row(page, 'moved.dem')).toHaveCount(0);

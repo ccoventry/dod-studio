@@ -327,7 +327,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     scan: (paths, opts) => scanFor(paths, opts),
     getTakeIndex: () => takeIndex,
     refreshQueue: () => queue.refreshAfterRelocation(true),
-    renderQueue: queue.renderQueue,
+    renderQueue: queue.renderQueue, replaceInGroup: demoGroups.replacePart,
     addPieces: addSplitPieces, // Add its maps on a damaged row whose repair's maps are split (#1735)
   });
   setRepairDemoHandlers(repairHandlers);

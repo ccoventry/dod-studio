@@ -212,7 +212,15 @@ export function createQueueScan({
   // result is the paths of the demos this scan put in as new rows (not the
   // ones it rescanned), and `onAdded(added)` hears them as soon as they are
   // in, so a caller whose wait rejects later still knows them (queue_swap.js).
-  async function runScan(pathsToScan, { pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, onAdded = null } = {}) {
+  // `beforeGrouping(demos, { cancelled })` is handed the demos the scan put
+  // in the queue, in the scan's turn before the match grouping runs: a demo
+  // that stands in for another (a repair's, #2081) takes its place in its
+  // demo group before demo groups asks about the sets the grouping finds.
+  // `cancelled` says Cancel Scan stopped it, when queue_swap.js keeps the
+  // original's row and its place. It must not wait for a scan.
+  async function runScan(pathsToScan, {
+    pickedFiles = false, leaveOutCopies = false, within = null, onScanId = null, onAdded = null, beforeGrouping = null,
+  } = {}) {
     const addedDemos = [];
     const addedPaths = () => addedDemos.map((d) => d.path);
     const failed = { ok: false, cancelled: false, addedNothingCancelled: false, copies: [], pickedFiles, added: [] };
@@ -361,7 +369,10 @@ export function createQueueScan({
       // the scan just warmed: the scan's last step, on its bar (#951). It
       // takes a moment, more when the queue is grouped by match and some
       // queued demos aren't cached yet.
-      if (newlyScanned.length > 0) await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
+      if (newlyScanned.length > 0) {
+        beforeGrouping?.(newlyScanned.filter((d) => getDemos().includes(d)), { cancelled });
+        await regroupMatches({ within: nest(place, SCAN_STEPS.grouping) });
+      }
       if (!cancelled) rememberLastRun(foldersKey, mine.foldersSeen);
       const seconds = durationTextMs(Date.now() - startedAt);
       const added = addedDemos.length - leftOut.length;

@@ -196,6 +196,6 @@ describe('the split\'s report', () => {
     const original = demo('a.dem', [from]);
     const report = carryReport(original, matchSplitHighlights(original, [piece('p.dem', [hl([[100, 10, 'K98']])])]), ['p.dem']);
     expect(report.toast.type).toBe('success');
-    expect(report.toast.text).toContain('all 1 highlight');
+    expect(report.toast.text).toContain('the 1 highlight with work on it');
   });
 });

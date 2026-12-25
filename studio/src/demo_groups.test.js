@@ -112,6 +112,54 @@ describe('answering the group question in the panel', () => {
   });
 });
 
+describe('a grouped part replaced by its repaired demo (#2081)', () => {
+  const repaired = { path: 'C:/demos/p2_repaired.dem', name: 'p2_repaired.dem', file_key: '2002-fixed' };
+  const regrouped = {
+    split_halves: [{ ...grouping.split_halves[0], paths: [demo(1).path, repaired.path] }],
+  };
+
+  it('keeps the group, and the question does not come back', () => {
+    let queue = [demo(1), demo(2)];
+    const groups = createDemoGroups({ getDemos: () => queue, markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    queue = [demo(1), repaired];
+    groups.replacePart(demo(2), repaired);
+    groups.offer(regrouped);
+    expect(groups.offers()).toEqual([]);
+    expect(groups.getState()).toEqual([{ keys: [demo(1).file_key, repaired.file_key], paths: [demo(1).path, repaired.path], decision: DECISION.GROUPED }]);
+  });
+
+  it('replacing a grouped part logs one line naming both demos', () => {
+    let queue = [demo(1), demo(2)];
+    const groups = createDemoGroups({ getDemos: () => queue, markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    queue = [demo(1), repaired];
+    logFrontendEvent.mockClear();
+    groups.replacePart(demo(2), repaired);
+    expect(logFrontendEvent.mock.calls).toEqual([['[demo groups] grouped: p2_repaired.dem takes the place of p2.dem']]);
+  });
+
+  it('a group shown open stays open', () => {
+    let queue = [demo(1), demo(2)];
+    const groups = createDemoGroups({ getDemos: () => queue, markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
+    groups.offer(grouping);
+    groups.answer(groups.offers()[0], DECISION.GROUPED);
+    queueGroups.toggle(queueGroups.viewOf(queue[0]));
+    queue = [demo(1), repaired];
+    groups.replacePart(demo(2), repaired);
+    expect(queueGroups.isExpanded(queueGroups.viewOf(queue[0]))).toBe(true);
+  });
+
+  it('replacing a part of no group logs nothing', () => {
+    const groups = createDemoGroups({ getDemos: () => [demo(1), demo(2)], markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
+    logFrontendEvent.mockClear();
+    groups.replacePart(demo(2), repaired);
+    expect(logFrontendEvent).not.toHaveBeenCalled();
+  });
+});
+
 describe('removing a group', () => {
   it('keeps every part while one is being split, and the toast says the group was not removed (#2137)', () => {
     const groups = createDemoGroups({ getDemos: () => demos, markDirty: () => {}, renderQueue: () => {}, isQuiet: () => false });
