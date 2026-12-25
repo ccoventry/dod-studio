@@ -22,14 +22,14 @@ use native::hlcr::kill_list;
 use native::hlcr::renderer::segment_runners::SegmentRunners;
 use native::hlcr::renderer::thread_share::{Game, LiveThreadShare};
 use native::hlcr::renderer::{
-    RenderUpdate, RenderWakeLock, hold_render_wake_lock, job_peak_reservation_estimate,
-    job_reservation_estimate, run_render_job,
+    RenderUpdate, job_peak_reservation_estimate, job_reservation_estimate, run_render_job,
 };
 use native::hlcr::scanner::{ClipData, scan_folder_background};
 use native::hlcr::take_cleanup::attempt_stream;
 use native::hlcr::take_meta::{RenderAttempt, RenderOutcome};
 use native::log_markdown;
 use native::shared::paths::take_key;
+use native::sys::wake_lock::{RenderWakeLock, hold_render_wake_lock};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

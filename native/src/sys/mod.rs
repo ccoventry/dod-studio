@@ -82,6 +82,8 @@ pub mod subst_drive;
 /// Which volume a folder is on, by its serial number: another USB stick at
 /// the same drive letter is another volume (#1553).
 pub mod volume;
+/// Keeps the PC awake for a render batch, whatever threads it runs on.
+pub mod wake_lock;
 /// Another process's top-level windows: which it owns, which are visible.
 #[cfg(windows)]
 pub mod window_list;
