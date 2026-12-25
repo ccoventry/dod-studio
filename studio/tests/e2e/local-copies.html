@@ -5,7 +5,8 @@
   review_mode.js, wired as main.js wires them, behind Review highlights.
   Demos on G: are on Google Drive. window.__room answers local_copy_room for a
   folder, window.__picked is what Change… picks, and window.__copyHold, when
-  set, a promise the copy waits for. #queue lists the rows' paths.
+  set, a promise the copy waits for. window.__moreOnDrive, set before the page
+  loads, adds that many Google Drive demos. #queue lists the rows' paths.
 -->
 <html lang="en">
 <head>
@@ -36,12 +37,13 @@
       demo('G:\\My Drive\\DoD demos\\KTP S8\\ktps8w1-harrington-m00cat.dem', 20),
       demo('D:\\demos\\local.dem', 30),
     ];
+    for (let i = 0; i < (window.__moreOnDrive || 0); i += 1) demos.push(demo(`G:\\My Drive\\more\\more-${i}.dem`, 100 + i));
     window.__room = (folder) => ({
       exists: true, on_google_drive: folder.startsWith('G:'), free_bytes: 212.4 * 1024 * MB,
       needed_bytes: 145.4 * MB, headroom_bytes: 1024 * MB,
     });
     const handlers = window.__mockInvokeHandlers;
-    handlers.demos_on_google_drive = ({ paths }) => paths.filter((p) => p.startsWith('G:')).map((path) => ({ path, bytes: SIZES[nameOf(path)] }));
+    handlers.demos_on_google_drive = ({ paths }) => paths.filter((p) => p.startsWith('G:')).map((path) => ({ path, bytes: SIZES[nameOf(path)] ?? MB }));
     handlers.local_copy_room = ({ folder }) => window.__room(folder);
     handlers['plugin:dialog|open'] = () => window.__picked;
     handlers.start_local_copies = async ({ demos: wanted, folder }) => {

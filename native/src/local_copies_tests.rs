@@ -25,6 +25,7 @@ impl Folders {
         KnownDemo {
             file_key: demo_key_text(&path).unwrap(),
             path: text(&path),
+            cut_off: false,
         }
     }
 

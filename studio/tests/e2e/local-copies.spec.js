@@ -30,6 +30,21 @@ test('one question lists every Google Drive demo and suggests the game folder', 
   expect(await sent(page)).toEqual([]);
 });
 
+test('a question about many demos scrolls its list and keeps its buttons on screen', async ({ page }) => {
+  await page.addInitScript(() => { window.__moreOnDrive = 30; });
+  await review(page);
+  await expect(modal(page).locator('h2')).toHaveText('32 demos are on Google Drive');
+  const list = modal(page).locator('.local-copies-list');
+  expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  for (const id of ['change', 'copy', 'play', 'cancel']) {
+    await expect(page.locator(`#local-copies-${id}-btn`)).toBeInViewport({ ratio: 1 });
+  }
+  const last = modal(page).locator('.local-copies-demo').last();
+  await expect(last).not.toBeInViewport();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+});
+
 test('Copy to this PC shows the copy, points the rows at the copies and reviews those', async ({ page }) => {
   await page.addInitScript(() => { window.__copyHold = new Promise((resolve) => { window.__copyDone = resolve; }); });
   await review(page);
