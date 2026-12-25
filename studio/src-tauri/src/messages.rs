@@ -591,8 +591,8 @@ pub enum TrimmedFor {
 /// Why a demo over the engine's entity limit can't be played: no trimmed copy
 /// could be made safely. Only a pre-Anniversary engine is told to switch
 /// installs: the 25th Anniversary engine takes the most entities of any, so
-/// there the demo can't play at all, unless the copy only lacked room or the
-/// demo a repair (whose reason already says what to do).
+/// there the demo can't play at all, unless the copy only lacked room or
+/// couldn't be saved, or the demo needs a repair (whose reason already says what to do).
 pub fn demo_cannot_be_trimmed(
     demo: &str,
     engine: &native::patch::trimmed_copies::Engine,
@@ -609,6 +609,7 @@ pub fn demo_cannot_be_trimmed(
             " Play it with the 25th Anniversary install instead (Configuration → Paths), or {leave_out}."
         ),
         TrimError::NoRoom { .. }
+        | TrimError::NotSaved(_)
         | TrimError::DamagedOver {
             repairable: true, ..
         } => String::new(),
@@ -653,6 +654,19 @@ pub fn demo_not_settled(demo: &str, why: native::patch::settled_demo::NotSettled
         NotSettled::BeingWritten => format!("{line} If not, close the program that has it open."),
     }
 }
+
+/// A demo whose end is zeros (#2059), when the copy without them couldn't be
+/// made.
+pub fn demo_zeros_not_left_out(demo: &str, why: impl Display) -> String {
+    format!(
+        "{demo} stops partway and the rest of the file is empty, which the game can take minutes to read, and no copy without that part could be made: {why}. \
+         Or repair the demo (its Damaged · Repair button) and play the repaired one."
+    )
+}
+
+/// What a Launch Preview says when it plays a copy without the zeros the demo
+/// ends in (#2059).
+pub const PREVIEW_PLAYS_WITHOUT_ZEROS: &str = "This demo stops partway and the rest of the file is empty, so the preview plays a copy without the empty part. The original is unchanged.";
 
 /// What a Launch Preview says when it plays a trimmed copy.
 pub fn preview_plays_trimmed_copy(engine: &native::patch::trimmed_copies::Engine) -> String {
