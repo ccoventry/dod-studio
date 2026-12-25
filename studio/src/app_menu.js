@@ -344,9 +344,13 @@ export function initAppMenu() {
         // The keys may have left the focus on an item of the menu that hides
         // here: it goes back to where it was before them, rather than stay on
         // a hidden item, which Space could press.
+        // The switched-to menu counts as opened the way the first one was, so
+        // a File reached with Tab keeps its focus on Esc (closeAll resets the
+        // flag, so it is read first).
+        const byMouse = openedByMouse;
         closeOpenMenu(focusBeforeKeys);
         showMenu(menu);
-        openedByMouse = true;
+        openedByMouse = byMouse;
       }
     });
     // Any click inside the panel — including on an item — closes the menu

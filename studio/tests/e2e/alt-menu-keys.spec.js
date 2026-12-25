@@ -116,6 +116,21 @@ test('File reached with the keyboard, opened with Enter, keeps its focus ring af
   expect(await button.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
 });
 
+test('File opened from the keyboard, then the mouse moving to Help, keeps File\'s focus ring after Esc (#2301)', async ({ page }) => {
+  const file = page.locator('.menu-dropdown[data-menu="file"]');
+  const help = page.locator('.menu-dropdown[data-menu="help"]');
+  const button = file.locator('.menu-dropdown-btn');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(file).toHaveClass(/open/);
+  await help.locator('.menu-dropdown-btn').hover();
+  await expect(help).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(help).not.toHaveClass(/open/);
+  await expect(button).toBeFocused();
+  expect(await button.evaluate((el) => el.matches(':focus-visible'))).toBe(true);
+});
+
 test('the mouse moving to the other menu puts the focus back where it was before the keys', async ({ page }) => {
   await page.locator('#add-folder-btn').focus();
   await page.keyboard.press('Alt+f');
